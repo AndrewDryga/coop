@@ -282,6 +282,11 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         let mut p = Project {
             name: name.to_string(),
             path: format!("~/Projects/{name}"),
+            queues: if *name == "ledger" {
+                vec![(".agent/tasks".into(), true), ("billing/.agent/tasks".into(), true)]
+            } else {
+                vec![(".agent/tasks".into(), true)]
+            },
             checks: demo_checks(name),
             loaded: true,
             ..Default::default()
@@ -606,6 +611,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         .iter()
         .map(|r| NetSource {
             record: r.id.clone(),
+            refusals: Refusals { session: r.id.clone(), started: r.started, dns: Some(0), tls: Some(0), ..Default::default() },
             name: r.project.clone(),
             detail: if r.peers.is_empty() { r.name.clone() } else { format!("{} · {} roles", r.name, r.peers.len()) },
             project: r.project.clone(),
@@ -722,6 +728,19 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             }
         })
         .collect();
+    for link in &w.net.links {
+        let d = &w.net.dests[link.dst];
+        if d.verdict == Verdict::Blocked {
+            let refusals = &mut w.net.sources[link.src].refusals;
+            let reason = if d.reason.is_empty() { "Unapproved host".into() } else { d.reason.clone() };
+            refusals
+                .groups
+                .insert(Refused { host: d.host.clone(), reason, port: d.port, kind: d.proto.clone(), unnamed: false }, link.conns as usize);
+            if d.proto == "TLS" {
+                *refusals.tls.get_or_insert(0) += link.conns as u64;
+            }
+        }
+    }
     w.net.lag = 0.45;
     for r in &w.runs {
         if let Some(started) = r.started {
@@ -743,6 +762,8 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         ok,
         status: status.into(),
         default,
+        limits_read: (ok && !limits.is_empty()).then(SystemTime::now),
+        cached: false,
         limits,
         facts: Vec::new(),
         estimate: Some(est.into()),
@@ -942,6 +963,14 @@ impl Sim {
                 let i = *rng.pick(&refused);
                 links[i].conns += 1;
                 links[i].seen = t;
+                let d = &dests[self.links[i].dst];
+                let refused = &mut sources[self.links[i].src].refusals;
+                if let Some((_, n)) = refused.groups.iter_mut().find(|(key, _)| key.host == d.host) {
+                    *n += 1;
+                }
+                if d.proto == "TLS" {
+                    *refused.tls.get_or_insert(0) += 1;
+                }
                 let blocked = event(&sources[self.links[i].src], &dests[self.links[i].dst], Verdict::Blocked, None);
                 blocks.push_front(blocked.clone());
                 blocks.truncate(300);
@@ -1543,6 +1572,7 @@ pub fn add_task(w: &mut World, project: &str, argv: &[String]) -> String {
     let mut args = argv.iter().skip(4);
     while let (Some(flag), Some(value)) = (args.next(), args.next()) {
         match flag.as_str() {
+            "--tasks" => t.more.queue = value.clone(),
             "--context" => context.push(value.clone()),
             "--acceptance" => acceptance.push(value.clone()),
             "--approach" => approach.push(value.clone()),
@@ -1575,7 +1605,7 @@ pub fn add_task(w: &mut World, project: &str, argv: &[String]) -> String {
         n += 1;
         t.id = format!("{base}-{n}");
     }
-    t.path = format!("~/Projects/{project}/.agent/tasks/{}", t.id);
+    t.path = format!("~/Projects/{project}/{}/{}", t.more.queue, t.id);
     let id = t.id.clone();
     p.tasks.insert(0, t);
     p.recount();

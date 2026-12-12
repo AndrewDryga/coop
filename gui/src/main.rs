@@ -55,6 +55,7 @@ actions!(
         StepRight,
         StepUp,
         StepDown,
+        NextUnviewed,
         CopyDebugInfo
     ]
 );
@@ -94,6 +95,14 @@ fn menus_and_keys(cx: &mut App) {
     cx.on_action(|_: &CloseWindow, cx| cx.quit());
     cx.on_action(|_: &CopyDebugInfo, cx| with_shell(cx, |shell, cx| shell.copy_debug_info(cx)));
     cx.on_action(|_: &AskAgent, cx| with_shell(cx, |shell, cx| shell.ask_agent(cx)));
+    cx.on_action(|_: &NextUnviewed, cx| {
+        with_window(cx, |shell, window, cx| {
+            // A button or the unfocused diff can have an empty key context.
+            if !window.context_stack().iter().any(|context| context.contains("TextInput")) {
+                views::review::advance(shell, cx);
+            }
+        })
+    });
     cx.on_action(|_: &GoBack, cx| with_shell(cx, |shell, cx| shell.go_back(cx)));
     cx.on_action(|_: &GoForward, cx| with_shell(cx, |shell, cx| shell.go_forward(cx)));
     // The screenshot viewer's keys. They do nothing while it is closed.
@@ -129,6 +138,7 @@ fn menus_and_keys(cx: &mut App) {
         KeyBinding::new("shift-tab", FocusPrevious, None),
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-j", AskAgent, None),
+        KeyBinding::new("cmd-shift-u", NextUnviewed, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("cmd-1", GoOverview, None),
         KeyBinding::new("cmd-2", GoNeeds, None),
@@ -216,6 +226,7 @@ KEYS
   cmd-1 to cmd-7    Overview, Needs you, Tasks, Review, Network, Boxes, Accounts
   cmd-[ and cmd-]   back and forward
   cmd-j             ask the project agent
+  cmd-shift-u       next unviewed file or outstanding comment
   Tab, Shift-Tab    move keyboard focus
   cmd-w, cmd-q      close the window and quit
 ";
@@ -1474,6 +1485,51 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     click(cx, 500.0, 306.0);
     snap(cx, "boxes-log");
     check("a click on a container opens the end of its log", boxes(cx).3.is_some_and(|lines| lines > 0));
+    send(
+        cx,
+        vec![PlatformInput::Scroll(gpui::ScrollEvent {
+            position: point(px(620.), px(705.)),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(200.))),
+            modifiers: Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: Default::default(),
+        })],
+    );
+    let position = point(px(360.), px(705.));
+    let modifiers = Modifiers::default();
+    send(
+        cx,
+        vec![
+            PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, modifiers, click_count: 3, first_mouse: false }),
+            PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers, click_count: 3 }),
+        ],
+    );
+    let selected = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |s, _, cx| s.output_fields.borrow().get("container-log").map(|f| f.read(cx).selected()))
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    };
+    let line = selected(cx);
+    let _ = window.update(cx, |s, _, cx| {
+        if let Some(tail) = &s.tail {
+            tail.lines.lock().unwrap().extend(["one".into(), "two".into(), "three".into()]);
+        }
+        cx.notify();
+    });
+    send(cx, vec![]);
+    snap(cx, "log-paused");
+    let unread = |cx: &mut gpui::AsyncApp| {
+        window.update(cx, |s, _, _| s.scroll("container-log").paused_count(s.tail.as_ref()?.lines.lock().ok()?.len())).ok().flatten()
+    };
+    let paused = unread(cx);
+    check("new log output preserves the selected line", !line.is_empty() && selected(cx) == line);
+    click(cx, 1260., 559.);
+    check(
+        "a scrolled log counts incoming lines until Jump to latest",
+        paused == Some(3) && unread(cx).is_none() && selected(cx).is_empty(),
+    );
     let _ = window.update(cx, |shell, _, cx| {
         shell.close_log();
         cx.notify();
@@ -1498,6 +1554,29 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             && review.1 == Some(ui::Landing::Fork { project: "atlas-api".into(), name: "quota".into() })
             && review.2.0 > 0
             && review.2.1 > 5,
+    );
+
+    let _ = window.update(cx, |s, _, cx| {
+        s.tab = ui::Tab::Files;
+        cx.notify();
+    });
+    send(cx, vec![]);
+    click(cx, 690., 257.);
+    key(cx, "cmd-shift-u");
+    send(cx, vec![]);
+    snap(cx, "wide-next");
+    let advanced = window
+        .update(cx, |s, _, _| {
+            let files = s.open_files();
+            s.wide_diff
+                && files.get(1).is_some_and(|file| s.diff_anchor.get() == Some(file.row))
+                && !files.iter().any(|file| s.is_viewed(file))
+        })
+        .unwrap_or(false);
+    click(cx, 294., 257.);
+    check(
+        "widening and stepping to the next file leaves viewed marks alone",
+        advanced && window.update(cx, |s, _, _| !s.wide_diff).unwrap_or(false),
     );
 
     // Land a fork: run its checks, merge it with the two-press confirm, then
@@ -1868,7 +1947,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         cx.notify();
     });
     send(cx, Vec::new());
-    click(cx, 910.0, 348.0);
+    click(cx, 910.0, 386.0);
     let _ = window.update(cx, |shell, _, cx| {
         shell.comment_input.update(cx, |input, cx| input.set_text("Stop after five attempts, not maxAttempts", cx))
     });
@@ -1876,6 +1955,26 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     send(cx, vec![enter()]);
     snap(cx, "fork-comment");
     let on_fork = comments(cx).1;
+    let _ = window.update(cx, |s, _, cx| {
+        for file in s.open_files().iter() {
+            s.toggle_viewed(&file.path, cx);
+        }
+    });
+    send(cx, vec![]);
+    key(cx, "cmd-shift-u");
+    send(cx, vec![]);
+    let found = window
+        .update(cx, |s, _, cx| {
+            let found = s.diff_anchor.get().is_some_and(|row| {
+                s.open_comments().iter().any(|c| c.row == Some(row) && c.code.contains("maxAttempts") && c.sent.is_none())
+            });
+            for file in s.open_files().iter() {
+                s.toggle_viewed(&file.path, cx);
+            }
+            found
+        })
+        .unwrap_or(false);
+    check("after the last file the shortcut unfolds the unsent comment without sending it", found);
     let _ = window.update(cx, |shell, _, cx| shell.send_review(cx));
     send(cx, Vec::new());
     let fork = |cx: &mut gpui::AsyncApp| {
@@ -2550,6 +2649,46 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         })
         .unwrap_or(false);
     check("network panels release the previous record or decision", panels);
+    let _ = window.update(cx, |s, window, cx| {
+        s.go(Page::Tasks, cx);
+        s.set_scope(Some("ledger".into()), None, cx);
+        s.start_task(window, cx);
+        s.choose_destination("ledger", None, Some("billing/.agent/tasks"), cx);
+        s.create_inputs[0].update(cx, |i, cx| i.set_text("Billing follow-up", cx));
+        s.label_input.update(cx, |i, cx| i.set_text("billing", cx));
+        s.open_task_titled("Document the retry", cx);
+        s.set_scope(Some("atlas-api".into()), None, cx);
+    });
+    send(cx, vec![]);
+    let fresh = window
+        .update(cx, |s, window, cx| {
+            s.start_task(window, cx);
+            let empty = s.create_inputs[0].read(cx).text().is_empty() && s.create_project.as_deref() == Some("atlas-api");
+            s.cancel_task(cx);
+            s.open_task_titled("Document the retry", cx);
+            empty
+        })
+        .unwrap_or(false);
+    send(cx, vec![]);
+    snap(cx, "resume-draft");
+    click(cx, 338., 124.);
+    let resumed = window
+        .update(cx, |s, _, cx| {
+            if !s.creating || s.label_input.read(cx).text() != "billing" {
+                return false;
+            }
+            s.create_backlog = true;
+            s.create_task(cx);
+            let shared = s.shared().clone();
+            let w = shared.world.lock().unwrap();
+            w.project("ledger").is_some_and(|p| {
+                p.backlog
+                    .iter()
+                    .any(|t| t.title == "Billing follow-up" && t.more.queue == "billing/.agent/tasks" && t.more.labels == ["billing"])
+            })
+        })
+        .unwrap_or(false);
+    check("a hidden draft retains its label, project and queue across a project change", fresh && resumed);
     println!("{}", if failed == 0 { "all checks passed".to_string() } else { format!("{failed} checks failed") });
     failed == 0
 }

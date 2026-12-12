@@ -55,15 +55,124 @@ pub(super) fn counts(added: u32, removed: u32) -> Div {
 pub fn show_row(shell: &mut Shell, row: usize) {
     shell.tab = Tab::Files;
     let files = shell.open_files();
-    if let Some(file) = files.iter().find(|f| row > f.row && row < f.end) {
+    if let Some(file) = files.iter().find(|f| row >= f.row && row < f.end) {
         shell.folded.insert(file.path.clone(), false);
+        // The fold changes the virtual list. Scroll only after it has been reset.
+        shell.diff_jump.set(Some(row));
     }
-    if let Some(rows) = shell.open_rows() {
-        let items = diff_items(&rows, shell.open_comments(), shell.composing, &files, |f| shell.is_folded(f));
-        if let Some(at) = items.iter().position(|item| matches!(item, Item::Row(r) if *r == row)) {
-            shell.diff_rows.scroll_to(ListOffset { item_ix: at, offset_in_item: px(0.) });
+}
+
+fn has_diff(shell: &Shell, w: &World) -> bool {
+    if shell.page != Page::Review {
+        return false;
+    }
+    (match &shell.landing {
+        Some(Landing::Fork { project, name }) => {
+            shell.tab == Tab::Files
+                && shell.review.as_ref().is_some_and(|r| r.failed.is_empty())
+                && w.project(project).is_some_and(|p| p.forks.iter().any(|f| f.name == *name))
+        }
+        Some(Landing::Commit { .. }) => true,
+        _ => false,
+    }) && !shell.open_files().is_empty()
+}
+
+pub fn wide(shell: &Shell, w: &World) -> bool {
+    shell.wide_diff && has_diff(shell, w)
+}
+
+/// Navigation never marks a file viewed or submits a review.
+fn next_step(shell: &Shell, files: &[FileSpan], current: usize) -> Option<(&'static str, usize)> {
+    if shell.composing.is_some() || shell.replying.is_some() || shell.note_replying.is_some() {
+        return None;
+    }
+    for offset in 1..=files.len() {
+        let i = (current + offset) % files.len();
+        let file = &files[i];
+        if !shell.is_viewed(file) && (i != current || shell.is_folded(file)) {
+            return Some(("Next unviewed", file.row));
         }
     }
+    let at = shell.thread_at.get();
+    shell
+        .open_comments()
+        .iter()
+        .filter(|c| c.open() || matches!(c.state(), ThreadState::Draft | ThreadState::Suggested))
+        .filter_map(|c| c.row)
+        .min_by_key(|row| (*row <= at, *row))
+        .map(|row| ("Next comment", row))
+}
+
+fn current_file(shell: &Shell, files: &[FileSpan]) -> usize {
+    let top = shell.diff_anchor.get().or(shell.diff_top.get()).unwrap_or_default();
+    files.partition_point(|f| f.row <= top).saturating_sub(1)
+}
+
+pub fn advance(shell: &mut Shell, cx: &mut Context<Shell>) {
+    if shell.lightbox.is_some()
+        || shell.run_menu.is_some()
+        || shell.auto_review_open
+        || shell.confirm_merge
+        || shell.confirm_discard
+        || shell.confirm_push.is_some()
+        || shell.dock_full
+    {
+        return;
+    }
+    let shared = shell.shared().clone();
+    if !has_diff(shell, &shared.world.lock().unwrap_or_else(|e| e.into_inner())) {
+        return;
+    }
+    let files = shell.open_files();
+    if let Some((_, row)) = next_step(shell, &files, current_file(shell, &files)) {
+        if files.iter().all(|f| f.row != row) {
+            shell.thread_at.set(row);
+        }
+        show_row(shell, row);
+        cx.notify();
+    }
+}
+
+fn file_strip(shell: &Shell, files: &[FileSpan], cx: &mut Context<Shell>) -> Div {
+    let current = current_file(shell, files);
+    let remaining = files.iter().filter(|f| !shell.is_viewed(f)).count();
+    let (chevron, help) = if shell.wide_diff { ("right", "Show review list") } else { ("left", "Hide review list") };
+    let path = &files[current].path;
+    div()
+        .flex()
+        .items_center()
+        .flex_none()
+        .gap(px(8.))
+        .px(px(10.))
+        .h(px(38.))
+        .bg(theme::rail())
+        .border_b_1()
+        .border_color(theme::rule())
+        .child(icon_button("diff-width", chevron, help).on_click(cx.listener(|this, _, _, cx| {
+            this.wide_diff = !this.wide_diff;
+            cx.notify();
+        })))
+        .child(
+            div()
+                .id("current-file")
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.5))
+                .font_family(MONO)
+                .text_color(theme::text())
+                .child(path.clone())
+                .tooltip(tip(path.clone())),
+        )
+        .child(num(format!("{remaining} left")).text_size(px(12.)).text_color(theme::muted()))
+        .when_some(next_step(shell, files, current), |d, (label, _)| {
+            d.child(
+                button("next-file", label, false)
+                    .h(px(25.))
+                    .tooltip(tip(format!("{label}  ⇧⌘U")))
+                    .on_click(cx.listener(|this, _, _, cx| advance(this, cx))),
+            )
+        })
 }
 
 fn standing_color(standing: &str) -> Hsla {
@@ -658,6 +767,8 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
     let state = shell.diff_rows.clone();
     if shell.diff_shape.replace(shape) != shape {
         state.reset(items.len());
+        shell.diff_anchor.set(None);
+        shell.thread_at.set(0);
     } else if shell.diff_folds.replace(folds) != folds {
         // Keep the same row at the top when it is still there.
         let top = state.logical_scroll_top();
@@ -670,44 +781,57 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
         });
     }
     shell.diff_folds.set(folds);
-    // The row at the top now, to find again after the list is rebuilt.
-    shell.diff_top.set(items.get(state.logical_scroll_top().item_ix).and_then(|item| match item {
-        Item::Row(row) => Some(*row),
-        _ => None,
-    }));
+    if let Some(row) = shell.diff_jump.take()
+        && let Some(item_ix) = items.iter().position(|item| matches!(item, Item::Row(r) if *r == row))
+    {
+        state.scroll_to(ListOffset { item_ix, offset_in_item: px(0.) });
+        shell.diff_anchor.set(Some(row));
+    }
+    let top = state.logical_scroll_top().item_ix.min(items.len() - 1);
+    let row = |item: &Item| if let Item::Row(r) = item { Some(*r) } else { None };
+    let first = if matches!(items[top], Item::Gap) { items[top..].iter().find_map(row) } else { items[..=top].iter().rev().find_map(row) };
+    shell.diff_top.set(first);
+    // The last few files can share a viewport. Keep the requested file as
+    // the cursor while the list is clamped at its end.
+    let wheel = shell.diff_anchor.clone();
+    state.set_scroll_handler(move |_, _, _| wheel.set(None));
+    let drag = shell.diff_anchor.clone();
+    let strip = (!files.is_empty()).then(|| file_strip(shell, &files, cx));
     let project = project.to_string();
-    div()
-        .flex_1()
-        .min_h_0()
-        .relative()
-        .child(
-            list(
-                state.clone(),
-                cx.processor(move |this: &mut Shell, ix: usize, _, cx| match items.get(ix) {
-                    Some(Item::Row(row)) if rows[*row].kind == RowKind::File => {
-                        let file = files.iter().find(|f| f.row == *row);
-                        file_row(
-                            *row,
-                            &rows,
-                            &project,
-                            editor.as_deref(),
-                            file.is_some_and(|f| this.is_folded(f)),
-                            file.is_some_and(|f| this.is_viewed(f)),
-                            cx,
-                        )
-                    }
-                    Some(Item::Row(row)) => {
-                        diff_row(*row, &rows, this.marked_rows().is_some_and(|(first, last)| first <= *row && *row <= last), cx)
-                    }
-                    Some(Item::Note(c)) => note_row(this, *c, &comments[*c], cx),
-                    Some(Item::Field) => field_row(this, cx),
-                    Some(Item::Gap) => div().h(px(FILE_GAP)).into_any_element(),
-                    None => div().into_any_element(),
-                }),
+    div().flex_1().min_h_0().flex().flex_col().children(strip).child(
+        div()
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .child(
+                list(
+                    state.clone(),
+                    cx.processor(move |this: &mut Shell, ix: usize, _, cx| match items.get(ix) {
+                        Some(Item::Row(row)) if rows[*row].kind == RowKind::File => {
+                            let file = files.iter().find(|f| f.row == *row);
+                            file_row(
+                                *row,
+                                &rows,
+                                &project,
+                                editor.as_deref(),
+                                file.is_some_and(|f| this.is_folded(f)),
+                                file.is_some_and(|f| this.is_viewed(f)),
+                                cx,
+                            )
+                        }
+                        Some(Item::Row(row)) => {
+                            diff_row(*row, &rows, this.marked_rows().is_some_and(|(first, last)| first <= *row && *row <= last), cx)
+                        }
+                        Some(Item::Note(c)) => note_row(this, *c, &comments[*c], cx),
+                        Some(Item::Field) => field_row(this, cx),
+                        Some(Item::Gap) => div().h(px(FILE_GAP)).into_any_element(),
+                        None => div().into_any_element(),
+                    }),
+                )
+                .size_full(),
             )
-            .size_full(),
-        )
-        .child(shell.scroll("diff").list_bar(&state))
+            .child(shell.scroll("diff").list_bar(&state, move || drag.set(None))),
+    )
 }
 
 /// The line above a diff: how many files are viewed, where the last review
@@ -1075,10 +1199,12 @@ fn console<'a>(
     id: &'static str,
     scroll: &Scroll,
     lines: impl Iterator<Item = &'a String>,
-) -> Stateful<Div> {
+    total: usize,
+    source: u64,
+) -> Div {
     let lines: Vec<&String> = lines.collect();
     let skip = lines.len().saturating_sub(600);
-    div()
+    let area = div()
         .id(id)
         .flex_1()
         .min_h_0()
@@ -1090,8 +1216,11 @@ fn console<'a>(
         .font_family(MONO)
         .text_size(px(12.))
         .line_height(px(19.))
-        .child(shell.output(id, lines.into_iter().skip(skip), cx))
-        .scrolled(scroll)
+        .child(shell.output(id, lines.into_iter().skip(skip), total, source, cx))
+        .scrolled(scroll);
+    div().flex_1().min_h_0().relative().flex().flex_col().child(area).when_some(scroll.jump_button(total, cx), |d, b| {
+        d.child(div().absolute().bottom(px(10.)).right(px(20.)).bg(theme::raised()).rounded(px(8.)).occlude().child(b))
+    })
 }
 
 /// What the running or last sign or push printed.
@@ -1136,7 +1265,15 @@ fn activity(shell: &Shell, cx: &mut Context<Shell>, about: impl Fn(&Op) -> bool)
                     format!("{label} · started {}", if ago == "now" { "just now".to_string() } else { ago })
                 })),
         )
-        .child(console(shell, cx, "op-log", &shell.scroll_on("op-log", &shell.log_scroll), state.lines.iter()))
+        .child(console(
+            shell,
+            cx,
+            "op-log",
+            &shell.scroll_on("op-log", &shell.log_scroll),
+            state.lines.iter(),
+            state.lines.len(),
+            Arc::as_ptr(op) as u64,
+        ))
 }
 
 /// What a tab carries beside its name.
@@ -1634,7 +1771,17 @@ fn checks_tab(shell: &Shell, project: &Project, f: &Fork, review: Option<&ForkRe
     // check that has printed.
     let ran = run.is_some();
     let printed = |c: &Check| ran && (c.state != StepState::NotRun || !c.lines.is_empty());
-    let picked = shell.step.clone().unwrap_or_else(|| {
+    let scroll = shell.scroll_on("check-log", &shell.log_scroll);
+    let source = |step: &str| {
+        let mut key = DefaultHasher::new();
+        (&project.name, &f.name, run.as_ref().map(|op| op.started), step).hash(&mut key);
+        key.finish()
+    };
+    // A later check can start while someone is selecting the previous output.
+    let paused = scroll.paused_source().and_then(|held| {
+        std::iter::once("rebase".to_owned()).chain((0..checks.len()).map(|i| format!("check:{i}"))).find(|key| source(key) == held)
+    });
+    let picked = shell.step.clone().or(paused).unwrap_or_else(|| {
         let failed = checks.iter().position(|c| c.state == StepState::Failed);
         failed.or_else(|| checks.iter().rposition(&printed)).map(|i| format!("check:{i}")).unwrap_or_else(|| "rebase".into())
     });
@@ -1853,7 +2000,8 @@ fn checks_tab(shell: &Shell, project: &Project, f: &Fork, review: Option<&ForkRe
             .child(if shown.is_empty() {
                 blank("This step printed nothing", "").into_any_element()
             } else {
-                console(shell, cx, "check-log", &shell.scroll_on("check-log", &shell.log_scroll), shown.into_iter()).into_any_element()
+                let count = shown.len();
+                console(shell, cx, "check-log", &scroll, shown.into_iter(), count, source(&picked)).into_any_element()
             })
     };
     div()
@@ -2073,12 +2221,17 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, _asked: 
 
 /// What the fork's loop printed, newest at the end.
 fn fork_output(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Div {
-    let (lines, loaded): (Vec<String>, bool) = if w.demo {
-        (demo::fork_log(w, &project.name, &f.name), true)
+    let (lines, total, loaded) = if w.demo {
+        let lines = demo::fork_log(w, &project.name, &f.name);
+        let total = lines.len();
+        (lines, total, true)
     } else {
         match shell.fork_tail.as_ref().filter(|t| t.container == f.name && t.role == project.name) {
-            Some(tail) => (tail.lines.lock().map(|l| l.clone()).unwrap_or_default(), tail.loaded.load(Ordering::Relaxed)),
-            None => (Vec::new(), false),
+            Some(tail) => {
+                let lines = tail.lines.lock().unwrap_or_else(|e| e.into_inner());
+                (lines.clone(), tail.completed.load(Ordering::Relaxed), tail.loaded.load(Ordering::Relaxed))
+            }
+            None => (Vec::new(), 0, false),
         }
     };
     let log =
@@ -2106,16 +2259,17 @@ fn fork_output(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                     .when(f.detached, |d| {
                         d.child(div().flex().items_center().gap(px(7.)).child(charts::pulse(theme::success(), 0.0).size(px(12.))).child(
                             div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::success()).child(f.standing()),
-                        ))
-                    }),
-            )
-            .child(if !loaded {
-                blank("Reading the fork's log…", "").into_any_element()
-            } else if lines.iter().all(|l| l.trim().is_empty()) {
-                blank("This fork has printed nothing", "").into_any_element()
-            } else {
-                console(shell, cx, "fork-log", &shell.scroll_on("fork-log", &shell.fork_tail_scroll), lines.iter()).into_any_element()
-            });
+                        ),
+                    )
+                }),
+        )
+        .child(if !loaded {
+            blank("Reading the fork's log…", "").into_any_element()
+        } else if lines.iter().all(|l| l.trim().is_empty()) {
+            blank("This fork has printed nothing", "").into_any_element()
+        } else {
+            console(shell, cx, "fork-log", &shell.scroll_on("fork-log", &shell.fork_tail_scroll), lines.iter(), total, 0).into_any_element()
+        });
     div().flex_1().min_h_0().flex().flex_col().child(log)
 }
 
@@ -3344,22 +3498,24 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         .flex_1()
         .min_h_0()
         .flex()
-        .child(
-            div().w(px(LIST_W)).flex_none().h_full().flex().flex_col().border_r_1().border_color(theme::rule()).child(
-                div()
-                    .id("landing")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px(px(12.))
-                    .pb(px(20.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .children(list)
-                    .scrolled(&shell.scroll("landing")),
-            ),
-        )
+        .when(!wide(shell, w), |d| {
+            d.child(
+                div().w(px(LIST_W)).flex_none().h_full().flex().flex_col().border_r_1().border_color(theme::rule()).child(
+                    div()
+                        .id("landing")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .px(px(12.))
+                        .pb(px(20.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .children(list)
+                        .scrolled(&shell.scroll("landing")),
+                ),
+            )
+        })
         .child(div().flex_1().min_w_0().h_full().flex().flex_col().child(detail))
         .into_any_element()
 }

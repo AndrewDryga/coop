@@ -138,6 +138,7 @@ struct Conn {
 }
 
 struct Denial {
+    name: String,
     host: String,
     kind: String,
     reason: String,
@@ -154,6 +155,7 @@ struct Record {
     mode: String,
     conns: Vec<Conn>,
     denials: Vec<Denial>,
+    refusals: Refusals,
     sent: u64,
     recv: u64,
     totals: NetTotals,
@@ -488,13 +490,13 @@ fn publish(parts: &Parts, w: &mut World) {
     for id in &parts.focus {
         let Some(r) = parts.records.get(id).filter(|r| r.live) else { continue };
         let mut hosts: Vec<(&str, usize, Option<SystemTime>)> = Vec::new();
-        for d in r.denials.iter().filter(|d| d.reason == "unapproved_name") {
-            match hosts.iter_mut().find(|h| h.0 == d.host) {
+        for d in r.denials.iter().filter(|d| d.reason == "unapproved_name" && !d.name.is_empty()) {
+            match hosts.iter_mut().find(|h| h.0 == d.name) {
                 Some(h) => {
                     h.1 += 1;
                     h.2 = h.2.max(d.at);
                 }
-                None => hosts.push((&d.host, 1, d.at)),
+                None => hosts.push((&d.name, 1, d.at)),
             }
         }
         for (host, count, at) in hosts {
@@ -750,6 +752,7 @@ fn publish(parts: &Parts, w: &mut World) {
         let aside = si >= primary;
         net.sources.push(NetSource {
             totals: r.totals,
+            refusals: r.refusals.clone(),
             aside,
             record: r.id.clone(),
             name,
@@ -826,7 +829,7 @@ fn publish(parts: &Parts, w: &mut World) {
         }
         for d in &r.denials {
             let reason = plain_reason(&d.reason);
-            let proto = if d.kind.starts_with("dns") { "DNS" } else { "TLS" };
+            let proto = d.kind.as_str();
             let i = link_to(&mut net, &d.host, 0, proto, Verdict::Blocked, "Blocked", &reason);
             let link = &mut net.links[i];
             link.conns += 1;
@@ -959,6 +962,24 @@ fn open_decision(task: &Value) -> Option<OpenDecision> {
     Some(open)
 }
 
+// Status can also report queues outside this checkout for assigned work.
+fn destinations(project: &str, queues: &[Value]) -> Vec<(String, bool)> {
+    queues
+        .iter()
+        .filter_map(|q| {
+            let label = q["label"].as_str()?;
+            let path = Path::new(label);
+            if label.is_empty()
+                || !path.components().all(|p| matches!(p, std::path::Component::Normal(_)))
+                || Path::new(project).join(path) != Path::new(q["root"].as_str()?)
+            {
+                return None;
+            }
+            Some((label.to_owned(), text(q, "error").is_empty() && q["counts"].is_object()))
+        })
+        .collect()
+}
+
 pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
     let mut counts = [0u32; 4];
     for q in list(v, "queues") {
@@ -1056,22 +1077,28 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
 
 /// A backlog idea and a task can have the same folder name in two queues.
 /// Keep the common, unambiguous ids usable in links and commit trailers.
-fn qualify_cards(tasks: &mut [Task], backlog: &mut [Task], status: &Value, runs: &mut [Running]) {
+fn qualify_collisions(tasks: &mut [Task], backlog: &mut [Task]) -> HashSet<String> {
     let mut seen = HashSet::new();
     let mut collisions = HashSet::new();
     for t in tasks.iter().chain(backlog.iter()) {
-        if !seen.insert(t.id.as_str()) {
-            collisions.insert(t.id.clone());
+        let id = task_target(&t.id).1;
+        if !seen.insert(id) {
+            collisions.insert(id.to_owned());
         }
     }
     if collisions.is_empty() {
-        return;
+        return collisions;
     }
     for t in tasks.iter_mut().chain(backlog.iter_mut()) {
         if collisions.contains(&t.id) && !t.more.queue.is_empty() {
             t.id = format!("{}/{}", t.more.queue, t.id);
         }
     }
+    collisions
+}
+
+fn qualify_cards(tasks: &mut [Task], backlog: &mut [Task], status: &Value, runs: &mut [Running]) {
+    let collisions = qualify_collisions(tasks, backlog);
     // Runs carry the bare id. Only Coop's validated execution binding can say
     // which of the identically named cards is actually being worked on.
     for t in list(status, "tasks").iter().filter(|t| t["id"].as_str().is_some_and(|id| collisions.contains(id))) {
@@ -1212,6 +1239,15 @@ fn read_worktree(live: &Live, path: &str) {
             });
         }
     });
+}
+
+/// An add can race the next snapshot, and another queue can own the same bare ID.
+pub fn insert_created(p: &mut Project, task: Task) {
+    let list = if task.more.backlog { &mut p.backlog } else { &mut p.tasks };
+    if !list.iter().any(|t| t.path == task.path) {
+        list.push(task);
+        qualify_collisions(&mut p.tasks, &mut p.backlog);
+    }
 }
 
 /// Shows a change the window has just asked coop for, without waiting for coop's next report,
@@ -1423,6 +1459,17 @@ fn parse_record(v: &Value, project: &str) -> Option<Record> {
     let mut r = Record {
         id,
         project: project.to_string(),
+        refusals: Refusals {
+            session: text(&receipt, "session_id"),
+            started: time_of(&receipt, "started_at"),
+            through: time_of(observed, "as_of"),
+            dns: count("denied_dns_queries", "guard_denials"),
+            tls: count("denied_tls_connections", "guard_denials"),
+            packets: count("denied_packets", "kernel_packets"),
+            guard_lower: coverage["guard_denials"]["status"] != "exact",
+            packets_lower: coverage["kernel_packets"]["status"] != "exact",
+            ..Default::default()
+        },
         session: text(&receipt, "session_id"),
         started: parse_time(&text(&receipt, "started_at")),
         live: !flag(observed, "terminal") && text(&receipt, "finality") != "final",
@@ -1453,7 +1500,50 @@ fn parse_record(v: &Value, project: &str) -> Option<Record> {
         });
     }
     for d in list(observed, "denials") {
-        r.denials.push(Denial { host: text(d, "name"), kind: text(d, "kind"), reason: text(d, "reason"), at: parse_time(&text(d, "at")) });
+        let reason = text(d, "reason");
+        let kind = match text(d, "kind").as_str() {
+            "dns_denied" => "DNS".into(),
+            "tls_denied" => "TLS".into(),
+            "ssh_denied" => "SSH".into(),
+            "direct_tcp_attempt" => "TCP".into(),
+            "admission_failed" => "Admission".into(),
+            "" => "Unknown".into(),
+            other => other.replace('_', " "),
+        };
+        let name = text(d, "name");
+        let mut host = if name.is_empty() { text(d, "peer") } else { name.clone() };
+        let mut port = u16::try_from(number(d, "port")).unwrap_or_default();
+        if name.is_empty()
+            && let Ok(addr) = host.parse::<std::net::SocketAddr>()
+        {
+            host = addr.ip().to_string();
+            if port == 0 {
+                port = addr.port();
+            }
+        }
+        let unnamed = host.is_empty();
+        if unnamed {
+            let id = text(d, "destination_id");
+            host = if !id.is_empty() {
+                format!("Name withheld · {id}")
+            } else if matches!(
+                (kind.as_str(), reason.as_str()),
+                ("TLS", "tls_direct_dial_refused") | ("DNS", "dns_query_invalid") | ("SSH", "ssh_request_invalid")
+            ) {
+                "Local gateway".into()
+            } else {
+                "Unknown destination".into()
+            };
+        }
+        let target = Refused {
+            host: host.clone(),
+            unnamed,
+            kind: kind.clone(),
+            reason: if reason.is_empty() { "Reason unavailable".into() } else { reason.replace('_', " ") },
+            port,
+        };
+        *r.refusals.groups.entry(target).or_default() += 1;
+        r.denials.push(Denial { name, host, kind, reason, at: time_of(d, "at") });
     }
     Some(r)
 }
@@ -1830,6 +1920,8 @@ fn refresh_credentials(previous: &str, mut fresh: Value, usage: &mut [Provider])
                 if ["sign_in", "source", "refreshed_at"].iter().any(|k| was.map(|a| &a[*k]) != now.map(|a| &a[*k])) {
                     account.ok = true;
                     account.limits.clear();
+                    account.limits_read = None;
+                    account.cached = false;
                     account.facts.clear();
                     account.command = None;
                 }
@@ -1837,6 +1929,29 @@ fn refresh_credentials(previous: &str, mut fresh: Value, usage: &mut [Provider])
         }
     }
     (fresh.to_string(), partial)
+}
+
+// The CLI has no per-account observation timestamp. Stamp only a successful
+// limits result and persist it with the cached row, never with the credentials.
+fn usage_snapshot(out: &str, previous: &[Provider], at: SystemTime) -> String {
+    let mut report: Value = serde_json::from_str(out).unwrap_or_default();
+    let Some(rows) = report["accounts"].as_array_mut() else { return out.to_owned() };
+    let mut reads: HashMap<_, _> = previous
+        .iter()
+        .flat_map(|p| p.accounts.iter().filter_map(move |a| a.limits_read.map(|at| ((p.name.to_lowercase(), a.name.clone()), unix(at)))))
+        .collect();
+    for row in rows.iter_mut().filter(|r| r.is_object() && !flag(r, "shared")) {
+        let last = reads.remove(&(text(row, "agent"), text(row, "account")));
+        let good = !list(row, "limits").is_empty() && text(row, "limits_error").is_empty() && text(row, "login").is_empty();
+        row["desktop_read_at"] = serde_json::json!(if good { Some(unix(at)) } else { last });
+    }
+    // A provider can omit an account altogether. Keep its last read without
+    // carrying forward its limit or changing this report's spending totals.
+    for ((agent, account), last) in reads {
+        rows.push(serde_json::json!({"agent":agent,"account":account,"desktop_read_at":last,
+            "desktop_missing":true,"limits_error":"No usage result for this account"}));
+    }
+    report.to_string()
 }
 
 fn accounts_loop(live: Arc<Live>) {
@@ -1862,6 +1977,9 @@ fn accounts_loop(live: Arc<Live>) {
     {
         let (providers, total) = parse_usage(&u);
         usage = providers;
+        for a in usage.iter_mut().flat_map(|p| &mut p.accounts) {
+            a.cached = true;
+        }
         creds = parse_credentials(&c);
         last_credentials = c;
         let merged = merge_accounts(&creds, usage.clone());
@@ -1884,6 +2002,8 @@ fn accounts_loop(live: Arc<Live>) {
             let (out, partial) = refresh_credentials(&last_credentials, value, &mut usage);
             if out != last_credentials {
                 usage_at = None;
+                // Never pair the old cached limits with a replacement credential after a restart.
+                keep("usage.json", "{}");
                 keep("credentials.json", &out);
                 last_credentials.clone_from(&out);
             }
@@ -1904,6 +2024,7 @@ fn accounts_loop(live: Arc<Live>) {
         if usage_at.is_none_or(|t| t.elapsed() > Duration::from_secs(300)) {
             usage_at = Some(Instant::now());
             if let Some(out) = live.coop(&["usage", "--json"], None).filter(|o| valid_list(o, "accounts")) {
+                let out = usage_snapshot(&out, &usage, SystemTime::now());
                 keep("usage.json", &out);
                 let (providers, total) = parse_usage(&out);
                 usage = providers;
@@ -1915,8 +2036,12 @@ fn accounts_loop(live: Arc<Live>) {
                     parts.note("usage", None);
                 });
             } else {
+                for a in usage.iter_mut().flat_map(|p| &mut p.accounts) {
+                    a.cached = true;
+                }
                 live.update(|parts| {
                     parts.usage_loaded = true;
+                    parts.providers = merge_accounts(&creds, usage.clone());
                     parts.note("usage", Some("Usage unavailable. Any figures shown are from the last successful read.".into()));
                 });
             }
@@ -2394,52 +2519,46 @@ pub fn editor_name() -> String {
     "your editor".into()
 }
 
-/// Follows a fork's loop output (`coop fork logs <name> --follow`) into `lines`, the last 600 kept,
-/// until `stop` is set. `loaded` is set once what the log already held has had time to arrive.
-pub fn follow_fork_log(dir: &str, name: &str, lines: &std::sync::Mutex<Vec<String>>, loaded: &AtomicBool, stop: &AtomicBool) {
-    use std::io::BufRead;
-    let spawned = Command::new(find("coop"))
-        .args(["fork", "logs", name, "--follow"])
-        .current_dir(dir)
-        .env("PATH", child_path())
-        .env("NO_COLOR", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
-    let Ok(mut child) = spawned else {
-        *lines.lock().unwrap_or_else(|e| e.into_inner()) = vec!["Could not run coop fork logs.".to_string()];
-        return loaded.store(true, Ordering::Relaxed);
+/// Read both streams through one pipe to keep the order in which lines arrived.
+/// Polling a fixed-size tail loses the count as soon as it fills up.
+pub fn follow_log(mut command: Command, tail: &LogTail, limit: usize) {
+    let spawn = move || -> std::io::Result<_> {
+        let (read, write) = std::io::pipe()?;
+        let child =
+            command.env("PATH", child_path()).env("NO_COLOR", "1").stdin(Stdio::null()).stdout(write.try_clone()?).stderr(write).spawn()?;
+        // The parent must release both writers for the reader to see EOF.
+        drop(command);
+        Ok((child, read))
+    };
+    let (mut child, read) = match spawn() {
+        Ok(pair) => pair,
+        Err(err) => {
+            *tail.lines.lock().unwrap_or_else(|e| e.into_inner()) = vec![format!("Could not open the log: {err}")];
+            return tail.loaded.store(true, Ordering::Relaxed);
+        }
     };
     std::thread::scope(|scope| {
-        let pipes: Vec<Box<dyn std::io::Read + Send>> = [
-            child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
-            child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        for pipe in pipes {
-            scope.spawn(move || {
-                for line in std::io::BufReader::new(pipe).lines().map_while(Result::ok) {
-                    let mut all = lines.lock().unwrap_or_else(|e| e.into_inner());
-                    all.push(plain_line(&line));
-                    let over = all.len().saturating_sub(600);
-                    all.drain(..over);
-                }
-            });
-        }
-        let started = std::time::Instant::now();
-        while !stop.load(Ordering::Relaxed) && child.try_wait().ok().flatten().is_none() {
+        scope.spawn(move || {
+            for bytes in BufReader::new(read).split(b'\n').map_while(Result::ok) {
+                let line = plain_line(&String::from_utf8_lossy(&bytes));
+                let mut lines = tail.lines.lock().unwrap_or_else(|e| e.into_inner());
+                lines.push(line);
+                tail.completed.fetch_add(1, Ordering::Relaxed);
+                let over = lines.len().saturating_sub(limit);
+                lines.drain(..over);
+            }
+        });
+        let started = Instant::now();
+        while !tail.stop.load(Ordering::Relaxed) && matches!(child.try_wait(), Ok(None)) {
             if started.elapsed() > Duration::from_millis(400) {
-                loaded.store(true, Ordering::Relaxed);
+                tail.loaded.store(true, Ordering::Relaxed);
             }
             std::thread::sleep(Duration::from_millis(100));
         }
-        loaded.store(true, Ordering::Relaxed);
         let _ = child.kill();
         let _ = child.wait();
     });
+    tail.loaded.store(true, Ordering::Relaxed);
 }
 
 // ---- coop's JSON forms ----
@@ -2543,7 +2662,11 @@ fn parse_usage(out: &str) -> (Vec<Provider>, Option<String>) {
         };
         let spend = &row["spend_30_days"];
         // The CLI includes a shared row even when there is no shared history store.
-        if !flag(row, "shared") || flag(spend, "available") || flag(spend, "partial") || number(spend, "unpriced_requests") > 0 {
+        if (!flag(row, "shared") && !flag(row, "desktop_missing"))
+            || flag(spend, "available")
+            || flag(spend, "partial")
+            || number(spend, "unpriced_requests") > 0
+        {
             sums[index].add(spend);
             total.add(spend);
         }
@@ -2553,6 +2676,7 @@ fn parse_usage(out: &str) -> (Vec<Provider>, Option<String>) {
         let mut own = Spend::default();
         own.add(spend);
         let mut account = Account { name: text(row, "account"), ok: true, estimate: own.label(), ..Default::default() };
+        account.limits_read = row["desktop_read_at"].as_u64().and_then(|s| SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(s)));
         if let Some(n) = row["reset_credits"]["available"].as_u64() {
             account.facts.push(("Reset credits".into(), n.to_string()));
         }
@@ -2579,6 +2703,7 @@ fn parse_usage(out: &str) -> (Vec<Provider>, Option<String>) {
             account.command = Some(login);
         }
         if !error.is_empty() {
+            account.limits.clear();
             account.facts.push(("Limits".to_string(), error));
         }
         providers[index].accounts.push(account);
@@ -2721,6 +2846,7 @@ fn apply_document(live: &Live, path: &str, line: &str, v: Value, persist: bool) 
                 p.project.tasks = tasks.into();
                 p.project.counts = counts;
             }
+            p.project.queues = destinations(path, queues);
             p.project.task_warning = if unavailable {
                 Some("Tasks unavailable. Any cards shown are from the previous read.".into())
             } else if missing > 0 {
@@ -3087,6 +3213,8 @@ fn backlog_from(v: &Value) -> Vec<Task> {
 /// What a command in the window's console has printed, and how it ended.
 #[derive(Default)]
 pub struct ConsoleText {
+    pub completed: usize,
+    pub revision: usize,
     pub lines: Vec<String>,
     /// The line still being written, such as a question that waits for an answer.
     pub partial: String,
@@ -3108,6 +3236,7 @@ impl ConsoleText {
     /// sequences are left out, a carriage return starts the line again, and a backspace takes
     /// one character back.
     pub fn feed(&mut self, text: &str) {
+        self.revision = self.revision.wrapping_add(1);
         for c in text.chars() {
             match (self.escape, c) {
                 (0, '\u{1b}') => self.escape = 1,
@@ -3127,6 +3256,7 @@ impl ConsoleText {
                 (3, '\u{1b}') => self.escape = 1,
                 (3, _) => {}
                 (_, '\n') => {
+                    self.completed += 1;
                     self.lines.push(std::mem::take(&mut self.partial));
                     self.styles.push(std::mem::take(&mut self.partial_styles));
                     self.returned = false;
@@ -3352,6 +3482,108 @@ pub fn round_diff(dir: &str, since: &str, fork: &str) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn destinations_include_empty_queues_and_revalidate_the_saved_choice() {
+        let list = json!([
+            {"root":"/p/.agent/tasks", "label":".agent/tasks", "counts":{}},
+            {"root":"/p/web/.agent/tasks", "label":"web/.agent/tasks", "counts":{}},
+            {"root":"/p/api/.agent/tasks","label":"api/.agent/tasks","error":"missing"},
+            {"root":"/other/.agent/tasks","label":"other/.agent/tasks","counts":{}},
+            {"root":"/p/../outside","label":"../outside","counts":{}}
+        ]);
+        let p = Project { queues: destinations("/p", list.as_array().unwrap()), ..Default::default() };
+        assert_eq!(p.queues.len(), 3);
+        assert_eq!(p.preferred_queue(Some(&"web/.agent/tasks".into())).as_deref(), Some("web/.agent/tasks"));
+        assert_eq!(p.preferred_queue(Some(&"api/.agent/tasks".into())).as_deref(), Some(".agent/tasks"));
+    }
+
+    #[test]
+    fn refusal_details_count_attempts_not_packets_or_placeholder_hosts() {
+        let record = parse_record(
+            &json!({
+            "receipt":{"session_id":"s","started_at":"2026-12-11T10:00:00Z"},
+            "observed":{"run_id":"r","as_of":"2026-12-11T10:30:00Z",
+            "coverage":{"guard_denials":{"status":"exact"},"kernel_packets":{"status":"lower-bound"}},
+            "counters":{"denied_dns_queries":"7","denied_packets":41},
+            "denials":[
+                {"kind":"dns_denied","name":"example.org","reason":"unapproved_name"},
+                {"kind":"dns_denied","name":"example.org","reason":"unapproved_name"},
+                {"kind":"tls_denied","name":"example.org","reason":"wrong_port","port":443},
+                {"kind":"tls_denied","peer":"[::1]:443","reason":"unapproved_name"},
+                {"kind":"tls_denied","peer":"[::1]:8443","reason":"wrong_port"},
+                {"kind":"dns_denied","reason":"unapproved_name"}
+            ]}}),
+            "p",
+        )
+        .unwrap();
+        let r = &record.refusals;
+        assert_eq!((r.session.as_str(), r.dns, r.tls, r.packets), ("s", Some(7), None, Some(41)));
+        assert!(r.packets_lower && !r.guard_lower && r.started.unwrap() < r.through.unwrap());
+        assert!(record.denials[3].name.is_empty());
+        assert_eq!(r.groups.len(), 5);
+        let mut w = World::default();
+        w.net.sources.push(NetSource { record: "r".into(), project: "p".into(), refusals: record.refusals, ..Default::default() });
+        w.net.sources.push(NetSource { record: "other".into(), aside: true, ..w.net.sources[0].clone() });
+        let scope = Scope::default();
+        let sources = w.sources_in(&scope);
+        let counts = w.network_counts(&scope, &sources);
+        assert_eq!((counts.attempts.as_str(), counts.hosts.as_str()), ("6", "2"));
+        w.net.runs.push(NetRun { id: "loading".into(), project: "p".into(), live: true, started: SystemTime::now() });
+        let counts = w.network_counts(&scope, &sources);
+        assert_eq!(counts.attempts, "≥ 6");
+        assert_eq!(counts.allowed, "—");
+    }
+
+    #[test]
+    fn failed_or_missing_limits_keep_the_last_read_without_entering_the_average() {
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
+        let mut report = json!({"accounts":[
+            {"agent":"codex","account":"one","limits":[{"name":"day","used_percent":10},{"name":"week","used_percent":60}]},
+            {"agent":"codex","account":"two","limits":[{"used_percent":30}]},
+            {"agent":"codex","account":"three","limits":[{"used_percent":80}]}
+        ]});
+        let (before, _) = parse_usage(&usage_snapshot(&report.to_string(), &[], at));
+        report["accounts"][1]["limits_error"] = json!("timeout");
+        report["accounts"].as_array_mut().unwrap().pop();
+        let now = at + Duration::from_secs(300);
+        let (providers, _) = parse_usage(&usage_snapshot(&report.to_string(), &before, now));
+        let w = World { providers, ..Default::default() };
+        let a = &w.providers[0].accounts;
+        assert_eq!(a[0].tightest().unwrap().label, "week");
+        assert_eq!(a.iter().map(|a| a.limits_read).collect::<Vec<_>>(), [Some(now), Some(at), Some(at)]);
+        assert_eq!((w.quota().remaining(), w.quota().unknown), (Some(40.), 2));
+    }
+
+    #[test]
+    fn log_tail_counts_lines_after_the_oldest_are_evicted() {
+        let tail = LogTail::default();
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "echo old; echo warning >&2; echo last"]);
+        follow_log(command, &tail, 2);
+        assert_eq!(tail.completed.load(Ordering::Relaxed), 3);
+        assert_eq!(*tail.lines.lock().unwrap(), ["warning", "last"]);
+    }
+
+    #[test]
+    fn terminal_counts_complete_lines_across_redraws_and_buffer_rotation() {
+        let mut text = ConsoleText::default();
+        text.feed(&"line\n".repeat(2003));
+        text.feed("10%\r90%");
+        assert_eq!((text.completed, text.lines.len(), text.partial.as_str()), (2003, 2000, "90%"));
+        text.feed("\r\n");
+        assert_eq!(text.completed, 2004);
+    }
+
+    #[test]
+    fn backlog_scaffold_keeps_title_and_labels_after_the_cli_instructions() {
+        let header = task_header(
+            "<!-- Describe the work before changing code.\n     Format and examples: README.md -->\n---\ntitle: Check backlog\nlabels: [web]\n---\n",
+        );
+        assert_eq!(header.first().map(|f| f.1.as_str()), Some("Check backlog"));
+        assert_eq!(header_labels(&header), ["web"]);
+        assert!(task_header("Task body\n---\ntitle: a later divider\n---\n").is_empty());
+    }
 
     #[test]
     fn snapshot_uses_the_open_question_and_only_unmet_waits() {

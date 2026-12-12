@@ -596,6 +596,18 @@ pub struct OpState {
     pub json: Option<String>,
 }
 
+/// A bounded window on one command. The number printed keeps growing even
+/// when older lines rotate out of the buffer.
+#[derive(Default)]
+pub struct LogTail {
+    pub container: String,
+    pub role: String,
+    pub lines: Mutex<Vec<String>>,
+    pub completed: std::sync::atomic::AtomicUsize,
+    pub loaded: AtomicBool,
+    pub stop: AtomicBool,
+}
+
 /// Removes color codes and keeps what a line showed last, for output written
 /// for a terminal.
 pub fn plain_line(raw: &str) -> String {
@@ -653,6 +665,8 @@ pub struct Project {
     /// Todo, in progress, blocked, done. Kept apart from `tasks` because the
     /// demo and partial snapshots can contain fewer cards than the queue total.
     pub counts: [u32; 4],
+    /// Relative queue paths, including empty queues. False for unreadable roots.
+    pub queues: Vec<(String, bool)>,
     pub task_warning: Option<String>,
     pub status_problems: Vec<String>,
     pub background_loop: Option<bool>,
@@ -789,9 +803,69 @@ impl NetTotals {
     }
 }
 
+/// Detail rows and kernel counters measure different events. In particular
+/// several packets may belong to the same refused connection.
+#[derive(Clone, Default)]
+pub struct Refusals {
+    pub session: String,
+    pub started: Option<SystemTime>,
+    pub through: Option<SystemTime>,
+    pub groups: std::collections::BTreeMap<Refused, usize>,
+    pub dns: Option<u64>,
+    pub tls: Option<u64>,
+    pub packets: Option<u64>,
+    pub guard_lower: bool,
+    pub packets_lower: bool,
+}
+
+#[derive(Clone, Default, Eq, PartialEq, Ord, PartialOrd)]
+pub struct Refused {
+    pub host: String,
+    pub reason: String,
+    pub kind: String,
+    pub port: u16,
+    pub unnamed: bool,
+}
+
+impl Refusals {
+    pub fn counts<'a>(sources: impl Iterator<Item = &'a NetSource>) -> (usize, usize) {
+        let mut hosts = std::collections::HashSet::new();
+        let mut attempts = 0;
+        for source in sources {
+            for (target, n) in &source.refusals.groups {
+                attempts += n;
+                if !target.unnamed {
+                    hosts.insert(&target.host);
+                }
+            }
+        }
+        (attempts, hosts.len())
+    }
+}
+
+/// Counts from retained details, shared by Overview and Network.
+pub struct NetworkCounts {
+    pub allowed: String,
+    pub attempts: String,
+    pub hosts: String,
+    pub has_blocks: bool,
+    pub missing: bool,
+}
+
+pub fn recorded(value: u64, available: bool, partial: bool) -> String {
+    if !available || (partial && value == 0) {
+        "—".into()
+    } else if partial {
+        format!("≥ {}", fmt_count(value))
+    } else {
+        fmt_count(value)
+    }
+}
+
 /// A box that sends traffic through the filter.
 #[derive(Clone, Default)]
 pub struct NetSource {
+    pub refusals: Refusals,
     pub totals: NetTotals,
     /// A record opened from the list of runs: shown in its own panel, not on the page.
     pub aside: bool,
@@ -972,6 +1046,9 @@ pub struct Account {
     pub status: String,
     pub default: bool,
     pub limits: Vec<Limit>,
+    /// Last successful provider limit result observed by this desktop.
+    pub limits_read: Option<SystemTime>,
+    pub cached: bool,
     pub facts: Vec<(String, String)>,
     pub estimate: Option<String>,
     pub command: Option<String>,
@@ -1726,6 +1803,29 @@ impl World {
     /// Indexes of the boxes whose traffic the scope includes.
     pub fn sources_in(&self, scope: &Scope) -> Vec<usize> {
         self.net.sources.iter().enumerate().filter(|(_, s)| !s.aside && scope.has_run(&s.project, &s.run)).map(|(i, _)| i).collect()
+    }
+
+    pub fn network_counts(&self, scope: &Scope, sources: &[usize]) -> NetworkCounts {
+        let shown = || sources.iter().map(|&i| &self.net.sources[i]);
+        let missing = scope.run.is_none()
+            && self.net.runs.iter().any(|r| r.live && scope.has_project(&r.project) && !shown().any(|s| s.record == r.id));
+        let partial = missing || shown().any(|s| s.totals.incomplete);
+        let allowed = self
+            .net
+            .links
+            .iter()
+            .filter(|l| sources.contains(&l.src) && self.net.dests.get(l.dst).is_some_and(|d| d.verdict == Verdict::Allowed))
+            .map(|l| l.conns as u64)
+            .sum();
+        let (attempts, hosts) = Refusals::counts(shown());
+        let count = |n| recorded(n, !sources.is_empty(), partial);
+        NetworkCounts {
+            allowed: count(allowed),
+            attempts: count(attempts as u64),
+            hosts: count(hosts as u64),
+            has_blocks: attempts > 0,
+            missing,
+        }
     }
 
     /// Commits that closed a task per day, for the projects in scope.
@@ -2670,6 +2770,15 @@ impl Task {
 }
 
 impl Project {
+    pub fn preferred_queue(&self, last: Option<&String>) -> Option<String> {
+        self.queues
+            .iter()
+            .filter(|(_, ok)| *ok)
+            .map(|(path, _)| path)
+            .min_by_key(|path| (Some(*path) != last, path.as_str() != ".agent/tasks"))
+            .cloned()
+    }
+
     /// Open queues are complete. The archive may contain only its newest tasks.
     pub fn recount(&mut self) {
         let mut counts = [0; 4];
@@ -2726,7 +2835,13 @@ impl Project {
 
 /// The `key: value` lines of a task file's "---" header.
 pub fn task_header(task_md: &str) -> Vec<(String, String)> {
-    let Some(after) = task_md.trim_start().strip_prefix("---\n") else { return Vec::new() };
+    // A title-only add starts with Coop's instructions for filling in the task.
+    let mut start = task_md.trim_start();
+    while let Some(comment) = start.strip_prefix("<!--") {
+        let Some((_, rest)) = comment.split_once("-->") else { return Vec::new() };
+        start = rest.trim_start();
+    }
+    let Some(after) = start.strip_prefix("---\n") else { return Vec::new() };
     let Some(end) = after.find("\n---") else { return Vec::new() };
     after[..end]
         .lines()

@@ -225,17 +225,6 @@ pub const CONSOLE_H: f32 = 320.;
 /// The strip of console tabs under the page, shown while any console exists.
 pub const CONSOLE_TABS_H: f32 = 34.;
 
-/// The end of one container's log, re-read while its panel is open.
-#[derive(Default)]
-pub struct LogTail {
-    pub container: String,
-    pub role: String,
-    pub lines: std::sync::Mutex<Vec<String>>,
-    /// Set once the log has been read for the first time.
-    pub loaded: std::sync::atomic::AtomicBool,
-    stop: std::sync::atomic::AtomicBool,
-}
-
 /// One part of a command the window runs: a line to print, a command to run
 /// in a folder, or both.
 pub struct Step {
@@ -277,7 +266,23 @@ type ParsedMessages = HashMap<(usize, usize), (usize, Rc<Vec<crate::markdown::Bl
 type Snippet = (Vec<(u32, String, bool)>, Option<usize>);
 type Mentions = HashMap<(usize, usize), (u64, Rc<crate::markdown::Rich>)>;
 
+/// The same snapshot keeps a hidden form and identifies exactly what a save acknowledged.
+#[derive(PartialEq)]
+struct TaskDraft {
+    opened: std::time::Instant,
+    project: Option<String>,
+    destination: Option<(String, String)>,
+    text: Vec<String>,
+    labels: Vec<String>,
+    subtasks: Vec<String>,
+    files: Vec<std::path::PathBuf>,
+    priority: &'static str,
+    backlog: bool,
+}
+
 pub struct Shell {
+    pub quota_open: bool,
+    pub denials_open: bool,
     /// The project whose access request is open in the side panel of the Network page.
     pub approval: Option<String>,
     /// The blocked host open beside the Network page, as (project, host), and what coop said.
@@ -352,6 +357,10 @@ pub struct Shell {
     /// acceptance and approach fields.
     pub creating: bool,
     pub create_project: Option<String>,
+    pub create_destination: Option<(String, String)>,
+    queue_choices: HashMap<String, String>,
+    task_drafts: Vec<TaskDraft>,
+    draft_opened: std::time::Instant,
     pub create_inputs: Vec<gpui::Entity<crate::input::TextInput>>,
     /// The field in the open task's panel that adds a label.
     pub label_input: gpui::Entity<crate::input::TextInput>,
@@ -438,8 +447,6 @@ pub struct Shell {
     pub review: Option<Arc<ForkReview>>,
     /// The screenshots the open fork's tasks hold, read from the fork's own task folders.
     pub fork_shots: Vec<String>,
-    /// The open container log stays at its end as lines arrive.
-    pub tail_follow: Cell<bool>,
     /// The files in the artifacts/ folders of the open fork's tasks.
     pub fork_files: Vec<String>,
     /// A small picture of each artifact Quick Look could draw, by the file's path. A file that
@@ -596,6 +603,9 @@ pub struct Shell {
     /// Which files were folded when the list was last laid out, and the diff row at its top then.
     pub diff_folds: Cell<u64>,
     pub diff_top: Cell<Option<usize>>,
+    pub diff_jump: Cell<Option<usize>>,
+    pub diff_anchor: Rc<Cell<Option<usize>>>,
+    pub wide_diff: bool,
     /// Forks whose agent was asked for changes, as (project, fork).
     pub asked: HashMap<(String, String), Asked>,
     /// What the open fork looked like when its review was read.
@@ -617,7 +627,6 @@ pub struct Shell {
     pub check_runs: HashMap<(bool, String, String), Arc<Op>>,
     /// The step whose output the Checks tab shows, when one was clicked.
     pub step: Option<String>,
-    /// The open fork's loop output, re-read while its Activity tab shows.
     /// The card being dragged on the Tasks board, and the width of the cards there.
     pub drag_task: Rc<RefCell<Option<(String, String)>>>,
     pub card_w: Rc<Cell<f32>>,
@@ -630,18 +639,14 @@ pub struct Shell {
     pub console_input: gpui::Entity<crate::input::TextInput>,
     /// What the console printed, as text that can be selected and copied.
     console_text: gpui::Entity<crate::input::TextInput>,
-    output_fields: RefCell<HashMap<&'static str, gpui::Entity<crate::input::TextInput>>>,
+    pub(super) output_fields: RefCell<HashMap<&'static str, gpui::Entity<crate::input::TextInput>>>,
     pub console_scroll: ScrollHandle,
     console_seen: Cell<usize>,
-    /// The console's view stays at the end of its output. A scroll up stops that.
-    console_follow: Cell<bool>,
     console_focus: Cell<bool>,
+    /// The open fork's loop output, read while its Output tab shows.
     pub fork_tail: Option<Arc<LogTail>>,
     pub fork_tail_scroll: ScrollHandle,
-    /// The fork whose log is showing, and how many more frames to hold the
-    /// log at its end after it opened.
     fork_log_for: Option<(String, String)>,
-    fork_log_pin: u8,
     seeded: bool,
     pub log_scroll: ScrollHandle,
     /// The container whose log is open on the Boxes page.
@@ -903,6 +908,9 @@ impl Shell {
             scope_was: None,
             diff_folds: Cell::new(0),
             diff_top: Cell::new(None),
+            diff_jump: Cell::new(None),
+            diff_anchor: Rc::default(),
+            wide_diff: false,
             review_sent: HashMap::new(),
             review_rounds: HashMap::new(),
             round: None,
@@ -914,6 +922,8 @@ impl Shell {
             diff_files: RefCell::new((0, Arc::new(Vec::new()))),
             review_note,
             scrolls: RefCell::new(HashMap::new()),
+            quota_open: false,
+            denials_open: false,
             approval: None,
             approve: None,
             subtask_input,
@@ -942,6 +952,13 @@ impl Shell {
             show_backlog: false,
             creating: false,
             create_project: None,
+            create_destination: None,
+            queue_choices: std::fs::read(live::state_file().with_file_name("task-queues.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_default(),
+            task_drafts: Vec::new(),
+            draft_opened: std::time::Instant::now(),
             create_inputs,
             run_target,
             run_account,
@@ -984,7 +1001,6 @@ impl Shell {
             landing: None,
             review: None,
             fork_shots: Vec::new(),
-            tail_follow: Cell::new(true),
             fork_files: Vec::new(),
             thumbs: HashMap::new(),
             quick_look: None,
@@ -1019,12 +1035,10 @@ impl Shell {
             output_fields: RefCell::new(HashMap::new()),
             console_scroll: ScrollHandle::new(),
             console_seen: Cell::new(0),
-            console_follow: Cell::new(true),
             console_focus: Cell::new(false),
             fork_tail: None,
             fork_tail_scroll: ScrollHandle::new(),
             fork_log_for: None,
-            fork_log_pin: 0,
             seeded: false,
             log_scroll: ScrollHandle::new(),
             tail: None,
@@ -1151,7 +1165,7 @@ impl Shell {
                 self.docs = None;
             }
         }
-        self.creating = false;
+        self.hide_create(cx);
         self.page = place.page;
         self.scope = place.scope;
         self.reconcile_scope(cx);
@@ -1739,13 +1753,14 @@ impl Shell {
 
     /// Opens the task `create_task` asked for once the world lists it.
     fn open_listed(&mut self, cx: &mut Context<Self>) {
-        let Some((project, id, asked)) = self.open_when_listed.clone() else { return };
+        let Some((project, path, asked)) = self.open_when_listed.clone() else { return };
         let listed = {
             let shared = self.shared().clone();
             let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
-            world.project(&project).is_some_and(|p| p.find_task(&id).is_some())
+            let folder = path.strip_suffix("/task.md").unwrap_or(&path);
+            world.project(&project).and_then(|p| p.tasks.iter().chain(p.backlog.iter()).find(|t| t.path == folder)).map(|t| t.id.clone())
         };
-        if listed {
+        if let Some(id) = listed {
             self.open_when_listed = None;
             self.open_task(&project, &id, cx);
         } else if now() - asked > 20.0 {
@@ -2049,7 +2064,8 @@ impl Shell {
         self.switch_agent(None, cx);
         self.console = Some(console);
         self.console_seen.set(usize::MAX);
-        self.console_follow.set(true);
+        self.scrolls.get_mut().remove("console-output");
+        self.console_text.update(cx, |f, cx| f.set_text("", cx));
         self.console_input.update(cx, |i, cx| i.set_text("", cx));
         self.sync_console(cx);
         cx.notify();
@@ -2577,7 +2593,14 @@ impl Shell {
         let Some(console) = self.console.clone() else { return };
         let (shown, spans) = {
             let text = console.text.lock().unwrap_or_else(|e| e.into_inner());
-            let skip = (text.lines.len() + 1).saturating_sub(800);
+            let scroll = self.scroll_on("console-output", &self.console_scroll);
+            if !scroll.follow(0, text.completed, &self.console_text, cx) || self.console_seen.replace(text.revision) == text.revision {
+                return;
+            }
+            if !text.partial.is_empty() {
+                self.console_scroll.scroll_to_bottom();
+            }
+            let skip = (text.lines.len() + usize::from(!text.partial.is_empty())).saturating_sub(800);
             let (mut shown, mut spans) = (String::new(), Vec::new());
             let none = Vec::new();
             let lines = text.lines.iter().enumerate().skip(skip).map(|(at, l)| (l, text.styles.get(at).unwrap_or(&none)));
@@ -2606,12 +2629,8 @@ impl Shell {
     fn console_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
         let console = self.console.clone()?;
         let text = console.text.lock().unwrap_or_else(|e| e.into_inner());
-        // New output moves the view to its end; a person who scrolled up stays there until then.
-        let size = text.lines.len() + text.partial.len();
-        let following = self.console_follow.get();
-        if self.console_seen.replace(size) != size && following {
-            self.console_scroll.scroll_to_bottom();
-        }
+        let scroll = self.scroll_on("console-output", &self.console_scroll);
+        let following = !scroll.log.get().is_some_and(|log| log.paused);
         let running = text.exit.is_none();
         // Whether the loop or fork this console shows is still at work. Its log can be followed
         // after it ended, and then there is nothing to stop.
@@ -2663,13 +2682,6 @@ impl Shell {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            // A scroll up stops following; a scroll back to the end starts it again.
-            .on_scroll(cx.listener(|this, e: &gpui::ScrollEvent, _, cx| {
-                let dy = f32::from(e.delta.pixel_delta(px(16.)).y);
-                let at_end = f32::from(this.console_scroll.offset().y) + dy <= -f32::from(this.console_scroll.max_offset().y) + 24.0;
-                this.console_follow.set(dy <= 0.0 && at_end);
-                cx.notify();
-            }))
             .px(px(28.))
             .py(px(10.))
             .flex()
@@ -2709,6 +2721,7 @@ impl Shell {
                                 .child(console.title.clone()),
                         )
                         .child(state)
+                        .children(scroll.jump_button(text.completed, cx))
                         .when(at_work, |d| {
                             d.child(
                                 button("stop-console-loop", "Stop loop", false)
@@ -2964,42 +2977,12 @@ impl Shell {
             }
         } else {
             std::thread::spawn(move || {
-                let docker = live::find("docker");
-                while !tail.stop.load(Ordering::Relaxed) {
-                    // Keep stdout and stderr in order without a shared log file between
-                    // two readers when switching containers quickly.
-                    let text = (|| -> std::io::Result<String> {
-                        use std::io::Read;
-                        let (mut read, write) = std::io::pipe()?;
-                        let mut child = std::process::Command::new(&docker)
-                            .args(["logs", "--tail", "300", &tail.container])
-                            .stdin(std::process::Stdio::null())
-                            .stderr(write.try_clone()?)
-                            .stdout(write)
-                            .spawn()?;
-                        let mut bytes = Vec::new();
-                        let result = read.read_to_end(&mut bytes);
-                        let status = child.wait()?;
-                        result?;
-                        if !status.success() && bytes.is_empty() {
-                            return Err(std::io::Error::other(status.to_string()));
-                        }
-                        Ok(String::from_utf8_lossy(&bytes).into_owned())
-                    })()
-                    .unwrap_or_else(|err| format!("Could not read the container log: {err}"));
-                    if let Ok(mut lines) = tail.lines.lock() {
-                        *lines = text.lines().map(plain_line).collect();
-                    }
-                    for _ in 0..10 {
-                        if tail.stop.load(Ordering::Relaxed) {
-                            break;
-                        }
-                        std::thread::sleep(Duration::from_millis(200));
-                    }
-                }
+                let mut command = std::process::Command::new(live::find("docker"));
+                command.args(["logs", "--follow", "--tail", "300", &tail.container]);
+                live::follow_log(command, &tail, 300);
             });
         }
-        self.tail_follow.set(true);
+        self.scrolls.get_mut().remove("container-log");
         self.tail_scroll.scroll_to_bottom();
         cx.notify();
     }
@@ -4351,16 +4334,25 @@ impl Shell {
         div().flex_none().h_full().child(col)
     }
 
-    /// The field that shows one agent message of a conversation, so its text can be selected
-    /// and copied. The message's markdown is read again only when it has grown.
-    pub fn output<'a>(&self, id: &'static str, lines: impl Iterator<Item = &'a String>, cx: &mut Context<Self>) -> Div {
+    pub fn output<'a>(
+        &self,
+        id: &'static str,
+        lines: impl Iterator<Item = &'a String>,
+        total: usize,
+        source: u64,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let mut fields = self.output_fields.borrow_mut();
         let field = fields.entry(id).or_insert_with(|| cx.new(|cx| crate::input::TextInput::new("", cx).reader()));
-        let (text, spans) = crate::input::log_text(lines);
-        field.update(cx, |f, cx| f.show_set(&text, spans, cx));
+        if self.scroll(id).follow(source, total, field, cx) {
+            let (text, spans) = crate::input::log_text(lines);
+            field.update(cx, |f, cx| f.show_set(&text, spans, cx));
+        }
         div().flex_none().w_full().child(field.clone())
     }
 
+    /// The field that shows one agent message of a conversation, so its text can be selected
+    /// and copied. The message's markdown is read again only when it has grown.
     pub fn reader(
         &self,
         key: (usize, usize, usize),
@@ -5506,7 +5498,8 @@ impl Shell {
     /// Opens one recorded run on the Network page: its sessions, hosts and connections. A second
     /// click on the same row goes back to the whole project.
     // The three network drawers share one position and one keyboard focus order.
-    fn clear_network_panel(&mut self) {
+    pub fn clear_network_panel(&mut self) {
+        self.denials_open = false;
         if self.record.take().is_some() {
             live::pin_record(None);
         }
@@ -5529,6 +5522,7 @@ impl Shell {
     }
 
     pub fn close_record(&mut self, cx: &mut Context<Self>) {
+        self.denials_open = false;
         self.record = None;
         live::pin_record(None);
         cx.notify();
@@ -5726,11 +5720,7 @@ impl Shell {
     }
 
     pub fn scroll_on(&self, key: &str, handle: &ScrollHandle) -> Scroll {
-        self.scrolls
-            .borrow_mut()
-            .entry(key.to_string())
-            .or_insert_with(|| Scroll { handle: handle.clone(), grab: Rc::default(), rest: Rc::default() })
-            .clone()
+        self.scrolls.borrow_mut().entry(key.to_string()).or_insert_with(|| Scroll { handle: handle.clone(), ..Default::default() }).clone()
     }
 
     /// A scrolling area's place, by name. The same name gives the same place.
@@ -6791,11 +6781,9 @@ impl Shell {
         }
         let Some(op) = self.op.clone() else { return };
         let Some(exit) = op.state.lock().ok().and_then(|s| s.exit) else {
-            self.log_scroll.scroll_to_bottom();
             return;
         };
         self.op_settled = true;
-        self.log_scroll.scroll_to_bottom();
         match (op.kind, exit) {
             (OpKind::Checks, 0) => self.say("The checks passed.", cx),
             (OpKind::Checks, _) => self.warn("The checks failed. Their output is on the Checks tab.", cx),
@@ -6941,12 +6929,8 @@ impl Shell {
         };
         if showing != self.fork_log_for {
             self.fork_log_for = showing.clone();
-            self.fork_log_pin = 4;
-        }
-        let ready = self.mode == Mode::Demo || self.fork_tail.as_ref().is_some_and(|t| t.loaded.load(Ordering::Relaxed));
-        if self.fork_log_pin > 0 && ready && showing.is_some() {
-            self.fork_tail_scroll.scroll_to_bottom();
-            self.fork_log_pin -= 1;
+            self.scrolls.get_mut().remove("fork-log");
+            self.output_fields.get_mut().remove("fork-log");
         }
         let want = showing.filter(|_| self.mode == Mode::Live);
         if self.fork_tail.as_ref().map(|t| (t.role.clone(), t.container.clone())) == want {
@@ -6959,7 +6943,11 @@ impl Shell {
         let Some(dir) = self.project_path(&project) else { return };
         let tail = Arc::new(LogTail { container: name.clone(), role: project, ..Default::default() });
         self.fork_tail = Some(tail.clone());
-        std::thread::spawn(move || live::follow_fork_log(&dir, &name, &tail.lines, &tail.loaded, &tail.stop));
+        std::thread::spawn(move || {
+            let mut command = std::process::Command::new(live::find("coop"));
+            command.args(["fork", "logs", &name, "--follow"]).current_dir(dir);
+            live::follow_log(command, &tail, 600);
+        });
     }
 
     /// Gives the simulated world the check runs it starts with, once its
@@ -7298,28 +7286,131 @@ impl Shell {
         cx.notify();
     }
 
-    /// Opens the form that files a task, in the project the page is narrowed to or the first one.
+    fn task_draft(&self, cx: &App) -> TaskDraft {
+        TaskDraft {
+            opened: self.draft_opened,
+            project: self.create_project.clone(),
+            destination: self.create_destination.clone(),
+            text: self.create_inputs.iter().chain([&self.subtask_input, &self.label_input]).map(|i| i.read(cx).text()).collect(),
+            labels: self.create_labels.clone(),
+            subtasks: self.create_subtasks.clone(),
+            files: self.create_files.clone(),
+            priority: self.create_priority,
+            backlog: self.create_backlog,
+        }
+    }
+
+    pub fn hidden_draft(&self) -> Option<&str> {
+        if self.creating {
+            return None;
+        }
+        self.task_drafts.last().map(|d| d.project.as_deref().unwrap_or("Choose project"))
+    }
+
+    fn hide_create(&mut self, cx: &mut Context<Self>) {
+        if !self.creating {
+            return;
+        }
+        let draft = self.task_draft(cx);
+        if draft.text.iter().any(|s| !s.is_empty())
+            || !draft.files.is_empty()
+            || !draft.labels.is_empty()
+            || !draft.subtasks.is_empty()
+            || draft.backlog
+            || !draft.priority.is_empty()
+        {
+            self.task_drafts.push(draft);
+        }
+        self.cancel_task(cx);
+    }
+
+    pub fn choose_destination(&mut self, name: &str, rendered_path: Option<&str>, queue: Option<&str>, cx: &mut Context<Self>) {
+        let shared = self.shared().clone();
+        let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(p) = world.project(name).filter(|p| rendered_path.is_none_or(|dir| dir == p.path)) else {
+            drop(world);
+            return self.warn("That project is no longer available.", cx);
+        };
+        if let Some(q) = queue
+            && !p.queues.iter().any(|(path, ok)| *ok && path == q)
+        {
+            drop(world);
+            return self.warn("That queue is no longer available.", cx);
+        }
+        self.create_project = Some(name.to_owned());
+        self.create_destination = p.preferred_queue(self.queue_choices.get(&p.path)).map(|q| (p.path.clone(), q));
+        if let Some(q) = queue {
+            self.create_destination = Some((p.path.clone(), q.to_owned()));
+            let dir = p.path.clone();
+            drop(world);
+            if self.mode == Mode::Live {
+                let file = live::state_file().with_file_name("task-queues.json");
+                // Another window may have picked a queue in a different project.
+                if let Ok(data) = std::fs::read(&file)
+                    && let Ok(saved) = serde_json::from_slice::<HashMap<String, String>>(&data)
+                {
+                    self.queue_choices.extend(saved);
+                }
+                self.queue_choices.insert(dir, q.to_owned());
+                if let Some(dir) = file.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                if crate::files::replace(&file, &serde_json::json!(self.queue_choices).to_string()).is_err() {
+                    self.warn("Could not remember the queue. This draft still uses it.", cx);
+                }
+            } else {
+                self.queue_choices.insert(dir, q.to_owned());
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn draft_queue<'a>(&'a self, p: &Project) -> Option<&'a str> {
+        let (dir, queue) = self.create_destination.as_ref()?;
+        (dir == &p.path && p.queues.iter().any(|(q, ok)| *ok && q == queue)).then_some(queue)
+    }
+
     pub fn start_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.stash_drafts(cx);
+        if self.creating {
+            return;
+        }
         let first = {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
             world.projects.iter().find(|p| self.scope.has_project(&p.name)).map(|p| p.name.clone())
         };
+        if let Some(name) = self.scope.project.clone().or(first) {
+            self.choose_destination(&name, None, None, cx);
+        }
+        self.draft_opened = std::time::Instant::now();
+        self.label_input.update(cx, |i, cx| i.set_text("", cx));
+        self.show_create(window, cx);
+    }
+
+    pub fn resume_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.creating {
+            return;
+        }
+        let Some(d) = self.task_drafts.pop() else { return };
+        self.draft_opened = d.opened;
+        self.create_project = d.project;
+        self.create_destination = d.destination;
+        self.create_labels = d.labels;
+        self.create_subtasks = d.subtasks;
+        self.create_files = d.files;
+        self.create_priority = d.priority;
+        self.create_backlog = d.backlog;
+        for (field, text) in self.create_inputs.iter().chain([&self.subtask_input, &self.label_input]).zip(d.text) {
+            field.update(cx, |i, cx| i.set_text(&text, cx));
+        }
+        self.show_create(window, cx);
+    }
+
+    fn show_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stash_drafts(cx);
         self.dismiss_transient_controls();
         self.picked.clear();
-        // Opening a card hides this draft, including its attachments. Only Cancel discards it.
-        let draft = self.create_inputs.iter().chain([&self.subtask_input]).any(|i| !i.read(cx).text().is_empty())
-            || !self.create_files.is_empty()
-            || !self.create_labels.is_empty()
-            || !self.create_subtasks.is_empty()
-            || self.create_backlog
-            || !self.create_priority.is_empty();
-        if !draft || self.create_project.is_none() {
-            self.create_project = self.scope.project.clone().or(first);
-        }
         self.creating = true;
         self.task = None;
-        self.label_input.update(cx, |i, cx| i.set_text("", cx));
         window.focus(&gpui::Focusable::focus_handle(self.create_inputs[0].read(cx), cx), cx);
         cx.notify();
     }
@@ -7330,6 +7421,7 @@ impl Shell {
         }
         self.creating = false;
         self.create_project = None;
+        self.create_destination = None;
         self.create_subtasks.clear();
         self.create_labels.clear();
         self.create_files.clear();
@@ -7544,11 +7636,18 @@ impl Shell {
 
     /// Asks which files to attach.
     pub fn choose_files(&mut self, cx: &mut Context<Self>) {
+        let target = (self.creating, self.draft_opened, self.create_destination.clone(), self.task.clone());
         let asked =
             cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Attach".into()) });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = asked.await {
-                let _ = this.update(cx, |this, cx| this.attach(paths, cx));
+                let _ = this.update(cx, |this, cx| {
+                    if target == (this.creating, this.draft_opened, this.create_destination.clone(), this.task.clone()) {
+                        this.attach(paths, cx);
+                    } else {
+                        this.warn("The destination changed. Choose the attachments again.", cx);
+                    }
+                });
             }
         })
         .detach();
@@ -7561,7 +7660,15 @@ impl Shell {
     pub fn create_task(&mut self, cx: &mut Context<Self>) {
         let field = |i: usize| self.create_inputs[i].read(cx).text().trim().to_string();
         let (title, context, acceptance, approach) = (field(0), field(1), field(2), field(3));
+        if !self.creating {
+            return;
+        }
         let Some(project) = self.create_project.clone() else { return };
+        let destination = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            world.project(&project).and_then(|p| self.draft_queue(p).map(|q| (p.path.clone(), q.to_owned())))
+        };
+        let Some((dir, queue)) = destination else { return self.warn("Choose an available task queue first.", cx) };
         if title.is_empty() {
             return self.warn("Give the task a title first.", cx);
         }
@@ -7588,11 +7695,19 @@ impl Shell {
             self.create_backlog,
         );
         let mut argv = vec!["coop".to_string(), if backlog { "backlog" } else { "tasks" }.into(), "add".into(), task_text_arg(&title)];
+        argv.extend(["--tasks".into(), queue.clone()]);
         if filled == 3 {
-            argv.extend(["--context".into(), context, "--acceptance".into(), acceptance, "--approach".into(), approach]);
+            argv.extend([
+                "--context".into(),
+                task_text_arg(&context),
+                "--acceptance".into(),
+                task_text_arg(&acceptance),
+                "--approach".into(),
+                task_text_arg(&approach),
+            ]);
         }
         for sub in &subtasks {
-            argv.extend(["--subtask".into(), sub.clone()]);
+            argv.extend(["--subtask".into(), task_text_arg(sub)]);
         }
         if !priority.is_empty() {
             argv.extend(["--priority".into(), priority.to_string()]);
@@ -7630,24 +7745,12 @@ impl Shell {
             }
             return;
         }
-        let Some(dir) = self.project_path(&project) else { return self.warn("That project is unavailable.", cx) };
         if self.sending {
             return;
         }
         self.sending = true;
         (self.opening_title, self.create_backlog_last) = (title.clone(), backlog);
-        let form = |s: &Shell, cx: &App| {
-            (
-                s.create_inputs.iter().chain([&s.subtask_input]).map(|i| i.read(cx).text()).collect::<Vec<_>>(),
-                s.create_labels.clone(),
-                s.create_subtasks.clone(),
-                s.create_files.clone(),
-                s.create_priority,
-                s.create_backlog,
-            )
-        };
-        let submitted = form(self, cx);
-        let label = self.label_input.read(cx).text();
+        let submitted = self.task_draft(cx);
         argv.push("--json".into());
         let shared = self.live.clone();
         let (shown_title, shown_project) = (title.clone(), project.clone());
@@ -7655,6 +7758,10 @@ impl Shell {
             let said = cx
                 .background_executor()
                 .spawn(async move {
+                    let checkout = std::path::Path::new(&dir);
+                    if checkout.canonicalize().as_deref().ok() != Some(checkout) {
+                        return Err("That checkout is no longer available.".to_owned());
+                    }
                     let out = std::process::Command::new(live::find("coop"))
                         .args(&argv[1..])
                         .current_dir(&dir)
@@ -7695,12 +7802,17 @@ impl Shell {
                             fork: None,
                             phase: String::new(),
                             subtasks: subtasks.iter().map(|s| (false, s.clone())).collect(),
-                            more: TaskMore { labels: labels.clone(), priority: priority.to_string(), backlog, ..Default::default() },
+                            more: TaskMore {
+                                queue: queue.clone(),
+                                labels: labels.clone(),
+                                priority: priority.to_string(),
+                                backlog,
+                                ..Default::default()
+                            },
                         };
                         live::expect(&shown_project, |p| {
-                            let list = if backlog { &mut p.backlog } else { &mut p.tasks };
-                            if !list.iter().any(|t| t.id == id) {
-                                list.push(task);
+                            if p.path == dir {
+                                live::insert_created(p, task)
                             }
                         });
                     }
@@ -7708,24 +7820,21 @@ impl Shell {
                     // the person to retry the entire creation.
                     let failure =
                         if files.is_empty() { None } else { crate::files::attach_task_files(&dir, path.as_deref(), &files).err() };
-                    Ok((id, failure))
+                    Ok((path, failure))
                 })
                 .await;
             shared.poke.store(true, Ordering::Relaxed);
             let _ = this.update(cx, |this, cx| {
                 this.sending = false;
                 match said {
-                    Ok((id, failure)) => {
-                        // A card may have replaced the form during attachment copy.
-                        // Its label editor shares the input, but owns its own text.
-                        if this.create_project.as_deref() == Some(&project)
-                            && form(this, cx) == submitted
-                            && (!this.creating || this.label_input.read(cx).text() == label)
-                        {
-                            let follow = this.creating && this.page == Page::Tasks;
+                    Ok((path, failure)) => {
+                        // A card or a newer draft may have replaced the submitted one.
+                        this.task_drafts.retain(|d| *d != submitted);
+                        if this.creating && this.task_draft(cx) == submitted {
+                            let follow = this.page == Page::Tasks;
                             this.cancel_task(cx);
                             if follow {
-                                this.open_when_listed = id.map(|id| (project.clone(), id, now()));
+                                this.open_when_listed = path.map(|path| (project.clone(), path, now()));
                                 // It is usually on the board already: open it in this same step.
                                 this.open_listed(cx);
                             }
@@ -8178,7 +8287,7 @@ impl Shell {
         }
         self.task = None;
         self.docs = None;
-        self.creating = false;
+        self.hide_create(cx);
         cx.notify();
     }
 
@@ -8205,6 +8314,12 @@ impl Shell {
             self.confirm_discard = false;
             self.confirm_merge = false;
             self.confirm_push = None;
+            cx.notify();
+        } else if self.page == Page::Accounts && self.quota_open {
+            self.quota_open = false;
+            cx.notify();
+        } else if self.page == Page::Network && self.denials_open {
+            self.denials_open = false;
             cx.notify();
         } else if self.page == Page::Network && self.record.is_some() {
             self.close_record(cx)
@@ -8495,7 +8610,7 @@ impl Shell {
         self.page = Page::Tasks;
         self.kept_thread(project, id);
         self.thread_seen.set(0);
-        self.creating = false;
+        self.hide_create(cx);
         self.label_input.update(cx, |i, cx| i.set_text("", cx));
         if !self.scope.has_project(project) || self.scope.run.is_some() {
             self.scope = Scope { project: Some(project.to_string()), run: None, also: Vec::new() };
@@ -9067,7 +9182,7 @@ impl Render for Shell {
             })
             // On Review the line between the list and what is open runs to the top of the window,
             // as the side panels of Tasks and Network do, instead of starting under the title.
-            .when(self.page == Page::Review, |d| {
+            .when(self.page == Page::Review && !views::review::wide(self, w), |d| {
                 d.child(div().absolute().top_0().left(px(RAIL + views::review::LIST_W - 1.)).w(px(1.)).h(px(72.)).bg(theme::rule()))
             })
             .when(self.page == Page::Network, |d| {
@@ -10192,6 +10307,7 @@ pub struct Scroll {
     grab: Rc<Cell<Option<(Pixels, Pixels)>>>,
     /// Where the area stood when it was last drawn or last took a wheel event.
     rest: Rc<Cell<gpui::Point<Pixels>>>,
+    log: Rc<Cell<Option<LogPosition>>>,
 }
 
 /// Which scrolling area the wheel moves. GPUI gives a wheel event to every scrolling area under the
@@ -10242,7 +10358,69 @@ fn wheel_begins(event: &gpui::ScrollEvent) {
     WHEEL.set(Some(w));
 }
 
+/// Keep the displayed snapshot fixed while inspecting output. The live buffer
+/// can rotate many times without losing a selection or resetting the count.
+#[derive(Clone, Copy, Default)]
+struct LogPosition {
+    source: u64,
+    seen: usize,
+    paused: bool,
+}
+
 impl Scroll {
+    fn log_scrolled(&self, offset: Pixels) {
+        if let Some(mut log) = self.log.get() {
+            log.paused = self.handle.max_offset().y - offset > px(1.);
+            self.log.set(Some(log));
+        }
+    }
+
+    fn follow(&self, source: u64, total: usize, field: &gpui::Entity<crate::input::TextInput>, cx: &mut Context<Shell>) -> bool {
+        let old = self.log.get().filter(|l| l.source == source);
+        let mut pos = old.unwrap_or(LogPosition { source, ..Default::default() });
+        if field.read(cx).has_selection() {
+            if old.is_some() {
+                pos.paused = true;
+            } else {
+                field.update(cx, |f, cx| f.clear_selection(cx));
+            }
+        }
+        if !pos.paused {
+            if old.is_none() || pos.seen != total {
+                self.handle.scroll_to_bottom();
+            }
+            pos.seen = total;
+        }
+        self.log.set(Some(pos));
+        !pos.paused
+    }
+
+    pub fn paused_source(&self) -> Option<u64> {
+        self.log.get().filter(|l| l.paused).map(|l| l.source)
+    }
+
+    pub fn paused_count(&self, total: usize) -> Option<usize> {
+        self.log.get().filter(|l| l.paused).map(|l| total.saturating_sub(l.seen))
+    }
+
+    pub fn jump_button(&self, total: usize, cx: &mut Context<Shell>) -> Option<Stateful<Div>> {
+        let count = self.paused_count(total)?;
+        let at = self.clone();
+        Some(
+            button(("jump-latest", Rc::as_ptr(&self.log) as usize), "Jump to latest", false)
+                .h(px(26.))
+                .when(count > 0, |d| {
+                    d.gap(px(6.))
+                        .child(num(format!("{count} new {}", if count == 1 { "line" } else { "lines" })).text_color(theme::amber()))
+                })
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    at.log.set(None);
+                    at.handle.scroll_to_bottom();
+                    cx.notify();
+                })),
+        )
+    }
+
     /// Takes the wheel event for this area or gives it up. Areas hear an event innermost first, and
     /// GPUI has moved this one already, so giving it up puts the area back where it stood.
     fn wheel(&self, event: &gpui::ScrollEvent, line: Pixels) {
@@ -10258,6 +10436,7 @@ impl Scroll {
         if w.owner == me {
             (w.last, w.at) = (std::time::Instant::now(), event.position);
             self.rest.set(self.handle.offset());
+            self.log_scrolled(-self.handle.offset().y);
             WHEEL.set(Some(w));
         } else {
             self.handle.set_offset(before);
@@ -10380,13 +10559,17 @@ pub trait Scrolled {
 impl Scrolled for Stateful<Div> {
     fn scrolled(self, at: &Scroll) -> Self {
         let (read, write, rest, wheel) = (at.handle.clone(), at.handle.clone(), at.rest.clone(), at.clone());
+        let drag = at.clone();
         self.track_scroll(&at.handle).on_scroll(move |event, window, _| wheel.wheel(event, window.line_height())).child(scrollbar(
             move || {
                 // By now the frame has pulled the area back inside its ends.
                 rest.set(read.offset());
                 Track { view: read.bounds(), max: read.max_offset().y, at: -read.offset().y }
             },
-            move |to| write.set_offset(point(write.offset().x, -to)),
+            move |to| {
+                write.set_offset(point(write.offset().x, -to));
+                drag.log_scrolled(to);
+            },
             at.grab.clone(),
         ))
     }
@@ -10394,7 +10577,7 @@ impl Scrolled for Stateful<Div> {
 
 impl Scroll {
     /// A scrollbar for a list, which keeps its own place.
-    pub fn list_bar(&self, list: &gpui::ListState) -> impl IntoElement + use<> {
+    pub fn list_bar<F: Fn() + 'static>(&self, list: &gpui::ListState, on_drag: F) -> impl IntoElement + use<F> {
         let (read, write) = (list.clone(), list.clone());
         scrollbar(
             move || Track {
@@ -10402,7 +10585,10 @@ impl Scroll {
                 max: read.max_offset_for_scrollbar().y,
                 at: -read.scroll_px_offset_for_scrollbar().y,
             },
-            move |to| write.set_offset_from_scrollbar(point(px(0.), -to)),
+            move |to| {
+                on_drag();
+                write.set_offset_from_scrollbar(point(px(0.), -to))
+            },
             self.grab.clone(),
         )
     }

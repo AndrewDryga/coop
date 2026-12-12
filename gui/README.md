@@ -22,6 +22,7 @@ and skips the real project, account, network and Docker readers.
 | cmd-1 to cmd-7 | Overview, Needs you, Tasks, Review, Network, Boxes, Accounts |
 | cmd-[ and cmd-] | Go back and forward |
 | cmd-j | Ask the project agent |
+| cmd-shift-u | Go to the next unviewed file, then the next outstanding inline comment |
 | Tab and Shift-Tab | Move focus forward and backward |
 | Return or Space | Activate a focused button |
 | Escape | Dismiss a menu, editor, selection or viewer |
@@ -73,6 +74,13 @@ Search covers the whole task archive, including cards beyond the first page. Whe
 queues use the same task ID, the cards show their queue and actions use that queue.
 If a selection would still be ambiguous, run the queues separately.
 
+In **New task**, projects with multiple queues show the destination beside the project.
+The window remembers the last queue for each checkout, including when filing a backlog
+idea. If the selected queue disappears, choose another before saving.
+Opening a card puts any unfinished form aside. **Resume draft** shows its project and
+restores its fields, labels and attachments. **New task** opens a fresh form. Hidden
+drafts stay in this window until you close it, with the most recent available first.
+
 | Page | Reads |
 | --- | --- |
 | Needs you | Project status, blocked decisions, account sign-in state, pending approvals and blocked hosts |
@@ -89,6 +97,12 @@ the value of recorded requests at list prices. Shared history counts once in the
 and overall totals. A partial figure covers only the requests Coop could price.
 
 ## The policy on the network map
+
+Click **Attempts blocked** or **Hosts blocked** to inspect retained attempts by project,
+session, time range, host and reason. Open a run and click **Blocked** to limit the
+breakdown to that record. DNS requests, TLS connections and blocked packets have
+separate counters and can overlap. A dash means no reliable count is available.
+The ≥ sign marks a lower bound.
 
 The map shows what the policy allows as well as what was used. A host a box reached is filled.
 A host the policy allows and nothing has used is outlined and says "Allowed, not used". With a
@@ -125,6 +139,10 @@ The Review page follows work from a fork to the remote:
      is finished, its subtasks; the commits; what coop and the agent say; and the files, each with
      how it changed and the size of the change. A click on a file shows it in the diff.
    - **Files changed**: the diff. A file's **Open** button opens it at its first changed line.
+     Use the chevron beside the current file to hide or restore the review list.
+     The file path and remaining count stay above the diff. **Next unviewed** and
+     **Next comment** move through the review. Mark files **Viewed** and send the
+     review separately.
    - **Checks**: what the fork goes through before it lands (below).
    - **Activity**: what this window did to the fork, and the fork's own loop output.
 
@@ -244,6 +262,9 @@ notification. Items already waiting when the window opens do not.
 
 - Usage refreshes about every five minutes and after a sign-in change. Project status and
   network watches update independently.
+- Click **Usage left** in Accounts to see each account's tightest current limit, reset
+  time and last successful read. The summary averages one remaining percentage per
+  eligible account. The breakdown explains exclusions and marks cached results.
 - Live tokens and cost appear when Coop reports them. An execution can identify its task
   directly. For a network record without an execution, a single claimed task gives the
   window a fallback.
@@ -260,6 +281,8 @@ Use the arrow keys to move through a field, Shift to extend a selection, Option 
 Left or Right to move by word, and Command with Left or Right to reach a line boundary.
 In message fields, Return sends and Shift-Return inserts a line. Select text in messages
 and logs to copy it. A drag that selects text over a link leaves the link closed.
+Scrolling up or selecting log text pauses the view while new lines arrive. **Jump to
+latest** shows how many complete lines arrived and resumes following the output.
 
 ## Building
 

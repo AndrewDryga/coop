@@ -1400,7 +1400,9 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
     // Worked out from the text, so it is the same on either line.
     let chips_w: f32 =
         labels.iter().map(|l| l.chars().count() as f32 * 7.0 + 38.0).sum::<f32>() + labels.len().saturating_sub(1) as f32 * 8.0;
-    let fits = total >= 1.0 && left_w + chips_w + 190.0 + 96.0 + 4.0 * 8.0 <= total;
+    let resume = shell.hidden_draft();
+    let extra = if resume.is_some() { 250. } else { 0. };
+    let fits = total >= 1.0 && left_w + chips_w + 190.0 + 96.0 + extra + 4.0 * 8.0 <= total;
     let chips = div().id("task-labels").relative().flex().flex_none().max_w_full().overflow_x_scroll().items_center().gap(px(8.)).children(
         labels.iter().map(|l| {
             let label = l.clone();
@@ -1415,7 +1417,7 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
         }),
     );
     let mut chips_slot = Some(chips);
-    let wrap_toolbar = total < left_w + 300.;
+    let wrap_toolbar = total < left_w + 300. + extra;
     let toolbar = div()
         .when(w.projects_interrupted, |d| d.child(status("Reconnecting to Coop…", theme::warning())))
         .children(projects.iter().filter_map(|p| {
@@ -1496,7 +1498,7 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                 .child(
                     div()
                         .w(px(190.))
-                        .when(wrap_toolbar && total > 0., |d| d.w(px((total - 98.).clamp(90., 190.))))
+                        .when(wrap_toolbar && total > 0., |d| d.w(px((total - 98. - extra).clamp(90., 190.))))
                         .h(px(28.))
                         .px(px(8.))
                         .flex()
@@ -1529,7 +1531,26 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                             )
                         }),
                 )
-                .child(button("new-task", "New task", true).on_click(cx.listener(|this, _, window, cx| this.start_task(window, cx)))),
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .when_some(resume, |bar, project| {
+                            bar.child(
+                                button("resume-draft", "Resume draft", false)
+                                    .gap(px(6.))
+                                    .max_w(px(242.))
+                                    .child(div().min_w_0().truncate().text_color(theme::amber()).child(project.to_owned()))
+                                    .tooltip(tip(format!("Resume draft in {project}")))
+                                    .on_click(cx.listener(|this, _, window, cx| this.resume_task(window, cx))),
+                            )
+                        })
+                        .child(
+                            button("new-task", "New task", true).on_click(cx.listener(|this, _, window, cx| this.start_task(window, cx))),
+                        ),
+                ),
         )
         .when(!fits && !labels.is_empty(), |d| {
             d.child(div().flex().child(chips_slot.take().unwrap().flex_wrap().flex_shrink(1.).min_w_0()))
@@ -1965,6 +1986,8 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
     let projects: Vec<&Project> = w.projects.iter().collect();
     let chosen = shell.create_project.clone().unwrap_or_default();
     let titled = !shell.create_inputs[0].read(cx).text().trim().is_empty();
+    let project = w.project(&chosen);
+    let queue = project.and_then(|p| shell.draft_queue(p));
     let files: Vec<String> = shell.create_files.iter().map(|f| f.to_string_lossy().into_owned()).collect();
     let pictures: Vec<String> = files.iter().filter(|f| is_image(f)).cloned().collect();
     let seg = |cx: &mut Context<Shell>, id: &'static str, label: &'static str, on: bool, set: fn(&mut Shell)| {
@@ -2047,16 +2070,41 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 .flex()
                 .flex_col()
                 .gap(px(18.))
-                .when(projects.len() > 1, |d| {
+                .when(projects.len() > 1 || project.is_none(), |d| {
                     d.child(div().flex().flex_wrap().gap(px(6.)).children(projects.iter().enumerate().map(|(i, p)| {
-                        let name = p.name.clone();
+                        let (name, dir) = (p.name.clone(), p.path.clone());
                         toggle_chip(("create-project", i), p.name.clone(), None, p.name == chosen, theme::amber()).on_click(cx.listener(
                             move |this, _, _, cx| {
-                                this.create_project = Some(name.clone());
-                                cx.notify();
+                                this.choose_destination(&name, Some(&dir), None, cx);
                             },
                         ))
                     })))
+                })
+                .when_some(project.filter(|p| p.queues.len() > 1 || queue.is_none()), |d, p| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(div().text_size(px(12.)).text_color(theme::muted()).child(format!("Queue in {}", p.name)))
+                            .children(p.queues.iter().enumerate().map(|(i, (path, ok))| {
+                                let (path, name, dir) = (path.clone(), p.name.clone(), p.path.clone());
+                                let label =
+                                    if path == ".agent/tasks" { "Root" } else { path.strip_suffix("/.agent/tasks").unwrap_or(&path) };
+                                if !ok {
+                                    return idle_button(("queue", i), "Unavailable", path.clone()).child(format!(" · {label}"));
+                                }
+                                toggle_chip(("queue", i), label.to_owned(), None, queue == Some(path.as_str()), theme::cyan())
+                                    .tooltip(tip(path.clone()))
+                                    .on_click(
+                                        cx.listener(move |this, _, _, cx| this.choose_destination(&name, Some(&dir), Some(&path), cx)),
+                                    )
+                            })),
+                    )
+                })
+                .when(queue.is_none(), |d| {
+                    d.child(notice(Tone::Warn, "Choose a destination", "Select an available project and queue to save this draft."))
                 })
                 .child(div().pb(px(10.)).border_b_1().border_color(theme::rule()).child(shell.create_inputs[0].clone()))
                 .child(form_part("question", "Context", shell.create_inputs[1].clone()))
@@ -2241,7 +2289,9 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 .border_color(theme::rule())
                 .child(div().flex_1())
                 .child(button("create-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.cancel_task(cx))))
-                .child(if titled {
+                .child(if queue.is_none() {
+                    idle_button("create-go", if shell.create_backlog { "Save idea" } else { "Create task" }, "Choose an available queue.")
+                } else if titled {
                     button("create-go", if shell.create_backlog { "Save idea" } else { "Create task" }, true)
                         .on_click(cx.listener(|this, _, _, cx| this.create_task(cx)))
                 } else {

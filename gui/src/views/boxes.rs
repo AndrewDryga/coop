@@ -334,9 +334,8 @@ fn group_row() -> Div {
 /// long, so the drawer takes the page's full width and the table keeps its own.
 fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
     let lines = tail.lines.lock().unwrap_or_else(|e| e.into_inner());
-    if shell.tail_follow.get() {
-        shell.tail_scroll.scroll_to_bottom();
-    }
+    let total = tail.completed.load(std::sync::atomic::Ordering::Relaxed).max(lines.len());
+    let scroll = shell.scroll_on("container-log", &shell.tail_scroll);
     div()
         .h(px(340.))
         .flex_none()
@@ -375,7 +374,9 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                 )
                 // At the end of the log the view stays there as lines arrive. Scrolled up, it
                 // holds still, and this button goes back to the end.
-                .child(if shell.tail_follow.get() {
+                .child(if let Some(button) = scroll.jump_button(total, cx) {
+                    button.into_any_element()
+                } else {
                     div()
                         .flex()
                         .flex_none()
@@ -383,15 +384,6 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                         .gap(px(7.))
                         .child(charts::pulse(theme::success(), 0.0).size(px(12.)))
                         .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::success()).child("Following"))
-                        .into_any_element()
-                } else {
-                    button("follow-log", "Follow", false)
-                        .h(px(26.))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.tail_follow.set(true);
-                            this.tail_scroll.scroll_to_bottom();
-                            cx.notify();
-                        }))
                         .into_any_element()
                 })
                 .child(icon_button("close-log", "x", "Close log").on_click(cx.listener(|this, _, _, cx| {
@@ -406,13 +398,6 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                // A scroll up stops following; a scroll back to the end starts it again.
-                .on_scroll(cx.listener(|this, e: &gpui::ScrollEvent, _, cx| {
-                    let dy = f32::from(e.delta.pixel_delta(px(16.)).y);
-                    let at_end = f32::from(this.tail_scroll.offset().y) + dy <= -f32::from(this.tail_scroll.max_offset().y) + 24.0;
-                    this.tail_follow.set(dy <= 0.0 && at_end);
-                    cx.notify();
-                }))
                 .px(px(28.))
                 .py(px(10.))
                 .flex()
@@ -420,11 +405,11 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                 .font_family(MONO)
                 .text_size(px(12.))
                 .line_height(px(19.))
-                .when(!lines.is_empty(), |d| d.child(shell.output("container-log", lines.iter(), cx)))
+                .when(!lines.is_empty(), |d| d.child(shell.output("container-log", lines.iter(), total, 0, cx)))
                 .when(lines.is_empty(), |d| {
                     d.child(div().font_family(theme::SANS).text_color(theme::muted()).child("This container has printed nothing yet."))
                 })
-                .scrolled(&shell.scroll_on("container-log", &shell.tail_scroll)),
+                .scrolled(&scroll),
         )
 }
 

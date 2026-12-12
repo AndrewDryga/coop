@@ -121,6 +121,72 @@ fn account(provider: &str, a: &Account, ix: usize, cx: &mut Context<Shell>) -> D
         )
 }
 
+fn breakdown(w: &World, cx: &mut Context<Shell>) -> Div {
+    let quota = w.quota();
+    let summary = match quota.remaining() {
+        Some(left) => format!("{left:.0}% left · Average across {} {}", quota.known, if quota.known == 1 { "account" } else { "accounts" }),
+        None => "No current limits to average".into(),
+    };
+    panel()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .p(px(16.))
+        .gap(px(10.))
+        .child(div().flex().items_center().child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(summary)).child(
+            icon_button("close-quota", "x", "Close breakdown").on_click(cx.listener(|this, _, _, cx| {
+                this.quota_open = false;
+                cx.notify()
+            })),
+        ))
+        .child(
+            div()
+                .text_size(px(12.5))
+                .text_color(theme::muted())
+                .child("Each signed-in account counts once, using the limit with the least remaining."),
+        )
+        .children(w.providers.iter().flat_map(|p| {
+            p.accounts.iter().map(move |a| {
+                let limit = a.tightest();
+                let read = a.limits_read.map(fmt_when).unwrap_or_else(|| "unknown".to_owned());
+                let reason = match limit {
+                    Some(l) => {
+                        let resets = l
+                            .resets
+                            .map(|t| format!("Resets {}", fmt_when(t)))
+                            .unwrap_or_else(|| if w.demo && !l.note.is_empty() { l.note.clone() } else { "Reset time unavailable".into() });
+                        format!("{} · {resets}", l.label)
+                    }
+                    None if !a.ok => "Excluded · Sign in required".into(),
+                    None if a.facts.iter().any(|(k, _)| k == "Limits") => "Excluded · Limits unavailable".into(),
+                    None if a.limits.iter().any(|l| l.used.is_some() && l.resets.is_some_and(|at| at <= std::time::SystemTime::now())) => {
+                        "Excluded · Reset passed".into()
+                    }
+                    None => "Excluded · No percentage reported".into(),
+                };
+                let left =
+                    limit.and_then(|l| l.used).map(|u| format!("{:.0}% left", 100. - u.clamp(0., 100.))).unwrap_or_else(|| "—".into());
+                div()
+                    .pt(px(10.))
+                    .border_t_1()
+                    .border_color(theme::rule())
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(12.))
+                    .items_center()
+                    .text_size(px(12.5))
+                    .child(div().w(px(180.)).truncate().text_color(theme::text()).child(format!("{} · {}", p.name, a.name)))
+                    .child(num(left).w(px(75.)).text_color(if limit.is_some() { theme::cyan() } else { theme::muted() }))
+                    .child(div().flex_1().min_w(px(170.)).text_color(theme::body()).child(reason))
+                    .child(
+                        div()
+                            .text_color(theme::muted())
+                            .child(format!("Last successful read {read}{}", if a.cached { " · cached" } else { "" })),
+                    )
+            })
+        }))
+}
+
 pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoElement {
     let accounts: usize = w.providers.iter().map(|p| p.accounts.len()).sum();
     let need_login = w.providers.iter().flat_map(|p| &p.accounts).filter(|a| !a.ok).count();
@@ -181,13 +247,25 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
             },
             marks,
         ))
-        .child(stat_tile(
-            "gauge",
-            "Usage left",
-            quota.remaining().map(|l| format!("{l:.0}%")).unwrap_or_else(|| "–".into()),
-            if quota.unknown > 0 { format!("{} with known limits", quota.known) } else { String::new() },
-            columns,
-        ))
+        .child(
+            interactive(
+                stat_tile(
+                    "gauge",
+                    "Usage left",
+                    quota.remaining().map(|l| format!("{l:.0}%")).unwrap_or_else(|| "–".into()),
+                    if shell.quota_open { "Hide breakdown".into() } else { format!("{} with known limits · Details", quota.known) },
+                    columns,
+                )
+                .id("quota-summary"),
+            )
+            .hover(|s| s.border_color(theme::cyan()))
+            .when(shell.quota_open, |d| d.border_color(theme::cyan()))
+            .tooltip(tip("Show how remaining usage is calculated"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.quota_open = !this.quota_open;
+                cx.notify()
+            })),
+        )
         .child(stat_tile(
             "bolt",
             "30-day estimate at API prices",
@@ -196,6 +274,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
             div(),
         ));
 
+    let details = shell.quota_open.then(|| breakdown(w, cx));
     let sections = w.providers.iter().map(|p| {
         div()
             .flex()
@@ -243,6 +322,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         .flex_col()
         .gap(px(22.))
         .child(summary)
+        .children(details)
         .children(sections)
         .when(w.providers.is_empty(), |d| {
             d.child(empty(if w.usage_loaded { "No accounts" } else { "Reading accounts…" }, "coop login <agent> signs one in."))

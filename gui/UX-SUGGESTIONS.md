@@ -1,5 +1,8 @@
 # Ideas for the desktop app
 
+Items 1–4 and 6–8 are implemented. See the [desktop instructions](README.md) for
+the controls. Item 5 remains a proposal.
+
 ## 1. Let me widen the diff
 
 At laptop width the fork list takes up almost half the review area. Let me drag

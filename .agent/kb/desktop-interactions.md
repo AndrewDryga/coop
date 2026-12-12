@@ -16,6 +16,18 @@ GPUI pairs press and release for a focusable Div with a click handler. The
 misses both that activation and the platform text input path. The answer probe
 uses `dispatch_keystroke` to enter characters, then checks the resulting text.
 
+GPUI can dispatch a shortcut with no key context when a button or the window
+has focus. A negated context predicate alone then fails to match. Review checks
+the actual context stack for a focused text input. Its virtual list can clamp
+several file headers to the same scroll offset, so the requested row remains
+the navigation cursor until the reader scrolls or the diff changes.
+
+Log readers freeze the displayed text while paused. Count complete lines at
+ingestion because the terminal and fork readers evict old lines. A task add
+returns a path ending in `task.md`. Reopen the card by that folder, since two
+queues can produce the same ID. A scaffold can start with an HTML comment
+before its title and labels.
+
 `side_panel` occludes the covered mouse targets. A nested action still has
 ancestors and calls `stop_propagation` when its parent has a different action.
 The screenshot viewer takes over the render tree so covered controls and deferred
@@ -52,6 +64,7 @@ check keeps its output, while a saved result for that commit supersedes the
 window's finished run for an older revision.
 
 ## Changelog
+- 2026-12-12 — exercised diff navigation, paused output and same-ID creation across queues in a disposable project.
 - 2026-12-12 — compared the demo at minimum size with the fork diff, simulated cancellation and repeated review, and replayed saved checks.
 - 2026-12-12 — verified the fork facts against the CLI projection and native replay.
 - 2026-12-12 — traced fork fixes from command hints to the host terminal and checked shared conversation routing.

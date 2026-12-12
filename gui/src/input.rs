@@ -422,6 +422,17 @@ impl TextInput {
         self.cursor_offset()
     }
 
+    pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.cancel_drag();
+        self.selected_range = 0..0;
+        self.selection_reversed = false;
+        cx.notify();
+    }
+
+    pub fn has_selection(&self) -> bool {
+        !self.selected_range.is_empty()
+    }
+
     pub fn selected(&self) -> String {
         self.content.get(self.selected_range.clone()).unwrap_or("").to_string()
     }

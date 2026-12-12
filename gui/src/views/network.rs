@@ -135,6 +135,116 @@ fn stat(label: &str, value: String, color: gpui::Hsla) -> Div {
         )
 }
 
+fn inspect(id: &'static str, tile: Div, record: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    interactive(tile.id(id))
+        .rounded(px(8.))
+        .hover(|s| s.bg(theme::white(0.05)))
+        .tooltip(tip("Inspect blocked attempts by session, host and reason"))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let open = !this.denials_open || (!record && this.record.is_some());
+            if !record {
+                this.clear_network_panel();
+            }
+            this.denials_open = open;
+            if record {
+                this.scroll("record-body").handle.set_offset(Default::default());
+            }
+            cx.notify()
+        }))
+}
+
+fn breakdown(w: &World, sources: &[usize], cx: &mut Context<Shell>) -> Div {
+    let (count, hosts) = Refusals::counts(sources.iter().map(|&i| &w.net.sources[i]));
+    let tally = |value: Option<u64>, lower: bool| recorded(value.unwrap_or_default(), value.is_some(), lower);
+    let mut sources = sources.to_vec();
+    sources.sort_by_key(|&i| w.net.sources[i].refusals.groups.is_empty());
+    panel()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .p(px(14.))
+        .text_size(px(12.5))
+        .text_color(theme::muted())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(format!(
+                    "{} recorded {} · {} {}",
+                    count,
+                    if count == 1 { "attempt" } else { "attempts" },
+                    hosts,
+                    if hosts == 1 { "host" } else { "hosts" }
+                )))
+                .child(icon_button("hide-denials", "x", "Hide details").on_click(cx.listener(|this, _, _, cx| {
+                    this.denials_open = false;
+                    cx.notify()
+                }))),
+        )
+        .child("Packet and request counters can overlap. Only retained attempts are listed below.")
+        .when(sources.is_empty(), |d| d.child(empty("No sessions in this scope", "")))
+        .children(sources.iter().map(|&i| {
+            let s = &w.net.sources[i];
+            let r = &s.refusals;
+            let session = if r.session.is_empty() { &s.run } else { &r.session };
+            let from = r.started.map(fmt_when).unwrap_or_else(|| "Start unknown".into());
+            let through = r.through.map(fmt_when).unwrap_or_else(|| if w.demo && s.live { "now".into() } else { "End unknown".into() });
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap(px(6.))
+                .pt(px(10.))
+                .border_t_1()
+                .border_color(theme::rule())
+                .child(div().text_color(theme::text()).font_weight(FontWeight::MEDIUM).child(format!("{} · {session}", s.project)))
+                .when(!s.record.is_empty() && session != &s.record, |d| d.child(format!("Record {}", s.record)))
+                .child(format!("{from} – {through}"))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(12.))
+                        .text_color(theme::body())
+                        .child(format!("DNS requests  {}", tally(r.dns, r.guard_lower)))
+                        .child(format!("TLS connections  {}", tally(r.tls, r.guard_lower)))
+                        .child(format!("Packets  {}", tally(r.packets, r.packets_lower))),
+                )
+                .when(s.totals.incomplete, |d| d.child(status("Partial record", theme::warning())))
+                .when(r.groups.is_empty(), |d| d.child("No retained attempts"))
+                .children(r.groups.iter().map(|(target, n)| {
+                    let label = if target.port == 0 {
+                        target.host.clone()
+                    } else if target.host.contains(':') {
+                        format!("[{}]:{}", target.host, target.port)
+                    } else {
+                        format!("{}:{}", target.host, target.port)
+                    };
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(10.))
+                        .py(px(5.))
+                        .px(px(8.))
+                        .rounded(px(6.))
+                        .bg(theme::inset())
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(3.))
+                                .child(div().text_color(theme::text()).font_family(MONO).child(label))
+                                .child(format!("{} · {}", target.kind, target.reason)),
+                        )
+                        .child(num(format!("{n}×")).flex_none().text_color(theme::warning()))
+                }))
+        }))
+}
+
 fn rule_v() -> Div {
     div().w(px(1.)).my(px(14.)).bg(theme::rule())
 }
@@ -555,11 +665,8 @@ fn runs(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
 pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
     let sources = w.sources_in(&shell.scope);
     let hosts = reached(w, &shell.scope, &sources);
-    let incomplete = sources.iter().any(|&i| w.net.sources[i].totals.incomplete);
+    let counts = w.network_counts(&shell.scope, &sources);
     let live = sources.iter().filter(|i| w.net.sources[**i].live).count();
-    let allowed: u64 = hosts.iter().filter(|r| r.dest.verdict == Verdict::Allowed).map(|r| r.conns as u64).sum();
-    let blocked: u64 = hosts.iter().filter(|r| r.dest.verdict == Verdict::Blocked).map(|r| r.conns as u64).sum();
-    let blocked_n = hosts.iter().filter(|r| r.dest.verdict == Verdict::Blocked).count();
     let traffic = w.throughput(&shell.scope);
 
     // With a request open beside the page there is less room: the side panels move under the wide ones.
@@ -568,13 +675,18 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     let strip = panel()
         .h(px(74.))
         .flex()
-        .child(stat("Live sessions", live.to_string(), theme::text()))
+        .child(stat("Live sessions shown", live.to_string(), theme::text()))
         .child(rule_v())
-        .child(stat("Connections allowed", format!("{}{}", if incomplete { "≥ " } else { "" }, fmt_count(allowed)), theme::text()))
+        .child(stat("Connections allowed", counts.allowed, theme::text()))
         .child(rule_v())
-        .child(stat("Attempts blocked", format!("{}{}", if incomplete { "≥ " } else { "" }, fmt_count(blocked)), if blocked > 0 { theme::danger() } else { theme::text() }))
+        .child(inspect(
+            "blocked-count",
+            stat("Attempts blocked", counts.attempts, if counts.has_blocks { theme::danger() } else { theme::text() }),
+            false,
+            cx,
+        ))
         .child(rule_v())
-        .child(stat("Hosts blocked", blocked_n.to_string(), theme::text()));
+        .child(inspect("blocked-host-count", stat("Hosts blocked", counts.hosts, theme::text()), false, cx));
 
     let (map, map_h) = diagram(shell, w, &sources, &hosts, cx);
     // For one project, coop's own sentence about what a new run can reach.
@@ -677,6 +789,15 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .flex_col()
         .gap(px(16.))
         .child(strip)
+        .when(counts.missing, |d| {
+            d.child(
+                div()
+                    .text_size(px(12.5))
+                    .text_color(theme::muted())
+                    .child("Some live sessions have no loaded record. Totals include only the sessions shown."),
+            )
+        })
+        .when(shell.denials_open && shell.record.is_none(), |d| d.child(breakdown(w, &sources, cx)))
         .child(
             div()
                 .flex()
@@ -1145,7 +1266,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
     let events: Vec<&NetEvent> =
         w.net.log.iter().filter(|e| e.record == id).take(shell.rows_shown("record-body", 200, w.net.log.len())).collect();
     let allowed: u64 = hosts.iter().filter(|r| r.dest.verdict == Verdict::Allowed).map(|r| r.conns as u64).sum();
-    let blocked: u64 = hosts.iter().filter(|r| r.dest.verdict == Verdict::Blocked).map(|r| r.conns as u64).sum();
+    let (blocked, _) = Refusals::counts(sources.iter().map(|&i| &w.net.sources[i]));
     let bytes: u64 = hosts.iter().map(|r| r.bytes).sum();
     let live = run.is_some_and(|r| r.live);
     let figure = |label: &str, value: String, color: gpui::Hsla, seed: usize| {
@@ -1307,7 +1428,17 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                             1,
                         ))
                         .child(rule_v())
-                        .child(figure("Blocked", fmt_count(blocked), if blocked > 0 { theme::danger() } else { theme::text() }, 2))
+                        .child(inspect(
+                            "record-denials",
+                            figure(
+                                "Blocked",
+                                recorded(blocked as u64, !sources.is_empty(), totals.incomplete),
+                                if blocked > 0 { theme::danger() } else { theme::text() },
+                                2,
+                            ),
+                            true,
+                            cx,
+                        ))
                         .child(rule_v())
                         .child(figure("Data", if w.demo { fmt_bytes(bytes as f64) } else { totals.bytes_label() }, theme::text(), 3)),
                 ),
@@ -1321,6 +1452,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                     .px(px(20.))
                     .pb(px(20.))
                     .when(failed, |d| d.child(empty("Could not read this network record", "Retrying automatically.")))
+                    .when(shell.denials_open && loaded, |d| d.child(breakdown(w, &sources, cx).mt(px(12.))))
                     .when(totals.incomplete, |d| {
                         d.child(notice(Tone::Warn, "This record is not complete", "coop kept only part of this run's details. The hosts and blocked attempts it did record are listed.").mb(px(12.)))
                     })

@@ -389,14 +389,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
     let traffic = w.throughput(scope);
     let (rx, tx) = traffic.now();
     let sources = w.sources_in(scope);
-    let (mut allowed, mut blocked) = (0u64, 0u64);
-    for l in w.net.links.iter().filter(|l| sources.contains(&l.src)) {
-        match w.net.dests.get(l.dst).map(|d| d.verdict) {
-            Some(Verdict::Blocked) => blocked += l.conns as u64,
-            Some(Verdict::Allowed) => allowed += l.conns as u64,
-            _ => {}
-        }
-    }
+    let counts = w.network_counts(scope, &sources);
     let cpu: Vec<f32> = sum_series(w.boxes_in(scope).map(|b| &b.cpu_hist)).iter().rev().take(60).rev().map(|p| p.1).collect();
     let rx_tail: Vec<f32> = traffic.rx.iter().rev().take(80).rev().map(|p| p.1).collect();
 
@@ -459,7 +452,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
                 "network",
                 "Network",
                 fmt_rate((rx + tx) as f64),
-                format!("{} allowed · {} blocked", fmt_count(allowed), fmt_count(blocked)),
+                format!("{} allowed · {} blocked", counts.allowed, counts.attempts),
                 charts::sparkline(rx_tail, theme::cyan()).size_full(),
             ),
             cx,
