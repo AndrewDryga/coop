@@ -356,7 +356,11 @@ so a file that appears in it fails the removal instead of going. `refuseForkBoxe
 before its question while any execution names the fork (any generation) or its folder, and names
 `coop stop <id>` for each, with the unique prefix `forkspace.ShortExecutionID` that coop stop's own
 rows use; with `--force` on a fork that needs a stop it leaves the loop's own `fork-loop` records to
-`StopBeforeDestroy`.
+`StopBeforeDestroy`. A land journal of a gone fork cannot be replayed by merge (it rebases, fetches
+and reads the tasks' final projections in the folder), so `removeForkRemains` ends it under the lock
+first (`endGoneForkLandLocked`): it notes whether the parent holds the rebased commit, and deletes a
+`review/<name>` at that commit; the tasks then go back to the queue only through the usual `--force`
+discard, since their final files are gone. An unlanded review branch still refuses the recovery.
 
 **Every fork record is written through the records folder's own handle.**
 `forkspace.OpenStateRoot(repo, sub, create)` opens the records folder, or a folder below it (several
@@ -444,6 +448,8 @@ checkout), which is its pid+start token for `coop loop stop`, its row in `coop s
 The checkout lock (`loop.CheckCheckoutFree`, `lockLoopCheckout`) stays the authority.
 
 ## Changelog
+- 2026-12-12 — rm ends a gone fork's land journal (`endGoneForkLandLocked`; task
+  2026-12-12-let-a-fork-whose-folder-is-gone-finish-an-interr).
 - 2026-12-12 — one-name fork commands look the fork up through `forkctl.ForkWorkspace`, which
   refuses a gone fork before Git (task 2026-12-11-refuse-one-name-fork-commands-on-an-empty-folder).
 - 2026-12-11 — `Names` leaves a shell out (`WorkspaceFolders` keeps it for container matching), and

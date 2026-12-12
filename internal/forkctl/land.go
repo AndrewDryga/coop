@@ -168,6 +168,37 @@ func removeLandIntent(repo string, intent landIntent) error {
 	return nil
 }
 
+// endGoneForkLandLocked ends the land journal of fork name, whose folder is gone, for coop fork rm:
+// coop fork merge cannot replay it, as it rebases, fetches and reads the tasks' final files in that
+// folder. When the parent holds the rebased commit, the fork's commits landed, and a review branch
+// at that commit goes too, as the parent has it; the tasks' final files went with the folder, so
+// the tasks are left to rm, which returns them to the queue with --force. Otherwise nothing of the
+// fork landed, and a review branch with its commits stays for the owner to inspect. The caller
+// holds the fork's lifecycle lock.
+func endGoneForkLandLocked(repo, name string, identity forkspace.Identity) error {
+	intent, ok, err := readLandIntent(repo, identity)
+	if err != nil || !ok {
+		return err
+	}
+	head := intent.RebasedHead
+	landed := forkspace.ValidObjectID(head) && forkspace.GitRun(repo, "merge-base", "--is-ancestor", head, "HEAD") == nil
+	if err := removeLandIntent(repo, intent); err != nil {
+		return err
+	}
+	if !landed {
+		ui.Note("Ended the interrupted merge of fork %s: nothing of it landed", name)
+		return nil
+	}
+	review := "refs/heads/review/" + name
+	if forkspace.GitOut(repo, "rev-parse", "--verify", "--quiet", review) == head {
+		if err := forkspace.GitRun(repo, "update-ref", "-d", review, head); err != nil {
+			return fmt.Errorf("delete review/%s, which the project already holds: %w", name, err)
+		}
+	}
+	ui.Note("Ended the interrupted merge of fork %s: its commits are already in the project", name)
+	return nil
+}
+
 func restoreCandidateWorkspace(repo, ws, name string, candidate tasks.ForkCandidate) error {
 	if err := recoverInterruptedRebase(repo, ws, name); err != nil {
 		return err

@@ -746,6 +746,10 @@ func (c *Control) removeForkRemains(repo, name string, force, yes bool) (int, er
 		return 1, err
 	}
 	if hasGeneration {
+		// A merge interrupted before the folder went can only be ended here: merge needs the folder.
+		if err := endGoneForkLandLocked(repo, name, identity); err != nil {
+			return 1, fmt.Errorf("end the interrupted merge of fork %q: %w", name, err)
+		}
 		recovered, err := RecoverOrphanedGenerationLocked(repo, name, force)
 		if err != nil {
 			return 1, fmt.Errorf("recover missing fork %q: %w", name, err)

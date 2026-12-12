@@ -2,6 +2,7 @@ package forkctl
 
 import (
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -446,4 +447,79 @@ func pinnedWorkspace(t *testing.T, repo, name string) os.FileInfo {
 		t.Fatal(err)
 	}
 	return info
+}
+
+// gonePendingMerge is a fork whose merge stopped right after the project took its commits, with its
+// folder then gone. unlanded resets the project, as if the merge stopped before that. coop fork merge
+// names coop fork rm for it.
+func gonePendingMerge(t *testing.T, name string, unlanded bool) (repo, root string, identity forkspace.Identity, c *Control) {
+	t.Helper()
+	repo, ws, root, identity, c := prepareForkTaskCandidate(t, name)
+	before := headOf(t, repo)
+	c.afterLandFastForward = func() error { return errors.New("injected crash after parent fast-forward") }
+	if landed, err := mergeOneForTest(t, c, repo, "", identity.Name, false); !landed || err == nil {
+		t.Fatalf("first merge = (%v, %v), want a landed crash", landed, err)
+	}
+	c.afterLandFastForward = nil
+	c.cfg.RepoOverride = repo
+	if unlanded {
+		git(t, repo, "reset", "-q", "--hard", before)
+	}
+	if err := os.RemoveAll(ws); err != nil {
+		t.Fatal(err)
+	}
+	if code, err := c.ForkMerge([]string{name, "--yes"}); code != 2 || err == nil || !strings.Contains(err.Error(), "coop fork rm "+name) {
+		t.Fatalf("merge of the gone fork = (%d, %v), want the rm advice", code, err)
+	}
+	return repo, root, identity, c
+}
+
+// coop fork merge cannot replay the journal of a fork whose folder is gone, since it rebases, fetches
+// and reads the tasks' final files there, so coop fork rm ends it and says whether the fork's commits
+// landed. The landed commits' review branch goes with it; the tasks, whose final files went with the
+// folder, return to the queue with --force, as for any fork whose folder is gone, and rm finishes.
+func TestForkRmEndsTheInterruptedMergeOfAGoneFork(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		unlanded bool
+		note     string
+		branch   bool // the review branch stays and refuses the first rm
+	}{
+		{"landed", false, "Ended the interrupted merge of fork landed: its commits are already in the project\n", false},
+		{"unlanded", true, "Ended the interrupted merge of fork unlanded: nothing of it landed\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, root, identity, c := gonePendingMerge(t, tc.name, tc.unlanded)
+			var code int
+			var err error
+			stderr := captureStderr(t, func() { code, err = c.ForkRm([]string{tc.name, "--yes"}) })
+			want := "task authority"
+			if tc.branch {
+				want = "review branch"
+			}
+			if code != 1 || err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "merge") || !strings.Contains(stderr, tc.note) {
+				t.Fatalf("coop fork rm %s = (%d, %v), want the %s refusal after the note\n%s", tc.name, code, err, want, stderr)
+			}
+			if pending, err := ForkHasPendingLand(repo, identity); err != nil || pending {
+				t.Fatalf("the journal stays: %v, %v", pending, err)
+			}
+			_, branchErr := observed(repo, "rev-parse", "--verify", "--quiet", "refs/heads/review/"+tc.name)
+			if (branchErr == nil) != tc.branch {
+				t.Fatalf("review branch left = %v, want %v", branchErr == nil, tc.branch)
+			}
+			if tc.branch {
+				git(t, repo, "branch", "-q", "-D", "review/"+tc.name)
+			}
+			stderr = captureStderr(t, func() { code, err = c.ForkRm([]string{tc.name, "--yes", "--force"}) })
+			if code != 0 || err != nil {
+				t.Fatalf("coop fork rm %s --force = (%d, %v)\n%s", tc.name, code, err, stderr)
+			}
+			if _, bound, err := forkspace.ReadGeneration(repo, tc.name); bound || err != nil {
+				t.Errorf("generation record after rm = %v, %v", bound, err)
+			}
+			if item, ok := mustCurrentTask(t, root, "canonical-task"); !ok || item.State == tasks.StateDone || item.State == tasks.StateInProgress {
+				t.Errorf("task after rm = %+v, ok=%v, want it back in the queue", item, ok)
+			}
+		})
+	}
 }
