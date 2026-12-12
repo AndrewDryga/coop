@@ -1617,10 +1617,14 @@ reviewAgain:
 						stopErr := errors.Join(fmt.Errorf("task %s exited before confirming completion; its work is preserved in progress — inspect its task notes before retrying", assigned.Item.ID), checkErr, releaseErr)
 						if checkErr == nil && releaseErr == nil {
 							message := fmt.Sprintf("%s has a commit, but its completion was not confirmed.\nIts work is preserved in progress; Coop cannot safely advance to another task.", active)
+							note := "loop stopped: the task has a commit, but its completion was not confirmed."
 							if checklistErr := tasks.RequireCompletedChecklist(current); checklistErr != nil {
 								message += "\n" + checklistErr.Error()
+								note += " " + capitalize(strings.Join(diagnosticLines(checklistErr.Error()), " ")) + "."
 								stopErr = errors.Join(stopErr, checklistErr)
 							}
+							// Whoever resumes the task finds why the loop stopped beside the work.
+							noteTaskStop(assigned, note+" Inspect it with coop tasks path "+assigned.Item.ID+", then run "+continueCmd+".")
 							ui.Failure("Task completion was not confirmed",
 								message,
 								[2]string{"Inspect:", "coop tasks path " + assigned.Item.ID},

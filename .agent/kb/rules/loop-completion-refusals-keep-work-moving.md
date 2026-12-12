@@ -57,7 +57,8 @@ commit it never needed. The tool's refusal counts only while it is the worker's 
 terminal action: a later close refused before its claim was judged makes it stale.
 A built-in worker that exits with its task still in progress gets its last refusal back in the
 same session, at most twice. When that stops the loop, the stop and log.md name the cause and the
-worker's last refused close with its reason (`terminalCorrectionStop`), never a bare stop.
+worker's last refused close with its reason (`terminalCorrectionStop`), never a bare stop. Every
+loop stop of a task writes its cause to that task's log.md (`noteTaskStop`).
 Release the snapshot only after host acceptance, retaining the separate review base.
 Park a repeated eligible refusal with an unanswered decision
 and continue the remaining queue. A blocked task is unfinished, including in the final verdict.
@@ -94,6 +95,9 @@ code. The check above pins the conservative recovery boundary; the tagged script
 also runs in `make check` and proves continuation and both terminal modes.
 
 ## Changelog
+- 2026-12-12 — the unconfirmed-completion stop now logs its cause, open checklist and next commands
+  to log.md too, pinned by TestUnconfirmedCompletionStopIsLogged (task
+  2026-12-12-write-the-task-completion-was-not-confirmed-loop).
 - 2026-12-12 — the terminal-correction stop named no cause and wrote nothing to log.md; it now
   names the correction's error and the worker's last refused close, bounded to one line, in both.
   Swept the loop's other task stops: the failed-attempts stop, the stop before the agent started
