@@ -364,7 +364,14 @@ func exactTask(root, id string) (Item, bool, error) {
 		}
 		state = item.State
 	}
-	return Item{}, false, fmt.Errorf("%s does not list task %s under that exact name", state, id)
+	return Item{}, false, &inexactTaskNameError{state: state, id: id}
+}
+
+// inexactTaskNameError is exactTask's refusal of an id its state folder does not list as typed.
+type inexactTaskNameError struct{ state, id string }
+
+func (e *inexactTaskNameError) Error() string {
+	return fmt.Sprintf("%s does not list task %s under that exact name", e.state, e.id)
 }
 
 // stateFolderLists reports whether the state folder of root lists name exactly.

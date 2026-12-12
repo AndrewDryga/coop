@@ -4201,7 +4201,12 @@ func ReportToleratedForeignBindings(repo string, hosts []string, base, head, lea
 			leasedID, sha, leasedID,
 		)
 		for _, host := range hosts {
-			t, ok, err := CurrentTask(host, id)
+			// The id is commit text: a case-insensitive disk would open the folder of another task
+			// by another case of its name, and that task may be another run's.
+			t, ok, err := exactTask(host, id)
+			if errors.As(err, new(*inexactTaskNameError)) {
+				continue
+			}
 			if err != nil {
 				return err
 			}

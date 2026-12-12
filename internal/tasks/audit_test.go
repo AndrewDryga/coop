@@ -4016,6 +4016,34 @@ func TestReportToleratedForeignBindings(t *testing.T) {
 		}
 	})
 
+	// A Mac's disk opens a folder by any letter case of its name, so a trailer naming THEIRS would
+	// journal into theirs, a task another run may hold. Only the folder named exactly is written.
+	t.Run("journals nowhere for an id in another letter case", func(t *testing.T) {
+		repo, git := gitRepo(t)
+		git("commit", "-q", "--allow-empty", "-m", "base")
+		base := forkspace.GitOut(repo, "rev-parse", "HEAD")
+		git("commit", "-q", "--allow-empty", "-m", "did the work\n\nCoop-Task: task-42")
+		git("commit", "-q", "--allow-empty", "-m", "forged\n\nCoop-Task: THEIRS")
+		head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+		root := filepath.Join(repo, TasksRoot)
+		dir := filepath.Join(root, StateInProgress, "theirs")
+		writeTaskFile(t, filepath.Join(dir, "task.md"), "# theirs\n")
+		writeTaskFile(t, filepath.Join(dir, "log.md"), "# Log\n")
+		_, err := os.Stat(filepath.Join(root, StateInProgress, "THEIRS"))
+		t.Logf("the volume ignores letter case: %v", err == nil)
+
+		var reportErr error
+		captureStderr(t, func() {
+			reportErr = ReportToleratedForeignBindings(repo, []string{root}, base, head, "task-42", []string{"THEIRS"})
+		})
+		if reportErr != nil {
+			t.Fatalf("report = %v; want the id skipped", reportErr)
+		}
+		if log := readFileString(filepath.Join(dir, "log.md")); log != "# Log\n" {
+			t.Fatalf("log.md of theirs = %q; want it untouched", log)
+		}
+	})
+
 	t.Run("no-op for an empty tolerated set", func(t *testing.T) {
 		repo, _ := gitRepo(t)
 		root := filepath.Join(repo, TasksRoot)
