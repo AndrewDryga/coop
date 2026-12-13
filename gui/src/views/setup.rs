@@ -316,7 +316,7 @@ fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         return row(
             Mark::Busy,
             "Preparing the sandbox",
-            "Coop builds the images agents run in and checks their network rules. The first time takes a few minutes.",
+            "Coop builds the images agents run in and checks their network rules. The first time downloads several gigabytes.",
             Vec::new(),
         );
     }
@@ -324,7 +324,7 @@ fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
     let detail = if s.prepare_failed {
         "The panel below says why. You can try again, or continue: the first task prepares it too."
     } else {
-        "Coop builds the images agents run in. The first time takes a few minutes; the first task does it too if you skip this."
+        "Coop builds the images agents run in. The first time downloads several gigabytes and can take 15 minutes or more."
     };
     let label = if s.prepare_failed { "Try again" } else { "Prepare now" };
     let why = match s.step(w) {
