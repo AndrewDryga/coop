@@ -456,13 +456,14 @@ func TestInitCheckReportsTheRuntimeState(t *testing.T) {
 		name, script, state string
 		initialized         bool
 		open                bool
-		built               *bool
+		built, rebuild      *bool
 	}{
 		{name: "no runtime", state: "missing"},
 		{name: "daemon not answering", script: "exit 1", state: "stopped"},
-		{name: "ready, new project", script: "exit 0", state: "ready"},
-		{name: "ready, open project with its image", script: `[ "$1" = image ] && echo sha256:abc; exit 0`, state: "ready", initialized: true, open: true, built: &yes},
-		{name: "ready, open project without its image", script: `[ "$1" = image ] && exit 1; exit 0`, state: "ready", initialized: true, open: true, built: &no},
+		{name: "ready, new project", script: "exit 0", state: "ready", rebuild: &yes},
+		{name: "ready, filtered project with its image", script: `[ "$1" = image ] && echo sha256:abc; exit 0`, state: "ready", initialized: true, rebuild: &no},
+		{name: "ready, open project with its image", script: `[ "$1" = image ] && echo sha256:abc; exit 0`, state: "ready", initialized: true, open: true, built: &yes, rebuild: &no},
+		{name: "ready, open project without its image", script: `[ "$1" = image ] && exit 1; exit 0`, state: "ready", initialized: true, open: true, built: &no, rebuild: &yes},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files := map[string]string{"go.mod": "module x\n"}
@@ -496,6 +497,9 @@ func TestInitCheckReportsTheRuntimeState(t *testing.T) {
 			}
 			if (check.Image.Built == nil) != (tc.built == nil) || (tc.built != nil && *check.Image.Built != *tc.built) {
 				t.Errorf("image built = %v, want %v", check.Image.Built, tc.built)
+			}
+			if (check.Image.Rebuild == nil) != (tc.rebuild == nil) || (tc.rebuild != nil && *check.Image.Rebuild != *tc.rebuild) {
+				t.Errorf("image rebuild = %v, want %v", check.Image.Rebuild, tc.rebuild)
 			}
 			if diff := initTextChange(before, treeText(t, repo)); diff != "" {
 				t.Errorf("the check wrote to the project: %s", diff)

@@ -3287,9 +3287,11 @@ impl Shell {
         .detach();
     }
 
-    /// Starts a background loop. A project's first loop builds its images before it detaches,
-    /// which can take many minutes, so that start runs in a panel where the build shows and can
-    /// be stopped. Every later start runs quietly and then does `then`.
+    /// Starts a background loop. A start that builds the project's box image first can take
+    /// many minutes, so it runs in a panel where the build shows and can be stopped: coop's
+    /// readiness check says when the image is missing or out of date, and a project's first loop
+    /// counts as one when that check cannot answer. Every other start runs quietly and then
+    /// does `then`.
     pub fn start_loop(
         &mut self,
         project: &str,
@@ -3303,10 +3305,19 @@ impl Shell {
             let w = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
             w.project(project).is_some_and(|p| p.first_loop())
         };
-        if first {
-            return self.console(&format!("First run · {project}"), &dir, &argv, false, cx);
-        }
-        self.run_then(dir, argv, done, then, cx)
+        let (project, at) = (project.to_string(), dir.clone());
+        cx.spawn(async move |this, cx| {
+            let check = cx.background_executor().spawn(async move { crate::setup::check(&at) }).await;
+            let builds = check.ok().and_then(|c| c.rebuild).unwrap_or(first);
+            let _ = this.update(cx, |this, cx| {
+                if builds {
+                    this.console(&format!("Building · {project}"), &dir, &argv, false, cx);
+                } else {
+                    this.run_then(dir, argv, done, then, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// `run_quiet`, with a step that runs only when the command succeeded.

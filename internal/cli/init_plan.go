@@ -278,6 +278,10 @@ type initCheckImgJSON struct {
 	// from. It is absent for a filtered project, whose images Coop checks when a run starts,
 	// and while the runtime is not ready, because nothing can be asked.
 	Built *bool `json:"built,omitempty"`
+	// Rebuild is whether the next run builds the project's box image before it starts: the
+	// runtime lacks it, or it was built from an earlier box definition. That build can take many
+	// minutes. Absent while the runtime is not ready.
+	Rebuild *bool `json:"rebuild,omitempty"`
 }
 
 // gitInstalled is whether a Git that runs is on the PATH. On a Mac, /usr/bin/git is there
@@ -329,6 +333,12 @@ func (a *app) initCheck(repo string) (int, error) {
 	if out.Image.Network == string(egress.Filtered) && fileExists(filepath.Join(repo, project.DockerfilePath(repo))) {
 		// A run refuses a box Dockerfile nobody built: the build is a reviewed step of its own.
 		out.Image.Prepare = []string{"coop", "build", "--egress", "filtered"}
+	}
+	if out.Runtime.State == "ready" {
+		img := box.ImageForRepo(repo, a.cfg.BaseImage, a.cfg.ImageOverride)
+		_, skewed := box.BaseImageSkew(a.cfg, img)
+		rebuild := skewed || rt.ImageIDContext(ctx, img) == ""
+		out.Image.Rebuild = &rebuild
 	}
 	if out.Image.Network != string(egress.Filtered) {
 		out.Image.Prepare = []string{"coop", "build"}

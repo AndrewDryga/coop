@@ -105,6 +105,9 @@ pub struct Check {
     pub prepare: Vec<String>,
     /// For an open or offline project: whether its image is built.
     pub image_built: Option<bool>,
+    /// Whether the next run builds the project's box image first, which can take many minutes.
+    /// `None` while the runtime is not ready.
+    pub rebuild: Option<bool>,
 }
 
 fn strings(v: &Value) -> Vec<String> {
@@ -184,6 +187,7 @@ pub fn parse_check(v: &Value) -> Option<Check> {
         network: text(&v["image"]["network"]),
         prepare: strings(&v["image"]["prepare"]),
         image_built: v["image"]["built"].as_bool(),
+        rebuild: v["image"]["rebuild"].as_bool(),
     })
 }
 
@@ -498,6 +502,8 @@ mod tests {
         // Apple's container is running, and an agent still cannot run there.
         let apple = parse_check(&json!({"git": {"installed": true}, "runtime": {"name": "container", "state": "ready"}, "image": {}})).unwrap();
         assert_eq!(apple.runtime, Runtime::Missing);
+        let ready = parse_check(&json!({"runtime": {"name": "docker", "state": "ready"}, "image": {"rebuild": true}})).unwrap();
+        assert_eq!((ready.rebuild, check.rebuild), (Some(true), None));
     }
 
     #[test]
