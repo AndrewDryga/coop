@@ -316,6 +316,13 @@ func (a *app) initCheck(repo string) (int, error) {
 	return 0, printInitJSON(out)
 }
 
+// gitInitFolder is `git init` for a folder that has no repository: the project, on the
+// person's yes, or a preview's private copy. The shared Git boundary refuses a folder without
+// a repository on purpose, so this one command is built here.
+func gitInitFolder(dir string, extra ...string) *exec.Cmd {
+	return exec.Command("git", append([]string{"-C", dir, "init", "-q"}, extra...)...)
+}
+
 func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error) {
 	if p.readiness {
 		return a.initCheck(repo)
@@ -345,7 +352,7 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 		return 1, nil
 	}
 	if plan.Git.Init {
-		if text, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
+		if text, err := gitInitFolder(repo).CombinedOutput(); err != nil {
 			return 1, initFailed("Could not create a Git repository", gitInitCause(string(text), err), "Fix the cause, then set the project up again.")
 		}
 	}
@@ -486,22 +493,15 @@ func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error 
 	}
 	// The hooks path decides whether setup points Git at .githooks. An empty template keeps
 	// Git's sample hooks, and anything a person put in their own template, out of the mirror.
-	git := func(args ...string) (string, error) {
-		out, err := exec.Command("git", append([]string{"-C", mirror}, args...)...).Output()
-		return strings.TrimSpace(string(out)), err
-	}
 	hooksBefore := ""
 	if plan.Git.Repository {
-		out, _ := exec.Command("git", "-C", repo, "config", "--get", "core.hooksPath").Output()
-		hooksBefore = strings.TrimSpace(string(out))
+		hooksBefore = scaffold.HooksPath(repo)
 	}
-	if _, err := git("init", "-q", "--template="); err != nil {
+	if err := gitInitFolder(mirror, "--template=").Run(); err != nil {
 		return initFailed("Could not preview the changes", "Git could not create a scratch repository.", "Check that Git is installed, then try again.")
 	}
 	if hooksBefore != "" {
-		// Written as a file edit by Git with the value after "--", so a value that starts with
-		// a dash stays a value.
-		if _, err := git("config", "--local", "--", "core.hooksPath", hooksBefore); err != nil {
+		if err := scaffold.SetHooksPath(mirror, hooksBefore); err != nil {
 			return initFailed("Could not preview the changes", "Git refused this repository's core.hooksPath value.", "Fix or unset core.hooksPath, then try again.")
 		}
 	}
@@ -556,7 +556,7 @@ func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error 
 	if plan.Git.Init {
 		plan.Effects = append(plan.Effects, initEffectJSON{Kind: "git_init", Detail: "Create a Git repository in this folder"})
 	}
-	if hooksAfter, _ := git("config", "--get", "core.hooksPath"); hooksAfter != hooksBefore {
+	if hooksAfter := scaffold.HooksPath(mirror); hooksAfter != hooksBefore {
 		plan.Effects = append(plan.Effects, initEffectJSON{Kind: "git_config", Detail: "Set this repository's core.hooksPath to " + hooksAfter + ", so Git runs the checks in .githooks before each commit"})
 	}
 	if path := a.cfg.MCPFile; path != "" && !fileExists(path) {

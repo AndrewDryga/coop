@@ -576,6 +576,13 @@ func gitConfigGet(repo, key string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// HooksPath is repo's core.hooksPath as Git reports it, or "" when it is not set. A setup
+// preview copies it into its scratch repository, because it decides what setup does.
+func HooksPath(repo string) string { return gitConfigGet(repo, "core.hooksPath") }
+
+// SetHooksPath sets core.hooksPath in repo's own config.
+func SetHooksPath(repo, value string) error { return gitConfigSet(repo, "core.hooksPath", value) }
+
 // gitConfigSet sets a git config key in repo's local config.
 func gitConfigSet(repo, key, value string) error {
 	return exec.Command("git", "-C", repo, "config", "--local", key, value).Run()
