@@ -605,7 +605,8 @@ your decision and doesn&#39;t report it as done.</p>
 <p><code>signoff.rounds</code> must be 1 or more. A value below 3 sets the limit to that value.</p>
 <p>When a round&#39;s tasks don&#39;t fit one review prompt, the round runs in parts, one reviewer after
 another, each with an equal share of the tasks. Each part&#39;s reviewer reviews and reopens only its
-own tasks. The tasks any part reopened are worked after the last part, and the round counts once
+own tasks. The number of parts stays the one the first part named unless a later prompt outgrows
+its part. The tasks any part reopened are worked after the last part, and the round counts once
 toward the limit. If a run stops between parts, the next <code>coop loop</code> reviews
 the remaining parts in the same round before it works what the earlier parts reopened. Final
 verification runs in parts the same way.</p>

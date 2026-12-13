@@ -456,7 +456,14 @@ func (s reviewStage) sections(subjects []string, part reviewPart) (string, []rev
 // do not fit a box by themselves no part is measured. They are measured for a part whose one task
 // changed nothing, an empty ID that names no task, without the host-built context: every real
 // part's prompt is longer.
-func (s reviewStage) split(subjects []string, place func(index, count int) reviewPart) ([][]string, error) {
+//
+// The stage splits what is left again before each part, because the prompt of a later part grows
+// with what the earlier ones did: a reopened task adds its line to every prompt after it. planned
+// is how many parts the last split left for these subjects, or 0 before the first. That count is
+// kept while its parts still fit, so the total a banner names ("Part 2 of 3") stays the one the
+// first part named. A first split leaves reviewSplitReserve free in every part for that growth;
+// without it a part planned at the limit would no longer fit after the part before it.
+func (s reviewStage) split(subjects []string, planned int, place func(index, count int) reviewPart) ([][]string, error) {
 	tooLong := reviewPromptTooLong{setting: "signoff.prompt", vars: strings.Contains(s.prompt, "{loop.")}
 	if s.verify {
 		tooLong.setting = "verify.prompt"
@@ -468,9 +475,21 @@ func (s reviewStage) split(subjects []string, place func(index, count int) revie
 			return nil, tooLong
 		}
 	}
-	parts, part, size := reviewParts(subjects, reviewPromptLimit, func(p []string, index, count int) int {
-		return s.floor(p, place(index, count))
-	})
+	floor := func(p []string, index, count int) int { return s.floor(p, place(index, count)) }
+	if planned > 0 && planned <= len(subjects) {
+		kept, fits := evenParts(subjects, planned), true
+		for i, p := range kept {
+			fits = fits && floor(p, i+1, planned) <= reviewPromptLimit
+		}
+		if fits {
+			return kept, nil
+		}
+	}
+	parts, part, size := reviewParts(subjects, reviewPromptLimit-reviewSplitReserve, floor)
+	if parts == nil {
+		// A part of one task that fits a box only without the reserve still runs.
+		parts, part, size = reviewParts(subjects, reviewPromptLimit, floor)
+	}
 	if parts != nil {
 		return parts, nil
 	}
@@ -567,16 +586,7 @@ func (p reviewPart) activity(stage string) string {
 // none, does not fit, no split can help: parts is nil, and part and size are that part and its floor.
 func reviewParts(subjects []string, limit int, floor func(part []string, index, count int) int) ([][]string, []string, int) {
 	for count := 1; ; count++ {
-		parts := make([][]string, count)
-		start := 0
-		for i := range parts {
-			n := len(subjects) / count
-			if i < len(subjects)%count {
-				n++
-			}
-			parts[i] = subjects[start : start+n : start+n]
-			start += n
-		}
+		parts := evenParts(subjects, count)
 		fits := true
 		for i, p := range parts {
 			if size := floor(p, i+1, count); size > limit {
@@ -592,6 +602,27 @@ func reviewParts(subjects []string, limit int, floor func(part []string, index, 
 		}
 	}
 }
+
+// evenParts is subjects, in their order, in count runs of consecutive subjects whose sizes differ
+// by at most one, the longer runs first. What is left after the first run is the same runs as
+// evenParts of the rest in count-1, so a stage that splits again keeps the parts it planned.
+func evenParts(subjects []string, count int) [][]string {
+	parts := make([][]string, count)
+	start := 0
+	for i := range parts {
+		n := len(subjects) / count
+		if i < len(subjects)%count {
+			n++
+		}
+		parts[i] = subjects[start : start+n : start+n]
+		start += n
+	}
+	return parts
+}
+
+// reviewSplitReserve is the room a first split leaves in each part of a review stage for what the
+// earlier parts add to a later part's prompt (see reviewStage.split).
+const reviewSplitReserve = 4 << 10
 
 // reviewPromptLimit is the most bytes a review prompt may have. A box takes the prompt as one
 // program argument, and Linux refuses an argument of 131072 bytes or more with "argument list too

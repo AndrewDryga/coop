@@ -410,7 +410,8 @@ The limit is half the number of tasks the run worked, rounded down, but at least
 
 When a round's tasks don't fit one review prompt, the round runs in parts, one reviewer after
 another, each with an equal share of the tasks. Each part's reviewer reviews and reopens only its
-own tasks. The tasks any part reopened are worked after the last part, and the round counts once
+own tasks. The number of parts stays the one the first part named unless a later prompt outgrows
+its part. The tasks any part reopened are worked after the last part, and the round counts once
 toward the limit. If a run stops between parts, the next `coop loop` reviews
 the remaining parts in the same round before it works what the earlier parts reopened. Final
 verification runs in parts the same way.

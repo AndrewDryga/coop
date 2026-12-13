@@ -47,7 +47,7 @@ func TestReviewPartsOfAStageThatFitsKeepItsPrompt(t *testing.T) {
 	}
 
 	review := reviewStage{repo: repo, queues: queues, prompt: appendPrompt, cs: cs, health: health, audits: audits}
-	parts, err := review.split(subjects, place)
+	parts, err := review.split(subjects, 0, place)
 	if err != nil || len(parts) != 1 || !slices.Equal(parts[0], subjects) {
 		t.Fatalf("parts of a round that fits = %v, %v; want one part with every subject", parts, err)
 	}
@@ -64,7 +64,7 @@ func TestReviewPartsOfAStageThatFitsKeepItsPrompt(t *testing.T) {
 	}
 
 	verify := reviewStage{repo: repo, queues: queues, prompt: verifyPrompt, verify: true, cs: cs, health: health}
-	parts, err = verify.split(subjectIDs, place)
+	parts, err = verify.split(subjectIDs, 0, place)
 	if err != nil || len(parts) != 1 || !slices.Equal(parts[0], subjectIDs) {
 		t.Fatalf("parts of a verification that fits = %v, %v; want one part with every subject", parts, err)
 	}
@@ -170,7 +170,7 @@ func TestReviewPartsRefuseInstructionsTooLargeForAnyPart(t *testing.T) {
 	const prompt = "Check {loop.tasks} against the release notes."
 	stage := reviewStage{repo: repo, queues: []string{".agent/tasks"}, prompt: prompt, cs: cs, health: newLoopHealth(), audits: newAuditEvidenceStore()}
 	measured := 0
-	parts, err := stage.split(subjects, func(index, count int) reviewPart {
+	parts, err := stage.split(subjects, 0, func(index, count int) reviewPart {
 		measured++
 		return reviewPart{index: index, count: count, total: len(subjects)}
 	})
@@ -189,7 +189,7 @@ func TestReviewPartsRefuseInstructionsTooLargeForAnyPart(t *testing.T) {
 
 	// A verification of the changes bound to no task has one part with no task: the instructions.
 	verify := reviewStage{repo: repo, queues: []string{".agent/tasks"}, prompt: strings.Repeat("Run every check. ", reviewPromptLimit/16), verify: true, cs: cs, health: newLoopHealth()}
-	parts, err = verify.split(nil, func(index, count int) reviewPart { return reviewPart{} })
+	parts, err = verify.split(nil, 0, func(index, count int) reviewPart { return reviewPart{} })
 	if parts != nil || !errors.As(err, &tooLong) || tooLong.task != "" || tooLong.setting != "verify.prompt" ||
 		!strings.HasPrefix(tooLong.detail(), "The review instructions alone are ") || !strings.HasSuffix(tooLong.detail(), fmt.Sprintf("\nverify.prompt is %d KB of them.", kb(len(verify.prompt)))) {
 		t.Fatalf("an unbound verification too large = %v, %v: %s", parts, err, tooLong.detail())
@@ -387,6 +387,94 @@ func TestReviewActivityNamesThePart(t *testing.T) {
 	} {
 		if got := reviewActivity(test.part.activity("signoff"), ids); got != test.want {
 			t.Errorf("activity of %+v = %q, want %q", test.part, got, test.want)
+		}
+	}
+}
+
+// A later part's prompt grows with what the earlier parts did: a reopened task adds its line to
+// every prompt after it. A stage whose parts were planned at the limit split what was left again
+// into more parts, so its banners read "Part 1 of 2", then "Part 2 of 3". The first split leaves
+// room for that growth, and a later split keeps the parts the first one planned while they fit.
+func TestReviewPartsKeepThePlannedCountWhenLaterPromptsGrow(t *testing.T) {
+	cs := loopChangeSet{rng: "base..head"}
+	var subjects []string
+	for i := range 24 {
+		// Long IDs, so a part of fewer tasks is smaller by more than the reserve.
+		id := fmt.Sprintf("2026-11-%04d-%s", i, strings.Repeat("y", 200))
+		cs.tasks = append(cs.tasks, taskChanges{id: id})
+		subjects = append(subjects, id+" — "+id)
+	}
+	health := newLoopHealth()
+	stage := reviewStage{repo: t.TempDir(), queues: []string{".agent/tasks"}, cs: cs, health: health, audits: newAuditEvidenceStore()}
+	// The loop's placement of the parts it has left, from part number `part` of the stage.
+	placeFrom := func(part int) func(index, count int) reviewPart {
+		return func(index, count int) reviewPart {
+			if part == 1 && count == 1 {
+				return reviewPart{}
+			}
+			return reviewPart{index: part - 1 + index, count: part - 1 + count, total: len(subjects)}
+		}
+	}
+	// A project prompt that puts half the tasks 100 bytes under the limit: two parts fit, just.
+	half := subjects[12:]
+	stage.prompt = "x" // an empty project prompt drops the lines around it
+	room := reviewPromptLimit - stage.floor(half, placeFrom(2)(1, 1)) - 100
+	stage.prompt = strings.Repeat("x", 1+room)
+	if size := stage.floor(half, placeFrom(2)(1, 1)); size != reviewPromptLimit-100 {
+		t.Fatalf("the second half's smallest prompt is %d bytes, want %d: the padding missed", size, reviewPromptLimit-100)
+	}
+
+	parts, err := stage.split(subjects, 0, placeFrom(1))
+	if err != nil || len(parts) < 3 {
+		t.Fatalf("first split = %d parts, %v; want three or more, since two leave no room to grow", len(parts), err)
+	}
+	for i, p := range parts {
+		if size := stage.floor(p, placeFrom(1)(i+1, len(parts))); size > reviewPromptLimit-reviewSplitReserve {
+			t.Fatalf("part %d of the first split is %d bytes, which leaves less than the reserve", i+1, size)
+		}
+	}
+
+	// Part 1 reopened a task. Every later prompt names it, so each is longer than it was planned.
+	before := stage.floor(parts[1], placeFrom(2)(1, len(parts)-1))
+	health.noteReopen(taskIDsOf(parts[0][:1]))
+	grown := stage.floor(parts[1], placeFrom(2)(1, len(parts)-1)) - before
+	if grown <= 0 || grown >= reviewSplitReserve {
+		t.Fatalf("a reopened task grew a later prompt by %d bytes, want more than 0 and less than the reserve", grown)
+	}
+	rest := subjects[len(parts[0]):]
+	later, err := stage.split(rest, len(parts)-1, placeFrom(2))
+	if err != nil || len(later) != len(parts)-1 {
+		t.Fatalf("the split after part 1 = %d parts, %v; want the %d the first split planned", len(later), err, len(parts)-1)
+	}
+	for i, p := range later {
+		if !slices.Equal(p, parts[i+1]) {
+			t.Fatalf("part %d changed its tasks after part 1: %v, planned %v", i+2, p, parts[i+1])
+		}
+	}
+
+	// Growth that uses up part of the reserve: a later part no longer leaves the whole reserve
+	// free, and still fits a box. A fresh split would take more parts; the planned ones are kept.
+	largest := 0
+	for i, p := range later {
+		largest = max(largest, stage.floor(p, placeFrom(2)(i+1, len(later))))
+	}
+	stage.prompt += strings.Repeat("x", reviewPromptLimit-reviewSplitReserve-largest+1)
+	if fresh, err := stage.split(rest, 0, placeFrom(2)); err != nil || len(fresh) <= len(later) {
+		t.Fatalf("a fresh split into the reserve = %d parts, %v; want more than %d, or this check proves nothing", len(fresh), err, len(later))
+	}
+	if kept, err := stage.split(rest, len(parts)-1, placeFrom(2)); err != nil || len(kept) != len(parts)-1 {
+		t.Fatalf("the split after the prompt grew into the reserve = %d parts, %v; want the planned %d", len(kept), err, len(parts)-1)
+	}
+
+	// Growth past the limit cannot be kept: the stage takes more parts, and each still fits a box.
+	stage.prompt += strings.Repeat("x", 2*reviewSplitReserve)
+	more, err := stage.split(rest, len(parts)-1, placeFrom(2))
+	if err != nil || len(more) <= len(parts)-1 {
+		t.Fatalf("the split after the prompt outgrew its parts = %d parts, %v; want more than %d", len(more), err, len(parts)-1)
+	}
+	for i, p := range more {
+		if size := stage.floor(p, placeFrom(2)(i+1, len(more))); size > reviewPromptLimit {
+			t.Fatalf("part %d is %d bytes, over the limit", i+2, size)
 		}
 	}
 }

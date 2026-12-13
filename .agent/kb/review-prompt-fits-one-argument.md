@@ -3,7 +3,7 @@ name: review-prompt-fits-one-argument
 description: a review prompt reaches its box as one program argument, which Linux caps at 131071 bytes; what the prompt bounds, what it never leaves out, what it drops whole, and how a review that still does not fit runs in parts
 subsystem: loop
 sources: [internal/loop/prompts.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/loop.go, internal/loop/report.go, internal/loop/util.go, internal/cli/loop_cmd.go, internal/agent/codex.go, internal/agent/claude.go]
-updated: 2026-12-12
+updated: 2026-12-13
 ---
 
 Every agent takes its headless prompt as one program argument (`Headless`, `HeadlessSession`), and
@@ -43,6 +43,14 @@ So the prompt is bounded in bytes (`reviewPromptLimit`, 120 KB) in two steps:
   one reviewer with its own receipt; the round rules are in signoff-scope-is-run-anchored.md. A
   one-part prompt is byte-identical to the prompt before parts
   (`TestReviewPartsOfAStageThatFitsKeepItsPrompt`).
+- The stage splits what is left again before every part, because a later part's prompt grows with
+  what the earlier parts did (a reopened task adds its line to each prompt after it). A part
+  planned at the limit then no longer fit, and the banners read "Part 1 of 2", "Part 2 of 3". So a
+  first split leaves `reviewSplitReserve` (4 KB) free in each part, and a later split keeps the
+  count the last one planned (`split`'s `planned`, `evenParts`) while those parts fit the full
+  limit. The total grows only when they do not. When even a part of one task cannot leave the
+  reserve, the first split uses the full limit
+  (`TestReviewPartsKeepThePlannedCountWhenLaterPromptsGrow`).
 
 When the instructions alone, or one subject alone, do not fit, no box starts and the pending review
 stays recorded (`reviewPromptTooLong`). The final review stops the run, the final checks report the
@@ -94,6 +102,9 @@ each run, not stored, so its too-long failure shows `Continue:`
 `...RefusesInstructionsTooLargeForAnyPart`).
 
 ## Changelog
+- 2026-12-13 — a later split keeps the planned part count and a first split leaves a reserve (task
+  2026-12-12-keep-final-review-part-totals-consistent-when-th). Cause found in the scripted suite: with
+  twelve tasks 190 bytes under the limit, a reopen in part 1 pushed part 2 over it.
 - 2026-12-12 — `coop loop --reread-prompts` gives a pending review whose stored prompt does not fit
   the one in `.agent/loop.yaml` for one run, and the too-long failure names it (task
   2026-12-11-give-a-pending-final-review-whose-instructions-a).

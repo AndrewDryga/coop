@@ -2202,6 +2202,7 @@ reviewAgain:
 			return 1, ui.Reported(fmt.Errorf("build final-review round %d prompt: %w", signoffRound, err))
 		}
 		unreviewed := subjects
+		plannedParts := 0 // the parts the last split left for what is unreviewed
 		for part := 1; len(unreviewed) > 0; part++ {
 			unreviewedIDs := taskIDsOf(unreviewed)
 			roundHead, err := tasks.BeginPendingReviewRound(hosts, unreviewedIDs, signoffRound)
@@ -2238,14 +2239,15 @@ reviewAgain:
 				return reviewPart{index: part - 1 + index, count: part - 1 + count, total: len(subjects), resumed: resumedRound}
 			}
 			c.markLog("")
-			parts, promptErr := stage.split(unreviewed, place)
+			parts, promptErr := stage.split(unreviewed, plannedParts, place)
 			if rereadPrompt(promptErr, &lc.Signoff.Prompt, currentSignoff.Prompt, "final review", "signoff.prompt") {
 				stage.prompt = lc.Signoff.Prompt
-				parts, promptErr = stage.split(unreviewed, place)
+				parts, promptErr = stage.split(unreviewed, plannedParts, place)
 			}
 			if promptErr != nil {
 				return promptTooLong(promptErr)
 			}
+			plannedParts = len(parts) - 1
 			partSubjects, at := parts[0], place(1, len(parts))
 			partIDs := taskIDsOf(partSubjects)
 			printFinalReview(signoffRound, maxReviewRounds, activeRotations.signoff.Active().String(), len(partSubjects), at)
@@ -2425,6 +2427,7 @@ reviewAgain:
 			var verr error
 			var verifyReopened, verifyConcurrent, settled, requeued []string
 			unverified := verifyIDs
+			plannedParts := 0 // the parts the last split left for what is unverified
 			for part := 1; part == 1 || len(unverified) > 0; part++ {
 				if part > 1 {
 					if cs, verr = verifyChanges(); verr != nil {
@@ -2441,17 +2444,18 @@ reviewAgain:
 					}
 					return reviewPart{index: part - 1 + index, count: part - 1 + count, total: len(verifyIDs)}
 				}
-				parts, promptErr := stage.split(unverified, place)
+				parts, promptErr := stage.split(unverified, plannedParts, place)
 				// verify.prompt is required, so a blank one in loop.yaml cannot stand in for the stored one.
 				if strings.TrimSpace(currentVerify.Prompt) != "" &&
 					rereadPrompt(promptErr, &lc.Verify.Prompt, currentVerify.Prompt, "final verification", "verify.prompt") {
 					stage.prompt = lc.Verify.Prompt
-					parts, promptErr = stage.split(unverified, place)
+					parts, promptErr = stage.split(unverified, plannedParts, place)
 				}
 				var partIDs []string
 				var at reviewPart
 				var vPrompt string
 				if promptErr == nil {
+					plannedParts = len(parts) - 1
 					partIDs, at = parts[0], place(1, len(parts))
 					projectPolicy, _ := project.Load(repo)
 					vPrompt, promptErr = stage.build(partIDs, at, projectPolicy)
