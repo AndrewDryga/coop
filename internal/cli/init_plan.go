@@ -309,7 +309,16 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 		return 0, printInitJSON(plan)
 	}
 	out := initApplyJSON{Version: 1, Differences: []string{}, Notices: []initNoticeJSON{}}
-	if plan.Digest != p.apply || !plan.Ready {
+	if !plan.Ready {
+		// The digest can match a plan that still asks a question: nothing is stale, and
+		// nothing can be written until the question has its answer.
+		out.Plan = plan
+		if err := printInitJSON(out); err != nil {
+			return 1, err
+		}
+		return 1, nil
+	}
+	if plan.Digest != p.apply {
 		out.Stale, out.Plan = true, plan
 		if err := printInitJSON(out); err != nil {
 			return 1, err
@@ -320,6 +329,12 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 		if text, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
 			return 1, initFailed("Could not create a Git repository", gitInitCause(string(text), err), "Fix the cause, then set the project up again.")
 		}
+	}
+	// What setup's folders hold before and after, so a file the plan never showed is reported.
+	// The plan ran on a copy, and this is the check on the project itself.
+	before, err := setupTree(repo)
+	if err != nil {
+		return 1, setupFailure(repo, err)
 	}
 	c.langs = plan.Detected.Stacks
 	done, err := a.scaffoldProject(repo, c)
@@ -335,6 +350,11 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 	if err != nil {
 		return 1, err
 	}
+	after, err := setupTree(repo)
+	if err != nil {
+		return 1, setupFailure(repo, err)
+	}
+	out.Differences = append(out.Differences, unplanned(before, after, plan.Changes, out.Differences)...)
 	if err := printInitJSON(out); err != nil {
 		return 1, err
 	}
@@ -440,7 +460,7 @@ func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error 
 		return err
 	}
 	if err := scaffold.Mirror(repo, mirror); err != nil {
-		if errors.Is(err, scaffold.ErrMirrorTooLarge) {
+		if errors.Is(err, scaffold.ErrMirrorTooLarge) || errors.Is(err, scaffold.ErrMirrorTooWide) {
 			return initFailed("Could not preview the changes", sentence(err.Error()), "Run coop init in a terminal to set this project up.")
 		}
 		return setupFailure(repo, err)
@@ -460,8 +480,10 @@ func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error 
 		return initFailed("Could not preview the changes", "Git could not create a scratch repository.", "Check that Git is installed, then try again.")
 	}
 	if hooksBefore != "" {
-		if _, err := git("config", "--local", "core.hooksPath", hooksBefore); err != nil {
-			return err
+		// Written as a file edit by Git with the value after "--", so a value that starts with
+		// a dash stays a value.
+		if _, err := git("config", "--local", "--", "core.hooksPath", hooksBefore); err != nil {
+			return initFailed("Could not preview the changes", "Git refused this repository's core.hooksPath value.", "Fix or unset core.hooksPath, then try again.")
 		}
 	}
 	before, err := scaffold.Tree(mirror)
@@ -547,6 +569,44 @@ func (p *initPlanJSON) digest(c initChoices) string {
 	}{p.Version, p.Root, p.Ready, p.Git, c.stack, c.langs, c.agentDirs, c.services, changes, p.Effects, p.Questions})
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:])
+}
+
+// setupTree is what the folders setup reads and writes hold now, by path.
+func setupTree(repo string) (map[string]scaffold.TreeEntry, error) {
+	dir, err := os.MkdirTemp("", "coop-init-tree-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	if err := scaffold.Mirror(repo, dir); err != nil {
+		return nil, err
+	}
+	return scaffold.Tree(dir)
+}
+
+// unplanned lists the paths that changed between two trees and are not in the plan, leaving
+// out the ones already listed.
+func unplanned(before, after map[string]scaffold.TreeEntry, changes []initChangeJSON, listed []string) []string {
+	known := map[string]bool{}
+	for _, ch := range changes {
+		known[ch.Path] = true
+	}
+	for _, p := range listed {
+		known[p] = true
+	}
+	out := []string{}
+	for p, now := range after {
+		if was, ok := before[p]; (!ok || was != now) && !known[p] {
+			out = append(out, p)
+		}
+	}
+	for p := range before {
+		if _, ok := after[p]; !ok && !known[p] {
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // initDifferences lists the planned paths that do not hold what the plan said. The plan ran on

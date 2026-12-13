@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/AndrewDryga/coop/internal/scaffold"
 )
 
 // planFixture builds one project folder. It runs twice per case, so the plan and a plain
@@ -115,6 +117,9 @@ var planFixtures = []planFixture{
 	{name: "partly set up", agent: "claude", files: map[string]string{"AGENTS.md": "mine\n", ".agent/tasks/00_todo/2026-01-01-a-task/task.md": "# A task\n", ".agent/kb/rules/README.md": "rules\n"}},
 	{name: "skills kept in the Claude folder", agent: "claude", files: map[string]string{".claude/skills/mine/SKILL.md": "mine\n"}},
 	{name: "docker files one level down", agent: "claude", files: map[string]string{"build/Dockerfile": "FROM alpine\n", "infra/main.tf": "\n", "deploy/compose.yaml": "services:\n  db:\n    image: postgres\n"}},
+	// Setup's readers follow a link that stays inside the project, so the preview has to copy
+	// what the link names, however deep it sits.
+	{name: "tool versions linked from a deeper folder", agent: "claude", files: map[string]string{"go.mod": "module x\n", "conf/x/tv": "golang 1.22.0\nnodejs 20.1.0\n"}, links: map[string]string{".tool-versions": "conf/x/tv"}},
 }
 
 // The plan must say exactly what a plain `coop init` does, and applying it must do exactly that.
@@ -496,5 +501,96 @@ func TestInitCheckReportsTheRuntimeState(t *testing.T) {
 				t.Errorf("the check wrote to the project: %s", diff)
 			}
 		})
+	}
+}
+
+// A worktree's .git is a file that names the real repository. The preview must not follow it:
+// every Git command it runs is for its own scratch repository.
+func TestInitPlanLeavesAWorktreesRepositoryAlone(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	base := planFixture{agent: "claude", files: map[string]string{"go.mod": "module x\n"}}
+	_, main := base.build(t)
+	git := func(dir string, args ...string) {
+		t.Helper()
+		full := append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)
+		if out, err := exec.Command("git", full...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git(main, "add", "-A")
+	git(main, "commit", "-q", "-m", "start")
+	tree := filepath.Join(filepath.Dir(main), "tree")
+	git(main, "worktree", "add", "-q", tree)
+	t.Cleanup(func() { os.RemoveAll(tree) })
+	// Another repository, named by a planted .git file in a third folder.
+	other, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitInit(t, other)
+	planted, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(planted, ".git"), []byte("gitdir: "+filepath.Join(other, ".git")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	config := func(repo string) string {
+		data, err := os.ReadFile(filepath.Join(repo, ".git", "config"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	mainBefore, otherBefore := config(main), config(other)
+	for _, dir := range []string{tree, planted} {
+		b := initAppOnDocker(dir, t.TempDir())
+		var first, second initPlanJSON
+		runInitJSON(t, b, []string{"--plan", "--json"}, &first)
+		runInitJSON(t, b, []string{"--plan", "--json"}, &second)
+		if first.Root != dir || first.Digest == "" || first.Digest != second.Digest {
+			t.Errorf("%s: two plans in a row differ: %q, %q", dir, first.Digest, second.Digest)
+		}
+	}
+	if config(main) != mainBefore {
+		t.Errorf("a plan in a worktree changed the repository's config:\n%s", config(main))
+	}
+	if config(other) != otherBefore {
+		t.Errorf("a plan followed a planted .git file into another repository:\n%s", config(other))
+	}
+}
+
+// The preview copies little from an ordinary source folder, so a large project still gets one.
+func TestInitPlanHandlesALargeProject(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	a, repo := planFixture{agent: "claude", files: map[string]string{"go.mod": "module x\n"}}.build(t)
+	for d := 0; d < 210; d++ {
+		dir := filepath.Join(repo, "src", "pkg"+strings.Repeat("x", d%7), "d"+string(rune('a'+d%26))+strings.Repeat("y", d/26))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for f := 0; f < 100; f++ {
+			if err := os.WriteFile(filepath.Join(dir, "f"+strings.Repeat("z", f)+".go"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var plan initPlanJSON
+	if code := runInitJSON(t, a, []string{"--plan", "--json"}, &plan); code != 0 || !plan.Ready || len(plan.Changes) == 0 {
+		t.Fatalf("plan for a project of 21,000 source files = exit %d, ready %v, %d changes", code, plan.Ready, len(plan.Changes))
+	}
+}
+
+// A file setup wrote that the plan never showed is a difference, even though every planned
+// path holds what the plan said.
+func TestUnplannedChangesAreDifferences(t *testing.T) {
+	file := func(sum string) scaffold.TreeEntry { return scaffold.TreeEntry{Kind: "file", Sum: sum} }
+	before := map[string]scaffold.TreeEntry{"AGENTS.md": file("a"), "go.mod": file("b"), "old": file("c")}
+	after := map[string]scaffold.TreeEntry{"AGENTS.md": file("a2"), "go.mod": file("b"), ".agent/Dockerfile": file("d"), ".gitignore": file("e")}
+	got := unplanned(before, after, []initChangeJSON{{Path: "AGENTS.md"}}, []string{".gitignore"})
+	if want := []string{".agent/Dockerfile", "old"}; !slices.Equal(got, want) {
+		t.Errorf("unplanned = %v, want %v", got, want)
 	}
 }

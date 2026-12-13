@@ -27,6 +27,13 @@ empty file of the same size, so every reader refuses it as it would the real one
 that reads another file must add that file to `Mirror`, or the plan and `coop init` disagree and
 the fixture test fails.
 
+**What the mirror leaves out and adds.** The root's `.git` is never copied, whatever its kind:
+in a worktree or a submodule it is a file that names the real repository, and a copy would send
+the preview's Git commands there. A link at the root, or in an owned folder, is recreated, and
+the file it names is copied too when it is inside the project, because setup's readers follow
+such a link. An ordinary folder below the root is created only when something in it is copied.
+The copy stops at 20,000 entries or 256 MiB; the walk stops at 2,000,000 entries looked at.
+
 **Git.** The mirror gets `git init --template=` and the project's `core.hooksPath`, since that
 value decides whether setup points Git at `.githooks`. A changed value is reported as an effect,
 not a file change. The settings stub `mcp.json` is outside the project and is an effect too.
@@ -38,11 +45,15 @@ exits 1 and prints the new plan under `"stale": true`. The caller must pass the 
 `--apply` as to `--plan`; the digest cannot rebuild them.
 
 **After applying**, `initDifferences` checks that every planned path holds the planned kind,
-permissions and sum, because the plan ran on a copy. A difference exits 1 with the paths listed.
+permissions and sum, because the plan ran on a copy. `unplanned` compares what setup's folders
+held before and after and adds every changed path the plan did not show. A difference exits 1
+with the paths listed.
 Every write is create-only, so an apply stopped halfway is finished by planning and applying again.
 
 **Not a Git repository.** The plan returns `ready: false` with one question and no changes.
-Only `--git-init` answers it, and then `git init` runs at apply time, never during the plan.
+Only `--git-init` answers it, and then `git init` runs at apply time, never during the plan. `--apply` on a
+plan that is not ready writes nothing and returns the plan with `stale: false`.
 
 ## Changelog
 - 2026-12-13: written with the feature.
+- 2026-12-13: after review: `.git` skipped, link targets copied, limits split, unplanned changes reported.

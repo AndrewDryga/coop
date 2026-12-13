@@ -26,16 +26,26 @@ import (
 // and the agents own, and from every other folder the little the detectors look at. Nothing in it
 // is executed, and nothing is written to the project.
 
-// ErrMirrorTooLarge is a project with more Coop-owned files than a preview copies.
-var ErrMirrorTooLarge = errors.New("the project has too many files in the folders Coop sets up to preview the changes")
+// ErrMirrorTooLarge is a project with more in the folders Coop sets up than a preview copies.
+var ErrMirrorTooLarge = errors.New("the folders Coop sets up in this project hold too much to preview the changes")
+
+// ErrMirrorTooWide is a project with more folders and files than a preview looks through.
+var ErrMirrorTooWide = errors.New("the project has too many files to preview the changes")
 
 const (
 	// mirrorFileLimit is the largest file copied whole. Every reader in this package refuses a
 	// larger one, so a larger file is mirrored as an empty file of the same size and is refused
 	// the same way.
 	mirrorFileLimit = maxReadBytes
-	// mirrorEntryLimit bounds the copy. A project's agent folders hold a few hundred files.
+	// mirrorEntryLimit and mirrorByteLimit bound the copy. A project's agent folders hold a
+	// few hundred small files.
 	mirrorEntryLimit = 20000
+	mirrorByteLimit  = 256 << 20
+	// mirrorVisitLimit bounds the walk, which looks at every folder for a nested .agent and
+	// copies almost nothing from most of them.
+	mirrorVisitLimit = 2_000_000
+	// mirrorLinkHops is how many links in a row a root-level link's target is followed through.
+	mirrorLinkHops = 8
 	// PreviewLimit is the largest file whose text a preview carries.
 	PreviewLimit = 64 << 10
 )
@@ -70,7 +80,33 @@ type mirror struct {
 	src     *os.Root
 	dst     string
 	owned   map[string]bool
-	entries int
+	entries int   // files, links and folders copied
+	bytes   int64 // file content copied
+	visited int   // entries looked at
+}
+
+// copied counts one entry the mirror holds.
+func (m *mirror) copied() error {
+	if m.entries++; m.entries > mirrorEntryLimit {
+		return ErrMirrorTooLarge
+	}
+	return nil
+}
+
+// list reads a folder's entries. It opens the path without following a link and without
+// waiting, so a path swapped for a FIFO or a link after it was listed is skipped.
+func (m *mirror) list(rel string) []fs.DirEntry {
+	dir, err := m.src.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_DIRECTORY, 0)
+	if err != nil {
+		return nil // a folder Init could not list either
+	}
+	entries, err := dir.ReadDir(-1)
+	_ = dir.Close()
+	if err != nil {
+		return nil
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	return entries
 }
 
 // Mirror copies into the empty folder dst what Init reads or edits in repo. Links are recreated,
@@ -89,16 +125,7 @@ func Mirror(repo, dst string) error {
 // folder copies one folder. whole is true inside a folder Coop owns, where everything is copied;
 // elsewhere only what the detectors read is.
 func (m *mirror) folder(rel string, depth int, whole bool) error {
-	dir, err := m.src.Open(rel)
-	if err != nil {
-		return nil // a folder Init could not list either
-	}
-	entries, err := dir.ReadDir(-1)
-	_ = dir.Close()
-	if err != nil {
-		return nil
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	entries := m.list(rel)
 	// A task queue holds one folder per task. Init needs the queue's state folders and its
 	// README, never a task's own files.
 	queue := whole && path.Base(rel) == "tasks" && path.Base(path.Dir(rel)) == ".agent"
@@ -109,18 +136,24 @@ func (m *mirror) folder(rel string, depth int, whole bool) error {
 		if len(child) >= maxWalkPath {
 			continue
 		}
+		// The project's own Git folder, or the file or link a worktree and a submodule have in
+		// its place. The preview makes a scratch repository of its own: a copied pointer would
+		// send every Git command the preview runs to the real repository.
+		if depth == 0 && name == ".git" {
+			continue
+		}
 		info, err := m.src.Lstat(child)
 		if err != nil {
 			continue
 		}
-		if m.entries++; m.entries > mirrorEntryLimit {
-			return ErrMirrorTooLarge
+		if m.visited++; m.visited > mirrorVisitLimit {
+			return ErrMirrorTooWide
 		}
 		switch mode := info.Mode(); {
 		case mode&fs.ModeSymlink != 0:
 			if whole || depth == 0 {
-				if target, err := m.src.Readlink(child); err == nil {
-					_ = os.Symlink(target, filepath.Join(m.dst, filepath.FromSlash(child)))
+				if err := m.link(child); err != nil {
+					return err
 				}
 			}
 		case mode.IsDir():
@@ -147,7 +180,12 @@ func detectorReads(name string) bool {
 }
 
 func (m *mirror) subfolder(child, name string, depth int, whole, queue, state bool) error {
-	mk := func() error { return os.MkdirAll(filepath.Join(m.dst, filepath.FromSlash(child)), 0o755) }
+	mk := func() error {
+		if err := m.copied(); err != nil {
+			return err
+		}
+		return os.MkdirAll(filepath.Join(m.dst, filepath.FromSlash(child)), 0o755)
+	}
 	switch {
 	case whole && state:
 		return nil // a task's folder
@@ -176,31 +214,26 @@ func (m *mirror) subfolder(child, name string, depth int, whole, queue, state bo
 		}
 		return nil
 	}
-	if err := mk(); err != nil {
-		return err
+	// An ordinary folder below the root is created only when something in it is copied: a
+	// large project has far more folders than the copy has entries.
+	if depth == 0 {
+		if err := mk(); err != nil {
+			return err
+		}
 	}
 	return m.folder(child, depth+1, false)
 }
 
 // shallow copies only the files Docker detection reads from a folder the subproject walk skips.
 func (m *mirror) shallow(rel string) error {
-	dir, err := m.src.Open(rel)
-	if err != nil {
-		return nil
-	}
-	entries, err := dir.ReadDir(-1)
-	_ = dir.Close()
-	if err != nil {
-		return nil
-	}
-	for _, e := range entries {
+	for _, e := range m.list(rel) {
 		child := path.Join(rel, e.Name())
+		if m.visited++; m.visited > mirrorVisitLimit {
+			return ErrMirrorTooWide
+		}
 		info, err := m.src.Lstat(child)
 		if err != nil || !info.Mode().IsRegular() || !detectorReads(e.Name()) {
 			continue
-		}
-		if m.entries++; m.entries > mirrorEntryLimit {
-			return ErrMirrorTooLarge
 		}
 		if err := m.file(child, info); err != nil {
 			return err
@@ -209,9 +242,75 @@ func (m *mirror) shallow(rel string) error {
 	return nil
 }
 
+// link recreates a link, and copies the file it names when that file is inside the project:
+// setup's readers follow such a link, so the preview has to find the same content there.
+func (m *mirror) link(rel string) error {
+	for hop := 0; hop < mirrorLinkHops; hop++ {
+		target, err := m.src.Readlink(rel)
+		if err != nil {
+			return nil
+		}
+		if _, err := os.Lstat(filepath.Join(m.dst, filepath.FromSlash(rel))); err == nil {
+			return nil // copied already
+		}
+		if err := m.copied(); err != nil {
+			return err
+		}
+		if err := m.parents(rel); err != nil {
+			return err
+		}
+		if err := os.Symlink(target, filepath.Join(m.dst, filepath.FromSlash(rel))); err != nil {
+			return nil
+		}
+		if path.IsAbs(filepath.ToSlash(target)) {
+			return nil
+		}
+		next := path.Join(path.Dir(rel), filepath.ToSlash(target))
+		if next == "." || next == ".." || strings.HasPrefix(next, "../") || len(next) >= maxWalkPath {
+			return nil // outside the project: setup's readers refuse it
+		}
+		if next == ".git" || strings.HasPrefix(next, ".git/") {
+			return nil
+		}
+		info, err := m.src.Lstat(next)
+		if err != nil {
+			return nil
+		}
+		switch mode := info.Mode(); {
+		case mode&fs.ModeSymlink != 0:
+			rel = next
+		case mode.IsRegular():
+			if _, err := os.Lstat(filepath.Join(m.dst, filepath.FromSlash(next))); err == nil {
+				return nil
+			}
+			if err := m.parents(next); err != nil {
+				return err
+			}
+			return m.file(next, info)
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
+// parents creates the mirror's folders above rel.
+func (m *mirror) parents(rel string) error {
+	return os.MkdirAll(filepath.Join(m.dst, filepath.FromSlash(path.Dir(rel))), 0o755)
+}
+
 func (m *mirror) file(rel string, info fs.FileInfo) error {
 	dest := filepath.Join(m.dst, filepath.FromSlash(rel))
+	if err := m.copied(); err != nil {
+		return err
+	}
+	if err := m.parents(rel); err != nil {
+		return err
+	}
 	out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return nil // a root-level link named this file, and it is copied already
+	}
 	if err != nil {
 		return err
 	}
@@ -231,7 +330,10 @@ func (m *mirror) file(rel string, info fs.FileInfo) error {
 	if now, err := in.Stat(); err != nil || !now.Mode().IsRegular() {
 		return nil
 	}
-	_, err = io.Copy(out, io.LimitReader(in, mirrorFileLimit))
+	n, err := io.Copy(out, io.LimitReader(in, mirrorFileLimit))
+	if m.bytes += n; m.bytes > mirrorByteLimit {
+		return ErrMirrorTooLarge
+	}
 	return err
 }
 
