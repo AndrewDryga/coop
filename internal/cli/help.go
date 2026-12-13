@@ -2134,7 +2134,18 @@ OPTIONS
   --stack asdf          install tools from .tool-versions in the Coop box
 
   Without options, Coop detects what it can and asks before initializing Git,
-  adding formatting checks, or adding Postgres or Redis.`,
+  adding formatting checks, or adding Postgres or Redis.
+
+PREVIEW, FOR ANOTHER PROGRAM
+  --plan --json            print the changes setup would make; writes nothing
+  --apply <digest> --json  make the changes of the plan with that digest
+  --git-init               with --plan or --apply: create the Git repository
+  --check --json           print whether Git, the container runtime and the
+                           box image are ready; changes nothing
+
+  Pass the same --agents, --services and --stack to --apply as to --plan.
+  If the project or the options changed since the plan, --apply writes
+  nothing and prints the new plan.`,
 
 	"eval": `coop eval: check whether a model, preset or loop change helped
 

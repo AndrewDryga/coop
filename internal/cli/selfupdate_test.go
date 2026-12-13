@@ -544,3 +544,55 @@ func TestFetchReleaseFileRejectsOversizedAsset(t *testing.T) {
 		t.Fatalf("asset at the cap = %d bytes, %v; want it accepted", len(data), err)
 	}
 }
+
+// The desktop app ships its own coop, signed with the app. Replacing it would break the app's
+// signature, so an update leaves it alone and never asks GitHub, whether coop was started from
+// inside the app or through the command-line link the app installs. Paths with spaces and
+// non-ASCII names are the app's ordinary home.
+func TestSelfUpdateKeepsTheDesktopAppsCoop(t *testing.T) {
+	defer stub(&Version, "2.7.2")()
+	asked := false
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked = true
+		fmt.Fprint(w, `{"tag_name":"v2.7.3"}`)
+	}))
+	defer api.Close()
+	defer stub(&githubLatestURL, api.URL)()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(root, "Mes Applications é", "co-op.app")
+	exe := filepath.Join(app, "Contents", "MacOS", "coop")
+	if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, exe, "bundled")
+	link := filepath.Join(root, "bin", "coop")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(exe, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, started := range []string{exe, link} {
+		defer stub(&executablePath, func() (string, error) { return started, nil })()
+		result, err := selfUpdate()
+		if err != nil || result.Outcome != selfUpdateBundled || result.Executable != app {
+			t.Fatalf("started as %s: result=%+v err=%v, want the bundled outcome naming %s", started, result, err, app)
+		}
+	}
+	if got, err := os.ReadFile(exe); err != nil || string(got) != "bundled" || asked {
+		t.Errorf("the app's coop changed or GitHub was asked: bytes=%q err=%v asked=%v", got, err, asked)
+	}
+	for path, want := range map[string]string{
+		"/Applications/co-op.app/Contents/MacOS/coop": "/Applications/co-op.app",
+		"/usr/local/bin/coop":                         "",
+		"/tmp/MacOS/coop":                             "",
+		"/tmp/x.app/Contents/Resources/coop":          "",
+	} {
+		if got := appBundle(path); got != want {
+			t.Errorf("appBundle(%q) = %q, want %q", path, got, want)
+		}
+	}
+}

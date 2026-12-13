@@ -128,7 +128,31 @@ func (a *app) cmdInit(args []string) (int, error) {
 	servicesSet, servicesChooser := false, false
 	var agentDirs []string
 	agentsSet := false
+	// --plan and --apply are the setup preview another program drives; see init_plan.go.
+	var preview initPreview
 	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--plan":
+			preview.plan = true
+			continue
+		case "--check":
+			preview.readiness = true
+			continue
+		case "--json":
+			preview.json = true
+			continue
+		case "--git-init":
+			preview.gitInit = true
+			continue
+		}
+		if v, n, ok, e := flagValue(args, i, "--apply"); ok {
+			if e != nil {
+				return 2, ui.MissingOptionValue("--apply", "coop init", "coop init --apply <digest> --json")
+			}
+			preview.apply = v
+			i += n - 1
+			continue
+		}
 		// A bare --services opens the chooser; --services= is a missing value, not a chooser.
 		// The two have to stay distinguishable, so this flag is read before the shared parser.
 		if args[i] == "--services" && (i+1 >= len(args) || strings.HasPrefix(args[i+1], "-")) {
@@ -177,9 +201,18 @@ func (a *app) cmdInit(args []string) (int, error) {
 		// silently ignoring it and acting as if a flag were never passed.
 		return 2, extraArgErr(args[i], "coop init", "coop init [<options>]", initOptions)
 	}
+	if err := preview.check(servicesChooser); err != nil {
+		return 2, err
+	}
 	repo, err := box.ResolveRepo(a.cfg.RepoOverride)
 	if err != nil {
 		return -1, err
+	}
+	if preview.active() {
+		if !agentsSet {
+			agentDirs = scaffoldAgentSet(a.cfg)
+		}
+		return a.initPreview(repo, preview, initChoices{stack: stack, agentDirs: agentDirs, services: services, gitInit: preview.gitInit})
 	}
 	// `coop init --services` on its own is a request to ADD services to a project that already
 	// exists. It writes nothing else, asks nothing else, and starts nothing.
@@ -271,48 +304,13 @@ func (a *app) cmdInit(args []string) (int, error) {
 	if !agentsSet {
 		agentDirs = scaffoldAgentSet(a.cfg)
 	}
-	notices, err := scaffold.Init(repo, stack, langs, agentDirs, services...)
+	done, err := a.scaffoldProject(repo, initChoices{stack: stack, langs: langs, agentDirs: agentDirs, services: services})
 	if err != nil {
 		return 1, setupFailure(repo, err)
 	}
-	if err := scaffold.WriteCompose(repo, services); err != nil {
-		return 1, setupFailure(repo, err)
-	}
+	notices, subs, registered, unregistered := done.notices, done.subs, done.registered, done.unregistered
 	if err := a.writeMCPStub(); err != nil {
 		return 1, setupFailure(repo, err)
-	}
-	// Monorepo: Init already wrote the root .agent/project.yaml with the members it found (never
-	// clobbering one); give each member its task queue and register any the file lacks.
-	subs, err := scaffold.DetectSubprojects(repo)
-	if err != nil {
-		return 1, setupFailure(repo, err)
-	}
-	var registered, unregistered []string
-	for _, s := range subs {
-		// Members get only the minimal set — their own task queue (plus a backlog drawer on demand)
-		// — since they share the root's AGENTS.md, skills, rules, hooks, box, and its single
-		// top-level project.yaml. A member never gets a project.yaml of its own.
-		if err := scaffold.InitSubproject(repo, filepath.Join(repo, filepath.FromSlash(s))); err != nil {
-			return 1, setupFailure(repo, err)
-		}
-	}
-	if len(subs) > 0 {
-		// A re-init keeps an existing project.yaml, so register newly-added members in it: an
-		// unlisted member is a queue coop silently ignores, which is never what you wanted when you
-		// created it.
-		registered, err = scaffold.RegisterSubprojects(repo, subs)
-		if err != nil {
-			return 1, setupFailure(repo, err)
-		}
-		// Only if the edit couldn't be placed (a hand-restructured project.yaml) does the advisory
-		// remain — coop never silently drops a member on the floor.
-		if pj, err := project.Load(repo); err == nil {
-			for _, s := range subs {
-				if !slices.Contains(pj.Subprojects, s) {
-					unregistered = append(unregistered, s)
-				}
-			}
-		}
 	}
 	// One result, not a ledger: what this project now is, what a box may reach, and only the
 	// actions its ACTUAL state still needs.

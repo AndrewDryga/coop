@@ -460,6 +460,9 @@ func reportSelfUpdate(result selfUpdateResult) {
 		ui.Note("Coop v%s is already up to date.", result.Current)
 	case selfUpdateAhead:
 		ui.Note("Keeping Coop v%s; the latest release is v%s.", result.Current, result.Latest)
+	case selfUpdateBundled:
+		ui.Note("Coop v%s is part of the desktop app, %s.", result.Current, result.Executable)
+		ui.Note("Update the app to update Coop.")
 	case selfUpdateInstalled:
 		ui.OK("Coop updated to v%s", result.Latest)
 		// The same rule install.sh follows, said the same way: the checksum is always checked, and

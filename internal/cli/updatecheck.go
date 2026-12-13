@@ -144,6 +144,12 @@ func startUpdateCheck(cfg *config.Config, argv []string) func() {
 	if cfg.NoUpdateCheck || !releaseVersion(cur) || !ui.IsTerminal(os.Stdout) || !ui.IsTerminal(os.Stderr) {
 		return func() {}
 	}
+	// The desktop app updates the coop inside it, so there is no command to suggest.
+	if exe, err := executablePath(); err == nil {
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil && appBundle(resolved) != "" {
+			return func() {}
+		}
+	}
 	path := updateCheckPath(cfg)
 	if !updateCheckDue(path, time.Now()) {
 		return func() {}

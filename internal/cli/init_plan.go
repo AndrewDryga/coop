@@ -1,0 +1,585 @@
+package cli
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	agents "github.com/AndrewDryga/coop/internal/agent"
+	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/scaffold"
+	"github.com/AndrewDryga/coop/internal/ui"
+)
+
+// `coop init --plan --json` shows what setting a project up would change, and
+// `coop init --apply <digest> --json` makes exactly those changes. They are for a program that
+// shows the changes to a person first: the desktop app, or an agent helping with setup.
+//
+// The plan runs the same setup code as `coop init` on a copy of what setup reads (see
+// scaffold.Mirror), so it writes nothing to the project and runs nothing from it. The digest
+// covers the folder, the choices and every planned change with the state each file is in now.
+// Apply works the plan out again and refuses when the digest differs, so a project that changed
+// after the person looked gets a fresh preview and never an unseen change.
+
+// initChoices is everything a person chose, or Coop detected for them, before setup writes.
+type initChoices struct {
+	stack     string
+	langs     []string
+	agentDirs []string
+	services  []string
+	gitInit   bool
+}
+
+// initDone is what setup wrote that its report names.
+type initDone struct {
+	notices                        []scaffold.Notice
+	subs, registered, unregistered []string
+}
+
+// scaffoldProject makes every change `coop init` makes inside the project folder.
+func (a *app) scaffoldProject(repo string, c initChoices) (initDone, error) {
+	var done initDone
+	notices, err := scaffold.Init(repo, c.stack, c.langs, c.agentDirs, c.services...)
+	done.notices = notices
+	if err != nil {
+		return done, err
+	}
+	if err := scaffold.WriteCompose(repo, c.services); err != nil {
+		return done, err
+	}
+	// Monorepo: Init already wrote the root .agent/project.yaml with the members it found (never
+	// clobbering one); give each member its task queue and register any the file lacks.
+	done.subs, err = scaffold.DetectSubprojects(repo)
+	if err != nil {
+		return done, err
+	}
+	for _, s := range done.subs {
+		// Members get only the minimal set — their own task queue (plus a backlog drawer on demand)
+		// — since they share the root's AGENTS.md, skills, rules, hooks, box, and its single
+		// top-level project.yaml. A member never gets a project.yaml of its own.
+		if err := scaffold.InitSubproject(repo, filepath.Join(repo, filepath.FromSlash(s))); err != nil {
+			return done, err
+		}
+	}
+	if len(done.subs) > 0 {
+		// A re-init keeps an existing project.yaml, so register newly-added members in it: an
+		// unlisted member is a queue coop silently ignores, which is never what you wanted when you
+		// created it.
+		done.registered, err = scaffold.RegisterSubprojects(repo, done.subs)
+		if err != nil {
+			return done, err
+		}
+		// Only if the edit couldn't be placed (a hand-restructured project.yaml) does the advisory
+		// remain — coop never silently drops a member on the floor.
+		if pj, err := project.Load(repo); err == nil {
+			for _, s := range done.subs {
+				if !slices.Contains(pj.Subprojects, s) {
+					done.unregistered = append(done.unregistered, s)
+				}
+			}
+		}
+	}
+	return done, nil
+}
+
+// initPreview is the --plan, --apply and --check request.
+type initPreview struct {
+	plan      bool
+	readiness bool
+	apply     string
+	json      bool
+	gitInit   bool
+}
+
+func (p initPreview) active() bool { return p.plan || p.readiness || p.apply != "" }
+
+func (p initPreview) check(servicesChooser bool) error {
+	usage := func(headline, fix string) error {
+		return &ui.UsageError{Headline: headline, Rows: [][2]string{{"Fix:", fix}, {"Preview setup:", "coop init --plan --json"}}}
+	}
+	switch {
+	case !p.active() && (p.json || p.gitInit):
+		return usage("--json and --git-init work only with --plan or --apply", "Add --plan, or remove the option.")
+	case !p.active():
+		return nil
+	case (p.plan && p.apply != "") || (p.readiness && (p.plan || p.apply != "")):
+		return usage("--plan, --apply and --check cannot be used together", "Use one of them.")
+	case p.readiness && p.gitInit:
+		return usage("--git-init works only with --plan or --apply", "Remove --git-init.")
+	case !p.json:
+		return usage("--plan, --apply and --check print JSON", "Add --json.")
+	case servicesChooser:
+		return usage("--services needs a list with --plan or --apply", "Name the services, for example --services postgres.")
+	}
+	return nil
+}
+
+// initPlanJSON is coop init --plan --json.
+type initPlanJSON struct {
+	Version int    `json:"version"`
+	Root    string `json:"root"`
+	// Initialized is a project Coop already set up: the changes add only what is missing.
+	Initialized bool `json:"initialized"`
+	// Ready is false while a question is open; then there are no changes to apply.
+	Ready     bool               `json:"ready"`
+	Git       initPlanGitJSON    `json:"git"`
+	Detected  initDetectedJSON   `json:"detected"`
+	Choices   initChoicesJSON    `json:"choices"`
+	Questions []initQuestionJSON `json:"questions"`
+	Notices   []initNoticeJSON   `json:"notices"`
+	Changes   []initChangeJSON   `json:"changes"`
+	// Effects are changes outside the project's files.
+	Effects []initEffectJSON `json:"effects"`
+	Digest  string           `json:"digest"`
+}
+
+type initPlanGitJSON struct {
+	Repository bool `json:"repository"`
+	// Init is true when applying creates the repository, which only --git-init asks for.
+	Init bool `json:"init"`
+}
+
+type initDetectedJSON struct {
+	Stacks       []string `json:"stacks"`
+	ToolVersions bool     `json:"tool_versions"`
+	Subprojects  []string `json:"subprojects"`
+	Dockerfile   string   `json:"dockerfile,omitempty"`
+	Compose      string   `json:"compose,omitempty"`
+}
+
+type initChoicesJSON struct {
+	Agents   initChoiceJSON `json:"agents"`
+	Services initChoiceJSON `json:"services"`
+	Stack    string         `json:"stack,omitempty"`
+}
+
+type initChoiceJSON struct {
+	Available []string `json:"available"`
+	Selected  []string `json:"selected"`
+}
+
+type initQuestionJSON struct {
+	ID       string `json:"id"`
+	Headline string `json:"headline"`
+	Detail   string `json:"detail"`
+	// Option is what to add to the command to answer yes.
+	Option string `json:"option"`
+}
+
+type initNoticeJSON struct {
+	Headline string `json:"headline"`
+	Reason   string `json:"reason"`
+	Action   string `json:"action"`
+}
+
+type initChangeJSON struct {
+	Path string `json:"path"`
+	// Action is create or change. Kind is file, link or folder.
+	Action string `json:"action"`
+	Kind   string `json:"kind"`
+	Mode   string `json:"mode,omitempty"`
+	Target string `json:"target,omitempty"`
+	// BeforeSum and AfterSum are SHA-256 of a file's bytes.
+	BeforeSum string `json:"before_sha256,omitempty"`
+	AfterSum  string `json:"after_sha256,omitempty"`
+	// Before and After are a file's text when it is short and valid UTF-8.
+	Before *string `json:"before,omitempty"`
+	After  *string `json:"after,omitempty"`
+}
+
+type initEffectJSON struct {
+	// Kind is git_init, git_config or settings_file.
+	Kind   string `json:"kind"`
+	Detail string `json:"detail"`
+}
+
+// initApplyJSON is coop init --apply <digest> --json.
+type initApplyJSON struct {
+	Version int  `json:"version"`
+	Applied bool `json:"applied"`
+	// Stale is true when the project or the choices changed since the digest was made. Plan
+	// then holds the new preview to show.
+	Stale bool          `json:"stale"`
+	Plan  *initPlanJSON `json:"plan,omitempty"`
+	// Differences are paths that do not hold what the plan said after applying it.
+	Differences []string         `json:"differences"`
+	Notices     []initNoticeJSON `json:"notices"`
+}
+
+// initCheckJSON is coop init --check --json: what this Mac still needs before an agent can run
+// in the project. It reads state and changes nothing. Accounts are in coop credentials --json.
+type initCheckJSON struct {
+	Version int              `json:"version"`
+	Root    string           `json:"root"`
+	Git     initCheckGitJSON `json:"git"`
+	Runtime initCheckRunJSON `json:"runtime"`
+	Image   initCheckImgJSON `json:"image"`
+}
+
+type initCheckGitJSON struct {
+	Installed  bool `json:"installed"`
+	Repository bool `json:"repository"`
+}
+
+type initCheckRunJSON struct {
+	// Name is docker or container, or "" when none is installed.
+	Name string `json:"name"`
+	// State is ready, stopped (installed, and its daemon does not answer) or missing.
+	State  string `json:"state"`
+	Detail string `json:"detail,omitempty"`
+	// Filters is whether this runtime can run a project with filtered networking.
+	Filters bool `json:"filters"`
+}
+
+type initCheckImgJSON struct {
+	// Network is the project's network mode: filtered, open or offline. A project that is not
+	// set up yet gets the mode setup gives it, filtered.
+	Network string `json:"network"`
+	// Prepare is the command that builds what the first run needs, so that run starts at once.
+	// A first run prepares it too, and takes that much longer.
+	Prepare []string `json:"prepare"`
+	Name    string   `json:"name,omitempty"`
+	// Built is whether the runtime holds the image an open or offline project's boxes start
+	// from. It is absent for a filtered project, whose images Coop checks when a run starts,
+	// and while the runtime is not ready, because nothing can be asked.
+	Built *bool `json:"built,omitempty"`
+}
+
+func (a *app) initCheck(repo string) (int, error) {
+	out := initCheckJSON{Version: 1, Root: repo}
+	_, gitErr := exec.LookPath("git")
+	out.Git.Installed = gitErr == nil
+	if _, inGit, err := forkspace.RepositoryRoot(repo); err == nil {
+		out.Git.Repository = inGit
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	rt, err := runtime.DetectContext(ctx, a.cfg.RuntimeName)
+	switch {
+	case err != nil:
+		out.Runtime.State, out.Runtime.Detail = "missing", sentence(firstLine(err))
+	case rt.EnsureDaemonContext(ctx) != nil:
+		out.Runtime.Name, out.Runtime.State = filepath.Base(rt.Name), "stopped"
+		out.Runtime.Detail = runtimeTitle(rt.Name) + " is installed, and it is not running."
+		out.Runtime.Filters = rt.SupportsFilteredNetwork()
+	default:
+		out.Runtime.Name, out.Runtime.State = filepath.Base(rt.Name), "ready"
+		out.Runtime.Filters = rt.SupportsFilteredNetwork()
+	}
+	out.Image.Network, out.Image.Prepare = string(egress.Filtered), []string{"coop", "net", "setup"}
+	if scaffold.Initialized(repo) {
+		if access, err := box.ProjectNetworkAccess(ctx, a.cfg, repo); err == nil {
+			out.Image.Network = string(access.Mode)
+		}
+	}
+	if out.Image.Network != string(egress.Filtered) {
+		out.Image.Prepare = []string{"coop", "build"}
+		out.Image.Name = box.ImageForRepo(repo, a.cfg.BaseImage, a.cfg.ImageOverride)
+		if out.Runtime.State == "ready" {
+			built := rt.ImageIDContext(ctx, out.Image.Name) != ""
+			out.Image.Built = &built
+		}
+	}
+	return 0, printInitJSON(out)
+}
+
+func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error) {
+	if p.readiness {
+		return a.initCheck(repo)
+	}
+	plan, err := a.initPlan(repo, c)
+	if err != nil {
+		return 1, err
+	}
+	if p.plan {
+		return 0, printInitJSON(plan)
+	}
+	out := initApplyJSON{Version: 1, Differences: []string{}, Notices: []initNoticeJSON{}}
+	if plan.Digest != p.apply || !plan.Ready {
+		out.Stale, out.Plan = true, plan
+		if err := printInitJSON(out); err != nil {
+			return 1, err
+		}
+		return 1, nil
+	}
+	if plan.Git.Init {
+		if text, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
+			return 1, initFailed("Could not create a Git repository", gitInitCause(string(text), err), "Fix the cause, then set the project up again.")
+		}
+	}
+	c.langs = plan.Detected.Stacks
+	done, err := a.scaffoldProject(repo, c)
+	if err != nil {
+		return 1, setupFailure(repo, err)
+	}
+	if err := a.writeMCPStub(); err != nil {
+		return 1, setupFailure(repo, err)
+	}
+	out.Applied = true
+	out.Notices = noticesJSON(done.notices)
+	out.Differences, err = initDifferences(repo, plan.Changes)
+	if err != nil {
+		return 1, err
+	}
+	if err := printInitJSON(out); err != nil {
+		return 1, err
+	}
+	if len(out.Differences) > 0 {
+		return 1, nil
+	}
+	return 0, nil
+}
+
+func printInitJSON(v any) error {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+func noticesJSON(notices []scaffold.Notice) []initNoticeJSON {
+	out := []initNoticeJSON{}
+	for _, n := range notices {
+		out = append(out, initNoticeJSON{Headline: n.Headline, Reason: n.Reason, Action: n.Action})
+	}
+	return out
+}
+
+// initPlan works out what setup would change, on a mirror of the project.
+func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
+	// The same refusals `coop init` makes before it writes anything.
+	if err := scaffold.CheckStack(repo, c.stack); err != nil {
+		return nil, initFailed("Could not read the project's tool versions", sentence(firstLine(err)), "No files were changed.")
+	}
+	if err := scaffold.CheckGitignore(repo); err != nil {
+		if refused := initUnreadableCoopignore(err, "coop init --plan --json", "No files were changed."); refused != nil {
+			return nil, refused
+		}
+		return nil, initFailed("Could not update .gitignore", sentence(firstLine(err)), initFix(err), "No files were changed.")
+	}
+	_, inGit, gitErr := forkspace.RepositoryRoot(repo)
+	if gitErr != nil {
+		return nil, initFailed("Could not read the Git repository", sentence(firstLine(gitErr)), "No files were changed.")
+	}
+	plan := &initPlanJSON{
+		Version:     1,
+		Root:        repo,
+		Initialized: scaffold.Initialized(repo),
+		Git:         initPlanGitJSON{Repository: inGit, Init: !inGit && c.gitInit},
+		Questions:   []initQuestionJSON{},
+		Notices:     []initNoticeJSON{},
+		Changes:     []initChangeJSON{},
+		Effects:     []initEffectJSON{},
+	}
+	c.langs = scaffold.DetectStacks(repo)
+	subs, err := scaffold.DetectSubprojects(repo)
+	if err != nil {
+		return nil, setupFailure(repo, err)
+	}
+	_, toolErr := os.Stat(filepath.Join(repo, ".tool-versions"))
+	plan.Detected = initDetectedJSON{Stacks: orEmpty(c.langs), ToolVersions: toolErr == nil, Subprojects: orEmpty(subs)}
+	if docker := scaffold.DetectDockerSetup(repo); docker != nil {
+		plan.Detected.Dockerfile, plan.Detected.Compose = filepath.ToSlash(docker.Dockerfile), filepath.ToSlash(docker.Compose)
+	}
+	plan.Choices = initChoicesJSON{
+		Agents:   initChoiceJSON{Available: agents.Scaffoldable(), Selected: orEmpty(c.agentDirs)},
+		Services: initChoiceJSON{Available: slices.Clone(scaffold.ComposeServices), Selected: orEmpty(c.services)},
+		Stack:    c.stack,
+	}
+	if !inGit && !c.gitInit {
+		// Nothing Coop sets up works outside Git, and creating a repository is the person's call.
+		plan.Questions = append(plan.Questions, initQuestionJSON{
+			ID:       "git",
+			Headline: "This folder is not a Git repository",
+			Detail:   "Coop keeps each agent's work on Git branches, so the project has to be a Git repository.",
+			Option:   "--git-init",
+		})
+		plan.Digest = plan.digest(c)
+		return plan, nil
+	}
+	plan.Ready = true
+	if err := a.planChanges(repo, plan, c); err != nil {
+		return nil, err
+	}
+	plan.Digest = plan.digest(c)
+	return plan, nil
+}
+
+func orEmpty(list []string) []string {
+	if list == nil {
+		return []string{}
+	}
+	return list
+}
+
+// planChanges runs setup on a mirror of repo and records how the mirror changed.
+func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error {
+	dir, err := os.MkdirTemp("", "coop-init-plan-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	// The mirror keeps the project's folder name: nothing setup writes names the folder, but a
+	// path in an error message should read like the project's.
+	mirror := filepath.Join(dir, filepath.Base(repo))
+	if err := os.Mkdir(mirror, 0o755); err != nil {
+		return err
+	}
+	if err := scaffold.Mirror(repo, mirror); err != nil {
+		if errors.Is(err, scaffold.ErrMirrorTooLarge) {
+			return initFailed("Could not preview the changes", sentence(err.Error()), "Run coop init in a terminal to set this project up.")
+		}
+		return setupFailure(repo, err)
+	}
+	// The hooks path decides whether setup points Git at .githooks. An empty template keeps
+	// Git's sample hooks, and anything a person put in their own template, out of the mirror.
+	git := func(args ...string) (string, error) {
+		out, err := exec.Command("git", append([]string{"-C", mirror}, args...)...).Output()
+		return strings.TrimSpace(string(out)), err
+	}
+	hooksBefore := ""
+	if plan.Git.Repository {
+		out, _ := exec.Command("git", "-C", repo, "config", "--get", "core.hooksPath").Output()
+		hooksBefore = strings.TrimSpace(string(out))
+	}
+	if _, err := git("init", "-q", "--template="); err != nil {
+		return initFailed("Could not preview the changes", "Git could not create a scratch repository.", "Check that Git is installed, then try again.")
+	}
+	if hooksBefore != "" {
+		if _, err := git("config", "--local", "core.hooksPath", hooksBefore); err != nil {
+			return err
+		}
+	}
+	before, err := scaffold.Tree(mirror)
+	if err != nil {
+		return err
+	}
+	done, err := a.scaffoldProject(mirror, c)
+	if err != nil {
+		// Setup would stop here. The reason names the mirror's copy of the file, so the mirror's
+		// folder is replaced by the project's, in both forms macOS gives a temporary path.
+		reason := pathReason(mirror, "create", err)
+		real, _ := filepath.EvalSymlinks(mirror)
+		for _, at := range []string{real, mirror} {
+			if at != "" {
+				reason = strings.ReplaceAll(reason, at, repo)
+			}
+		}
+		return initFailed("Coop cannot set this project up as it is", sentence(ui.SafeInline(reason)), initFix(err), "No files were changed.")
+	}
+	after, err := scaffold.Tree(mirror)
+	if err != nil {
+		return err
+	}
+	plan.Notices = noticesJSON(done.notices)
+	paths := make([]string, 0, len(after))
+	for p := range after {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		now, was := after[p], before[p]
+		_, existed := before[p]
+		if existed && was.Kind == now.Kind && was.Sum == now.Sum && was.Target == now.Target && was.Mode == now.Mode {
+			continue
+		}
+		change := initChangeJSON{Path: p, Action: "create", Kind: now.Kind, Target: now.Target, AfterSum: now.Sum}
+		if now.Kind == "file" {
+			change.Mode = fmt.Sprintf("%04o", now.Mode)
+			if now.HasTxt {
+				change.After = &now.Text
+			}
+		}
+		if existed {
+			change.Action, change.BeforeSum = "change", was.Sum
+			if was.HasTxt {
+				change.Before = &was.Text
+			}
+		}
+		plan.Changes = append(plan.Changes, change)
+	}
+	if plan.Git.Init {
+		plan.Effects = append(plan.Effects, initEffectJSON{Kind: "git_init", Detail: "Create a Git repository in this folder"})
+	}
+	if hooksAfter, _ := git("config", "--get", "core.hooksPath"); hooksAfter != hooksBefore {
+		plan.Effects = append(plan.Effects, initEffectJSON{Kind: "git_config", Detail: "Set this repository's core.hooksPath to " + hooksAfter + ", so Git runs the checks in .githooks before each commit"})
+	}
+	if path := a.cfg.MCPFile; path != "" && !fileExists(path) {
+		plan.Effects = append(plan.Effects, initEffectJSON{Kind: "settings_file", Detail: "Create an empty list of MCP servers at " + path})
+	}
+	return nil
+}
+
+// digest names this plan: the folder, the choices and every change with the state it starts from.
+// File text is left out, because the sums already cover it.
+func (p *initPlanJSON) digest(c initChoices) string {
+	type change struct{ Path, Action, Kind, Mode, Target, Before, After string }
+	changes := []change{}
+	for _, ch := range p.Changes {
+		changes = append(changes, change{ch.Path, ch.Action, ch.Kind, ch.Mode, ch.Target, ch.BeforeSum, ch.AfterSum})
+	}
+	body, _ := json.Marshal(struct {
+		Version   int
+		Root      string
+		Ready     bool
+		Git       initPlanGitJSON
+		Stack     string
+		Langs     []string
+		Agents    []string
+		Services  []string
+		Changes   []change
+		Effects   []initEffectJSON
+		Questions []initQuestionJSON
+	}{p.Version, p.Root, p.Ready, p.Git, c.stack, c.langs, c.agentDirs, c.services, changes, p.Effects, p.Questions})
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
+
+// initDifferences lists the planned paths that do not hold what the plan said. The plan ran on
+// a mirror, so this is the check that the project itself ended up the same.
+func initDifferences(repo string, changes []initChangeJSON) ([]string, error) {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	out := []string{}
+	for _, ch := range changes {
+		rel := filepath.FromSlash(ch.Path)
+		info, err := root.Lstat(rel)
+		ok := err == nil
+		switch {
+		case !ok:
+		case ch.Kind == "folder":
+			ok = info.IsDir()
+		case ch.Kind == "link":
+			target, err := root.Readlink(rel)
+			ok = err == nil && target == ch.Target
+		default:
+			ok = info.Mode().IsRegular() && fmt.Sprintf("%04o", info.Mode().Perm()) == ch.Mode
+			if ok && !strings.HasPrefix(ch.AfterSum, "size:") {
+				data, err := root.ReadFile(rel)
+				sum := sha256.Sum256(data)
+				ok = err == nil && hex.EncodeToString(sum[:]) == ch.AfterSum
+			}
+		}
+		if !ok {
+			out = append(out, ch.Path)
+		}
+	}
+	return out, nil
+}

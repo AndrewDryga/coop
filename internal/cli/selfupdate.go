@@ -141,7 +141,21 @@ const (
 	selfUpdateCurrent                            // already the latest release
 	selfUpdateAhead                              // newer than the latest release; kept
 	selfUpdateInstalled                          // replaced with a newer release
+	selfUpdateBundled                            // part of the desktop app, which updates it
 )
+
+// appBundle is the Mac app an executable belongs to: the .app folder whose Contents/MacOS holds
+// it, or "". The desktop app ships its own coop there, signed together with the app. Replacing
+// that file would break the app's signature, so macOS would refuse to open the app again.
+func appBundle(exe string) string {
+	macOS := filepath.Dir(exe)
+	contents := filepath.Dir(macOS)
+	app := filepath.Dir(contents)
+	if filepath.Base(macOS) == "MacOS" && filepath.Base(contents) == "Contents" && strings.HasSuffix(app, ".app") {
+		return app
+	}
+	return ""
+}
 
 // selfUpdateResult carries the versions involved so the caller can name both without asking
 // GitHub a second time.
@@ -186,6 +200,11 @@ func selfUpdate() (selfUpdateResult, error) {
 	}
 	if exe, err = filepath.Abs(exe); err != nil {
 		return result, &installFailure{reason: "Could not resolve the running Coop binary: " + err.Error() + ".", unchanged: true, err: err}
+	}
+	// The command-line tools the app installs are a link to its own coop, resolved above.
+	if app := appBundle(exe); app != "" {
+		result.Outcome, result.Executable = selfUpdateBundled, app
+		return result, nil
 	}
 
 	latest, err := latestReleaseTag()
