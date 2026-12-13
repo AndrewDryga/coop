@@ -39,6 +39,13 @@ pub struct Setup {
     pub prepare: Option<Arc<Console>>,
     pub prepared: bool,
     pub prepare_failed: bool,
+    /// The build of the box image every agent starts from, which the page starts by itself.
+    pub base: Option<Arc<Console>>,
+    pub base_failed: bool,
+    /// The page started that build once: after that it is the person's to start again.
+    base_started: bool,
+    /// The step that build reached, and how many of its lines were read for it.
+    base_step: std::cell::Cell<(usize, (u32, u32))>,
     /// The open file's rows, kept for the plan and file they were read from.
     rows: std::cell::RefCell<Option<(String, Arc<Vec<crate::model::DiffRow>>)>>,
     /// Where the open file's content is scrolled to.
@@ -105,6 +112,21 @@ impl Setup {
             .unwrap_or_default();
         *kept = Some((key, rows.clone()));
         rows
+    }
+
+    /// A sign-in runs in the box, so it waits while the box's image is being built.
+    pub fn sign_in_waits(&self) -> bool {
+        self.base.is_some()
+    }
+
+    /// The step the box image's build reached and how many it has, once Docker named one.
+    pub fn base_progress(&self) -> Option<(u32, u32)> {
+        let console = self.base.as_ref()?;
+        let text = console.text.lock().unwrap_or_else(|e| e.into_inner());
+        let (seen, step) = self.base_step.get();
+        let step = setup::build_step(text.lines.get(seen..).unwrap_or_default(), step);
+        self.base_step.set((text.lines.len(), step));
+        (step.1 > 0).then_some(step)
     }
 
     /// The first thing still missing, in the order a person has to do them.
@@ -221,6 +243,10 @@ impl Shell {
             prepare: None,
             prepared: false,
             prepare_failed: false,
+            base: None,
+            base_failed: false,
+            base_started: false,
+            base_step: Default::default(),
             rows: Default::default(),
             scroll: gpui::UniformListScrollHandle::new(),
             staged_signed_out: false,
@@ -254,6 +280,10 @@ impl Shell {
             prepare: None,
             prepared: false,
             prepare_failed: false,
+            base: None,
+            base_failed: false,
+            base_started: false,
+            base_step: Default::default(),
             rows: Default::default(),
             scroll: gpui::UniformListScrollHandle::new(),
             staged_signed_out: false,
@@ -268,7 +298,7 @@ impl Shell {
     pub fn stage_setup(&mut self, _stage: &str, _cx: &mut Context<Self>) {}
 
     /// Puts the window in one stage of a first launch, from a plan saved from a real project:
-    /// welcome, first (no runtime, no account), stopped, connect, tools, review, prepare, ready, or add
+    /// welcome, first (no runtime, no account), stopped, building, connect, tools, review, prepare, ready, or add
     /// (a second project, beside the others).
     #[cfg(feature = "shots")]
     pub fn stage_setup(&mut self, stage: &str, cx: &mut Context<Self>) {
@@ -308,7 +338,11 @@ impl Shell {
         self.show_setup(plan, Some(check), matches!(stage, "review" | "add"), cx);
         if let Some(s) = &mut self.setup {
             s.prepared = stage == "ready";
-            s.staged_signed_out = matches!(stage, "first" | "stopped" | "connect");
+            s.staged_signed_out = matches!(stage, "first" | "stopped" | "building" | "connect");
+            if stage == "building" {
+                let lines = ["#5 [stage-1  1/21] FROM docker.io/library/node:26-trixie-slim", "#9 [stage-1  8/21] RUN apt-get install"];
+                s.base = Some(Console::canned("Build the sandbox", &lines));
+            }
         }
     }
 
@@ -351,8 +385,24 @@ impl Shell {
                         s.prepare = None;
                         (s.prepared, s.prepare_failed) = (code == 0, code != 0);
                     }
+                    if let Some(code) = s.base.as_ref().and_then(exit) {
+                        s.base = None;
+                        s.base_failed = code != 0;
+                    }
+                    // Every sign-in and every agent starts from Coop's box image, and a Mac that
+                    // never ran Coop takes minutes to build it. So the build starts as soon as it
+                    // can, while the person reads the page. It builds Coop's own image only: a
+                    // project's Dockerfile is built after the person has seen it.
+                    let build = !s.base_started
+                        && s.login.is_none()
+                        && s.prepare.is_none()
+                        && s.plan.as_ref().is_some_and(|p| !p.done())
+                        && s.check.as_ref().is_some_and(|c| c.runtime == Runtime::Ready && c.rebuild == Some(true));
                     if replan {
                         this.setup_replan(cx);
+                    }
+                    if build {
+                        this.setup_build_base(cx);
                     }
                     cx.notify();
                     false
@@ -491,7 +541,8 @@ impl Shell {
     /// Signs in to an agent in the console, where its questions and its code can be read.
     pub fn setup_connect(&mut self, agent: &str, cx: &mut Context<Self>) {
         let Some(dir) = self.setup.as_ref().map(|s| s.dir.clone()) else { return };
-        if self.setup.as_ref().is_some_and(|s| s.login.is_some()) {
+        // A sign-in runs in the box, so it waits for the build of the box's image.
+        if self.setup.as_ref().is_some_and(|s| s.login.is_some() || s.sign_in_waits()) {
             return;
         }
         let before = self.consoles.len();
@@ -521,6 +572,34 @@ impl Shell {
         match std::process::Command::new("/usr/bin/xcode-select").arg("--install").spawn() {
             Ok(_) => self.say("macOS is asking to install its developer tools, which include Git", cx),
             Err(err) => self.warn(format!("Could not ask macOS to install Git: {err}"), cx),
+        }
+    }
+
+    /// Builds the box image every agent starts from, without opening its output: the Sandbox
+    /// line shows how far it is. It runs from the home folder, where `coop build --egress open`
+    /// builds Coop's own image and reads nothing of a project.
+    pub fn setup_build_base(&mut self, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo || self.setup.as_ref().is_none_or(|s| s.base.is_some()) {
+            return;
+        }
+        let home = std::env::var("HOME").unwrap_or_default();
+        let argv = ["coop", "build", "--egress", "open"].map(String::from);
+        let started = self.start_console("Build the sandbox", &home, &argv, false, cx);
+        if let Some(s) = self.setup.as_mut() {
+            s.base_started = true;
+            s.base_failed = started.is_none();
+            s.base_step.set(Default::default());
+            s.base = started;
+        }
+        cx.notify();
+    }
+
+    /// Opens the output of the box image's build.
+    pub fn setup_show_build(&mut self, cx: &mut Context<Self>) {
+        if let Some(console) = self.setup.as_ref().and_then(|s| s.base.clone()).or_else(|| {
+            self.consoles.iter().rev().find(|c| c.label == "Build the sandbox").cloned()
+        }) {
+            self.show_console(console, cx);
         }
     }
 

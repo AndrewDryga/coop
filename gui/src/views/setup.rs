@@ -105,6 +105,32 @@ fn mark(m: Mark) -> AnyElement {
 
 /// One line of the list: where it stands, what it is, one sentence, and what to press.
 fn row(m: Mark, title: impl Into<SharedString>, detail: impl Into<SharedString>, actions: Vec<AnyElement>) -> Div {
+    row_with(m, title, detail, None, actions)
+}
+
+/// A bar that fills as a build goes through its steps. Before Docker names the first step it
+/// shows a short piece, so the line reads as started.
+fn progress_bar(step: Option<(u32, u32)>) -> AnyElement {
+    let done = step.map_or(0.03, |(n, of)| (n as f32 / of as f32).clamp(0.03, 1.0));
+    div()
+        .mt(px(7.))
+        .h(px(4.))
+        .w_full()
+        .max_w(px(420.))
+        .rounded(px(2.))
+        .bg(theme::white(0.08))
+        .child(div().h_full().w(gpui::relative(done)).rounded(px(2.)).bg(theme::cyan()))
+        .into_any_element()
+}
+
+/// A line of the list with something under its sentence, such as a progress bar.
+fn row_with(
+    m: Mark,
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    under: Option<AnyElement>,
+    actions: Vec<AnyElement>,
+) -> Div {
     let detail: SharedString = detail.into();
     div()
         .min_h(px(58.))
@@ -130,7 +156,8 @@ fn row(m: Mark, title: impl Into<SharedString>, detail: impl Into<SharedString>,
                             .text_color(if m == Mark::Problem { theme::body() } else { theme::muted() })
                             .child(detail),
                     )
-                }),
+                })
+                .children(under),
         )
         .child(div().flex_none().flex().items_center().gap(px(8.)).children(actions))
 }
@@ -238,6 +265,11 @@ fn account_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         );
     }
     let agents: Vec<String> = s.plan.as_ref().map(|p| p.agents_available.clone()).unwrap_or_default();
+    if s.sign_in_waits() {
+        let wait = idle_button("setup-connect-wait", "Sign in", "The sign-in runs in the sandbox, which is being built.");
+        let detail = "Ready once the sandbox is built: the sign-in runs in it.";
+        return row(Mark::Todo, "Sign in to an AI account", detail, vec![wait.into_any_element()]);
+    }
     let buttons = agents
         .into_iter()
         .enumerate()
@@ -323,6 +355,30 @@ fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
     let ready = s.prepared || s.check.as_ref().is_some_and(|c| c.image_built == Some(true));
     if ready {
         return row(Mark::Done, "Sandbox", "Built and checked. The first task starts at once.", Vec::new());
+    }
+    if s.base.is_some() {
+        let step = s.base_progress();
+        let detail = match step {
+            Some((n, of)) => format!("Step {n} of {of}. The first build downloads several gigabytes and can take 15 minutes or more."),
+            None => "Starting. The first build downloads several gigabytes and can take 15 minutes or more.".to_string(),
+        };
+        let show = button("setup-show-build", "Show the build", false).on_click(cx.listener(|this, _, _, cx| this.setup_show_build(cx)));
+        return row_with(Mark::Busy, "Building the sandbox", detail, Some(progress_bar(step)), vec![show.into_any_element()]);
+    }
+    if s.base_failed {
+        return row(
+            Mark::Problem,
+            "The sandbox was not built",
+            "The build stopped before it finished. Its output says why. A sign-in or the first task builds it too.",
+            vec![
+                button("setup-show-build", "Show the output", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.setup_show_build(cx)))
+                    .into_any_element(),
+                button("setup-build-again", "Try again", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.setup_build_base(cx)))
+                    .into_any_element(),
+            ],
+        );
     }
     if s.prepare.is_some() {
         return row(
@@ -567,6 +623,12 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .px(px(18.))
                 .into_any_element(),
         },
+        Step::Connect if s.sign_in_waits() => {
+            idle_button("setup-next", "Building the sandbox…", "The sign-in runs in the sandbox. It is ready when the build above ends.")
+                .h(px(38.))
+                .px(px(18.))
+                .into_any_element()
+        }
         Step::Connect => match &s.login {
             Some(_) => {
                 idle_button("setup-next", "Signing in…", "Finish the sign-in in the panel below.").h(px(38.)).px(px(18.)).into_any_element()

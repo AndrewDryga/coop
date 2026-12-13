@@ -402,6 +402,24 @@ pub fn runtime_app() -> Option<(&'static str, &'static str)> {
 }
 
 /// The message to give a coding agent that should set the project up through coop's own plan.
+/// How far an image build is, from what Docker printed: the step it reached and how many the
+/// longest stage has. Docker names each step as `#7 [stage-1  3/21] RUN …`.
+pub fn build_step(lines: &[String], from: (u32, u32)) -> (u32, u32) {
+    lines.iter().filter_map(|line| step_of(line)).fold(from, |best, (n, of)| match of.cmp(&best.1) {
+        std::cmp::Ordering::Greater => (n, of),
+        std::cmp::Ordering::Equal => (n.max(best.0), of),
+        std::cmp::Ordering::Less => best,
+    })
+}
+
+fn step_of(line: &str) -> Option<(u32, u32)> {
+    let open = line.strip_prefix('#')?.find('[')? + 2;
+    let close = line[open..].find(']')? + open;
+    let (n, of) = line[open..close].split_whitespace().last()?.split_once('/')?;
+    let (n, of): (u32, u32) = (n.parse().ok()?, of.parse().ok()?);
+    (of > 0 && n <= of).then_some((n, of))
+}
+
 pub fn agent_prompt(dir: &str) -> String {
     let coop = live::find("coop");
     let coop = if coop.is_absolute() { shell_quote(&coop.to_string_lossy()) } else { "coop".to_string() };
@@ -504,6 +522,26 @@ mod tests {
         assert_eq!(apple.runtime, Runtime::Missing);
         let ready = parse_check(&json!({"runtime": {"name": "docker", "state": "ready"}, "image": {"rebuild": true}})).unwrap();
         assert_eq!((ready.rebuild, check.rebuild), (Some(true), None));
+    }
+
+    #[test]
+    fn a_build_is_as_far_as_the_longest_stage_got() {
+        let lines: Vec<String> = [
+            "#1 [internal] load build definition from Dockerfile",
+            "#4 [build 1/3] FROM docker.io/library/golang:1.27.5-bookworm@sha256:d428",
+            "#5 [stage-1  1/21] FROM docker.io/library/node:26-trixie-slim@sha256:d1bc",
+            "#5 sha256:9a5baa01 446B / 446B 0.3s done",
+            "#6 [build 3/3] RUN go build ./...",
+            "#9 [stage-1  4/21] RUN apt-get update",
+            "#8 [stage-1  2/21] COPY a b",
+            "a line with [9/9] that Docker did not number",
+        ]
+        .iter()
+        .map(|l| l.to_string())
+        .collect();
+        assert_eq!(build_step(&lines, (0, 0)), (4, 21));
+        assert_eq!(build_step(&lines[..2], (0, 0)), (1, 3));
+        assert_eq!(build_step(&[], (4, 21)), (4, 21));
     }
 
     #[test]

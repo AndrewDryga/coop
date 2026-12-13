@@ -197,6 +197,25 @@ pub enum BoxStop {
 }
 
 /// The command that stops what a console's command started or follows, when that is a loop.
+impl Console {
+    /// A console that already printed these lines and runs nothing, for a staged page.
+    #[cfg(feature = "shots")]
+    pub fn canned(label: &str, lines: &[&str]) -> Arc<Console> {
+        let mut text = live::ConsoleText::default();
+        text.lines = lines.iter().map(|l| l.to_string()).collect();
+        Arc::new(Console {
+            label: label.to_string(),
+            title: String::new(),
+            text: Arc::new(std::sync::Mutex::new(text)),
+            follows: true,
+            keys: std::sync::Mutex::new(None),
+            pid: 0,
+            dir: String::new(),
+            stops: None,
+        })
+    }
+}
+
 fn stop_argv(argv: &[String]) -> Option<Vec<String>> {
     let words: Vec<&str> = argv.iter().map(String::as_str).collect();
     match words[..] {
@@ -2409,17 +2428,34 @@ impl Shell {
     /// it asks at a terminal, and the line typed under its output is the answer. Consoles
     /// started before stay as tabs, running or not.
     pub fn console(&mut self, label: &str, dir: &str, argv: &[String], follows: bool, cx: &mut Context<Self>) {
-        let title = shell_line(argv);
         if self.mode == Mode::Demo {
-            return self.say(format!("Simulated data. On this Mac it would run  {title}"), cx);
+            return self.say(format!("Simulated data. On this Mac it would run  {}", shell_line(argv)), cx);
         }
+        if let Some(console) = self.start_console(label, dir, argv, follows, cx) {
+            self.show_console(console, cx);
+        }
+    }
+
+    /// Runs a command in a terminal tab without opening the tab.
+    pub fn start_console(
+        &mut self,
+        label: &str,
+        dir: &str,
+        argv: &[String],
+        follows: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<Console>> {
+        let title = shell_line(argv);
         // Following the same log again replaces the tab that followed it.
         if follows && let Some(old) = self.consoles.iter().find(|c| c.follows && c.label == label).cloned() {
             self.remove_console(&old);
         }
         let (child, terminal) = match live::spawn_in_terminal(dir, argv) {
             Ok(started) => started,
-            Err(err) => return self.warn(format!("Could not run {}: {err}", argv.first().map(String::as_str).unwrap_or("it")), cx),
+            Err(err) => {
+                self.warn(format!("Could not run {}: {err}", argv.first().map(String::as_str).unwrap_or("it")), cx);
+                return None;
+            }
         };
         let console = Arc::new(Console {
             label: label.to_string(),
@@ -2434,7 +2470,7 @@ impl Shell {
         let text = console.text.clone();
         std::thread::spawn(move || live::read_terminal(child, terminal, &text));
         self.consoles.push(console.clone());
-        self.show_console(console, cx);
+        Some(console)
     }
 
     /// Opens a terminal tab that shows what a Sign or a Push prints, as it runs. Closing the tab

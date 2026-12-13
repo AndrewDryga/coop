@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- The desktop app starts building the sandbox by itself when it sets up a project on a Mac that has no box image yet, as soon as the container runtime runs. The **Sandbox** line shows a progress bar and the step the build reached, and **Show the build** opens its output. A sign-in waits for the build, because it runs in the sandbox. Before, the first sign-in built the image and showed Docker's output in the sign-in panel.
 - `brew install --cask andrewdryga/tap/co-op` installs the Mac desktop app and links the `coop` it carries.
 
 ## 17.0.0

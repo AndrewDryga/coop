@@ -3619,7 +3619,18 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     send(cx, vec![]);
     snap(cx, "setup-first");
     let stopped = stage(cx, "stopped");
+    let building = stage(cx, "building");
+    send(cx, vec![]);
+    snap(cx, "setup-building");
+    let built = window.update(cx, |s, _, _| s.setup.as_ref().map(|s| s.base_progress())).ok().flatten();
+    let waits = window.update(cx, |s, _, _| s.setup.as_ref().map(|s| s.sign_in_waits())).ok().flatten();
+    check(
+        "the sandbox build shows the step it reached, and a sign-in waits for it",
+        building.2 == Some(onboard::Step::Connect) && built == Some(Some((8, 21))) && waits == Some(true),
+    );
     let connect = stage(cx, "connect");
+    let free = window.update(cx, |s, _, _| s.setup.as_ref().map(|s| s.sign_in_waits())).ok().flatten();
+    check("a sign-in does not wait once no sandbox build runs", free == Some(false));
     check(
         "setup asks for the container runtime, then for it to run, then for an account",
         first == (false, true, Some(onboard::Step::GetRuntime)) && stopped.2 == Some(onboard::Step::StartRuntime) && connect.2 == Some(onboard::Step::Connect),

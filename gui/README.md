@@ -434,7 +434,7 @@ open -n target/co-op.app --args --notify-test
   comment, which adds a task to its queue.
 - `--notify-test` posts one test notification and quits.
 
-`COOP_GUI_SETUP=welcome`, `first`, `stopped`, `connect`, `review`, `prepare`, `ready` or `add`
+`COOP_GUI_SETUP=welcome`, `first`, `stopped`, `building`, `connect`, `review`, `prepare`, `ready` or `add`
 shows that stage of a first launch for `--demo --shot`, from a plan saved from a real project in
 `fixtures/setup-plan.json`. `--setup-test <folder>` sets a real folder up the way the page does
 and checks coop then has nothing left to write. Give it a scratch folder and throwaway
