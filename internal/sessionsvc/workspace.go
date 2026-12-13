@@ -17,9 +17,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/session"
 	"github.com/AndrewDryga/coop/internal/tasks"
+	"github.com/AndrewDryga/coop/internal/workerproto"
 )
 
 const (
@@ -379,7 +381,7 @@ type forkAllocationGuard interface {
 // ensureSessionWorkspaceForJobContext creates or adopts only the deterministic workspace bound to an
 // already-persisted base. An existing path is read-only inspected: a crash-recovery retry must
 // never reset, clean, or replace an ambiguous workspace it did not create.
-func ensureSessionWorkspaceForJobContext(ctx context.Context, guard forkAllocationGuard, repo, generatedName, base, storeID, sessionID string, primary *primarySnapshotSource, stagedWritable bool) (sessionWorkspace, error) {
+func ensureSessionWorkspaceForJobContext(ctx context.Context, guard forkAllocationGuard, repo, generatedName, base, storeID, sessionID string, primary *primarySnapshotSource, job *workerproto.JobSpec) (sessionWorkspace, error) {
 	if repo == "" || !filepath.IsAbs(repo) || !forkspace.ValidName(generatedName) || !forkspace.ValidObjectID(base) {
 		return sessionWorkspace{}, errors.New("invalid session workspace binding")
 	}
@@ -428,7 +430,7 @@ func ensureSessionWorkspaceForJobContext(ctx context.Context, guard forkAllocati
 		var createErr error
 		if primary != nil {
 			createErr = createReadOnlyPrimarySnapshot(ctx, primary, repo, generatedName, ws)
-		} else if stagedWritable {
+		} else if job != nil && job.Source != nil && !job.RepositoryReadOnly {
 			createdPath, createErr = forkspace.SetupStagedWritableContext(ctx, repo, generatedName, base)
 		} else {
 			createdPath, createErr = forkspace.SetupPinnedContext(ctx, repo, generatedName, base)
@@ -463,6 +465,11 @@ func ensureSessionWorkspaceForJobContext(ctx context.Context, guard forkAllocati
 			return sessionWorkspace{}, removeCreatedSessionWorkspace(ws, materializeErr)
 		}
 		return sessionWorkspace{}, materializeErr
+	}
+	if created && primary == nil && job != nil && job.Source != nil && !job.RepositoryReadOnly && job.Runtime != nil && job.Runtime.Compose != "" {
+		if err := box.PrepareControllerServiceFiles(ctx, repo, ws, job.Runtime.Compose); err != nil {
+			return sessionWorkspace{}, removeCreatedSessionWorkspace(ws, err)
+		}
 	}
 	workspace, err := verifySessionWorkspaceContext(ctx, repo, generatedName, ws, base)
 	if err != nil {

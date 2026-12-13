@@ -31,16 +31,7 @@ func checkServiceBindSources(workspace, file string, data []byte, selected []str
 	if err := checkServiceBindSpellings(workspace, file, doc.Services); err != nil {
 		return err
 	}
-	if len(selected) == 0 {
-		for name, service := range doc.Services {
-			if profiles, ok := service.Profiles.([]any); ok && len(profiles) > 0 {
-				continue
-			}
-			selected = append(selected, name)
-		}
-		slices.Sort(selected)
-	}
-	names, err := composeServiceClosure(doc.Services, selected)
+	names, err := activeServiceNames(doc, selected)
 	if err != nil {
 		return err
 	}
@@ -256,3 +247,16 @@ func workspaceSubpath(path string, roots ...string) (string, bool) {
 
 // composeLiteral keeps a path Compose would otherwise interpolate: a folder may be named with a "$".
 func composeLiteral(value string) string { return strings.ReplaceAll(value, "$", "$$") }
+
+func activeServiceNames(doc composeDoc, selected []string) ([]string, error) {
+	if len(selected) == 0 {
+		for name, service := range doc.Services {
+			if profiles, ok := service.Profiles.([]any); ok && len(profiles) > 0 {
+				continue
+			}
+			selected = append(selected, name)
+		}
+		slices.Sort(selected)
+	}
+	return composeServiceClosure(doc.Services, selected)
+}
