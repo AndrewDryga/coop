@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,11 +58,11 @@ func TestSmallRevisionStagesWithoutRewritingUnchangedPayload(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	wrapper := "#!/bin/sh\nfor arg do\n  case \"$arg\" in checkout|checkout-index) ulimit -f 128 ;; esac\ndone\nexec \"${0%/*}/real-git\" \"$@\"\n"
+	// The wrapper runs Git by the path it was found at, so the program is still called "git":
+	// on a Mac, /usr/bin/git picks its tool from that name and fails under any other.
+	wrapper := "#!/bin/sh\nfor arg do\n  case \"$arg\" in checkout|checkout-index) ulimit -f 128 ;; esac\ndone\n" +
+		"exec '" + strings.ReplaceAll(gitPath, "'", `'\''`) + "' \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(wrapper), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(gitPath, filepath.Join(bin, "real-git")); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
