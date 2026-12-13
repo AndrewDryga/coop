@@ -3,6 +3,7 @@
 # Mac with no command-line coop runs it.
 #
 #   gui/package.sh app       build target/dist/co-op.app
+#   gui/package.sh install   also put it in the Applications folder, in place of the one there
 #   gui/package.sh dmg       also wrap it in a disk image with an Applications shortcut
 #   gui/package.sh release   sign with a Developer ID, notarize, staple and verify the image
 #
@@ -23,12 +24,13 @@
 #   SPARKLE_ACCOUNT    for `release`, in place of SPARKLE_KEY_FILE: the login keychain account
 #                      that holds the key, as generate_keys --account made it. With neither,
 #                      sign the feed by hand.
+#   APP_DIR            for `install`: the folder the app goes in (default: /Applications)
 #   SPARKLE_DIR        an unpacked Sparkle release to use, in place of downloading the pinned one
 set -eu
 cd "$(dirname "$0")"
 what="${1:-app}"
-case "$what" in app | dmg | release) ;; *)
-  echo "usage: gui/package.sh app|dmg|release" >&2
+case "$what" in app | install | dmg | release) ;; *)
+  echo "usage: gui/package.sh app|install|dmg|release" >&2
   exit 2
   ;;
 esac
@@ -203,6 +205,29 @@ if [ "$what" = release ]; then
 fi
 echo "package: $app ($(du -sh "$app" | cut -f1))"
 [ "$what" = app ] && exit 0
+
+# The new app takes the old one's place in one rename, so the folder never holds half an app.
+# An app that is open keeps running the old program until it is quit and opened again.
+if [ "$what" = install ]; then
+  to="${APP_DIR:-/Applications}"
+  if [ ! -d "$to" ] || [ ! -w "$to" ]; then
+    echo "package: cannot write to $to; set APP_DIR to a folder you can write to, such as ~/Applications" >&2
+    exit 1
+  fi
+  rm -rf "$to/.co-op.app.new" "$to/.co-op.app.old"
+  ditto "$app" "$to/.co-op.app.new"
+  if [ -e "$to/co-op.app" ]; then
+    mv "$to/co-op.app" "$to/.co-op.app.old"
+  fi
+  mv "$to/.co-op.app.new" "$to/co-op.app"
+  rm -rf "$to/.co-op.app.old"
+  codesign --verify --strict --deep "$to/co-op.app"
+  echo "package: installed $to/co-op.app ($VERSION)"
+  if pgrep -qf "$to/co-op.app/Contents/MacOS/coop-gui"; then
+    echo "package: co-op is open; quit it and open it again to run this build"
+  fi
+  exit 0
+fi
 
 dmg="$dist/co-op-$VERSION-macos-$arch.dmg"
 stage="$dist/dmg"

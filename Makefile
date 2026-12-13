@@ -37,6 +37,9 @@ DESKTOP_ENV := PATH="$(HOME)/.cache/coop-gui/rust/bin:$(PATH)"
 desktop: ## Assemble the optimized desktop app in gui/target/dist/co-op.app without opening it (macOS)
 	@VERSION="$(VERSION)" gui/package.sh app
 
+desktop-install: ## Build the desktop app and put it in /Applications, in place of the one there; APP_DIR=<folder> installs elsewhere (macOS)
+	@VERSION="$(VERSION)" APP_DIR="$(APP_DIR)" gui/package.sh install
+
 desktop-test: ## Desktop unit tests, the window self-test on simulated data, and a packaged bundle that checks itself (macOS)
 	@cd gui && $(DESKTOP_ENV) cargo test --locked
 	@cd gui && $(DESKTOP_ENV) cargo build --locked && ./target/debug/coop-gui --selftest
@@ -548,7 +551,7 @@ help: ## List targets
 .PHONY: deadcode install-deadcode live-qualification
 .PHONY: install-npm npm-audit install-shellcheck install-trivy image-vuln build install test test-minimal-path cover fmt-check lint staticcheck-version install-staticcheck govulncheck-version vuln shellcheck snapshot doctor docs docs-check align rules-check build-all race check provider-scripted-e2e live-process-control provider-live-e2e provider-live-e2e-all provider-resume-live-e2e provider-resume-live-e2e-all provider-network-live-e2e provider-network-live-e2e-all provider-loop-live-e2e provider-loop-live-e2e-all provider-consult-live-e2e provider-consult-live-e2e-all acp-scripted-e2e acp-e2e review-writes-e2e native-roles-e2e skills-e2e mcp-e2e box-runtime-e2e task-channel-e2e private-folders-e2e ssh-channel-e2e ssh-access-e2e ssh-route-e2e network-runtime-e2e clean help
 .PHONY: provider-delegate-live-e2e-all provider-accounts-live-e2e-all
-.PHONY: desktop desktop-test desktop-dmg desktop-release
+.PHONY: desktop desktop-install desktop-test desktop-dmg desktop-release
 .PHONY: check-local docs-tests bench-tools-test services-bench lifecycle-bench require-services-workspace
 .PHONY: full-gate trim-gate-cache check-static check-unit check-process check-race
 .PHONY: check-process-loop check-process-rest check-race-rest check-race-sessionsvc-1 check-race-sessionsvc-2

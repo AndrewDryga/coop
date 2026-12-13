@@ -95,6 +95,7 @@ update the app.
 | Target | Does |
 | --- | --- |
 | `make desktop` | Optimized app, signed ad hoc for this Mac |
+| `make desktop-install` | The same app, put in `/Applications` in place of the one there. `APP_DIR=~/Applications` installs elsewhere. An open app runs the new build after you quit and reopen it |
 | `make desktop-test` | Unit tests, the window self-test, and a packaged app that checks its own version, signature and macOS floor |
 | `make desktop-dmg` | The disk image with an Applications shortcut |
 | `make desktop-release` | Signs with a Developer ID, notarizes, staples and verifies. Needs `VERSION=vX.Y.Z`, `CODESIGN_IDENTITY`, and `NOTARY_PROFILE` or the three `NOTARY_KEY` values |
