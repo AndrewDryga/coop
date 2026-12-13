@@ -16,7 +16,8 @@
 #                      NOTARY_ISSUER for an App Store Connect API key
 #   SPARKLE_PUBLIC_KEY the EdDSA public key updates are checked against. With it the app
 #                      carries the Sparkle updater; without it the app has no updater.
-#   SPARKLE_FEED_URL   where the app looks for updates (default: the site's appcast.xml)
+#   SPARKLE_FEED_URL   where the app looks for updates (default: appcast.xml of the newest
+#                      public GitHub release)
 #   SPARKLE_KEY_FILE   for `release`: a file with the EdDSA private key, to write the signed
 #                      appcast.xml beside the image
 #   SPARKLE_ACCOUNT    for `release`, in place of SPARKLE_KEY_FILE: the login keychain account
@@ -115,7 +116,7 @@ plutil -replace CFBundleShortVersionString -string "$short" "$app/Contents/Info.
 plutil -replace CFBundleVersion -string "$BUILD" "$app/Contents/Info.plist"
 plutil -replace LSMinimumSystemVersion -string "$MACOSX_DEPLOYMENT_TARGET" "$app/Contents/Info.plist"
 if [ -n "$sparkle" ]; then
-  plutil -replace SUFeedURL -string "${SPARKLE_FEED_URL:-https://coop.dryga.com/appcast.xml}" "$app/Contents/Info.plist"
+  plutil -replace SUFeedURL -string "${SPARKLE_FEED_URL:-https://github.com/AndrewDryga/coop/releases/latest/download/appcast.xml}" "$app/Contents/Info.plist"
   plutil -replace SUPublicEDKey -string "$SPARKLE_PUBLIC_KEY" "$app/Contents/Info.plist"
   plutil -replace SUEnableAutomaticChecks -bool true "$app/Contents/Info.plist"
   plutil -replace SUScheduledCheckInterval -integer 86400 "$app/Contents/Info.plist"
@@ -226,8 +227,8 @@ xcrun stapler staple "$dmg"
 xcrun stapler validate "$dmg"
 spctl --assess --type open --context context:primary-signature --verbose "$dmg"
 (cd "$dist" && shasum -a 256 "$(basename "$dmg")" >"$(basename "$dmg").sha256")
-# The feed entry for this image, signed with the update key. Publish it at SPARKLE_FEED_URL
-# only after the image is downloadable at this address.
+# The feed entry for this image, signed with the update key. It is uploaded to the release
+# beside the image, so both become public together.
 if [ -n "${SPARKLE_KEY_FILE:-}" ] || [ -n "${SPARKLE_ACCOUNT:-}" ]; then
   feed="$dist/appcast"
   mkdir -p "$feed"

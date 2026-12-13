@@ -61,8 +61,8 @@ jobs:
       # The packaged app checks its own version, signature and macOS floor before the image is made.
       - name: disk image, signed ad hoc
         run: make desktop-dmg
-      # The image is signed ad hoc, as the release's is until there is a Developer ID. It is
-      # kept to inspect the bundle's layout and size.
+      # Signed ad hoc: the Developer ID is used only by the release workflow, on a tag. The image
+      # is kept to inspect the bundle's layout and size.
       - name: keep the disk image for inspection
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

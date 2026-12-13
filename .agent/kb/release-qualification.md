@@ -19,10 +19,14 @@ tests rerun. The publisher remains fresh, uncached and without imported CI artif
 
 The release has three jobs after `ci`. `goreleaser` builds the archives into a draft release and
 attests them. `desktop` (macos-15) builds the Mac app's disk image from the same commit with
-`make desktop-dmg`, attests it and uploads it to the draft. `publish` needs both and runs the one
+`make desktop-release`, which signs it with the Developer ID, notarizes and staples it, then attests
+it and uploads it to the draft with `appcast.xml`, the update feed. `publish` needs both and runs the one
 `gh release edit --draft=false`, with no checkout and no action. So a release whose desktop image
-failed to build stays a draft; a rerun replaces it. The image is signed ad hoc until a Developer
-ID exists (`gui/RELEASING.md`). `TestReleaseWorkflowQualification` pins all three jobs.
+failed to build stays a draft; a rerun replaces it. The signing keys are
+secrets of the GitHub environment `release`, whose deployment rule admits only `v*` tags, so a
+workflow run on a branch cannot read them; only the desktop job names the environment
+(`gui/RELEASING.md`). Installed apps read `releases/latest/download/appcast.xml`, so the feed
+becomes public with the release. `TestReleaseWorkflowQualification` pins all three jobs.
 
 The preflight, `go run ./tools/releasenotes notes <tag>`, runs right after checkout and Go setup.
 It compares the event tag's peeled commit to HEAD, requires CHANGELOG.md's first real ATX H2
@@ -123,3 +127,6 @@ that a live test in `internal/box` declares.
 - 2026-12-11 — the release also waits on CI's network-runtime job.
 - 2026-12-13 — the release builds and attests the Mac desktop image in a `desktop` job, and a separate
   `publish` job undrafts after both builders. The hosted macOS build had not run yet when this was written.
+- 2026-12-13 — the desktop job signs and notarizes with keys from the tag-only `release` environment
+  and uploads the update feed. Rehearsed on the maintainer's Mac with the same key files; the hosted
+  job had not run yet when this was written.

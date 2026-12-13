@@ -177,20 +177,15 @@ needs Docker, from <a href="https://orbstack.dev" target="_blank" rel="nofollow 
 <p>Download <code>co-op-&lt;version&gt;-macos-arm64.dmg</code> from the
 <a href="https://github.com/AndrewDryga/coop/releases/latest" target="_blank" rel="nofollow noopener">latest release</a>, open it and drag the app
 to Applications.</p>
-<p>The app is not signed with an Apple Developer ID yet, so macOS stops it the first time:</p>
-<ul>
-<li><strong>macOS 15 or later:</strong> open the app and close the warning. Then open System Settings, choose
-Privacy &amp; Security, scroll to Security and press <strong>Open Anyway</strong>.</li>
-<li><strong>macOS 13 or 14:</strong> hold Control, click the app, choose <strong>Open</strong>, then <strong>Open</strong> again.</li>
-</ul>
-<p>After that it opens like any other app. The first window offers to open a project folder or a
+<p>The app is signed and notarized by Apple, so it opens like any other downloaded app: macOS asks
+once whether to open it. The first window offers to open a project folder or a
 demo project. <strong>Install Command-Line Tool</strong> in the app menu links the app&#39;s <code>coop</code> for use in a
 terminal.</p>
 <p>To check that the image was built by this repository&#39;s release workflow:</p>
 <div class="reference-code-frame code-file" data-copy-kind="command"><p class="code-file-name">Shell</p><pre class="code" role="region" aria-label="Desktop app for macOS code example" tabindex="0" data-copy-source=""><code class="language-copy">gh attestation verify co-op-*-macos-arm64.dmg --repo AndrewDryga/coop
 </code></pre></div>
-<p>This build does not update itself. To update, download the newer image and replace the app in
-Applications; macOS asks you to allow it again.</p>
+<p>The app checks for a new version once a day and installs it only after you press <strong>Install</strong>.
+<strong>Check for Updates…</strong> in the app menu checks now.</p>
 <p>To build it from source instead:</p>
 <div class="reference-code-frame code-file" data-copy-kind="command"><p class="code-file-name">Shell</p><pre class="code" role="region" aria-label="Desktop app for macOS code example" tabindex="0" data-copy-source=""><code class="language-copy">git clone https://github.com/AndrewDryga/coop &amp;&amp; \
   cd coop &amp;&amp; make desktop-dmg

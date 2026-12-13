@@ -62,12 +62,14 @@ jobs:
       # the publish job makes it public once the desktop image is on it too.
 
   # The Mac desktop app for Apple silicon, built from the same commit and added to the draft.
-  # The image is signed ad hoc: there is no Developer ID yet, so macOS asks the person to
-  # allow it once (docs/install.md), and the app carries no updater. Its provenance is
+  # The app and its image are signed with the Developer ID, notarized and stapled, so macOS
+  # opens a download without a warning, and the app carries its updater. The signing keys are
+  # secrets of the `release` environment, which only v* tags can use. Its provenance is
   # attested the same way the archives' is.
   desktop:
     needs: goreleaser # the draft exists, and nothing is public yet
     runs-on: macos-15 # Apple silicon
+    environment: release # holds the signing keys; its deployment rule admits only v* tags
     timeout-minutes: 60
     permissions:
       contents: write # upload the image to the draft release
@@ -87,16 +89,45 @@ jobs:
       - name: Install the pinned Rust toolchain
         working-directory: gui
         run: rustup show active-toolchain || rustup toolchain install
-      - name: Build the desktop disk image
-        run: make desktop-dmg VERSION="$RELEASE_TAG"
+      # The keys exist only on this runner, which is discarded after the job: the certificate in
+      # a keychain made for this job, the two key files in the runner's temporary folder.
+      - name: Load the signing keys
+        run: |
+          umask 077
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(openssl rand -hex 24)"
+          printf '%s' "$MACOS_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/developer-id.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          rm "$RUNNER_TEMP/developer-id.p12"
+          printf '%s\n' "$NOTARY_KEY_P8" > "$RUNNER_TEMP/notary.p8"
+          printf '%s\n' "$SPARKLE_PRIVATE_KEY" > "$RUNNER_TEMP/sparkle.key"
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+      - name: Build, sign and notarize the desktop disk image
+        run: make desktop-release VERSION="$RELEASE_TAG"
         env:
           RELEASE_TAG: ${{ github.ref_name }}
+          CODESIGN_IDENTITY: 'Developer ID Application: CreditPilot LLC (MMWKJ4RYB7)'
+          NOTARY_KEY: ${{ runner.temp }}/notary.p8
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+          SPARKLE_PUBLIC_KEY: yZdmdoivBpvCsY/kCSS1crxw5Voe/km/kD82WeNOf7E=
+          SPARKLE_KEY_FILE: ${{ runner.temp }}/sparkle.key
       # Verify with: gh attestation verify co-op-<ver>-macos-arm64.dmg --repo AndrewDryga/coop
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: 'gui/target/dist/co-op-*.dmg'
-      - name: Add the disk image to the draft release
-        run: gh release upload "$RELEASE_TAG" gui/target/dist/co-op-*.dmg gui/target/dist/co-op-*.dmg.sha256
+      # appcast.xml is the update feed: installed apps read the newest public release's copy.
+      - name: Add the disk image and the update feed to the draft release
+        run: gh release upload "$RELEASE_TAG" gui/target/dist/co-op-*.dmg gui/target/dist/co-op-*.dmg.sha256 gui/target/dist/appcast.xml
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}

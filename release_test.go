@@ -22,12 +22,13 @@ type releaseWorkflow struct {
 	On          map[string]any    `yaml:"on"`
 	Permissions map[string]string `yaml:"permissions"`
 	Jobs        map[string]struct {
-		Uses     string `yaml:"uses"`
-		Needs    any    `yaml:"needs"`
-		Name     string `yaml:"name"`
-		If       string `yaml:"if"`
-		Timeout  int    `yaml:"timeout-minutes"`
-		Strategy struct {
+		Uses        string `yaml:"uses"`
+		Needs       any    `yaml:"needs"`
+		Name        string `yaml:"name"`
+		If          string `yaml:"if"`
+		Timeout     int    `yaml:"timeout-minutes"`
+		Environment any    `yaml:"environment"` // a name, or a map with a name and a url
+		Strategy    struct {
 			FailFast    *bool               `yaml:"fail-fast"`
 			MaxParallel int                 `yaml:"max-parallel"`
 			Matrix      map[string][]string `yaml:"matrix"`
@@ -868,7 +869,17 @@ func checkReleaseDesktopAndPublish(t *testing.T, release releaseWorkflow) {
 	if !reflect.DeepEqual(desktop.Permissions, map[string]string{"contents": "write", "id-token": "write", "attestations": "write"}) {
 		t.Error("desktop builder permissions must remain explicitly scoped")
 	}
-	build, attest, upload, setups := -1, -1, -1, 0
+	// The signing keys are secrets of this environment, which admits only v* tags. No other job
+	// may name it, and only the two steps below may read a secret other than the job token.
+	if desktop.Environment != "release" {
+		t.Error("the desktop job must take its signing keys from the release environment")
+	}
+	for name, job := range release.Jobs {
+		if name != "desktop" && job.Environment != nil {
+			t.Errorf("job %s must not use an environment: only the desktop job may reach the signing keys", name)
+		}
+	}
+	keys, build, attest, upload, setups := -1, -1, -1, -1, 0
 	for i, step := range desktop.Steps {
 		switch {
 		case strings.HasPrefix(step.Uses, "actions/checkout@"):
@@ -887,20 +898,49 @@ func checkReleaseDesktopAndPublish(t *testing.T, release releaseWorkflow) {
 			if step.With["subject-path"] != "gui/target/dist/co-op-*.dmg" {
 				t.Error("provenance must cover the published disk image")
 			}
-		case strings.TrimSpace(step.Run) == `make desktop-dmg VERSION="$RELEASE_TAG"`:
-			build = i
-			if !reflect.DeepEqual(step.Env, map[string]string{"RELEASE_TAG": "${{ github.ref_name }}"}) {
-				t.Error("the tag must enter the desktop build as quoted data, with no other environment")
+		case step.Name == "Load the signing keys":
+			keys = i
+			if !reflect.DeepEqual(step.Env, map[string]string{
+				"MACOS_CERTIFICATE_P12":      "${{ secrets.MACOS_CERTIFICATE_P12 }}",
+				"MACOS_CERTIFICATE_PASSWORD": "${{ secrets.MACOS_CERTIFICATE_PASSWORD }}",
+				"NOTARY_KEY_P8":              "${{ secrets.NOTARY_KEY_P8 }}",
+				"SPARKLE_PRIVATE_KEY":        "${{ secrets.SPARKLE_PRIVATE_KEY }}",
+			}) {
+				t.Error("the key step must read exactly the certificate, its password, the notary key and the update key")
 			}
-		case strings.TrimSpace(step.Run) == `gh release upload "$RELEASE_TAG" gui/target/dist/co-op-*.dmg gui/target/dist/co-op-*.dmg.sha256`:
+			if strings.Contains(step.Run, "${{") || strings.Contains(step.Run, "set -x") {
+				t.Error("the key step must take secrets from its environment and never trace its commands")
+			}
+		case strings.TrimSpace(step.Run) == `make desktop-release VERSION="$RELEASE_TAG"`:
+			build = i
+			if !reflect.DeepEqual(step.Env, map[string]string{
+				"RELEASE_TAG":        "${{ github.ref_name }}",
+				"CODESIGN_IDENTITY":  "Developer ID Application: CreditPilot LLC (MMWKJ4RYB7)",
+				"NOTARY_KEY":         "${{ runner.temp }}/notary.p8",
+				"NOTARY_KEY_ID":      "${{ secrets.NOTARY_KEY_ID }}",
+				"NOTARY_ISSUER":      "${{ secrets.NOTARY_ISSUER }}",
+				"SPARKLE_PUBLIC_KEY": "yZdmdoivBpvCsY/kCSS1crxw5Voe/km/kD82WeNOf7E=",
+				"SPARKLE_KEY_FILE":   "${{ runner.temp }}/sparkle.key",
+			}) {
+				t.Error("the signed build takes the tag as quoted data, the publisher's identity, the notary key and the update key, and nothing else")
+			}
+		case strings.TrimSpace(step.Run) == `gh release upload "$RELEASE_TAG" gui/target/dist/co-op-*.dmg gui/target/dist/co-op-*.dmg.sha256 gui/target/dist/appcast.xml`:
 			upload = i
 			if !reflect.DeepEqual(step.Env, tagEnv) {
 				t.Error("the upload must target the event tag's release in this repository")
 			}
 		}
+		if i != keys && i != build {
+			for name, value := range step.Env {
+				if strings.Contains(value, "secrets.") && value != "${{ secrets.GITHUB_TOKEN }}" {
+					t.Errorf("step %d reads a signing secret in %s; only the key and build steps may", i, name)
+				}
+			}
+		}
 	}
-	if setups != 1 || build < 0 || attest != build+1 || upload != attest+1 || upload != len(desktop.Steps)-1 {
-		t.Errorf("the desktop job must build, attest, then upload as its last step: setups=%d build=%d attest=%d upload=%d", setups, build, attest, upload)
+	if setups != 1 || keys < 0 || build != keys+1 || attest != build+1 || upload != attest+1 || upload != len(desktop.Steps)-1 {
+		t.Errorf("the desktop job must load the keys, build, attest, then upload as its last step: setups=%d keys=%d build=%d attest=%d upload=%d",
+			setups, keys, build, attest, upload)
 	}
 	publish := release.Jobs["publish"]
 	if !reflect.DeepEqual(publish.Needs, []any{"goreleaser", "desktop"}) {

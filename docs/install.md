@@ -61,13 +61,8 @@ Download `co-op-<version>-macos-arm64.dmg` from the
 [latest release](https://github.com/AndrewDryga/coop/releases/latest), open it and drag the app
 to Applications.
 
-The app is not signed with an Apple Developer ID yet, so macOS stops it the first time:
-
-- **macOS 15 or later:** open the app and close the warning. Then open System Settings, choose
-  Privacy & Security, scroll to Security and press **Open Anyway**.
-- **macOS 13 or 14:** hold Control, click the app, choose **Open**, then **Open** again.
-
-After that it opens like any other app. The first window offers to open a project folder or a
+The app is signed and notarized by Apple, so it opens like any other downloaded app: macOS asks
+once whether to open it. The first window offers to open a project folder or a
 demo project. **Install Command-Line Tool** in the app menu links the app's `coop` for use in a
 terminal.
 
@@ -77,8 +72,8 @@ To check that the image was built by this repository's release workflow:
 gh attestation verify co-op-*-macos-arm64.dmg --repo AndrewDryga/coop
 ```
 
-This build does not update itself. To update, download the newer image and replace the app in
-Applications; macOS asks you to allow it again.
+The app checks for a new version once a day and installs it only after you press **Install**.
+**Check for Updates…** in the app menu checks now.
 
 To build it from source instead:
 
