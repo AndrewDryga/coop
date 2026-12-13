@@ -3206,7 +3206,12 @@ pub fn fmt_daynum(day: i64) -> (String, i64) {
 
 /// A fork name made from a task id: its words without the date, short enough to type.
 pub fn fork_name(task_id: &str) -> String {
-    let words = if task_id.len() > 11 && task_id.as_bytes()[4] == b'-' { &task_id[11..] } else { task_id };
+    // Only a real `YYYY-MM-DD-` start is dropped: "auth-cleanup" is a name, not a date.
+    let b = task_id.as_bytes();
+    let dated = b.len() > 11
+        && b[..10].iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() })
+        && b[10] == b'-';
+    let words = if dated { &task_id[11..] } else { task_id };
     let name: String = words.chars().filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-').take(28).collect();
     name.trim_matches('-').to_string()
 }

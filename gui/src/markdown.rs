@@ -1171,6 +1171,10 @@ pub fn selftest() -> Vec<String> {
         matches!(&g[..], [Block::Actions(a)] if a.len() == 3 && a[0].0 == "group" && a[1] == ("reopen".to_string(), "2026-01-05-a Stop retrying after a 401.".to_string()) && a[2].0 == "rework"),
     );
     expect(
+        "a fork name keeps a word with a dash after four letters",
+        crate::model::fork_name("auth-cleanup") == "auth-cleanup" && crate::model::fork_name("2026-01-05-stop-retrying") == "stop-retrying",
+    );
+    expect(
         "an offered answer",
         matches!(&b[..], [Block::Actions(a)] if a.len() == 1 && a[0] == ("answer".to_string(), "Test press, no work wanted. Close it.".to_string())),
     );
