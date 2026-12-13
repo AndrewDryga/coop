@@ -619,7 +619,10 @@ fn main() {
                         shell.first_read(cx);
                     }
                     // COOP_GUI_REVIEW_SEND sends them, so the picture shows the agent's answers.
-                    if let Ok(then) = std::env::var("COOP_GUI_REVIEW_SEND") {
+                    // "menu" only opens the send menu, so the picture shows where the comments can go.
+                    if std::env::var("COOP_GUI_REVIEW_SEND").as_deref() == Ok("menu") {
+                        shell.run_menu = Some("review");
+                    } else if let Ok(then) = std::env::var("COOP_GUI_REVIEW_SEND") {
                         shell.send_review(cx);
                         // "talk" shows the conversation; "reply" leaves a reply waiting and opens the send menu.
                         shell.tab = if then == "talk" { ui::Tab::Activity } else { ui::Tab::Files };
@@ -711,9 +714,6 @@ fn main() {
                                 }
                             }
                             // The timeline by agent, or only what waits for the person.
-                            ("agents", _) => shell.timeline_agents = true,
-                            ("waiting", _) => shell.timeline_waiting = true,
-                            ("hover", at) => shell.timeline_hover.set(at.parse().ok()),
                             // A stack of dragged cards, as it looks in the pointer.
                             ("stack", n) => shell.stack_preview = views::tasks::stack_preview(shell, n.parse().unwrap_or(3), cx),
                             // The open task with a conversation under way.
@@ -2109,6 +2109,96 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         after
     }).ok().flatten();
     check("a queued task dropped on one above it in the timeline is raised to high priority", moved.as_deref() == Some("high"));
+    // Moving through time keeps the open task's row where it is on screen.
+    let (page, scope) = window.update(cx, |shell, _, _| (shell.page, shell.scope.clone())).unwrap_or((Page::Tasks, Default::default()));
+    let open = window.update(cx, |shell, _, cx| {
+        shell.page = Page::Tasks;
+        shell.scope = Default::default();
+        shell.task_group = model::TaskGroup::Timeline;
+        (shell.timeline_scale, shell.timeline_pan) = (1.0, 0.0);
+        // The last project's queued task, below every other project's finished ones.
+        let id = shell.shared().world.lock().ok().and_then(|w| w.projects.iter().rev().find_map(|p| p.tasks.iter().find(|t| t.state == model::TaskState::Todo).map(|t| (p.name.clone(), t.id.clone()))));
+        if let Some((project, id)) = &id {
+            shell.open_task(project, id, cx);
+        }
+        cx.notify();
+        id
+    }).ok().flatten();
+    let row_at = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.timeline_anchor.take().map(|(k, at)| {
+        let y = at as f32 * 36. + f32::from(shell.scroll("timeline").handle.offset().y);
+        shell.timeline_anchor.replace(Some((k, at)));
+        (at, y)
+    })).ok().flatten();
+    cx.background_executor().timer(Duration::from_millis(400)).await;
+    send(cx, vec![]);
+    // Scrolled down to the task, as a person looking at it is.
+    let _ = window.update(cx, |shell, _, cx| {
+        let anchor = shell.timeline_anchor.take();
+        shell.timeline_anchor.replace(anchor.clone());
+        if let Some((_, at)) = anchor {
+            shell.scroll("timeline").handle.set_offset(point(px(0.), px(-(at as f32 * 36. - 300.).max(0.))));
+        }
+        cx.notify();
+    });
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    send(cx, vec![]);
+    let row_was = row_at(cx);
+    let mut row_now = None;
+    for back in [-1.0, -3.0, -7.0, -14.0, -30.0] {
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.timeline_pan = back;
+            cx.notify();
+        });
+        cx.background_executor().timer(Duration::from_millis(400)).await;
+        send(cx, vec![]);
+        row_now = row_at(cx);
+        if row_now.map(|a| a.0) != row_was.map(|b| b.0) {
+            break;
+        }
+    }
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.timeline_pan = 0.0;
+        shell.close_task(cx);
+        shell.task_group = model::TaskGroup::State;
+        (shell.page, shell.scope) = (page, scope.clone());
+    });
+    let steady = matches!((row_was, row_now), (Some(b), Some(a)) if a.0 != b.0 && (a.1 - b.1).abs() < 1.0);
+    check("moving through time keeps the open task's row still on the timeline", open.is_some() && steady);
+    // A finished task stays on the timeline while it is open, wherever the window is.
+    let (stays, was) = window.update(cx, |shell, _, cx| {
+        shell.page = Page::Tasks;
+        shell.scope = Default::default();
+        shell.task_group = model::TaskGroup::Timeline;
+        // One closed by a commit in the last day, so it is on the chart before the move.
+        let id = shell.shared().world.lock().ok().and_then(|w| {
+            let recent = std::time::SystemTime::now() - Duration::from_secs(86_400);
+            w.shipped
+                .iter()
+                .filter(|c| !c.task.is_empty() && c.at > recent)
+                .find(|c| w.project(&c.project).and_then(|p| p.find_task(&c.task)).is_some_and(|t| t.state == model::TaskState::Done && t.fork.is_none()))
+                .map(|c| (c.project.clone(), c.task.clone()))
+        });
+        // Only the selection: opening the panel would also change the review it shows.
+        let was = shell.task.replace(id.clone().unwrap_or_default());
+        shell.timeline_pan = -600.0;
+        cx.notify();
+        (id.is_some(), was)
+    }).unwrap_or((false, None));
+    for _ in 0..3 {
+        cx.background_executor().timer(Duration::from_millis(300)).await;
+        send(cx, vec![]);
+    }
+    let still = window.update(cx, |shell, _, cx| {
+        let anchor = shell.timeline_anchor.take();
+        shell.timeline_pan = 0.0;
+        shell.task = was;
+        shell.task_group = model::TaskGroup::State;
+        (shell.page, shell.scope) = (page, scope.clone());
+        cx.notify();
+        anchor.is_some()
+    }).unwrap_or(false);
+    check("an open finished task keeps its row when the timeline moves far from its dates", stays && still);
+    if !steady { println!("      {row_was:?} {row_now:?}"); }
     // A reply written under an agent's note goes out with the next message to that agent.
     let _ = window.update(cx, |shell, _, cx| {
         shell.show_agent("atlas-api", cx);

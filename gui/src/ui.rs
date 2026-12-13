@@ -382,18 +382,14 @@ pub struct Shell {
     pub label_blur: Cell<bool>,
     /// How many days the timeline shows.
     pub timeline_days: u32,
-    /// The timeline shows a row per runner (the loop, each fork) and not a row per task.
-    pub timeline_agents: bool,
-    /// The timeline shows only what waits for the person, the longest wait first.
-    pub timeline_waiting: bool,
-    /// Where the pointer is over the chart, from its left edge, for the line that follows it.
-    pub timeline_hover: Cell<Option<f32>>,
+    /// The open task's row on the timeline as last drawn, to keep it still while time moves.
+    pub timeline_anchor: Cell<Option<(String, usize)>>,
     /// The timeline's zoom on top of that range, and how many days it is moved from now.
     pub timeline_scale: f64,
     pub timeline_pan: f64,
     /// Where the timeline's chart is on screen, as last drawn.
     pub timeline_box: Rc<Cell<Bounds<Pixels>>>,
-    /// A drag over the chart: where it began, and the pan and row scroll it began from.
+    /// A drag over the chart: where it began, the pan it began from, and where the pointer last was.
     pub timeline_drag: Option<(gpui::Point<Pixels>, f64, gpui::Point<Pixels>)>,
     /// The pointer moved during the press, so its release opens no task.
     pub timeline_moved: bool,
@@ -854,9 +850,6 @@ impl Shell {
             timeline_pan: 0.0,
             timeline_box: Rc::new(Cell::new(Bounds::default())),
             timeline_drag: None,
-            timeline_agents: false,
-            timeline_waiting: false,
-            timeline_hover: Cell::new(None),
             timeline_moved: false,
             ask_inputs: RefCell::new(HashMap::new()),
             at_work: RefCell::new(Vec::new()),
@@ -942,6 +935,7 @@ impl Shell {
             jumping: false,
             label_input,
             timeline_days: 7,
+            timeline_anchor: Cell::new(None),
             task_search,
             task_labels: HashSet::new(),
             needs_kind: None,
@@ -2968,6 +2962,12 @@ impl Shell {
     pub fn open_log(&mut self, container: &str, role: &str, cx: &mut Context<Self>) {
         self.delete_armed = None;
         self.close_log();
+        // A box's log follows in a tab at the bottom, as every other command's output does.
+        if self.mode == Mode::Live {
+            let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+            let argv: Vec<String> = ["docker", "logs", "--follow", "--tail", "300", container].map(String::from).to_vec();
+            return self.console(&format!("Log · {role} · {}", short_container(container)), &home, &argv, true, cx);
+        }
         let tail = Arc::new(LogTail { container: container.to_string(), role: role.to_string(), ..Default::default() });
         self.output_fields.borrow_mut().remove("container-log");
         self.tail = Some(tail.clone());
@@ -2985,6 +2985,12 @@ impl Shell {
         self.scrolls.get_mut().remove("container-log");
         self.tail_scroll.scroll_to_bottom();
         cx.notify();
+    }
+
+    /// The open tab follows this box's log.
+    pub fn shows_log_of(&self, container: &str) -> bool {
+        let end = format!(" · {}", short_container(container));
+        self.console.as_ref().is_some_and(|c| c.label.starts_with("Log · ") && c.label.ends_with(&end))
     }
 
     pub fn close_log(&mut self) {
@@ -10597,4 +10603,10 @@ impl Scroll {
 /// The meter's colour for its figure, or the plain text colour while it is the quiet one.
 fn color_or(color: Hsla, plain: Hsla) -> Hsla {
     if color == theme::muted() { plain } else { color }
+}
+
+/// A container's name without coop's prefix and its long hash: "fs-controller-555af31d".
+fn short_container(name: &str) -> String {
+    let name = name.strip_prefix("coop-").unwrap_or(name);
+    name.split('-').map(|part| if part.len() > 12 && part.chars().all(|c| c.is_ascii_hexdigit()) { &part[..8] } else { part }).collect::<Vec<_>>().join("-")
 }

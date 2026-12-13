@@ -39,7 +39,6 @@ pub struct Seg {
     pub end: f64,
     /// It ended well. A work stage that did not is a failed attempt.
     pub ok: bool,
-    pub outcome: String,
     /// The agent that ran it, as `claude:fable`.
     pub agent: String,
     pub cost: f32,
@@ -125,7 +124,6 @@ pub fn parse_run(text: &str) -> (Vec<Seg>, Vec<Seg>) {
             begin,
             end: end.max(begin),
             ok: outcome == "success" || outcome.is_empty(),
-            outcome,
             agent: if model.is_empty() { provider } else { format!("{provider}:{model}") },
             cost: v.get("cost_usd").and_then(Value::as_f64).unwrap_or(0.0) as f32,
             tokens: v.get("in_tok").and_then(Value::as_u64).unwrap_or(0) + v.get("out_tok").and_then(Value::as_u64).unwrap_or(0),
@@ -226,7 +224,6 @@ pub fn simulated(w: &World) -> HashMap<String, History> {
                 begin,
                 end,
                 ok,
-                outcome: if ok { "success".into() } else { "process_failure".into() },
                 agent: agent.into(),
                 cost: ((end - begin) * 24.0 * 3.1) as f32,
                 tokens: ((end - begin) * 24.0 * 900_000.0) as u64,

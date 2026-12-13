@@ -59,8 +59,6 @@ enum Line<'a> {
     /// The rest of a project, by what they wait for.
     Group(&'static str, usize),
     Task(Item<'a>),
-    /// One runner's stages, in the view by agent: the project, its history, and which lane.
-    Lane(&'a Project, std::sync::Arc<crate::history::History>, usize),
 }
 
 /// A day's filing time is not recorded, only its date: a task is drawn from that morning.
@@ -312,19 +310,13 @@ impl Shell {
     fn timeline_press(&mut self, ev: &MouseDownEvent) {
         self.timeline_moved = false;
         if ev.position.x >= self.timeline_box.get().origin.x {
-            self.timeline_drag = Some((ev.position, self.timeline_pan, self.scroll("timeline").handle.offset()));
+            self.timeline_drag = Some((ev.position, self.timeline_pan, ev.position));
         }
     }
 
     /// A drag moves the chart with the pointer: through time sideways, through the rows up and down.
     fn timeline_move(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
-        // A line follows the pointer over the chart, and says what was happening then.
-        let area = self.timeline_box.get();
-        let over = (ev.position.x >= area.origin.x && ev.position.x <= area.origin.x + area.size.width).then(|| f32::from(ev.position.x - area.origin.x));
-        if self.timeline_hover.replace(over) != over {
-            cx.notify();
-        }
-        let Some((from, pan, rows)) = self.timeline_drag else { return };
+        let Some((from, pan, last)) = self.timeline_drag else { return };
         if ev.pressed_button != Some(MouseButton::Left) {
             self.timeline_drag = None;
             return;
@@ -336,9 +328,13 @@ impl Shell {
         self.timeline_moved = true;
         let width = f32::from(self.timeline_box.get().size.width).max(40.);
         self.timeline_pan = (pan - dx as f64 / width as f64 * span(self) * (1.0 + AHEAD)).clamp(-720.0, 720.0);
+        // The rows move by the pointer's step since the last move, so a row the open task's
+        // anchor shifted between two moves stays shifted.
         let handle = self.scroll("timeline").handle;
         let lowest = -handle.max_offset().y;
-        handle.set_offset(point(rows.x, (rows.y + px(dy)).clamp(lowest.min(px(0.)), px(0.))));
+        let off = handle.offset();
+        handle.set_offset(point(off.x, (off.y + (ev.position.y - last.y)).clamp(lowest.min(px(0.)), px(0.))));
+        self.timeline_drag = Some((from, pan, ev.position));
         cx.notify();
     }
 }
@@ -374,7 +370,6 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         let visible: std::collections::HashSet<&str> = shown
             .iter()
             .filter(|(q, t)| q.name == p.name && !t.more.backlog)
-            .filter(|(_, t)| !shell.timeline_waiting || (t.state == TaskState::Blocked && t.needs_answer))
             .map(|(_, t)| t.id.as_str())
             .collect();
         if visible.is_empty() {
@@ -448,9 +443,16 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .collect();
         // The finished tasks are the ones whose bars are in the window, so moving back in
         // time brings up older ones.
+        // The open task keeps its row wherever the window moves, in its place by date.
+        let open = |i: &Item| shell.task.as_ref().is_some_and(|(pr, id)| *pr == p.name && *id == i.t.id);
+        let kept = done.iter().position(|i| open(i)).map(|ix| done.remove(ix));
         done.retain(|i| i.end >= start && i.begin <= start + total);
         done.sort_by(|a, b| b.end.total_cmp(&a.end).then(a.t.id.cmp(&b.t.id)));
         done.truncate(CLOSED_SHOWN);
+        if let Some(item) = kept {
+            let at = done.iter().position(|i| i.end < item.end).unwrap_or(done.len());
+            done.insert(at, item);
+        }
         // What waits for the person, the longest wait first.
         let mut blocked = blocked;
         let since = |t: &Task| waits(t, now).1.map_or(now, |w| w.0);
@@ -480,20 +482,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         .iter()
         .filter_map(|l| if let Line::Task(it) = l { matches!(it.kind, Kind::Plan { held: false, .. }).then_some(it.end) } else { None })
         .fold(None, |best: Option<f64>, end| Some(best.map_or(end, |b| b.max(end))));
-    if shell.timeline_agents {
-        lines = Vec::new();
-        for p in projects {
-            let Some(h) = shell.histories.get(&p.name) else { continue };
-            let live = w.runs.iter().filter(|r| r.project == p.name && matches!(r.kind, RunKind::Loop | RunKind::Fork)).count();
-            if h.lanes.is_empty() && live == 0 {
-                continue;
-            }
-            lines.push(Line::Head(p, p.tasks.iter().filter(|t| t.state != TaskState::Done).count(), live));
-            lines.extend((0..h.lanes.len()).map(|ix| Line::Lane(p, h.clone(), ix)));
-        }
-    }
     if lines.is_empty() {
-        return div().flex_1().child(empty(if shell.timeline_agents { "No loop has run here yet" } else if shell.timeline_waiting { "Nothing waits for you" } else { "Nothing in this window" }, ""));
+        return div().flex_1().child(empty("Nothing in this window", ""));
     }
 
     // The numbers for what the chart shows, from its left edge to now.
@@ -540,7 +530,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         .when(open_time > 0.0, |d| d.child(figure(format!("{:.0}%", waited / open_time * 100.0), "waiting for you", "Of the time the open tasks in view have existed, the share spent waiting for your answer.", if waited / open_time > 0.25 { theme::amber() } else { theme::text() })))
         .when(recorded > 0, |d| d.child(figure(format!("{sent_back} of {recorded}"), "sent back by review", "Finished tasks in view whose final review sent the work back at least once.", theme::text())))
         .when(recorded > 0 && spent > 0.0, |d| d.child(figure(format!("${:.2}", spent / recorded as f32), "a task", "What the agents' stages cost per finished task in view.", theme::text())))
-        .when_some(queue_end.filter(|_| !shell.timeline_agents && !shell.timeline_waiting), |d, end| d.child(figure(clock(end, now), "queue empties", "When the last queued task is expected to end, from how long finished tasks took. Tasks that wait for you are not counted.", theme::cyan())));
+        .when_some(queue_end, |d, end| d.child(figure(clock(end, now), "queue empties", "When the last queued task is expected to end, from how long finished tasks took. Tasks that wait for you are not counted.", theme::cyan())));
 
     // Where each task's bar sits, to draw an arrow from a task to the one that waits on it.
     let mut bars: HashMap<(&str, &str), (usize, f32, f32, Kind)> = HashMap::new();
@@ -550,6 +540,20 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         }
     }
     let selected = shell.task.clone();
+    // Moving through time adds and drops rows above the open task. Its row stays where it
+    // was on screen: the rows scroll by as much as they moved.
+    let at = selected.as_ref().and_then(|(pr, id)| bars.get(&(pr.as_str(), id.as_str())).map(|b| b.0));
+    let key = selected.as_ref().map(|(pr, id)| format!("{pr}\t{id}"));
+    if let (Some(key), Some(now_at)) = (key.clone(), at) {
+        if let Some((_, was_at)) = shell.timeline_anchor.take().filter(|(k, _)| *k == key) {
+            if was_at != now_at {
+                let handle = shell.scroll("timeline").handle;
+                let off = handle.offset();
+                handle.set_offset(point(off.x, (off.y - px((now_at as f32 - was_at as f32) * ROW)).min(px(0.))));
+            }
+        }
+    }
+    shell.timeline_anchor.replace(key.zip(at));
     let mut joins: Vec<charts::Join> = Vec::new();
     for line in &lines {
         let Line::Task(it) = line else { continue };
@@ -692,56 +696,6 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             0.022
         })));
     }
-    // When an account's limit resets, where that is ahead of now and inside the chart.
-    let mut resets: Vec<(f64, String, f32)> = w
-        .providers
-        .iter()
-        .flat_map(|pr| pr.accounts.iter().filter(|a| a.ok).map(move |a| (pr, a)))
-        .flat_map(|(pr, a)| a.limits.iter().filter_map(move |l| Some((day_frac(l.resets?), format!("{}@{} {} resets", pr.name.to_lowercase(), a.name, l.label.to_lowercase()), l.used.unwrap_or(0.0)))))
-        .filter(|(at, _, _)| *at > now && *at < end)
-        .collect();
-    resets.sort_by(|a, b| b.2.total_cmp(&a.2));
-    resets.truncate(5);
-    for (k, (at, says, used)) in resets.into_iter().enumerate() {
-        let tint = if used >= 75.0 { theme::amber() } else { theme::muted() };
-        under = under
-            .child(div().absolute().top_0().bottom_0().left(px(x(at))).w(px(1.)).bg(alpha(tint, 0.35)))
-            .child(div().absolute().top(px(2. + 13. * k as f32)).left(px(x(at) + 5.)).text_size(px(10.5)).whitespace_nowrap().text_color(alpha(tint, 0.9)).child(says));
-    }
-    // The line under the pointer, with the time there and what each runner was on then.
-    if let Some(at) = shell.timeline_hover.get().filter(|_| shell.timeline_drag.is_none()) {
-        let day = start + at as f64 / width as f64 * total;
-        let mut says: Vec<String> = Vec::new();
-        for p in projects {
-            let Some(h) = shell.histories.get(&p.name) else { continue };
-            for lane in &h.lanes {
-                let Some(seg) = lane.segs.iter().chain(lane.open.iter()).find(|s| s.begin <= day && s.end >= day) else { continue };
-                let title = seg.task.as_deref().and_then(|ids| ids.split('\t').next()).and_then(|id| p.find_task(id)).map(|t| t.title.clone());
-                says.push(format!("{}{}: {}{}", if projects.len() > 1 { format!("{} · ", p.name) } else { String::new() }, if lane.fork { format!("Fork {}", lane.name) } else { "Loop".to_string() }, seg.name(), title.map(|t| format!(" · {t}")).unwrap_or_default()));
-            }
-        }
-        says.truncate(4);
-        let left_side = at > width - 320.;
-        under = under.child(div().absolute().top_0().bottom_0().left(px(at)).w(px(1.)).bg(theme::white(0.22))).child(
-            div()
-                .absolute()
-                .top(px(4.))
-                .map(|d| if left_side { d.right(px(width - at + 8.)) } else { d.left(px(at + 8.)) })
-                .px(px(8.))
-                .py(px(5.))
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .rounded(px(7.))
-                .bg(theme::raised())
-                .border_1()
-                .border_color(theme::white(0.14))
-                .text_size(px(11.5))
-                .whitespace_nowrap()
-                .child(num(clock(day, now)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()))
-                .children(says.into_iter().map(|line| div().max_w(px(300.)).truncate().text_color(theme::body()).child(line))),
-        );
-    }
     under = under
         .child(div().absolute().top_0().bottom_0().left(px(x(now))).w(px(1.5)).bg(alpha(theme::cyan(), 0.55)))
         .child(charts::joins(joins, ROW).absolute().size_full());
@@ -774,92 +728,6 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                     }))
                     .child(chip(("fork-drop-new", i), "a new fork".to_string()).on_drop(cx.listener(|this, d: &DragRow, _, cx| this.run_task(&d.project, &d.id, true, cx))))
             }),
-        // One runner: every stage it ran, the task each was for, and what it is on now.
-        Line::Lane(p, h, ix) => {
-            let lane = &h.lanes[ix];
-            let run = w.runs.iter().find(|r| {
-                r.project == p.name
-                    && match r.kind {
-                        RunKind::Loop => !lane.fork,
-                        RunKind::Fork => lane.fork && r.name.strip_prefix("fork ").unwrap_or(&r.name) == lane.name,
-                        _ => false,
-                    }
-            });
-            // How much of the time in view it was at work.
-            let busy: f64 = lane.segs.iter().chain(lane.open.iter()).map(|s| (s.end.min(now) - s.begin.max(start)).max(0.0)).sum();
-            let share = busy / (now - start).max(1e-6) * 100.0;
-            let segs: Vec<crate::history::Seg> = lane.segs.iter().chain(lane.open.iter()).filter(|s| s.end >= start && s.begin <= end).cloned().collect();
-            div()
-                .id(("timeline-lane", i))
-                .h(px(ROW))
-                .flex_none()
-                .flex()
-                .items_center()
-                .child(
-                    div()
-                        .w(px(titles))
-                        .flex_none()
-                        .pl(px(17.))
-                        .pr(px(14.))
-                        .flex()
-                        .items_center()
-                        .gap(px(7.))
-                        .child(icon(if lane.fork { "branch" } else { "loop" }, 13., if run.is_some() { theme::success() } else { theme::muted() }))
-                        .child(div().min_w_0().truncate().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(if lane.fork { format!("Fork {}", lane.name) } else { "Loop".to_string() }))
-                        .child(div().flex_1())
-                        .child(num(format!("{share:.0}% at work")).text_size(px(11.5)).text_color(theme::muted())),
-                )
-                .child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .h_full()
-                        .overflow_hidden()
-                        .children(segs.into_iter().enumerate().map(|(k, seg)| {
-                            let (a, b) = (x(seg.begin).clamp(-12., width + 12.), x(seg.end).clamp(-12., width + 12.));
-                            let tint = match (seg.phase, seg.ok) {
-                                (crate::history::Phase::Work, true) => theme::success(),
-                                (crate::history::Phase::Work, false) => theme::danger(),
-                                (crate::history::Phase::Review, _) => theme::cyan(),
-                                _ => theme::muted(),
-                            };
-                            let first = seg.task.as_deref().and_then(|ids| ids.split('\t').next()).map(String::from);
-                            let title = first.as_deref().and_then(|id| p.find_task(id)).map(|t| t.title.clone());
-                            let cost = if seg.cost > 0.0 { format!(" · ${:.2}", seg.cost) } else { String::new() };
-                            let says = format!("{}{} · {} · {}{cost}", seg.name(), title.as_ref().map(|t| format!(" · {t}")).unwrap_or_default(), fmt_dur((seg.minutes() * 60.0) as u64), seg.agent);
-                            let project = p.name.clone();
-                            div()
-                                .id(("lane-stage", i * 4096 + k))
-                                .absolute()
-                                .top(px(8.))
-                                .h(px(20.))
-                                .left(px(a))
-                                .w(px((b - a).max(3.)))
-                                .px(px(5.))
-                                .flex()
-                                .items_center()
-                                .overflow_hidden()
-                                .rounded(px(4.))
-                                .bg(alpha(tint, if seg.phase == crate::history::Phase::Other { 0.25 } else { 0.55 }))
-                                .border_1()
-                                .border_color(alpha(tint, 0.8))
-                                .tooltip(tip(says))
-                                .when(b - a > 70., |d| d.child(div().truncate().text_size(px(11.)).text_color(theme::text()).child(title.clone().unwrap_or_else(|| seg.name().to_string()))))
-                                .when_some(first.filter(|id| p.find_task(id).is_some()), |d, id| d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                                    if !std::mem::take(&mut this.timeline_moved) {
-                                        this.open_task(&project, &id, cx)
-                                    }
-                                })))
-                        }))
-                        // What it is on now: from when the run's box started to now.
-                        .when_some(run.and_then(|r| r.started.map(|at| (r, day_frac(at)))), |d, (r, at)| {
-                            let (a, b) = (x(at).clamp(-12., width + 12.), x(now).clamp(-12., width + 12.));
-                            d.child(div().absolute().top(px(8.)).h(px(20.)).left(px(a)).w(px((b - a).max(8.))).rounded(px(4.)).bg(linear_gradient(90., linear_color_stop(alpha(theme::success(), 0.45), 0.), linear_color_stop(theme::success(), 1.))))
-                                .child(div().absolute().top(px(9.)).left(px(b - 9.)).child(charts::pulse(theme::success(), i as f32 * 0.31).size(px(18.))))
-                                .child(div().absolute().top(px(9.)).left(px(b + 12.)).h(px(18.)).flex().items_center().gap(px(6.)).text_size(px(11.5)).whitespace_nowrap().child(div().max_w(px(260.)).truncate().text_color(theme::text()).child(r.title.clone())).child(div().text_color(theme::success()).child(r.step.clone())))
-                        }),
-                )
-        }
         Line::Run(r, count) => {
             let name = match r.kind {
                 RunKind::Loop => "Loop".to_string(),

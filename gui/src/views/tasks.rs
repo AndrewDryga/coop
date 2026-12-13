@@ -1481,16 +1481,6 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                                     cx.notify();
                                 }))
                             }))
-                            // A row per runner in place of a row per task, and only what waits for the person.
-                            .child(toggle_chip("timeline-agents", "By agent", None, shell.timeline_agents, theme::cyan()).tooltip(tip("One row for the loop and one for each fork: what each was on, and when it sat idle.")).on_click(cx.listener(|this, _, _, cx| {
-                                this.timeline_agents = !this.timeline_agents;
-                                cx.notify();
-                            })))
-                            .child(toggle_chip("timeline-waiting", "Waiting for me", None, shell.timeline_waiting, theme::amber()).tooltip(tip("Only the tasks that wait for your answer, the longest wait first.")).on_click(cx.listener(|this, _, _, cx| {
-                                this.timeline_waiting = !this.timeline_waiting;
-                                this.timeline_agents = false;
-                                cx.notify();
-                            })))
                         }),
                 )
                 .when(fits && !labels.is_empty(), |d| d.child(chips_slot.take().unwrap()))

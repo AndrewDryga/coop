@@ -75,7 +75,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
             theme::muted()
         })
     };
-    let on = !matches!(place, Place::Total(_) | Place::SubTotal(_)) && shell.tail.as_ref().is_some_and(|t| t.container == b.container);
+    let on = !matches!(place, Place::Total(_) | Place::SubTotal(_)) && (shell.tail.as_ref().is_some_and(|t| t.container == b.container) || shell.shows_log_of(&b.container));
     let (container, role) = (b.container.clone(), b.role.clone());
     let total = matches!(place, Place::Total(_) | Place::SubTotal(_));
     let nested = matches!(place, Place::Part | Place::SubTotal(_) | Place::SubPart);
