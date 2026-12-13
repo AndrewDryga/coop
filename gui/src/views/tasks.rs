@@ -39,7 +39,7 @@ fn readable(text: &str) -> String {
             !(t.ends_with(':') && t.len() < 24 && t.starts_with("Resolution"))
                 && t != "---"
                 && !t.starts_with("# State —")
-                && field_of(t).is_none_or(|(_, v)| v.is_empty() || !placeholder(&v))
+                && field_of(t).is_none_or(|(_, v, _)| v.is_empty() || !placeholder(&v))
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -65,13 +65,26 @@ fn split_subtasks(text: &str) -> (String, String) {
     (rest.join("\n").trim_end().to_string(), subs.join("\n").trim().to_string())
 }
 
-/// A "Key: value" line, with the key in bold or not, for a short key.
-fn field_of(line: &str) -> Option<(String, String)> {
+/// A "Key: value" line: the key, the value, and whether the key is in bold.
+///
+/// A bold key ("**Acceptance criteria:** …") is a field whatever its words. A plain one is a
+/// field only when it is one capitalized word followed by ": ", or one of the state file's own
+/// keys. A link ("https://…"), a time ("08:18:37Z"), code and a sentence with a colon in it are
+/// text, not fields.
+fn field_of(line: &str) -> Option<(String, String, bool)> {
+    if let Some(rest) = line.strip_prefix("**") {
+        let (key, value) = rest.split_once(":**").or_else(|| rest.split_once("**:"))?;
+        let key = key.trim();
+        let fits = !key.is_empty() && key.chars().count() <= 48 && !key.contains("**");
+        return fits.then(|| (key.to_string(), value.trim().to_string(), true));
+    }
     let (key, value) = line.split_once(':')?;
-    let key = key.trim().trim_matches('*').trim();
-    let value = value.trim().trim_start_matches("**").trim();
-    let short = key.len() < 16 && !key.contains(' ') || matches!(key, "Next action" | "Done so far" | "Status" | "Done" | "Traps");
-    (short && !key.is_empty() && !key.starts_with('-')).then(|| (key.to_string(), value.to_string()))
+    if !(value.is_empty() || value.starts_with(' ')) {
+        return None;
+    }
+    let known = matches!(key, "Next action" | "Done so far" | "Status" | "Done" | "Traps");
+    let word = key.len() < 16 && key.starts_with(|c: char| c.is_ascii_uppercase()) && key.chars().all(|c| c.is_ascii_alphabetic());
+    (known || word).then(|| (key.to_string(), value.trim().trim_start_matches("**").trim().to_string(), false))
 }
 
 /// A value nobody filled in: empty, a dash, or a template's "<…>".
@@ -85,7 +98,7 @@ fn says_something(state: &str) -> bool {
     readable(state).lines().any(|l| {
         let t = l.trim();
         match field_of(t) {
-            Some((k, v)) => !placeholder(&v) && !(k == "Status" && v == "not started"),
+            Some((k, v, _)) => !placeholder(&v) && !(k == "Status" && v == "not started"),
             None => !t.is_empty() && !t.starts_with('#'),
         }
     })
@@ -130,7 +143,49 @@ fn task_facts(text: &str) -> Option<Div> {
 }
 
 fn prose(text: &str) -> Div {
+    prose_under(text, false)
+}
+
+/// `prose` for a task.md, whose "# Title" line repeats the title the panel already shows.
+fn task_prose(text: &str) -> Div {
+    prose_under(text, true)
+}
+
+/// Whether a line starts something of its own, so it cannot carry on the line before it.
+fn starts_block(line: &str) -> bool {
+    let t = line.trim();
+    t.is_empty()
+        || t.starts_with('#')
+        || t.starts_with("- ")
+        || t.starts_with("* ")
+        || t.starts_with('>')
+        || t.starts_with("```")
+        || t.starts_with('|')
+        || t.ends_with(':') && t.len() < 41
+        || field_of(t).is_some()
+}
+
+/// `first` with the lines after `*i` that carry it on, as files wrapped at a fixed width have.
+fn carried(first: &str, all: &[&str], i: &mut usize) -> String {
+    let mut text = first.trim().to_string();
+    while *i < all.len() && !starts_block(all[*i]) {
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(all[*i].trim());
+        *i += 1;
+    }
+    text
+}
+
+/// Whether a field goes under its key at full width: a long key or a long value.
+fn stacks(key: &str, value: &str) -> bool {
+    key.chars().count() > 12 || value.chars().count() > 60
+}
+
+fn prose_under(text: &str, skip_title: bool) -> Div {
     let text = &readable(text);
+    let mut first_heading = true;
     let mut out = div().flex().flex_col();
     let mut para = String::new();
     let flush = |out: Div, para: &mut String| {
@@ -142,6 +197,19 @@ fn prose(text: &str) -> Div {
     };
     let mut code = false;
     let all: Vec<&str> = text.lines().collect();
+    // One file reads one way: its facts sit beside their keys only when every one of them is
+    // short. A mix of the two layouts looks like a mistake.
+    let mut stack_all = false;
+    let mut fence = false;
+    for at in 0..all.len() {
+        let t = all[at].trim();
+        if t.starts_with("```") {
+            fence = !fence;
+        } else if !fence && let Some((key, value, _)) = field_of(t) {
+            let mut next = at + 1;
+            stack_all |= stacks(&key, &carried(&value, &all, &mut next));
+        }
+    }
     let mut i = 0;
     while i < all.len() {
         let line = all[i].trim_end();
@@ -201,6 +269,10 @@ fn prose(text: &str) -> Div {
             out = flush(out, &mut para);
         } else if let Some(h) = trimmed.strip_prefix("# ") {
             out = flush(out, &mut para);
+            // The file's first heading is the task's title, which the panel shows above already.
+            if skip_title && std::mem::take(&mut first_heading) {
+                continue;
+            }
             out = out
                 .child(div().mt(px(6.)).text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(marked(h)));
         } else if let Some(h) = trimmed.strip_prefix("## ").or_else(|| trimmed.strip_prefix("### ")) {
@@ -209,20 +281,13 @@ fn prose(text: &str) -> Div {
                 .child(div().mt(px(18.)).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(marked(h)));
         } else if let Some(rest) = trimmed.strip_prefix("- [x] ").or_else(|| trimmed.strip_prefix("- [X] ")) {
             out = flush(out, &mut para);
-            out = out.child(check(true, rest));
+            out = out.child(check(true, &carried(rest, &all, &mut i)));
         } else if let Some(rest) = trimmed.strip_prefix("- [ ] ") {
             out = flush(out, &mut para);
-            out = out.child(check(false, rest));
+            out = out.child(check(false, &carried(rest, &all, &mut i)));
         } else if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
             out = flush(out, &mut para);
-            out = out.child(
-                div()
-                    .mt(px(6.))
-                    .flex()
-                    .gap(px(9.))
-                    .child(div().mt(px(8.)).size(px(4.)).flex_none().rounded(px(2.)).bg(theme::white(0.35)))
-                    .child(div().flex_1().min_w_0().text_color(theme::body()).line_height(relative(1.6)).child(marked(rest))),
-            );
+            out = out.child(bullet(&carried(rest, &all, &mut i)));
         } else if let Some(heading) = trimmed.strip_suffix(':').filter(|h| h.len() < 40 && !h.contains(": ")) {
             // A line that is only "Options:" heads what follows.
             out = flush(out, &mut para);
@@ -234,26 +299,41 @@ fn prose(text: &str) -> Div {
                     .text_color(theme::muted())
                     .child(marked(heading.trim_matches('*'))),
             );
-        } else if let Some((key, value)) = field_of(trimmed) {
+        } else if let Some((key, value, bold)) = field_of(trimmed) {
+            if !bold && !para.is_empty() {
+                // "Comment: …" on the line after its sentence: its own line of text, not a label.
+                out = flush(out, &mut para);
+                para.push_str(trimmed);
+                continue;
+            }
             out = flush(out, &mut para);
-            // A key too long for the column sits above its value instead of breaking mid-word.
-            let long = key.chars().count() > 12;
-            out = out.child(
-                div()
-                    .mt(px(6.))
-                    .flex()
-                    .when(long, |d| d.flex_col().gap(px(2.)))
-                    .when(!long, |d| d.gap(px(10.)))
-                    .child(div().when(!long, |d| d.w(px(96.))).flex_none().text_color(theme::muted()).child(key.to_string()))
-                    .child(
-                        div()
-                            .when(!long, |d| d.flex_1())
-                            .min_w_0()
-                            .text_color(theme::body())
-                            .line_height(relative(1.5))
-                            .child(marked(&value)),
-                    ),
-            );
+            // A short fact sits beside its key. Anything longer goes under it, at full width, so
+            // "Context", "Acceptance criteria" and "Approach" read the same way.
+            let value = carried(&value, &all, &mut i);
+            let stacked = stack_all || stacks(&key, &value);
+            // "**Done so far:** - first item": the list starts on the key's own line.
+            let (value, item) = match value.strip_prefix("- ") {
+                Some(item) => (String::new(), Some(item.to_string())),
+                None => (value, None),
+            };
+            let stacked = stacked || item.is_some();
+            let label = div().flex_none().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(key.to_string());
+            out = if stacked {
+                out.child(label.mt(px(14.))).when(!value.is_empty(), |d| {
+                    d.child(div().mt(px(4.)).text_color(theme::body()).line_height(relative(1.6)).child(marked(&value)))
+                })
+                .when_some(item, |d, item| d.child(bullet(&item)))
+            } else {
+                out.child(
+                    div()
+                        .mt(px(6.))
+                        .flex()
+                        .items_baseline()
+                        .gap(px(10.))
+                        .child(label.w(px(96.)))
+                        .child(div().flex_1().min_w_0().text_color(theme::body()).line_height(relative(1.5)).child(marked(&value))),
+                )
+            };
         } else {
             if !para.is_empty() {
                 para.push(' ');
@@ -267,6 +347,15 @@ fn prose(text: &str) -> Div {
 /// A line of a task file with its marks taken out and what they marked set apart.
 fn marked(s: &str) -> gpui::StyledText {
     styled(&crate::markdown::line(s))
+}
+
+fn bullet(text: &str) -> Div {
+    div()
+        .mt(px(6.))
+        .flex()
+        .gap(px(9.))
+        .child(div().mt(px(8.)).size(px(4.)).flex_none().rounded(px(2.)).bg(theme::white(0.35)))
+        .child(div().flex_1().min_w_0().text_color(theme::body()).line_height(relative(1.6)).child(marked(text)))
 }
 
 fn clean(s: &str) -> String {
@@ -781,7 +870,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                     )
                     .child(label_field(shell, w, &t.more.labels, false, window, cx).mt(px(10.)))
                     .children(task_facts(&docs.task).map(|f| f.mt(px(10.))))
-                    .when(!task_text.trim().is_empty(), |d| d.child(prose(&task_text).mt(px(16.))))
+                    .when(!task_text.trim().is_empty(), |d| d.child(task_prose(&task_text).mt(px(16.))))
                     .into_any_element(),
             ));
             if !subtasks.is_empty() {
@@ -1003,6 +1092,108 @@ struct CardStyle<'a> {
 
 /// `shell` and `cx` are there for a card on the board. The copy that follows the pointer while
 /// it is dragged has neither: it shows the same face and answers no click.
+/// A task form that was left unsaved: a card with a dashed outline that shows only what was
+/// filled in. A click opens the form again; its cross throws the draft away.
+fn draft_card(d: &DraftCard, labeled: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    let at = d.at;
+    let (title, faint) = if !d.title.is_empty() { (d.title.clone(), false) } else { (d.summary.clone(), true) };
+    div()
+        .id(("draft", at))
+        .group("draft")
+        .relative()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(9.))
+        // The same box as a task's card, so the board does not shift when it becomes one.
+        .p(px(12.))
+        .rounded(px(10.))
+        .border_1()
+        .border_dashed()
+        .border_color(if d.open { alpha(theme::cyan(), 0.55) } else { theme::white(0.18) })
+        .when(d.open, |c| c.bg(theme::white(0.03)))
+        .when(!d.open, |c| {
+            c.hover(|s| s.bg(theme::white(0.03)).border_color(theme::white(0.28)))
+                .tooltip(tip("Unsaved draft. Click to keep writing it."))
+                .on_click(cx.listener(move |this, _, window, cx| this.resume_task(at, window, cx)))
+        })
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(7.))
+                .pr(px(18.))
+                .when(d.priority == "high", |d| d.child(div().mt(px(3.)).flex_none().child(icon("up", 13., theme::amber()))))
+                .when(d.priority == "low", |d| d.child(div().mt(px(3.)).flex_none().child(icon("down", 13., theme::muted()))))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h(px(19.))
+                        .text_size(px(13.5))
+                        .line_height(px(19.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if faint { theme::muted() } else { theme::text() })
+                        .line_clamp(3)
+                        .text_ellipsis()
+                        .child(title),
+                ),
+        )
+        .when(d.subtasks > 0 && !d.backlog, |c| {
+            c.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(meter(0.0, state_color(TaskState::Todo)).flex_1())
+                    .child(num(format!("0/{}", d.subtasks)).text_size(px(12.)).text_color(theme::muted())),
+            )
+        })
+        .when(!d.labels.is_empty(), |c| {
+            c.child(div().flex().flex_wrap().gap(px(5.)).children(d.labels.iter().map(|l| {
+                div().h(px(18.)).px(px(6.)).flex().items_center().rounded(px(5.)).bg(theme::white(0.05)).text_size(px(11.)).text_color(theme::body()).child(l.clone())
+            })))
+        })
+        // The foot a task's card has: its project, and "Draft" where a task shows its date.
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_x(px(6.))
+                .text_size(px(12.))
+                .text_color(theme::muted())
+                .when_some(d.project.clone().filter(|_| labeled), |c, name| {
+                    c.child(div().flex_none().max_w(px(110.)).truncate().text_color(theme::body()).child(name))
+                })
+                .when(d.files > 0, |c| {
+                    c.child(div().flex().items_center().gap(px(4.)).child(icon("paperclip", 12., theme::muted())).child(d.files.to_string()))
+                })
+                .child(div().flex_1())
+                .child(div().flex_none().child("Draft")),
+        )
+        .child(
+            div()
+                .id(("draft-discard", at))
+                .absolute()
+                .top(px(8.))
+                .right(px(8.))
+                .size(px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(5.))
+                .opacity(0.55)
+                .group_hover("draft", |s| s.opacity(1.))
+                .hover(|s| s.bg(theme::white(0.08)))
+                .tooltip(tip("Discard this draft"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.discard_draft(at, cx)
+                }))
+                .child(icon("x", 12., theme::muted())),
+        )
+}
+
 fn card(
     shell: Option<&Shell>,
     w: &World,
@@ -1400,8 +1591,7 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
     // Worked out from the text, so it is the same on either line.
     let chips_w: f32 =
         labels.iter().map(|l| l.chars().count() as f32 * 7.0 + 38.0).sum::<f32>() + labels.len().saturating_sub(1) as f32 * 8.0;
-    let resume = shell.hidden_draft();
-    let extra = if resume.is_some() { 250. } else { 0. };
+    let extra = 0.;
     let fits = total >= 1.0 && left_w + chips_w + 190.0 + 96.0 + extra + 4.0 * 8.0 <= total;
     let chips = div().id("task-labels").relative().flex().flex_none().max_w_full().overflow_x_scroll().items_center().gap(px(8.)).children(
         labels.iter().map(|l| {
@@ -1496,16 +1686,6 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .when_some(resume, |bar, project| {
-                            bar.child(
-                                button("resume-draft", "Resume draft", false)
-                                    .gap(px(6.))
-                                    .max_w(px(242.))
-                                    .child(div().min_w_0().truncate().text_color(theme::amber()).child(project.to_owned()))
-                                    .tooltip(tip(format!("Resume draft in {project}")))
-                                    .on_click(cx.listener(|this, _, window, cx| this.resume_task(window, cx))),
-                            )
-                        })
                         .child(
                             button("new-task", "New task", true).on_click(cx.listener(|this, _, window, cx| this.start_task(window, cx))),
                         ),
@@ -1612,6 +1792,8 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
     let held = shell.drag_task.borrow().clone();
     let selected = shell.task.clone();
     let by_state = shell.task_group == TaskGroup::State;
+    let drafts = shell.draft_cards(cx);
+    let one_project = projects.len() == 1;
     // Side panels can leave less space than a single card per column.
     let scroll_board = !by_state || (total > 0. && total < 160. * columns.len() as f32);
     let board = columns.into_iter().enumerate().map(|(ci, col)| {
@@ -1620,6 +1802,18 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
             "s0" if by_state => Some(false),
             _ => None,
         };
+        // Unsaved task forms: in the Todo or Backlog column of their project, above its tasks.
+        let col_drafts: Vec<&DraftCard> = drafts
+            .iter()
+            .filter(|d| {
+                let Some(name) = d.project.as_deref().filter(|n| projects.iter().any(|p| p.name == *n)) else { return false };
+                match col.key.as_str() {
+                    "backlog" => d.backlog,
+                    "s0" => by_state && !d.backlog,
+                    key => shell.task_group == TaskGroup::Project && key.starts_with('p') && col.title == name,
+                }
+            })
+            .collect();
         let column = div().rounded(px(12.)).border_1().border_color(gpui::transparent_black());
         let column = match zone {
             Some(to_backlog) => drop_zone(column, to_backlog, cx),
@@ -1682,6 +1876,7 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                     .flex()
                     .flex_col()
                     .gap(px(8.))
+                    .children(col_drafts.iter().map(|d| draft_card(d, !one_project && shell.task_group != TaskGroup::Project, cx)))
                     .children(col.tasks.iter().take(shell.rows_shown(&format!("column-{}", col.key), CARDS_PAGE, col.tasks.len())).enumerate().map(|(i, (p, t))| {
                         let picked = shell.picked.iter().any(|(project, id)| *project == p.name && *id == t.id);
                         let on = picked || selected.as_ref().is_some_and(|(project, id)| *project == p.name && *id == t.id);
@@ -1693,7 +1888,7 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                             it.into_any_element()
                         }
                     }))
-                    .when(col.tasks.is_empty() && !col.form, |d| {
+                    .when(col.tasks.is_empty() && col_drafts.is_empty() && !col.form, |d| {
                         d.child(div().h(px(64.)).flex_none().flex().items_center().justify_center().rounded(px(10.)).border_1().border_dashed().border_color(theme::white(0.10)).text_size(px(12.5)).text_color(theme::muted()).child(if filtering { "Nothing matches" } else { col.empty }))
                     })
                     .scrolled(&shell.scroll(&format!("column-{}",col.key))),
@@ -1871,7 +2066,7 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
                 .text_color(theme::body())
                 .child(l.clone())
                 .child(
-                    action(("label-drop", i))
+                    remover(("label-drop", i))
                         .size(px(16.))
                         .flex()
                         .items_center()
@@ -2012,9 +2207,9 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 .child(div().flex_1().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("New task"))
                 .child(kind)
                 .child(
-                    icon_button("create-close", "x", "Cancel new task")
+                    icon_button("create-close", "x", "Close. The draft stays on the board.")
                         .size(px(26.))
-                        .on_click(cx.listener(|this, _, _, cx| this.cancel_task(cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.hide_create(cx))),
                 ),
         )
         .child(
@@ -2030,23 +2225,24 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 .flex_col()
                 .gap(px(18.))
                 .when(projects.len() > 1 || project.is_none(), |d| {
-                    d.child(div().flex().flex_wrap().gap(px(6.)).children(projects.iter().enumerate().map(|(i, p)| {
+                    d.child(form_part("layers", "Project", div().flex().flex_wrap().gap(px(6.)).children(projects.iter().enumerate().map(|(i, p)| {
                         let (name, dir) = (p.name.clone(), p.path.clone());
                         toggle_chip(("create-project", i), p.name.clone(), None, p.name == chosen, theme::amber()).on_click(cx.listener(
                             move |this, _, _, cx| {
                                 this.choose_destination(&name, Some(&dir), None, cx);
                             },
                         ))
-                    })))
+                    }))))
                 })
                 .when_some(project.filter(|p| p.queues.len() > 1 || queue.is_none()), |d, p| {
-                    d.child(
+                    d.child(form_part(
+                        "folder",
+                        "Subproject",
                         div()
                             .flex()
                             .flex_wrap()
                             .items_center()
                             .gap(px(6.))
-                            .child(div().text_size(px(12.)).text_color(theme::muted()).child(format!("Queue in {}", p.name)))
                             .children(p.queues.iter().enumerate().map(|(i, (path, ok))| {
                                 let (path, name, dir) = (path.clone(), p.name.clone(), p.path.clone());
                                 let label =
@@ -2060,12 +2256,12 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                         cx.listener(move |this, _, _, cx| this.choose_destination(&name, Some(&dir), Some(&path), cx)),
                                     )
                             })),
-                    )
+                    ))
                 })
                 .when(queue.is_none(), |d| {
-                    d.child(notice(Tone::Warn, "Choose a destination", "Select an available project and queue to save this draft."))
+                    d.child(notice(Tone::Warn, "Choose a destination", "Select an available project and subproject to save this draft."))
                 })
-                .child(div().pb(px(10.)).border_b_1().border_color(theme::rule()).child(shell.create_inputs[0].clone()))
+                .child(div().pb(px(10.)).border_b_1().border_color(crate::input::frame(&shell.create_inputs[0], theme::rule())).child(shell.create_inputs[0].clone()))
                 .child(form_part("question", "Context", shell.create_inputs[1].clone()))
                 .child(form_part("check-circle", "Acceptance", shell.create_inputs[2].clone()))
                 .child(form_part("bulb", "Approach", shell.create_inputs[3].clone()))
@@ -2078,9 +2274,17 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                         .rounded(px(8.))
                         .bg(theme::inset())
                         .border_1()
-                        .border_color(theme::white(0.14))
+                        .border_color(crate::input::frame(if shell.subtask_editing.is_some() { &shell.subtask_edit } else { &shell.subtask_input }, theme::white(0.14)))
                         .children(shell.create_subtasks.iter().enumerate().map(|(i, sub)| {
-                            div()
+                            let editing = shell.subtask_editing == Some(i);
+                            // A press, or Return on the row, rewrites the subtask where it stands.
+                            action_if(("subtask-row", i), !editing)
+                                .when(!editing, |d| {
+                                    d.cursor_text()
+                                        .hover(|s| s.bg(theme::white(0.03)))
+                                        .on_click(cx.listener(move |this, _, window, cx| this.edit_subtask(i, window, cx)))
+                                })
+                                .when(editing, |d| d.on_mouse_down_out(cx.listener(|this, _, _, cx| this.end_subtask_edit(cx))))
                                 .min_h(px(32.))
                                 .px(px(10.))
                                 .py(px(6.))
@@ -2092,17 +2296,19 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                 .child(
                                     div().mt(px(2.)).size(px(14.)).flex_none().rounded(px(4.)).border_1().border_color(theme::white(0.22)),
                                 )
-                                .child(
+                                .child(if editing {
+                                    div().flex_1().min_w_0().child(shell.subtask_edit.clone())
+                                } else {
                                     div()
                                         .flex_1()
                                         .min_w_0()
                                         .text_size(px(13.))
                                         .line_height(px(19.))
                                         .text_color(theme::text())
-                                        .child(sub.clone()),
-                                )
+                                        .child(sub.clone())
+                                })
                                 .child(
-                                    action(("subtask-drop", i))
+                                    remover(("subtask-drop", i))
                                         .size(px(18.))
                                         .flex_none()
                                         .flex()
@@ -2111,22 +2317,62 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                         .rounded(px(4.))
                                         .hover(|s| s.bg(theme::white(0.10)))
                                         .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.subtask_editing = None;
                                             this.create_subtasks.remove(i);
                                             cx.notify();
                                         }))
                                         .child(icon("x", 11., theme::muted())),
                                 )
                         }))
-                        .child(
-                            div()
-                                .h(px(32.))
-                                .px(px(10.))
-                                .flex()
-                                .items_center()
-                                .gap(px(9.))
-                                .child(icon("plus", 13., theme::muted()))
-                                .child(shell.subtask_input.clone()),
-                        ),
+                        // The subtask being typed is already a row; a fresh row waits under it.
+                        // Enter, or a click on that row, starts the next one.
+                        .map(|d| {
+                            let typing = !shell.subtask_input.read(cx).text().trim().is_empty();
+                            let row = || div().min_h(px(32.)).px(px(10.)).flex().items_center().gap(px(9.));
+                            d.child(
+                                row()
+                                    .when(typing, |d| d.border_b_1().border_color(theme::rule()))
+                                    .child(if typing {
+                                        div().size(px(14.)).flex_none().rounded(px(4.)).border_1().border_color(theme::white(0.22))
+                                    } else {
+                                        div().flex_none().child(icon("plus", 13., theme::muted()))
+                                    })
+                                    .child(div().flex_1().min_w_0().child(shell.subtask_input.clone()))
+                                    .when(typing, |d| {
+                                        d.child(
+                                            remover("subtask-clear")
+                                                .size(px(18.))
+                                                .flex_none()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded(px(4.))
+                                                .hover(|s| s.bg(theme::white(0.10)))
+                                                .tooltip(tip("Remove this subtask"))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.subtask_input.update(cx, |i, cx| i.set_text("", cx));
+                                                    cx.notify();
+                                                }))
+                                                .child(icon("x", 11., theme::muted())),
+                                        )
+                                    }),
+                            )
+                            .when(typing, |d| {
+                                d.child(
+                                    row()
+                                        .id("subtask-next")
+                                        .cursor_text()
+                                        .child(div().flex_none().child(icon("plus", 13., theme::muted())))
+                                        .child(div().text_size(px(13.)).text_color(theme::muted()).child("Add a subtask"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.add_subtask(cx);
+                                            let focus = this.subtask_input.read(cx).focus_handle(cx);
+                                            window.focus(&focus, cx);
+                                        })),
+                                )
+                            })
+                        }),
                 ))
                 .child(form_part("layers", "Labels", label_field(shell, w, &shell.create_labels, true, window, cx)))
                 .when(!shell.create_backlog, |d| {
@@ -2150,7 +2396,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                         },
                                     )))
                                     .child(
-                                        action(("attached-drop", i))
+                                        remover(("attached-drop", i))
                                             .absolute()
                                             .top(px(3.))
                                             .right(px(3.))
@@ -2195,7 +2441,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                 )
                                 .child(num(size).text_size(px(11.5)).text_color(theme::muted()))
                                 .child(
-                                    action(("file-drop", i))
+                                    remover(("file-drop", i))
                                         .size(px(18.))
                                         .flex()
                                         .items_center()
@@ -2247,9 +2493,13 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 .border_t_1()
                 .border_color(theme::rule())
                 .child(div().flex_1())
-                .child(button("create-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.cancel_task(cx))))
+                .child(
+                    button("create-cancel", "Cancel", false)
+                        .tooltip(tip("Discard this draft"))
+                        .on_click(cx.listener(|this, _, _, cx| this.discard_create(cx))),
+                )
                 .child(if queue.is_none() {
-                    idle_button("create-go", if shell.create_backlog { "Save idea" } else { "Create task" }, "Choose an available queue.")
+                    idle_button("create-go", if shell.create_backlog { "Save idea" } else { "Create task" }, "Choose an available subproject.")
                 } else if titled {
                     button("create-go", if shell.create_backlog { "Save idea" } else { "Create task" }, true)
                         .on_click(cx.listener(|this, _, _, cx| this.create_task(cx)))
@@ -2327,8 +2577,7 @@ pub fn artifacts(shell: &Shell, files: &[String], cx: &mut Context<Shell>) -> Di
                                     ),
                                 })
                                 .child(
-                                    div()
-                                        .id(("artifact-show", at))
+                                    action(("artifact-show", at))
                                         .absolute()
                                         .top(px(6.))
                                         .right(px(6.))
@@ -2340,8 +2589,10 @@ pub fn artifacts(shell: &Shell, files: &[String], cx: &mut Context<Shell>) -> Di
                                         .bg(alpha(theme::bg(), 0.86))
                                         .border_1()
                                         .border_color(theme::white(0.12))
-                                        .invisible()
-                                        .group_hover("artifact", |s| s.visible())
+                                        // Drawn clear instead of hidden, so Tab can stop on it and show it.
+                                        .opacity(0.)
+                                        .group_hover("artifact", |s| s.opacity(1.))
+                                        .focus_visible(|s| s.opacity(1.).border_color(theme::cyan()))
                                         .hover(|s| s.bg(theme::raised()))
                                         .tooltip(tip("Show in Finder"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -2673,6 +2924,8 @@ fn delivery(w: &World, p: &Project, t: &Task, cx: &mut Context<Shell>) -> Option
             .flex()
             .flex_col()
             .gap(px(7.))
+            // Room between the cards and the divider under them.
+            .mb(px(6.))
             .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Changes"))
             .child(
                 div().rounded(px(10.)).bg(theme::bg()).border_1().border_color(theme::ring()).overflow_hidden().children(
@@ -2691,6 +2944,7 @@ fn menu(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful
 pub fn menu_card(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     div()
         .id(id)
+        .when_some(trap_focus(Trap::Menu), |d, focus| d.track_focus(&focus))
         .absolute()
         .w(px(width))
         .max_h(px(340.))
@@ -2999,7 +3253,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     ),
             )
             .child(
-                action(("unpick", i))
+                remover(("unpick", i))
                     .size(px(22.))
                     .flex_none()
                     .flex()
@@ -3433,7 +3687,7 @@ fn compose_card(input: gpui::Entity<crate::input::TextInput>, tools: Option<Div>
         .rounded(px(12.))
         .bg(theme::inset())
         .border_1()
-        .border_color(theme::white(0.12))
+        .border_color(crate::input::frame(&input, theme::white(0.12)))
         .cursor(gpui::CursorStyle::IBeam)
         .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
             window.focus(&focus.read(cx).focus_handle(cx), cx);
@@ -3477,6 +3731,12 @@ fn styled(rich: &crate::markdown::Rich) -> gpui::StyledText {
         }
         if kind & md::ITALIC != 0 {
             style.font_style = Some(gpui::FontStyle::Italic);
+        }
+        // Code in a sentence: a highlight cannot change the font, so it is set apart by a
+        // brighter ink on a faint ground.
+        if kind & md::MONO != 0 {
+            style.color = Some(theme::text());
+            style.background_color = Some(theme::white(0.07));
         }
         if kind & md::STRIKE != 0 {
             style.color = Some(theme::muted());

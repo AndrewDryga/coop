@@ -581,27 +581,6 @@ pub enum OpKind {
     Push,
 }
 
-impl OpKind {
-    pub fn running(self) -> &'static str {
-        match self {
-            OpKind::Checks => "Running the checks",
-            OpKind::Merge => "Merging",
-            OpKind::Sign => "Signing",
-            OpKind::Push => "Pushing",
-        }
-    }
-
-    /// What the command is, as its button names it.
-    pub fn label(self) -> &'static str {
-        match self {
-            OpKind::Checks => "Checks",
-            OpKind::Merge => "Merge",
-            OpKind::Sign => "Sign",
-            OpKind::Push => "Sign and push",
-        }
-    }
-}
-
 #[derive(Default)]
 pub struct OpState {
     pub lines: Vec<String>,
@@ -1064,6 +1043,8 @@ pub fn limit_pace(name: &str, used: f32, resets_in: f64) -> Option<String> {
 #[derive(Clone, Default)]
 pub struct Account {
     pub name: String,
+    /// The subscription as its provider names it: "max", "pro".
+    pub plan: String,
     pub ok: bool,
     pub status: String,
     pub default: bool,
@@ -1354,6 +1335,18 @@ impl Comment {
     }
 
     /// The comment as an agent should read it: where, the line, what is asked.
+    /// The comment as it is written into a task file: its place, the code, then the comment as
+    /// a quote. A task file is read by people too, so each part is its own paragraph.
+    pub fn brief_md(&self) -> String {
+        let said: String = self.text.trim().lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n");
+        if !self.above.is_empty() {
+            let code: String = self.above.iter().chain([&self.code]).map(|l| format!("{}\n", l.chars().take(160).collect::<String>())).collect();
+            return format!("`{}`, these lines:\n\n```\n{code}```\n\n{said}", self.place());
+        }
+        let line = if self.removed { "removed line" } else { "line" };
+        format!("`{}` on the {line} {}\n\n{said}", self.place(), code_quote(&self.code))
+    }
+
     pub fn brief(&self) -> String {
         if !self.above.is_empty() {
             let code: String =
@@ -1580,7 +1573,7 @@ pub fn correction_task(sha: &str, subject: &str, closed: &str, comments: &[Comme
         argv.extend(["--context".into(), format!("About the commit as a whole: {note}")]);
     }
     for c in comments {
-        argv.extend(["--context".into(), c.brief()]);
+        argv.extend(["--context".into(), c.brief_md()]);
     }
     if n == 1 {
         argv.extend([
@@ -1689,6 +1682,8 @@ pub struct World {
     pub boxes: Vec<BoxStat>,
     pub providers: Vec<Provider>,
     pub total_estimate: Option<String>,
+    /// Why the estimate is a floor, as a sentence. Empty when it is the whole sum.
+    pub estimate_why: String,
     pub usage_loaded: bool,
     /// Commits that closed a task, newest first.
     pub shipped: Vec<Shipped>,
@@ -1981,7 +1976,7 @@ pub fn fmt_money(s: &str) -> String {
 
 #[test]
 fn estimates_round_across_thousands_and_keep_their_qualifier() {
-    assert_eq!(fmt_money("Partial $999.50/30d"), "Partial $1,000/30d");
+    assert_eq!(fmt_money("≥ $999.50/30d"), "≥ $1,000/30d");
     assert_eq!(fmt_money("≈$100.49/30d"), "≈$100/30d");
     assert_eq!(fmt_money("$99.98/30d"), "$99.98/30d");
 }

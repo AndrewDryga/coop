@@ -757,7 +757,29 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             if d.proto == "TLS" {
                 *refusals.tls.get_or_insert(0) += link.conns as u64;
             }
+            // Older attempts over the past week, so history has days to chart.
+            for n in 0..(link.conns / 3).max(2) {
+                let hours = 6 + (n * 37 + link.src as u32 * 11) % 160;
+                refusals.events.push(blocked_attempt(d, SystemTime::now() - Duration::from_secs(hours as u64 * 3600)));
+            }
         }
+    }
+    // Coop's own check of the rules when a box starts: blocked on purpose, not by an agent.
+    if let Some(first) = w.runs.first() {
+        let probe = Dest { host: "example.org".into(), port: 443, proto: "TLS".into(), verdict: Verdict::Blocked, group: "Blocked", reason: String::new() };
+        let mut refusals = Refusals { setup: true, session: "setup-check".into(), ..Default::default() };
+        for n in 0..12u64 {
+            refusals.events.push(blocked_attempt(&probe, SystemTime::now() - Duration::from_secs(3600 * (2 + n * 13))));
+        }
+        w.net.sources.push(NetSource {
+            record: "setup-check".into(),
+            refusals,
+            name: first.project.clone(),
+            detail: "Setup check".into(),
+            project: first.project.clone(),
+            run: "setup-check".into(),
+            ..Default::default()
+        });
     }
     w.net.lag = 0.45;
     for r in &w.runs {
@@ -782,6 +804,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         default,
         limits,
         facts: Vec::new(),
+        plan: if ok { "max".into() } else { String::new() },
         estimate: Some(est.into()),
         command: if ok { None } else { Some(format!("coop login {name}")) },
     };
@@ -815,14 +838,17 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         Provider {
             name: "Codex".into(),
             accounts: vec![
-                acct(
-                    "work",
-                    true,
-                    "refreshed 1 hour ago",
-                    true,
-                    vec![limit("Weekly", 87.0, "resets in 1d 2h"), limit("5-hour", 54.0, "resets in 2h 05m")],
-                    "≈$903/30d",
-                ),
+                Account {
+                    facts: vec![("Banked resets".into(), "2 · first expires Dec 20, 09:00".into())],
+                    ..acct(
+                        "work",
+                        true,
+                        "refreshed 1 hour ago",
+                        true,
+                        vec![limit("Weekly", 87.0, "resets in 1d 2h"), limit("5-hour", 54.0, "resets in 2h 05m")],
+                        "≈$903/30d",
+                    )
+                },
                 Account {
                     name: "personal".into(),
                     ok: false,
@@ -859,7 +885,8 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             subtotal: Some("≈$7/30d".into()),
         },
     ];
-    w.total_estimate = Some("≈$2,550/30d".into());
+    w.total_estimate = Some("≥ $2,550/30d".into());
+    w.estimate_why = "212 requests have no known price".into();
     w.usage_loaded = true;
 
     let commits: &[(u64, &str, &str)] = &[

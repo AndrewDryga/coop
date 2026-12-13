@@ -34,6 +34,7 @@ actions!(
     coop_gui,
     [
         FocusNext,
+        ToggleList,
         FocusPrevious,
         AskAgent,
         Quit,
@@ -54,6 +55,9 @@ actions!(
         StepLeft,
         StepRight,
         StepUp,
+        LineUp,
+        LineDown,
+        LineComment,
         StepDown,
         NextUnviewed,
         CopyDebugInfo
@@ -89,8 +93,9 @@ fn go_on<A: Action>(cx: &mut App, page: Page) {
 }
 
 fn menus_and_keys(cx: &mut App) {
-    cx.on_action(|_: &FocusNext, cx| with_window(cx, |_, window, cx| window.focus_next(cx)));
-    cx.on_action(|_: &FocusPrevious, cx| with_window(cx, |_, window, cx| window.focus_prev(cx)));
+    cx.on_action(|_: &FocusNext, cx| with_window(cx, |shell, window, cx| shell.tab(true, window, cx)));
+    cx.on_action(|_: &FocusPrevious, cx| with_window(cx, |shell, window, cx| shell.tab(false, window, cx)));
+    cx.on_action(|_: &ToggleList, cx| with_shell(cx, |shell, cx| shell.toggle_list(cx)));
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &CloseWindow, cx| cx.quit());
     cx.on_action(|_: &CopyDebugInfo, cx| with_shell(cx, |shell, cx| shell.copy_debug_info(cx)));
@@ -148,6 +153,7 @@ fn menus_and_keys(cx: &mut App) {
         KeyBinding::new("cmd-6", GoBoxes, None),
         KeyBinding::new("cmd-7", GoAccounts, None),
         KeyBinding::new("cmd-[", GoBack, None),
+        KeyBinding::new("cmd-\\", ToggleList, None),
         KeyBinding::new("cmd-]", GoForward, None),
         KeyBinding::new("escape", Dismiss, None),
         KeyBinding::new("cmd-=", ZoomIn, None),
@@ -157,6 +163,10 @@ fn menus_and_keys(cx: &mut App) {
         KeyBinding::new("right", StepRight, None),
         KeyBinding::new("up", StepUp, None),
         KeyBinding::new("down", StepDown, None),
+        // After the window's own arrows: of two bindings that match, the later one wins.
+        KeyBinding::new("up", LineUp, Some("Diff")),
+        KeyBinding::new("down", LineDown, Some("Diff")),
+        KeyBinding::new("enter", LineComment, Some("Diff")),
     ]);
     // After the window's own keys: a key both bind, such as an arrow, goes to the text field that has
     // focus, and to the window only when none has.
@@ -601,8 +611,29 @@ fn main() {
                         Some("files") => ui::Tab::Files,
                         Some("checks") => ui::Tab::Checks,
                         Some("activity") => ui::Tab::Activity,
+                        Some("output") => ui::Tab::Output,
                         _ => shell.tab,
                     };
+                });
+            }
+            // COOP_GUI_DO presses one thing on the fork or commit that --land opened, for a check
+            // against a real project: "rework:<note>" requests changes with that note, "discard"
+            // confirms and discards the fork, "autoreview" starts the automatic review.
+            if let Ok(what) = std::env::var("COOP_GUI_DO") {
+                cx.background_executor().timer(Duration::from_millis(if mode == Mode::Demo { 600 } else { 6000 })).await;
+                let _ = window.update(cx, |shell, _, cx| match what.split_once(':').unwrap_or((what.as_str(), "")) {
+                    ("rework", note) => {
+                        shell.review_note.update(cx, |input, cx| input.set_text(note, cx));
+                        shell.rework_review(cx);
+                    }
+                    ("discard", _) => {
+                        if let Some(ui::Landing::Fork { project, name }) = shell.landing.clone() {
+                            shell.confirm_discard = true;
+                            shell.discard_fork(&project, &name, cx);
+                        }
+                    }
+                    ("autoreview", _) => shell.first_read(cx),
+                    _ => {}
                 });
             }
             if !comments.is_empty() || compose.is_some() {
@@ -823,13 +854,19 @@ fn main() {
                             }
                             ("new", _) => shell.start_task(window, cx),
                             ("open", title) => shell.open_task_titled(title, cx),
+                            // "folder=<path>": a real task folder's files in the panel, to see how they read.
+                            ("folder", path) => shell.show_task_folder(path, cx),
                             ("attach", list) => shell.attach(list.split(';').map(std::path::PathBuf::from).collect(), cx),
                             // "tag=<file>;<file>": files tagged in the open task's message box.
                             ("tag", list) => shell.attach_to_message(list.split(';').map(std::path::PathBuf::from).collect(), cx),
                             ("title", text) => shell.create_inputs[0].update(cx, |i, cx| i.set_text(text, cx)),
                             ("context", text) => shell.create_inputs[1].update(cx, |i, cx| i.set_text(text, cx)),
                             ("subtask", text) => shell.create_subtasks.push(text.to_string()),
+                            ("typing", text) => shell.subtask_input.update(cx, |i, cx| i.set_text(text, cx)),
                             ("create", _) => shell.create_task(cx),
+                            // The open form left unsaved: it becomes a draft's card.
+                            ("hide", _) => shell.hide_create(cx),
+                            ("activity", how) => shell.open_activity(how == "hosts", false, cx),
                             ("lightbox", n) => {
                                 let shots = shell.docs.as_ref().map(|d| d.shots.clone()).unwrap_or_default();
                                 shell.open_lightbox(shots, n.parse().unwrap_or(0), cx);
@@ -1564,11 +1601,22 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     };
     let paused = unread(cx);
     check("new log output preserves the selected line", !line.is_empty() && selected(cx) == line);
-    click(cx, 1260., 559.);
+    // The newest-line arrow at the log's bottom right.
+    click(cx, 1400., 836.);
     check(
-        "a scrolled log counts incoming lines until Jump to latest",
+        "a scrolled log counts incoming lines until its newest-line arrow",
         paused == Some(3) && unread(cx).is_none() && selected(cx).is_empty(),
     );
+    // A page up from the newest line, then a page down, move the log by its height.
+    let log_y = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| f32::from(s.scroll("container-log").handle.offset().y)).unwrap_or(0.);
+    let bottom = log_y(cx);
+    click(cx, 1342., 836.);
+    send(cx, vec![]);
+    let up = log_y(cx);
+    click(cx, 1371., 836.);
+    send(cx, vec![]);
+    let down = log_y(cx);
+    check("the log's page-up and page-down arrows move it by a page", up > bottom + 50. && down < up - 50.);
     let _ = window.update(cx, |shell, _, cx| {
         shell.close_log();
         cx.notify();
@@ -1628,7 +1676,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     );
     click(cx, 1368., 256.);
     scroll_diff(cx, 420., 600.);
-    click(cx, 687., 218.);
+    key(cx, "cmd-\\");
     key(cx, "cmd-shift-u");
     send(cx, vec![]);
     snap(cx, "wide-next");
@@ -1640,7 +1688,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
                 && !files.iter().any(|file| s.is_viewed(file))
         })
         .unwrap_or(false);
-    click(cx, 294., 218.);
+    key(cx, "cmd-\\");
     check(
         "widening and stepping to the next file leaves viewed marks alone",
         advanced && window.update(cx, |s, _, _| !s.wide_diff).unwrap_or(false),
@@ -1804,10 +1852,23 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     });
     let pushed = wait_op(cx).await == Some(0);
     check("Push pushes the branch at once, and nothing waits on it after", pushed && ahead(cx, "ledger").0 == 0);
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    send(cx, Vec::new());
     snap(cx, "pushed");
+    let shown = window
+        .update(cx, |shell, _, _| {
+            shell.console.as_ref().is_some_and(|c| {
+                let text = c.text.lock().unwrap_or_else(|e| e.into_inner());
+                c.label == "Push · ledger" && text.exit == Some(0) && text.lines.iter().any(|l| l.contains("Pushing"))
+            })
+        })
+        .unwrap_or(false);
+    check("a push prints in its own terminal tab, which ends when the push does", shown);
     let _ = window.update(cx, |shell, _, cx| shell.ask_push(vec!["atlas-api".to_string(), "dispatch".to_string()], true, cx));
     let pushed_all = wait_op(cx).await == Some(0);
     check("Push all pushes every branch that is left", pushed_all && ahead(cx, "atlas-api").0 == 0 && ahead(cx, "dispatch").0 == 0);
+    let _ = window.update(cx, |shell, _, cx| shell.close_consoles(cx));
+    send(cx, Vec::new());
 
     // Answer a decision: open the blocked task, type, press enter.
     let blocked = |cx: &mut gpui::AsyncApp| {
@@ -1956,6 +2017,13 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         }),
     );
     snap(cx, "comment-sent");
+    let linked = window
+        .update(cx, |shell, _, _| {
+            let alert = matches!(&shell.toast, Some(ui::Toast { open: Some(ui::Made::Task { project, id }), .. }) if project == "ledger" && *id == sent);
+            alert && shell.filed_task("ledger", &sent) == Some(model::TaskState::Todo)
+        })
+        .unwrap_or(false);
+    check("the alert and the comment both lead to the task the comment was filed as", linked);
     // The same on the next shipped commit, sent as it stands: the task it closed goes back to todo.
     let closed = window.update(cx, |shell, _, cx| {
         let found = shell.shared().world.lock().ok().and_then(|w| w.shipped.iter().filter(|c| c.project == "ledger" && !c.task.is_empty()).nth(1).map(|c| (c.sha.clone(), c.task.clone())));
@@ -2290,6 +2358,27 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     send(cx, Vec::new());
     let replied = window.update(cx, |shell, _, _| (shell.project_threads.get("atlas-api").is_some_and(|t| t.items().iter().any(|i| matches!(i, acp::Item::You(text) if text.contains("About your note on `a.py:3`") && text.contains("Then refuse it")))), shell.note_drafts.is_empty())).unwrap_or((false, false));
     check("a reply to an agent's note goes out with the next message and is then forgotten", replied == (true, true));
+    // An agent's note is stored once, even after its line moved with the diff and the
+    // conversation is read again.
+    let notes = window
+        .update(cx, |shell, _, _| {
+            let key = ("atlas-api".to_string(), "notes-once".to_string());
+            let landing = ui::Landing::Fork { project: key.0.clone(), name: key.1.clone() };
+            let thread = acp::Thread::shown(vec![acp::Item::Agent("Read it.\n\n```review\nnote a.py:3: This name can be empty.\n```".into())], acp::State::Waiting);
+            shell.fork_threads.insert(key.clone(), thread.clone());
+            shell.take_answers_now();
+            if let Some(c) = shell.comments.get_mut(&landing).and_then(|l| l.first_mut()) {
+                c.line = 9;
+            }
+            thread.push(acp::Item::Agent("Anything else?".into()));
+            shell.take_answers_now();
+            let count = shell.comments.get(&landing).map(|l| l.iter().filter(|c| c.noted).count()).unwrap_or(0);
+            shell.fork_threads.remove(&key);
+            shell.comments.remove(&landing);
+            count
+        })
+        .unwrap_or(0);
+    check("an agent's note is kept once after its line moves and the conversation is read again", notes == 1);
     let _ = window.update(cx, |shell, _, cx| {
         shell.agent_open = None;
         cx.notify();
@@ -2841,9 +2930,18 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         })
         .unwrap_or(false);
     send(cx, vec![]);
+    // The draft is a card in ledger's Todo column; a click on it opens the form again.
+    let carded = window
+        .update(cx, |s, window, cx| {
+            s.set_scope(Some("ledger".into()), None, cx);
+            let card = s.draft_cards(cx).into_iter().find(|d| d.title == "Billing follow-up" && d.project.as_deref() == Some("ledger"));
+            card.map(|d| s.resume_task(d.at, window, cx)).is_some()
+        })
+        .unwrap_or(false);
+    send(cx, vec![]);
     snap(cx, "resume-draft");
-    click(cx, 338., 124.);
-    let resumed = window
+    let resumed = carded
+        && window
         .update(cx, |s, _, cx| {
             if !s.creating || s.label_input.read(cx).text() != "billing" {
                 return false;
@@ -2860,6 +2958,218 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         })
         .unwrap_or(false);
     check("a hidden draft retains its label, project and queue across a project change", fresh && resumed);
+    // Task drafts are written with the other drafts and read back after a restart.
+    let kept = window
+        .update(cx, |s, window, cx| {
+            s.start_task(window, cx);
+            s.create_inputs[0].update(cx, |i, cx| i.set_text("Kept over a restart", cx));
+            s.create_subtasks = vec!["One step".into()];
+            s.create_priority = "high";
+            let text = s.drafts_text(cx);
+            s.discard_create(cx);
+            let before = s.draft_cards(cx).len();
+            s.read_drafts(&text);
+            let cards = s.draft_cards(cx);
+            let back = cards.iter().find(|d| d.title == "Kept over a restart").is_some_and(|d| d.subtasks == 1 && d.priority == "high");
+            if let Some(at) = cards.iter().find(|d| d.title == "Kept over a restart").map(|d| d.at) {
+                s.discard_draft(at, cx);
+            }
+            back && cards.len() == before + 1
+        })
+        .unwrap_or(false);
+    check("a task draft is written with the other drafts and comes back after a restart", kept);
+    // Tab in the subtask field adds what is typed and stays there for the next one; an empty field moves on.
+    let _ = window.update(cx, |s, window, cx| {
+        s.start_task(window, cx);
+        s.subtask_input.update(cx, |i, cx| i.set_text("First step", cx));
+        let focus = gpui::Focusable::focus_handle(s.subtask_input.read(cx), cx);
+        window.focus(&focus, cx);
+    });
+    send(cx, vec![]);
+    key(cx, "tab");
+    let stayed = window
+        .update(cx, |s, window, cx| {
+            let added = s.create_subtasks == ["First step"] && s.subtask_input.read(cx).text().is_empty();
+            added && gpui::Focusable::focus_handle(s.subtask_input.read(cx), cx).is_focused(window)
+        })
+        .unwrap_or(false);
+    key(cx, "tab");
+    let moved = window
+        .update(cx, |s, window, cx| {
+            let gone = !gpui::Focusable::focus_handle(s.subtask_input.read(cx), cx).is_focused(window) && s.create_subtasks.len() == 1;
+            s.discard_create(cx);
+            gone
+        })
+        .unwrap_or(false);
+    check("Tab adds a typed subtask and stays in the field; Tab on an empty field moves on", stayed && moved);
+    // A draft's × on its card discards it.
+    let _ = window.update(cx, |s, window, cx| {
+        s.go(Page::Tasks, cx);
+        s.set_scope(None, None, cx);
+        s.start_task(window, cx);
+        s.create_inputs[0].update(cx, |i, cx| i.set_text("Throwaway draft", cx));
+        s.hide_create(cx);
+    });
+    send(cx, vec![]);
+    snap(cx, "draft-card");
+    let drafted = window.update(cx, |s, _, cx| s.draft_cards(cx).iter().any(|d| d.title == "Throwaway draft")).unwrap_or(false);
+    click(cx, 518., 206.);
+    send(cx, vec![]);
+    let gone = window.update(cx, |s, _, cx| !s.draft_cards(cx).iter().any(|d| d.title == "Throwaway draft")).unwrap_or(false);
+    check("the × on a draft's card discards that draft", drafted && gone);
+
+    // Review: an unpushed commit sits under its branch row, and the row's arrow folds them.
+    let _ = window.update(cx, |s, _, cx| {
+        s.set_scope(None, None, cx);
+        s.go(Page::Review, cx);
+    });
+    send(cx, vec![]);
+    snap(cx, "review-unpushed");
+    click(cx, 428., 422.);
+    send(cx, vec![]);
+    let opened = window
+        .update(cx, |s, _, _| {
+            matches!(&s.landing, Some(ui::Landing::Commit { project, .. }) if project == "atlas-api") && s.commit_from.as_deref() == Some("atlas-api")
+        })
+        .unwrap_or(false);
+    click(cx, 290., 374.);
+    send(cx, vec![]);
+    let folded = window.update(cx, |s, _, _| s.branch_rows.get("atlas-api") == Some(&0)).unwrap_or(false);
+    click(cx, 290., 374.);
+    send(cx, vec![]);
+    let shown = window.update(cx, |s, _, _| !s.branch_rows.contains_key("atlas-api")).unwrap_or(false);
+    check("an unpushed commit opens from under its branch row, and the row's arrow folds and shows them", opened && folded && shown);
+
+    // The diff by keyboard: the arrows move a line and Return opens a comment on it.
+    let _ = window.update(cx, |s, window, cx| {
+        s.tab = ui::Tab::Files;
+        window.focus(&s.diff_focus, cx);
+        cx.notify();
+    });
+    send(cx, vec![]);
+    key(cx, "down");
+    key(cx, "down");
+    send(cx, vec![]);
+    let moved = window.update(cx, |s, _, _| s.line_at.get().is_some() && s.composing.is_none()).unwrap_or(false);
+    key(cx, "enter");
+    send(cx, vec![]);
+    snap(cx, "diff-keyboard");
+    let commented = window
+        .update(cx, |s, _, cx| {
+            let on = s.composing.is_some() && s.composing == s.line_at.get();
+            s.cancel_comment(cx);
+            on
+        })
+        .unwrap_or(false);
+    check("in a focused diff the arrows move a line and Return opens a comment on it", moved && commented);
+
+    // The automatic review reads a commit as it reads a fork.
+    let found = window
+        .update(cx, |s, _, cx| {
+            let before = s.open_comments().len();
+            s.first_read(cx);
+            matches!(s.landing, Some(ui::Landing::Commit { .. })) && s.open_comments().len() > before
+        })
+        .unwrap_or(false);
+    check("the automatic review leaves its findings on a commit's lines", found);
+
+    // Tab stays inside an open menu and reaches its rows.
+    let _ = window.update(cx, |s, _, cx| {
+        s.open_branch("atlas-api", cx);
+        s.toggle_run_menu("push", "", cx);
+    });
+    send(cx, vec![]);
+    key(cx, "tab");
+    send(cx, vec![]);
+    let in_menu = window
+        .update(cx, |s, window, cx| {
+            s.run_menu == Some("push") && ui::trap_focus(ui::Trap::Menu).is_some_and(|inside| inside.contains_focused(window, cx))
+        })
+        .unwrap_or(false);
+    key(cx, "escape");
+    send(cx, vec![]);
+    check("Tab moves into an open menu's rows and keeps it open", in_menu);
+
+    // The automatic review's card: Tab walks its controls, and leaves it open.
+    let _ = window.update(cx, |s, _, cx| {
+        s.open_fork("ledger", "csv-export", cx);
+        s.tab = ui::Tab::Files;
+        cx.notify();
+    });
+    send(cx, vec![]);
+    let _ = window.update(cx, |s, window, cx| {
+        s.auto_review_open = true;
+        let field = gpui::Focusable::focus_handle(s.review_ask.read(cx), cx);
+        window.focus(&field, cx);
+        cx.notify();
+    });
+    send(cx, vec![]);
+    key(cx, "tab");
+    send(cx, vec![]);
+    let in_card = window
+        .update(cx, |s, window, cx| {
+            let field = gpui::Focusable::focus_handle(s.review_ask.read(cx), cx);
+            let kept = s.auto_review_open && !field.is_focused(window) && ui::trap_focus(ui::Trap::Card).is_some_and(|inside| inside.contains_focused(window, cx));
+            s.auto_review_open = false;
+            cx.notify();
+            kept
+        })
+        .unwrap_or(false);
+    check("Tab in the automatic review's card moves to its next control and keeps the card open", in_card);
+
+    // A saved subtask is rewritten in its row, and a focused field lights its frame.
+    let _ = window.update(cx, |s, window, cx| {
+        s.go(Page::Tasks, cx);
+        s.start_task(window, cx);
+        s.create_subtasks = vec!["first".into(), "second".into()];
+        s.edit_subtask(0, window, cx);
+    });
+    send(cx, vec![]);
+    let lit = window.update(cx, |s, _, _| input::lit(&s.subtask_edit)).unwrap_or(false);
+    let _ = window.update(cx, |s, _, cx| s.subtask_edit.update(cx, |i, cx| i.set_text("rewritten", cx)));
+    key(cx, "enter");
+    send(cx, vec![]);
+    let saved = window
+        .update(cx, |s, window, cx| {
+            let ok = s.create_subtasks == vec!["rewritten".to_string(), "second".to_string()]
+                && s.subtask_editing.is_none()
+                && gpui::Focusable::focus_handle(s.subtask_input.read(cx), cx).is_focused(window);
+            s.edit_subtask(1, window, cx);
+            s.subtask_edit.update(cx, |i, cx| i.set_text("", cx));
+            ok
+        })
+        .unwrap_or(false);
+    send(cx, vec![]);
+    let dropped = window
+        .update(cx, |s, _, cx| {
+            s.end_subtask_edit(cx);
+            let dropped = s.create_subtasks == vec!["rewritten".to_string()];
+            s.discard_create(cx);
+            dropped
+        })
+        .unwrap_or(false);
+    let saved = saved && dropped;
+    check("a saved subtask is rewritten in its row, Return keeps it, and one left empty is removed", lit && saved);
+
+    // Blocked activity: coop's setup checks come in on the chip, and Allow… opens that host's fix.
+    let _ = window.update(cx, |s, _, cx| {
+        s.go(Page::Network, cx);
+        s.open_activity(true, false, cx);
+    });
+    send(cx, vec![]);
+    snap(cx, "blocked-activity");
+    let setup = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.activity.setup).unwrap_or(false);
+    let hidden = !setup(cx);
+    click(cx, 358., 87.);
+    send(cx, vec![]);
+    let shown = setup(cx);
+    click(cx, 358., 87.);
+    send(cx, vec![]);
+    check("coop's setup checks are hidden until their chip is pressed", hidden && shown && !setup(cx));
+    click(cx, 1356., 334.);
+    send(cx, vec![]);
+    let allowed = window.update(cx, |s, _, _| s.blocked.as_ref().is_some_and(|(_, host)| host == "registry.yarnpkg.com") && !s.activity.open).unwrap_or(false);
+    check("Allow… on a blocked host opens the panel with that host's fix", allowed);
     println!("{}", if failed == 0 { "all checks passed".to_string() } else { format!("{failed} checks failed") });
     failed == 0
 }

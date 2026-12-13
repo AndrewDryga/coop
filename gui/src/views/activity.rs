@@ -37,6 +37,8 @@ pub struct Activity {
     search: Entity<TextInput>,
     filters: Vec<Filter>,
     oldest: bool,
+    /// Coop's own checks of the network setup are listed too. They are not an agent's attempts.
+    pub setup: bool,
     scroll: UniformListScrollHandle,
     cached: RefCell<Option<(u64, Rc<Results>)>>,
 }
@@ -65,6 +67,7 @@ impl Activity {
             search,
             filters: Vec::new(),
             oldest: false,
+            setup: false,
             scroll: UniformListScrollHandle::new(),
             cached: RefCell::new(None),
         }
@@ -136,7 +139,7 @@ impl Activity {
         // World revisions include every traffic sample. Only hash the
         // fields used by this view. A new archive invalidates the cache in received().
         let mut h = DefaultHasher::new();
-        (self.oldest, self.view.history, &self.filters, &search, pinned, &scope.project, &scope.run, &paths, partial).hash(&mut h);
+        (self.oldest, self.setup, self.view.history, &self.filters, &search, pinned, &scope.project, &scope.run, &paths, partial).hash(&mut h);
         for s in &w.net.sources {
             (&s.record, &s.run, &s.project, &s.agent, s.aside, &s.refusals.session).hash(&mut h);
             if snapshot.is_none() {
@@ -169,7 +172,7 @@ impl Activity {
                 sources.push((s, live));
                 partial |= s.totals.incomplete;
             }
-            partial |= history.unreadable > 0;
+            partial |= history.unreadable > 0 || history.partial > 0;
         } else {
             for s in w.net.sources.iter().filter(|s| selected(s)) {
                 let stored = archive.and_then(|a| a.sources.iter().find(|p| p.record == s.record));
@@ -190,7 +193,7 @@ impl Activity {
                 }
             }
         }
-        let results = Rc::new(Results::from_sources(&sources, &search, &self.filters, self.oldest, partial));
+        let results = Rc::new(Results::from_sources(&sources, &search, &self.filters, self.oldest, self.setup, partial));
         self.cached.replace(Some((key, results.clone())));
         results
     }
@@ -198,9 +201,10 @@ impl Activity {
 
 struct Origin {
     project: String,
+    /// The project the run belongs to, for a setup check too.
+    home: String,
     agent: String,
-    setup: bool,
-    session: String,
+    pub setup: bool,
     record: String,
     details: String,
 }
@@ -216,6 +220,8 @@ struct Host {
     latest: usize,
     count: usize,
     agents: HashSet<String>,
+    /// The projects whose agents tried it, newest first.
+    projects: Vec<String>,
     unknown: usize,
     setup: usize,
     reasons: HashSet<String>,
@@ -225,7 +231,8 @@ struct Results {
     attempts: Vec<Row>,
     hosts: Vec<Host>,
     partial: bool,
-    sessions: usize,
+    /// Coop's own setup checks left out of the list, while they are hidden.
+    hidden_setup: usize,
     distribution: Option<Distribution>,
 }
 
@@ -244,9 +251,16 @@ fn reason(code: &str) -> String {
 }
 
 impl Results {
-    fn from_sources(sources: &[(&NetSource, Option<&NetSource>)], search: &str, filters: &[Filter], oldest: bool, partial: bool) -> Self {
+    fn from_sources(
+        sources: &[(&NetSource, Option<&NetSource>)],
+        search: &str,
+        filters: &[Filter],
+        oldest: bool,
+        with_setup: bool,
+        partial: bool,
+    ) -> Self {
         let mut attempts = Vec::new();
-        let mut sessions = 0;
+        let mut hidden_setup = 0;
         let terms: Vec<_> = search.split_whitespace().collect();
         for &(s, stored) in sources {
             if filters.iter().any(|f| matches!(f, Filter::Run(id) if *id != s.record)) {
@@ -277,16 +291,19 @@ impl Results {
                 ));
             }
             let setup = r.setup || stored.is_some_and(|p| p.refusals.setup);
+            if setup && !with_setup {
+                hidden_setup += r.events.len();
+                continue;
+            }
             let project = if setup { "Network setup".into() } else { s.project.clone() };
             let origin = Rc::new(Origin {
                 project,
+                home: s.project.clone(),
                 setup,
                 agent: agent.clone(),
                 record: s.record.clone(),
-                session: session.into(),
                 details: details.join("\n"),
             });
-            let before = attempts.len();
             for e in &r.events {
                 if !filters.iter().all(|filter| match filter {
                     Filter::Host(host) => !e.unnamed && host == &e.host,
@@ -308,7 +325,6 @@ impl Results {
                 }
                 attempts.push(Row { origin: origin.clone(), event: e.clone(), reason: why });
             }
-            sessions += usize::from(attempts.len() > before);
         }
         attempts.sort_by(|a, b| {
             let chronological = if oldest { a.event.at.cmp(&b.event.at) } else { b.event.at.cmp(&a.event.at) };
@@ -322,6 +338,9 @@ impl Results {
             }
             host.count += 1;
             host.reasons.insert(row.reason.clone());
+            if !row.origin.setup && !host.projects.contains(&row.origin.home) {
+                host.projects.push(row.origin.home.clone());
+            }
             if row.origin.setup {
                 host.setup += 1;
             } else if row.origin.agent.is_empty() {
@@ -333,13 +352,8 @@ impl Results {
         let mut hosts: Vec<_> = by_host.into_values().collect();
         hosts.sort_by_key(|h| (std::cmp::Reverse(h.count), h.latest));
         let distribution = Distribution::new(&attempts);
-        Self { attempts, hosts, partial, sessions, distribution }
+        Self { attempts, hosts, partial, hidden_setup, distribution }
     }
-}
-
-fn interval(at: i64, show_day: bool) -> String {
-    let date = SystemTime::UNIX_EPOCH + Duration::from_secs(at.max(0) as u64);
-    if show_day { fmt_day(&iso_day(local_day(date))) } else { clock(date).chars().take(5).collect() }
 }
 
 fn bound(at: i64) -> String {
@@ -347,55 +361,69 @@ fn bound(at: i64) -> String {
     format!("{} {}", fmt_day(&iso_day(local_day(day))), clock(day))
 }
 
-const BINS: usize = 56;
+/// Attempts per day, or per hour when they span less than two days.
 struct Distribution {
+    /// The first bucket's start, as seconds since the epoch, and each bucket's length.
     low: i64,
-    high: i64,
-    bins: [usize; BINS],
+    step: i64,
+    bins: Vec<usize>,
 }
 
 impl Distribution {
     fn new(rows: &[Row]) -> Option<Self> {
-        let mut times = rows.iter().filter_map(|r| r.event.at.map(unix));
-        let first = times.next()?;
-        let (low, high) = times.fold((first, first), |(a, b), t| (a.min(t), b.max(t)));
-        if high - low < 60 {
-            return None;
+        let times: Vec<i64> = rows.iter().filter_map(|r| r.event.at.map(unix)).collect();
+        let (first, last) = (*times.iter().min()?, *times.iter().max()?);
+        // The longest whole step that still gives a dozen bars; one bar says nothing.
+        let span = last - first;
+        let step = [86400, 21600, 10800, 3600, 900, 300, 60].into_iter().find(|step| span / step >= 12).filter(|_| span >= 12 * 60)?;
+        // Buckets start on a local minute, hour or midnight, so a bar is one whole period.
+        let offset = utc_offset();
+        let low = (first + offset).div_euclid(step) * step - offset;
+        let count = (((last - low) / step) + 1).clamp(1, 120) as usize;
+        let mut bins = vec![0usize; count];
+        for at in times {
+            let ix = ((at - low) / step).clamp(0, count as i64 - 1) as usize;
+            bins[ix] += 1;
         }
-        let length = high - low + 1;
-        let mut bins = [0usize; BINS];
-        for at in rows.iter().filter_map(|r| r.event.at.map(unix)) {
-            bins[((at - low) * BINS as i64 / length) as usize] += 1;
-        }
-        Some(Self { low, high, bins })
+        Some(Self { low, step, bins })
     }
 }
 
 fn distribution(d: &Distribution, cx: &mut Context<Shell>) -> Option<Div> {
-    let Distribution { low, high, bins } = *d;
-    let length = high - low + 1;
+    let Distribution { low, step, ref bins } = *d;
     let peak = *bins.iter().max()?;
-    let dates = high - low >= 4 * 86400;
+    let hourly = step < 86400;
+    let at = |ix: usize| SystemTime::UNIX_EPOCH + Duration::from_secs((low + step * ix as i64).max(0) as u64);
+    let days = step * bins.len() as i64 > 86400;
+    let hour = |ix: usize| clock(at(ix)).chars().take(5).collect::<String>();
+    let name = |ix: usize| match (hourly, days) {
+        (false, _) => day_label(local_day(at(ix))),
+        (true, true) => format!("{} {}", day_label(local_day(at(ix))), hour(ix)),
+        (true, false) => hour(ix),
+    };
+    let last = bins.len() - 1;
+    // At most five dates under the bars, at even steps, the last one always.
+    let marks: Vec<usize> = if last < 5 { (0..=last).collect() } else { (0..5).map(|i| i * last / 4).collect() };
     Some(
         div()
             .flex_none()
             .flex()
             .flex_col()
-            .gap(px(5.))
+            .gap(px(6.))
             .child(
                 div()
                     .flex()
                     .gap(px(3.))
-                    .h(px(62.))
+                    .h(px(64.))
                     .items_end()
                     .relative()
-                    .children([0., 27., 54.].map(|y| div().absolute().left_0().right_0().bottom(px(y)).h(px(1.)).bg(theme::rule())))
-                    .children(bins.into_iter().enumerate().map(|(i, n)| {
-                        let edge = |ix: usize| low + (length * ix as i64 + BINS as i64 - 1) / BINS as i64;
-                        let start = edge(i);
-                        let end = edge(i + 1);
+                    .child(div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(theme::rule()))
+                    .children(bins.iter().copied().enumerate().map(|(i, n)| {
+                        let (start, end) = (low + step * i as i64, low + step * (i as i64 + 1));
                         let range = Filter::Time(start, end);
-                        let height = if n == 0 { 2. } else { (n as f32 / peak as f32 * 54.).max(3.) };
+                        // Square root: one busy period should not flatten every quieter one to a line.
+                        let height = if n == 0 { 0. } else { ((n as f32 / peak as f32).sqrt() * 60.).max(4.) };
+                        let when = if hourly && !days { format!("{} {}", day_label(local_day(at(i))), name(i)) } else { name(i) };
                         div()
                             .id(("bucket", i))
                             .flex_1()
@@ -406,13 +434,7 @@ fn distribution(d: &Distribution, cx: &mut Context<Shell>) -> Option<Div> {
                             .when(n > 0, |d| {
                                 d.cursor_pointer()
                                     .group(format!("bucket-{i}"))
-                                    .tooltip(tip(format!(
-                                        "{} – {} · {} {}",
-                                        bound(start),
-                                        bound(end - 1),
-                                        n,
-                                        if n == 1 { "attempt" } else { "attempts" }
-                                    )))
+                                    .tooltip(tip(format!("{when} · {} blocked. Click to show only these.", fmt_count(n as u64))))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.activity.toggle(range.clone());
                                         cx.notify()
@@ -421,22 +443,20 @@ fn distribution(d: &Distribution, cx: &mut Context<Shell>) -> Option<Div> {
                             .child(
                                 div()
                                     .h(px(height))
-                                    .rounded(px(2.))
-                                    .bg(if n == 0 { theme::ring() } else { alpha(theme::danger(), 0.74) })
+                                    .rounded_t(px(2.))
+                                    .bg(alpha(theme::danger(), 0.6))
                                     .when(n > 0, |d| d.group_hover(format!("bucket-{i}"), |s| s.bg(theme::danger()))),
                             )
                     })),
             )
-            .child(div().flex().justify_between().text_color(theme::muted()).text_size(px(11.5)).children((0..=4).map(|i| {
-                let at = low + (high - low) * i / 4;
-                num(if high - low < 240 {
-                    clock(SystemTime::UNIX_EPOCH + Duration::from_secs(at as u64))
-                } else if !dates && high - low >= 86400 {
-                    format!("{} {}", interval(at, true), interval(at, false))
-                } else {
-                    interval(at, dates)
-                })
-            }))),
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_color(theme::muted())
+                    .text_size(px(11.5))
+                    .children(marks.into_iter().map(|ix| num(name(ix)))),
+            ),
     )
 }
 
@@ -468,106 +488,92 @@ fn caption(text: String) -> Div {
     div().truncate().text_size(px(12.)).text_color(theme::muted()).child(text)
 }
 
+/// Who tried: the projects by name, with the agents' icons; or coop's own check.
+fn tried_by(projects: &[String], agents: &[&String], setup: bool) -> Div {
+    let who = match projects {
+        [] if setup => "Coop's network check".to_string(),
+        [] => "Unknown project".to_string(),
+        [one] => one.clone(),
+        [one, more @ ..] => format!("{one} and {} more", more.len()),
+    };
+    let agent = match agents {
+        [] => "No agent recorded".to_string(),
+        [one] => live::title(one),
+        many => format!("{} agents", many.len()),
+    };
+    column()
+        .child(label(who))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .children(agents.iter().take(3).map(|a| agent_icon(a, RunKind::Run, 12., theme::muted())))
+                .child(caption(agent)),
+        )
+}
+
 fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     let host = hosts.then(|| &results.hosts[i]);
     let row = &results.attempts[host.map_or(i, |h| h.latest)];
     let e = &row.event;
     let run = &row.origin;
-    let who = if run.setup {
-        "Setup check".into()
-    } else if run.agent.is_empty() {
-        "Agent unknown".into()
-    } else {
-        live::title(&run.agent)
-    };
-
-    let port = if e.port == 0 { e.kind.clone() } else { format!("{} · Port {}", e.kind, e.port) };
-    let hint = if let Some(h) = host {
-        let mut parts = vec![format!("Show attempts to {}", e.host)];
-        if h.unknown > 0 {
-            parts.push(format!("{} with no recorded agent", fmt_count(h.unknown as u64)));
-        }
-        if h.setup > 0 {
-            parts.push(format!("{} from setup checks", fmt_count(h.setup as u64)));
-        }
-        parts.join("\n")
-    } else {
-        format!("{}\n{} · {port}\n{}\nClick to isolate this run", e.host, row.reason, run.details)
-    };
+    let port = if e.port == 0 { e.kind.clone() } else { format!("{} · port {}", e.kind, e.port) };
     let filter = if hosts { Filter::Host(e.host.clone()) } else { Filter::Run(run.record.clone()) };
     // A row can change under a stationary pointer when filtering.
     let id = if hosts { format!("blocked-host-{}", e.host) } else { format!("blocked-attempt-{}-{i}-{:?}", run.record, e.at) };
-    let item = interactive(line().id(gpui::SharedString::from(id)))
+    // Rows answer the mouse; Tab goes to the row's button, not through hundreds of rows.
+    let item = line().id(gpui::SharedString::from(id)).cursor_pointer()
         .h(px(58.))
         .border_t_1()
         .border_color(theme::rule())
         .hover(|s| s.bg(theme::white(0.04)))
-        .tooltip(tip(hint))
+        .tooltip(tip(if hosts { format!("Show every attempt to {}", e.host) } else { format!("Show only this run\n{}", run.details) }))
         .on_click(cx.listener(move |this, _, _, cx| {
             let a = &mut this.activity;
             a.toggle(filter.clone());
             a.view.hosts = false;
             cx.notify();
-        }))
-        .child(when(e.at));
+        }));
     if let Some(h) = host {
-        let mut names: Vec<_> = h.agents.iter().collect();
-        names.sort();
-        let mut agent_label = match names.as_slice() {
-            [] if h.setup == h.count => "Setup checks".into(),
-            [] => "None recorded".into(),
-            [agent] => live::title(agent),
-            agents => format!("{} agents", agents.len()),
-        };
-        if !names.is_empty() && h.unknown > 0 {
-            agent_label.push_str(" + unknown");
-        }
-        if h.setup > 0 && h.setup < h.count {
-            agent_label.push_str(" + setup");
-        }
-        let reason = if h.reasons.len() > 1 { format!("{} reasons", h.reasons.len()) } else { row.reason.clone() };
+        let mut agents: Vec<&String> = h.agents.iter().collect();
+        agents.sort();
+        let reason = if h.reasons.len() > 1 { format!("{} different reasons", h.reasons.len()) } else { row.reason.clone() };
         let share = h.count as f32 / results.hosts[0].count as f32;
-        item.child(column().child(label(e.host.clone()).font_family(MONO).text_size(px(12.5))).child(caption(reason)))
+        // Allowing a host is a project's rule: the most recent project that tried it.
+        let allow = h.projects.first().cloned().filter(|_| !e.unnamed);
+        let (name, target) = (e.host.clone(), allow.clone());
+        item.child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(label(e.host.clone()).font_family(MONO).text_size(px(12.5))).child(caption(reason)))
+            .child(div().w(px(220.)).flex_none().min_w_0().child(tried_by(&h.projects, &agents, h.setup > 0)))
             .child(
-                column().child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .children(names.iter().take(4).map(|agent| agent_icon(agent, RunKind::Run, 15., theme::body())))
-                        .child(div().truncate().when(names.is_empty(), |d| d.text_color(theme::muted())).child(agent_label)),
-                ),
+                div()
+                    .w(px(150.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(div().flex_1().child(meter(share, alpha(theme::danger(), 0.75))))
+                    .child(num(fmt_count(h.count as u64)).w(px(52.)).flex().justify_end().text_color(theme::text())),
             )
-            .child(
-                column().child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(14.))
-                        .child(div().flex_1().child(meter(share, theme::danger())))
-                        .child(num(fmt_count(h.count as u64)).text_color(theme::text()))
-                        .child(icon("right", 14., theme::muted())),
-                ),
-            )
+            .child(div().w(px(92.)).flex_none().text_size(px(12.5)).text_color(theme::body()).child(e.at.map(fmt_ago).unwrap_or_else(|| "—".into())))
+            .child(div().w(px(84.)).flex_none().flex().justify_end().when_some(target, |d, project| {
+                d.child(
+                    button(("allow-host", i), "Allow…", false)
+                        .h(px(28.))
+                        .tooltip(tip(format!("See why {name} was blocked in {project}, and the rule that allows it")))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.open_blocked(&project, &name, cx);
+                        })),
+                )
+            }))
     } else {
-        let short = if run.session.is_empty() { &run.record } else { &run.session };
-        let id = if short.len() > 14 { short.chars().take(7).collect() } else { short.to_string() };
-        item.child(column().child(label(e.host.clone()).font_family(MONO).text_size(px(12.5))).child(caption(port)))
-            .child(
-                column().child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(9.))
-                        .child(if run.setup {
-                            icon("shield", 16., theme::muted())
-                        } else {
-                            agent_icon(&run.agent, RunKind::Run, 16., theme::body())
-                        })
-                        .child(column().child(label(run.project.clone())).child(caption(format!("{who} · {id}")))),
-                ),
-            )
-            .child(column().child(div().truncate().child(row.reason.clone())))
+        let projects = if run.setup { Vec::new() } else { vec![run.home.clone()] };
+        let agents: Vec<&String> = if run.agent.is_empty() { Vec::new() } else { vec![&run.agent] };
+        item.child(when(e.at))
+            .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(label(e.host.clone()).font_family(MONO).text_size(px(12.5))).child(caption(port)))
+            .child(div().w(px(220.)).flex_none().min_w_0().child(tried_by(&projects, &agents, run.setup)))
+            .child(div().w(px(240.)).flex_none().min_w_0().child(div().truncate().text_color(theme::body()).child(row.reason.clone())))
     }
 }
 
@@ -577,91 +583,83 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     let rows = a.results(shell, w, cx);
     let count = rows.attempts.len();
     let hosts = rows.hosts.len();
-    let record = shell.record.as_ref();
-    let scope =
-        if let Some((_, id)) = record { format!("Run {}", id.chars().take(8).collect::<String>()) } else { "Map sessions".to_owned() };
-    let modes = segmented().children([false, true].into_iter().map(|history| {
-        let title = if history { "All history".to_string() } else { scope.clone() };
-        segment(("activity-mode", usize::from(history)), title, view.history == history, !history).on_click(cx.listener(
-            move |this, _, _, cx| {
-                if this.activity.view.history != history {
-                    this.activity.view.history = history;
-                    this.activity.filters.clear();
-                    this.activity.top();
-                    if history {
-                        this.read_activity(false, cx);
-                    }
-                    cx.notify();
-                }
-            },
-        ))
-    }));
+    let chip = |id: gpui::ElementId, text: String, hint: String| {
+        action(id)
+            .tooltip(tip(hint))
+            .h(px(28.))
+            .px(px(10.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.))
+            .min_w_0()
+            .rounded(px(8.))
+            .bg(alpha(theme::cyan(), 0.09))
+            .text_color(theme::cyan())
+            .hover(|s| s.bg(alpha(theme::cyan(), 0.16)))
+            .child(div().truncate().child(text))
+            .child(icon("x", 12., theme::cyan()))
+    };
+    // Opened from one run: that run is a filter like the others, and removing it shows all history.
+    let pinned = shell.record.as_ref().filter(|_| !view.history).map(|(_, id)| {
+        chip("activity-run".into(), format!("Run {}", id.chars().take(7).collect::<String>()), "Show all history".into()).on_click(
+            cx.listener(|this, _, _, cx| {
+                this.activity.view.history = true;
+                this.activity.top();
+                this.read_activity(false, cx);
+                cx.notify();
+            }),
+        )
+    });
     let toolbar = div()
         .h(px(32.))
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(10.))
-        .child(modes)
-        .when(view.history && !w.demo, |d| {
-            d.child(icon_button_if("reload-activity", "loop", "Refresh history", !a.loading).on_click(cx.listener(|this, _, _, cx| {
-                this.read_activity(true, cx);
-                cx.notify();
-            })))
-        })
+        .gap(px(8.))
+        .children(pinned)
         .children(a.filters.iter().enumerate().map(|(i, f)| {
-            let (text, value) = match f {
-                Filter::Run(id) => (format!("Run {}", id.chars().take(7).collect::<String>()), id.clone()),
-                Filter::Host(name) => (name.clone(), name.clone()),
+            let text = match f {
+                Filter::Run(id) => format!("Run {}", id.chars().take(7).collect::<String>()),
+                Filter::Host(name) => name.clone(),
                 Filter::Time(lo, hi) => {
-                    let end = hi - 1;
-                    let full = format!("{} – {}", bound(*lo), bound(end));
-                    let times = if interval(*lo, true) == interval(end, true) {
-                        format!("{} – {}", bound(*lo), clock(SystemTime::UNIX_EPOCH + Duration::from_secs(end.max(0) as u64)))
-                    } else {
-                        format!("{} – {}", interval(*lo, true), interval(end, true))
-                    };
-                    (times, full)
+                    let (from, to) = (bound(*lo), bound(hi - 1));
+                    if hi - lo <= 3600 { from } else { format!("{from} – {to}") }
                 }
             };
-            action(("clear-filter", i))
-                .tooltip(tip(format!("Remove filter · {value}")))
-                .when(matches!(f, Filter::Run(_)), |d| d.flex_none())
-                .h(px(28.))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .min_w_0()
-                .rounded(px(8.))
-                .bg(alpha(theme::cyan(), 0.09))
-                .text_color(theme::cyan())
-                .hover(|s| s.bg(alpha(theme::cyan(), 0.16)))
-                .child(div().truncate().child(text))
-                .child(icon("x", 12., theme::cyan()))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if i < this.activity.filters.len() {
-                        this.activity.filters.remove(i);
-                    }
-                    this.activity.top();
-                    cx.notify();
-                }))
+            chip(("clear-filter", i).into(), text, "Remove this filter".into()).on_click(cx.listener(move |this, _, _, cx| {
+                if i < this.activity.filters.len() {
+                    this.activity.filters.remove(i);
+                }
+                this.activity.top();
+                cx.notify();
+            }))
         }))
+        .when(a.setup || rows.hidden_setup > 0, |d| {
+            d.child(
+                toggle_chip("activity-setup", if a.setup { "Hide coop's network checks" } else { "Show coop's network checks" }, (!a.setup).then_some(rows.hidden_setup), a.setup, theme::cyan())
+                    .tooltip(tip("Coop checks that filtered networking works, in coop net setup and before filtered boxes run, by trying addresses that must be blocked. Those tries are blocked on purpose, so they are hidden here. No agent made them."))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.activity.setup = !this.activity.setup;
+                        this.activity.top();
+                        cx.notify();
+                    })),
+            )
+        })
         .child(div().flex_1())
         .child(
             search_field("clear-activity", &a.search, cx)
                 .h(px(30.))
-                .w(px(if a.filters.len() > 1 { 160. } else { 260. }))
+                .w(px(260.))
                 .id("activity-search")
-                .tooltip(tip("Search by host, agent, project, session or reason")),
+                .tooltip(tip("Search by host, project, agent or reason")),
         );
     let error = view.history && a.failed && !w.demo;
     let loading = !w.demo && view.history && a.loading && a.archive.is_none();
-    let available = !loading && !(error && a.archive.is_none() && count == 0);
-    let tab = |id: &'static str, label: &'static str, n, hosts, cx: &mut Context<Shell>| {
+    let tab = |id: &'static str, label: &'static str, n: usize, hosts: bool, cx: &mut Context<Shell>| {
         tab_button(id, view.hosts == hosts)
             .child(label)
-            .child(num(recorded(n, available, rows.partial)).text_size(px(12.)).text_color(theme::muted()))
+            .when(!loading, |d| d.child(num(fmt_count(n as u64)).text_size(px(12.)).text_color(theme::muted())))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.activity.view.hosts = hosts;
                 this.activity.top();
@@ -669,67 +667,80 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             }))
     };
     let summary = div()
-        .flex().items_center().flex_none().gap(px(6.)).border_b_1().border_color(theme::rule())
-        .child(tab("activity-attempts", "Attempts", count as u64, false, cx))
-        .child(tab("activity-hosts", "Hosts", hosts as u64, true, cx))
+        .flex()
+        .items_center()
+        .flex_none()
+        .gap(px(6.))
+        .border_b_1()
+        .border_color(theme::rule())
+        .child(tab("activity-hosts", "By host", hosts, true, cx))
+        .child(tab("activity-attempts", "Every attempt", count, false, cx))
         .child(div().flex_1())
         .when(a.loading && view.history && !loading, |d| d.child(caption("Reading history…".into())))
-        .when(rows.partial && available, |d| {
-            let msg = match a.archive.as_ref().filter(|_| view.history) {
-                Some(hist) => format!(
-                    "Across all projects, {} records have incomplete coverage and {} could not be read. Counts include retained attempts only.",
-                    hist.partial, hist.unreadable
-                ),
-                None => "Counts include retained attempts only. Some data is missing.".into(),
-            };
-            d.child(div().id("activity-partial").tooltip(tip(msg)).child(status("Partial history", theme::warning())).mr(px(10.)))
-        })
-        .when(available && rows.sessions>0,|d| {
-            let unit=if rows.sessions==1 {"run"} else {"runs"};
-            d.child(caption(format!("{} {unit}",fmt_count(rows.sessions as u64))))
+        // Some records were cut short or could not be read: the counts are what was kept.
+        .when(rows.partial && !loading, |d| {
+            d.child(
+                div()
+                    .id("activity-partial")
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(12.))
+                    .text_color(theme::muted())
+                    .tooltip(tip("Some runs kept only part of their network record, so a few attempts may be missing from these counts."))
+                    .child(icon("question", 13., theme::muted()))
+                    .child("Some records are incomplete"),
+            )
         });
     let total = if view.hosts { hosts } else { count };
+    let head = |text: &'static str| div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child(text);
     let titles = line()
         .h(px(36.))
         .flex_none()
-        .text_size(px(12.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme::muted())
-        .child(
-            action_if("activity-order", !view.hosts)
-                .w(px(96.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(if view.hosts { "Last seen" } else { "Time" })
-                .when(!view.hosts, |d| {
-                    d.hover(|s| s.text_color(theme::text()))
+        .map(|d| {
+            if view.hosts {
+                d.child(div().flex_1().min_w_0().child(head("Destination")))
+                    .child(div().w(px(220.)).flex_none().child(head("Tried by")))
+                    .child(div().w(px(150.)).flex_none().flex().justify_end().child(head("Attempts")))
+                    .child(div().w(px(92.)).flex_none().child(head("Last seen")))
+                    .child(div().w(px(84.)).flex_none())
+            } else {
+                d.child(
+                    action("activity-order")
+                        .w(px(96.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .hover(|s| s.text_color(theme::text()))
+                        .tooltip(tip(if a.oldest { "Oldest first. Click for newest first." } else { "Newest first. Click for oldest first." }))
+                        .child(head("Time"))
                         .child(icon(if a.oldest { "up" } else { "down" }, 12., theme::muted()))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.activity.oldest = !this.activity.oldest;
                             this.activity.top();
                             cx.notify()
-                        }))
-                }),
-        )
-        .child(column().child("Destination"))
-        .child(column().child(if view.hosts { "Launch agents" } else { "Project and launch agent" }))
-        .child(column().child(if view.hosts { "Attempts" } else { "Reason" }));
+                        })),
+                )
+                .child(div().flex_1().min_w_0().child(head("Destination")))
+                .child(div().w(px(220.)).flex_none().child(head("Tried by")))
+                .child(div().w(px(240.)).flex_none().child(head("Reason")))
+            }
+        });
     let filtered = !a.filters.is_empty() || !a.query(cx).trim().is_empty();
     let content = if loading {
         empty("Reading history…", "").into_any_element()
     } else if total == 0 {
         let (headline, hint) = if error {
-            ("History unavailable", "Refresh to try again.")
+            ("History unavailable", "It could not be read. It is read again when you open this page.")
         } else if filtered {
-            ("No matches", "Try another search or clear the filter.")
+            ("No matches", "Try another search, or remove a filter.")
         } else if view.hosts && count > 0 {
-            ("No named hosts", "See Attempts for records without a destination.")
-        } else if rows.partial {
-            ("No retained attempts", "Some network records are incomplete.")
+            ("No named hosts", "Every attempt has no destination name. See Every attempt.")
+        } else if rows.hidden_setup > 0 {
+            ("Nothing blocked for your agents", "Only coop's own setup checks were blocked.")
         } else {
-            ("No blocked activity", "There are no recorded attempts in this selection.")
+            ("Nothing blocked", "No agent tried to reach a destination that is not allowed.")
         };
         empty(headline, hint).into_any_element()
     } else {
@@ -763,7 +774,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .gap(px(14.))
         .child(toolbar)
         .when(error && total > 0, |d| {
-            d.child(notice(Tone::Warn, "Could not refresh network history", "Only previously loaded records are available."))
+            d.child(notice(Tone::Warn, "Could not refresh network history", "This shows what was read before."))
         })
         .when(!loading, |d| d.children(rows.distribution.as_ref().and_then(|d| distribution(d, cx))))
         .child(summary)
@@ -795,15 +806,15 @@ mod tests {
             ..Default::default()
         };
         let sources = [(&run, Some(&known)), (&other, None)];
-        let all = Results::from_sources(&sources, "", &[], true, true);
-        assert_eq!((all.sessions, all.attempts.len(), all.hosts.len()), (2, 5, 1));
+        let all = Results::from_sources(&sources, "", &[], true, true, true);
+        assert_eq!((all.attempts.len(), all.hosts.len()), (5, 1));
         assert!(all.partial && all.attempts.last().unwrap().event.at.is_none());
         let h = &all.hosts[0];
         assert_eq!((h.count, h.unknown, h.agents.len()), (4, 1, 1));
         assert_eq!(all.attempts[h.latest].event.at, event(50).at);
         let filters = [Filter::Time(10, 50), Filter::Host("docs.example".into()), Filter::Run("first".into())];
-        let found = Results::from_sources(&sources, "codex approved", &filters, false, false);
-        assert_eq!((found.sessions, found.attempts.len()), (1, 2));
-        assert!(Results::from_sources(&sources, "coop", &[Filter::Host("other".into())], false, false).attempts.is_empty());
+        let found = Results::from_sources(&sources, "codex approved", &filters, false, true, false);
+        assert_eq!(found.attempts.len(), 2);
+        assert!(Results::from_sources(&sources, "coop", &[Filter::Host("other".into())], false, true, false).attempts.is_empty());
     }
 }

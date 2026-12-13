@@ -693,7 +693,8 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .overflow_y_scroll()
         .px(px(28.))
         .pb(px(28.))
-        .when(approval_open(shell, w) && width >= PANEL_WIDTH + 630., |d| d.pr(px(PANEL_WIDTH + 28.)))
+        // A side panel takes its own room when the window has it, so nothing under it is hidden or reached by Tab.
+        .when(has_side_panel(shell, w) && panel_fits(window), |d| d.pr(px(PANEL_WIDTH + 28.)))
         .flex()
         .flex_col()
         .gap(px(16.))
@@ -807,6 +808,11 @@ fn change_count(sign: &str, n: usize, color: gpui::Hsla) -> Option<Div> {
 /// review with `coop approve --json` and shows each section, with added and removed rows as a diff.
 /// Approve saves that review by its digest, so what is approved is exactly what is shown. Until
 /// coop has answered, the panel shows the change `coop net` reports.
+/// Whether the window has room for the page and a side panel next to each other.
+pub fn panel_fits(window: &Window) -> bool {
+    f32::from(window.viewport_size().width) - RAIL - 56. >= PANEL_WIDTH + 630.
+}
+
 /// Whether the Network page has one of its side panels open, without building it.
 pub fn has_side_panel(shell: &Shell, w: &World) -> bool {
     if shell.activity.open {

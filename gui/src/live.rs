@@ -176,6 +176,7 @@ struct Parts {
     provider_rules: Vec<Rule>,
     providers: Vec<Provider>,
     total: Option<String>,
+    total_why: String,
     usage_loaded: bool,
     runs: Vec<NetRun>,
     run_paths: HashMap<String, String>,
@@ -303,6 +304,7 @@ fn publish(parts: &Parts, w: &mut World) {
     w.providers = parts.providers.clone();
     w.provider_rules = parts.provider_rules.clone();
     w.total_estimate = parts.total.clone();
+    w.estimate_why = parts.total_why.clone();
     w.usage_loaded = parts.usage_loaded;
     w.boxes = parts.boxes.clone();
     // A container that is or serves an agent's box goes under that box's project, and the box
@@ -1652,7 +1654,7 @@ fn watch(live: Arc<Live>, id: String, project: String, path: String) {
     live.watching.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
 }
 
-fn state_dir() -> PathBuf {
+fn coop_state_dir() -> PathBuf {
     match std::env::var("XDG_STATE_HOME") {
         Ok(dir) if !dir.is_empty() => PathBuf::from(dir).join("coop"),
         _ => PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state/coop"),
@@ -1660,7 +1662,7 @@ fn state_dir() -> PathBuf {
 }
 
 fn network_loop(live: Arc<Live>) {
-    let records_dir = state_dir().join("network");
+    let records_dir = coop_state_dir().join("network");
     let mut seen_mtime = u128::MAX;
     let mut listed_at: Option<Instant> = None;
     loop {
@@ -1977,7 +1979,7 @@ fn accounts_loop(live: Arc<Live>) {
         && valid_list(&c, "agents")
         && valid_list(&u, "accounts")
     {
-        let (providers, total) = parse_usage(&u);
+        let (providers, total, why) = parse_usage(&u);
         usage = providers;
         creds = parse_credentials(&c);
         last_credentials = c;
@@ -1985,6 +1987,7 @@ fn accounts_loop(live: Arc<Live>) {
         live.update(|parts| {
             parts.providers = merged;
             parts.total = total;
+            parts.total_why = why;
             parts.usage_loaded = true;
         });
     }
@@ -2024,12 +2027,13 @@ fn accounts_loop(live: Arc<Live>) {
             usage_at = Some(Instant::now());
             if let Some(out) = live.coop(&["usage", "--json"], None).filter(|o| valid_list(o, "accounts")) {
                 keep("usage.json", &out);
-                let (providers, total) = parse_usage(&out);
+                let (providers, total, why) = parse_usage(&out);
                 usage = providers;
                 let merged = merge_accounts(&creds, usage.clone());
                 live.update(|parts| {
                     parts.providers = merged;
                     parts.total = total;
+                    parts.total_why = why;
                     parts.usage_loaded = true;
                     parts.note("usage", None);
                 });
@@ -2574,12 +2578,20 @@ struct Spend {
     available: bool,
     partial: bool,
     approximate: bool,
+    /// Why the sum is a floor: requests with no price, accounts with no history, and whether
+    /// some history was cut short or could not be listed.
+    unpriced: u64,
+    missing: u32,
+    cut: bool,
 }
 
 impl Spend {
     fn add(&mut self, value: &Value) {
         let partial = flag(value, "partial") || number(value, "unpriced_requests") > 0;
         self.partial |= partial || !flag(value, "available");
+        self.unpriced += number(value, "unpriced_requests") as u64;
+        self.missing += u32::from(!flag(value, "available"));
+        self.cut |= flag(value, "partial");
         if flag(value, "available")
             && let Some(usd) = value["usd"].as_f64().filter(|n| *n >= 0. && (!partial || *n > 0.))
         {
@@ -2592,7 +2604,7 @@ impl Spend {
     fn label(&self) -> Option<String> {
         self.available.then(|| {
             let qualifier = if self.partial {
-                "Partial "
+                "≥ "
             } else if self.approximate {
                 "≈"
             } else {
@@ -2600,6 +2612,20 @@ impl Spend {
             };
             format!("{qualifier}${:.2}/30d", self.usd)
         })
+    }
+
+    /// Why the sum is at least what was spent, not all of it. Empty when it is all of it.
+    fn why(&self) -> String {
+        if !self.available || !self.partial {
+            return String::new();
+        }
+        match (self.unpriced, self.missing) {
+            (1, _) => "1 request has no known price".to_string(),
+            (n, _) if n > 1 => format!("{} requests have no known price", fmt_count(n)),
+            (_, 1) => "1 account has no history".to_string(),
+            (_, n) if n > 1 => format!("{n} accounts have no history"),
+            _ => "Some history was cut short".to_string(),
+        }
     }
 }
 
@@ -2640,8 +2666,8 @@ fn parse_credentials(out: &str) -> Vec<Provider> {
 
 /// Reads `coop usage --json`: each account's limits and what its recorded requests would cost.
 /// History no single account owns counts toward its agent's subtotal and is not listed.
-fn parse_usage(out: &str) -> (Vec<Provider>, Option<String>) {
-    let Ok(v) = serde_json::from_str::<Value>(out) else { return (Vec::new(), None) };
+fn parse_usage(out: &str) -> (Vec<Provider>, Option<String>, String) {
+    let Ok(v) = serde_json::from_str::<Value>(out) else { return (Vec::new(), None, String::new()) };
     let mut providers: Vec<Provider> = Vec::new();
     let mut sums: Vec<Spend> = Vec::new();
     let mut total = Spend { partial: v["unlisted"].as_object().is_some_and(|u| !u.is_empty()), ..Default::default() };
@@ -2671,20 +2697,38 @@ fn parse_usage(out: &str) -> (Vec<Provider>, Option<String>) {
         let mut own = Spend::default();
         own.add(spend);
         let mut account = Account { name: text(row, "account"), ok: true, estimate: own.label(), ..Default::default() };
-        if let Some(n) = row["reset_credits"]["available"].as_u64() {
-            account.facts.push(("Reset credits".into(), n.to_string()));
+        // Resets of a limit the account has saved up and can still spend, and when the first is lost.
+        if let Some(n) = row["reset_credits"]["available"].as_u64().filter(|n| *n > 0) {
+            let now = SystemTime::now();
+            let first = list(&row["reset_credits"], "expirations")
+                .iter()
+                .filter_map(|e| e.as_str().and_then(parse_time))
+                .filter(|at| *at > now)
+                .min();
+            let said = match first {
+                Some(at) => format!("{n} · {} {}", if n == 1 { "expires" } else { "first expires" }, fmt_when(at)),
+                None => n.to_string(),
+            };
+            account.facts.push(("Banked resets".into(), said));
         }
         for limit in list(row, "limits") {
             let used = limit.get("used_percent").and_then(Value::as_f64).map(|u| u as f32);
             let resets = time_of(limit, "resets_at");
-            let mut details = vec![text(limit, "remaining"), text(limit, "note")];
+            // An amount such as credits comes with more decimals than anyone reads.
+            let remaining = text(limit, "remaining");
+            let remaining = match remaining.parse::<f64>() {
+                Ok(n) if n >= 0. && n.is_finite() => format!("{} left", fmt_count(n.round() as u64)),
+                _ => remaining,
+            };
+            let mut details = vec![remaining, text(limit, "note")];
             if let Some(available) = limit["available"].as_bool() {
                 details.push(if available { "Available" } else { "Unavailable" }.into());
             }
             let note = details.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
             account.limits.push(Limit { label: text(limit, "name"), used, note, resets });
         }
-        for (label, key) in [("Plan", "plan"), ("Sign-in", "auth"), ("Note", "note")] {
+        account.plan = text(row, "plan");
+        for (label, key) in [("Sign-in", "auth"), ("Note", "note")] {
             let value = text(row, key);
             if !value.is_empty() {
                 account.facts.push((label.to_string(), value));
@@ -2705,7 +2749,7 @@ fn parse_usage(out: &str) -> (Vec<Provider>, Option<String>) {
     for (provider, sum) in providers.iter_mut().zip(&sums) {
         provider.subtotal = sum.label();
     }
-    (providers, total.label())
+    (providers, total.label(), total.why())
 }
 
 /// Reads `coop net --json`: the sentence about the mode, the approved rules, and whether new runs
@@ -2884,13 +2928,30 @@ fn apply_document(live: &Live, path: &str, line: &str, v: Value, persist: bool) 
 /// The projects a person added to the list by hand, and the ones they took off it.
 static CHOSEN: Mutex<Option<(Vec<String>, Vec<String>)>> = Mutex::new(None);
 
-fn chosen_file() -> PathBuf {
+/// The app's settings, next to coop's own: the project list, its order and remembered choices.
+/// They follow coop's config to another Mac.
+pub fn config_dir() -> PathBuf {
     let config = std::env::var("XDG_CONFIG_HOME")
         .ok()
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config"));
-    config.join("coop-gui/projects")
+    config.join("coop/gui")
+}
+
+/// What this Mac's window was doing: its layout, drafts and comments not sent yet. Two Macs
+/// writing one synced copy would lose each other's drafts, so this stays local.
+pub fn state_dir() -> PathBuf {
+    let state = std::env::var("XDG_STATE_HOME")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state"));
+    state.join("coop-gui")
+}
+
+fn chosen_file() -> PathBuf {
+    config_dir().join("projects")
 }
 
 /// One folder per line: "+" in front of one that was added, "-" in front of one taken off.
@@ -2961,7 +3022,7 @@ fn save_order(paths: Vec<String>) {
 
 /// Where the window keeps what it showed last: its page, project, filters and place on screen.
 pub fn state_file() -> PathBuf {
-    chosen_file().with_file_name("state")
+    state_dir().join("state")
 }
 
 /// Puts a folder on the list of projects, and keeps it there.
@@ -3536,7 +3597,7 @@ mod tests {
             {"agent":"codex","account":"one","limits":[{"name":"day","used_percent":10},{"name":"week","used_percent":60}]},
             {"agent":"codex","account":"two","limits_error":"timeout","limits":[{"used_percent":30}]}
         ]});
-        let (providers, _) = parse_usage(&report.to_string());
+        let (providers, _, _) = parse_usage(&report.to_string());
         let w = World { providers, ..Default::default() };
         assert_eq!(w.providers[0].accounts[0].tightest().unwrap().label, "week");
         assert_eq!((w.quota().remaining(), w.quota().unknown), (Some(40.), 1));
@@ -3719,7 +3780,7 @@ mod tests {
             ]}]})
             .to_string(),
         );
-        let (usage, total) = parse_usage(
+        let (usage, total, why) = parse_usage(
             &json!({"accounts":[
                 {"agent":"codex","account":"a","limits":[{"used_percent":32},{"used_percent":78}]},
                 {"agent":"codex","account":"b","limits":[{"used_percent":10}]},
@@ -3731,7 +3792,8 @@ mod tests {
         let world = World { providers: merge_accounts(&creds, usage), ..Default::default() };
         let quota = world.quota();
         assert_eq!((quota.known, quota.unknown, quota.signed_out, quota.left), (1, 1, 1, 22.));
-        assert_eq!(total.as_deref(), Some("Partial $4.00/30d"));
+        assert_eq!(total.as_deref(), Some("≥ $4.00/30d"));
+        assert_eq!(why, "2 accounts have no history");
         assert_eq!(world.providers[0].subtotal, total);
     }
 
@@ -3812,7 +3874,7 @@ mod tests {
 
     #[test]
     fn missing_pricing_and_limits_do_not_become_zero_usage() {
-        let (providers, total) = parse_usage(
+        let (providers, total, _) = parse_usage(
             r#"{"accounts":[{"agent":"codex","account":"a","limits_error":"offline","spend_30_days":{"available":false,"usd":0}}]}"#,
         );
         assert_eq!(total, None);

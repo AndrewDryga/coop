@@ -39,6 +39,7 @@ actions!(
         Home,
         End,
         ShowCharacterPalette,
+        TabNext,
         Paste,
         Cut,
         Copy,
@@ -142,7 +143,22 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-z", Undo, ctx),
         KeyBinding::new("cmd-shift-z", Redo, ctx),
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, ctx),
+        KeyBinding::new("tab", TabNext, ctx),
     ]);
+}
+
+thread_local! {
+    static LIT: std::cell::Cell<Option<gpui::EntityId>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether this field has the keyboard, for the frame around it.
+pub fn lit(field: &gpui::Entity<TextInput>) -> bool {
+    LIT.get() == Some(field.entity_id())
+}
+
+/// The frame colour of a field: brighter while it has the keyboard.
+pub fn frame(field: &gpui::Entity<TextInput>, rest: gpui::Hsla) -> gpui::Hsla {
+    if lit(field) { crate::theme::alpha(crate::theme::cyan(), 0.7) } else { rest }
 }
 
 impl TextInput {
@@ -164,6 +180,7 @@ impl TextInput {
             revealed: None,
             bare: false,
             area: false,
+            tab_adds: false,
             tall: false,
             sends: false,
             undone: Vec::new(),
@@ -187,6 +204,11 @@ impl TextInput {
     }
 
     /// A field with no box of its own, for a place that already frames it.
+    pub fn tab_adds(mut self) -> Self {
+        self.tab_adds = true;
+        self
+    }
+
     pub fn bare(mut self) -> Self {
         self.bare = true;
         self
@@ -441,6 +463,14 @@ impl TextInput {
         self.content.to_string()
     }
 
+    fn tab_next(&mut self, _: &TabNext, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_adds && !self.content.trim().is_empty() {
+            return cx.emit(Submitted);
+        }
+        // Through the window's own Tab, which keeps focus inside an open menu or card.
+        window.dispatch_action(Box::new(crate::FocusNext), cx);
+    }
+
     fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
         if self.area && !self.sends {
             return self.replace_text_in_range(None, "\n", window, cx);
@@ -456,6 +486,8 @@ pub struct TextInput {
     bare: bool,
     /// A field of several lines: text wraps, Enter starts a new line, and it grows with its text.
     area: bool,
+    /// A field that adds one item at a time: Tab adds what is typed, like Enter, and stays.
+    tab_adds: bool,
     tall: bool,
     sends: bool,
     /// What the text and the selection were before each change, and the changes undone since.
@@ -1543,6 +1575,14 @@ fn styled_runs(len: usize, base: &TextRun, spans: &[(std::ops::Range<usize>, u16
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus_handle.is_focused(window);
+        // Whoever frames this field colours that frame while it has focus. They are drawn before
+        // it, so a change here draws the window once more.
+        let me = cx.entity_id();
+        let was = LIT.get() == Some(me);
+        if focused != was && (focused || was) {
+            LIT.set(focused.then_some(me));
+            window.refresh();
+        }
         div()
             .flex()
             .items_center()
@@ -1563,6 +1603,7 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::submit))
+            .on_action(cx.listener(Self::tab_next))
             .on_action(cx.listener(Self::up))
             .on_action(cx.listener(Self::down))
             .on_action(cx.listener(Self::escape))
@@ -1593,7 +1634,7 @@ impl Render for TextInput {
             }))
             .when(!self.bare && !self.area && !self.title, |d| {
                 d.h(px(36.)).px(px(12.)).rounded(px(8.)).bg(crate::theme::inset()).border_1().border_color(if focused {
-                    crate::theme::white(0.26)
+                    crate::theme::alpha(crate::theme::cyan(), 0.7)
                 } else {
                     crate::theme::white(0.14)
                 })
@@ -1604,7 +1645,7 @@ impl Render for TextInput {
             .when(self.area && !self.reader && self.bare, |d| d.items_start())
             .when(self.area && !self.reader && !self.bare, |d| {
                 d.items_start().px(px(12.)).py(px(9.)).rounded(px(8.)).bg(crate::theme::inset()).border_1().border_color(if focused {
-                    crate::theme::white(0.26)
+                    crate::theme::alpha(crate::theme::cyan(), 0.7)
                 } else {
                     crate::theme::white(0.14)
                 })

@@ -22,6 +22,8 @@ fn limit_row(l: &Limit) -> Div {
                 .child(
                     num(match used {
                         Some(u) => format!("{u:.0}% used"),
+                        // An amount left says more than "unknown": it is on the line below.
+                        None if !detail.is_empty() => String::new(),
                         None => "usage unknown".to_string(),
                     })
                     .text_color(theme::text())
@@ -58,51 +60,87 @@ fn limit_row(l: &Limit) -> Div {
         })
 }
 
+/// The plan as a person names it: "Claude Max" for Claude's "max".
+fn plan_name(provider: &str, plan: &str) -> String {
+    if plan.to_lowercase().starts_with(&provider.to_lowercase()) {
+        return plan.to_string();
+    }
+    let words: Vec<String> = plan
+        .split(['_', '-', ' '])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        })
+        .collect();
+    format!("{provider} {}", words.join(" "))
+}
+
+/// One account: who it is and its plan, then its limits, then when they were read and what its
+/// requests would cost.
 fn account(provider: &str, a: &Account, ix: usize, cx: &mut Context<Shell>) -> Div {
     let command = a.command.clone();
     panel()
         .w(px(372.))
         .flex_none()
-        .p(px(16.))
         .flex()
         .flex_col()
-        .gap(px(14.))
         .child(
             div()
+                .p(px(16.))
                 .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(div().min_w_0().truncate().font_family(MONO).text_size(px(13.)).text_color(theme::text()).child(format!(
-                    "{}@{}",
-                    provider.to_lowercase(),
-                    a.name
-                )))
-                .when(a.default, |d| d.child(tag("default")))
-                .child(div().flex_1())
-                .child(if a.ok { status("Signed in", theme::success()) } else { status("Sign in again", theme::warning()) }),
+                .flex_col()
+                .gap(px(5.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().min_w_0().truncate().font_family(MONO).text_size(px(13.)).text_color(theme::text()).child(format!(
+                            "{}@{}",
+                            provider.to_lowercase(),
+                            a.name
+                        )))
+                        .when(a.default, |d| d.child(tag("default")))
+                        .child(div().flex_1())
+                        .child(if a.ok { status("Signed in", theme::success()) } else { status("Sign in again", theme::warning()) }),
+                )
+                .when(!a.plan.is_empty(), |d| {
+                    d.child(div().text_size(px(12.5)).text_color(theme::muted()).child(plan_name(provider, &a.plan)))
+                }),
         )
-        .children(a.limits.iter().map(limit_row))
-        .when(!a.facts.is_empty(), |d| {
-            d.child(div().flex().flex_col().gap(px(4.)).children(a.facts.iter().map(|(k, v)| {
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(12.))
-                    .child(div().text_color(theme::muted()).child(k.clone()))
-                    .child(num(v.clone()).text_color(theme::body()))
-            })))
-        })
-        .when(a.limits.is_empty() && a.ok && a.facts.is_empty(), |d| {
-            d.child(div().text_size(px(12.5)).text_color(theme::muted()).child("No limits reported for this account."))
-        })
-        .when(!a.ok, |d| {
-            d.child(notice(Tone::Warn, "Signed out", "Its limits show once you sign in. Until then a loop skips this account."))
-        })
         .child(
             div()
-                .mt_auto()
-                .pt(px(12.))
+                .flex_1()
+                .p(px(16.))
+                .border_t_1()
+                .border_color(theme::rule())
+                .flex()
+                .flex_col()
+                .gap(px(14.))
+                .children(a.limits.iter().map(limit_row))
+                .when(!a.facts.is_empty(), |d| {
+                    d.child(div().flex().flex_col().gap(px(4.)).children(a.facts.iter().map(|(k, v)| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(12.))
+                            .child(div().text_color(theme::muted()).child(k.clone()))
+                            .child(num(v.clone()).text_color(theme::body()))
+                    })))
+                })
+                .when(a.limits.is_empty() && a.ok && a.facts.is_empty(), |d| {
+                    d.child(div().text_size(px(12.5)).text_color(theme::muted()).child("No limits reported for this account."))
+                })
+                .when(!a.ok, |d| {
+                    d.child(notice(Tone::Warn, "Signed out", "Its limits show once you sign in. Until then a loop skips this account."))
+                }),
+        )
+        .child(
+            div()
+                .px(px(16.))
+                .py(px(12.))
                 .border_t_1()
                 .border_color(theme::rule())
                 .flex()
@@ -192,7 +230,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
             "bolt",
             "30-day estimate at API prices",
             estimate.unwrap_or_else(|| if w.usage_loaded { "none".into() } else { "–".into() }),
-            String::new(),
+            w.estimate_why.clone(),
             div(),
         ));
 

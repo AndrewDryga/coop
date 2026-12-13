@@ -13,6 +13,12 @@ pub fn action_if(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
     div().id(id).when(enabled, interactive)
 }
 
+/// A small remove button inside a row or chip: the mouse reaches it, Tab skips it, so
+/// Tab goes from field to field instead of stopping on every ×.
+pub fn remover(id: impl Into<ElementId>) -> Stateful<Div> {
+    div().id(id).cursor_pointer().active(|s| s.opacity(0.78))
+}
+
 pub fn interactive(base: Stateful<Div>) -> Stateful<Div> {
     base.tab_index(0).cursor_pointer().focus_visible(|s| s.border_1().border_color(theme::cyan())).active(|s| s.opacity(0.78))
 }
@@ -60,12 +66,12 @@ pub fn search_field(clear: &'static str, field: &gpui::Entity<crate::input::Text
         .rounded(px(8.))
         .bg(theme::white(0.04))
         .border_1()
-        .border_color(theme::white(0.08))
+        .border_color(crate::input::frame(field, theme::white(0.08)))
         .child(icon("search", 13., theme::muted()))
         .child(div().flex_1().min_w_0().child(field.clone()))
         .when(!field.read(cx).text().is_empty(), |d| {
             d.child(
-                action(clear)
+                remover(clear)
                     .size(px(16.))
                     .flex()
                     .flex_none()

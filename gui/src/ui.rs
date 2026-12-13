@@ -270,7 +270,23 @@ type Snippet = (Vec<(u32, String, bool)>, Option<usize>);
 type Mentions = HashMap<(usize, usize), (u64, Rc<crate::markdown::Rich>)>;
 
 /// The same snapshot keeps a hidden form and identifies exactly what a save acknowledged.
-#[derive(PartialEq)]
+/// What a draft's card shows: only the parts that were filled in.
+pub struct DraftCard {
+    /// Its place in the list of drafts, to open or discard it.
+    pub at: usize,
+    /// It is the form open now, and its card shows what the form holds.
+    pub open: bool,
+    pub project: Option<String>,
+    pub backlog: bool,
+    pub title: String,
+    pub summary: String,
+    pub labels: Vec<String>,
+    pub subtasks: usize,
+    pub files: usize,
+    pub priority: &'static str,
+}
+
+#[derive(PartialEq, Clone)]
 struct TaskDraft {
     opened: std::time::Instant,
     project: Option<String>,
@@ -281,6 +297,17 @@ struct TaskDraft {
     files: Vec<std::path::PathBuf>,
     priority: &'static str,
     backlog: bool,
+}
+
+impl TaskDraft {
+    fn has_content(&self) -> bool {
+        self.text.iter().any(|s| !s.trim().is_empty())
+            || !self.files.is_empty()
+            || !self.labels.is_empty()
+            || !self.subtasks.is_empty()
+            || self.backlog
+            || !self.priority.is_empty()
+    }
 }
 
 pub struct Shell {
@@ -369,6 +396,11 @@ pub struct Shell {
     /// The New task form beyond its text fields.
     pub subtask_input: gpui::Entity<crate::input::TextInput>,
     pub create_subtasks: Vec<String>,
+    /// The saved subtask being rewritten in its row, and the field it is rewritten in.
+    pub subtask_editing: Option<usize>,
+    pub subtask_edit: gpui::Entity<crate::input::TextInput>,
+    /// The add-a-subtask field takes the keyboard on the next frame.
+    focus_subtask: bool,
     pub create_labels: Vec<String>,
     pub create_files: Vec<std::path::PathBuf>,
     /// The new task's priority: "" for normal, or "high" or "low" as coop's header spells them.
@@ -463,7 +495,7 @@ pub struct Shell {
     pub replying: Option<usize>,
     /// A first read asked of a project's super agent, by (project, fork): how many things its
     /// conversation held when it was asked, so only what it says after counts.
-    pub first_reads: HashMap<(String, String), usize>,
+    pub first_reads: HashMap<Landing, usize>,
     /// The diff row of the open thread last gone to with the counter above the diff.
     pub thread_at: Cell<usize>,
     /// How far each fork's conversation was read for answers to a review, by its revision.
@@ -602,6 +634,13 @@ pub struct Shell {
     pub diff_folds: Cell<u64>,
     pub diff_top: Cell<Option<usize>>,
     pub diff_jump: Cell<Option<usize>>,
+    /// The keyboard's place in the open diff: Tab focuses the diff, the arrows move this line,
+    /// Return comments on it. `diff_lines` is every line that can be commented on, in the order
+    /// shown, and `line_reveal` scrolls one into view.
+    pub diff_focus: gpui::FocusHandle,
+    pub line_at: Cell<Option<usize>>,
+    pub diff_lines: RefCell<Vec<usize>>,
+    pub line_reveal: Cell<Option<usize>>,
     pub diff_anchor: Rc<Cell<Option<usize>>>,
     pub wide_diff: bool,
     /// Forks whose agent was asked for changes, as (project, fork).
@@ -618,6 +657,13 @@ pub struct Shell {
     pub confirm_discard: bool,
     /// The branch page a commit was opened from, to go back to.
     pub commit_from: Option<String>,
+    /// What had focus when Tab went into a menu or card, to give it back when that closes.
+    pub menu_return: Option<gpui::FocusHandle>,
+    /// A Network side panel covers the page: the window is too narrow for both.
+    pub net_modal: Cell<bool>,
+    /// How many of a branch's unpushed commits the Review list shows under its row, by project.
+    /// Absent is the first few, zero is folded.
+    pub branch_rows: HashMap<String, usize>,
     /// The projects a push was asked for and waits for its second press,
     /// and whether it was asked for every branch on the page.
     pub confirm_push: Option<(Vec<String>, bool)>,
@@ -673,6 +719,7 @@ pub struct Shell {
 
 impl Shell {
     pub fn new(live: Arc<Shared>, demo: Arc<Shared>, mode: Mode, page: Page, cx: &mut Context<Self>) -> Self {
+        TRAPS.with(|t| *t.borrow_mut() = Some([cx.focus_handle(), cx.focus_handle(), cx.focus_handle()]));
         live.active.store(mode == Mode::Live, Ordering::Relaxed);
         demo.active.store(mode == Mode::Demo, Ordering::Relaxed);
         if mode == Mode::Live {
@@ -804,20 +851,36 @@ impl Shell {
                     })
                 })
                 .collect();
-        let subtask_input = cx.new(|cx| crate::input::TextInput::new("Add a subtask", cx).bare());
-        cx.subscribe(&subtask_input, |this: &mut Shell, input, _: &crate::input::Submitted, cx| {
-            let text = input.read(cx).text().trim().to_string();
-            if !text.is_empty() {
-                this.create_subtasks.push(text);
-                input.update(cx, |i, cx| i.set_text("", cx));
-            }
-            cx.notify();
-        })
-        .detach();
+        let subtask_input = cx.new(|cx| crate::input::TextInput::new("Add a subtask", cx).bare().tab_adds());
+        // The Add button shows once something is typed, and the draft's card counts it.
+        cx.observe(&subtask_input, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&subtask_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.add_subtask(cx)).detach();
         for input in &create_inputs {
             cx.subscribe(input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.create_task(cx)).detach();
+            // The form's card on the board shows what is typed.
+            cx.observe(input, |_, _, cx| cx.notify()).detach();
         }
-        let label_input = cx.new(|cx| crate::input::TextInput::new("Add label", cx).bare().fit());
+        // A saved subtask is rewritten where it stands: what is typed is the subtask at once.
+        let subtask_edit = cx.new(|cx| crate::input::TextInput::new("Subtask", cx).bare().tab_adds());
+        cx.observe(&subtask_edit, |this: &mut Shell, field, cx| {
+            if let Some(slot) = this.subtask_editing.and_then(|i| this.create_subtasks.get_mut(i)) {
+                *slot = field.read(cx).text().to_string();
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.subscribe(&subtask_edit, |this: &mut Shell, _, _: &crate::input::Submitted, cx| {
+            this.end_subtask_edit(cx);
+            this.focus_subtask = true;
+        })
+        .detach();
+        cx.subscribe(&subtask_edit, |this: &mut Shell, _, nudge: &crate::input::Nudge, cx| {
+            if *nudge == crate::input::Nudge::Escape {
+                this.end_subtask_edit(cx);
+            }
+        })
+        .detach();
+        let label_input = cx.new(|cx| crate::input::TextInput::new("Add label", cx).bare().fit().tab_adds());
         cx.subscribe(&label_input, |this, _, _: &crate::input::Submitted, cx| this.add_label(cx)).detach();
         cx.subscribe(&label_input, |this, _, nudge: &crate::input::Nudge, cx| this.label_nudge(*nudge, cx)).detach();
         cx.observe(&label_input, |this, _, cx| this.label_typed(cx)).detach();
@@ -899,11 +962,18 @@ impl Shell {
             thread_follow: Cell::new(false),
             confirm_discard: false,
             commit_from: None,
+            menu_return: None,
+            net_modal: Cell::new(false),
+            branch_rows: HashMap::new(),
             record: None,
             scope_was: None,
             diff_folds: Cell::new(0),
             diff_top: Cell::new(None),
             diff_jump: Cell::new(None),
+            diff_focus: cx.focus_handle(),
+            line_at: Cell::new(None),
+            diff_lines: RefCell::new(Vec::new()),
+            line_reveal: Cell::new(None),
             diff_anchor: Rc::default(),
             wide_diff: false,
             review_sent: HashMap::new(),
@@ -922,6 +992,9 @@ impl Shell {
             approve: None,
             subtask_input,
             create_subtasks: Vec::new(),
+            subtask_editing: None,
+            subtask_edit,
+            focus_subtask: false,
             create_labels: Vec::new(),
             create_files: Vec::new(),
             create_priority: "",
@@ -948,7 +1021,7 @@ impl Shell {
             creating: false,
             create_project: None,
             create_destination: None,
-            queue_choices: std::fs::read(live::state_file().with_file_name("task-queues.json"))
+            queue_choices: std::fs::read(live::config_dir().join("task-queues.json"))
                 .ok()
                 .and_then(|bytes| serde_json::from_slice(&bytes).ok())
                 .unwrap_or_default(),
@@ -1130,6 +1203,59 @@ impl Shell {
             self.back.push(self.place());
             self.restore(place, cx);
         }
+    }
+
+    pub fn toggle_list(&mut self, cx: &mut Context<Self>) {
+        if self.page == Page::Review {
+            self.wide_diff = !self.wide_diff;
+            cx.notify();
+        }
+    }
+
+    /// Tab and Shift-Tab. While a menu, the automatic review's card or a covering side panel is
+    /// open, focus moves through what is inside it, so the keyboard reaches every row and button
+    /// there. A menu or card with nothing to stop on closes and Tab moves on.
+    pub fn tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let step = |window: &mut Window, cx: &mut Context<Self>| if forward { window.focus_next(cx) } else { window.focus_prev(cx) };
+        let trap = if self.run_menu.is_some() {
+            Some(Trap::Menu)
+        } else if self.auto_review_open {
+            Some(Trap::Card)
+        } else if self.net_modal.get() {
+            Some(Trap::Panel)
+        } else {
+            None
+        };
+        let Some((trap, inside)) = trap.and_then(|t| trap_focus(t).map(|h| (t, h))) else { return step(window, cx) };
+        let start = window.focused(cx);
+        if self.menu_return.is_none() && !start.as_ref().is_some_and(|at| inside.contains(at, window)) {
+            self.menu_return = start.clone();
+        }
+        let mut seen: Vec<gpui::FocusHandle> = Vec::new();
+        loop {
+            step(window, cx);
+            let Some(at) = window.focused(cx) else { break };
+            if inside.contains(&at, window) {
+                return cx.notify();
+            }
+            // Around the whole window without a stop inside.
+            if seen.contains(&at) {
+                break;
+            }
+            seen.push(at);
+        }
+        match &start {
+            Some(at) => window.focus(at, cx),
+            None => window.blur(cx),
+        }
+        match trap {
+            Trap::Menu => self.run_menu = None,
+            Trap::Card => self.auto_review_open = false,
+            Trap::Panel => return,
+        }
+        self.menu_return = None;
+        step(window, cx);
+        cx.notify();
     }
 
     fn dismiss_transient_controls(&mut self) {
@@ -1485,8 +1611,29 @@ impl Shell {
 
     pub fn say(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         (self.toast_held, self.toast_copied, self.toast_confirm) = (false, false, false);
-        self.toast = Some(Toast { text: text.into(), at: now(), failed: false, fix: None });
+        self.toast = Some(Toast { text: text.into(), at: now(), failed: false, fix: None, open: None });
         cx.notify();
+    }
+
+    /// The state of the task a comment was filed as, when `sent` names a task of that project.
+    pub fn filed_task(&self, project: &str, sent: &str) -> Option<TaskState> {
+        let shared = self.shared().clone();
+        let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+        let p = world.projects.iter().find(|p| p.name == project)?;
+        p.tasks.iter().find(|t| t.id == sent).map(|t| t.state)
+    }
+
+    /// Says what was made, with a button that opens it.
+    pub fn say_made(&mut self, text: impl Into<SharedString>, made: Made, cx: &mut Context<Self>) {
+        self.say(text, cx);
+        self.toast_opens(made);
+    }
+
+    /// Gives the alert on screen a button that opens what the command made.
+    fn toast_opens(&mut self, made: Made) {
+        if let Some(toast) = self.toast.as_mut().filter(|t| !t.failed) {
+            toast.open = Some(made);
+        }
     }
 
     pub fn warn(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -1500,7 +1647,7 @@ impl Shell {
         // Keep the hint and resolve it against fresh status at render time.
         let fix = fix_for(output, dir);
         (self.toast_held, self.toast_copied, self.toast_confirm) = (false, false, false);
-        self.toast = Some(Toast { text: text.into(), at: now(), failed: true, fix });
+        self.toast = Some(Toast { text: text.into(), at: now(), failed: true, fix, open: None });
         cx.notify();
     }
 
@@ -1514,7 +1661,8 @@ impl Shell {
         let project = self.scope.project.clone().or_else(|| self.restore_project.as_ref().map(|p| p.0.clone())).unwrap_or_default();
         let needs = self.needs_kind.and_then(|kind| views::needs::KINDS.iter().find(|k| k.0 == kind)).map(|k| k.1).unwrap_or("");
         format!(
-            "page={:?}\nproject={project}\ngroup={:?}\nbacklog={}\ndays={}\nzoom={}\nneeds={needs}\nlabels={}\nhelpers={}\nboxes={}\nwindow={x:.0},{y:.0},{w:.0},{h:.0}\ndock={:.0}\n",
+            "list={}\npage={:?}\nproject={project}\ngroup={:?}\nbacklog={}\ndays={}\nzoom={}\nneeds={needs}\nlabels={}\nhelpers={}\nboxes={}\nwindow={x:.0},{y:.0},{w:.0},{h:.0}\ndock={:.0}\n",
+            if self.wide_diff { "hidden" } else { "shown" },
             self.page,
             self.task_group,
             self.show_backlog,
@@ -1572,7 +1720,7 @@ impl Shell {
     }
 
     /// The drafts and the comments on forks that were not sent, as the file keeps them.
-    fn drafts_text(&self) -> String {
+    pub fn drafts_text(&self, cx: &App) -> String {
         let mut drafts: Vec<serde_json::Value> =
             self.drafts.iter().map(|(key, (text, files))| serde_json::json!({"at": key, "text": text, "files": files})).collect();
         drafts.sort_by_key(|d| d["at"].as_str().unwrap_or("").to_string());
@@ -1585,13 +1733,36 @@ impl Shell {
             }
         }
         comments.sort_by_key(|c| format!("{}\t{}\t{}\t{:08}", c["project"], c["fork"], c["file"], c["line"].as_u64().unwrap_or(0)));
-        serde_json::to_string_pretty(&serde_json::json!({"drafts": drafts, "comments": comments, "rounds": self.review_rounds.iter().map(|((project, fork), at)| serde_json::json!({"project": project, "fork": fork, "at": at})).collect::<Vec<_>>()})).unwrap_or_default()
+        // Task forms not saved yet, the open one as it is now.
+        let live = self.creating.then(|| self.task_draft(cx)).filter(|d| d.has_content());
+        let editing = self.editing_draft();
+        let mut forms: Vec<&TaskDraft> =
+            self.task_drafts.iter().enumerate().filter_map(|(at, d)| if editing == Some(at) { live.as_ref() } else { Some(d) }).collect();
+        if editing.is_none() {
+            forms.extend(live.as_ref());
+        }
+        let tasks: Vec<serde_json::Value> = forms
+            .into_iter()
+            .map(|d| {
+                serde_json::json!({
+                    "project": d.project, "destination": d.destination, "text": d.text, "labels": d.labels,
+                    "subtasks": d.subtasks, "files": d.files, "priority": d.priority, "backlog": d.backlog,
+                })
+            })
+            .collect();
+        serde_json::to_string_pretty(&serde_json::json!({"drafts": drafts, "tasks": tasks, "comments": comments, "rounds": self.review_rounds.iter().map(|((project, fork), at)| serde_json::json!({"project": project, "fork": fork, "at": at})).collect::<Vec<_>>()})).unwrap_or_default()
     }
 
     /// Reads the drafts file back: the message boxes' unsent text and the unsent fork comments.
-    fn restore_drafts(&mut self) {
-        let text = std::fs::read_to_string(live::state_file().with_file_name("drafts.json")).unwrap_or_default();
-        let Ok(kept) = serde_json::from_str::<serde_json::Value>(&text) else { return };
+    fn restore_drafts(&mut self, cx: &App) {
+        let text = std::fs::read_to_string(live::state_dir().join("drafts.json")).unwrap_or_default();
+        self.read_drafts(&text);
+        self.saved_drafts = self.drafts_text(cx);
+    }
+
+    /// Takes in what `drafts_text` wrote.
+    pub fn read_drafts(&mut self, text: &str) {
+        let Ok(kept) = serde_json::from_str::<serde_json::Value>(text) else { return };
         for d in kept["drafts"].as_array().into_iter().flatten() {
             let (Some(at), Some(said)) = (d["at"].as_str(), d["text"].as_str()) else { continue };
             let files = d["files"]
@@ -1601,6 +1772,31 @@ impl Shell {
                 .filter_map(|f| Some((f.get(0)?.as_str()?.to_string(), f.get(1)?.as_str()?.to_string())))
                 .collect();
             self.drafts.insert(at.to_string(), (said.to_string(), files));
+        }
+        let strings = |v: &serde_json::Value| -> Vec<String> { v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect() };
+        let start = std::time::Instant::now();
+        for (i, d) in kept["tasks"].as_array().into_iter().flatten().enumerate() {
+            let draft = TaskDraft {
+                // Each draft is told apart by when it opened, so no two may share an instant.
+                opened: start + std::time::Duration::from_nanos(i as u64 + 1),
+                project: d["project"].as_str().map(String::from),
+                destination: d["destination"].as_array().and_then(|a| Some((a.first()?.as_str()?.to_string(), a.get(1)?.as_str()?.to_string()))),
+                text: strings(&d["text"]),
+                labels: strings(&d["labels"]),
+                subtasks: strings(&d["subtasks"]),
+                files: strings(&d["files"]).into_iter().map(std::path::PathBuf::from).collect(),
+                priority: match d["priority"].as_str() {
+                    Some("low") => "low",
+                    Some("high") => "high",
+                    _ => "",
+                },
+                backlog: d["backlog"].as_bool().unwrap_or(false),
+            };
+            // Reading the same file again adds nothing.
+            let same = |d: &TaskDraft| TaskDraft { opened: draft.opened, ..d.clone() } == draft;
+            if draft.has_content() && !self.task_drafts.iter().any(same) {
+                self.task_drafts.push(draft);
+            }
         }
         for r in kept["rounds"].as_array().into_iter().flatten() {
             if let (Some(project), Some(fork), Some(at)) = (r["project"].as_str(), r["fork"].as_str(), r["at"].as_str()) {
@@ -1634,7 +1830,12 @@ impl Shell {
                 })
                 .collect();
             // Its row is found again when the fork's diff is read.
-            self.comments.entry(Landing::Fork { project: project.to_string(), name: name.to_string() }).or_default().push(Comment {
+            let list = self.comments.entry(Landing::Fork { project: project.to_string(), name: name.to_string() }).or_default();
+            // An agent's note saved more than once, before notes were matched without their line.
+            if c["noted"].as_bool().unwrap_or(false) && list.iter().any(|k| k.noted && k.file == file && k.text == said) {
+                continue;
+            }
+            list.push(Comment {
                 row: None,
                 file: file.to_string(),
                 line: c["line"].as_u64().unwrap_or(0) as u32,
@@ -1653,13 +1854,12 @@ impl Shell {
             });
         }
         // Older unscoped drafts stay in the file. They have no safe destination.
-        self.saved_drafts = self.drafts_text();
     }
 
     /// Shows what the last window showed, and keeps this one's state from now on.
     pub fn restore_last(&mut self, cx: &mut Context<Self>) {
         self.remember = true;
-        self.restore_drafts();
+        self.restore_drafts(cx);
         let text = std::fs::read_to_string(live::state_file()).unwrap_or_default();
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
             match key {
@@ -1681,6 +1881,7 @@ impl Shell {
                 "needs" => self.needs_kind = views::needs::KINDS.iter().find(|k| k.1 == value).map(|k| k.0),
                 "labels" => self.task_labels = value.split('\t').filter(|l| !l.is_empty()).map(String::from).collect(),
                 "helpers" => self.show_helpers = value == "true",
+                "list" => self.wide_diff = value == "hidden",
                 "boxes" => self.box_open = value.split('\t').filter(|b| !b.is_empty()).map(String::from).collect(),
                 _ => {}
             }
@@ -1715,9 +1916,9 @@ impl Shell {
         }
         // What is typed and not sent, and comments not sent, outlive the window.
         self.stash_drafts(cx);
-        let drafts = self.drafts_text();
+        let drafts = self.drafts_text(cx);
         if drafts != self.saved_drafts {
-            let file = live::state_file().with_file_name("drafts.json");
+            let file = live::state_dir().join("drafts.json");
             if let Some(dir) = file.parent() {
                 let _ = std::fs::create_dir_all(dir);
             }
@@ -1866,14 +2067,18 @@ impl Shell {
                 .relative()
                 .flex_none()
                 .child(
-                    div()
-                        .id(menu)
+                    action(menu)
                         .size(px(24.))
                         .flex()
                         .items_center()
                         .justify_center()
                         .rounded(px(6.))
                         .when(open, |d| d.bg(theme::white(0.08)))
+                        // The keyboard opens it with a press; Tab then walks the card.
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.run_menu = if this.run_menu == Some(menu) { None } else { Some(menu) };
+                            cx.notify();
+                        }))
                         // One card for the pointer: the figures and what can be done about them. It
                         // stays while the pointer is on the ring or on the card.
                         .on_hover(cx.listener(move |this, inside: &bool, _, cx| this.context_hover(menu, false, *inside, cx)))
@@ -2064,6 +2269,55 @@ impl Shell {
         self.show_console(console, cx);
     }
 
+    /// Opens a terminal tab that shows what a Sign or a Push prints, as it runs. Closing the tab
+    /// loses the output and stops nothing.
+    fn op_console(&mut self, op: &Arc<Op>, dir: &str, cx: &mut Context<Self>) {
+        let what = if op.kind == OpKind::Sign { "Sign" } else { "Push" };
+        let label = match op.projects.len() {
+            0 | 1 => format!("{what} · {}", op.project),
+            n => format!("{what} · {n} branches"),
+        };
+        if let Some(old) = self.consoles.iter().find(|c| c.pid == 0 && c.label == label).cloned() {
+            self.remove_console(&old);
+        }
+        let console = Arc::new(Console {
+            label,
+            title: if op.kind == OpKind::Sign { "coop sign".into() } else { "coop sign, then git push".into() },
+            text: Default::default(),
+            follows: true,
+            keys: std::sync::Mutex::new(None),
+            pid: 0,
+            dir: dir.to_string(),
+            stops: None,
+        });
+        let (text, op) = (console.text.clone(), op.clone());
+        std::thread::spawn(move || {
+            let mut shown = 0;
+            loop {
+                let (fresh, exit) = {
+                    let state = op.state.lock().unwrap_or_else(|e| e.into_inner());
+                    (state.lines[shown.min(state.lines.len())..].to_vec(), state.exit)
+                };
+                shown += fresh.len();
+                let mut text = text.lock().unwrap_or_else(|e| e.into_inner());
+                for line in &fresh {
+                    text.feed(line);
+                    text.feed("\n");
+                }
+                // Lines and the exit are read together, so nothing printed last is left out.
+                if let Some(code) = exit {
+                    text.exit = Some(code);
+                    text.revision = text.revision.wrapping_add(1);
+                    return;
+                }
+                drop(text);
+                std::thread::sleep(Duration::from_millis(80));
+            }
+        });
+        self.consoles.push(console.clone());
+        self.show_console(console, cx);
+    }
+
     /// A task's title, for a tab that names the task.
     fn task_title(&self, project: &str, id: &str) -> String {
         let shared = self.shared().clone();
@@ -2084,9 +2338,18 @@ impl Shell {
         cx.notify();
     }
 
+    /// Closes every terminal tab.
+    pub fn close_consoles(&mut self, cx: &mut Context<Self>) {
+        for console in self.consoles.clone() {
+            self.remove_console(&console);
+        }
+        cx.notify();
+    }
+
     /// Takes a console off the tabs. One still running is stopped, with what it started.
     fn remove_console(&mut self, console: &Arc<Console>) {
-        if console.text.lock().unwrap_or_else(|e| e.into_inner()).exit.is_none() {
+        // A console that only shows a Sign or a Push has no command of its own to stop.
+        if console.pid > 0 && console.text.lock().unwrap_or_else(|e| e.into_inner()).exit.is_none() {
             // SAFETY: the command leads a session of its own, so its negated id names its group.
             unsafe { libc::kill(-console.pid, libc::SIGTERM) };
         }
@@ -2423,7 +2686,7 @@ impl Shell {
                     .child(dot)
                     .child(icon(if matches!(tab, StripTab::Fork(_)) { "branch" } else { "tasks" }, 12., theme::muted()))
                     .child(div().min_w_0().truncate().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(if open { theme::text() } else { theme::muted() }).child(label))
-                    .child(action(("talk-tab-close", i)).size(px(18.)).flex().flex_none().items_center().justify_center().rounded(px(5.)).hover(|s| s.bg(theme::white(0.12))).tooltip(tip("Stops this agent and takes the tab away. The conversation stays, and your next message starts the agent again.")).child(icon("x", 11., theme::muted())).on_click(cx.listener(move |_, _, _, cx| {
+                    .child(remover(("talk-tab-close", i)).size(px(18.)).flex().flex_none().items_center().justify_center().rounded(px(5.)).hover(|s| s.bg(theme::white(0.12))).tooltip(tip("Stops this agent and takes the tab away. The conversation stays, and your next message starts the agent again.")).child(icon("x", 11., theme::muted())).on_click(cx.listener(move |_, _, _, cx| {
                         cx.stop_propagation();
                         rest.put_away();
                         cx.notify();
@@ -2485,7 +2748,7 @@ impl Shell {
                     .when(exit.is_some() || console.follows, |d| {
                         let gone = console.clone();
                         d.child(
-                            action(("console-tab-close", i))
+                            remover(("console-tab-close", i))
                                 .size(px(18.))
                                 .flex()
                                 .flex_none()
@@ -2701,6 +2964,8 @@ impl Shell {
             .flex_col()
             .child(div().flex_none().w_full().child(self.console_text.clone()))
             .scrolled(&self.scroll_on("console-output", &self.console_scroll));
+        let arrows = scroll.log_arrows(0, text.completed, cx);
+        let output = div().flex_1().min_h_0().relative().flex().flex_col().child(output).children(arrows);
         Some(
             div()
                 .map(|d| if self.dock_full { d.flex_1().min_h_0() } else { d.h(px(self.dock_h)).flex_none() })
@@ -2734,7 +2999,6 @@ impl Shell {
                                 .child(console.title.clone()),
                         )
                         .child(state)
-                        .children(scroll.jump_button(text.completed, cx))
                         .when(at_work, |d| {
                             d.child(
                                 button("stop-console-loop", "Stop loop", false)
@@ -2886,8 +3150,8 @@ impl Shell {
             shared.poke.store(true, Ordering::Relaxed);
             let _ = this.update(cx, |this, cx| match result {
                 Some(out) if out.status.success() => {
-                    then(this, cx);
-                    this.say(done, cx)
+                    this.say(done, cx);
+                    then(this, cx)
                 }
                 Some(out) => {
                     let said = command_failure(&out.stdout, &out.stderr)
@@ -2964,16 +3228,75 @@ impl Shell {
         }
         let Some(dir) = self.project_path(project) else { return };
         // The fork's conversation agent runs in a box that holds the fork's folder: it ends first.
-        if let Some(thread) = self.fork_threads.remove(&(project.to_string(), name.to_string())) {
+        // What was said stays until the fork is really gone.
+        let key = (project.to_string(), name.to_string());
+        let thread = self.fork_threads.get(&key).cloned();
+        if let Some(thread) = &thread {
             thread.close();
         }
-        self.run_then(
-            dir,
-            vec!["coop".into(), "fork".into(), "rm".into(), name.to_string(), "--force".into(), "--yes".into()],
-            done,
-            leave,
-            cx,
-        );
+        self.say(format!("Discarding fork {name}…"), cx);
+        let (shared, at, name) = (self.live.clone(), dir.clone(), name.to_string());
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    // The closed agent's box needs a moment to stop.
+                    for _ in 0..40 {
+                        if thread.as_ref().is_none_or(|t| t.state() == crate::acp::State::Off || matches!(t.state(), crate::acp::State::Failed(_))) {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(250));
+                    }
+                    let coop = |args: &[&str]| {
+                        std::process::Command::new(live::find("coop"))
+                            .args(args)
+                            .current_dir(&dir)
+                            .env("PATH", live::child_path())
+                            .env("NO_COLOR", "1")
+                            .stdin(std::process::Stdio::null())
+                            .output()
+                            .ok()
+                    };
+                    let rm = || coop(&["fork", "rm", &name, "--force", "--yes"]);
+                    let out = rm()?;
+                    if out.status.success() {
+                        return Some(out);
+                    }
+                    // coop refuses while a box still has the fork open, and names the command that
+                    // stops each one. The person already agreed to stop its work, so do that and retry.
+                    let said = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+                    let ids: Vec<String> = said
+                        .split("coop stop ")
+                        .skip(1)
+                        .filter_map(|rest| rest.split_whitespace().next())
+                        .filter(|id| id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+                        .map(String::from)
+                        .collect();
+                    if ids.is_empty() {
+                        return Some(out);
+                    }
+                    for id in &ids {
+                        coop(&["stop", id]);
+                    }
+                    rm()
+                })
+                .await;
+            shared.poke.store(true, Ordering::Relaxed);
+            let _ = this.update(cx, |this, cx| match result {
+                Some(out) if out.status.success() => {
+                    this.fork_threads.remove(&key);
+                    leave(this, cx);
+                    this.say(done, cx);
+                }
+                Some(out) => {
+                    let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+                    let said = command_failure(&out.stdout, &out.stderr).map(|l| plain_line(&l)).unwrap_or_else(|| "coop could not delete the fork.".into());
+                    this.say_failed(said, &at, &all, cx);
+                }
+                None => this.warn("Could not run coop.", cx),
+            });
+        })
+        .detach();
     }
 
     /// Opens the end of a container's log and keeps it current while it is
@@ -5000,11 +5323,15 @@ impl Shell {
         };
         let argv: Vec<String> = ["coop", "fork", fork, &target, "-d"].into_iter().map(String::from).chain(flags).collect();
         let (at, name, label) = (dir.clone(), fork.to_string(), format!("Fork loop · {count} tasks · {project}"));
+        let made_in = project.to_string();
         self.run_then(
             dir,
             argv,
             format!("Fork {fork} started on {count} tasks"),
-            move |this, cx| this.console(&label, &at, &["coop".into(), "fork".into(), "logs".into(), name, "--follow".into()], true, cx),
+            move |this, cx| {
+                this.toast_opens(Made::Fork { project: made_in, name: name.clone() });
+                this.console(&label, &at, &["coop".into(), "fork".into(), "logs".into(), name, "--follow".into()], true, cx)
+            },
             cx,
         );
         true
@@ -5405,7 +5732,13 @@ impl Shell {
                 self.drafts.insert(note, draft);
             }
         }
+        // An unpushed commit belongs to its branch wherever it was opened from.
+        let unpushed = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            world.project(project).and_then(|p| p.branch.as_ref()).is_some_and(|b| b.ahead.iter().any(|c| c.sha == sha))
+        };
         self.commit_from = match &self.landing {
+            _ if unpushed => Some(project.to_string()),
             Some(Landing::Branch { project }) => Some(project.clone()),
             Some(Landing::Commit { .. }) => self.commit_from.take(),
             _ => None,
@@ -5542,7 +5875,8 @@ impl Shell {
         }
         self.page = Page::Network;
         self.activity.open = true;
-        self.activity.view = views::activity::View { hosts, history: false };
+        // All of the project's history, by host, unless it was opened from one run.
+        self.activity.view = views::activity::View { hosts, history: !record };
         self.activity.reset_filters(cx);
         self.read_activity(false, cx);
         cx.notify();
@@ -5690,6 +6024,35 @@ impl Shell {
 
     /// The rows the pointer has marked for a comment: a drag in progress,
     /// or the lines the open comment field is about.
+    /// The line the keyboard is on in the open diff: the one the arrows moved to, or the first
+    /// one in view.
+    pub fn line_cursor(&self) -> Option<usize> {
+        let lines = self.diff_lines.borrow();
+        self.line_at.get().filter(|at| lines.contains(at)).or_else(|| {
+            let top = self.diff_top.get().unwrap_or(0);
+            lines.iter().copied().find(|row| *row >= top).or(lines.first().copied())
+        })
+    }
+
+    /// Up and Down in the focused diff.
+    pub fn step_line(&mut self, by: isize, cx: &mut Context<Self>) {
+        let lines = self.diff_lines.borrow().clone();
+        let Some(at) = self.line_cursor().and_then(|row| lines.iter().position(|r| *r == row)) else { return };
+        // The first press shows where the keyboard is; the next ones move.
+        let to = if self.line_at.get().is_none() { at } else { (at as isize + by).clamp(0, lines.len() as isize - 1) as usize };
+        self.line_at.set(Some(lines[to]));
+        self.line_reveal.set(Some(lines[to]));
+        cx.notify();
+    }
+
+    /// Return in the focused diff: a comment on the line the keyboard is on.
+    pub fn comment_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(row) = self.line_cursor() {
+            self.line_at.set(Some(row));
+            self.comment_span(row, row, window, cx);
+        }
+    }
+
     pub fn marked_rows(&self) -> Option<(usize, usize)> {
         if let (Some((anchor, to)), Some(rows)) = (self.selecting, self.open_rows()) {
             return Some(span(&rows, anchor, to));
@@ -5883,7 +6246,9 @@ impl Shell {
                 if line.id == 0 {
                     let Some((file, at)) = line.place.rsplit_once(':') else { continue };
                     let at: u32 = at.parse().unwrap_or(0);
-                    if comments.iter().any(|c| c.noted && c.file == file && c.line == at && c.text == line.text) {
+                    // The same note, wherever its line has moved to since: the conversation is read
+                    // whole each time, and a stored note follows its line as the diff changes.
+                    if comments.iter().any(|c| c.noted && c.file == file && c.text == line.text) {
                         continue;
                     }
                     let id = comments.iter().map(|c| c.id).max().unwrap_or(0) + 1;
@@ -5980,27 +6345,42 @@ impl Shell {
     /// to read it in, and its findings, which land on their lines for the person to send on
     /// or dismiss. It changes nothing.
     pub fn first_read(&mut self, cx: &mut Context<Self>) {
-        if let Some(Landing::Fork { project, .. }) = self.landing.clone() {
-            self.use_picks_of(4, &project);
-        }
-        let (Some(Landing::Fork { project, name }), Some(review)) = (self.landing.clone(), self.review.clone()) else { return };
-        let key = (project.clone(), name.clone());
+        let Some(key) = self.landing.clone() else { return };
+        // A fork, or a commit that already shipped: both have a diff to read and lines to comment on.
+        let (project, what, diff) = match &key {
+            Landing::Fork { project, name } => {
+                // A fork's review says what it merges into. A commit has no such review.
+                let Some(review) = self.review.clone() else { return };
+                let into = if review.into.is_empty() { "main" } else { review.into.as_str() };
+                (project.clone(), format!("fork {name}"), format!("Its commits are in the branch review/{name}: read `git diff {into}...review/{name}`"))
+            }
+            Landing::Commit { project, sha } => {
+                let short: String = sha.chars().take(7).collect();
+                (project.clone(), format!("commit {short}"), format!("Read `git show {sha}`"))
+            }
+            Landing::Branch { .. } => return,
+        };
+        self.use_picks_of(4, &project);
         if self.first_reads.contains_key(&key) {
             return;
         }
         if self.mode == Mode::Demo {
             // Simulated: two findings on lines the fork added.
-            let landing = Landing::Fork { project, name };
+            let landing = key.clone();
             let rows = self.open_rows().unwrap_or_default();
             let comments = self.comments.entry(landing).or_default();
             let mut file = String::new();
             let mut found = 0;
+            // The first added line and one from the middle, whatever the diff's size.
+            let added = rows.iter().filter(|r| r.kind == RowKind::Add && r.new.is_some()).count();
+            let mut nth = 0;
             for row in rows.iter() {
                 if row.kind == RowKind::File {
                     file = row.text.clone();
                 }
                 let (true, Some(line)) = (row.kind == RowKind::Add, row.new) else { continue };
-                if line % 4 != 0 || found == 2 {
+                nth += 1;
+                if (nth != 1 && nth != added / 2 + 1) || found == 2 {
                     continue;
                 }
                 let id = comments.iter().map(|c| c.id).max().unwrap_or(0) + 1;
@@ -6032,7 +6412,7 @@ impl Shell {
             self.tab = Tab::Files;
             self.auto_review_open = false;
             self.review_ask.update(cx, |i, cx| i.set_text("", cx));
-            return self.say("Simulated: the super agent read the fork and found 2 things", cx);
+            return self.say(format!("Simulated: the super agent read {what} and found {found} {}", if found == 1 { "thing" } else { "things" }), cx);
         }
         let thread = match self.project_threads.get(&project).cloned() {
             Some(t) => t,
@@ -6061,17 +6441,16 @@ impl Shell {
             None => thread,
         };
         let wants = self.review_ask.read(cx).text().trim().to_string();
-        let into = if review.into.is_empty() { "main" } else { review.into.as_str() };
         let text = format!(
-            "Read fork {name} for me before I review it. Its commits are in the branch review/{name}: read `git diff {into}...review/{name}` and the files around what changed. Change nothing.\n\nAnswer with two or three sentences on what the fork changes and why, then the order to read its files in, naming the ones that are only mechanical. Then your findings, most serious first, in one fenced block named `review`, one line each:\n\n```review\nnote <file>:<line>: <what is wrong or risky, and what you would do>\n```\n\nThe line is the line in the new file, and it must be a line the fork added or changed. Report only real problems: a bug, a missed case, a risk, something that contradicts the task. No remarks on style. If you find nothing, say so and write no block."
+            "Read {what} for me before I review it. {diff} and the files around what changed. Change nothing.\n\nAnswer with two or three sentences on what it changes and why, then the order to read its files in, naming the ones that are only mechanical. Then your findings, most serious first, in one fenced block named `review`, one line each:\n\n```review\nnote <file>:<line>: <what is wrong or risky, and what you would do>\n```\n\nThe line is the line in the new file, and it must be a line it added or changed. Report only real problems: a bug, a missed case, a risk, something that contradicts the task. No remarks on style. If you find nothing, say so and write no block."
         );
         let text = if wants.is_empty() { text } else { format!("{text}\n\nWhat I want you to look at in particular: {wants}") };
         self.auto_review_open = false;
         self.review_ask.update(cx, |i, cx| i.set_text("", cx));
         self.first_reads.insert(key, thread.items().len());
         self.write_brief(&project, cx);
-        thread.send_as(text, crate::acp::Item::Coop(format!("Asked to read fork {name} first.")));
-        self.say(format!("{project}'s super agent is reading fork {name}. Its findings land on their lines."), cx);
+        thread.send_as(text, crate::acp::Item::Coop(format!("Asked to read {what} first.")));
+        self.say(format!("{project}'s super agent is reading {what}. Its findings land on their lines."), cx);
     }
 
     /// Puts a first read's findings on their lines, once the super agent has finished.
@@ -6080,10 +6459,10 @@ impl Shell {
             return;
         }
         use crate::markdown::Block;
-        let done: Vec<((String, String), usize, Arc<crate::acp::Thread>)> = self
+        let done: Vec<(Landing, usize, Arc<crate::acp::Thread>)> = self
             .first_reads
             .iter()
-            .filter_map(|(key, from)| self.project_threads.get(&key.0).filter(|t| !t.busy()).map(|t| (key.clone(), *from, t.clone())))
+            .filter_map(|(key, from)| self.project_threads.get(key.project()).filter(|t| !t.busy()).map(|t| (key.clone(), *from, t.clone())))
             .collect();
         for (key, from, thread) in done {
             let items = thread.items();
@@ -6104,13 +6483,13 @@ impl Shell {
                 .flatten()
                 .filter(|l| l.id == 0)
                 .collect();
-            let landing = Landing::Fork { project: key.0.clone(), name: key.1.clone() };
+            let landing = key.clone();
             let comments = self.comments.entry(landing.clone()).or_default();
             let mut found = 0;
             for note in notes {
                 let Some((file, at)) = note.place.rsplit_once(':') else { continue };
                 let at: u32 = at.parse().unwrap_or(0);
-                if comments.iter().any(|c| c.file == file && c.line == at && c.text == note.text) {
+                if comments.iter().any(|c| c.file == file && c.text == note.text) {
                     continue;
                 }
                 let id = comments.iter().map(|c| c.id).max().unwrap_or(0) + 1;
@@ -6143,7 +6522,12 @@ impl Shell {
                 1 => "found 1 thing".to_string(),
                 n => format!("found {n} things"),
             };
-            self.say(format!("The super agent read fork {} and {what}. Its summary is in its conversation.", key.1), cx);
+            let read = match &key {
+                Landing::Fork { name, .. } => format!("fork {name}"),
+                Landing::Commit { sha, .. } => format!("commit {}", sha.chars().take(7).collect::<String>()),
+                Landing::Branch { project } => project.clone(),
+            };
+            self.say(format!("The super agent read {read} and {what}. Its summary is in its conversation."), cx);
         }
     }
 
@@ -6457,11 +6841,12 @@ impl Shell {
                         self.demo.update(|w| id = demo::add_task(w, &project, &argv));
                     }
                     self.mark_sent(&landing, &id, &pending, Some(&note), cx);
-                    return self.say(done, cx);
+                    return self.say_made(done, Made::Task { project, id }, cx);
                 }
                 let Some(dir) = self.project_path(&project) else { return self.warn("That project's folder is not here any more.", cx) };
                 self.sending = true;
                 let shared = self.live.clone();
+                let reopened = reopens.then(|| argv.get(3).cloned()).flatten();
                 cx.spawn(async move |this, cx| {
                     let result = cx
                         .background_executor()
@@ -6482,13 +6867,17 @@ impl Shell {
                         match result {
                             Ok(out) if out.status.success() => {
                                 // --json prints the new task's id on stdout.
-                                let id = serde_json::from_slice::<serde_json::Value>(&out.stdout)
+                                let made = serde_json::from_slice::<serde_json::Value>(&out.stdout)
                                     .ok()
                                     .and_then(|v| v.get("id").and_then(|id| id.as_str()).map(String::from))
-                                    .unwrap_or_else(|| "a new task".into());
+                                    .or(reopened);
+                                let id = made.clone().unwrap_or_else(|| "a new task".into());
                                 this.mark_sent(&landing, &id, &pending, Some(&note), cx);
                                 shared.poke.store(true, Ordering::Relaxed);
-                                this.say(done, cx);
+                                match made {
+                                    Some(id) => this.say_made(done, Made::Task { project, id }, cx),
+                                    None => this.say(done, cx),
+                                }
                             }
                             Ok(out) => {
                                 let said = String::from_utf8_lossy(if out.stderr.is_empty() { &out.stdout } else { &out.stderr })
@@ -6654,7 +7043,20 @@ impl Shell {
     }
 
     /// Opens a project's branch: the commits its upstream does not have.
+    /// Folds or opens a branch's unpushed commits in the Review list; `all` lists every one.
+    pub fn show_branch_rows(&mut self, project: &str, rows: Option<usize>, cx: &mut Context<Self>) {
+        match rows {
+            Some(n) => self.branch_rows.insert(project.to_string(), n),
+            None => self.branch_rows.remove(project),
+        };
+        cx.notify();
+    }
+
     pub fn open_branch(&mut self, project: &str, cx: &mut Context<Self>) {
+        // Opening a folded branch shows its commits again.
+        if self.branch_rows.get(project) == Some(&0) {
+            self.branch_rows.remove(project);
+        }
         self.dismiss_transient_controls();
         self.clear_network_panel();
         self.stash_drafts(cx);
@@ -6800,7 +7202,9 @@ impl Shell {
             if !matches!(&self.landing, Some(Landing::Branch { project: open }) if projects.contains(open)) {
                 self.select_landing(Landing::Branch { project: project.clone() }, cx);
             }
-            self.tab = Tab::Activity;
+            self.tab = Tab::Summary;
+            let dir = self.project_path(&project).unwrap_or_default();
+            self.op_console(&op, &dir, cx);
         }
         if self.mode == Mode::Demo {
             let shared = self.demo.clone();
@@ -7360,33 +7764,123 @@ impl Shell {
             destination: self.create_destination.clone(),
             text: self.create_inputs.iter().chain([&self.subtask_input, &self.label_input]).map(|i| i.read(cx).text()).collect(),
             labels: self.create_labels.clone(),
-            subtasks: self.create_subtasks.clone(),
+            subtasks: self.create_subtasks.iter().filter(|s| !s.trim().is_empty()).cloned().collect(),
             files: self.create_files.clone(),
             priority: self.create_priority,
             backlog: self.create_backlog,
         }
     }
 
-    pub fn hidden_draft(&self) -> Option<&str> {
-        if self.creating {
-            return None;
+    /// The task forms left unsaved, as their cards in the Todo or Backlog column show them. The
+    /// form open now is one of them as soon as anything is written in it.
+    pub fn draft_cards(&self, cx: &App) -> Vec<DraftCard> {
+        let live = self.creating.then(|| self.task_draft(cx)).filter(|d| d.has_content());
+        let editing = self.editing_draft();
+        let mut cards: Vec<(usize, bool, &TaskDraft)> = Vec::new();
+        for (at, d) in self.task_drafts.iter().enumerate() {
+            match (&live, editing == Some(at)) {
+                (Some(live), true) => cards.push((at, true, live)),
+                (None, true) => {}
+                (_, false) => cards.push((at, false, d)),
+            }
         }
-        self.task_drafts.last().map(|d| d.project.as_deref().unwrap_or("Choose project"))
+        if let (Some(live), None) = (&live, editing) {
+            cards.push((self.task_drafts.len(), true, live));
+        }
+        cards
+            .into_iter()
+            .map(|(at, open, d)| {
+                let text = |i: usize| d.text.get(i).map(|t| t.trim().to_string()).unwrap_or_default();
+                // Without a title, the first line of whatever else was written.
+                let summary = (1..4).map(text).find(|t| !t.is_empty()).map(|t| t.lines().next().unwrap_or_default().to_string()).unwrap_or_default();
+                // What is typed in the subtask and label fields counts before it is added.
+                let mut labels = d.labels.clone();
+                if !text(5).is_empty() && !labels.contains(&text(5)) {
+                    labels.push(text(5));
+                }
+                DraftCard {
+                    at,
+                    open,
+                    project: d.project.clone(),
+                    backlog: d.backlog,
+                    title: text(0),
+                    summary,
+                    labels,
+                    subtasks: d.subtasks.len() + usize::from(!text(4).is_empty()),
+                    files: d.files.len(),
+                    priority: d.priority,
+                }
+            })
+            .collect()
     }
 
-    fn hide_create(&mut self, cx: &mut Context<Self>) {
+    /// The stored draft the open form was made from, by the moment it was first opened.
+    fn editing_draft(&self) -> Option<usize> {
+        self.creating.then(|| self.task_drafts.iter().position(|d| d.opened == self.draft_opened)).flatten()
+    }
+
+    /// Adds what the subtask field holds to the form's list, and empties the field for the next.
+    /// Opens a saved subtask for rewriting in its own row.
+    pub fn edit_subtask(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_subtask_edit(cx);
+        let Some(text) = self.create_subtasks.get(at).cloned() else { return };
+        self.subtask_edit.update(cx, |i, cx| i.set_text(&text, cx));
+        self.subtask_editing = Some(at);
+        window.focus(&self.subtask_edit.read(cx).focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// Closes the row being rewritten. A subtask left empty is removed.
+    pub fn end_subtask_edit(&mut self, cx: &mut Context<Self>) {
+        if self.subtask_editing.take().is_some() {
+            self.create_subtasks.iter_mut().for_each(|s| *s = s.trim().to_string());
+            self.create_subtasks.retain(|s| !s.is_empty());
+            cx.notify();
+        }
+    }
+
+    pub fn add_subtask(&mut self, cx: &mut Context<Self>) {
+        let text = self.subtask_input.read(cx).text().trim().to_string();
+        if !text.is_empty() {
+            self.create_subtasks.push(text);
+            self.subtask_input.update(cx, |i, cx| i.set_text("", cx));
+        }
+        cx.notify();
+    }
+
+    /// Throws one unsaved task form away. The open form's own card closes the form.
+    pub fn discard_draft(&mut self, at: usize, cx: &mut Context<Self>) {
+        if self.creating && (self.editing_draft() == Some(at) || (self.editing_draft().is_none() && at == self.task_drafts.len())) {
+            return self.discard_create(cx);
+        }
+        if at < self.task_drafts.len() {
+            self.task_drafts.remove(at);
+        }
+        cx.notify();
+    }
+
+    /// The form's Cancel: the form closes and its draft is thrown away.
+    pub fn discard_create(&mut self, cx: &mut Context<Self>) {
+        if self.creating {
+            let opened = self.draft_opened;
+            self.task_drafts.retain(|d| d.opened != opened);
+        }
+        self.cancel_task(cx);
+    }
+
+    pub fn hide_create(&mut self, cx: &mut Context<Self>) {
         if !self.creating {
             return;
         }
         let draft = self.task_draft(cx);
-        if draft.text.iter().any(|s| !s.is_empty())
-            || !draft.files.is_empty()
-            || !draft.labels.is_empty()
-            || !draft.subtasks.is_empty()
-            || draft.backlog
-            || !draft.priority.is_empty()
-        {
-            self.task_drafts.push(draft);
+        // The draft it was opened from keeps its place; an emptied one goes.
+        match (self.editing_draft(), draft.has_content()) {
+            (Some(at), true) => self.task_drafts[at] = draft,
+            (Some(at), false) => {
+                self.task_drafts.remove(at);
+            }
+            (None, true) => self.task_drafts.push(draft),
+            (None, false) => {}
         }
         self.cancel_task(cx);
     }
@@ -7402,7 +7896,7 @@ impl Shell {
             && !p.queues.iter().any(|(path, ok)| *ok && path == q)
         {
             drop(world);
-            return self.warn("That queue is no longer available.", cx);
+            return self.warn("That subproject is no longer available.", cx);
         }
         self.create_project = Some(name.to_owned());
         self.create_destination = p.preferred_queue(self.queue_choices.get(&p.path)).map(|q| (p.path.clone(), q));
@@ -7411,7 +7905,7 @@ impl Shell {
             let dir = p.path.clone();
             drop(world);
             if self.mode == Mode::Live {
-                let file = live::state_file().with_file_name("task-queues.json");
+                let file = live::config_dir().join("task-queues.json");
                 // Another window may have picked a queue in a different project.
                 if let Ok(data) = std::fs::read(&file)
                     && let Ok(saved) = serde_json::from_slice::<HashMap<String, String>>(&data)
@@ -7423,7 +7917,7 @@ impl Shell {
                     let _ = std::fs::create_dir_all(dir);
                 }
                 if crate::files::replace(&file, &serde_json::json!(self.queue_choices).to_string()).is_err() {
-                    self.warn("Could not remember the queue. This draft still uses it.", cx);
+                    self.warn("Could not remember the subproject. This draft still uses it.", cx);
                 }
             } else {
                 self.queue_choices.insert(dir, q.to_owned());
@@ -7453,16 +7947,17 @@ impl Shell {
         self.show_create(window, cx);
     }
 
-    pub fn resume_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.creating {
-            return;
-        }
-        let Some(d) = self.task_drafts.pop() else { return };
+    pub fn resume_task(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // Another form that is open goes to its own card first.
+        self.hide_create(cx);
+        let Some(d) = self.task_drafts.get(at).cloned() else { return };
+        // It stays in the list: its card stays on the board while it is open.
         self.draft_opened = d.opened;
         self.create_project = d.project;
         self.create_destination = d.destination;
         self.create_labels = d.labels;
         self.create_subtasks = d.subtasks;
+        self.subtask_editing = None;
         self.create_files = d.files;
         self.create_priority = d.priority;
         self.create_backlog = d.backlog;
@@ -7490,6 +7985,7 @@ impl Shell {
         self.create_project = None;
         self.create_destination = None;
         self.create_subtasks.clear();
+        self.subtask_editing = None;
         self.create_labels.clear();
         self.create_files.clear();
         self.create_priority = "";
@@ -7730,12 +8226,13 @@ impl Shell {
         if !self.creating {
             return;
         }
+        self.end_subtask_edit(cx);
         let Some(project) = self.create_project.clone() else { return };
         let destination = {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
             world.project(&project).and_then(|p| self.draft_queue(p).map(|q| (p.path.clone(), q.to_owned())))
         };
-        let Some((dir, queue)) = destination else { return self.warn("Choose an available task queue first.", cx) };
+        let Some((dir, queue)) = destination else { return self.warn("Choose an available subproject first.", cx) };
         if title.is_empty() {
             return self.warn("Give the task a title first.", cx);
         }
@@ -7805,6 +8302,9 @@ impl Shell {
                     }
                 }
             });
+            // The draft became the task.
+            let opened = self.draft_opened;
+            self.task_drafts.retain(|d| d.opened != opened);
             self.cancel_task(cx);
             self.say(done, cx);
             if !id.is_empty() {
@@ -7896,7 +8396,7 @@ impl Shell {
                 match said {
                     Ok((path, failure)) => {
                         // A card or a newer draft may have replaced the submitted one.
-                        this.task_drafts.retain(|d| *d != submitted);
+                        this.task_drafts.retain(|d| d.opened != submitted.opened);
                         if this.creating && this.task_draft(cx) == submitted {
                             let follow = this.page == Page::Tasks;
                             this.cancel_task(cx);
@@ -8327,11 +8827,15 @@ impl Shell {
         let mut argv = vec!["coop".into(), "fork".into(), name.clone(), target, "-d".into(), "--stop-after-review".into()];
         argv.extend(task_flags(id));
         let (at, fork, label) = (dir.clone(), name.clone(), format!("Fork loop · {} · {project}", self.task_title(project, id)));
+        let made_in = project.to_string();
         self.run_then(
             dir,
             argv,
             format!("Fork {name} started on the task"),
-            move |this, cx| this.console(&label, &at, &["coop".into(), "fork".into(), "logs".into(), fork, "--follow".into()], true, cx),
+            move |this, cx| {
+                this.toast_opens(Made::Fork { project: made_in, name: fork.clone() });
+                this.console(&label, &at, &["coop".into(), "fork".into(), "logs".into(), fork, "--follow".into()], true, cx)
+            },
             cx,
         );
     }
@@ -8610,11 +9114,15 @@ impl Shell {
         let name = fork_name_from_task(task_target(&first).1);
         let argv: Vec<String> = ["coop", "fork", &name, &target, "-d"].into_iter().map(String::from).chain(tasks).collect();
         let (at, fork, label) = (dir.clone(), name.clone(), format!("Fork loop · {count} tasks · {project}"));
+        let made_in = project.to_string();
         self.run_then(
             dir,
             argv,
             format!("Fork {name} started on {count} tasks"),
-            move |this, cx| this.console(&label, &at, &["coop".into(), "fork".into(), "logs".into(), fork, "--follow".into()], true, cx),
+            move |this, cx| {
+                this.toast_opens(Made::Fork { project: made_in, name: fork.clone() });
+                this.console(&label, &at, &["coop".into(), "fork".into(), "logs".into(), fork, "--follow".into()], true, cx)
+            },
             cx,
         );
     }
@@ -8688,6 +9196,26 @@ impl Shell {
 
     /// For `--shot --open-task`: shows the detail panel without a click.
     /// Opens the first task whose title holds the given words. For screenshots.
+    /// For a picture of how a real task folder reads: opens a task and shows that folder's files
+    /// in its panel.
+    pub fn show_task_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
+        let found = {
+            let shared = self.shared().clone();
+            let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            world.projects.iter().find_map(|p| p.tasks.iter().find(|t| t.state == TaskState::Todo).map(|t| (p.name.clone(), t.id.clone())))
+        };
+        if let Some((project, id)) = found {
+            self.open_task(&project, &id, cx);
+            // One file alone, such as a state.md, reads as the task's text.
+            self.docs = Some(if folder.ends_with(".md") {
+                TaskDocs { task: std::fs::read_to_string(folder).unwrap_or_default(), ..read_docs("") }
+            } else {
+                read_docs(folder)
+            });
+            cx.notify();
+        }
+    }
+
     pub fn open_task_titled(&mut self, title: &str, cx: &mut Context<Self>) {
         let found = {
             let shared = self.shared().clone();
@@ -8915,16 +9443,17 @@ impl Shell {
                     })
                     // Shown while the pointer is on the row: takes the project off the list.
                     .child(
-                        div()
-                            .id(("project-remove", i))
+                        action(("project-remove", i))
                             .size(px(18.))
                             .flex()
                             .flex_none()
                             .items_center()
                             .justify_center()
                             .rounded(px(5.))
-                            .invisible()
-                            .group_hover("project", |s| s.visible())
+                            // Drawn clear instead of hidden, so Tab can stop on it and show it.
+                            .opacity(0.)
+                            .group_hover("project", |s| s.opacity(1.))
+                            .focus_visible(|s| s.opacity(1.).border_1().border_color(theme::cyan()))
                             .hover(|s| s.bg(theme::white(0.12)))
                             .tooltip(tip("Remove from this list. The folder is not touched."))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -9112,6 +9641,14 @@ impl Shell {
                             .size(px(26.))
                             .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx))),
                     )
+                    // Review is the page with a list beside what is open; this hides the list.
+                    .when(self.page == Page::Review, |d| {
+                        d.child(
+                            icon_button("nav-list", "sidebar", if self.wide_diff { "Show the list  ⌘\\" } else { "Hide the list  ⌘\\" })
+                                .size(px(26.))
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_list(cx))),
+                        )
+                    })
                     .when(self.showing_activity(), |d| {
                         d.child(
                             action("network-root")
@@ -9147,6 +9684,20 @@ impl Render for Shell {
         let at = window.bounds();
         self.window_at.set((f32::from(at.origin.x), f32::from(at.origin.y), f32::from(at.size.width), f32::from(at.size.height)));
         self.focused = window.is_window_active();
+        if std::mem::take(&mut self.focus_subtask) {
+            window.focus(&self.subtask_input.read(cx).focus_handle(cx), cx);
+        }
+        // A menu or card closed while focus was inside it: focus goes back to what opened it.
+        if self.run_menu.is_none() && !self.auto_review_open
+            && let Some(back) = self.menu_return.take()
+        {
+            let lost = window.focused(cx).is_none_or(|at| {
+                [Trap::Menu, Trap::Card].into_iter().filter_map(trap_focus).any(|inside| inside.contains(&at, window))
+            });
+            if lost {
+                window.focus(&back, cx);
+            }
+        }
         self.track_place();
         self.watch_approval(cx);
         self.want_history(cx);
@@ -9233,6 +9784,7 @@ impl Render for Shell {
             .child({
                 let task_panel = self.page == Page::Tasks && views::tasks::has_detail(self, w);
                 let net_panel = self.page == Page::Network && views::network::has_side_panel(self, w);
+                self.net_modal.set(net_panel && !views::network::panel_fits(window));
                 let side = if task_panel || net_panel { PANEL_WIDTH } else { 0. };
                 // A drawer made to cover the page takes the page's place, title included.
                 let full = self.dock_full && (self.console.is_some() || self.agent_open.is_some());
@@ -9266,14 +9818,30 @@ impl Render for Shell {
             .when(self.page == Page::Review && !views::review::wide(self, w), |d| {
                 d.child(div().absolute().top_0().left(px(RAIL + views::review::LIST_W - 1.)).w(px(1.)).h(px(72.)).bg(theme::rule()))
             })
-            .when(self.page == Page::Network && !self.activity.open, |d| {
-                d.children(views::network::approval_panel(self, w, cx).map(|panel| side_panel("approval-panel").child(panel)))
+            // A window too narrow for the page and a side panel shows the panel alone: the page
+            // dims behind it, a press there closes the panel, and Tab stays in the panel.
+            .when(self.net_modal.get(), |d| {
+                d.child(
+                    div()
+                        .id("network-scrim")
+                        .occlude()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(px(RAIL))
+                        .right(px(PANEL_WIDTH))
+                        .bg(alpha(theme::bg(), 0.72))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.clear_network_panel();
+                            cx.notify();
+                        })),
+                )
             })
             .when(self.page == Page::Network && !self.activity.open, |d| {
-                d.children(views::network::blocked_panel(self, w, cx).map(|panel| side_panel("blocked-panel").child(panel)))
-            })
-            .when(self.page == Page::Network && !self.activity.open, |d| {
-                d.children(views::network::record_panel(self, w, cx).map(|panel| side_panel("record-panel").child(panel)))
+                let framed = |id: &'static str| side_panel(id).when_some(trap_focus(Trap::Panel).filter(|_| self.net_modal.get()), |d, focus| d.track_focus(&focus));
+                d.children(views::network::approval_panel(self, w, cx).map(|panel| framed("approval-panel").child(panel)))
+                    .children(views::network::blocked_panel(self, w, cx).map(|panel| framed("blocked-panel").child(panel)))
+                    .children(views::network::record_panel(self, w, cx).map(|panel| framed("record-panel").child(panel)))
             })
             .when_some(self.toast.clone(), |d, toast| {
                 let age = (now() - toast.at) as f32;
@@ -9356,6 +9924,21 @@ impl Render for Shell {
                                     )
                                 },
                             )
+                            .when_some(toast.open.clone(), |d, made| {
+                                let label = match &made {
+                                    Made::Task { .. } => "Open the task",
+                                    Made::Fork { .. } => "Open the fork",
+                                };
+                                d.child(button("toast-open", label, false).h(px(26.)).flex_none().on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.toast = None;
+                                        match &made {
+                                            Made::Task { project, id } => this.open_task(project, id, cx),
+                                            Made::Fork { project, name } => this.open_fork(project, name, cx),
+                                        }
+                                    },
+                                )))
+                            })
                             .when(toast.failed, |d| {
                                 let text = toast.text.to_string();
                                 let copied = self.toast_copied;
@@ -9403,6 +9986,15 @@ pub struct Toast {
     /// A command failed: it reads as an error and stays long enough to read.
     pub failed: bool,
     pub fix: Option<Fix>,
+    /// What the command made, opened on a press.
+    pub open: Option<Made>,
+}
+
+/// What an alert reports as made.
+#[derive(Clone)]
+pub enum Made {
+    Task { project: String, id: String },
+    Fork { project: String, name: String },
 }
 
 /// The command that settles a failure, run in the console on a press.
@@ -9421,6 +10013,8 @@ impl Toast {
     pub fn lasts(&self) -> Option<f64> {
         match (&self.fix, self.failed) {
             (Some(_), _) => None,
+            // Long enough to reach its button.
+            (None, false) if self.open.is_some() => Some(7.0),
             (None, true) => Some(8.0),
             (None, false) => Some(2.6),
         }
@@ -10011,7 +10605,7 @@ pub fn stat_tile(glyph: &str, label: &str, value: String, caption: String, chart
                 .child(figure(value).flex_none())
                 .child(div().flex_1().min_w_0().flex().justify_end().child(div().w_full().max_w(px(124.)).h(px(36.)).child(chart))),
         )
-        .when(!caption.is_empty(), |d| d.child(div().mt(px(6.)).text_size(px(12.5)).text_color(theme::muted()).truncate().child(caption)))
+        .when(!caption.is_empty(), |d| d.child(div().mt(px(6.)).text_size(px(12.5)).line_height(relative(1.4)).text_color(theme::muted()).child(caption)))
 }
 
 /// Stands where a figure will be while it is read: characters that keep changing.
@@ -10326,7 +10920,7 @@ fn read_run_choices() -> (Option<String>, HashMap<String, RunChoices>) {
 
 /// What was picked in each place, by its key: the file beside the window's other state.
 fn read_picks() -> HashMap<String, (String, RunChoices)> {
-    let text = std::fs::read_to_string(live::state_file().with_file_name("picks.json")).unwrap_or_default();
+    let text = std::fs::read_to_string(live::config_dir().join("picks.json")).unwrap_or_default();
     let Ok(serde_json::Value::Object(kept)) = serde_json::from_str::<serde_json::Value>(&text) else { return HashMap::new() };
     let field = |v: &serde_json::Value| v.as_str().filter(|f| !f.is_empty()).map(String::from);
     kept.into_iter().filter_map(|(key, v)| Some((key, (field(&v[0])?, (field(&v[1]), field(&v[2]), field(&v[3])))))).collect()
@@ -10337,7 +10931,7 @@ fn write_picks(picks: &HashMap<String, (String, RunChoices)>) {
         .iter()
         .map(|(key, (target, (account, model, effort)))| (key.clone(), serde_json::json!([target, account, model, effort])))
         .collect();
-    let path = live::state_file().with_file_name("picks.json");
+    let path = live::config_dir().join("picks.json");
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -10410,6 +11004,22 @@ struct Wheel {
 
 thread_local! {
     static WHEEL: Cell<Option<Wheel>> = const { Cell::new(None) };
+    static TRAPS: RefCell<Option<[gpui::FocusHandle; 3]>> = const { RefCell::new(None) };
+}
+
+/// What Tab stays inside while it is open: a menu, the automatic review's card, or a side panel
+/// that covers the page.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Trap {
+    Menu = 0,
+    Card = 1,
+    Panel = 2,
+}
+
+/// The focus handle the open menu, card or covering panel is drawn with, so Tab can tell what
+/// is inside it. Nothing before the window exists.
+pub fn trap_focus(trap: Trap) -> Option<gpui::FocusHandle> {
+    TRAPS.with(|t| t.borrow().as_ref().map(|all| all[trap as usize].clone()))
 }
 
 /// A wheel without phases (a mouse) ends its gesture with a pause this long. Chromium and Firefox
@@ -10484,21 +11094,68 @@ impl Scroll {
         self.log.get().filter(|l| l.paused).map(|l| total.saturating_sub(l.seen))
     }
 
-    pub fn jump_button(&self, total: usize, cx: &mut Context<Shell>) -> Option<Stateful<Div>> {
-        let count = self.paused_count(total)?;
-        let at = self.clone();
-        Some(
-            button(("jump-latest", Rc::as_ptr(&self.log) as usize), "Jump to latest", false)
-                .h(px(26.))
-                .when(count > 0, |d| {
-                    d.gap(px(6.))
-                        .child(num(format!("{count} new {}", if count == 1 { "line" } else { "lines" })).text_color(theme::amber()))
-                })
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    at.log.set(None);
-                    at.handle.scroll_to_bottom();
+    /// Arrows that float over a log's bottom right corner, as over a conversation: to the first
+    /// line, a page up, a page down and the newest line. The last one also follows the log again,
+    /// and carries a dot while lines have arrived since the log was scrolled up. They show only
+    /// when the log is longer than its area. The caller's area must be `relative`.
+    pub fn log_arrows(&self, key: usize, total: usize, cx: &mut Context<Shell>) -> Option<Div> {
+        let max = self.handle.max_offset().y;
+        if max <= px(2.) {
+            return None;
+        }
+        let y = self.handle.offset().y;
+        let (at_top, at_end) = (y > px(-1.), y < -max + px(1.));
+        let fresh = self.paused_count(total).unwrap_or(0);
+        let step = |id: &'static str, glyph: &'static str, says: &'static str, goes: bool, to: i8, cx: &mut Context<Shell>| {
+            let at = self.clone();
+            icon_button_if((id, key), glyph, says, goes).rounded_full().relative().when(goes, |d| {
+                d.on_click(cx.listener(move |_, _, _, cx| {
+                    let max = at.handle.max_offset().y;
+                    let page = at.handle.bounds().size.height * 0.9;
+                    let y = at.handle.offset().y;
+                    match to {
+                        2 => {
+                            at.log.set(None);
+                            at.handle.scroll_to_bottom();
+                        }
+                        _ => {
+                            let to = match to {
+                                -2 => px(0.),
+                                -1 => (y + page).min(px(0.)),
+                                _ => (y - page).max(-max),
+                            };
+                            at.handle.set_offset(point(at.handle.offset().x, to));
+                            at.rest.set(at.handle.offset());
+                            at.log_scrolled(-to);
+                        }
+                    }
                     cx.notify();
-                })),
+                }))
+            })
+        };
+        let newest = if fresh > 0 { "New lines below: the newest line" } else { "The newest line" };
+        Some(
+            div().absolute().bottom(px(12.)).right(px(22.)).child(
+                div()
+                    .id(("log-steps", key))
+                    .p(px(2.))
+                    .flex()
+                    .items_center()
+                    .gap(px(1.))
+                    .rounded_full()
+                    .bg(theme::raised())
+                    .border_1()
+                    .border_color(theme::white(0.14))
+                    .opacity(if fresh > 0 { 0.85 } else { 0.4 })
+                    .hover(|s| s.opacity(1.0))
+                    .occlude()
+                    .child(step("log-start", "chevrons-up", "The first line", !at_top, -2, cx))
+                    .child(step("log-prev", "chevron-up", "A page up", !at_top, -1, cx))
+                    .child(step("log-next", "chevron-down", "A page down", !at_end, 1, cx))
+                    .child(step("log-end", "chevrons-down", newest, !at_end || fresh > 0, 2, cx).when(fresh > 0, |d| {
+                        d.child(div().absolute().top(px(3.)).right(px(3.)).size(px(6.)).rounded_full().bg(theme::amber()))
+                    })),
+            ),
         )
     }
 
