@@ -64,7 +64,8 @@ carries a question, such as whether to create a Git repository. Put the
 question to the operator and add `--git-init` only on their yes. A ready plan
 can carry the `tools` question: the box cannot build the project's language.
 On the operator's yes, plan again with `--pin-tools`, which adds the pin to
-`.tool-versions` and the box Dockerfile to the changes. After a
+`.tool-versions` and the box Dockerfile to the changes; `--check` then names
+the `coop build` command a run waits for. After a
 successful apply, check that `differences` is empty. The desktop app shows the
 same preview on its setup page, so a project set up there needs none of this.
 

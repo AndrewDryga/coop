@@ -294,7 +294,8 @@ impl Shell {
             "first" => check.runtime = Runtime::Missing,
             "stopped" => check.runtime = Runtime::Stopped,
             "tools" => {
-                let detail = "The box has no Go toolchain. Coop can add golang 1.27.0 to .tool-versions and build the box from it.";
+                let detail = "The box has no Go toolchain. Coop can add golang 1.27.0 to .tool-versions and write the box's Dockerfile, \
+                              which coop build then builds.";
                 plan.tools_question = Some(("Agents cannot build Go in this project's box".into(), detail.into()));
             }
             "prepare" | "ready" => {

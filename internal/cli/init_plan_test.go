@@ -624,7 +624,8 @@ func TestGitInstalledSeesThroughTheMacStandIn(t *testing.T) {
 }
 
 // A Go project whose go.mod names its release gets a question, and --pin-tools answers it: the
-// pin and the box Dockerfile are planned changes, and applying writes exactly them. A project
+// pin and the box Dockerfile are planned changes, and applying writes exactly them. Readiness
+// then names the build a run waits for. A project
 // that names no version gets a notice and no pin, because Coop does not guess one.
 func TestInitPlanPinsTheToolsTheBoxLacks(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -658,9 +659,9 @@ func TestInitPlanPinsTheToolsTheBoxLacks(t *testing.T) {
 			planned[ch.Path] = *ch.After
 		}
 	}
-	if planned[".tool-versions"] != "nodejs 26.0.0\ngolang 1.26.5\n" || planned[".agent/Dockerfile"] == "" || len(pinned.Questions) != 0 {
-		t.Fatalf("pinned plan: .tool-versions %q, Dockerfile planned %v, questions %+v",
-			planned[".tool-versions"], planned[".agent/Dockerfile"] != "", pinned.Questions)
+	_, dockerfile := planned[".agent/Dockerfile"]
+	if planned[".tool-versions"] != "nodejs 26.0.0\ngolang 1.26.5\n" || !dockerfile || len(pinned.Questions) != 0 {
+		t.Fatalf("pinned plan: .tool-versions %q, Dockerfile planned %v, questions %+v", planned[".tool-versions"], dockerfile, pinned.Questions)
 	}
 	if pinned.Digest == asked.Digest {
 		t.Fatal("the answer did not change the digest")
@@ -679,6 +680,12 @@ func TestInitPlanPinsTheToolsTheBoxLacks(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(filepath.Join(repo, ".tool-versions")); string(data) != "nodejs 26.0.0\ngolang 1.26.5\n" {
 		t.Fatalf(".tool-versions = %q", data)
+	}
+	var ready initCheckJSON
+	a.rtSet, a.cfg.RuntimeName = false, "coop-test-no-such-runtime"
+	runInitJSON(t, a, []string{"--check", "--json"}, &ready)
+	if got := strings.Join(ready.Image.Prepare, " "); got != "coop build --egress filtered" {
+		t.Fatalf("prepare after pinning = %q", got)
 	}
 	var after initPlanJSON
 	runInitJSON(t, a, []string{"--plan", "--json"}, &after)

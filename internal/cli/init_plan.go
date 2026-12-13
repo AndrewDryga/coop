@@ -61,10 +61,6 @@ func (a *app) scaffoldProject(repo string, c initChoices) (initDone, error) {
 		if err := scaffold.PinTools(repo, c.pins); err != nil {
 			return done, err
 		}
-		if c.stack == "" {
-			// The pins install nothing by themselves: the asdf box is what reads them.
-			c.stack = "asdf"
-		}
 	}
 	notices, err := scaffold.Init(repo, c.stack, c.langs, c.agentDirs, c.services...)
 	done.notices = notices
@@ -330,6 +326,10 @@ func (a *app) initCheck(repo string) (int, error) {
 			out.Image.Network = string(access.Mode)
 		}
 	}
+	if out.Image.Network == string(egress.Filtered) && fileExists(filepath.Join(repo, project.DockerfilePath(repo))) {
+		// A run refuses a box Dockerfile nobody built: the build is a reviewed step of its own.
+		out.Image.Prepare = []string{"coop", "build", "--egress", "filtered"}
+	}
 	if out.Image.Network != string(egress.Filtered) {
 		out.Image.Prepare = []string{"coop", "build"}
 		out.Image.Name = box.ImageForRepo(repo, a.cfg.BaseImage, a.cfg.ImageOverride)
@@ -496,7 +496,9 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 
 // planToolchains records the languages the box cannot build. When the project names every
 // version, it asks whether to pin them, or pins them when --pin-tools said yes. Otherwise it
-// returns a notice, because Coop will not guess a version.
+// returns a notice, because Coop will not guess a version. With a
+// .tool-versions in place setup writes the box Dockerfile too, as it does for any project that
+// has one, and a run then waits for coop build: readiness names that command.
 func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *initNoticeJSON {
 	// box.dockerfile comes from project.yaml; a project with its own box image decides its tools.
 	if fileExists(filepath.Join(repo, project.DockerfilePath(repo))) {
@@ -528,7 +530,7 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 		plan.Questions = append(plan.Questions, initQuestionJSON{
 			ID:       "tools",
 			Headline: "Agents cannot build " + ui.List(names, "or") + " in this project's box",
-			Detail:   "The box has no " + ui.List(names, "or") + " toolchain. Coop can add " + lines + " to .tool-versions and build the box from it.",
+			Detail:   "The box has no " + ui.List(names, "or") + " toolchain. Coop can add " + lines + " to .tool-versions and write the box's Dockerfile, which coop build then builds.",
 			Option:   "--pin-tools",
 		})
 	}

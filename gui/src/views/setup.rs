@@ -311,7 +311,7 @@ fn files_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
 /// the box has what the project needs.
 fn tools_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     if s.choices.pin_tools {
-        let detail = "Added to .tool-versions together with the project files. The box is built from that file.";
+        let detail = "Added to .tool-versions together with the project files. Preparing the sandbox then builds the box with it.";
         return Some(row(Mark::Todo, "Languages for the agents' box", detail, Vec::new()));
     }
     let (title, detail) = s.plan.as_ref()?.tools_question.clone()?;
