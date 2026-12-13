@@ -668,7 +668,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                     .when(boxes.is_empty(), |d| d.child(empty("No co:op containers are running here", ""))),
             ),
         )
-        .children(super::overview::notes(w))
+        .children(super::overview::notes(w, cx))
         .scrolled(&shell.scroll("boxes"));
 
     div().flex_1().min_h_0().flex().flex_col().child(table).when_some(shell.tail.clone(), |d, tail| d.child(log_panel(shell, &tail, cx)))

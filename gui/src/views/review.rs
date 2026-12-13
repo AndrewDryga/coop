@@ -3512,7 +3512,21 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         }
     }
     if !commits.is_empty() {
-        list.push(section("Shipped", commits.len()).into_any_element());
+        let sync = action("shipped-sync")
+            .h(px(22.))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .rounded(px(6.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme::body())
+            .hover(|s| s.bg(theme::white(0.06)).text_color(theme::text()))
+            .tooltip(tip(
+                "Runs git pull --rebase in each project shown here that follows a remote. A project whose loop is running is skipped.",
+            ))
+            .child("Fetch and rebase")
+            .on_click(cx.listener(|this, _, _, cx| this.fetch_and_rebase(cx)));
+        list.push(section("Shipped", commits.len()).child(div().flex_1()).child(sync).into_any_element());
     }
     for (i, c) in commits.iter().take(shell.rows_shown("landing", 60, commits.len())).enumerate() {
         let on = shell.landing == Some(Landing::Commit { project: c.project.clone(), sha: c.sha.clone() });

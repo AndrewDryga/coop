@@ -229,7 +229,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         .child(stat_tile(
             "bolt",
             "30-day estimate at API prices",
-            estimate.unwrap_or_else(|| if w.usage_loaded { "none".into() } else { "–".into() }),
+            estimate.unwrap_or_else(|| "–".into()),
             w.estimate_why.clone(),
             div(),
         ));
@@ -282,9 +282,36 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         .gap(px(22.))
         .child(summary)
         .children(sections)
-        .when(w.providers.is_empty(), |d| {
-            d.child(empty(if w.usage_loaded { "No accounts" } else { "Reading accounts…" }, "coop login <agent> signs one in."))
-        })
-        .children(super::overview::notes(w))
+        .when(w.providers.is_empty(), |d| d.child(sign_in_offer(w, cx)))
+        .children(super::overview::notes(w, cx))
         .scrolled(&shell.scroll("accounts"))
+}
+
+/// What a page shows in place of accounts when there are none: a way to sign in to each agent.
+pub fn sign_in_offer(w: &World, cx: &mut Context<Shell>) -> Div {
+    if !w.usage_loaded {
+        return empty("Reading accounts…", "");
+    }
+    let buttons = ["claude", "codex", "antigravity", "grok"].into_iter().enumerate().map(|(i, agent)| {
+        crate::controls::action(("sign-in", i))
+            .h(px(30.))
+            .px(px(11.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(8.))
+            .bg(theme::white(0.06))
+            .border_1()
+            .border_color(theme::white(0.10))
+            .text_size(px(12.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme::text())
+            .hover(|s| s.bg(theme::white(0.10)))
+            .child(agent_icon(agent, RunKind::Run, 13., theme::text()))
+            .child(crate::setup::agent_name(agent))
+            .on_click(cx.listener(move |this, _, _, cx| this.sign_in(agent, cx)))
+    });
+    empty("No account is signed in", "Agents run on a subscription you already have. Coop keeps the sign-in on this Mac.")
+        .child(div().mt(px(10.)).flex().flex_wrap().justify_center().gap(px(8.)).children(buttons))
 }

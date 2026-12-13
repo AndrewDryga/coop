@@ -3658,6 +3658,38 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     send(cx, vec![]);
     let closed = window.update(cx, |s, _, _| s.setup.is_none()).unwrap_or(false);
     check("another project's setup keeps the rail, and Back closes it", add == (false, false, Some(onboard::Step::Write)) && closed);
+    // A stopped runtime is one line with a way to start it, beside whatever else was not read.
+    let _ = window.update(cx, |s, _, cx| {
+        {
+            let shared = s.shared().clone();
+            let mut w = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            (w.runtime_down, w.notes) = (true, vec!["Usage unavailable. Any figures shown are from the last successful read.".into()]);
+        }
+        s.go(Page::Overview, cx);
+    });
+    send(cx, vec![]);
+    snap(cx, "runtime-down");
+    // With no account signed in, the Accounts page offers each agent's sign-in and the rail says so.
+    let signed_out = window
+        .update(cx, |s, _, cx| {
+            let shared = s.shared().clone();
+            let out = {
+                let mut w = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+                (w.runtime_down, w.notes) = (false, Vec::new());
+                let before = w.signed_out();
+                w.providers.clear();
+                (before, w.signed_out())
+            };
+            s.go(Page::Accounts, cx);
+            out
+        })
+        .unwrap_or((true, false));
+    send(cx, vec![]);
+    snap(cx, "signed-out");
+    check("a Mac with accounts read and none signed in is told apart from one with accounts", signed_out == (false, true));
+    let _ = window.update(cx, |s, _, cx| s.go(Page::Review, cx));
+    send(cx, vec![]);
+    snap(cx, "review-list");
     println!("{}", if failed == 0 { "all checks passed".to_string() } else { format!("{failed} checks failed") });
     failed == 0
 }

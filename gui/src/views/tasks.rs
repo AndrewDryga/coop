@@ -3145,7 +3145,9 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
     // The agents a run can start with: the ones that have an account signed in here.
     let mut agents: Vec<String> =
         w.providers.iter().filter(|pr| pr.accounts.iter().any(|a| a.ok)).map(|pr| pr.name.to_lowercase()).collect();
-    if agents.is_empty() {
+    // Before the accounts are read the two common ones stand in. With none signed in the menu
+    // offers no agent: it leads to the page where one is signed in.
+    if agents.is_empty() && !w.signed_out() {
         agents = vec!["claude".into(), "codex".into()];
     }
     // This row's own picks: another row's are not shown here.
@@ -3175,6 +3177,21 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                 gpui::deferred(
                     menu("menu-agent", 220., cx)
                         .child(menu_head("Agent"))
+                        .when(agents.is_empty(), |d| {
+                            d.child(
+                                menu_row(
+                                    "agent-sign-in",
+                                    Some(icon("key", 14., theme::warning()).into_any_element()),
+                                    "Sign in to an account".into(),
+                                    None,
+                                    false,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                        this.run_menu = None;
+                                        this.go(Page::Accounts, cx);
+                                    })),
+                            )
+                        })
                         .children(agents.iter().enumerate().map(|(i, a)| {
                             menu_row(
                                 ("agent", i),

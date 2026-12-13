@@ -2180,6 +2180,13 @@ impl Shell {
     ///
     /// The command is written to a `.command` file, which macOS opens in the
     /// terminal app you have chosen for such files.
+    /// Signs in to an agent in a panel, where its questions and its code can be read.
+    pub fn sign_in(&mut self, agent: &str, cx: &mut Context<Self>) {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let argv = ["coop", "login", agent].map(String::from);
+        self.console(&format!("Sign in · {}", crate::setup::agent_name(agent)), &home, &argv, false, cx);
+    }
+
     pub fn run_in_terminal(&mut self, project: &str, argv: &[String], cx: &mut Context<Self>) {
         let dir = self.project_path(project).unwrap_or_else(|| std::env::var("HOME").unwrap_or_default());
         self.terminal(&dir, argv, cx);
@@ -7814,6 +7821,37 @@ impl Shell {
         self.run_quiet(dir, argv, if pull { "Pulled.".into() } else { "Fetched.".into() }, cx);
     }
 
+    /// Fetches the remote of every project in view and rebases its branch onto it. A project
+    /// whose loop is running is left alone: its agent is committing on that branch.
+    pub fn fetch_and_rebase(&mut self, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo {
+            return self.say("Simulated: fetched and rebased", cx);
+        }
+        let (mut run, mut skipped) = (Vec::new(), Vec::new());
+        {
+            let world = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
+            for p in world.projects.iter().filter(|p| self.scope.has_project(&p.name)) {
+                if p.branch.as_ref().is_none_or(|b| b.upstream.is_empty()) {
+                    continue;
+                }
+                if p.background_loop == Some(true) {
+                    skipped.push(p.name.clone());
+                } else {
+                    run.push(p.name.clone());
+                }
+            }
+        }
+        if !skipped.is_empty() {
+            self.say(format!("Skipped {}: a loop is running there", crate::setup::list(&skipped)), cx);
+        } else if run.is_empty() {
+            self.say("No branch here follows a remote", cx);
+        }
+        for name in run {
+            let Some(dir) = self.project_path(&name) else { continue };
+            self.run_quiet(dir, words("git pull --rebase"), format!("Fetched and rebased {name}."), cx);
+        }
+    }
+
     /// Runs `git push` in the console, for a remote that asks for a password or a key.
     pub fn push_in_terminal(&mut self, project: &str, cx: &mut Context<Self>) {
         let Some(dir) = self.project_path(project) else { return };
@@ -9854,6 +9892,9 @@ impl Shell {
                     if let Some(left) = q.remaining() {
                         figure = format!("{left:.0}%");
                     }
+                    if w.signed_out() {
+                        figure = "Sign in".into();
+                    }
                     (
                         vec![
                             (q.left.round() as u32, theme::success().opacity(0.75)),
@@ -9862,7 +9903,7 @@ impl Shell {
                             (q.signed_out * 100, theme::amber()),
                         ],
                         0,
-                        q.signed_out > 0,
+                        q.signed_out > 0 || w.signed_out(),
                     )
                 }
             };
@@ -11282,6 +11323,7 @@ pub fn need_row(ix: usize, n: &Need, wide: bool, cx: &mut Context<Shell>) -> Sta
         }
         (_, _, NeedKind::Approval) => "Opens the request, with what it adds and removes.".to_string(),
         (_, _, NeedKind::Blocked) => "Opens why it was blocked, and the rule that allows it.".to_string(),
+        (_, _, NeedKind::SignIn) if n.argv.is_empty() => "Opens the Accounts page, where you choose the agent to sign in to.".to_string(),
         _ => format!("Opens a terminal and runs {} there, because it asks questions.", n.command()),
     };
     let action = {
@@ -11302,6 +11344,7 @@ pub fn need_row(ix: usize, n: &Need, wide: bool, cx: &mut Context<Shell>) -> Sta
             (_, _, NeedKind::Approval) if adds_rules => this.add_service_rules(&project, cx),
             (_, _, NeedKind::Approval) => this.open_approval(&project, cx),
             (_, _, NeedKind::Blocked) => this.open_blocked(&project, argv.last().map(String::as_str).unwrap_or(""), cx),
+            (_, _, NeedKind::SignIn) if argv.is_empty() => this.go(Page::Accounts, cx),
             _ => this.run_in_terminal(&project, &argv, cx),
         })
     };

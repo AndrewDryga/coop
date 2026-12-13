@@ -4,6 +4,10 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- When the container runtime is not running, the desktop app says so in one line, such as `OrbStack is not running`, with a **Start it** button. Before, it showed `Docker did not answer` and the failed `docker ps` command with its error for every project.
+- With no AI account signed in, the desktop app's **Accounts** page offers a sign-in button for each agent, the rail's **Accounts** line reads `Sign in`, **Needs you** lists `No AI account is signed in`, and the agent menu of a run offers **Sign in to an account** in place of agents that cannot start. Before, the page said `coop login <agent> signs one in.` and the menu offered claude and codex.
+- The desktop app's **Review** list has **Fetch and rebase**, which runs `git pull --rebase` in each project shown that follows a remote and skips a project whose loop is running.
+- In the desktop app, the 30-day estimate reads `–` when there is none, and the Network tile reads `0 allowed · 0 blocked` when no box is behind the filter.
 - The desktop app starts building the sandbox by itself when it sets up a project on a Mac that has no box image yet, as soon as the container runtime runs. The **Sandbox** line shows a progress bar and the step the build reached, and **Show the build** opens its output. A sign-in waits for the build, because it runs in the sandbox. Before, the first sign-in built the image and showed Docker's output in the sign-in panel.
 - `brew install --cask andrewdryga/tap/co-op` installs the Mac desktop app and links the `coop` it carries.
 

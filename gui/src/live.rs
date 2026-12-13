@@ -244,6 +244,13 @@ impl Parts {
     }
 }
 
+/// Whether the container runtime is down, and the notes to show. With the runtime down, the
+/// reads that need it say nothing of their own: one line with a way to start it replaces them.
+fn plain_notes(notes: &[(&'static str, String)]) -> (bool, Vec<String>) {
+    let down = notes.iter().any(|(source, _)| *source == "docker");
+    (down, notes.iter().filter(|(source, _)| !(down && matches!(*source, "docker" | "stats"))).map(|n| n.1.clone()).collect())
+}
+
 struct Live {
     shared: Arc<Shared>,
     parts: Mutex<Parts>,
@@ -411,11 +418,13 @@ fn publish(parts: &Parts, w: &mut World) {
             .then((a.role == "standby").cmp(&(b.role == "standby")))
             .then(a.label.cmp(&b.label))
     });
-    w.notes = parts.notes.iter().map(|n| n.1.clone()).collect();
+    (w.runtime_down, w.notes) = plain_notes(&parts.notes);
     w.projects_interrupted = parts.notes.iter().any(|(source, _)| *source == "projects");
     w.fresh = parts.fresh && parts.fixed_paths.is_empty();
     for p in &parts.projects {
-        w.notes.extend(p.project.status_problems.iter().map(|problem| format!("{} · {problem}", p.project.name)));
+        // coop's own container listing fails for the same reason, with Docker's words.
+        let said = p.project.status_problems.iter().filter(|problem| !(w.runtime_down && problem.starts_with("containers:")));
+        w.notes.extend(said.map(|problem| format!("{} · {problem}", p.project.name)));
         if p.history_stale {
             w.notes.push(format!("{} · Git history unavailable. Showing the last successful read.", p.project.name));
         }
@@ -510,6 +519,20 @@ fn publish(parts: &Parts, w: &mut World) {
                 fork: None,
             });
         }
+    }
+    // With no account at all nothing can run, and no account row exists to say so.
+    if parts.usage_loaded && !parts.providers.iter().any(|p| p.accounts.iter().any(|a| a.ok)) {
+        needs.push(Need {
+            kind: NeedKind::SignIn,
+            title: "No AI account is signed in".into(),
+            project: "This Mac".into(),
+            detail: "Agents cannot start until one is".into(),
+            since: None,
+            action: "Sign in",
+            argv: Vec::new(),
+            task: None,
+            fork: None,
+        });
     }
     for provider in &parts.providers {
         for a in provider.accounts.iter().filter(|a| !a.ok) {
@@ -3884,6 +3907,14 @@ mod tests {
         assert!(record.totals.incomplete);
         assert_eq!(record.totals.connections_label(), "≥18");
         assert_eq!(record.totals.bytes_label(), "—");
+    }
+
+    #[test]
+    fn a_stopped_runtime_is_said_once() {
+        let notes = vec![("usage", "Usage unavailable.".to_string()), ("docker", "x".into()), ("stats", "y".into())];
+        assert_eq!(plain_notes(&notes), (true, vec!["Usage unavailable.".to_string()]));
+        assert_eq!(plain_notes(&notes[..1]), (false, vec!["Usage unavailable.".to_string()]));
+        assert_eq!(plain_notes(&[("stats", "y".to_string())]), (false, vec!["y".to_string()]));
     }
 
     #[test]

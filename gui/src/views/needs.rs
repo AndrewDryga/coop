@@ -63,6 +63,6 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         .gap(px(12.))
         .when(kinds.len() > 1, |d| d.child(filters))
         .child(list)
-        .children(super::overview::notes(w))
+        .children(super::overview::notes(w, cx))
         .scrolled(&shell.scroll("needs"))
 }

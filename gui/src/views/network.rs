@@ -736,7 +736,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                 )
                 .child(runs(shell, w, cx).when(narrow, |d| d.w_full())),
         )
-        .children(super::overview::notes(w))
+        .children(super::overview::notes(w, cx))
         .scrolled(&shell.scroll("network"))
 }
 

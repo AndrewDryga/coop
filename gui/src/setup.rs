@@ -401,7 +401,6 @@ pub fn runtime_app() -> Option<(&'static str, &'static str)> {
         .find(|(_, path)| std::path::Path::new(path).is_dir())
 }
 
-/// The message to give a coding agent that should set the project up through coop's own plan.
 /// How far an image build is, from what Docker printed: the step it reached and how many the
 /// longest stage has. Docker names each step as `#7 [stage-1  3/21] RUN …`.
 pub fn build_step(lines: &[String], from: (u32, u32)) -> (u32, u32) {
@@ -420,6 +419,7 @@ fn step_of(line: &str) -> Option<(u32, u32)> {
     (of > 0 && n <= of).then_some((n, of))
 }
 
+/// The message to give a coding agent that should set the project up through coop's own plan.
 pub fn agent_prompt(dir: &str) -> String {
     let coop = live::find("coop");
     let coop = if coop.is_absolute() { shell_quote(&coop.to_string_lossy()) } else { "coop".to_string() };

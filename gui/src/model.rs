@@ -1697,6 +1697,9 @@ pub struct World {
     pub cpu_hist: Series,
     /// Things a source could not read, said plainly.
     pub notes: Vec<String>,
+    /// The container runtime does not answer. The window says so once, in place of each read
+    /// that failed for it.
+    pub runtime_down: bool,
     pub projects_interrupted: bool,
     /// coop lists no project on this Mac and none was added here: a first launch.
     pub fresh: bool,
@@ -1778,6 +1781,11 @@ impl World {
 
     pub fn project(&self, name: &str) -> Option<&Project> {
         self.projects.iter().find(|p| p.name == name)
+    }
+
+    /// The accounts were read and none is signed in, so no agent can start.
+    pub fn signed_out(&self) -> bool {
+        self.usage_loaded && !self.providers.iter().any(|p| p.accounts.iter().any(|a| a.ok))
     }
 
     pub fn needs_for(&self, project: &str) -> usize {

@@ -452,7 +452,11 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
                 "network",
                 "Network",
                 fmt_rate((rx + tx) as f64),
-                format!("{} allowed · {} blocked", counts.allowed, counts.attempts),
+                // With no box behind the filter nothing was allowed or blocked: the rate above says 0 too.
+                match sources.is_empty() {
+                    true => "0 allowed · 0 blocked".into(),
+                    false => format!("{} allowed · {} blocked", counts.allowed, counts.attempts),
+                },
                 charts::sparkline(rx_tail, theme::cyan()).size_full(),
             ),
             cx,
@@ -505,10 +509,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .flex_col()
         .child(panel_head("Account limits", page_link("all-accounts", "All", Page::Accounts, cx)))
         .children(if accounts.is_empty() {
-            vec![
-                empty(if w.usage_loaded { "No accounts" } else { "Reading accounts…" }, "coop login <agent> signs one in.")
-                    .into_any_element(),
-            ]
+            vec![super::accounts::sign_in_offer(w, cx).into_any_element()]
         } else {
             accounts
                 .iter()
@@ -531,7 +532,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .child(tiles)
         .child(div().flex().flex_none().items_stretch().gap(px(16.)).child(needs_panel).child(running))
         .child(div().flex().flex_none().items_stretch().gap(px(16.)).child(network).child(limits))
-        .children(notes(w))
+        .children(notes(w, cx))
         .scrolled(&shell.scroll("overview"))
 }
 
@@ -595,11 +596,26 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
         })
 }
 
-pub fn notes(w: &World) -> Option<Div> {
-    if w.notes.is_empty() {
+pub fn notes(w: &World, cx: &mut Context<Shell>) -> Option<Div> {
+    if w.notes.is_empty() && !w.runtime_down {
         return None;
     }
-    // One box for what could not be read just now, a line each.
-    let (first, rest) = (w.notes[0].clone(), w.notes[1..].join("\n"));
-    Some(notice(Tone::Warn, if w.notes.len() == 1 { first.clone() } else { format!("{} things could not be read just now", w.notes.len()) }, if w.notes.len() == 1 { String::new() } else { format!("{first}\n{rest}") }))
+    // The runtime being down has its own line, with the way to start it.
+    let runtime = w.runtime_down.then(|| {
+        let app = crate::setup::runtime_app();
+        let detail = "Agents run in containers. This window fills in by itself once it is up. Until then it shows the last read.";
+        let title = format!("{} is not running", app.map_or("Docker", |(name, _)| name));
+        notice(Tone::Warn, title, detail).items_center().when(app.is_some(), |d| {
+            d.child(button("runtime-start", "Start it", false).on_click(cx.listener(|this, _, _, cx| this.setup_start_runtime(cx))))
+        })
+    });
+    // One box for what else could not be read just now, a line each.
+    let rest = (!w.notes.is_empty()).then(|| {
+        let (first, rest) = (w.notes[0].clone(), w.notes[1..].join("\n"));
+        match w.notes.len() {
+            1 => notice(Tone::Warn, first, String::new()),
+            n => notice(Tone::Warn, format!("{n} things could not be read just now"), format!("{first}\n{rest}")),
+        }
+    });
+    Some(div().flex_none().flex().flex_col().gap(px(8.)).children(runtime).children(rest))
 }
