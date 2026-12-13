@@ -2653,6 +2653,63 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         }
         let _ = window.update(cx, |shell, _, cx| (shell.scope = was, cx.notify()));
     }
+    // A task with many commits: its Changes list scrolls inside its card, the sections under it
+    // keep their room, and the last commit can be reached and opened.
+    {
+        let found = window.update(cx, |shell, _, cx| {
+            let found = shell.shared().world.lock().ok().and_then(|mut w| {
+                let (project, task) = w.shipped.iter().find(|c| !c.task.is_empty()).map(|c| (c.project.clone(), c.task.clone()))?;
+                w.project(&project)?.find_task(&task)?;
+                let one = w.shipped.iter().find(|c| c.task == task)?.clone();
+                w.shipped.retain(|c| c.task != task);
+                for i in 0..12 {
+                    w.shipped.push(model::Shipped { sha: format!("{:040x}", i + 1), subject: format!("Change {}", i + 1), ..one.clone() });
+                }
+                Some((project, task))
+            });
+            if let Some((project, task)) = &found {
+                shell.go(Page::Tasks, cx);
+                shell.open_task(project, task, cx);
+            }
+            found
+        }).ok().flatten();
+        send(cx, Vec::new());
+        send(cx, Vec::new());
+        let (list, body) =
+            window.update(cx, |shell, _, _| (shell.scroll("task-changes").handle, shell.scroll("task-body").handle)).unwrap_or_default();
+        let (shown, room, under) = (f32::from(list.bounds().size.height), f32::from(list.max_offset().y), f32::from(body.bounds().size.height));
+        snap(cx, "task-changes");
+        let over = list.bounds().center();
+        for touch_phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Moved, gpui::TouchPhase::Moved, gpui::TouchPhase::Ended] {
+            send(
+                cx,
+                vec![PlatformInput::Scroll(gpui::ScrollEvent {
+                    position: over,
+                    delta: gpui::ScrollDelta::Pixels(point(px(0.), px(if touch_phase == gpui::TouchPhase::Ended { 0. } else { -400. }))),
+                    modifiers: Modifiers::default(),
+                    touch_phase,
+                    source: Default::default(),
+                })],
+            );
+        }
+        send(cx, Vec::new());
+        let at_end = (f32::from(list.offset().y) + room).abs() < 1.;
+        snap(cx, "task-changes-end");
+        // A row's place is where it was laid out, before the list's scroll moves it.
+        let last = list.bounds_for_item(11).map(|b| b.center() + list.offset());
+        if let Some(at) = last {
+            click(cx, f32::from(at.x), f32::from(at.y));
+        }
+        let opened = window
+            .update(cx, |s, _, _| matches!(&s.landing, Some(ui::Landing::Commit { sha, .. }) if *sha == format!("{:040x}", 12)))
+            .unwrap_or(false);
+        let ok = found.is_some() && (shown - 234.).abs() < 2. && room > 300. && under > 200. && at_end && opened;
+        check("a task's long Changes list scrolls inside its card, and its last commit opens", ok);
+        if !ok {
+            println!("      found {found:?} shown {shown} room {room} under {under} at_end {at_end} last {last:?} opened {opened}");
+        }
+        let _ = window.update(cx, |shell, _, cx| shell.close_task(cx));
+    }
     let lines: Vec<String> = [
         "Checking the changes after rebasing onto main",
         "  Running: make check",

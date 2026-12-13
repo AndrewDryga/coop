@@ -107,3 +107,4 @@ wait, for a first agent that could not start.
 - 2026-12-12 — traced fork fixes from command hints to the host terminal and checked shared conversation routing.
 - 2026-12-12 — checked wrap boundaries, drag capture and timeline waits against the GPUI and Coop readers.
 - 2026-12-12 — verified against the shared controls, GPUI event tests and a disposable CLI project.
+- 2026-12-13 — a task panel's Changes list scrolls in its card; `ScrollHandle::bounds_for_item` gives a row's laid-out place, so a check adds `offset()` before it clicks a row in a scrolled list.

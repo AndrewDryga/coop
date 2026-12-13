@@ -9698,6 +9698,7 @@ impl Shell {
         self.want_focus.set(true);
         if !self.task.as_ref().is_some_and(|(p, t)| p == project && t == id) {
             self.scroll("task-body").handle.set_offset(Default::default());
+            self.scroll("task-changes").handle.set_offset(Default::default());
         }
         self.task = Some((project.to_string(), id.to_string()));
         self.refresh_open_docs(cx);

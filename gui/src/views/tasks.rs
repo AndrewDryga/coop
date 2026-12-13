@@ -727,7 +727,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                         .text_color(theme::text())
                         .child(t.title.clone()),
                 )
-                .child(detail_extras(w, project, t, cx)),
+                .child(detail_extras(shell, w, project, t, cx)),
         )
         .child({
             let blocked = !docs.decision.trim().is_empty() && t.state == TaskState::Blocked;
@@ -2834,7 +2834,7 @@ pub fn screenshots(shots: &[String], cx: &mut Context<Shell>) -> Div {
 
 /// What the open task offers to do next, and the facts that explain it: who works on it, why it
 /// is stuck, what it waits on, what it cost.
-fn detail_extras(w: &World, p: &Project, t: &Task, cx: &mut Context<Shell>) -> Div {
+fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<Shell>) -> Div {
     let run = t.run(&p.name, &w.runs);
     let working = t.worker.is_some() || run.is_some();
     let stuck = t.stuck(working);
@@ -2921,7 +2921,7 @@ fn detail_extras(w: &World, p: &Project, t: &Task, cx: &mut Context<Shell>) -> D
                     }),
             )
         })
-        .children(delivery(w, p, t, cx))
+        .children(delivery(shell, w, p, t, cx))
         .when(t.more.backlog, |d| d.child(promote_button("promote-open", p, t, cx)))
 }
 
@@ -2932,6 +2932,10 @@ fn promote_button(key: &'static str, p: &Project, t: &Task, cx: &mut Context<She
         .flex_none()
         .child(button(key, "Move to todo", true).on_click(cx.listener(move |this, _, _, cx| this.promote(&name, &id, cx))))
 }
+
+/// How tall a row of the Changes list is, and how many rows a long list shows before it scrolls.
+const CHANGE_ROW_H: f32 = 52.;
+pub const CHANGES_SHOWN: usize = 4;
 
 /// One row of what a task changed: a mark, two lines of words, the size of the change, and a
 /// chevron, since the row opens it on the Review page.
@@ -2945,7 +2949,8 @@ fn change_row(
     removed: u32,
 ) -> gpui::Stateful<Div> {
     action(id)
-        .h(px(52.))
+        .h(px(CHANGE_ROW_H))
+        .flex_none()
         .px(px(12.))
         .flex()
         .items_center()
@@ -2978,7 +2983,7 @@ fn change_row(
 
 /// What the task changed in the code: the fork that holds its work, and each commit that carries
 /// its id. A row opens that change on the Review page.
-fn delivery(w: &World, p: &Project, t: &Task, cx: &mut Context<Shell>) -> Option<Div> {
+fn delivery(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<Shell>) -> Option<Div> {
     // A fork that changed nothing is not a change to show.
     let fork = p
         .forks
@@ -3029,7 +3034,11 @@ fn delivery(w: &World, p: &Project, t: &Task, cx: &mut Context<Shell>) -> Option
             .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx))),
         );
     }
-    let last = rows.len() - 1;
+    let (n, last) = (rows.len(), rows.len() - 1);
+    // A long list scrolls inside its card: the panel's sections under it keep their room. The
+    // half row at the cut says there is more.
+    let long = n > CHANGES_SHOWN;
+    let scroll = shell.scroll("task-changes");
     Some(
         div()
             .flex()
@@ -3037,10 +3046,24 @@ fn delivery(w: &World, p: &Project, t: &Task, cx: &mut Context<Shell>) -> Option
             .gap(px(7.))
             // Room between the cards and the divider under them.
             .mb(px(6.))
-            .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Changes"))
             .child(
-                div().rounded(px(10.)).bg(theme::bg()).border_1().border_color(theme::ring()).overflow_hidden().children(
-                    rows.into_iter().enumerate().map(|(i, row)| row.when(i < last, |d| d.border_b_1().border_color(theme::rule()))),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(12.))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Changes"))
+                    .when(long, |d| d.child(num(n.to_string()).text_size(px(12.)).text_color(theme::muted()))),
+            )
+            .child(
+                div().rounded(px(10.)).bg(theme::bg()).border_1().border_color(theme::ring()).overflow_hidden().child(
+                    div()
+                        .id("task-changes")
+                        .when(long, |d| d.max_h(px(CHANGE_ROW_H * (CHANGES_SHOWN as f32 + 0.5))).overflow_y_scroll())
+                        .children(
+                            rows.into_iter().enumerate().map(|(i, row)| row.when(i < last, |d| d.border_b_1().border_color(theme::rule()))),
+                        )
+                        .when(long, |d| d.scrolled(&scroll)),
                 ),
             ),
     )
