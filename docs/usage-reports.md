@@ -31,6 +31,9 @@ A deleted history or a model with no known price leaves a gap. co:op marks an es
 as `partial`, and never counts missing or unpriced history as zero. The turn summaries co:op saves
 have no prices, so the totals leave them out.
 
+Codex's automatic approval reviewer (`codex-auto-review`) has no published price. co:op prices it
+as GPT-5.6 Luna, the model Codex runs for the same review on an API key.
+
 co:op assigns a request to an account only when it finds the request in exactly one co:op account:
 
 | Where co:op finds the request | Where it appears |

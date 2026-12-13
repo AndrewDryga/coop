@@ -378,6 +378,10 @@ var codexUsageRates = map[string]usageTariff{
 	"gpt-5.6-terra": {Input: 2, Read: .2, Write: 2.5, Output: 12, LongAt: 272001, LongInput: 2, LongOutput: 1.5, RequireWrites: true},
 	"gpt-5.6-luna":  {Input: .2, Read: .02, Write: .25, Output: 1.2, LongAt: 272001, LongInput: 2, LongOutput: 1.5, RequireWrites: true},
 	"gpt-5.3-codex": {Input: 1.75, Read: .175, Write: 1.75, Output: 14},
+	// The automatic approval reviewer on a ChatGPT sign-in. OpenAI lists no price for this name;
+	// Codex runs gpt-5.6-luna for the same review on an API key (model-provider/src/provider.rs,
+	// client 0.177.3), so that is what the review costs at API prices.
+	"codex-auto-review": {Input: .2, Read: .02, Write: .25, Output: 1.2, LongAt: 272001, LongInput: 2, LongOutput: 1.5, RequireWrites: true},
 }
 
 func codexUsagePrice(event UsageEvent) (float64, bool) {

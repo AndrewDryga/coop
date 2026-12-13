@@ -23,6 +23,7 @@ func TestUsageTokenValue(t *testing.T) {
 		{"codex", "gpt-6-sol", 0, 40, 60, 0, 10, .000258},
 		{"codex", "gpt-5.6-terra", 0, 40, 60, 0, 10, .000278},
 		{"codex", "gpt-5.6-luna", 0, 40, 60, 0, 10, .0000278},
+		{"codex", "codex-auto-review", 0, 40, 60, 0, 10, .0000278},
 		{"antigravity", "gemini-4-carbon-high", 40, 60, 0, 0, 25, .000672},
 		{"antigravity", "gemini-4-argon", 40, 60, 0, 0, 25, .000672},
 		{"antigravity", "gemini-4-neon-medium", 40, 60, 0, 0, 25, .000504},
