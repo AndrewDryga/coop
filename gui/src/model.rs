@@ -668,6 +668,8 @@ pub struct Project {
     pub task_warning: Option<String>,
     pub status_problems: Vec<String>,
     pub background_loop: Option<bool>,
+    /// A background loop has run in this project before, so its images are built.
+    pub loop_ran: bool,
     pub forks: Vec<Fork>,
     /// The checked-out branch and what it has that its upstream lacks.
     pub branch: Option<Branch>,

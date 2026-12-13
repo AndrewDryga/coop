@@ -2980,6 +2980,9 @@ fn apply_document(live: &Live, path: &str, line: &str, v: Value, persist: bool) 
                 p.running = running;
             }
             p.project.background_loop = (!failed("loop")).then(|| flag(&v["loop"], "running"));
+            if !failed("loop") {
+                p.project.loop_ran = !text(&v["loop"], "started_at").is_empty();
+            }
             p.project.loaded |= !unavailable;
         }
     });
@@ -3923,8 +3926,11 @@ mod tests {
         status["problems"] = json!([]);
         status["queues"] = json!([{"counts":{"todo":3,"done":48}}]);
         status["generated_at"] = json!("2026-12-12T18:01:03.9Z");
-        status["loop"] = json!({"running":true});
+        // A project where no loop has run has no start time: its first start shows its build.
+        assert!(!snapshot().loop_ran);
+        status["loop"] = json!({"running":true,"started_at":"2026-12-12T18:00:00Z"});
         assert!(apply_status(&live, path, &status.to_string(), false));
+        assert!(snapshot().loop_ran);
         status_interrupted(&live, path);
         status_interrupted(&live, path);
         assert_eq!(snapshot().status_problems.len(), 1);

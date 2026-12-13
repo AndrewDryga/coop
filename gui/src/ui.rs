@@ -3283,6 +3283,28 @@ impl Shell {
         .detach();
     }
 
+    /// Starts a background loop. A project's first loop builds its images before it detaches,
+    /// which can take many minutes, so that start runs in a panel where the build shows and can
+    /// be stopped. Every later start runs quietly and then does `then`.
+    pub fn start_loop(
+        &mut self,
+        project: &str,
+        dir: String,
+        argv: Vec<String>,
+        done: String,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let first = {
+            let w = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
+            w.project(project).is_some_and(|p| p.background_loop.is_some() && !p.loop_ran)
+        };
+        if first {
+            return self.console(&format!("First run · {project}"), &dir, &argv, false, cx);
+        }
+        self.run_then(dir, argv, done, then, cx)
+    }
+
     /// `run_quiet`, with a step that runs only when the command succeeded.
     pub fn run_then(
         &mut self,
@@ -4444,7 +4466,7 @@ impl Shell {
         }
         let Some(dir) = self.project_path(project) else { return };
         let argv = vec!["coop".into(), "loop".into(), target, "-d".into()];
-        self.run_then(dir, argv, format!("The loop started on {project}'s queue"), |_, _| {}, cx);
+        self.start_loop(project, dir, argv, format!("The loop started on {project}'s queue"), |_, _| {}, cx);
     }
 
     /// Asks the project's loop to stop once the task it is on is finished: the interrupt
@@ -9263,7 +9285,8 @@ impl Shell {
             let mut argv = vec!["coop".into(), "loop".into(), target, "-d".into()];
             argv.extend(task_flags(id));
             let (at, label) = (dir.clone(), format!("Loop · {} · {project}", self.task_title(project, id)));
-            return self.run_then(
+            return self.start_loop(
+                project,
                 dir,
                 argv,
                 "The loop started on the task".into(),
@@ -9562,7 +9585,8 @@ impl Shell {
             let argv: Vec<String> =
                 ["coop".to_string(), "loop".to_string(), target].into_iter().chain(tasks).chain(["-d".to_string()]).collect();
             let (at, label) = (dir.clone(), format!("Loop · {count} tasks · {project}"));
-            return self.run_then(
+            return self.start_loop(
+                &project,
                 dir,
                 argv,
                 format!("The loop started on {count} tasks"),
