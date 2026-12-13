@@ -3170,6 +3170,23 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         })
         .unwrap_or(false);
     check("an investigated task waits in the backlog with its card in Todo, and moves once its agent offers it and asks nothing", investigated);
+    // A task's conversation keeps its agent across a move, so the agent is told the new folder once.
+    let told = window
+        .update(cx, |s, _, _| {
+            let key = ("atlas-api".to_string(), "told-check".to_string());
+            let brief = "Task id: told-check\nTask folder: .agent/tasks/xx_backlog/told-check\n\nRead its task.md first.";
+            let still = s.moved_line(&key, brief, ".agent/tasks/xx_backlog/told-check").is_none();
+            let line = s.moved_line(&key, brief, ".agent/tasks/00_todo/told-check");
+            let once = s.moved_line(&key, brief, ".agent/tasks/00_todo/told-check").is_none();
+            let again = s.moved_line(&key, brief, ".agent/tasks/10_in_progress/told-check");
+            s.told_folder.remove(&key);
+            still
+                && line.is_some_and(|l| l.contains(".agent/tasks/00_todo/told-check") && !l.contains('\n'))
+                && once
+                && again.is_some_and(|l| l.contains(".agent/tasks/10_in_progress/told-check"))
+        })
+        .unwrap_or(false);
+    check("a task conversation's agent is told its task's new folder once per move, and not when it stayed", told);
     // coop files no half-written task. With an investigation the agent gets what is written.
     let noted = window
         .update(cx, |s, window, cx| {

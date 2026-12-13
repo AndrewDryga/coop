@@ -712,6 +712,9 @@ pub struct Shell {
     pub fork_follow: Cell<bool>,
     /// The conversation with an agent about each task, by (project, task id).
     pub threads: HashMap<(String, String), Arc<crate::acp::Thread>>,
+    /// The folder a task conversation's agent was told last, where it is not the one its brief
+    /// named: a task moves when it is claimed, closed or moved to todo. See `moved_line`.
+    pub told_folder: HashMap<(String, String), String>,
     /// The tasks an agent is describing, oldest first: see `sync_investigations`.
     pub investigations: Vec<Investigation>,
     pub thread_input: gpui::Entity<crate::input::TextInput>,
@@ -1088,6 +1091,7 @@ impl Shell {
             fork_drawn: Cell::new(0),
             fork_follow: Cell::new(true),
             threads: HashMap::new(),
+            told_folder: HashMap::new(),
             investigations: Vec::new(),
             thread_input,
             thread_seen: Cell::new(0),
@@ -3722,32 +3726,59 @@ impl Shell {
                 self.warn("That project's folder is not here any more.", cx);
                 return false;
             };
-            let thread = match self.threads.get(&key) {
-                Some(old) if old.spec.dir == spec.dir && old.spec.argv == spec.argv => old.clone(),
+            let now = brief_folder(&spec.brief).unwrap_or_default();
+            let (thread, moved) = match self.threads.get(&key) {
+                Some(old) if old.spec.dir == spec.dir && old.spec.argv == spec.argv => {
+                    let old = old.clone();
+                    let moved = self.moved_line(&key, &old.spec.brief, &now);
+                    (old, moved)
+                }
                 // Another agent was picked: it takes the conversation over from here.
                 Some(old) => {
                     let picked = self.run_spec();
                     let fresh = crate::acp::Thread::hand_over(old, spec, if picked.is_empty() { "The default agent" } else { &picked });
-                    self.threads.insert(key, fresh.clone());
-                    fresh
+                    self.threads.insert(key.clone(), fresh.clone());
+                    self.told_folder.remove(&key);
+                    (fresh, None)
                 }
                 _ => {
                     let fresh = crate::acp::Thread::open(spec);
-                    self.threads.insert(key, fresh.clone());
-                    fresh
+                    self.threads.insert(key.clone(), fresh.clone());
+                    self.told_folder.remove(&key);
+                    (fresh, None)
                 }
             };
+            // What the person sees stays what they wrote; the agent reads where the task is now first.
+            let to_agent = |said: String| match &moved {
+                Some(line) => format!("{line}\n\n{said}"),
+                None => said,
+            };
             match shown {
-                Some(line) => thread.send_as(text, crate::acp::Item::Coop(line.to_string())),
+                Some(line) => thread.send_as(to_agent(text), crate::acp::Item::Coop(line.to_string())),
                 // An investigation whose agent could not start is asked with the person's message.
                 None => match self.unstarted_investigation(project, id, &thread) {
-                    Some(first) => thread.send_as(format!("{first}\n\nThe person adds: {text}"), crate::acp::Item::You(text)),
+                    Some(first) => {
+                        thread.send_as(to_agent(format!("{first}\n\nThe person adds: {text}")), crate::acp::Item::You(text))
+                    }
+                    None if moved.is_some() => thread.send_as(to_agent(text.clone()), crate::acp::Item::You(text)),
                     None => thread.send(text),
                 },
             }
         }
         self.thread_follow.set(true);
         true
+    }
+
+    /// The line that tells a task conversation's agent where its task is now, when the task moved
+    /// since the agent was last told: once per move. The agent knows the folder its brief named,
+    /// or the one an earlier line named. `now` is the folder the brief would name today.
+    pub fn moved_line(&mut self, key: &(String, String), brief: &str, now: &str) -> Option<String> {
+        let told = self.told_folder.get(key).cloned().or_else(|| brief_folder(brief))?;
+        if now.is_empty() || told == now {
+            return None;
+        }
+        self.told_folder.insert(key.clone(), now.to_string());
+        Some(format!("The task moved. Its folder is now {now}. Read it there from now on."))
     }
 
     /// Sends what is typed under the open task to its agent.
@@ -11934,4 +11965,9 @@ mod investigation_tests {
         // An older conversation's reply does not answer an investigation asked after it.
         assert!(investigation_unanswered(&[agent("Earlier."), asked()]));
     }
+}
+
+/// The task folder a conversation's brief names (`Shell::thread_spec`).
+fn brief_folder(brief: &str) -> Option<String> {
+    brief.lines().find_map(|l| l.strip_prefix("Task folder: ")).map(str::to_string)
 }
