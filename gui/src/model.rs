@@ -3213,15 +3213,27 @@ pub fn fmt_daynum(day: i64) -> (String, i64) {
 }
 
 /// A fork name made from a task id: its words without the date, short enough to type.
-pub fn fork_name(task_id: &str) -> String {
+pub fn fork_name_from_task(task_id: &str) -> String {
     // Only a real `YYYY-MM-DD-` start is dropped: "auth-cleanup" is a name, not a date.
     let b = task_id.as_bytes();
     let dated = b.len() > 11
         && b[..10].iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() })
         && b[10] == b'-';
-    let words = if dated { &task_id[11..] } else { task_id };
+    fork_name(if dated { &task_id[11..] } else { task_id })
+}
+
+/// An explicit group name can start with a date. Keep it when normalizing the name.
+pub fn fork_name(words: &str) -> String {
     let name: String = words.chars().filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-').take(28).collect();
     name.trim_matches('-').to_string()
+}
+
+#[test]
+fn only_task_derived_fork_names_drop_the_date() {
+    let dated = "2026-12-12-release";
+    assert_eq!(fork_name(dated), dated);
+    assert_eq!(fork_name_from_task(dated), "release");
+    assert_eq!(fork_name_from_task("auth-cleanup"), "auth-cleanup");
 }
 
 /// How the Tasks board is arranged: a column per state, per project or per label.

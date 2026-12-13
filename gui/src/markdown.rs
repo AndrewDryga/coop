@@ -1172,7 +1172,8 @@ pub fn selftest() -> Vec<String> {
     );
     expect(
         "a fork name keeps a word with a dash after four letters",
-        crate::model::fork_name("auth-cleanup") == "auth-cleanup" && crate::model::fork_name("2026-01-05-stop-retrying") == "stop-retrying",
+        crate::model::fork_name("auth-cleanup") == "auth-cleanup"
+            && crate::model::fork_name_from_task("2026-01-05-stop-retrying") == "stop-retrying",
     );
     expect(
         "an offered answer",

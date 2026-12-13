@@ -8323,7 +8323,7 @@ impl Shell {
                 cx,
             );
         }
-        let name = fork_name(task_target(id).1);
+        let name = fork_name_from_task(task_target(id).1);
         let mut argv = vec!["coop".into(), "fork".into(), name.clone(), target, "-d".into(), "--stop-after-review".into()];
         argv.extend(task_flags(id));
         let (at, fork, label) = (dir.clone(), name.clone(), format!("Fork loop · {} · {project}", self.task_title(project, id)));
@@ -8607,7 +8607,7 @@ impl Shell {
                 cx,
             );
         }
-        let name = fork_name(task_target(&first).1);
+        let name = fork_name_from_task(task_target(&first).1);
         let argv: Vec<String> = ["coop", "fork", &name, &target, "-d"].into_iter().map(String::from).chain(tasks).collect();
         let (at, fork, label) = (dir.clone(), name.clone(), format!("Fork loop · {count} tasks · {project}"));
         self.run_then(
