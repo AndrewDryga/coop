@@ -363,3 +363,21 @@ func TestCostForRepo(t *testing.T) {
 		t.Errorf("a clone with no runs dir = %v, want zero cost", rc.total.usd)
 	}
 }
+
+func TestNetworkAgentsUsesExactStageIDs(t *testing.T) {
+	repo := t.TempDir()
+	for _, r := range []StageRecord{
+		{NetworkRunID: "one", Provider: "codex"},
+		{NetworkRunID: "two", Provider: "claude"},
+		{NetworkRunID: "two", Provider: "codex"},
+		{NetworkRunID: "invalid", Provider: "unregistered"},
+	} {
+		if err := appendStageRecord(repo, "stage", r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := NetworkAgents(repo)
+	if got["one"] != "codex" || got["two"] != "" || got["invalid"] != "" {
+		t.Fatalf("agents: %+v", got)
+	}
+}

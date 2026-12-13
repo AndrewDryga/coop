@@ -1,7 +1,7 @@
 # Ideas for the desktop app
 
-Items 1–4 and 6–8 are implemented. See the [desktop instructions](README.md) for
-the controls. Item 5 remains a proposal.
+Items 1–3 and 5–7 are implemented. See the [desktop instructions](README.md) for
+the controls. Item 4 remains a proposal.
 
 ## 1. Let me widen the diff
 
@@ -11,41 +11,34 @@ file visible above the code so I always know what I am reviewing.
 
 ## 2. Give long reviews a next step
 
-Add a shortcut for the next unviewed file and show how many are left beside
-the file name. When I reach the last one, take me to the outstanding comments.
-Keep the current review action explicit.
+Pin each file header as I scroll. Let me click the viewed count or use a
+shortcut to advance to the next unviewed file and then to outstanding comments.
 
-## 3. Make the network totals easier to investigate
+## 3. Investigate blocked activity
 
-Let me click a blocked count to see the matching attempts, grouped by host
-and reason. Keep the project, session and time range in view. A count of
-blocked packets and a count of blocked DNS requests answer different questions.
+Take me from the map or a run to a page where I can see what was blocked,
+when, and which project and agent were involved. Let me narrow the list by
+host, time and run, and look back through earlier sessions.
 
-## 4. Explain the account summary on demand
-
-The same percentage can mean different things for a short session and a
-weekly limit. Let the account summary open a breakdown showing which limit
-contributed for each account, its reset time and the last successful read.
-
-## 5. Give keyboard users a shortcut guide
+## 4. Give keyboard users a shortcut guide
 
 Show a small, searchable list of commands for the current page. Start with
 navigation, task selection, review and image comparison. Reuse the key bindings
 from the app so the guide stays current.
 
-## 6. Make a hidden draft easy to find
+## 5. Make a hidden draft easy to find
 
 When I open a task while writing another, show “Resume draft” beside New Task
 with the destination project. I can then tell where the draft will go before
 reopening it, especially after switching projects.
 
-## 7. Let me return to the end of a long log
+## 6. Let me return to the end of a long log
 
 After I scroll up to inspect a failure, show a small “Jump to latest” button
 with the number of new lines below. Keep the current selection intact while
 output arrives. Resume following the log when I use the button.
 
-## 8. Show the destination queue when creating a task
+## 7. Show the destination queue when creating a task
 
 In a project with several queues, show the selected queue beside the project
 in New Task. Let me switch it before I save. Remember the last choice for each

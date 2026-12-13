@@ -96,6 +96,8 @@ impl Landing {
 #[derive(Clone, PartialEq)]
 pub struct Place {
     page: Page,
+    activity: Option<views::activity::View>,
+    record: Option<(String, String)>,
     scope: Scope,
     task: Option<(String, String)>,
     landing: Option<Landing>,
@@ -109,6 +111,7 @@ impl Place {
     /// closing a task's panel is not: Back would only undo what one click already undoes.
     fn moved(&self, next: &Place) -> bool {
         self.page != next.page
+            || self.activity.is_some() != next.activity.is_some()
             || self.scope != next.scope
             || self.landing != next.landing
             || (self.task != next.task && next.task.is_some())
@@ -281,8 +284,7 @@ struct TaskDraft {
 }
 
 pub struct Shell {
-    pub quota_open: bool,
-    pub denials_open: bool,
+    pub activity: views::activity::Activity,
     /// The project whose access request is open in the side panel of the Network page.
     pub approval: Option<String>,
     /// The blocked host open beside the Network page, as (project, host), and what coop said.
@@ -915,8 +917,7 @@ impl Shell {
             diff_files: RefCell::new((0, Arc::new(Vec::new()))),
             review_note,
             scrolls: RefCell::new(HashMap::new()),
-            quota_open: false,
-            denials_open: false,
+            activity: views::activity::Activity::new(cx),
             approval: None,
             approve: None,
             subtask_input,
@@ -1056,7 +1057,7 @@ impl Shell {
     fn frame_interval(&self) -> Duration {
         Duration::from_millis(match (self.focused, self.page) {
             (false, _) => 200,
-            (true, Page::Network) => 16,
+            (true, Page::Network) if !self.activity.open => 16,
             (true, Page::Overview | Page::Boxes) => 33,
             (true, _) => 66,
         })
@@ -1082,6 +1083,8 @@ impl Shell {
     fn place(&self) -> Place {
         Place {
             page: self.page,
+            activity: self.showing_activity().then_some(self.activity.view),
+            record: self.record.clone(),
             scope: self.scope.clone(),
             task: self.task.clone(),
             landing: self.landing.clone(),
@@ -1161,8 +1164,19 @@ impl Shell {
         }
         self.hide_create(cx);
         self.page = place.page;
+        if place.activity.is_some() && (self.scope != place.scope || self.record != place.record) {
+            self.activity.reset_filters(cx);
+        }
         self.scope = place.scope;
         self.reconcile_scope(cx);
+        if let Some((project, id)) = place.record.filter(|_| self.page == Page::Network) {
+            self.open_record(&project, &id, cx);
+        }
+        if let Some(view) = place.activity {
+            self.activity.open = true;
+            self.activity.view = view;
+            self.read_activity(false, cx);
+        }
         self.dock_follows_scope(cx);
         self.tab = place.tab;
         self.task_group = place.group;
@@ -1177,7 +1191,7 @@ impl Shell {
             return;
         }
         self.dismiss_transient_controls();
-        if page != Page::Network {
+        if page != Page::Network || self.activity.open {
             self.clear_network_panel();
         }
         self.page = page;
@@ -1398,7 +1412,12 @@ impl Shell {
         live::open_project(project.clone());
         let also = project.as_deref().map(|p| self.worktrees_of(p)).unwrap_or_default();
         self.scope = Scope { project, run, also };
+        let activity = self.showing_activity();
         self.reconcile_scope(cx);
+        self.activity.open = activity;
+        if activity {
+            self.activity.reset_filters(cx);
+        }
         self.dock_follows_scope(cx);
         cx.notify();
     }
@@ -5501,11 +5520,9 @@ impl Shell {
         }
     }
 
-    /// Opens one recorded run on the Network page: its sessions, hosts and connections. A second
-    /// click on the same row goes back to the whole project.
     // The three network drawers share one position and one keyboard focus order.
     pub fn clear_network_panel(&mut self) {
-        self.denials_open = false;
+        self.activity.open = false;
         if self.record.take().is_some() {
             live::pin_record(None);
         }
@@ -5513,6 +5530,40 @@ impl Shell {
         self.blocked_info = None;
         self.approval = None;
         self.approve = None;
+    }
+
+    pub fn showing_activity(&self) -> bool {
+        self.page == Page::Network && self.activity.open
+    }
+
+    pub fn open_activity(&mut self, hosts: bool, record: bool, cx: &mut Context<Self>) {
+        if !record {
+            self.clear_network_panel();
+        }
+        self.page = Page::Network;
+        self.activity.open = true;
+        self.activity.view = views::activity::View { hosts, history: false };
+        self.activity.reset_filters(cx);
+        self.read_activity(false, cx);
+        cx.notify();
+    }
+
+    pub fn read_activity(&mut self, force: bool, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo
+            || self.activity.loading
+            || (!force && self.activity.loaded_at.is_some_and(|at| at.elapsed() < Duration::from_secs(30)))
+        {
+            return;
+        }
+        self.activity.loading = true;
+        cx.spawn(async move |this, cx| {
+            let history = cx.background_executor().spawn(async { live::blocked_history() }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.activity.received(history);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn open_record(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
@@ -5528,7 +5579,7 @@ impl Shell {
     }
 
     pub fn close_record(&mut self, cx: &mut Context<Self>) {
-        self.denials_open = false;
+        self.activity.open = false;
         self.record = None;
         live::pin_record(None);
         cx.notify();
@@ -5676,8 +5727,10 @@ impl Shell {
         let files = self.open_files();
         if let Some(file) = files.iter().find(|f| f.path == path) {
             let folded = self.is_folded(file);
+            if !folded && !self.can_fold(file, cx) {
+                return;
+            }
             self.folded.insert(path.to_string(), !folded);
-            self.shut_comment_in(file);
         }
         cx.notify();
     }
@@ -5691,10 +5744,12 @@ impl Shell {
             if self.is_viewed(file) {
                 self.viewed.remove(&key);
             } else {
+                if !self.is_folded(file) && !self.can_fold(file, cx) {
+                    return;
+                }
                 self.viewed.insert(key, file.sum);
             }
             self.folded.remove(path);
-            self.shut_comment_in(file);
             if self.mode == Mode::Live {
                 write_viewed(&self.viewed);
             }
@@ -5702,12 +5757,16 @@ impl Shell {
         cx.notify();
     }
 
-    /// A comment field inside a file that folds closes. What was typed stays.
-    fn shut_comment_in(&mut self, file: &FileSpan) {
-        if self.composing.is_some_and(|row| row > file.row && row < file.end) && self.is_folded(file) {
-            self.composing = None;
-            self.compose_from = None;
+    fn can_fold(&mut self, file: &FileSpan, cx: &mut Context<Self>) -> bool {
+        let row = self.composing.or_else(|| self.open_comments().get(self.replying?)?.row);
+        if row.is_some_and(|row| row > file.row && row < file.end) {
+            if self.editing.is_some() || !self.comment_input.read(cx).text().is_empty() {
+                self.warn("Finish or cancel your comment before folding this file.", cx);
+                return false;
+            }
+            self.cancel_comment(cx);
         }
+        true
     }
 
     /// The scrollbar's state for an area that keeps its own place.
@@ -7142,6 +7201,7 @@ impl Shell {
 
     /// Opens why a box was refused a host beside the Network page: `coop net blocked <host> --json`.
     pub fn open_blocked(&mut self, project: &str, host: &str, cx: &mut Context<Self>) {
+        self.activity.open = false;
         self.page = Page::Network;
         self.set_scope(Some(project.to_string()), None, cx);
         let key = (project.to_string(), host.to_string());
@@ -7213,6 +7273,7 @@ impl Shell {
     }
 
     pub fn open_approval(&mut self, project: &str, cx: &mut Context<Self>) {
+        self.activity.open = false;
         self.page = Page::Network;
         if self.approval.as_deref() == Some(project) && self.approve.as_ref().is_some_and(|s| s.done().is_none()) {
             return;
@@ -8321,11 +8382,10 @@ impl Shell {
             self.confirm_merge = false;
             self.confirm_push = None;
             cx.notify();
-        } else if self.page == Page::Accounts && self.quota_open {
-            self.quota_open = false;
-            cx.notify();
-        } else if self.page == Page::Network && self.denials_open {
-            self.denials_open = false;
+        } else if self.showing_activity() {
+            if !self.activity.escape(cx) {
+                self.activity.open = false;
+            }
             cx.notify();
         } else if self.page == Page::Network && self.record.is_some() {
             self.close_record(cx)
@@ -9014,6 +9074,7 @@ impl Shell {
         let scrolled = match self.page {
             Page::Overview => Some("overview"),
             Page::Needs => Some("needs"),
+            Page::Network if self.activity.open => None,
             Page::Network => Some("network"),
             Page::Boxes => Some("boxes"),
             Page::Accounts => Some("accounts"),
@@ -9051,6 +9112,19 @@ impl Shell {
                             .size(px(26.))
                             .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx))),
                     )
+                    .when(self.showing_activity(), |d| {
+                        d.child(
+                            action("network-root")
+                                .ml(px(8.))
+                                .text_size(px(17.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme::muted())
+                                .hover(|s| s.text_color(theme::text()))
+                                .child("Network")
+                                .on_click(cx.listener(|this, _, _, cx| this.go(Page::Network, cx))),
+                        )
+                        .child(icon("right", 16., theme::muted()))
+                    })
                     .child(
                         div()
                             .ml(px(8.))
@@ -9059,7 +9133,7 @@ impl Shell {
                             .line_height(px(28.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
-                            .child(self.page.title()),
+                            .child(if self.showing_activity() { "Blocked activity" } else { self.page.title() }),
                     )
                     .when(self.mode == Mode::Demo, |d| {
                         d.child(div().ml(px(8.)).text_size(px(12.)).text_color(theme::amber()).child("Simulated"))
@@ -9113,6 +9187,7 @@ impl Render for Shell {
             Page::Needs => views::needs::render(self, w, cx).into_any_element(),
             Page::Tasks => views::tasks::render(self, w, window, cx).into_any_element(),
             Page::Review => views::review::render(self, w, cx).into_any_element(),
+            Page::Network if self.activity.open => views::activity::render(self, w, cx).into_any_element(),
             Page::Network => views::network::render(self, w, window, cx).into_any_element(),
             Page::Boxes => views::boxes::render(self, w, window, cx).into_any_element(),
             Page::Accounts => views::accounts::render(self, w, cx).into_any_element(),
@@ -9191,13 +9266,13 @@ impl Render for Shell {
             .when(self.page == Page::Review && !views::review::wide(self, w), |d| {
                 d.child(div().absolute().top_0().left(px(RAIL + views::review::LIST_W - 1.)).w(px(1.)).h(px(72.)).bg(theme::rule()))
             })
-            .when(self.page == Page::Network, |d| {
+            .when(self.page == Page::Network && !self.activity.open, |d| {
                 d.children(views::network::approval_panel(self, w, cx).map(|panel| side_panel("approval-panel").child(panel)))
             })
-            .when(self.page == Page::Network, |d| {
+            .when(self.page == Page::Network && !self.activity.open, |d| {
                 d.children(views::network::blocked_panel(self, w, cx).map(|panel| side_panel("blocked-panel").child(panel)))
             })
-            .when(self.page == Page::Network, |d| {
+            .when(self.page == Page::Network && !self.activity.open, |d| {
                 d.children(views::network::record_panel(self, w, cx).map(|panel| side_panel("record-panel").child(panel)))
             })
             .when_some(self.toast.clone(), |d, toast| {
@@ -10582,6 +10657,16 @@ impl Scrolled for Stateful<Div> {
 }
 
 impl Scroll {
+    pub fn uniform_bar(&self, list: &gpui::UniformListScrollHandle) -> impl IntoElement + use<> {
+        let read = list.0.borrow().base_handle.clone();
+        let write = read.clone();
+        scrollbar(
+            move || Track { view: read.bounds(), max: read.max_offset().y, at: -read.offset().y },
+            move |to| write.set_offset(point(px(0.), -to)),
+            self.grab.clone(),
+        )
+    }
+
     /// A scrollbar for a list, which keeps its own place.
     pub fn list_bar<F: Fn() + 'static>(&self, list: &gpui::ListState, on_drag: F) -> impl IntoElement + use<F> {
         let (read, write) = (list.clone(), list.clone());

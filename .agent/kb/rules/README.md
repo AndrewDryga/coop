@@ -205,3 +205,4 @@ updated: <YYYY-MM-DD>                # last edit
 - [agent-instructions-use-in-box-capabilities](agent-instructions-use-in-box-capabilities.md) — agent-facing instructions name in-box capabilities, never host-side lifecycle commands
 - [shell-guards-fail-closed](shell-guards-fail-closed.md) — a shell guard checks every command's status and fails CLOSED on ambiguity; a script that fails open says so in its header
 - [gui-problems-use-the-notice](gui-problems-use-the-notice.md) — in the desktop app a caution or an error uses the notice component, never a bare sentence between other elements
+- [gui-reuse-existing-surfaces](gui-reuse-existing-surfaces.md) — reuse desktop controls and give detailed investigations a navigable page

@@ -78,7 +78,10 @@ type Execution struct {
 	DaemonID     string            `json:"daemon_id"`
 	Endpoint     string            `json:"endpoint"`
 	GatewayImage string            `json:"gateway_image"`
-	ClientImage  string            `json:"client_image"`
+	// LaunchAgent is the box's registered agent. A box can run other
+	// processes too, so this is context, never proof of which made a request.
+	LaunchAgent string `json:"launch_agent,omitempty"`
+	ClientImage string `json:"client_image"`
 	// ProjectImage is the image the WORKLOAD container ran, when a project's own
 	// box Dockerfile was built on ClientImage and proven derived from it. Empty
 	// means the workload ran the qualified client image itself. It is evidence,
@@ -116,6 +119,7 @@ type ServiceAddress struct {
 }
 
 type ExecutionSpec struct {
+	LaunchAgent                                                           string
 	Host                                                                  string // the supervisor's host, as its labels name it
 	Project, PolicyFingerprint, Runtime, DaemonID, Endpoint, GatewayImage string
 	SessionID, AttemptID                                                  string
@@ -219,7 +223,7 @@ func (s *Store) createExecution(ctx context.Context, spec ExecutionSpec, smoke *
 	now := time.Now().UTC()
 	record := Execution{Version: ExecutionVersion, Revision: 1, ID: id, Epoch: epoch, Project: project, Scope: policy.Scope,
 		Supervisor: owner, Runtime: spec.Runtime, DaemonID: spec.DaemonID, Endpoint: spec.Endpoint, GatewayImage: spec.GatewayImage, SessionID: spec.SessionID,
-		AttemptID: spec.AttemptID, StartedAt: now, Protected: slices.Clone(spec.Protected), Services: slices.Clone(spec.Services),
+		LaunchAgent: spec.LaunchAgent, AttemptID: spec.AttemptID, StartedAt: now, Protected: slices.Clone(spec.Protected), Services: slices.Clone(spec.Services),
 		Purpose:               "workload",
 		ClientImage:           spec.ClientImage,
 		ProjectImage:          spec.ProjectImage,
@@ -293,6 +297,7 @@ func validExecution(record Execution) error {
 		!safeRecordToken(record.DaemonID, 128) || !localEndpoint(record.Endpoint) || !strings.HasPrefix(record.GatewayImage, "sha256:") || !lowerHex(strings.TrimPrefix(record.GatewayImage, "sha256:"), 64) ||
 		record.Snapshot.Version != networkview.Version || record.Snapshot.RunID != record.ID || record.Snapshot.Epoch != record.Epoch || record.Snapshot.Mode != egress.Filtered ||
 		!lowerHex(record.Snapshot.PolicyFingerprint, 64) || len(record.Resources) != 5 || len(record.BundleReferences) > egress.MaxGrants ||
+		record.LaunchAgent != "" && !safeRecordToken(record.LaunchAgent, 128) ||
 		record.SessionID != "" && !safeRecordToken(record.SessionID, 128) || record.AttemptID != "" && !safeRecordToken(record.AttemptID, 128) {
 		return errors.New("invalid network execution identity")
 	}
@@ -561,6 +566,26 @@ func (e *Evidence) ExecutionInventory() (ExecutionPage, error) {
 func (e *Evidence) ExecutionIDs() ([]string, error) {
 	ids, _, err := e.executionNames()
 	return ids, err
+}
+
+// VisitExecutions reads retained records one at a time for local history.
+// Return the number of unreadable records, including malformed file names.
+func (e *Evidence) VisitExecutions(visit func(Execution)) (int, error) {
+	ids, invalid, err := e.executionNames()
+	if err != nil {
+		return 0, err
+	}
+	unreadable := len(invalid)
+	for _, id := range ids {
+		record, err := e.Execution(id)
+		if err == nil {
+			visit(record)
+		} else if !errors.Is(err, ErrEvidenceUnavailable) {
+			// Retention can remove a record after the directory was read.
+			unreadable++
+		}
+	}
+	return unreadable, nil
 }
 
 // executionNames lists the run records' ids, sorted, and the names in the run records' pattern that

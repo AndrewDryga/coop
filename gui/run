@@ -14,6 +14,7 @@ if [ -x "$HOME/.cache/coop-gui/rust/bin/cargo" ]; then
   PATH="$HOME/.cache/coop-gui/rust/bin:$PATH"
 fi
 cargo build
+go build -o target/debug/coop-network-history ./blocked
 
 app="target/co-op.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -21,6 +22,8 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 # binary, where writing over that file in place would kill it.
 cp target/debug/coop-gui "$app/Contents/MacOS/coop-gui.new"
 mv -f "$app/Contents/MacOS/coop-gui.new" "$app/Contents/MacOS/coop-gui"
+cp target/debug/coop-network-history "$app/Contents/MacOS/coop-network-history.new"
+mv -f "$app/Contents/MacOS/coop-network-history.new" "$app/Contents/MacOS/coop-network-history"
 cp assets/Info.plist "$app/Contents/Info.plist"
 cp assets/coop.icns "$app/Contents/Resources/coop.icns"
 exec open -n "$app" --args "$@"

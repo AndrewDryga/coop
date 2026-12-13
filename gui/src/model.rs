@@ -824,12 +824,13 @@ impl NetTotals {
 
 /// Detail rows and kernel counters measure different events. In particular
 /// several packets may belong to the same refused connection.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Hash)]
 pub struct Refusals {
+    pub setup: bool,
     pub session: String,
     pub started: Option<SystemTime>,
     pub through: Option<SystemTime>,
-    pub groups: std::collections::BTreeMap<Refused, usize>,
+    pub events: Vec<Refused>,
     pub dns: Option<u64>,
     pub tls: Option<u64>,
     pub packets: Option<u64>,
@@ -837,8 +838,10 @@ pub struct Refusals {
     pub packets_lower: bool,
 }
 
-#[derive(Clone, Default, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(Clone, Default, Hash)]
 pub struct Refused {
+    pub at: Option<SystemTime>,
+    pub name: String,
     pub host: String,
     pub reason: String,
     pub kind: String,
@@ -851,8 +854,8 @@ impl Refusals {
         let mut hosts = std::collections::HashSet::new();
         let mut attempts = 0;
         for source in sources {
-            for (target, n) in &source.refusals.groups {
-                attempts += n;
+            attempts += source.refusals.events.len();
+            for target in &source.refusals.events {
                 if !target.unnamed {
                     hosts.insert(&target.host);
                 }
@@ -1065,9 +1068,6 @@ pub struct Account {
     pub status: String,
     pub default: bool,
     pub limits: Vec<Limit>,
-    /// Last successful provider limit result observed by this desktop.
-    pub limits_read: Option<SystemTime>,
-    pub cached: bool,
     pub facts: Vec<(String, String)>,
     pub estimate: Option<String>,
     pub command: Option<String>,
@@ -1824,10 +1824,18 @@ impl World {
         self.net.sources.iter().enumerate().filter(|(_, s)| !s.aside && scope.has_run(&s.project, &s.run)).map(|(i, _)| i).collect()
     }
 
+    pub fn missing_network_records(&self, scope: &Scope) -> bool {
+        scope.run.is_none()
+            && self.net.runs.iter().any(|r| {
+                r.live
+                    && scope.has_project(&r.project)
+                    && !self.net.sources.iter().any(|s| !s.aside && s.record == r.id && scope.has_project(&s.project))
+            })
+    }
+
     pub fn network_counts(&self, scope: &Scope, sources: &[usize]) -> NetworkCounts {
         let shown = || sources.iter().map(|&i| &self.net.sources[i]);
-        let missing = scope.run.is_none()
-            && self.net.runs.iter().any(|r| r.live && scope.has_project(&r.project) && !shown().any(|s| s.record == r.id));
+        let missing = self.missing_network_records(scope);
         let partial = missing || shown().any(|s| s.totals.incomplete);
         let allowed = self
             .net

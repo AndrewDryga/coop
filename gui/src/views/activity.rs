@@ -1,0 +1,809 @@
+//! Blocked activity owns its own place in history. The map and record drawer
+//! describe a particular set of runs. History reads all retained attempts.
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
+use std::time::{Duration, SystemTime};
+
+use gpui::{Context, Div, Entity, FontWeight, IntoElement, UniformListScrollHandle, div, prelude::*, px, uniform_list};
+
+use crate::input::TextInput;
+use crate::live::{self, BlockedHistory};
+use crate::model::*;
+use crate::theme::{self, MONO, alpha};
+use crate::ui::*;
+
+#[derive(Clone, Copy, Default, PartialEq, Hash)]
+pub struct View {
+    pub hosts: bool,
+    pub history: bool,
+}
+
+#[derive(Clone, Hash, PartialEq)]
+enum Filter {
+    Host(String),
+    Run(String),
+    Time(i64, i64),
+}
+
+pub struct Activity {
+    pub open: bool,
+    pub view: View,
+    pub loading: bool,
+    failed: bool,
+    archive: Option<BlockedHistory>,
+    pub loaded_at: Option<std::time::Instant>,
+    search: Entity<TextInput>,
+    filters: Vec<Filter>,
+    oldest: bool,
+    scroll: UniformListScrollHandle,
+    cached: RefCell<Option<(u64, Rc<Results>)>>,
+}
+
+impl Activity {
+    pub fn new(cx: &mut Context<Shell>) -> Self {
+        let search = cx.new(|cx| TextInput::new("Search activity", cx).bare());
+        cx.subscribe(&search, |this: &mut Shell, _, nudge: &crate::input::Nudge, cx| {
+            if *nudge == crate::input::Nudge::Escape && this.showing_activity() {
+                this.dismiss(cx);
+            }
+        })
+        .detach();
+        cx.observe(&search, |this, _, cx| {
+            this.activity.top();
+            cx.notify();
+        })
+        .detach();
+        Self {
+            open: false,
+            view: View::default(),
+            loading: false,
+            failed: false,
+            archive: None,
+            loaded_at: None,
+            search,
+            filters: Vec::new(),
+            oldest: false,
+            scroll: UniformListScrollHandle::new(),
+            cached: RefCell::new(None),
+        }
+    }
+
+    pub fn received(&mut self, history: Option<BlockedHistory>) {
+        self.failed = history.is_none();
+        if history.is_some() {
+            self.archive = history;
+            self.loaded_at = Some(std::time::Instant::now());
+            self.cached.take();
+        }
+        self.loading = false;
+    }
+
+    fn top(&self) {
+        self.scroll.0.borrow().base_handle.set_offset(Default::default());
+    }
+
+    pub fn reset_filters(&mut self, cx: &mut Context<Shell>) {
+        self.filters.clear();
+        self.oldest = false;
+        self.search.update(cx, |i, cx| i.set_text("", cx));
+        self.top();
+    }
+
+    pub fn query(&self, cx: &Context<Shell>) -> String {
+        self.search.read(cx).text()
+    }
+
+    pub fn escape(&mut self, cx: &mut Context<Shell>) -> bool {
+        if !self.query(cx).is_empty() {
+            self.search.update(cx, |i, cx| i.set_text("", cx));
+        } else if self.filters.pop().is_none() {
+            return false;
+        }
+        self.top();
+        true
+    }
+
+    fn toggle(&mut self, filter: Filter) {
+        let remove = self.filters.contains(&filter);
+        self.filters.retain(|f| std::mem::discriminant(f) != std::mem::discriminant(&filter));
+        if !remove {
+            self.filters.push(filter);
+        }
+        self.top();
+    }
+
+    fn results(&self, shell: &Shell, w: &World, cx: &Context<Shell>) -> Rc<Results> {
+        let search = self.query(cx).trim().to_lowercase();
+        let scope = &shell.scope;
+        let archive = self.archive.as_ref().filter(|_| !w.demo);
+        let snapshot = archive.filter(|_| self.view.history);
+        let pinned = shell.record.as_ref().filter(|_| !self.view.history).map(|r| r.1.as_str());
+        let mut partial = pinned.is_none() && w.missing_network_records(scope);
+
+        // A project filter follows its known forks and worktrees. Basenames
+        // alone cannot distinguish two retained checkouts with the same name.
+        let mut paths = Vec::new();
+        if !scope.is_all() {
+            for project in scope.project.iter().chain(&scope.also).filter_map(|name| w.project(name)) {
+                paths.push(project.path.as_str());
+                paths.extend(project.forks.iter().map(|f| f.path.as_str()).filter(|p| !p.is_empty()));
+            }
+        }
+        let in_scope = |s: &NetSource| scope.is_all() || paths.contains(&s.detail.as_str());
+
+        // World revisions include every traffic sample. Only hash the
+        // fields used by this view. A new archive invalidates the cache in received().
+        let mut h = DefaultHasher::new();
+        (self.oldest, self.view.history, &self.filters, &search, pinned, &scope.project, &scope.run, &paths, partial).hash(&mut h);
+        for s in &w.net.sources {
+            (&s.record, &s.run, &s.project, &s.agent, s.aside, &s.refusals.session).hash(&mut h);
+            if snapshot.is_none() {
+                (s.totals.incomplete, &s.refusals).hash(&mut h);
+            }
+        }
+        let key = h.finish();
+        if let Some((k, r)) = &*self.cached.borrow()
+            && key == *k
+        {
+            return r.clone();
+        }
+
+        let mut sources = Vec::new();
+        let selected = |s: &NetSource| {
+            if let Some(id) = pinned { s.record == id } else { !s.aside && scope.has_run(&s.project, &s.run) }
+        };
+        if let Some(history) = snapshot {
+            // The historical read already includes SSH refusals. Enrich a
+            // matching record with its live agent without counting it twice.
+            let map: HashMap<_, _> = w.net.sources.iter().filter(|s| selected(s)).map(|s| (s.record.as_str(), s)).collect();
+            for s in &history.sources {
+                if !in_scope(s) {
+                    continue;
+                }
+                let live = map.get(s.record.as_str()).copied();
+                if scope.run.is_some() && live.is_none() && scope.run.as_deref() != Some(&s.record) {
+                    continue;
+                }
+                sources.push((s, live));
+                partial |= s.totals.incomplete;
+            }
+            partial |= history.unreadable > 0;
+        } else {
+            for s in w.net.sources.iter().filter(|s| selected(s)) {
+                let stored = archive.and_then(|a| a.sources.iter().find(|p| p.record == s.record));
+                if stored.is_some_and(|p| !in_scope(p)) {
+                    continue;
+                }
+                sources.push((s, stored));
+                partial |= s.totals.incomplete;
+            }
+            if sources.is_empty()
+                && let Some(id) = pinned
+            {
+                if let Some(s) = archive.and_then(|a| a.sources.iter().find(|s| s.record == id && in_scope(s))) {
+                    sources.push((s, None));
+                    partial |= s.totals.incomplete;
+                } else {
+                    partial = true;
+                }
+            }
+        }
+        let results = Rc::new(Results::from_sources(&sources, &search, &self.filters, self.oldest, partial));
+        self.cached.replace(Some((key, results.clone())));
+        results
+    }
+}
+
+struct Origin {
+    project: String,
+    agent: String,
+    setup: bool,
+    session: String,
+    record: String,
+    details: String,
+}
+
+struct Row {
+    origin: Rc<Origin>,
+    event: Refused,
+    reason: String,
+}
+
+#[derive(Default)]
+struct Host {
+    latest: usize,
+    count: usize,
+    agents: HashSet<String>,
+    unknown: usize,
+    setup: usize,
+    reasons: HashSet<String>,
+}
+
+struct Results {
+    attempts: Vec<Row>,
+    hosts: Vec<Host>,
+    partial: bool,
+    sessions: usize,
+    distribution: Option<Distribution>,
+}
+
+fn reason(code: &str) -> String {
+    match code {
+        "unapproved_name" => "Host not approved".into(),
+        "wrong_port" => "Port not approved".into(),
+        "tls_direct_dial_refused" => "Direct connection refused".into(),
+        "tls_proxy_request_invalid" => "Invalid TLS request".into(),
+        "dns_query_invalid" => "Invalid DNS query".into(),
+        "dns_type_unsupported" => "Unsupported DNS record type".into(),
+        "credential_broker_upstream_unavailable" => "Provider sign-in unavailable".into(),
+        "" => "Reason unavailable".into(),
+        other => live::title(&other.replace('_', " ")),
+    }
+}
+
+impl Results {
+    fn from_sources(sources: &[(&NetSource, Option<&NetSource>)], search: &str, filters: &[Filter], oldest: bool, partial: bool) -> Self {
+        let mut attempts = Vec::new();
+        let mut sessions = 0;
+        let terms: Vec<_> = search.split_whitespace().collect();
+        for &(s, stored) in sources {
+            if filters.iter().any(|f| matches!(f, Filter::Run(id) if *id != s.record)) {
+                continue;
+            }
+            let r = &s.refusals;
+            let session =
+                if !r.session.is_empty() { r.session.as_str() } else { stored.map(|p| p.refusals.session.as_str()).unwrap_or_default() };
+            let agent = if !s.agent.is_empty() { &s.agent } else { stored.map(|p| &p.agent).unwrap_or(&s.agent) };
+            let mut details = vec![if s.detail.starts_with('/') { s.detail.clone() } else { s.project.clone() }];
+            if !session.is_empty() && session != s.record {
+                details.push(format!("Session {session}"))
+            }
+            details.push(format!("Run {}", s.record));
+            if let Some(at) = r.started {
+                details.push(format!("Started {}", fmt_when(at)))
+            }
+            if let Some(at) = r.through {
+                details.push(format!("Through {}", fmt_when(at)))
+            }
+            let counter = |n: Option<u64>, lower| recorded(n.unwrap_or_default(), n.is_some(), lower);
+            if r.dns.is_some() || r.tls.is_some() || r.packets.is_some() {
+                details.push(format!(
+                    "Run totals   {} DNS requests · {} TLS connections · {} packets",
+                    counter(r.dns, r.guard_lower),
+                    counter(r.tls, r.guard_lower),
+                    counter(r.packets, r.packets_lower)
+                ));
+            }
+            let setup = r.setup || stored.is_some_and(|p| p.refusals.setup);
+            let project = if setup { "Network setup".into() } else { s.project.clone() };
+            let origin = Rc::new(Origin {
+                project,
+                setup,
+                agent: agent.clone(),
+                record: s.record.clone(),
+                session: session.into(),
+                details: details.join("\n"),
+            });
+            let before = attempts.len();
+            for e in &r.events {
+                if !filters.iter().all(|filter| match filter {
+                    Filter::Host(host) => !e.unnamed && host == &e.host,
+                    Filter::Time(start, end) => e.at.is_some_and(|at| (*start..*end).contains(&unix(at))),
+                    Filter::Run(_) => true,
+                }) {
+                    continue;
+                }
+                let why = reason(&e.reason);
+                if !terms.is_empty() {
+                    let text = format!(
+                        "{} {} {} {} {} {} {} {} {} {}",
+                        s.project, origin.project, agent, session, s.record, e.kind, e.host, e.port, why, e.reason
+                    )
+                    .to_lowercase();
+                    if !terms.iter().all(|t| text.contains(t)) {
+                        continue;
+                    }
+                }
+                attempts.push(Row { origin: origin.clone(), event: e.clone(), reason: why });
+            }
+            sessions += usize::from(attempts.len() > before);
+        }
+        attempts.sort_by(|a, b| {
+            let chronological = if oldest { a.event.at.cmp(&b.event.at) } else { b.event.at.cmp(&a.event.at) };
+            a.event.at.is_none().cmp(&b.event.at.is_none()).then(chronological).then_with(|| a.origin.record.cmp(&b.origin.record))
+        });
+        let mut by_host = HashMap::new();
+        for (i, row) in attempts.iter().enumerate().filter(|(_, r)| !r.event.unnamed) {
+            let host = by_host.entry(&row.event.host).or_insert_with(|| Host { latest: i, ..Default::default() });
+            if row.event.at > attempts[host.latest].event.at {
+                host.latest = i
+            }
+            host.count += 1;
+            host.reasons.insert(row.reason.clone());
+            if row.origin.setup {
+                host.setup += 1;
+            } else if row.origin.agent.is_empty() {
+                host.unknown += 1;
+            } else {
+                host.agents.insert(row.origin.agent.clone());
+            }
+        }
+        let mut hosts: Vec<_> = by_host.into_values().collect();
+        hosts.sort_by_key(|h| (std::cmp::Reverse(h.count), h.latest));
+        let distribution = Distribution::new(&attempts);
+        Self { attempts, hosts, partial, sessions, distribution }
+    }
+}
+
+fn interval(at: i64, show_day: bool) -> String {
+    let date = SystemTime::UNIX_EPOCH + Duration::from_secs(at.max(0) as u64);
+    if show_day { fmt_day(&iso_day(local_day(date))) } else { clock(date).chars().take(5).collect() }
+}
+
+fn bound(at: i64) -> String {
+    let day = SystemTime::UNIX_EPOCH + Duration::from_secs(at.max(0) as u64);
+    format!("{} {}", fmt_day(&iso_day(local_day(day))), clock(day))
+}
+
+const BINS: usize = 56;
+struct Distribution {
+    low: i64,
+    high: i64,
+    bins: [usize; BINS],
+}
+
+impl Distribution {
+    fn new(rows: &[Row]) -> Option<Self> {
+        let mut times = rows.iter().filter_map(|r| r.event.at.map(unix));
+        let first = times.next()?;
+        let (low, high) = times.fold((first, first), |(a, b), t| (a.min(t), b.max(t)));
+        if high - low < 60 {
+            return None;
+        }
+        let length = high - low + 1;
+        let mut bins = [0usize; BINS];
+        for at in rows.iter().filter_map(|r| r.event.at.map(unix)) {
+            bins[((at - low) * BINS as i64 / length) as usize] += 1;
+        }
+        Some(Self { low, high, bins })
+    }
+}
+
+fn distribution(d: &Distribution, cx: &mut Context<Shell>) -> Option<Div> {
+    let Distribution { low, high, bins } = *d;
+    let length = high - low + 1;
+    let peak = *bins.iter().max()?;
+    let dates = high - low >= 4 * 86400;
+    Some(
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(5.))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(3.))
+                    .h(px(62.))
+                    .items_end()
+                    .relative()
+                    .children([0., 27., 54.].map(|y| div().absolute().left_0().right_0().bottom(px(y)).h(px(1.)).bg(theme::rule())))
+                    .children(bins.into_iter().enumerate().map(|(i, n)| {
+                        let edge = |ix: usize| low + (length * ix as i64 + BINS as i64 - 1) / BINS as i64;
+                        let start = edge(i);
+                        let end = edge(i + 1);
+                        let range = Filter::Time(start, end);
+                        let height = if n == 0 { 2. } else { (n as f32 / peak as f32 * 54.).max(3.) };
+                        div()
+                            .id(("bucket", i))
+                            .flex_1()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .justify_end()
+                            .when(n > 0, |d| {
+                                d.cursor_pointer()
+                                    .group(format!("bucket-{i}"))
+                                    .tooltip(tip(format!(
+                                        "{} – {} · {} {}",
+                                        bound(start),
+                                        bound(end - 1),
+                                        n,
+                                        if n == 1 { "attempt" } else { "attempts" }
+                                    )))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.activity.toggle(range.clone());
+                                        cx.notify()
+                                    }))
+                            })
+                            .child(
+                                div()
+                                    .h(px(height))
+                                    .rounded(px(2.))
+                                    .bg(if n == 0 { theme::ring() } else { alpha(theme::danger(), 0.74) })
+                                    .when(n > 0, |d| d.group_hover(format!("bucket-{i}"), |s| s.bg(theme::danger()))),
+                            )
+                    })),
+            )
+            .child(div().flex().justify_between().text_color(theme::muted()).text_size(px(11.5)).children((0..=4).map(|i| {
+                let at = low + (high - low) * i / 4;
+                num(if high - low < 240 {
+                    clock(SystemTime::UNIX_EPOCH + Duration::from_secs(at as u64))
+                } else if !dates && high - low >= 86400 {
+                    format!("{} {}", interval(at, true), interval(at, false))
+                } else {
+                    interval(at, dates)
+                })
+            }))),
+    )
+}
+
+fn when(at: Option<SystemTime>) -> Div {
+    let (time, day) = at.map(|at| (clock(at), fmt_day(&iso_day(local_day(at))))).unwrap_or_else(|| ("—".into(), "Unknown".into()));
+    div()
+        .w(px(96.))
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(num(time).font_family(MONO).text_size(px(12.)).text_color(theme::text()))
+        .child(div().text_size(px(12.)).text_color(theme::muted()).child(day))
+}
+
+fn column() -> Div {
+    div().flex_1().min_w_0().flex().flex_col().gap(px(2.))
+}
+
+fn line() -> Div {
+    div().flex().items_center().gap(px(16.)).px(px(18.)).w_full()
+}
+
+fn label(text: String) -> Div {
+    div().truncate().text_color(theme::text()).font_weight(FontWeight::MEDIUM).child(text)
+}
+
+fn caption(text: String) -> Div {
+    div().truncate().text_size(px(12.)).text_color(theme::muted()).child(text)
+}
+
+fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    let host = hosts.then(|| &results.hosts[i]);
+    let row = &results.attempts[host.map_or(i, |h| h.latest)];
+    let e = &row.event;
+    let run = &row.origin;
+    let who = if run.setup {
+        "Setup check".into()
+    } else if run.agent.is_empty() {
+        "Agent unknown".into()
+    } else {
+        live::title(&run.agent)
+    };
+
+    let port = if e.port == 0 { e.kind.clone() } else { format!("{} · Port {}", e.kind, e.port) };
+    let hint = if let Some(h) = host {
+        let mut parts = vec![format!("Show attempts to {}", e.host)];
+        if h.unknown > 0 {
+            parts.push(format!("{} with no recorded agent", fmt_count(h.unknown as u64)));
+        }
+        if h.setup > 0 {
+            parts.push(format!("{} from setup checks", fmt_count(h.setup as u64)));
+        }
+        parts.join("\n")
+    } else {
+        format!("{}\n{} · {port}\n{}\nClick to isolate this run", e.host, row.reason, run.details)
+    };
+    let filter = if hosts { Filter::Host(e.host.clone()) } else { Filter::Run(run.record.clone()) };
+    // A row can change under a stationary pointer when filtering.
+    let id = if hosts { format!("blocked-host-{}", e.host) } else { format!("blocked-attempt-{}-{i}-{:?}", run.record, e.at) };
+    let item = interactive(line().id(gpui::SharedString::from(id)))
+        .h(px(58.))
+        .border_t_1()
+        .border_color(theme::rule())
+        .hover(|s| s.bg(theme::white(0.04)))
+        .tooltip(tip(hint))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let a = &mut this.activity;
+            a.toggle(filter.clone());
+            a.view.hosts = false;
+            cx.notify();
+        }))
+        .child(when(e.at));
+    if let Some(h) = host {
+        let mut names: Vec<_> = h.agents.iter().collect();
+        names.sort();
+        let mut agent_label = match names.as_slice() {
+            [] if h.setup == h.count => "Setup checks".into(),
+            [] => "None recorded".into(),
+            [agent] => live::title(agent),
+            agents => format!("{} agents", agents.len()),
+        };
+        if !names.is_empty() && h.unknown > 0 {
+            agent_label.push_str(" + unknown");
+        }
+        if h.setup > 0 && h.setup < h.count {
+            agent_label.push_str(" + setup");
+        }
+        let reason = if h.reasons.len() > 1 { format!("{} reasons", h.reasons.len()) } else { row.reason.clone() };
+        let share = h.count as f32 / results.hosts[0].count as f32;
+        item.child(column().child(label(e.host.clone()).font_family(MONO).text_size(px(12.5))).child(caption(reason)))
+            .child(
+                column().child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .children(names.iter().take(4).map(|agent| agent_icon(agent, RunKind::Run, 15., theme::body())))
+                        .child(div().truncate().when(names.is_empty(), |d| d.text_color(theme::muted())).child(agent_label)),
+                ),
+            )
+            .child(
+                column().child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(14.))
+                        .child(div().flex_1().child(meter(share, theme::danger())))
+                        .child(num(fmt_count(h.count as u64)).text_color(theme::text()))
+                        .child(icon("right", 14., theme::muted())),
+                ),
+            )
+    } else {
+        let short = if run.session.is_empty() { &run.record } else { &run.session };
+        let id = if short.len() > 14 { short.chars().take(7).collect() } else { short.to_string() };
+        item.child(column().child(label(e.host.clone()).font_family(MONO).text_size(px(12.5))).child(caption(port)))
+            .child(
+                column().child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(9.))
+                        .child(if run.setup {
+                            icon("shield", 16., theme::muted())
+                        } else {
+                            agent_icon(&run.agent, RunKind::Run, 16., theme::body())
+                        })
+                        .child(column().child(label(run.project.clone())).child(caption(format!("{who} · {id}")))),
+                ),
+            )
+            .child(column().child(div().truncate().child(row.reason.clone())))
+    }
+}
+
+pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
+    let a = &shell.activity;
+    let view = a.view;
+    let rows = a.results(shell, w, cx);
+    let count = rows.attempts.len();
+    let hosts = rows.hosts.len();
+    let record = shell.record.as_ref();
+    let scope =
+        if let Some((_, id)) = record { format!("Run {}", id.chars().take(8).collect::<String>()) } else { "Map sessions".to_owned() };
+    let modes = segmented().children([false, true].into_iter().map(|history| {
+        let title = if history { "All history".to_string() } else { scope.clone() };
+        segment(("activity-mode", usize::from(history)), title, view.history == history, !history).on_click(cx.listener(
+            move |this, _, _, cx| {
+                if this.activity.view.history != history {
+                    this.activity.view.history = history;
+                    this.activity.filters.clear();
+                    this.activity.top();
+                    if history {
+                        this.read_activity(false, cx);
+                    }
+                    cx.notify();
+                }
+            },
+        ))
+    }));
+    let toolbar = div()
+        .h(px(32.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(modes)
+        .when(view.history && !w.demo, |d| {
+            d.child(icon_button_if("reload-activity", "loop", "Refresh history", !a.loading).on_click(cx.listener(|this, _, _, cx| {
+                this.read_activity(true, cx);
+                cx.notify();
+            })))
+        })
+        .children(a.filters.iter().enumerate().map(|(i, f)| {
+            let (text, value) = match f {
+                Filter::Run(id) => (format!("Run {}", id.chars().take(7).collect::<String>()), id.clone()),
+                Filter::Host(name) => (name.clone(), name.clone()),
+                Filter::Time(lo, hi) => {
+                    let end = hi - 1;
+                    let full = format!("{} – {}", bound(*lo), bound(end));
+                    let times = if interval(*lo, true) == interval(end, true) {
+                        format!("{} – {}", bound(*lo), clock(SystemTime::UNIX_EPOCH + Duration::from_secs(end.max(0) as u64)))
+                    } else {
+                        format!("{} – {}", interval(*lo, true), interval(end, true))
+                    };
+                    (times, full)
+                }
+            };
+            action(("clear-filter", i))
+                .tooltip(tip(format!("Remove filter · {value}")))
+                .when(matches!(f, Filter::Run(_)), |d| d.flex_none())
+                .h(px(28.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .min_w_0()
+                .rounded(px(8.))
+                .bg(alpha(theme::cyan(), 0.09))
+                .text_color(theme::cyan())
+                .hover(|s| s.bg(alpha(theme::cyan(), 0.16)))
+                .child(div().truncate().child(text))
+                .child(icon("x", 12., theme::cyan()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if i < this.activity.filters.len() {
+                        this.activity.filters.remove(i);
+                    }
+                    this.activity.top();
+                    cx.notify();
+                }))
+        }))
+        .child(div().flex_1())
+        .child(
+            search_field("clear-activity", &a.search, cx)
+                .h(px(30.))
+                .w(px(if a.filters.len() > 1 { 160. } else { 260. }))
+                .id("activity-search")
+                .tooltip(tip("Search by host, agent, project, session or reason")),
+        );
+    let error = view.history && a.failed && !w.demo;
+    let loading = !w.demo && view.history && a.loading && a.archive.is_none();
+    let available = !loading && !(error && a.archive.is_none() && count == 0);
+    let tab = |id: &'static str, label: &'static str, n, hosts, cx: &mut Context<Shell>| {
+        tab_button(id, view.hosts == hosts)
+            .child(label)
+            .child(num(recorded(n, available, rows.partial)).text_size(px(12.)).text_color(theme::muted()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.activity.view.hosts = hosts;
+                this.activity.top();
+                cx.notify();
+            }))
+    };
+    let summary = div()
+        .flex().items_center().flex_none().gap(px(6.)).border_b_1().border_color(theme::rule())
+        .child(tab("activity-attempts", "Attempts", count as u64, false, cx))
+        .child(tab("activity-hosts", "Hosts", hosts as u64, true, cx))
+        .child(div().flex_1())
+        .when(a.loading && view.history && !loading, |d| d.child(caption("Reading history…".into())))
+        .when(rows.partial && available, |d| {
+            let msg = match a.archive.as_ref().filter(|_| view.history) {
+                Some(hist) => format!(
+                    "Across all projects, {} records have incomplete coverage and {} could not be read. Counts include retained attempts only.",
+                    hist.partial, hist.unreadable
+                ),
+                None => "Counts include retained attempts only. Some data is missing.".into(),
+            };
+            d.child(div().id("activity-partial").tooltip(tip(msg)).child(status("Partial history", theme::warning())).mr(px(10.)))
+        })
+        .when(available && rows.sessions>0,|d| {
+            let unit=if rows.sessions==1 {"run"} else {"runs"};
+            d.child(caption(format!("{} {unit}",fmt_count(rows.sessions as u64))))
+        });
+    let total = if view.hosts { hosts } else { count };
+    let titles = line()
+        .h(px(36.))
+        .flex_none()
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme::muted())
+        .child(
+            action_if("activity-order", !view.hosts)
+                .w(px(96.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(if view.hosts { "Last seen" } else { "Time" })
+                .when(!view.hosts, |d| {
+                    d.hover(|s| s.text_color(theme::text()))
+                        .child(icon(if a.oldest { "up" } else { "down" }, 12., theme::muted()))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.activity.oldest = !this.activity.oldest;
+                            this.activity.top();
+                            cx.notify()
+                        }))
+                }),
+        )
+        .child(column().child("Destination"))
+        .child(column().child(if view.hosts { "Launch agents" } else { "Project and launch agent" }))
+        .child(column().child(if view.hosts { "Attempts" } else { "Reason" }));
+    let filtered = !a.filters.is_empty() || !a.query(cx).trim().is_empty();
+    let content = if loading {
+        empty("Reading history…", "").into_any_element()
+    } else if total == 0 {
+        let (headline, hint) = if error {
+            ("History unavailable", "Refresh to try again.")
+        } else if filtered {
+            ("No matches", "Try another search or clear the filter.")
+        } else if view.hosts && count > 0 {
+            ("No named hosts", "See Attempts for records without a destination.")
+        } else if rows.partial {
+            ("No retained attempts", "Some network records are incomplete.")
+        } else {
+            ("No blocked activity", "There are no recorded attempts in this selection.")
+        };
+        empty(headline, hint).into_any_element()
+    } else {
+        let items = rows.clone();
+        let list = uniform_list(
+            "activity-list",
+            total,
+            cx.processor(move |_: &mut Shell, range: std::ops::Range<usize>, _, cx| {
+                range.map(|i| table_row(i, &items, view.hosts, cx)).collect()
+            }),
+        )
+        .track_scroll(&a.scroll);
+        panel()
+            .flex_1()
+            .min_h_0()
+            .max_h(px(total as f32 * 58. + 38.))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(titles)
+            .child(div().flex_1().min_h_0().relative().child(list.size_full()).child(shell.scroll("activity").uniform_bar(&a.scroll)))
+            .into_any_element()
+    };
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .px(px(28.))
+        .pb(px(20.))
+        .gap(px(14.))
+        .child(toolbar)
+        .when(error && total > 0, |d| {
+            d.child(notice(Tone::Warn, "Could not refresh network history", "Only previously loaded records are available."))
+        })
+        .when(!loading, |d| d.children(rows.distribution.as_ref().and_then(|d| distribution(d, cx))))
+        .child(summary)
+        .child(content)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_filters_intersect_and_host_recency_survives_sorting() {
+        let event = |t| Refused {
+            host: "docs.example".into(),
+            reason: "unapproved_name".into(),
+            at: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(t)),
+            ..Default::default()
+        };
+        let run = NetSource {
+            project: "coop".into(),
+            record: "first".into(),
+            refusals: Refusals { events: vec![event(50), event(10), event(10)], ..Default::default() },
+            ..Default::default()
+        };
+        let known = NetSource { agent: "codex".into(), ..Default::default() };
+        let other = NetSource {
+            record: "second".into(),
+            refusals: Refusals { events: vec![event(30), Refused { unnamed: true, ..Default::default() }], ..Default::default() },
+            ..Default::default()
+        };
+        let sources = [(&run, Some(&known)), (&other, None)];
+        let all = Results::from_sources(&sources, "", &[], true, true);
+        assert_eq!((all.sessions, all.attempts.len(), all.hosts.len()), (2, 5, 1));
+        assert!(all.partial && all.attempts.last().unwrap().event.at.is_none());
+        let h = &all.hosts[0];
+        assert_eq!((h.count, h.unknown, h.agents.len()), (4, 1, 1));
+        assert_eq!(all.attempts[h.latest].event.at, event(50).at);
+        let filters = [Filter::Time(10, 50), Filter::Host("docs.example".into()), Filter::Run("first".into())];
+        let found = Results::from_sources(&sources, "codex approved", &filters, false, false);
+        assert_eq!((found.sessions, found.attempts.len()), (1, 2));
+        assert!(Results::from_sources(&sources, "coop", &[Filter::Host("other".into())], false, false).attempts.is_empty());
+    }
+}

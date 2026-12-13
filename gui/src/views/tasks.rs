@@ -1486,40 +1486,9 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                 .when(fits && !labels.is_empty(), |d| d.child(chips_slot.take().unwrap()))
                 .child(div().flex_1())
                 .child(
-                    div()
+                    search_field("search-clear", &shell.task_search, cx)
                         .w(px(190.))
-                        .when(wrap_toolbar && total > 0., |d| d.w(px((total - 98. - extra).clamp(90., 190.))))
-                        .h(px(28.))
-                        .px(px(8.))
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(6.))
-                        .rounded(px(8.))
-                        .bg(theme::white(0.04))
-                        .border_1()
-                        .border_color(theme::white(0.08))
-                        .child(icon("search", 13., theme::muted()))
-                        .child(div().flex_1().min_w_0().child(shell.task_search.clone()))
-                        .when(!shell.task_search.read(cx).text().is_empty(), |d| {
-                            d.child(
-                                action("search-clear")
-                                    .size(px(16.))
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded_full()
-                                    .hover(|s| s.bg(theme::white(0.12)))
-                                    .tooltip(tip("Clear the search"))
-                                    .child(icon("x", 10., theme::muted()))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.task_search.update(cx, |i, cx| i.set_text("", cx));
-                                        cx.notify();
-                                    })),
-                            )
-                        }),
+                        .when(wrap_toolbar && total > 0., |d| d.w(px((total - 98. - extra).clamp(90., 190.)))),
                 )
                 .child(
                     div()

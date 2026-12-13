@@ -362,27 +362,58 @@ func WorkspaceCost(ws string) (usd float64, summary string) {
 	return rc.total.usd, costSummary(rc)
 }
 
-// costForRepo aggregates EVERY run's telemetry under repo (.agent/runs/*.jsonl + the matching
-// *.peers.jsonl) into one runCost — a fork/clone's total spend across all its loop runs, for the
-// fork listing and review/merge. Best-effort: no runs dir → a zero runCost.
-func costForRepo(repo string) runCost {
+func telemetryEntries(repo string) []os.DirEntry {
 	runsRoot, err := openRunsRoot(repo, false)
 	if err != nil {
-		return runCost{}
+		return nil
 	}
 	defer runsRoot.Close()
 	dir, err := runsRoot.Open(".")
 	if err != nil {
-		return runCost{}
+		return nil
 	}
 	entries, err := dir.ReadDir(maxRunTelemetryFiles + 1)
 	_ = dir.Close()
 	if err != nil || len(entries) > maxRunTelemetryFiles {
-		return runCost{}
+		return nil
 	}
+	return entries
+}
+
+// NetworkAgents matches a box to the effective provider of its loop stage.
+// The exact run ID survives rate-limit rotation. A peer or a coincident
+// timestamp is not evidence that an agent owned a particular box.
+func NetworkAgents(repo string) map[string]string {
+	out := make(map[string]string)
+	for _, entry := range telemetryEntries(repo) {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".jsonl") || strings.HasSuffix(name, ".peers.jsonl") {
+			continue
+		}
+		for _, r := range readStageRecords(repo, strings.TrimSuffix(name, ".jsonl")) {
+			if r.NetworkRunID == "" {
+				continue
+			}
+			id, provider := r.NetworkRunID, r.Provider
+			if _, registered := agents.Get(provider); !registered {
+				provider = ""
+			}
+			if old, found := out[id]; found && old != provider {
+				provider = ""
+			}
+			out[id] = provider
+		}
+	}
+	return out
+}
+
+// costForRepo aggregates EVERY run's telemetry under repo (.agent/runs/*.jsonl + the matching
+// *.peers.jsonl) into one runCost — a fork/clone's total spend across all its loop runs, for the
+// fork listing and review/merge. Best-effort: no runs dir → a zero runCost.
+func costForRepo(repo string) runCost {
 	var stages []StageRecord
 	var peers []PeerRecord
-	for _, e := range entries {
+	for _, e := range telemetryEntries(repo) {
 		switch n := e.Name(); {
 		case strings.HasSuffix(n, ".peers.jsonl"):
 			peers = append(peers, ReadPeerRecords(repo, strings.TrimSuffix(n, ".peers.jsonl"))...)

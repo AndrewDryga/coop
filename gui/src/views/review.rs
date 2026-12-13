@@ -133,48 +133,6 @@ pub fn advance(shell: &mut Shell, cx: &mut Context<Shell>) {
     }
 }
 
-fn file_strip(shell: &Shell, files: &[FileSpan], cx: &mut Context<Shell>) -> Div {
-    let current = current_file(shell, files);
-    let remaining = files.iter().filter(|f| !shell.is_viewed(f)).count();
-    let (chevron, help) = if shell.wide_diff { ("right", "Show review list") } else { ("left", "Hide review list") };
-    let path = &files[current].path;
-    div()
-        .flex()
-        .items_center()
-        .flex_none()
-        .gap(px(8.))
-        .px(px(10.))
-        .h(px(38.))
-        .bg(theme::rail())
-        .border_b_1()
-        .border_color(theme::rule())
-        .child(icon_button("diff-width", chevron, help).on_click(cx.listener(|this, _, _, cx| {
-            this.wide_diff = !this.wide_diff;
-            cx.notify();
-        })))
-        .child(
-            div()
-                .id("current-file")
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.5))
-                .font_family(MONO)
-                .text_color(theme::text())
-                .child(path.clone())
-                .tooltip(tip(path.clone())),
-        )
-        .child(num(format!("{remaining} left")).text_size(px(12.)).text_color(theme::muted()))
-        .when_some(next_step(shell, files, current), |d, (label, _)| {
-            d.child(
-                button("next-file", label, false)
-                    .h(px(25.))
-                    .tooltip(tip(format!("{label}  ⇧⌘U")))
-                    .on_click(cx.listener(|this, _, _, cx| advance(this, cx))),
-            )
-        })
-}
-
 fn standing_color(standing: &str) -> Hsla {
     match standing {
         "Ready to merge" => theme::success(),
@@ -209,17 +167,26 @@ fn file_row(
         .flex()
         .items_center()
         .gap(px(8.))
-        .bg(theme::white(0.05))
+        .block_mouse_except_scroll()
+        .bg(theme::surface())
         .border_t_1()
         .when(!folded, |d| d.border_b_1())
         .border_color(theme::rule())
-        .hover(|s| s.bg(theme::white(0.07)))
+        .hover(|s| s.bg(theme::raised()))
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&fold, cx)))
-        .child(icon(if folded { "right" } else { "chevron-down" }, 14., theme::muted()))
+        .child(
+            div()
+                .id(("file-fold", ix))
+                .flex_none()
+                .tooltip(tip(format!("{} {}", if folded { "Expand" } else { "Fold" }, row.text)))
+                .child(icon(if folded { "right" } else { "chevron-down" }, 14., theme::muted())),
+        )
         .child(
             div()
                 .min_w_0()
-                .truncate()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_start()
                 .font_family(MONO)
                 .text_size(px(12.5))
                 .text_color(if viewed { theme::muted() } else { theme::text() })
@@ -227,8 +194,7 @@ fn file_row(
         )
         .when_some(editor, |d, editor| {
             d.child(
-                div()
-                    .id(("open", ix))
+                action(("open", ix))
                     .size(px(22.))
                     .flex()
                     .flex_none()
@@ -236,7 +202,7 @@ fn file_row(
                     .justify_center()
                     .rounded(px(5.))
                     .hover(|s| s.bg(theme::white(0.10)))
-                    .tooltip(tip(format!("Open at line {line} in {editor}")))
+                    .tooltip(tip(format!("Open {} at line {line} in {editor}", row.text)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.open_in_editor(&project, &path, line, cx)
@@ -247,8 +213,7 @@ fn file_row(
         .child(div().flex_1())
         .child(counts(row.counts.0, row.counts.1))
         .child(
-            div()
-                .id(("viewed", ix))
+            action(("viewed", ix))
                 .h(px(22.))
                 .ml(px(6.))
                 .pl(px(6.))
@@ -405,10 +370,11 @@ fn diff_items(
     composing: Option<usize>,
     files: &[FileSpan],
     folded: impl Fn(&FileSpan) -> bool,
-) -> Vec<Item> {
+) -> (Vec<Item>, Vec<usize>) {
     let mut notes: Vec<(usize, usize)> = comments.iter().enumerate().filter_map(|(i, c)| c.row.map(|r| (r, i))).collect();
     notes.sort();
     let mut next = 0;
+    let mut headers = Vec::with_capacity(files.len());
     let mut file = 0;
     let mut items = Vec::with_capacity(rows.len() + notes.len() + files.len() + 1);
     let mut ix = 0;
@@ -417,6 +383,7 @@ fn diff_items(
             if file > 0 {
                 items.push(Item::Gap);
             }
+            headers.push(items.len());
             items.push(Item::Row(ix));
             let span = &files[file];
             file += 1;
@@ -440,7 +407,7 @@ fn diff_items(
         }
         ix += 1;
     }
-    items
+    (items, headers)
 }
 
 /// Where a comment and the comment field start: under the code, past the two
@@ -746,7 +713,7 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
     }
     let comments: Arc<Vec<Comment>> = Arc::new(shell.open_comments().to_vec());
     let files = shell.open_files();
-    let items = Arc::new(diff_items(&rows, &comments, shell.composing, &files, |f| shell.is_folded(f)));
+    let (items, headers) = diff_items(&rows, &comments, shell.composing, &files, |f| shell.is_folded(f));
     // The list keeps each row's measured height, so it has to be told when
     // its rows change. A different diff starts at the top. A comment added
     // to the same diff, or a file folded in it, keeps the place it was scrolled to.
@@ -777,14 +744,20 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
         let at = was.and_then(|row| items.iter().position(|item| matches!(item, Item::Row(r) if *r == row)));
         state.scroll_to(match at {
             Some(item_ix) => ListOffset { item_ix, offset_in_item: top.offset_in_item },
-            None => top,
+            None => {
+                // Folding a pinned file removes the code at the scroll anchor.
+                let file = files.partition_point(|f| f.row <= was.unwrap_or_default()).saturating_sub(1);
+                ListOffset { item_ix: headers.get(file).copied().unwrap_or(0), offset_in_item: px(0.) }
+            }
         });
     }
     shell.diff_folds.set(folds);
     if let Some(row) = shell.diff_jump.take()
         && let Some(item_ix) = items.iter().position(|item| matches!(item, Item::Row(r) if *r == row))
     {
-        state.scroll_to(ListOffset { item_ix, offset_in_item: px(0.) });
+        // A thread jumps to a line under the header, a file to the header itself.
+        let offset = if rows[row].kind == RowKind::File { 0. } else { -FILE_ROW };
+        state.scroll_to(ListOffset { item_ix, offset_in_item: px(offset) });
         shell.diff_anchor.set(Some(row));
     }
     let top = state.logical_scroll_top().item_ix.min(items.len() - 1);
@@ -796,42 +769,72 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
     let wheel = shell.diff_anchor.clone();
     state.set_scroll_handler(move |_, _, _| wheel.set(None));
     let drag = shell.diff_anchor.clone();
-    let strip = (!files.is_empty()).then(|| file_strip(shell, &files, cx));
+    // Reserve each header's space in the virtual list. Lay out the controls
+    // once, after GPUI has measured the comments and clamped its scroll offset.
+    let header_state = state.clone();
+    let header_rows = rows.clone();
     let project = project.to_string();
-    div().flex_1().min_h_0().flex().flex_col().children(strip).child(
-        div()
-            .flex_1()
-            .min_h_0()
-            .relative()
-            .child(
-                list(
-                    state.clone(),
-                    cx.processor(move |this: &mut Shell, ix: usize, _, cx| match items.get(ix) {
-                        Some(Item::Row(row)) if rows[*row].kind == RowKind::File => {
-                            let file = files.iter().find(|f| f.row == *row);
-                            file_row(
-                                *row,
-                                &rows,
-                                &project,
-                                editor.as_deref(),
-                                file.is_some_and(|f| this.is_folded(f)),
-                                file.is_some_and(|f| this.is_viewed(f)),
-                                cx,
-                            )
-                        }
-                        Some(Item::Row(row)) => {
-                            diff_row(*row, &rows, this.marked_rows().is_some_and(|(first, last)| first <= *row && *row <= last), cx)
-                        }
-                        Some(Item::Note(c)) => note_row(this, *c, &comments[*c], cx),
-                        Some(Item::Field) => field_row(this, cx),
-                        Some(Item::Gap) => div().h(px(FILE_GAP)).into_any_element(),
-                        None => div().into_any_element(),
-                    }),
-                )
-                .size_full(),
+    let titles = gpui::canvas(
+        cx.processor(move |this: &mut Shell, bounds: gpui::Bounds<gpui::Pixels>, window, cx| {
+            let top = header_state.logical_scroll_top().item_ix;
+            let first = headers.partition_point(|ix| *ix <= top).saturating_sub(1);
+            let mut visible = Vec::new();
+            for (i, &ix) in headers.iter().enumerate().skip(first) {
+                let y = if ix <= top {
+                    let next = headers.get(i + 1).and_then(|&next| header_state.bounds_for_item(next));
+                    next.map_or(bounds.top(), |b| bounds.top().min(b.top() - px(FILE_ROW)))
+                } else {
+                    let Some(b) = header_state.bounds_for_item(ix) else { break };
+                    b.top()
+                };
+                if y >= bounds.bottom() {
+                    break;
+                }
+                if y + px(FILE_ROW) <= bounds.top() {
+                    continue;
+                }
+                let file = &files[i];
+                let mut header =
+                    file_row(file.row, &header_rows, &project, editor.as_deref(), this.is_folded(file), this.is_viewed(file), cx);
+                header.prepaint_as_root(
+                    gpui::point(bounds.left(), y),
+                    gpui::size(bounds.size.width.into(), px(FILE_ROW).into()),
+                    window,
+                    cx,
+                );
+                visible.push(header);
+            }
+            visible
+        }),
+        |_, headers, window, cx| {
+            for mut header in headers {
+                header.paint(window, cx);
+            }
+        },
+    );
+    div()
+        .flex_1()
+        .min_h_0()
+        .relative()
+        .overflow_hidden()
+        .child(
+            list(
+                state.clone(),
+                cx.processor(move |this: &mut Shell, ix: usize, _, cx| match items.get(ix) {
+                    Some(Item::Row(row)) if rows[*row].kind == RowKind::File => div().h(px(FILE_ROW)).into_any_element(),
+                    Some(Item::Row(row)) => {
+                        diff_row(*row, &rows, this.marked_rows().is_some_and(|(first, last)| first <= *row && *row <= last), cx)
+                    }
+                    Some(Item::Note(c)) => note_row(this, *c, &comments[*c], cx),
+                    Some(Item::Field) => field_row(this, cx),
+                    Some(Item::Gap) => div().h(px(FILE_GAP)).into_any_element(),
+                    None => div().into_any_element(),
+                }),
             )
-            .child(shell.scroll("diff").list_bar(&state, move || drag.set(None))),
-    )
+            .size_full(),
+        )
+        .child(titles.absolute().inset_0())
+        .child(shell.scroll("diff").list_bar(&state, move || drag.set(None)))
 }
 
 /// The line above a diff: how many files are viewed, where the last review
@@ -909,14 +912,20 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     div()
         .flex_none()
         .h(px(40.))
-        .pl(px(14.))
-        .pr(px(8.))
+        .px(px(8.))
         .flex()
         .items_center()
-        .gap(px(14.))
+        .gap(px(8.))
         .border_b_1()
         .border_color(theme::rule())
         .font_family(theme::SANS)
+        .when(!files.is_empty(), |d| {
+            let (glyph, help) = if shell.wide_diff { ("minimize", "Show review list") } else { ("maximize", "Hide review list") };
+            d.child(icon_button("diff-width", glyph, help).on_click(cx.listener(|this, _, _, cx| {
+                this.wide_diff = !this.wide_diff;
+                cx.notify();
+            })))
+        })
         // Threads that still wait for the agent or for the person. A press goes to the next one.
         .children({
             let open: Vec<usize> = shell.open_comments().iter().filter(|c| c.open()).filter_map(|c| c.row).collect();
@@ -959,7 +968,28 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     .child(segment("round-all", "All changes", !on, false).tooltip(tip("Everything the fork changed.")).on_click(cx.listener(|this, _, _, cx| this.show_round(false, cx)))),
             )
         })
-        .when(!files.is_empty(), |d| d.child(div().flex().flex_none().items_center().gap(px(8.)).child(div().w(px(56.)).child(meter(viewed as f32 / files.len() as f32, theme::success()))).child(num(format!("{viewed} / {} viewed", files.len())).text_size(px(12.)).text_color(theme::muted()))))
+        .when(!files.is_empty(), |d| {
+            let next = next_step(shell, &files, current_file(shell, &files));
+            let progress = action_if("next-file", next.is_some())
+                .h(px(26.))
+                .px(px(6.))
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .rounded(px(6.))
+                .when(shell.round.is_none() && pending == 0 && went.is_none(), |d| {
+                    d.child(div().w(px(48.)).min_w_0().child(meter(viewed as f32 / files.len() as f32, theme::success())))
+                })
+                .child(num(format!("{viewed} / {} viewed", files.len())).text_size(px(12.)).text_color(theme::muted()).truncate())
+                .when_some(next, |d, (label, _)| {
+                    d.hover(|s| s.bg(theme::white(0.07)))
+                        .tooltip(tip(format!("{label}  ⇧⌘U")))
+                        .child(icon("right", 13., theme::muted()))
+                        .on_click(cx.listener(|this, _, _, cx| advance(this, cx)))
+                });
+            d.child(progress)
+        })
         .children(went)
         .child(div().flex_1())
         // On a fork: the super agent reviews it first and leaves its findings on the lines. The
@@ -1287,17 +1317,7 @@ fn tabs(shell: &Shell, items: Vec<(Tab, String, Mark)>, cx: &mut Context<Shell>)
     div().flex_none().px(px(20.)).mb(px(12.)).flex().items_center().gap(px(4.)).border_b_1().border_color(theme::rule()).children(
         items.into_iter().enumerate().map(|(i, (tab, label, mark))| {
             let on = shell.tab == tab;
-            action(("tab", i))
-                .h(px(34.))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .gap(px(7.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if on { theme::text() } else { theme::muted() })
-                .border_b_2()
-                .border_color(if on { theme::amber() } else { gpui::transparent_black() })
-                .hover(|s| s.text_color(theme::text()))
+            tab_button(("tab", i), on)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.selecting = None;
                     this.tab = tab;

@@ -96,13 +96,25 @@ known limit. An unreadable limit contributes no percentage. The 30-day amounts e
 the value of recorded requests at list prices. Shared history counts once in the provider
 and overall totals. A partial figure covers only the requests Coop could price.
 
-## The policy on the network map
+## Blocked activity
 
-Click **Attempts blocked** or **Hosts blocked** to inspect retained attempts by project,
-session, time range, host and reason. Open a run and click **Blocked** to limit the
-breakdown to that record. DNS requests, TLS connections and blocked packets have
-separate counters and can overlap. A dash means no reliable count is available.
-The ≥ sign marks a lower bound.
+On Network, click **Attempts blocked** for the timeline or **Hosts blocked** for
+the host ranking. **Map sessions** follows the map selection. Clicking **Blocked**
+inside a run starts with that run. **All history** includes the retained network
+records and SSH refusals for your selection. Select **All projects** to see everything.
+
+Search by host, agent, project, session or reason. Click a bar to narrow the
+time range, a host to see its attempts, or an attempt to focus on its run.
+Use **Time** to reverse the order. Hover an attempt for the full IDs and
+available run totals. Click **Network** above the chart to return to the map.
+
+A launch agent identifies the box. Any process in it could have made the request.
+Older records may lack that identity. Setup checks are labelled separately.
+Only retained attempts are listed. DNS requests, TLS connections and blocked
+packets have separate counters and can overlap. A dash means no reliable count
+is available. The ≥ sign marks a lower bound.
+
+## The policy on the network map
 
 The map shows what the policy allows as well as what was used. A host a box reached is filled.
 A host the policy allows and nothing has used is outlined and says "Allowed, not used". With a
@@ -139,10 +151,10 @@ The Review page follows work from a fork to the remote:
      is finished, its subtasks; the commits; what coop and the agent say; and the files, each with
      how it changed and the size of the change. A click on a file shows it in the diff.
    - **Files changed**: the diff. A file's **Open** button opens it at its first changed line.
-     Use the chevron beside the current file to hide or restore the review list.
-     The file path and remaining count stay above the diff. **Next unviewed** and
-     **Next comment** move through the review. Mark files **Viewed** and send the
-     review separately.
+     Its header stays at the top while you scroll through the file. Use the
+     expand icon beside the viewed count to hide or restore the review list.
+     Click the count or press cmd-shift-u to advance to the next unviewed file,
+     then the next outstanding comment. Mark files **Viewed** and send the review separately.
    - **Checks**: what the fork goes through before it lands (below).
    - **Activity**: what this window did to the fork, and the fork's own loop output.
 
@@ -262,9 +274,6 @@ notification. Items already waiting when the window opens do not.
 
 - Usage refreshes about every five minutes and after a sign-in change. Project status and
   network watches update independently.
-- Click **Usage left** in Accounts to see each account's tightest current limit, reset
-  time and last successful read. The summary averages one remaining percentage per
-  eligible account. The breakdown explains exclusions and marks cached results.
 - Live tokens and cost appear when Coop reports them. An execution can identify its task
   directly. For a network record without an execution, a single claimed task gives the
   window a fallback.
@@ -292,6 +301,7 @@ your own `cargo` otherwise.
 The build needs the Xcode Command Line Tools and not a full Xcode: the Metal shaders are compiled
 when the app starts.
 
+`run` also builds a local history reader with the Go toolchain used by Coop.
 The first build compiles about 400 crates and writes about 1.5 GB to `gui/target`.
 
 ## Checking it
@@ -299,6 +309,8 @@ The first build compiles about 400 crates and writes about 1.5 GB to `gui/target
 From `gui/` with the same Rust toolchain as `run`, run the focused tests and the window check.
 
 ```sh
+go test ./blocked
+go build -o target/debug/coop-network-history ./blocked
 cargo test --locked
 cargo build --locked
 target/debug/coop-gui --selftest

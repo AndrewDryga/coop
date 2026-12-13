@@ -1453,6 +1453,45 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     check("the close button closes the detail", !state(cx).1);
     click(cx, 100.0, 247.0);
     check("a click on Network opens the Network page", state(cx).0 == Page::Network);
+    let activity =
+        |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.showing_activity().then_some(s.activity.view.hosts)).ok().flatten();
+    click(cx, 950., 110.);
+    check("blocked count opens the activity page", activity(cx) == Some(false));
+    key(cx, "cmd-[");
+    check("Back restores the network map", activity(cx).is_none() && state(cx).0 == Page::Network);
+    key(cx, "cmd-]");
+    check("Forward returns to blocked activity", activity(cx) == Some(false));
+    click(cx, 1230., 88.);
+    for c in "codx".chars() {
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.dispatch_keystroke(Keystroke { modifiers: Modifiers::default(), key: c.to_string(), key_char: Some(c.to_string()) }, cx);
+        });
+    }
+    key(cx, "left");
+    key(cx, "backspace");
+    let query = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, cx| s.activity.query(cx)).unwrap_or_default();
+    let edited = query(cx) == "cox";
+    key(cx, "escape");
+    check("editing activity search and clearing it keeps the page open", edited && query(cx).is_empty() && activity(cx).is_some());
+    click(cx, 373., 35.);
+    click(cx, 1280., 110.);
+    check("Hosts blocked opens the host ranking", activity(cx) == Some(true));
+    click(cx, 550., 330.);
+    key(cx, "escape");
+    check("host drill-down opens Attempts and Escape clears its filter", activity(cx) == Some(false));
+    key(cx, "escape");
+    check("Escape returns to the map", activity(cx).is_none() && state(cx).0 == Page::Network);
+    let _ = window.update(cx, |s, _, cx| s.open_record("atlas-api", "c2d8", cx));
+    send(cx, vec![]);
+    click(cx, 1205., 110.);
+    let pinned = activity(cx) == Some(false);
+    snap(cx, "one-run");
+    key(cx, "cmd-[");
+    check(
+        "a run's blocked count opens its attempts and Back restores the same record",
+        pinned && activity(cx).is_none() && window.update(cx, |s, _, _| s.record.as_ref().is_some_and(|r| r.1 == "c2d8")).unwrap_or(false),
+    );
+    key(cx, "escape");
     key(cx, "cmd-6");
     check("cmd-6 opens Boxes", state(cx).0 == Page::Boxes);
     // Boxes: coop's helpers are folded, a click opens a log, and a project's
@@ -1561,7 +1600,35 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         cx.notify();
     });
     send(cx, vec![]);
-    click(cx, 690., 257.);
+    let scroll_diff = |cx: &mut gpui::AsyncApp, y, delta| {
+        send(
+            cx,
+            vec![PlatformInput::Scroll(gpui::ScrollEvent {
+                position: point(px(900.), px(y)),
+                delta: gpui::ScrollDelta::Pixels(point(px(0.), px(delta))),
+                modifiers: Modifiers::default(),
+                touch_phase: gpui::TouchPhase::Moved,
+                source: Default::default(),
+            })],
+        );
+        send(cx, vec![]);
+        window.update(cx, |s, _, _| s.diff_rows.logical_scroll_top().item_ix).unwrap_or_default()
+    };
+    let first = scroll_diff(cx, 420., -150.);
+    let second = scroll_diff(cx, 256., -48.);
+    snap(cx, "pinned");
+    check("wheel over a pinned file header keeps scrolling the code", first > 0 && second > first);
+    click(cx, 1368., 256.);
+    send(cx, vec![]);
+    check(
+        "Viewed on a pinned header folds only that file without opening a comment underneath",
+        window
+            .update(cx, |s, _, _| s.composing.is_none() && s.open_files().first().is_some_and(|f| s.is_viewed(f) && s.is_folded(f)))
+            .unwrap_or(false),
+    );
+    click(cx, 1368., 256.);
+    scroll_diff(cx, 420., 600.);
+    click(cx, 687., 218.);
     key(cx, "cmd-shift-u");
     send(cx, vec![]);
     snap(cx, "wide-next");
@@ -1573,7 +1640,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
                 && !files.iter().any(|file| s.is_viewed(file))
         })
         .unwrap_or(false);
-    click(cx, 294., 257.);
+    click(cx, 294., 218.);
     check(
         "widening and stepping to the next file leaves viewed marks alone",
         advanced && window.update(cx, |s, _, _| !s.wide_diff).unwrap_or(false),
@@ -1839,11 +1906,18 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         shell.open_commit("ledger", &sha, cx);
     });
     send(cx, Vec::new());
-    click(cx, 910.0, 316.0);
+    click(cx, 910.0, 278.0);
     check("a click on a line of a diff opens the comment field under it", comments(cx).0);
     let _ = window.update(cx, |shell, _, cx| shell.comment_input.update(cx, |input, cx| input.set_text("Cover the empty case too", cx)));
     send(cx, Vec::new());
     snap(cx, "comment-typed");
+    let retained = window.update(cx, |s, _, cx| {
+        let files = s.open_files();
+        let Some(file) = files.first() else { return false };
+        s.toggle_viewed(&file.path, cx);
+        !s.is_folded(file) && !s.is_viewed(file) && s.composing.is_some() && s.comment_input.read(cx).text() == "Cover the empty case too"
+    });
+    check("a sticky header cannot hide an unfinished comment", retained.unwrap_or(false));
     send(cx, vec![enter()]);
     let kept = comments(cx);
     check(
@@ -1892,7 +1966,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     }).ok().flatten();
     send(cx, Vec::new());
     if let Some((_, task)) = closed {
-        click(cx, 910.0, 316.0);
+        click(cx, 910.0, 278.0);
         let _ = window.update(cx, |shell, _, cx| shell.comment_input.update(cx, |input, cx| input.set_text("Name the constant", cx)));
         send(cx, Vec::new());
         send(cx, vec![enter()]);
@@ -1947,7 +2021,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         cx.notify();
     });
     send(cx, Vec::new());
-    click(cx, 910.0, 386.0);
+    click(cx, 910.0, 348.0);
     let _ = window.update(cx, |shell, _, cx| {
         shell.comment_input.update(cx, |input, cx| input.set_text("Stop after five attempts, not maxAttempts", cx))
     });

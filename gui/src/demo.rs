@@ -235,6 +235,17 @@ fn sha(rng: &mut Rng) -> String {
     (0..8).map(|_| SHA[rng.below(16)] as char).collect()
 }
 
+fn blocked_attempt(d: &Dest, at: SystemTime) -> Refused {
+    Refused {
+        host: d.host.clone(),
+        reason: if d.reason.is_empty() { "unapproved_name".into() } else { d.reason.clone() },
+        port: d.port,
+        kind: d.proto.clone(),
+        at: Some(at),
+        ..Default::default()
+    }
+}
+
 fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     let mut w = World { demo: true, version: "simulated".into(), ..Default::default() };
 
@@ -739,10 +750,10 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         let d = &w.net.dests[link.dst];
         if d.verdict == Verdict::Blocked {
             let refusals = &mut w.net.sources[link.src].refusals;
-            let reason = if d.reason.is_empty() { "Unapproved host".into() } else { d.reason.clone() };
-            refusals
-                .groups
-                .insert(Refused { host: d.host.clone(), reason, port: d.port, kind: d.proto.clone(), unnamed: false }, link.conns as usize);
+            for n in 0..link.conns {
+                let seconds = 120 + ((n * 113 + (link.src as u32 + 1) * 41) % 560);
+                refusals.events.push(blocked_attempt(d, SystemTime::now() - Duration::from_secs(seconds as u64)));
+            }
             if d.proto == "TLS" {
                 *refusals.tls.get_or_insert(0) += link.conns as u64;
             }
@@ -769,8 +780,6 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         ok,
         status: status.into(),
         default,
-        limits_read: (ok && !limits.is_empty()).then(SystemTime::now),
-        cached: false,
         limits,
         facts: Vec::new(),
         estimate: Some(est.into()),
@@ -972,9 +981,7 @@ impl Sim {
                 links[i].seen = t;
                 let d = &dests[self.links[i].dst];
                 let refused = &mut sources[self.links[i].src].refusals;
-                if let Some((_, n)) = refused.groups.iter_mut().find(|(key, _)| key.host == d.host) {
-                    *n += 1;
-                }
+                refused.events.push(blocked_attempt(d, wall));
                 if d.proto == "TLS" {
                     *refused.tls.get_or_insert(0) += 1;
                 }

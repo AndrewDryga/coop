@@ -2,7 +2,7 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/controls.rs, gui/src/input.rs, gui/src/main.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs]
+sources: [gui/src/controls.rs, gui/src/input.rs, gui/src/main.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go]
 updated: 2026-12-12
 ---
 
@@ -21,6 +21,16 @@ has focus. A negated context predicate alone then fails to match. Review checks
 the actual context stack for a focused text input. Its virtual list can clamp
 several file headers to the same scroll offset, so the requested row remains
 the navigation cursor until the reader scrolls or the diff changes.
+
+The list reserves a file row at its natural height. Its sibling canvas uses
+measured list bounds to place that one header, with the next header pushing
+it away. The title blocks clicks but passes wheel events through to the list.
+
+`gui/run` bundles `coop-network-history` next to the GUI binary. The helper
+projects a local operator's retained evidence once per read. Match older
+stages by full network run ID within the checkout. A launch agent identifies
+the box, which may also have run other tools. Keep the archive separate
+from the map and its bounded traffic series.
 
 Log readers freeze the displayed text while paused. Count complete lines at
 ingestion because the terminal and fork readers evict old lines. A task add
@@ -64,6 +74,7 @@ check keeps its output, while a saved result for that commit supersedes the
 window's finished run for an older revision.
 
 ## Changelog
+- 2026-12-12 — traced sticky file headers and the local network history reader.
 - 2026-12-12 — exercised diff navigation, paused output and same-ID creation across queues in a disposable project.
 - 2026-12-12 — compared the demo at minimum size with the fork diff, simulated cancellation and repeated review, and replayed saved checks.
 - 2026-12-12 — verified the fork facts against the CLI projection and native replay.

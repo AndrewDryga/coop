@@ -1,4 +1,5 @@
 pub mod accounts;
+pub mod activity;
 pub mod boxes;
 pub mod lightbox;
 pub mod needs;

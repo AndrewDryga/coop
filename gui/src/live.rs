@@ -137,14 +137,6 @@ struct Conn {
     at: Option<SystemTime>,
 }
 
-struct Denial {
-    name: String,
-    host: String,
-    kind: String,
-    reason: String,
-    at: Option<SystemTime>,
-}
-
 #[derive(Default)]
 struct Record {
     id: String,
@@ -154,7 +146,6 @@ struct Record {
     live: bool,
     mode: String,
     conns: Vec<Conn>,
-    denials: Vec<Denial>,
     refusals: Refusals,
     sent: u64,
     recv: u64,
@@ -490,7 +481,7 @@ fn publish(parts: &Parts, w: &mut World) {
     for id in &parts.focus {
         let Some(r) = parts.records.get(id).filter(|r| r.live) else { continue };
         let mut hosts: Vec<(&str, usize, Option<SystemTime>)> = Vec::new();
-        for d in r.denials.iter().filter(|d| d.reason == "unapproved_name" && !d.name.is_empty()) {
+        for d in r.refusals.events.iter().filter(|d| d.reason == "unapproved_name" && !d.name.is_empty()) {
             match hosts.iter_mut().find(|h| h.0 == d.name) {
                 Some(h) => {
                     h.1 += 1;
@@ -827,7 +818,7 @@ fn publish(parts: &Parts, w: &mut World) {
                 });
             }
         }
-        for d in &r.denials {
+        for d in &r.refusals.events {
             let reason = plain_reason(&d.reason);
             let proto = d.kind.as_str();
             let i = link_to(&mut net, &d.host, 0, proto, Verdict::Blocked, "Blocked", &reason);
@@ -1422,9 +1413,9 @@ impl Record {
     fn traffic(&self) -> String {
         let data = self.totals.bytes_label();
         let blocked = if self.totals.incomplete {
-            format!("{} recorded blocks", self.denials.len())
+            format!("{} recorded blocks", self.refusals.events.len())
         } else {
-            format!("{} blocked", self.denials.len())
+            format!("{} blocked", self.refusals.events.len())
         };
         format!("{} connections · {data} transferred · {blocked}", self.totals.connections_label())
     }
@@ -1432,7 +1423,7 @@ impl Record {
 
 fn parse_record(v: &Value, project: &str) -> Option<Record> {
     let observed = v.get("observed")?;
-    let receipt = v.get("receipt").cloned().unwrap_or(Value::Null);
+    let receipt = &v["receipt"];
     let counters = observed.get("counters").cloned().unwrap_or(Value::Null);
     let id = text(observed, "run_id");
     if id.is_empty() {
@@ -1465,8 +1456,8 @@ fn parse_record(v: &Value, project: &str) -> Option<Record> {
         id,
         project: project.to_string(),
         refusals: Refusals {
-            session: text(&receipt, "session_id"),
-            started: time_of(&receipt, "started_at"),
+            session: text(receipt, "session_id"),
+            started: time_of(receipt, "started_at"),
             through: time_of(observed, "as_of"),
             dns: count("denied_dns_queries", "guard_denials"),
             tls: count("denied_tls_connections", "guard_denials"),
@@ -1475,9 +1466,9 @@ fn parse_record(v: &Value, project: &str) -> Option<Record> {
             packets_lower: coverage["kernel_packets"]["status"] != "exact",
             ..Default::default()
         },
-        session: text(&receipt, "session_id"),
-        started: parse_time(&text(&receipt, "started_at")),
-        live: !flag(observed, "terminal") && text(&receipt, "finality") != "final",
+        session: text(receipt, "session_id"),
+        started: parse_time(&text(receipt, "started_at")),
+        live: !flag(observed, "terminal") && text(receipt, "finality") != "final",
         mode: text(observed, "mode"),
         sent: sent.unwrap_or_default(),
         recv: recv.unwrap_or_default(),
@@ -1504,53 +1495,84 @@ fn parse_record(v: &Value, project: &str) -> Option<Record> {
             at: parse_time(&text(c, "started_at")).or_else(|| parse_time(&text(c, "observed_at"))),
         });
     }
-    for d in list(observed, "denials") {
-        let reason = text(d, "reason");
-        let kind = match text(d, "kind").as_str() {
-            "dns_denied" => "DNS".into(),
-            "tls_denied" => "TLS".into(),
-            "ssh_denied" => "SSH".into(),
-            "direct_tcp_attempt" => "TCP".into(),
-            "admission_failed" => "Admission".into(),
-            "" => "Unknown".into(),
-            other => other.replace('_', " "),
-        };
-        let name = text(d, "name");
-        let mut host = if name.is_empty() { text(d, "peer") } else { name.clone() };
-        let mut port = u16::try_from(number(d, "port")).unwrap_or_default();
-        if name.is_empty()
-            && let Ok(addr) = host.parse::<std::net::SocketAddr>()
-        {
-            host = addr.ip().to_string();
-            if port == 0 {
-                port = addr.port();
-            }
-        }
-        let unnamed = host.is_empty();
-        if unnamed {
-            let id = text(d, "destination_id");
-            host = if !id.is_empty() {
-                format!("Name withheld · {id}")
-            } else if matches!(
-                (kind.as_str(), reason.as_str()),
-                ("TLS", "tls_direct_dial_refused") | ("DNS", "dns_query_invalid") | ("SSH", "ssh_request_invalid")
-            ) {
-                "Local gateway".into()
-            } else {
-                "Unknown destination".into()
-            };
-        }
-        let target = Refused {
-            host: host.clone(),
-            unnamed,
-            kind: kind.clone(),
-            reason: if reason.is_empty() { "Reason unavailable".into() } else { reason.replace('_', " ") },
-            port,
-        };
-        *r.refusals.groups.entry(target).or_default() += 1;
-        r.denials.push(Denial { name, host, kind, reason, at: time_of(d, "at") });
-    }
+    r.refusals.events = list(observed, "denials").iter().map(parse_refusal).collect();
     Some(r)
+}
+
+fn parse_refusal(d: &Value) -> Refused {
+    let reason = text(d, "reason");
+    let kind = match text(d, "kind").as_str() {
+        "dns_denied" => "DNS".into(),
+        "tls_denied" => "TLS".into(),
+        "ssh_denied" => "SSH".into(),
+        "direct_tcp_attempt" => "TCP".into(),
+        "admission_failed" => "Admission".into(),
+        "" => "Unknown".into(),
+        other => other.replace('_', " "),
+    };
+    let name = text(d, "name");
+    let mut host = if name.is_empty() { text(d, "peer") } else { name.clone() };
+    let mut port = u16::try_from(number(d, "port")).unwrap_or_default();
+    if name.is_empty()
+        && let Ok(addr) = host.parse::<std::net::SocketAddr>()
+    {
+        host = addr.ip().to_string();
+        if port == 0 {
+            port = addr.port();
+        }
+    }
+    let unnamed = host.is_empty();
+    if unnamed {
+        let id = text(d, "destination_id");
+        host = if !id.is_empty() {
+            format!("Name withheld · {id}")
+        } else if matches!(
+            (kind.as_str(), reason.as_str()),
+            ("TLS", "tls_direct_dial_refused") | ("DNS", "dns_query_invalid") | ("SSH", "ssh_request_invalid")
+        ) {
+            "Local gateway".into()
+        } else {
+            "Unknown destination".into()
+        };
+    }
+    Refused { name, host, unnamed, kind, reason, port, at: time_of(d, "at") }
+}
+
+/// All retained attempts, separate from the chart's moving window. Never
+/// look up a program on PATH for this local, host-only projection.
+pub struct BlockedHistory {
+    pub sources: Vec<NetSource>,
+    pub partial: u64,
+    pub unreadable: u64,
+}
+
+pub fn blocked_history() -> Option<BlockedHistory> {
+    let reader = std::env::current_exe().ok()?.with_file_name("coop-network-history");
+    let data: Value = serde_json::from_str(&run(&reader, &[], None)?).ok()?;
+    let mut sources = Vec::new();
+    for row in data["runs"].as_array()? {
+        let dir = text(row, "project");
+        let project = Path::new(&dir).file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let record = text(row, "id");
+        sources.push(NetSource {
+            agent: text(row, "agent"),
+            detail: dir,
+            project,
+            run: record.clone(),
+            record,
+            totals: NetTotals { incomplete: flag(row, "partial"), ..Default::default() },
+            refusals: Refusals {
+                setup: flag(row, "setup"),
+                session: text(row, "session"),
+                started: time_of(row, "started"),
+                through: time_of(row, "through"),
+                events: row["denials"].as_array()?.iter().map(parse_refusal).collect(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    }
+    Some(BlockedHistory { sources, partial: number(&data, "partial"), unreadable: number(&data, "unreadable") })
 }
 
 /// Turns byte totals into rates by comparing with the previous update.
@@ -1734,7 +1756,7 @@ fn network_loop(live: Arc<Live>) {
                     .unwrap_or_else(|e| e.into_inner())
                     .records
                     .get(id)
-                    .map(|r| (!r.conns.is_empty(), !r.denials.is_empty()));
+                    .map(|r| (!r.conns.is_empty(), !r.refusals.events.is_empty()));
                 let (conns, denials) = match known {
                     Some(v) => v,
                     None => {
@@ -1744,7 +1766,7 @@ fn network_loop(live: Arc<Live>) {
                             .and_then(|v| parse_record(&v, project));
                         let Some(mut record) = record else { continue };
                         record.live = false;
-                        let v = (!record.conns.is_empty(), !record.denials.is_empty());
+                        let v = (!record.conns.is_empty(), !record.refusals.events.is_empty());
                         live.update(|parts| {
                             parts.records.insert(id.clone(), record);
                         });
@@ -1925,8 +1947,6 @@ fn refresh_credentials(previous: &str, mut fresh: Value, usage: &mut [Provider])
                 if ["sign_in", "source", "refreshed_at"].iter().any(|k| was.map(|a| &a[*k]) != now.map(|a| &a[*k])) {
                     account.ok = true;
                     account.limits.clear();
-                    account.limits_read = None;
-                    account.cached = false;
                     account.facts.clear();
                     account.command = None;
                 }
@@ -1934,29 +1954,6 @@ fn refresh_credentials(previous: &str, mut fresh: Value, usage: &mut [Provider])
         }
     }
     (fresh.to_string(), partial)
-}
-
-// The CLI has no per-account observation timestamp. Stamp only a successful
-// limits result and persist it with the cached row, never with the credentials.
-fn usage_snapshot(out: &str, previous: &[Provider], at: SystemTime) -> String {
-    let mut report: Value = serde_json::from_str(out).unwrap_or_default();
-    let Some(rows) = report["accounts"].as_array_mut() else { return out.to_owned() };
-    let mut reads: HashMap<_, _> = previous
-        .iter()
-        .flat_map(|p| p.accounts.iter().filter_map(move |a| a.limits_read.map(|at| ((p.name.to_lowercase(), a.name.clone()), unix(at)))))
-        .collect();
-    for row in rows.iter_mut().filter(|r| r.is_object() && !flag(r, "shared")) {
-        let last = reads.remove(&(text(row, "agent"), text(row, "account")));
-        let good = !list(row, "limits").is_empty() && text(row, "limits_error").is_empty() && text(row, "login").is_empty();
-        row["desktop_read_at"] = serde_json::json!(if good { Some(unix(at)) } else { last });
-    }
-    // A provider can omit an account altogether. Keep its last read without
-    // carrying forward its limit or changing this report's spending totals.
-    for ((agent, account), last) in reads {
-        rows.push(serde_json::json!({"agent":agent,"account":account,"desktop_read_at":last,
-            "desktop_missing":true,"limits_error":"No usage result for this account"}));
-    }
-    report.to_string()
 }
 
 fn accounts_loop(live: Arc<Live>) {
@@ -1982,9 +1979,6 @@ fn accounts_loop(live: Arc<Live>) {
     {
         let (providers, total) = parse_usage(&u);
         usage = providers;
-        for a in usage.iter_mut().flat_map(|p| &mut p.accounts) {
-            a.cached = true;
-        }
         creds = parse_credentials(&c);
         last_credentials = c;
         let merged = merge_accounts(&creds, usage.clone());
@@ -2029,7 +2023,6 @@ fn accounts_loop(live: Arc<Live>) {
         if usage_at.is_none_or(|t| t.elapsed() > Duration::from_secs(300)) {
             usage_at = Some(Instant::now());
             if let Some(out) = live.coop(&["usage", "--json"], None).filter(|o| valid_list(o, "accounts")) {
-                let out = usage_snapshot(&out, &usage, SystemTime::now());
                 keep("usage.json", &out);
                 let (providers, total) = parse_usage(&out);
                 usage = providers;
@@ -2041,9 +2034,6 @@ fn accounts_loop(live: Arc<Live>) {
                     parts.note("usage", None);
                 });
             } else {
-                for a in usage.iter_mut().flat_map(|p| &mut p.accounts) {
-                    a.cached = true;
-                }
                 live.update(|parts| {
                     parts.usage_loaded = true;
                     parts.providers = merge_accounts(&creds, usage.clone());
@@ -2569,7 +2559,7 @@ pub fn follow_log(mut command: Command, tail: &LogTail, limit: usize) {
 // ---- coop's JSON forms ----
 
 /// An agent's name as coop titles its block: "claude" is "Claude".
-fn title(agent: &str) -> String {
+pub fn title(agent: &str) -> String {
     let mut chars = agent.chars();
     chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
 }
@@ -2681,7 +2671,6 @@ fn parse_usage(out: &str) -> (Vec<Provider>, Option<String>) {
         let mut own = Spend::default();
         own.add(spend);
         let mut account = Account { name: text(row, "account"), ok: true, estimate: own.label(), ..Default::default() };
-        account.limits_read = row["desktop_read_at"].as_u64().and_then(|s| SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(s)));
         if let Some(n) = row["reset_credits"]["available"].as_u64() {
             account.facts.push(("Reset credits".into(), n.to_string()));
         }
@@ -3525,8 +3514,9 @@ mod tests {
         let r = &record.refusals;
         assert_eq!((r.session.as_str(), r.dns, r.tls, r.packets), ("s", Some(7), None, Some(41)));
         assert!(r.packets_lower && !r.guard_lower && r.started.unwrap() < r.through.unwrap());
-        assert!(record.denials[3].name.is_empty());
-        assert_eq!(r.groups.len(), 5);
+        assert!(record.refusals.events[3].name.is_empty());
+        assert_eq!(r.events.len(), 6);
+        assert_eq!(r.events[4].port, 8443);
         let mut w = World::default();
         w.net.sources.push(NetSource { record: "r".into(), project: "p".into(), refusals: record.refusals, ..Default::default() });
         w.net.sources.push(NetSource { record: "other".into(), aside: true, ..w.net.sources[0].clone() });
@@ -3541,23 +3531,15 @@ mod tests {
     }
 
     #[test]
-    fn failed_or_missing_limits_keep_the_last_read_without_entering_the_average() {
-        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
-        let mut report = json!({"accounts":[
+    fn failed_limits_do_not_enter_the_average() {
+        let report = json!({"accounts":[
             {"agent":"codex","account":"one","limits":[{"name":"day","used_percent":10},{"name":"week","used_percent":60}]},
-            {"agent":"codex","account":"two","limits":[{"used_percent":30}]},
-            {"agent":"codex","account":"three","limits":[{"used_percent":80}]}
+            {"agent":"codex","account":"two","limits_error":"timeout","limits":[{"used_percent":30}]}
         ]});
-        let (before, _) = parse_usage(&usage_snapshot(&report.to_string(), &[], at));
-        report["accounts"][1]["limits_error"] = json!("timeout");
-        report["accounts"].as_array_mut().unwrap().pop();
-        let now = at + Duration::from_secs(300);
-        let (providers, _) = parse_usage(&usage_snapshot(&report.to_string(), &before, now));
+        let (providers, _) = parse_usage(&report.to_string());
         let w = World { providers, ..Default::default() };
-        let a = &w.providers[0].accounts;
-        assert_eq!(a[0].tightest().unwrap().label, "week");
-        assert_eq!(a.iter().map(|a| a.limits_read).collect::<Vec<_>>(), [Some(now), Some(at), Some(at)]);
-        assert_eq!((w.quota().remaining(), w.quota().unknown), (Some(40.), 2));
+        assert_eq!(w.providers[0].accounts[0].tightest().unwrap().label, "week");
+        assert_eq!((w.quota().remaining(), w.quota().unknown), (Some(40.), 1));
     }
 
     #[test]

@@ -426,6 +426,7 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 		executionSpec.Services = append(executionSpec.Services, networkstate.ServiceAddress{Name: binding.Name, RuleID: binding.RuleID, Address: binding.Address})
 	}
 	if smoke == nil {
+		executionSpec.LaunchAgent = spec.Agent
 		f.record, err = f.store.CreateExecution(ctx, executionSpec)
 	} else {
 		f.record, err = smoke.authority.CreateExecution(ctx, executionSpec)

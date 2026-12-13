@@ -34,6 +34,56 @@ pub fn icon_button_if(id: impl Into<ElementId>, glyph: &str, label: &'static str
         .child(icon(glyph, 15., if enabled { theme::muted() } else { alpha(theme::muted(), 0.35) }))
 }
 
+pub fn tab_button(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
+    action(id)
+        .h(px(34.))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(if on { theme::text() } else { theme::muted() })
+        .border_b_2()
+        .border_color(if on { theme::amber() } else { gpui::transparent_black() })
+        .hover(|s| s.text_color(theme::text()))
+}
+
+pub fn search_field(clear: &'static str, field: &gpui::Entity<crate::input::TextInput>, cx: &mut gpui::Context<crate::ui::Shell>) -> Div {
+    let input = field.clone();
+    div()
+        .h(px(28.))
+        .px(px(8.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .rounded(px(8.))
+        .bg(theme::white(0.04))
+        .border_1()
+        .border_color(theme::white(0.08))
+        .child(icon("search", 13., theme::muted()))
+        .child(div().flex_1().min_w_0().child(field.clone()))
+        .when(!field.read(cx).text().is_empty(), |d| {
+            d.child(
+                action(clear)
+                    .size(px(16.))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .hover(|s| s.bg(theme::white(0.12)))
+                    .tooltip(tip("Clear the search"))
+                    .child(icon("x", 10., theme::muted()))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.stop_propagation();
+                        input.update(cx, |i, cx| i.set_text("", cx));
+                        cx.notify();
+                    })),
+            )
+        })
+}
+
 pub fn side_panel(id: &'static str) -> Stateful<Div> {
     div().id(id).occlude().absolute().top_0().right_0().bottom_0().w(px(PANEL_WIDTH))
 }
