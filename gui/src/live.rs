@@ -1032,6 +1032,7 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
         };
         task.more.queue = text(t, "queue_label");
         task.more.priority = text(t, "priority");
+        task.more.rank = t.get("rank").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
         if matches!(state, TaskState::Todo | TaskState::InProgress) {
             task.more.needs_host = Some(text(t, "needs_host")).filter(|why| !why.trim().is_empty());
         }

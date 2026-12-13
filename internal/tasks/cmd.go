@@ -4685,6 +4685,10 @@ func lintTaskQueue(root string, known map[string]bool) (int, error) {
 		if v, ok := fields["priority"]; ok && t.State != StateDone && !slices.Contains(taskPriorities, v) {
 			add(t.ID, fmt.Sprintf("has priority %q — use high, normal or low", v))
 		}
+		// A rank that is not a positive number orders nothing, so the task keeps its folder place.
+		if v, ok := fields[rankField]; ok && t.State != StateDone && parseRank(v) == 0 {
+			add(t.ID, fmt.Sprintf("has rank %q, which is not a positive number, so it orders nothing — move it with coop tasks edit --before or --after, or delete the line", v))
+		}
 		// A not_before Coop cannot read holds nothing back, so the task can start now: hiding it
 		// until someone noticed the typo would be worse. This is where the typo is named.
 		if v, ok := fields[notBeforeField]; ok && t.State != StateDone {

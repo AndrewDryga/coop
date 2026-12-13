@@ -2505,3 +2505,28 @@ fn simulated_fork_work_reaches_the_project_only_at_merge() {
     assert_eq!(counts[3] - open[3], open[1] - counts[1]);
     assert_eq!(counts[3] - open[3], r.commits.len() as u32);
 }
+
+/// What `coop tasks edit --before/--after` does to a queue: the task takes the other's priority,
+/// and every todo task of that priority gets a rank that keeps their order with it moved.
+pub fn place_next_to(p: &mut Project, id: &str, target: &str, after: bool) {
+    let Some((priority, queue)) = p.find_task(target).map(|t| (t.more.priority.clone(), t.more.queue.clone())) else { return };
+    if p.find_task(id).is_none_or(|t| t.more.queue != queue) {
+        return; // coop moves a task only within its own queue
+    }
+    let mut group: Vec<(String, u32)> = p
+        .tasks
+        .iter()
+        .filter(|t| t.state == TaskState::Todo && t.id != id && t.more.priority == priority && t.more.queue == queue)
+        .map(|t| (t.id.clone(), t.queue_order().2))
+        .collect();
+    group.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    let Some(at) = group.iter().position(|(t, _)| t == target) else { return };
+    let mut order: Vec<String> = group.into_iter().map(|(t, _)| t).collect();
+    order.insert(at + usize::from(after), id.to_string());
+    for t in p.tasks.iter_mut() {
+        if let Some(rank) = order.iter().position(|o| *o == t.id) {
+            t.more.rank = rank as u32 + 1;
+            t.more.priority = priority.clone();
+        }
+    }
+}

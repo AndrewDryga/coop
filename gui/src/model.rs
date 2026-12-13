@@ -151,6 +151,8 @@ pub struct TaskMore {
     pub tokens: Option<u64>,
     /// `priority:` in the header: high moves it to the front of the queue.
     pub priority: String,
+    /// `rank:` in the header: its place among its queue's tasks of its priority, 0 for none.
+    pub rank: u32,
     /// The loop that held it was stopped by a person.
     pub stopped: bool,
     /// An idea in the backlog, not in the queue yet.
@@ -239,6 +241,12 @@ impl Task {
             "low" => 2,
             _ => 1,
         }
+    }
+
+    /// The order the loop takes queued tasks in: priority, then its queue, then the rank a person
+    /// set inside that queue, where a task with no rank comes after the ranked ones.
+    pub fn queue_order(&self) -> (u8, &str, u32) {
+        (self.priority_order(), self.more.queue.as_str(), if self.more.rank > 0 { self.more.rank } else { u32::MAX })
     }
 
     /// Task ids start with the day they were filed.

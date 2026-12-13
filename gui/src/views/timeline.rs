@@ -86,7 +86,7 @@ fn plan<'a>(
     let mut placed: Vec<Item> = Vec::new();
     let mut held: Vec<&Task> = Vec::new();
     let mut waiting = queue;
-    waiting.sort_by_key(|t| t.priority_order());
+    waiting.sort_by_key(|t| t.queue_order());
     let mut cursor = from;
     while !waiting.is_empty() {
         // A high-priority task scheduled for tomorrow must not delay a
@@ -220,43 +220,36 @@ fn clock(day: f64, now: f64) -> String {
 
 /// The button that returns the timeline to now. Its arrow points to the side now is on.
 impl Shell {
-    /// A queued task dropped on another queued task of its project moves toward it in the
-    /// queue. coop orders the queue by priority and then by date, so a move up raises the
-    /// task's priority and a move down lowers it, one step, or to the other task's level.
+    /// A queued task dropped on another queued task of its project goes just before it, when
+    /// dropped on a row above, or just after it, with coop tasks edit --before/--after.
     fn drop_on_row(&mut self, dragged: &DragRow, target: &str, row: usize, cx: &mut Context<Self>) {
         if dragged.id == target {
             return;
         }
-        let level = |p: &str| match p {
-            "high" => 2i32,
-            "low" => 0,
-            _ => 1,
-        };
-        let levels = {
+        // Dropped on a row above, it goes just before that task; on a row below, just after it.
+        let after = row > dragged.row;
+        let other = {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
-            let p = world.project(&dragged.project);
-            p.and_then(|p| Some((level(&p.find_task(&dragged.id)?.more.priority), level(&p.find_task(target)?.more.priority))))
+            world.project(&dragged.project).and_then(|p| p.find_task(target)).map(|t| (t.title.clone(), t.state == TaskState::Todo))
         };
-        let Some((mine, theirs)) = levels else { return };
-        let up = row < dragged.row;
-        let to = if up { theirs.max(mine + 1).min(2) } else { theirs.min(mine - 1).max(0) };
-        if to == mine {
-            return self.say(if up { "It already has the highest priority. coop orders tasks of one priority by date." } else { "It already has the lowest priority. coop orders tasks of one priority by date." }, cx);
+        let Some((other, queued)) = other else { return };
+        if !queued {
+            return self.warn(format!("\u{201c}{other}\u{201d} is not queued, so a task cannot be placed next to it."), cx);
         }
-        let word = ["low", "normal", "high"][to as usize];
+        let done = format!("\u{201c}{}\u{201d} is {} \u{201c}{other}\u{201d} in the queue", dragged.title, if after { "after" } else { "before" });
         if self.mode == Mode::Demo {
-            let (project, id) = (dragged.project.clone(), dragged.id.clone());
+            let (project, id, target) = (dragged.project.clone(), dragged.id.clone(), target.to_string());
             self.demo.update(|w| {
-                if let Some(t) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.tasks.iter_mut().find(|t| t.id == id)) {
-                    t.more.priority = if word == "normal" { String::new() } else { word.to_string() };
+                if let Some(p) = w.projects.iter_mut().find(|p| p.name == project) {
+                    crate::demo::place_next_to(p, &id, &target, after);
                 }
             });
-            return self.say(format!("Simulated: priority of \u{201c}{}\u{201d} set to {word}", dragged.title), cx);
+            return self.say(format!("Simulated: {done}"), cx);
         }
         let Some(dir) = self.project_path(&dragged.project) else { return };
         let mut argv = task_command("edit", &dragged.id);
-        argv.extend(["--priority".to_string(), word.to_string()]);
-        self.run_quiet(dir, argv, format!("Priority of \u{201c}{}\u{201d} is {word} now", dragged.title), cx);
+        argv.extend([if after { "--after" } else { "--before" }.to_string(), target.to_string()]);
+        self.run_quiet(dir, argv, done, cx);
     }
 
     /// A queued task dropped on a fork's row: that fork's loop takes it.

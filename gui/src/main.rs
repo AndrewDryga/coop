@@ -2087,28 +2087,35 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         asks == Some((Some((model::TaskState::Blocked, Some((2, vec![1, 3], Some(2))))), Some(model::TaskState::Todo))),
     );
     if asks != Some((Some((model::TaskState::Blocked, Some((2, vec![1, 3], Some(2))))), Some(model::TaskState::Todo))) { println!("      {asks:?}"); }
-    // The timeline: a queued task dropped on one above it gets a higher priority, and the
-    // history of loop stages is there for the chart.
+    // The timeline: a queued task dropped on one above it goes just before it in the queue.
     let moved = window.update(cx, |shell, _, cx| {
         shell.task_group = model::TaskGroup::Timeline;
         let found = shell.shared().world.lock().ok().and_then(|w| {
             let p = w.project("atlas-api")?;
-            let mut todo = p.tasks.iter().filter(|t| t.state == model::TaskState::Todo && t.more.priority.is_empty());
-            Some((todo.next()?.id.clone(), todo.next()?.id.clone()))
+            let mut todo: Vec<&model::Task> = p.tasks.iter().filter(|t| t.state == model::TaskState::Todo && t.more.priority.is_empty()).collect();
+            todo.sort_by(|a, b| a.queue_order().cmp(&b.queue_order()).then_with(|| a.id.cmp(&b.id)));
+            Some((todo.first()?.id.clone(), todo.last()?.id.clone()))
         });
-        let Some((above, below)) = found else { return None };
-        views::timeline::drop_for_test(shell, "atlas-api", &below, &above, cx);
-        let after = shell.shared().world.lock().ok().and_then(|w| w.project("atlas-api").and_then(|p| p.find_task(&below).map(|t| t.more.priority.clone())));
-        // Put it back as it was.
+        let Some((first, last)) = found else { return None };
+        views::timeline::drop_for_test(shell, "atlas-api", &last, &first, cx);
+        let order = shell.shared().world.lock().ok().and_then(|w| {
+            let p = w.project("atlas-api")?;
+            let mut todo: Vec<&model::Task> = p.tasks.iter().filter(|t| t.state == model::TaskState::Todo && t.more.priority.is_empty()).collect();
+            todo.sort_by(|a, b| a.queue_order().cmp(&b.queue_order()).then_with(|| a.id.cmp(&b.id)));
+            Some((todo.first()?.id == last, todo.get(1)?.id == first))
+        });
+        // Put the ranks back as they were.
         shell.shared().update(|w| {
-            if let Some(t) = w.projects.iter_mut().find(|p| p.name == "atlas-api").and_then(|p| p.tasks.iter_mut().find(|t| t.id == below)) {
-                t.more.priority.clear();
+            if let Some(p) = w.projects.iter_mut().find(|p| p.name == "atlas-api") {
+                for t in p.tasks.iter_mut() {
+                    t.more.rank = 0;
+                }
             }
         });
         shell.task_group = model::TaskGroup::State;
-        after
+        order
     }).ok().flatten();
-    check("a queued task dropped on one above it in the timeline is raised to high priority", moved.as_deref() == Some("high"));
+    check("a queued task dropped on the first one in the timeline goes first in the queue", moved == Some((true, true)));
     // Moving through time keeps the open task's row where it is on screen.
     let (page, scope) = window.update(cx, |shell, _, _| (shell.page, shell.scope.clone())).unwrap_or((Page::Tasks, Default::default()));
     let open = window.update(cx, |shell, _, cx| {

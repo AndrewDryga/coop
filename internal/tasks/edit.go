@@ -3,7 +3,9 @@ package tasks
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -113,12 +115,14 @@ type editArgs struct {
 	id          string
 	priority    string // "" when not given
 	add, remove []string
+	next        string // --before or --after: the todo task this one moves next to
+	after       bool   // next names the task it moves after
 	json        bool
 }
 
-const editUsage = "coop tasks edit <task-id> [--priority high|low|normal] [--label <name>]... [--no-label <name>]... [--json]"
+const editUsage = "coop tasks edit <task-id> [--priority high|low|normal] [--before|--after <task-id>] [--label <name>]... [--no-label <name>]... [--json]"
 
-var editOptions = []string{"--priority", "--label", "--no-label", "--json"}
+var editOptions = []string{"--priority", "--before", "--after", "--label", "--no-label", "--json"}
 
 func parseEditArgs(args []string) (editArgs, error) {
 	const cmd = "coop tasks edit"
@@ -140,7 +144,7 @@ func parseEditArgs(args []string) (editArgs, error) {
 		if !slices.Contains(editOptions, flag) || flag == "--json" {
 			return e, unknownOptionErr(a, cmd, editOptions)
 		}
-		example := "coop tasks edit login-retries " + flag + " " + map[string]string{"--priority": "high", "--label": "ui", "--no-label": "ui"}[flag]
+		example := "coop tasks edit login-retries " + flag + " " + map[string]string{"--priority": "high", "--before": "cache-warmup", "--after": "cache-warmup", "--label": "ui", "--no-label": "ui"}[flag]
 		if !hasEq {
 			if i+1 >= len(args) {
 				return e, ui.MissingOptionValue(flag, cmd, example)
@@ -157,6 +161,14 @@ func parseEditArgs(args []string) (editArgs, error) {
 				return e, invalidPriority(val, cmd, "high, normal or low", example)
 			}
 			e.priority = val
+		case "--before", "--after":
+			if e.next != "" {
+				return e, ui.ConflictingOptions("--before", "--after", cmd)
+			}
+			if strings.TrimSpace(val) == "" {
+				return e, ui.MissingOptionValue(flag, cmd, example)
+			}
+			e.next, e.after = val, flag == "--after"
 		case "--label", "--no-label":
 			if !validLabel(val) {
 				return e, invalidLabel(val, flag, cmd, example)
@@ -171,9 +183,12 @@ func parseEditArgs(args []string) (editArgs, error) {
 	if e.id == "" {
 		return e, ui.MissingArgument("task ID", cmd, editUsage)
 	}
-	if e.priority == "" && len(e.add) == 0 && len(e.remove) == 0 {
+	if e.priority != "" && e.next != "" {
+		return e, ui.ConflictingOptions("--priority", map[bool]string{false: "--before", true: "--after"}[e.after], cmd)
+	}
+	if e.priority == "" && e.next == "" && len(e.add) == 0 && len(e.remove) == 0 {
 		return e, &ui.UsageError{
-			Headline: fmt.Sprintf("Missing --priority, --label or --no-label for %q", cmd),
+			Headline: fmt.Sprintf("Missing --priority, --before, --after, --label or --no-label for %q", cmd),
 			Rows:     [][2]string{{"Usage:", editUsage}, {"Help:", ui.HelpCommand(cmd)}},
 		}
 	}
@@ -251,7 +266,21 @@ func tasksFolderEdit(root string, args []string) (int, error) {
 		if value == "normal" {
 			value = ""
 		}
+		// A rank orders a task among those of one priority; under a new one it has no place yet.
+		if priorityRank(Item{Priority: value}) != priorityRank(t) {
+			edited = withFrontmatterField(edited, rankField, "")
+		}
 		edited = withFrontmatterField(edited, priorityField, value)
+	}
+	var others []rankMove
+	if e.next != "" {
+		priority, rank, moves, code, err := rankNextTo(root, t, e.next, e.after)
+		if err != nil {
+			return code, err
+		}
+		edited = withFrontmatterField(edited, priorityField, priority)
+		edited = withFrontmatterField(edited, rankField, strconv.Itoa(rank))
+		others = moves
 	}
 	labels := FrontmatterList(content, labelsField)
 	if len(e.add) > 0 || len(e.remove) > 0 {
@@ -272,6 +301,13 @@ func tasksFolderEdit(root string, args []string) (int, error) {
 			return -1, err
 		}
 	}
+	// The moved task is written first. A task the loop claims meanwhile leaves todo, and its
+	// rank no longer matters, so a folder that has gone is passed over.
+	for _, move := range others {
+		if err := writeRank(move.item, move.rank); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return -1, err
+		}
+	}
 	if e.json {
 		return 0, printEditedTask(t, edited, labels)
 	}
@@ -281,6 +317,79 @@ func tasksFolderEdit(root string, args []string) (int, error) {
 		ui.OK("Updated task: %s", t.Title)
 	}
 	return 0, nil
+}
+
+// rankMove is a rank: line one task's task.md needs.
+type rankMove struct {
+	item Item
+	rank int
+}
+
+// rankNextTo places todo task t just before (or after) the todo task next names in t's queue. t
+// takes that task's priority, and every todo task of that priority in the queue gets a rank: line
+// that keeps the order they had, with t moved. It returns t's priority (as written, "" for normal)
+// and rank, and the rank lines the other tasks need, or the exit code and error. It writes nothing.
+func rankNextTo(root string, t Item, next string, after bool) (string, int, []rankMove, int, error) {
+	failed := func(cause string, rows ...[2]string) error {
+		return ui.CommandFailed("Could not move "+ui.SafeInline(t.ID), cause, rows...)
+	}
+	if t.State != StateTodo {
+		return "", 0, nil, 1, failed("Only a todo task moves in the queue. Its state is " + StateLabel(t.State) + ".")
+	}
+	items, err := ReadTaskTree(root)
+	if err != nil {
+		return "", 0, nil, -1, err
+	}
+	target, err := MatchTask(items, next, "coop tasks")
+	if err != nil {
+		return "", 0, nil, lookupExit(err), err
+	}
+	if target.ID == t.ID {
+		return "", 0, nil, 1, failed("It cannot move next to itself.")
+	}
+	if target.State != StateTodo {
+		return "", 0, nil, 1, failed(ui.SafeInline(target.ID) + " is " + StateLabel(target.State) + ", not todo.")
+	}
+	if queueOfItem(target) != queueOfItem(t) {
+		return "", 0, nil, 1, failed(ui.SafeInline(target.ID) + " is in another queue.")
+	}
+	var group []Item
+	for _, item := range items {
+		if item.State == StateTodo && item.ID != t.ID && priorityRank(item) == priorityRank(target) {
+			group = append(group, item)
+		}
+	}
+	slices.SortStableFunc(group, byPriority)
+	at := slices.IndexFunc(group, func(item Item) bool { return item.ID == target.ID })
+	if after {
+		at++
+	}
+	group = slices.Insert(group, at, t)
+	var moves []rankMove
+	for i, item := range group {
+		if item.ID != t.ID && item.Rank != i+1 {
+			moves = append(moves, rankMove{item, i + 1})
+		}
+	}
+	return target.Priority, at + 1, moves, 0, nil
+}
+
+// writeRank sets one task's rank: line and keeps every other byte of its task.md. A task.md with no
+// frontmatter is left alone: lint names that, and a rank cannot be read from it.
+func writeRank(t Item, rank int) error {
+	dir, err := OpenTaskMetadataRoot(t.Dir)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	data, err := ReadTaskMetadataFile(dir, "task.md")
+	if err != nil {
+		return err
+	}
+	if _, _, ok := frontmatterLines(string(data)); !ok {
+		return nil
+	}
+	return AtomicWriteTaskFile(dir, "task.md", []byte(withFrontmatterField(string(data), rankField, strconv.Itoa(rank))))
 }
 
 // printEditedTask is coop tasks edit --json: the task's header as it now reads.
@@ -298,7 +407,8 @@ func printEditedTask(t Item, content string, labels []string) error {
 		State    string   `json:"state"`
 		Priority string   `json:"priority"`
 		Labels   []string `json:"labels"`
-	}{1, t.ID, filepath.Join(t.Dir, "task.md"), state, priority, labels}, "", "  ")
+		Rank     int      `json:"rank,omitempty"`
+	}{1, t.ID, filepath.Join(t.Dir, "task.md"), state, priority, labels, parseRank(fields[rankField])}, "", "  ")
 	if err != nil {
 		return err
 	}

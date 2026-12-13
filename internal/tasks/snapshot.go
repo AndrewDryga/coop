@@ -63,7 +63,10 @@ type ProjectTaskSnapshot struct {
 	// "<what>/v1.png" for a view's folder, so a tool need not read the folder itself.
 	Screenshots []string `json:"screenshots,omitempty"`
 	// Priority is "high" or "low" as task.md writes it, and "" for a normal task.
-	Priority  string         `json:"priority"`
+	Priority string `json:"priority"`
+	// Rank is a todo task's place among its queue's tasks of its priority (coop tasks edit
+	// --before), lowest first; 0 for none, which comes after every ranked task.
+	Rank      int            `json:"rank,omitempty"`
 	Labels    []string       `json:"labels"`
 	Subtasks  []TaskSubtask  `json:"subtasks"`
 	UpdatedAt time.Time      `json:"updated_at"`          // Item.Updated
@@ -391,7 +394,7 @@ func ReadProjectSnapshot(repo string, roots []string) ProjectSnapshot {
 				ID: item.ID, Title: item.Title, State: StateLabel(item.State), Path: item.Dir, Item: item,
 				WaitsOn: item.WaitsOn, NotBefore: item.NotBefore, NeedsHost: item.NeedsHost,
 				Screenshots: taskScreenshots(item.Dir),
-				Priority:    taskPriority(item), Labels: nonNil(item.Labels), Subtasks: taskSubtasks(item),
+				Priority:    taskPriority(item), Rank: item.Rank, Labels: nonNil(item.Labels), Subtasks: taskSubtasks(item),
 				UpdatedAt: item.Updated.UTC(), Decisions: taskDecisions(item), BlockedPeriods: taskBlockedPeriods(item),
 			}
 			key := snapshotTaskKey("", "", root, item.ID)

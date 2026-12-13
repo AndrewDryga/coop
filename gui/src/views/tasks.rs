@@ -1568,7 +1568,7 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                     if state == TaskState::Done {
                         task_target(&b.1.id).1.cmp(task_target(&a.1.id).1)
                     } else {
-                        a.1.priority_order().cmp(&b.1.priority_order()).then_with(|| task_target(&a.1.id).1.cmp(task_target(&b.1.id).1))
+                        a.1.queue_order().cmp(&b.1.queue_order()).then_with(|| task_target(&a.1.id).1.cmp(task_target(&b.1.id).1))
                     }
                 });
                 let total = projects.iter().map(|p| p.counts[state.index()] as usize).sum::<usize>();

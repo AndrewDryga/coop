@@ -137,6 +137,9 @@ func forkAssignmentCandidates(hosts []string, fork forkspace.Identity) (owned, u
 		if a.Root != b.Root {
 			return configured[a.Root] < configured[b.Root] // the queues in the order coop loop takes them
 		}
+		if ai == 1 && rankKey(a.Item) != rankKey(b.Item) {
+			return rankKey(a.Item) < rankKey(b.Item) // inside one queue, the order a person set
+		}
 		return a.Item.ID < b.Item.ID
 	}
 	// A fork takes no task that waits for another (wait.go); the plain loop settles those waits.

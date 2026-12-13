@@ -144,7 +144,7 @@ func TestTasksEditRefusals(t *testing.T) {
 		{[]string{"nothing-here", "--priority", "high"}, 2, `No task matching "nothing-here"`},
 		{[]string{"open", "--label", "a b"}, 2, `Invalid value "a b" for "--label"`},
 		{[]string{"open", "--no-label", "a,b"}, 2, `Invalid value "a,b" for "--no-label"`},
-		{[]string{"open"}, 2, "Missing --priority, --label or --no-label"},
+		{[]string{"open"}, 2, "Missing --priority, --before, --after, --label or --no-label"},
 		{[]string{"open", "--label", "x", "--no-label", "x"}, 2, "Cannot combine"},
 		{[]string{"open", "--bogus"}, 2, "--bogus"},
 	} {

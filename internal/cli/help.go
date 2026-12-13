@@ -1355,23 +1355,32 @@ EXAMPLES
   coop tasks reopen login-retries "Stop retrying after a 401."
   coop tasks reopen login-retries "$(cat review.md)" --json`,
 
-	"tasks edit": `coop tasks edit: set a task's priority and labels
+	"tasks edit": `coop tasks edit: set a task's priority, place in the queue and labels
 
 Usage: coop tasks edit <id> [--tasks <path>]... [<options>]
 
 OPTIONS
   --priority <level>  high, normal or low; normal removes the priority line
+  --before <id>       move a todo task just before another todo task
+  --after <id>        move a todo task just after another todo task
   --label <name>      add a label; repeat for more labels
   --no-label <name>   remove a label; repeat for more labels
-  --json              print the task's id, path, state, priority and labels
-                      as JSON
+  --json              print the task's id, path, state, priority, labels and
+                      rank as JSON
 
-  Edit rewrites the priority, labels and updated lines of task.md and keeps
-  the rest of the file. It also edits an idea in the backlog. A completed
-  task cannot be edited. A label uses letters, digits, and - _ . / only.
+  Edit rewrites the priority, rank, labels and updated lines of task.md and
+  keeps the rest of the file. It also edits an idea in the backlog. A
+  completed task cannot be edited. A label uses letters, digits, and - _ . /
+  only.
+
+  --before and --after work in one queue. The task takes the other task's
+  priority, and each todo task of that priority gets a rank line, so the
+  loop takes them in the new order. A task with no rank comes after the
+  ranked ones. --priority clears a task's rank.
 
 EXAMPLES
   coop tasks edit login-retries --priority high
+  coop tasks edit login-retries --before cache-warmup
   coop tasks edit login-retries --label ui --no-label backend`,
 
 	"tasks path": `coop tasks path: print a task's folder path

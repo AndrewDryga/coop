@@ -1,8 +1,10 @@
 package tasks
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -57,6 +59,7 @@ type Item struct {
 	SubtaskLabels []string // SubtaskLabels[i] is the text of Subtasks[i]; empty for an Item built in memory
 	HasDecision   bool     // a decision.md is present (must hold iff State == blocked)
 	Priority      string   // frontmatter `priority:` as written, "" without one; see priorityRank
+	Rank          int      // frontmatter `rank:`, a todo task's place among its queue's tasks of its priority; 0 without one
 	Labels        []string // frontmatter `labels:`, sanitized like the title
 	WaitsOn       string   // frontmatter `waits_on:`, the task id this one must not start before (wait.go)
 	NeedsHost     string   // frontmatter `needs_host:`, why a host session must resume this task
@@ -86,8 +89,43 @@ func priorityRank(t Item) int {
 	return 1
 }
 
-// byPriority is the stable sort key for todo tasks already in folder order.
-func byPriority(a, b Item) int { return priorityRank(a) - priorityRank(b) }
+// rankField is the optional `rank:` frontmatter line `coop tasks edit --before/--after` writes: a
+// positive number that orders a queue's todo tasks of one priority, lowest first.
+const rankField = "rank"
+
+// parseRank reads a rank: value. Anything but a positive number counts as no rank, so a typo never
+// hides a task; coop tasks lint names it.
+func parseRank(value string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
+}
+
+// rankKey puts a ranked task before every unranked one, which keep their folder order after them.
+func rankKey(t Item) int {
+	if t.Rank > 0 {
+		return t.Rank
+	}
+	return math.MaxInt
+}
+
+// byPriority is the stable sort key for one queue's todo tasks in folder order: priority, then the
+// rank a person set. It is not a total order across queues (tasks of different queues compare
+// equal), so a list of several queues sorts with claimOrder, which orders the queues first.
+func byPriority(a, b Item) int {
+	if d := priorityRank(a) - priorityRank(b); d != 0 {
+		return d
+	}
+	if queueOfItem(a) != queueOfItem(b) {
+		return 0
+	}
+	return cmp.Compare(rankKey(a), rankKey(b))
+}
+
+// queueOfItem is the queue folder that holds a task: its folder's state directory's parent.
+func queueOfItem(t Item) string { return filepath.Dir(filepath.Dir(t.Dir)) }
 
 // claimOrder sorts todo tasks, given in the order the loop reads them (its queues in order, each in
 // folder order), into the order it claims them: a person's priority first, that read order within
@@ -95,7 +133,22 @@ func byPriority(a, b Item) int { return priorityRank(a) - priorityRank(b) }
 // the loop skips it. ready is how many come before those. The tasks board lists Up next with it
 // too, so the board cannot name another next task.
 func claimOrder(todo []QueuedTask, index queueIndex) (ready int) {
-	slices.SortStableFunc(todo, func(a, b QueuedTask) int { return byPriority(a.Item, b.Item) })
+	// Each queue keeps its place in the order they came in; ranks order tasks inside one queue.
+	queues := map[string]int{}
+	for _, task := range todo {
+		if _, ok := queues[task.Root]; !ok {
+			queues[task.Root] = len(queues)
+		}
+	}
+	slices.SortStableFunc(todo, func(a, b QueuedTask) int {
+		if d := priorityRank(a.Item) - priorityRank(b.Item); d != 0 {
+			return d
+		}
+		if d := queues[a.Root] - queues[b.Root]; d != 0 {
+			return d
+		}
+		return cmp.Compare(rankKey(a.Item), rankKey(b.Item))
+	})
 	var waiting []QueuedTask
 	for _, task := range todo {
 		if index.waiting(task.Item) {
@@ -402,6 +455,7 @@ func parseTaskFolderIn(root *os.Root, dir, state string) (Item, bool, error) {
 		SubtaskLabels: labels,
 		HasDecision:   hasDecision,
 		Priority:      fields["priority"],
+		Rank:          parseRank(fields[rankField]),
 		Labels:        taskLabels,
 		Updated:       updated,
 		WaitsOn:       sanitizeCell(strings.TrimSpace(fields[waitsOnField])),
