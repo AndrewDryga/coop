@@ -539,3 +539,47 @@ func TestToolchains(t *testing.T) {
 		}
 	}
 }
+
+func TestOtherLanguagesGetTheirToolchain(t *testing.T) {
+	repo := func(files map[string]string) string {
+		dir := t.TempDir()
+		for name, body := range files {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+	same := func(a, b Toolchain) bool { return a.Name == b.Name && slices.Equal(a.Pins, b.Pins) }
+	for name, tc := range map[string]struct {
+		files map[string]string
+		langs []string
+		want  []Toolchain
+	}{
+		"python names its version":      {map[string]string{"pyproject.toml": "", ".python-version": "3.12.4\n"}, []string{"python"}, []Toolchain{{"Python", []string{"python 3.12.4"}}}},
+		"a loose version names nothing": {map[string]string{"requirements.txt": "", ".python-version": "3.12\n"}, []string{"python"}, []Toolchain{{"Python", []string{"python <version>"}}}},
+		"ruby drops its prefix":         {map[string]string{"Gemfile": "", ".ruby-version": "ruby-3.3.6\n"}, []string{"ruby"}, []Toolchain{{"Ruby", []string{"ruby 3.3.6"}}}},
+		"maven without a wrapper":       {map[string]string{"pom.xml": ""}, []string{"java"}, []Toolchain{{"Java", []string{"java <version>", "maven <version>"}}}},
+		"maven with its wrapper":        {map[string]string{"pom.xml": "", "mvnw": ""}, []string{"java"}, []Toolchain{{"Java", []string{"java <version>"}}}},
+		"gradle":                        {map[string]string{"build.gradle.kts": ""}, []string{"java"}, []Toolchain{{"Java", []string{"java <version>"}}}},
+		"php":                           {map[string]string{"composer.json": "{}"}, []string{"php"}, []Toolchain{{"PHP", []string{"php <version>"}}}},
+		"dotnet reads global.json":      {map[string]string{"app.csproj": "", "global.json": `{"sdk":{"version":"8.0.404"}}`}, []string{"dotnet"}, []Toolchain{{".NET", []string{"dotnet 8.0.404"}}}},
+		"a hostile version is refused":  {map[string]string{"global.json": `{"sdk":{"version":"8.0.404\u001b[31m"}}`}, []string{"dotnet"}, []Toolchain{{".NET", []string{"dotnet <version>"}}}},
+		"the box has node":              {map[string]string{"package.json": "{}"}, []string{"javascript"}, nil},
+		"a pinned tool is not missing":  {map[string]string{"Gemfile": "", ".tool-versions": "ruby 3.3.6\n"}, []string{"ruby"}, nil},
+		"an unknown project":            {map[string]string{"Package.swift": ""}, nil, nil},
+	} {
+		dir := repo(tc.files)
+		if got := DetectLanguages(dir); !slices.Equal(got, tc.langs) {
+			t.Errorf("%s: DetectLanguages = %v, want %v", name, got, tc.langs)
+		}
+		if got := Toolchains(dir, nil); !slices.EqualFunc(got, tc.want, same) {
+			t.Errorf("%s: Toolchains = %+v, want %+v", name, got, tc.want)
+		}
+	}
+	// Gate languages come first, then the others.
+	both := Toolchains(repo(map[string]string{"go.mod": "module x\ngo 1.26.5\n", "Gemfile": "", ".ruby-version": "3.3.6"}), []string{"go"})
+	if want := []Toolchain{{"Go", []string{"golang 1.26.5"}}, {"Ruby", []string{"ruby 3.3.6"}}}; !slices.EqualFunc(both, want, same) {
+		t.Errorf("Toolchains for Go and Ruby = %+v, want %+v", both, want)
+	}
+}

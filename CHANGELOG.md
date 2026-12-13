@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Setup recognizes Python, Ruby, Java, PHP, .NET and JavaScript projects. `coop init`, `coop init --plan --json` and the desktop app name the language and say the box cannot build it yet. When the project names its version, in `.python-version`, `.ruby-version` or `global.json`, setup offers to add it to `.tool-versions` for the box; otherwise it names the lines to add, such as `java <version>`. `detected.languages` in the plan lists every language found. A project in any other language is set up as before, and its tools go into the box through a `.tool-versions` you write.
 - When the container runtime is not running, the desktop app says so in one line, such as `OrbStack is not running`, with a **Start it** button. Before, it showed `Docker did not answer` and the failed `docker ps` command with its error for every project.
 - With no AI account signed in, the desktop app's **Accounts** page offers a sign-in button for each agent, the rail's **Accounts** line reads `Sign in`, **Needs you** lists `No AI account is signed in`, and the agent menu of a run offers **Sign in to an account** in place of agents that cannot start. Before, the page said `coop login <agent> signs one in.` and the menu offered claude and codex.
 - The desktop app's **Review** list has **Fetch and rebase**, which runs `git pull --rebase` in each project shown that follows a remote and skips a project whose loop is running.

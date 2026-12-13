@@ -346,7 +346,12 @@ fn tools_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
         let detail = "Added to .tool-versions together with the project files. Preparing the sandbox then builds the box with it.";
         return Some(row(Mark::Todo, "Languages for the agents' box", detail, Vec::new()));
     }
-    let (title, detail) = s.plan.as_ref()?.tools_question.clone()?;
+    let plan = s.plan.as_ref()?;
+    let Some((title, detail)) = plan.tools_question.clone() else {
+        // Coop will not guess a version the project does not name, so it says what to write.
+        let (title, detail) = plan.notices.iter().find(|(title, _)| title.starts_with("Agents cannot build"))?.clone();
+        return Some(row(Mark::Problem, title, detail, Vec::new()));
+    };
     let add = button("setup-pin-tools", "Add to the box", false).on_click(cx.listener(|this, _, _, cx| this.setup_pin_tools(cx)));
     Some(row(Mark::Todo, title, detail, vec![add.into_any_element()]))
 }

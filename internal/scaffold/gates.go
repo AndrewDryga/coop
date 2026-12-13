@@ -1,6 +1,7 @@
 package scaffold
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -34,6 +35,113 @@ var knownStacks = []struct {
 	{"rust", "Rust", []string{"Cargo.toml"}, []string{"rust"}, []string{"rust"}, nil},
 }
 
+// otherLanguages are the languages setup recognizes and writes no commit format check for. A
+// project in one of them still needs its toolchain in the box, which asdf installs from
+// .tool-versions like the others. JavaScript is here for its name alone: Coop's box has Node.
+// A project in a language that is not listed is set up all the same, and its toolchain goes in
+// through a .tool-versions or box Dockerfile its owner writes.
+var otherLanguages = []struct {
+	lang    string
+	name    string
+	markers []string                   // files at the repo root that imply the language
+	globs   []string                   // patterns at the repo root that imply it
+	tools   []string                   // .tool-versions tool names that already pin it
+	pins    func(repo string) []string // the asdf tools that install it; nil when the box has it
+	version func(repo string) string   // the version the repository names for its first pin, or ""
+}{
+	{"javascript", "JavaScript", []string{"package.json"}, nil, []string{"nodejs"}, nil, nil},
+	{"python", "Python", []string{"pyproject.toml", "requirements.txt", "setup.py", "Pipfile"}, nil, []string{"python"}, pin("python"), versionFile(".python-version", "")},
+	{"ruby", "Ruby", []string{"Gemfile"}, nil, []string{"ruby"}, pin("ruby"), versionFile(".ruby-version", "ruby-")},
+	{"java", "Java", []string{"pom.xml", "build.gradle", "build.gradle.kts"}, nil, []string{"java"}, javaPins, nil},
+	{"php", "PHP", []string{"composer.json"}, nil, []string{"php"}, pin("php"), nil},
+	{"dotnet", ".NET", []string{"global.json"}, []string{"*.sln", "*.csproj", "*.fsproj"}, []string{"dotnet", "dotnet-core"}, pin("dotnet"), dotnetVersion},
+}
+
+func pin(tools ...string) func(string) []string {
+	return func(string) []string { return tools }
+}
+
+// javaPins adds Maven for a project that builds with it and carries no wrapper. A Gradle project
+// has its wrapper by convention, and the wrapper downloads Gradle itself.
+func javaPins(repo string) []string {
+	if regularFile(repo, "pom.xml") && !regularFile(repo, "mvnw") {
+		return []string{"java", "maven"}
+	}
+	return []string{"java"}
+}
+
+func regularFile(repo, name string) bool {
+	info, err := os.Lstat(filepath.Join(repo, name))
+	return err == nil && info.Mode().IsRegular()
+}
+
+// release is a version asdf can install as written: 3.12.4. A box can write these files, so
+// anything but plain digits and dots names nothing.
+var release = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
+// versionFile reads a version file such as .python-version: its first line, without prefix.
+func versionFile(name, prefix string) func(string) string {
+	return func(repo string) string {
+		root, err := os.OpenRoot(repo)
+		if err != nil {
+			return ""
+		}
+		defer root.Close()
+		data, err := readRegular(root, name, name)
+		if err != nil {
+			return ""
+		}
+		line, _, _ := strings.Cut(string(data), "\n")
+		if v := strings.TrimPrefix(strings.TrimSpace(line), prefix); release.MatchString(v) {
+			return v
+		}
+		return ""
+	}
+}
+
+// dotnetVersion is the SDK version global.json names.
+func dotnetVersion(repo string) string {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return ""
+	}
+	defer root.Close()
+	data, err := readRegular(root, "global.json", "global.json")
+	if err != nil {
+		return ""
+	}
+	var global struct {
+		SDK struct {
+			Version string `json:"version"`
+		} `json:"sdk"`
+	}
+	if json.Unmarshal(data, &global) != nil || !release.MatchString(global.SDK.Version) {
+		return ""
+	}
+	return global.SDK.Version
+}
+
+// DetectLanguages reports the languages the repo uses beyond the ones DetectStacks names, by
+// marker file at its root, in a fixed order. They are for telling the person what Coop found
+// and for Toolchains; no commit check is written for them.
+func DetectLanguages(repo string) []string {
+	tools, _ := toolVersions(repo)
+	var out []string
+	for _, l := range otherLanguages {
+		present := slices.ContainsFunc(l.markers, func(m string) bool { return regularFile(repo, m) }) ||
+			slices.ContainsFunc(l.tools, func(t string) bool { return tools[t] })
+		for _, pat := range l.globs {
+			if m, _ := fs.Glob(os.DirFS(repo), pat); len(m) > 0 {
+				present = true
+			}
+		}
+		if present {
+			out = append(out, l.lang)
+		}
+	}
+	return out
+}
+
 // Toolchain is a language the project's box cannot run yet, with the .tool-versions lines that
 // would pin it for the asdf box `coop init --stack asdf` writes.
 type Toolchain struct {
@@ -41,8 +149,8 @@ type Toolchain struct {
 	Pins []string // "golang 1.26.5", or "<version>" where the repository names none
 }
 
-// Toolchains are the toolchains langs need that Coop's default box lacks and .tool-versions does
-// not pin, in GateLangs order. On that box agents cannot build those languages, and the commit
+// Toolchains are the toolchains langs and the repo's other languages need that Coop's default box
+// lacks and .tool-versions does not pin, in GateLangs order and then otherLanguages order. On that box agents cannot build those languages, and the commit
 // format check skips them.
 func Toolchains(repo string, langs []string) []Toolchain {
 	// An unreadable .tool-versions pins nothing; init refuses it before getting here.
@@ -60,6 +168,22 @@ func Toolchains(repo string, langs []string) []Toolchain {
 			}
 			if version == "" {
 				version = "<version>"
+			}
+			tc.Pins = append(tc.Pins, tool+" "+version)
+		}
+		out = append(out, tc)
+	}
+	for _, l := range otherLanguages {
+		if l.pins == nil || !slices.Contains(DetectLanguages(repo), l.lang) || slices.ContainsFunc(l.tools, func(t string) bool { return pinned[t] }) {
+			continue
+		}
+		tc := Toolchain{Name: l.name}
+		for i, tool := range l.pins(repo) {
+			version := "<version>"
+			if l.version != nil && i == 0 {
+				if v := l.version(repo); v != "" {
+					version = v
+				}
 			}
 			tc.Pins = append(tc.Pins, tool+" "+version)
 		}

@@ -166,7 +166,10 @@ type initPlanGitJSON struct {
 }
 
 type initDetectedJSON struct {
-	Stacks       []string `json:"stacks"`
+	Stacks []string `json:"stacks"`
+	// Languages are every language setup recognized, to tell the person what it found: the
+	// stacks, then the ones Coop writes no commit check for.
+	Languages    []string `json:"languages"`
 	ToolVersions bool     `json:"tool_versions"`
 	Subprojects  []string `json:"subprojects"`
 	// Toolchains are the languages the project uses that its box cannot build yet.
@@ -472,7 +475,10 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 		return nil, setupFailure(repo, err)
 	}
 	_, toolErr := os.Stat(filepath.Join(repo, ".tool-versions"))
-	plan.Detected = initDetectedJSON{Stacks: orEmpty(c.langs), ToolVersions: toolErr == nil, Subprojects: orEmpty(subs), Toolchains: []initToolchainJSON{}}
+	plan.Detected = initDetectedJSON{
+		Stacks: orEmpty(c.langs), Languages: append(slices.Clone(orEmpty(c.langs)), scaffold.DetectLanguages(repo)...),
+		ToolVersions: toolErr == nil, Subprojects: orEmpty(subs), Toolchains: []initToolchainJSON{},
+	}
 	if docker := scaffold.DetectDockerSetup(repo); docker != nil {
 		plan.Detected.Dockerfile, plan.Detected.Compose = filepath.ToSlash(docker.Dockerfile), filepath.ToSlash(docker.Compose)
 	}

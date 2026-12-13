@@ -126,7 +126,8 @@ pub fn parse_plan(v: &Value) -> Option<Plan> {
         initialized: v["initialized"].as_bool().unwrap_or(false),
         ready: v["ready"].as_bool().unwrap_or(false),
         git_repository: v["git"]["repository"].as_bool().unwrap_or(false),
-        stacks: strings(&v["detected"]["stacks"]),
+        // Every language coop recognized; a coop from before it listed them names its stacks.
+        stacks: Some(strings(&v["detected"]["languages"])).filter(|l| !l.is_empty()).unwrap_or_else(|| strings(&v["detected"]["stacks"])),
         tool_versions: v["detected"]["tool_versions"].as_bool().unwrap_or(false),
         tools_question: v["questions"]
             .as_array()
@@ -364,6 +365,9 @@ fn stack_name(lang: &str) -> String {
         "typescript" => "TypeScript".into(),
         "python" => "Python".into(),
         "ruby" => "Ruby".into(),
+        "java" => "Java".into(),
+        "php" => "PHP".into(),
+        "dotnet" => ".NET".into(),
         other => other.to_string(),
     }
 }

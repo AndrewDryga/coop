@@ -711,3 +711,32 @@ func TestInitPlanPinsTheToolsTheBoxLacks(t *testing.T) {
 		}
 	}
 }
+
+// A project in a language Coop writes no commit check for is still named, and its toolchain is
+// offered for the box when the project names the version, or asked for when it does not.
+func TestInitPlanNamesOtherLanguagesAndTheirToolchains(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	a, _ := planFixture{agent: "claude", files: map[string]string{"Gemfile": "source 'https://rubygems.org'\n", ".ruby-version": "3.3.6\n"}}.build(t)
+	var ruby initPlanJSON
+	if code := runInitJSON(t, a, []string{"--plan", "--json"}, &ruby); code != 0 {
+		t.Fatalf("plan exit = %d", code)
+	}
+	if !slices.Equal(ruby.Detected.Languages, []string{"ruby"}) || len(ruby.Detected.Stacks) != 0 {
+		t.Fatalf("detected languages %v, stacks %v", ruby.Detected.Languages, ruby.Detected.Stacks)
+	}
+	if len(ruby.Questions) != 1 || ruby.Questions[0].ID != "tools" || !strings.Contains(ruby.Questions[0].Detail, "`ruby 3.3.6`") {
+		t.Fatalf("plan asked %+v", ruby.Questions)
+	}
+	a, _ = planFixture{agent: "claude", files: map[string]string{"pom.xml": "<project/>\n"}}.build(t)
+	var java initPlanJSON
+	if code := runInitJSON(t, a, []string{"--plan", "--json"}, &java); code != 0 {
+		t.Fatalf("plan exit = %d", code)
+	}
+	if !slices.Equal(java.Detected.Languages, []string{"java"}) || len(java.Questions) != 0 {
+		t.Fatalf("detected languages %v, questions %+v", java.Detected.Languages, java.Questions)
+	}
+	if len(java.Notices) != 1 || !strings.Contains(java.Notices[0].Action, "`java <version>`, `maven <version>`") {
+		t.Fatalf("notices = %+v", java.Notices)
+	}
+}
