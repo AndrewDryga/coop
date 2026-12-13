@@ -1212,17 +1212,20 @@ fn card(
     let stuck = t.stuck(working);
     // The conversation with an agent about this task, when there is one.
     let talk = shell.and_then(|s| s.threads.get(&(p.name.clone(), t.id.clone())).cloned());
+    let investigating = shell.and_then(|s| s.investigating(&p.name, t));
     let shipped = proof(w, &p.name, t);
     let accent = if stuck.is_some() || t.needs_answer { Some(theme::amber()) } else { None };
     action_if(SharedString::from(format!("task-{key}")), shell.is_some())
-        // An idea can be dragged to Todo, and a todo or blocked task to the backlog.
+        // An idea can be dragged to Todo, and a todo or blocked task to the backlog. A task an
+        // agent is describing for the queue is dragged as the Todo card it looks like: dropped
+        // on the backlog it stays there.
         .when_some(shell.filter(|_| t.more.backlog || matches!(t.state, TaskState::Todo | TaskState::Blocked)), |d, shell| {
             let (shared, held, width) = (shell.shared().clone(), shell.drag_task.clone(), shell.card_w.clone());
             let count = if picked { shell.picked.len() } else { 1 };
             let measured = width.clone();
             // The card's own width, so the copy that is picked up is the same size.
             d.child(gpui::canvas(move |bounds, _, _| measured.set(f32::from(bounds.size.width)), |_, _, _, _| {}).absolute().size_full())
-                .on_drag(DragTask { project: p.name.clone(), id: t.id.clone(), backlog: t.more.backlog }, move |drag, _, _, cx| {
+                .on_drag(DragTask { project: p.name.clone(), id: t.id.clone(), backlog: t.more.backlog && !shell.held_for_todo(&p.name, t) }, move |drag, _, _, cx| {
                     *held.borrow_mut() = Some((drag.project.clone(), drag.id.clone()));
                     let card = DragCard {
                         shared: shared.clone(),
@@ -1442,8 +1445,32 @@ fn card(
                     .when_some(stuck.clone(), |d, why| d.child(line("alert", why))),
             )
         })
+        // An agent is to describe it, and has not started or has stopped short of that.
+        .when_some(investigating.filter(|mark| *mark != Investigating::Runs && !talk.as_ref().is_some_and(|th| th.unread())), |d, mark| {
+            let (color, text, glyph) = match mark {
+                Investigating::Waits => (theme::cyan(), "Waiting to investigate", "clock"),
+                _ => (theme::amber(), "Waiting for you", "comment"),
+            };
+            d.child(
+                div()
+                    .h(px(32.))
+                    .px(px(12.))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(7.))
+                    .border_t_1()
+                    .border_color(alpha(color, 0.22))
+                    .bg(alpha(color, 0.08))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if mark == Investigating::Waits { theme::text() } else { color })
+                    .child(icon(glyph, 13., color))
+                    .child(div().min_w_0().truncate().child(text)),
+            )
+        })
         // An agent the person is talking to about the task: open, or with a reply not read yet.
-        .when_some(talk.clone().filter(|th| th.unread() || th.state() != crate::acp::State::Off), |d, th| {
+        .when_some(talk.clone().filter(|th| th.unread() || (th.state() != crate::acp::State::Off && investigating != Some(Investigating::NeedsYou))), |d, th| {
             let unread = th.unread();
             let color = if unread { theme::amber() } else { theme::cyan() };
             let agent = th.spec.argv.get(4).map(|a| a.split([':', '@', '/']).next().unwrap_or("").to_string()).unwrap_or_default();
@@ -1468,6 +1495,8 @@ fn card(
                     })
                     .child(div().min_w_0().truncate().child(if unread {
                         "Replied"
+                    } else if investigating == Some(Investigating::Runs) {
+                        "Investigating"
                     } else if th.busy() {
                         "Answering"
                     } else {
@@ -1548,11 +1577,21 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
     }
     let one = projects.len() == 1;
     let search = shell.task_search.read(cx).text().trim().to_lowercase();
-    let all: Vec<(&Project, &Task)> = projects.iter().flat_map(|p| p.tasks.iter().map(move |t| (*p, t))).collect();
+    // A task an agent is describing for the queue waits in the backlog, and its card stands in
+    // Todo, where it goes once it is described.
+    let held = |p: &Project, t: &Task| shell.held_for_todo(&p.name, t);
+    let all: Vec<(&Project, &Task)> = projects
+        .iter()
+        .flat_map(|p| p.tasks.iter().map(move |t| (*p, t)))
+        .chain(projects.iter().flat_map(|p| p.backlog.iter().map(move |t| (*p, t))).filter(|(p, t)| held(p, t)))
+        .collect();
     let shown: Vec<(&Project, &Task)> = all.iter().copied().filter(|(_, t)| passes(shell, &search, t)).collect();
     let filtering = !search.is_empty() || !shell.task_labels.is_empty();
-    let ideas: Vec<(&Project, &Task)> =
-        projects.iter().flat_map(|p| p.backlog.iter().map(move |t| (*p, t))).filter(|(_, t)| passes(shell, &search, t)).collect();
+    let ideas: Vec<(&Project, &Task)> = projects
+        .iter()
+        .flat_map(|p| p.backlog.iter().map(move |t| (*p, t)))
+        .filter(|(p, t)| !held(p, t) && passes(shell, &search, t))
+        .collect();
     let backlog_total: usize = projects.iter().map(|p| p.backlog.len()).sum();
 
     // The toolbar: search, quick filters with what each would show, labels, grouping, backlog, new.
@@ -2498,15 +2537,87 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                         .tooltip(tip("Discard this draft"))
                         .on_click(cx.listener(|this, _, _, cx| this.discard_create(cx))),
                 )
-                .child(if queue.is_none() {
-                    idle_button("create-go", if shell.create_backlog { "Save idea" } else { "Create task" }, "Choose an available subproject.")
-                } else if titled {
-                    button("create-go", if shell.create_backlog { "Save idea" } else { "Create task" }, true)
-                        .on_click(cx.listener(|this, _, _, cx| this.create_task(cx)))
-                } else {
-                    idle_button("create-go", "Create task", "Give the task a title first.")
-                }),
+                .child(create_button(shell, queue.is_some(), titled, cx)),
         )
+}
+
+/// The form's button, in two parts as Run in a fork is: what it does now, and a menu with the
+/// other way to file the task. Until Context, Acceptance and Approach are all written it
+/// files the task and has an agent describe it; with them written it files the task as it is.
+fn create_button(shell: &Shell, placed: bool, titled: bool, cx: &mut Context<Shell>) -> Div {
+    let investigate = shell.investigates_by_default(cx);
+    let (main, other) = match (shell.create_backlog, investigate) {
+        (false, true) => ("Create and investigate", "Create task"),
+        (false, false) => ("Create task", "Create and investigate"),
+        (true, true) => ("Save and investigate", "Save idea"),
+        (true, false) => ("Save idea", "Save and investigate"),
+    };
+    let file = |this: &mut Shell, investigate: bool, cx: &mut Context<Shell>| {
+        this.run_menu = None;
+        if investigate { this.create_and_investigate(cx) } else { this.create_task(cx) }
+    };
+    let why_not = if !placed {
+        Some("Choose an available subproject.")
+    } else if !titled {
+        Some("Give the task a title first.")
+    } else {
+        None
+    };
+    let open = shell.run_menu == Some("create") && why_not.is_none();
+    let split = div().relative().flex().flex_none().items_center().gap(px(1.));
+    if let Some(why) = why_not {
+        return split.child(idle_button("create-go", main, why).rounded_r(px(0.))).child(
+            div()
+                .h(px(28.))
+                .w(px(24.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded_r(px(8.))
+                .border_1()
+                .border_color(theme::white(0.08))
+                .child(icon("chevron-down", 13., theme::white(0.36))),
+        );
+    }
+    split
+        .child(
+            button("create-go", main, true)
+                .rounded_r(px(0.))
+                .when(investigate, |d| {
+                    d.tooltip(tip(if shell.create_backlog {
+                        "Saves the idea and starts an agent that reads the code and describes it."
+                    } else {
+                        "Starts an agent that reads the code and describes the task. The task waits in the backlog and moves to Todo once it is described."
+                    }))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| file(this, investigate, cx))),
+        )
+        .child(
+            action("create-more")
+                .h(px(28.))
+                .w(px(24.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded_r(px(8.))
+                .bg(if open { theme::amber_hover() } else { theme::amber() })
+                .hover(|s| s.bg(theme::amber_hover()))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("create", "", cx)))
+                .child(icon("chevron-down", 13., theme::on_accent())),
+        )
+        .when(open, |d| {
+            d.child(
+                gpui::deferred(
+                    menu_card("menu-create", 210., cx).bottom(relative(1.)).right_0().mb(px(6.)).child(
+                        menu_row("create-other", None, other.into(), None, false)
+                            .on_click(cx.listener(move |this, _, _, cx| file(this, !investigate, cx))),
+                    ),
+                )
+                .with_priority(2),
+            )
+        })
 }
 
 /// A task's other files, two to a row: each as Quick Look draws it, or as its kind when Quick Look
@@ -3192,6 +3303,8 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     // One run takes them all only when they sit in one project's queue and none has started.
     let why_not = if projects.len() > 1 {
         Some("These tasks are in different projects. One run works one project.")
+    } else if tasks.iter().any(|(p, t)| shell.held_for_todo(&p.name, t)) {
+        Some("A task an agent is investigating cannot be run. It moves to Todo once it is described.")
     } else if tasks.iter().any(|(_, t)| t.more.backlog) {
         Some("An idea in the backlog cannot be run. Move it to Todo first.")
     } else if tasks.iter().any(|(_, t)| t.more.needs_host.is_some()) {
@@ -3539,8 +3652,12 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
 /// What can be done with the picked tasks: one button, with the rest in its menu. Ideas alone
 /// have one thing to do, which is to go to todo.
 fn picked_actions(shell: &Shell, tasks: &[(&Project, &Task)], why_not: Option<&'static str>, cx: &mut Context<Shell>) -> Div {
-    let ideas = tasks.iter().filter(|(_, t)| t.more.backlog).count();
-    let parkable = tasks.iter().filter(|(_, t)| !t.more.backlog && matches!(t.state, TaskState::Todo | TaskState::Blocked)).count();
+    // A task under investigation is in the backlog while its card is in Todo: it can be sent
+    // to the backlog, where it then stays, and nothing else moves it to todo.
+    let held = |p: &Project, t: &Task| shell.held_for_todo(&p.name, t);
+    let ideas = tasks.iter().filter(|(p, t)| t.more.backlog && !held(p, t)).count();
+    let parkable =
+        tasks.iter().filter(|(p, t)| held(p, t) || (!t.more.backlog && matches!(t.state, TaskState::Todo | TaskState::Blocked))).count();
     if ideas == tasks.len() {
         return div()
             .flex()
@@ -4258,6 +4375,8 @@ pub fn rich_view(
                         ("reopen", true) => format!("Reopened {about_s}"),
                         ("rework", false) => format!("Rework fork {about_s}"),
                         ("rework", true) => format!("Sent to fork {about_s}"),
+                        ("promote", false) => format!("Move {about_s} to todo"),
+                        ("promote", true) => format!("Moved {about_s} to todo"),
                         ("decide", false) => format!("Answer {about_s}"),
                         ("decide", true) => format!("Answered {about_s}"),
                         (_, false) => format!("File task: {about_s}"),

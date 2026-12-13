@@ -2,8 +2,8 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/controls.rs, gui/src/input.rs, gui/src/main.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go]
-updated: 2026-12-12
+sources: [gui/src/controls.rs, gui/src/input.rs, gui/src/main.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/tasks.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go]
+updated: 2026-12-13
 ---
 
 The desktop app has its own Rust build. From `gui/`, `cargo test --locked` exercises
@@ -73,7 +73,33 @@ without closing another task. Review reads the newest commit first. An active
 check keeps its output, while a saved result for that commit supersedes the
 window's finished run for an older revision.
 
+A task filed with Create and investigate is a backlog folder whose card the board
+draws in Todo. `Shell::held_for_todo` decides that, so code that reads `more.backlog`
+as the Backlog column, such as a drag source or a drop target, has to ask it too. The
+investigation is known by that folder's path, because a task's key changes when another
+queue holds the same ID, and it ends when the folder leaves the backlog. Conversations
+are kept by that key, so the investigation moves its conversation to the new one. A box has no
+tool that promotes a task, so the agent offers `promote <id>` in an `actions` block and
+the window runs `coop backlog promote`. `investigation_report` reads only the replies
+after the person's last message, and an `ask` block beside the offer holds the task.
+coop's own notices are `Item::Coop` too, so only the app's first message and the
+person's messages count as a boundary. `coop tasks add` takes Context, Acceptance and
+Approach together or not at all, so a form with part of them is filed by its title and
+its text goes in the first message. A conversation that fails to start keeps no pending
+message, and `Thread::earlier` carries only `You` and `Agent` items, so `say_to_task`
+sends the instruction again with the person's next message. One status reading can miss
+a task while its `task.md` is being written: end an investigation only after the task
+has been away for a minute. `say_to_task` switches the place whose agent picks are in
+use, so a start that comes from the frame timer puts the earlier place back.
+
+In screenshot mode `--shot-after` waits before the `COOP_GUI_TASKS` hooks run. To
+capture what a started agent did, end the hooks with `wait=<seconds>`. `run-as=<agent>`
+picks the agent in memory, where `pick_run` would write the person's saved choice.
+`then-as=`, `then-say=` and `then-wait=` change the agent and send a message after that
+wait, for a first agent that could not start.
+
 ## Changelog
+- 2026-12-13 — ran an investigation with a real agent in a disposable project: a queue task, a half-written backlog idea, and a first agent that could not start.
 - 2026-12-12 — traced sticky file headers and the local network history reader.
 - 2026-12-12 — exercised diff navigation, paused output and same-ID creation across queues in a disposable project.
 - 2026-12-12 — compared the demo at minimum size with the fork diff, simulated cancellation and repeated review, and replayed saved checks.

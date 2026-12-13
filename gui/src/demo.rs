@@ -2419,6 +2419,30 @@ fn enrich(projects: &mut [Project]) {
     }
 }
 
+/// What an investigation does in the simulated world: the agent writes the idea's task.md.
+pub fn describe(w: &mut World, project: &str, id: &str) {
+    let idea = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.backlog.iter_mut().find(|t| t.id == id));
+    let Some(t) = idea else { return };
+    let steps = ["Write the failing test for the reported case", "Make the change in the owning package", "Run the owner's checks"];
+    t.subtasks = steps.iter().map(|s| (false, s.to_string())).collect();
+    (t.done, t.total) = (0, steps.len() as u32);
+    let list: String = steps.iter().map(|s| format!("- [ ] {s}\n")).collect();
+    let mut docs = t.docs.take().unwrap_or(TaskDocs {
+        task: String::new(),
+        state: String::new(),
+        decision: String::new(),
+        log: String::new(),
+        shots: Vec::new(),
+        files: Vec::new(),
+    });
+    docs.task = format!(
+        "# {}\n\n**Context:** {project} does not do this today. The code path that should handle it returns early, in the owning package's request handler.\n\n**Acceptance criteria:** The reported case passes in a test that fails before the change, and the failure path has its own test. Not done: a change that only silences the error.\n\n**Approach:** Keep the change inside the owning package. Reuse the existing helper before adding a new one.\n\n## Subtasks\n\n{list}",
+        t.title
+    );
+    t.docs = Some(docs);
+    t.more.changed = Some(SystemTime::now());
+}
+
 /// What promoting an idea does in the simulated world: it moves into todo.
 pub fn promote(w: &mut World, project: &str, id: &str) {
     let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };

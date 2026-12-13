@@ -424,7 +424,7 @@ pub fn parse(text: &str, base: Option<&Path>) -> Vec<Block> {
                     // What an offer is about is one argument of a command: never an option.
                     .filter(|(_, about)| !about.trim().trim_matches('`').starts_with('-'))
                     .filter(|(kind, about)| match *kind {
-                        "run" | "task" | "answer" | "review" | "merge" | "stop" | "stop-box" => !about.trim().is_empty(),
+                        "run" | "task" | "answer" | "review" | "merge" | "stop" | "stop-box" | "promote" => !about.trim().is_empty(),
                         // A named task's answer: the task, then the answer.
                         "decide" => about.trim().split_once(' ').is_some_and(|(_, answer)| !answer.trim().is_empty()),
                         // A done task or a fork, then the person's feedback for it in the agent's words.
@@ -1169,6 +1169,11 @@ pub fn selftest() -> Vec<String> {
     expect(
         "offers to group, reopen and rework",
         matches!(&g[..], [Block::Actions(a)] if a.len() == 3 && a[0].0 == "group" && a[1] == ("reopen".to_string(), "2026-01-05-a Stop retrying after a 401.".to_string()) && a[2].0 == "rework"),
+    );
+    let m = parse("```actions\npromote 2026-01-05-a\npromote\n```", None);
+    expect(
+        "an offer to move a backlog task to todo names its task",
+        matches!(&m[..], [Block::Actions(a)] if a.len() == 1 && a[0] == ("promote".to_string(), "2026-01-05-a".to_string())),
     );
     expect(
         "a fork name keeps a word with a dash after four letters",

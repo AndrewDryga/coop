@@ -286,6 +286,121 @@ pub struct DraftCard {
     pub priority: &'static str,
 }
 
+/// A task filed with "Create and investigate". It waits in the backlog, where no loop takes
+/// it, while an agent reads the code and describes it. It is known by its folder there: its id
+/// on the board changes when another queue holds the same one.
+#[derive(Clone, PartialEq)]
+pub struct Investigation {
+    pub project: String,
+    pub path: String,
+    /// It was filed for the queue: it moves to todo once the agent has described it.
+    pub to_queue: bool,
+    /// What the person wrote in a form they left unfinished. coop files no half-written
+    /// task, so it is not in task.md: the agent gets it with the first message.
+    pub notes: String,
+    /// The agent was asked. One that waits for its turn was not.
+    asked: bool,
+    /// The task's id when the agent was asked. The conversation is kept under it, also after
+    /// another queue's task with the same id changed this one's id on the board.
+    talk: String,
+    /// When it was filed, read back after a restart, or handed to the agent.
+    since: f64,
+    /// Since when the backlog is read without the task, while it is.
+    missing: Option<f64>,
+    /// The conversation and its change count when its last reply was read.
+    judged: Option<(usize, u64)>,
+}
+
+impl Investigation {
+    /// What the agent is sent, and what the conversation shows in its place.
+    fn message(&self) -> (String, String) {
+        if self.notes.is_empty() {
+            return (INVESTIGATE.to_string(), INVESTIGATE_SHOWN.to_string());
+        }
+        (format!("{INVESTIGATE}\n\n{INVESTIGATE_NOTES}\n\n{}", self.notes), format!("{INVESTIGATE_SHOWN} You wrote:\n\n{}", self.notes))
+    }
+
+    /// Where its conversation is kept, for a task the board lists as `id`.
+    fn talk_key(&self, id: &str) -> (String, String) {
+        (self.project.clone(), if self.talk.is_empty() { id.to_string() } else { self.talk.clone() })
+    }
+}
+
+/// What the card of a task under investigation says.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Investigating {
+    /// Two others run: it starts when one of them ends.
+    Waits,
+    Runs,
+    /// The agent stopped without describing it: it asked something, or could not start.
+    NeedsYou,
+}
+
+/// What an agent's last reply says about the task it investigated.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Report {
+    /// It offers to move the task to todo and asks nothing.
+    Ready,
+    Asks,
+    Open,
+}
+
+/// The app's own message that starts an investigation, as the conversation shows it.
+fn starts_investigation(item: &crate::acp::Item) -> bool {
+    matches!(item, crate::acp::Item::Coop(line) if line.starts_with(INVESTIGATE_SHOWN))
+}
+
+/// The agent has said nothing since it was asked to investigate: it could not start.
+pub fn investigation_unanswered(items: &[crate::acp::Item]) -> bool {
+    let sent = items.iter().rposition(starts_investigation).map_or(0, |at| at + 1);
+    !items[sent..].iter().any(|i| matches!(i, crate::acp::Item::Agent(_)))
+}
+
+/// Reads the reply that ends an investigation of the task `id`: what the agent said after the
+/// last message it was sent. An offer to move another task counts for nothing.
+pub fn investigation_report(items: &[crate::acp::Item], id: &str) -> Report {
+    use crate::acp::Item;
+    use crate::markdown::Block;
+    // What coop says itself in between, such as that it rebuilds the box, is no message.
+    let from = items.iter().rposition(|i| matches!(i, Item::You(_)) || starts_investigation(i)).map_or(0, |at| at + 1);
+    let blocks: Vec<Block> = items[from..]
+        .iter()
+        .filter_map(|i| if let Item::Agent(text) = i { Some(crate::markdown::parse(text, None)) } else { None })
+        .flatten()
+        .collect();
+    if blocks.iter().any(|b| matches!(b, Block::Ask { .. })) {
+        return Report::Asks;
+    }
+    let own = task_target(id).1;
+    let offered = |b: &Block| matches!(b, Block::Actions(a) if a.iter().any(|(kind, about)| kind == "promote" && task_target(about).1 == own));
+    if blocks.iter().any(offered) { Report::Ready } else { Report::Open }
+}
+
+/// How many investigations run at once. Each one starts a box.
+const INVESTIGATIONS_AT_ONCE: usize = 2;
+
+/// What an investigation tells the agent of the task's conversation.
+const INVESTIGATE: &str = "Investigate this task now. It waits in the backlog until its task.md says all a worker needs. Read the code it concerns and find what the work is: the cause or the place to change, and what must be true when it is finished. Then rewrite its task.md so that an agent who reads only that file can do the work: fill in Context, Acceptance criteria, Approach and Subtasks, and keep what the person wrote there. Keep the lines between the two `---` marks as they are. When a comment stands above them, delete it: it only asks for this description. Change nothing outside the task's folder and do not start the work. End your reply with a few sentences on what you found. If a decision is the person's to make, ask it in an `ask` block and stop there. Otherwise end with an `actions` block that offers `promote` with this task's id.";
+
+/// What the conversation shows in place of `INVESTIGATE`.
+const INVESTIGATE_SHOWN: &str = "The agent investigates this task: it reads the code and describes the task.";
+
+/// Follows `INVESTIGATE` when the person wrote part of the form, ahead of what they wrote.
+const INVESTIGATE_NOTES: &str = "The person wrote this in the form. It is not in task.md yet: put it there in their words, then complete it.";
+
+/// What a form that was left unfinished says, for the agent that finishes it.
+fn task_notes(context: &str, acceptance: &str, approach: &str, subtasks: &[String]) -> String {
+    let mut parts: Vec<String> = [("Context", context), ("Acceptance criteria", acceptance), ("Approach", approach)]
+        .iter()
+        .filter(|(_, text)| !text.is_empty())
+        .map(|(name, text)| format!("**{name}:** {text}"))
+        .collect();
+    if !subtasks.is_empty() {
+        parts.push(format!("**Subtasks:**\n{}", subtasks.iter().map(|s| format!("- {s}")).collect::<Vec<_>>().join("\n")));
+    }
+    parts.join("\n\n")
+}
+
 #[derive(PartialEq, Clone)]
 struct TaskDraft {
     opened: std::time::Instant,
@@ -446,6 +561,8 @@ pub struct Shell {
     picks: HashMap<String, (String, RunChoices)>,
     /// The place whose picks the four fields below hold now.
     pick_scope: String,
+    /// A check named the agent: every place starts from it, whatever was picked there.
+    pick_forced: bool,
     /// What a place starts from before anything was picked in it.
     pick_default: (String, RunChoices),
     pub run_target: String,
@@ -595,6 +712,8 @@ pub struct Shell {
     pub fork_follow: Cell<bool>,
     /// The conversation with an agent about each task, by (project, task id).
     pub threads: HashMap<(String, String), Arc<crate::acp::Thread>>,
+    /// The tasks an agent is describing, oldest first: see `sync_investigations`.
+    pub investigations: Vec<Investigation>,
     pub thread_input: gpui::Entity<crate::input::TextInput>,
     /// The open conversation's change count at the last look, to follow new text and read the task again.
     thread_seen: Cell<u64>,
@@ -779,6 +898,7 @@ impl Shell {
                     this.open_listed(cx);
                     this.sync_console(cx);
                     this.sync_thread(cx);
+                    this.sync_investigations(cx);
                     this.ticks += 1;
                     if std::time::Instant::now() >= next_sync {
                         next_sync = std::time::Instant::now() + Duration::from_secs(1);
@@ -907,6 +1027,7 @@ impl Shell {
         Shell {
             picks,
             pick_scope: String::new(),
+            pick_forced: false,
             pick_default,
             review_ask,
             auto_review_open: false,
@@ -967,6 +1088,7 @@ impl Shell {
             fork_drawn: Cell::new(0),
             fork_follow: Cell::new(true),
             threads: HashMap::new(),
+            investigations: Vec::new(),
             thread_input,
             thread_seen: Cell::new(0),
             thread_drawn: Cell::new(0),
@@ -1770,7 +1892,16 @@ impl Shell {
                 })
             })
             .collect();
-        serde_json::to_string_pretty(&serde_json::json!({"drafts": drafts, "tasks": tasks, "comments": comments, "rounds": self.review_rounds.iter().map(|((project, fork), at)| serde_json::json!({"project": project, "fork": fork, "at": at})).collect::<Vec<_>>()})).unwrap_or_default()
+        // An investigation whose agent has not replied yet is asked again after a restart.
+        let investigations: Vec<serde_json::Value> = self
+            .investigations
+            .iter()
+            .map(|i| {
+                let replied = i.asked && i.judged.is_some();
+                serde_json::json!({"project": i.project, "path": i.path, "to_queue": i.to_queue, "notes": i.notes, "replied": replied, "talk": i.talk})
+            })
+            .collect();
+        serde_json::to_string_pretty(&serde_json::json!({"drafts": drafts, "tasks": tasks, "comments": comments, "investigations": investigations, "rounds": self.review_rounds.iter().map(|((project, fork), at)| serde_json::json!({"project": project, "fork": fork, "at": at})).collect::<Vec<_>>()})).unwrap_or_default()
     }
 
     /// Reads the drafts file back: the message boxes' unsent text and the unsent fork comments.
@@ -1816,6 +1947,19 @@ impl Shell {
             let same = |d: &TaskDraft| TaskDraft { opened: draft.opened, ..d.clone() } == draft;
             if draft.has_content() && !self.task_drafts.iter().any(same) {
                 self.task_drafts.push(draft);
+            }
+        }
+        for i in kept["investigations"].as_array().into_iter().flatten() {
+            let (Some(project), Some(path)) = (i["project"].as_str(), i["path"].as_str()) else { continue };
+            // Reading the same file again adds nothing.
+            let notes = i["notes"].as_str().unwrap_or_default().to_string();
+            if self.investigate(project, path, i["to_queue"].as_bool().unwrap_or(false), notes)
+                && let Some(added) = self.investigations.last_mut()
+            {
+                added.asked = i["replied"].as_bool().unwrap_or(false);
+                if added.asked {
+                    added.talk = i["talk"].as_str().unwrap_or_default().to_string();
+                }
             }
         }
         for r in kept["rounds"].as_array().into_iter().flatten() {
@@ -3573,7 +3717,11 @@ impl Shell {
             };
             match shown {
                 Some(line) => thread.send_as(text, crate::acp::Item::Coop(line.to_string())),
-                None => thread.send(text),
+                // An investigation whose agent could not start is asked with the person's message.
+                None => match self.unstarted_investigation(project, id, &thread) {
+                    Some(first) => thread.send_as(format!("{first}\n\nThe person adds: {text}"), crate::acp::Item::You(text)),
+                    None => thread.send(text),
+                },
             }
         }
         self.thread_follow.set(true);
@@ -3923,6 +4071,208 @@ impl Shell {
         }
         if !thread.busy() {
             self.live.poke.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// The investigation a backlog task is under.
+    fn investigation(&self, project: &str, t: &Task) -> Option<&Investigation> {
+        self.investigations.iter().find(|i| t.more.backlog && i.project == project && i.path == t.path)
+    }
+
+    /// A backlog task whose card stands in the Todo column: it was filed for the queue and
+    /// its investigation has not ended.
+    pub fn held_for_todo(&self, project: &str, t: &Task) -> bool {
+        self.investigation(project, t).is_some_and(|i| i.to_queue)
+    }
+
+    /// What the card of a task under investigation says, when it is under one.
+    pub fn investigating(&self, project: &str, t: &Task) -> Option<Investigating> {
+        let i = self.investigation(project, t)?;
+        Some(if !i.asked {
+            Investigating::Waits
+        } else if self.threads.get(&i.talk_key(&t.id)).is_some_and(|th| th.busy()) {
+            Investigating::Runs
+        } else {
+            Investigating::NeedsYou
+        })
+    }
+
+    /// The instruction of an investigation whose agent never answered in `thread`, the
+    /// conversation of the task `id`: it goes out with the person's next message there.
+    fn unstarted_investigation(&self, project: &str, id: &str, thread: &crate::acp::Thread) -> Option<String> {
+        let i = self.investigations.iter().find(|i| i.asked && i.project == project && i.talk == id)?;
+        investigation_unanswered(&thread.items()).then(|| i.message().0)
+    }
+
+    /// Files an investigation for the task in `folder`, which `sync_investigations` starts.
+    /// False when that task is under one already.
+    fn investigate(&mut self, project: &str, folder: &str, to_queue: bool, notes: String) -> bool {
+        if self.investigations.iter().any(|i| i.project == project && i.path == folder) {
+            return false;
+        }
+        self.investigations.push(Investigation {
+            project: project.to_string(),
+            path: folder.to_string(),
+            to_queue,
+            notes,
+            asked: false,
+            talk: String::new(),
+            since: now(),
+            missing: None,
+            judged: None,
+        });
+        true
+    }
+
+    /// The card of a task under investigation was dropped on the backlog: it stays there, and
+    /// nothing moves it to todo. False for any other task.
+    pub fn keep_in_backlog(&mut self, project: &str, id: &str, cx: &mut Context<Self>) -> bool {
+        let path = {
+            let shared = self.shared().clone();
+            let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            world.project(project).and_then(|p| p.backlog.iter().find(|t| t.id == id)).map(|t| t.path.clone())
+        };
+        let held = path.and_then(|path| self.investigations.iter().position(|i| i.project == project && i.path == path && i.to_queue));
+        let Some(at) = held else { return false };
+        self.investigations[at].to_queue = false;
+        // One the agent has answered waits for nothing else: it ends here.
+        let i = &self.investigations[at];
+        let said = self.threads.get(&i.talk_key(id)).filter(|t| i.asked && !t.busy());
+        if said.is_some_and(|t| !investigation_unanswered(&t.items())) {
+            self.investigations.remove(at);
+        }
+        cx.notify();
+        true
+    }
+
+    /// Each frame: starts the investigations that wait, a few at a time, and reads the reply of
+    /// each one whose agent has answered. A task filed for the queue moves to todo when that
+    /// reply offers the move for it and asks nothing; with a question it stays in the backlog
+    /// until a later reply does. One filed for the backlog is left there after the first reply.
+    pub fn sync_investigations(&mut self, cx: &mut Context<Self>) {
+        if self.investigations.is_empty() {
+            return;
+        }
+        // Each one's task as the board has it now, and whether the backlog was read without it.
+        let listed: Vec<(Option<String>, bool)> = {
+            let shared = self.shared().clone();
+            let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            self.investigations
+                .iter()
+                .map(|i| {
+                    let p = world.project(&i.project);
+                    (p.and_then(|p| p.backlog.iter().find(|t| t.path == i.path)).map(|t| t.id.clone()), p.is_none_or(|p| p.loaded))
+                })
+                .collect()
+        };
+        let busy = |this: &Self, i: &Investigation, id: &str| this.threads.get(&i.talk_key(id)).is_some_and(|t| t.busy());
+        let mut running = self
+            .investigations
+            .iter()
+            .zip(&listed)
+            .filter(|(i, (id, _))| i.asked && id.as_ref().is_some_and(|id| busy(self, i, id)))
+            .count();
+        let mut ended = Vec::new();
+        for (at, (id, gone)) in listed.into_iter().enumerate() {
+            let mut i = self.investigations[at].clone();
+            let Some(id) = id else {
+                // It left the backlog some other way: promoted, deleted, or its project is gone.
+                // One reading can miss it, while its task.md is being written or before a new
+                // task is listed, so it ends only after a minute without it.
+                if !gone {
+                    self.investigations[at].missing = None;
+                } else if now() - *self.investigations[at].missing.get_or_insert_with(now) > 60.0 {
+                    ended.push(at);
+                }
+                continue;
+            };
+            self.investigations[at].missing = None;
+            // Another queue's task has the same id now, so the board names this one by its
+            // queue. Its conversation moves along, to where the task's panel looks for it.
+            if !i.talk.is_empty() && i.talk != id {
+                if let Some(thread) = self.threads.remove(&i.talk_key(&id)) {
+                    self.threads.insert((i.project.clone(), id.clone()), thread);
+                }
+                i.talk = id.clone();
+                self.investigations[at].talk = id.clone();
+            }
+            let key = i.talk_key(&id);
+            if !i.asked {
+                if running >= INVESTIGATIONS_AT_ONCE || busy(self, &i, &id) {
+                    continue;
+                }
+                let (said, shown) = i.message();
+                if self.mode == Mode::Demo {
+                    use crate::acp::{Item, State, Thread};
+                    let items = vec![Item::Coop(shown), Item::Tool("Read task.md".into())];
+                    self.threads.insert(key, Thread::shown(items, State::Working));
+                    self.thread_follow.set(true);
+                } else {
+                    // The window starts it, not a press: the place whose pickers are on screen
+                    // stays the one in use, so a choice made there is kept for that place.
+                    let place = self.pick_scope.clone();
+                    let sent = self.say_to_task(&i.project, &id, said, Some(&shown), cx);
+                    if let Some((kind, dir)) = place.split_once('\t')
+                        && let Ok(kind) = kind.parse::<u8>()
+                    {
+                        self.use_picks(kind, dir);
+                    }
+                    if !sent {
+                        ended.push(at);
+                        continue;
+                    }
+                }
+                running += 1;
+                let started = &mut self.investigations[at];
+                (started.asked, started.since, started.talk) = (true, now(), id.clone());
+                cx.notify();
+                continue;
+            }
+            // After a restart the conversation is read back from its file, once.
+            if !self.threads.contains_key(&key) && i.judged.is_none() {
+                self.kept_thread(&key.0, &key.1);
+            }
+            // With no conversation, or one the agent never answered in, it could not start. The
+            // card says it waits for the person, whose next message there carries the instruction.
+            let Some(thread) = self.threads.get(&key).cloned() else {
+                self.investigations[at].judged = Some((0, 0));
+                continue;
+            };
+            if thread.busy() {
+                // The simulated agent takes a few seconds, then describes the task.
+                if self.mode == Mode::Demo && now() - i.since > 5.0 {
+                    use crate::acp::Item;
+                    self.demo.update(|w| demo::describe(w, &i.project, &id));
+                    thread.push(Item::Tool("Search the code".into()));
+                    thread.push(Item::Tool("Edit task.md".into()));
+                    thread.push(Item::Agent(format!(
+                        "Simulated: I read the code this task concerns and described it in its task.md: where the change goes, what must be true when it is finished, and three steps. Nothing here needs your decision.\n\n```actions\npromote {id}\n```"
+                    )));
+                    cx.notify();
+                }
+                continue;
+            }
+            // Another agent that took the conversation over counts its changes from the start.
+            let rev = (Arc::as_ptr(&thread) as usize, thread.rev());
+            if i.judged == Some(rev) {
+                continue;
+            }
+            self.investigations[at].judged = Some(rev);
+            cx.notify();
+            let items = thread.items();
+            if investigation_unanswered(&items) {
+                continue;
+            }
+            let ready = investigation_report(&items, &id) == Report::Ready;
+            if ready && i.to_queue {
+                self.promote(&i.project, &id, cx);
+            }
+            if ready || !i.to_queue {
+                ended.push(at);
+            }
+        }
+        for at in ended.into_iter().rev() {
+            self.investigations.remove(at);
         }
     }
 
@@ -4998,6 +5348,25 @@ impl Shell {
                 }
                 None => (name.clone(), Some(format!("{project} has no task with this id."))),
             },
+            // A backlog task goes to todo. One that is there already says so.
+            "promote" => {
+                let id = task_target(&name).1;
+                // The task the offer names by its queue, before one with the same id in another.
+                let find = |list: &TaskList| {
+                    let named = list.iter().find(|t| t.id == name).or_else(|| list.iter().find(|t| task_target(&t.id).1 == id));
+                    named.map(|t| (t.id.clone(), t.title.clone()))
+                };
+                match (known.and_then(|k| find(&k.backlog)), known.and_then(|k| find(&k.tasks))) {
+                    (Some((_, title)), _) => (wide(format!("\u{201c}{title}\u{201d}")), None),
+                    (None, Some((key, title))) => {
+                        let open = self.task.as_ref().is_some_and(|(p, id)| *p == project && *id == key);
+                        let press = if open { OfferPress::None } else { OfferPress::OpenTask(project.clone(), key) };
+                        now = Some((wide(format!("\u{201c}{title}\u{201d} is in the queue")), press, "Opens the task."));
+                        (wide(format!("\u{201c}{title}\u{201d}")), None)
+                    }
+                    (None, None) => (name.clone(), Some(format!("{project} has no task with this id."))),
+                }
+            }
             "decide" => {
                 let (id, answer) = name.split_once(' ').unwrap_or((&name, ""));
                 match known.and_then(|k| k.task(id)) {
@@ -5157,6 +5526,23 @@ impl Shell {
             "run" => {
                 let (project, id) = self.offer_about(&project, about);
                 self.run_task(&project, &id, true, cx)
+            }
+            "promote" => {
+                let (project, name) = self.offer_about(&project, about);
+                let idea = {
+                    let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                    let id = task_target(&name).1;
+                    let ideas = world.project(&project).map(|p| &p.backlog);
+                    let named = ideas.and_then(|l| l.iter().find(|t| t.id == name).or_else(|| l.iter().find(|t| task_target(&t.id).1 == id)));
+                    named.map(|t| t.id.clone())
+                };
+                match idea {
+                    Some(idea) => self.promote(&project, &idea, cx),
+                    // It is in the queue already, which the button says from now on.
+                    None => {
+                        self.offers_taken.remove(&key);
+                    }
+                }
             }
             "queue" | "stop-queue" | "approve" | "review" | "merge" | "stop" | "decide" | "stop-box" | "push" | "group" | "reopen" | "rework" => {
                 if !self.take_wide_offer(&project, kind, about, cx) {
@@ -8232,11 +8618,28 @@ impl Shell {
         .detach();
     }
 
-    /// Files the task the form describes: `coop tasks add`, or `coop backlog add` for an idea.
-    /// coop writes the task with its labels and priority and says where; pictures then go into its
-    /// screenshots/ folder and other files into artifacts/, each named in the task so the agent
-    /// that reads it knows they are there.
+    /// The form's main button investigates: Context, Acceptance or Approach is still empty, so
+    /// an agent has to finish the description before anyone can work on the task.
+    pub fn investigates_by_default(&self, cx: &App) -> bool {
+        (1..4).any(|i| self.create_inputs[i].read(cx).text().trim().is_empty())
+    }
+
+    /// Files the task the form describes, as it is written.
     pub fn create_task(&mut self, cx: &mut Context<Self>) {
+        self.file_task(false, cx)
+    }
+
+    /// Files the task the form describes in the backlog and has an agent describe it there:
+    /// see `sync_investigations`.
+    pub fn create_and_investigate(&mut self, cx: &mut Context<Self>) {
+        self.file_task(true, cx)
+    }
+
+    /// Files the task the form describes: `coop tasks add`, or `coop backlog add` for an idea
+    /// or a task to investigate. coop writes the task with its labels and priority and says
+    /// where; pictures then go into its screenshots/ folder and other files into artifacts/,
+    /// each named in the task so the agent that reads it knows they are there.
+    fn file_task(&mut self, investigate: bool, cx: &mut Context<Self>) {
         let field = |i: usize| self.create_inputs[i].read(cx).text().trim().to_string();
         let (title, context, acceptance, approach) = (field(0), field(1), field(2), field(3));
         if !self.creating {
@@ -8253,10 +8656,13 @@ impl Shell {
             return self.warn("Give the task a title first.", cx);
         }
         let filled = [&context, &acceptance, &approach].iter().filter(|f| !f.is_empty()).count();
-        if filled != 3 && (!self.create_subtasks.is_empty() || !self.subtask_input.read(cx).text().trim().is_empty()) {
+        // coop files a task with all three or with none. An agent finishes a form that has
+        // less: the task is filed by its title, and what is written goes to the agent.
+        let noted = investigate && filled != 3;
+        if !noted && filled != 3 && (!self.create_subtasks.is_empty() || !self.subtask_input.read(cx).text().trim().is_empty()) {
             return self.warn("Tasks with subtasks need context, acceptance and approach.", cx);
         }
-        if filled != 0 && filled != 3 {
+        if !noted && filled != 0 && filled != 3 {
             return self.warn("Fill in context, acceptance and approach together, or leave all three empty.", cx);
         }
         let subtask = self.subtask_input.read(cx).text().trim().to_string();
@@ -8267,13 +8673,17 @@ impl Shell {
         if !self.label_input.read(cx).text().trim().is_empty() {
             self.add_label(cx);
         }
-        let (labels, subtasks, files, priority, backlog) = (
+        let (labels, subtasks, files, priority, to_queue) = (
             self.create_labels.clone(),
             self.create_subtasks.clone(),
             self.create_files.clone(),
             self.create_priority,
-            self.create_backlog,
+            !self.create_backlog,
         );
+        let notes = if noted { task_notes(&context, &acceptance, &approach, &subtasks) } else { String::new() };
+        let subtasks = if noted { Vec::new() } else { subtasks };
+        // A task to investigate waits in the backlog, where no loop takes it half described.
+        let backlog = investigate || !to_queue;
         let mut argv = vec!["coop".to_string(), if backlog { "backlog" } else { "tasks" }.into(), "add".into(), task_text_arg(&title)];
         argv.extend(["--tasks".into(), queue.clone()]);
         if filled == 3 {
@@ -8295,10 +8705,15 @@ impl Shell {
         for label in &labels {
             argv.extend(["--label".into(), label.clone()]);
         }
-        let done =
-            if backlog { format!("Saved \"{title}\" to {project}'s backlog") } else { format!("Added \"{title}\" to {project}'s queue") };
+        let done = if investigate {
+            format!("Investigating \"{title}\" in {project}")
+        } else if backlog {
+            format!("Saved \"{title}\" to {project}'s backlog")
+        } else {
+            format!("Added \"{title}\" to {project}'s queue")
+        };
         if self.mode == Mode::Demo {
-            let mut id = String::new();
+            let (mut id, mut folder) = (String::new(), String::new());
             self.demo.update(|w| {
                 id = demo::add_task(w, &project, &argv);
                 if let Some(p) = w.projects.iter_mut().find(|p| p.name == project)
@@ -8310,6 +8725,7 @@ impl Shell {
                     if let Some(docs) = t.docs.as_mut() {
                         docs.shots = files.iter().map(|f| f.to_string_lossy().into_owned()).filter(|f| is_image(f)).collect();
                     }
+                    folder = t.path.clone();
                     if backlog {
                         let mut idea = p.tasks.remove(at);
                         idea.more.backlog = true;
@@ -8322,6 +8738,9 @@ impl Shell {
             let opened = self.draft_opened;
             self.task_drafts.retain(|d| d.opened != opened);
             self.cancel_task(cx);
+            if investigate && !folder.is_empty() {
+                self.investigate(&project, &folder, to_queue, notes);
+            }
             self.say(done, cx);
             if !id.is_empty() {
                 self.open_task(&project, &id, cx);
@@ -8411,6 +8830,9 @@ impl Shell {
                 this.sending = false;
                 match said {
                     Ok((path, failure)) => {
+                        if let Some(folder) = path.as_deref().filter(|_| investigate).map(|p| p.strip_suffix("/task.md").unwrap_or(p)) {
+                            this.investigate(&project, folder, to_queue, notes);
+                        }
                         // A card or a newer draft may have replaced the submitted one.
                         this.task_drafts.retain(|d| d.opened != submitted.opened);
                         if this.creating && this.task_draft(cx) == submitted {
@@ -8618,6 +9040,13 @@ impl Shell {
     /// to the backlog. The board shows it at once; coop moves them one after another.
     pub fn move_picked(&mut self, to_backlog: bool, cx: &mut Context<Self>) {
         let picked = std::mem::take(&mut self.picked);
+        // A task under investigation is in the backlog while its card is in Todo. Sent to the
+        // backlog it stays there, and no move to todo takes it from its agent.
+        if to_backlog {
+            for (project, id) in &picked {
+                self.keep_in_backlog(project, id, cx);
+            }
+        }
         // Which of them are ideas, and which sit in todo or blocked.
         let fits: Vec<(String, String)> = {
             let shared = self.shared().clone();
@@ -8629,7 +9058,7 @@ impl Shell {
                         if to_backlog {
                             p.tasks.iter().any(|t| t.id == *id && matches!(t.state, TaskState::Todo | TaskState::Blocked))
                         } else {
-                            p.backlog.iter().any(|t| t.id == *id)
+                            p.backlog.iter().any(|t| t.id == *id && !self.held_for_todo(project, t))
                         }
                     })
                 })
@@ -8682,6 +9111,9 @@ impl Shell {
     pub fn drop_card(&mut self, project: &str, id: &str, to_backlog: bool, cx: &mut Context<Self>) {
         if self.picked.len() > 1 && self.picked.iter().any(|(p, t)| p == project && t == id) {
             return self.move_picked(to_backlog, cx);
+        }
+        if to_backlog && self.keep_in_backlog(project, id, cx) {
+            return;
         }
         if to_backlog { self.park(project, id, cx) } else { self.promote(project, id, cx) }
     }
@@ -9018,7 +9450,8 @@ impl Shell {
                 (self.run_target.clone(), (self.run_account.clone(), self.run_model.clone(), self.run_effort.clone())),
             );
         }
-        let (target, (account, model, effort)) = self.picks.get(&key).cloned().unwrap_or_else(|| self.pick_default.clone());
+        let picked = self.picks.get(&key).filter(|_| !self.pick_forced).cloned();
+        let (target, (account, model, effort)) = picked.unwrap_or_else(|| self.pick_default.clone());
         (self.run_target, self.run_account, self.run_model, self.run_effort) = (target, account, model, effort);
         self.pick_scope = key;
     }
@@ -9030,13 +9463,23 @@ impl Shell {
         }
     }
 
+    /// For a check against a real project: the agent every place starts from, as "claude:haiku".
+    /// It is kept in this window only, so the person's own choices stay as they are.
+    pub fn run_as_for_check(&mut self, spec: &str) {
+        let (agent, model) = spec.split_once(':').map_or((spec, None), |(agent, model)| (agent, Some(model.to_string())));
+        self.pick_default = (agent.to_string(), (None, model.clone(), None));
+        (self.run_target, self.run_account, self.run_model, self.run_effort) = (agent.to_string(), None, model, None);
+        self.pick_scope.clear();
+        self.pick_forced = true;
+    }
+
     /// What one place's pickers show: its own picks, in use or not.
     pub fn pick_of(&self, at: u8, dir: &str) -> (String, RunChoices) {
         let key = format!("{at}\t{dir}");
         if self.pick_scope == key {
             return (self.run_target.clone(), (self.run_account.clone(), self.run_model.clone(), self.run_effort.clone()));
         }
-        self.picks.get(&key).cloned().unwrap_or_else(|| self.pick_default.clone())
+        self.picks.get(&key).filter(|_| !self.pick_forced).cloned().unwrap_or_else(|| self.pick_default.clone())
     }
 
     /// A press landed outside the automatic review's card: it closes, unless the press was in
@@ -9073,7 +9516,7 @@ impl Shell {
                 (self.run_target.clone(), (self.run_account.clone(), self.run_model.clone(), self.run_effort.clone())),
             );
         }
-        if self.mode == Mode::Live {
+        if self.mode == Mode::Live && !self.pick_forced {
             let (_, mut agents) = read_run_choices();
             agents.insert(self.run_target.clone(), (self.run_account.clone(), self.run_model.clone(), self.run_effort.clone()));
             write_run_choices(&self.run_target, &agents);
@@ -11390,4 +11833,81 @@ fn color_or(color: Hsla, plain: Hsla) -> Hsla {
 fn short_container(name: &str) -> String {
     let name = name.strip_prefix("coop-").unwrap_or(name);
     name.split('-').map(|part| if part.len() > 12 && part.chars().all(|c| c.is_ascii_hexdigit()) { &part[..8] } else { part }).collect::<Vec<_>>().join("-")
+}
+
+#[cfg(test)]
+mod investigation_tests {
+    use super::{INVESTIGATE_SHOWN, Report, investigation_report, investigation_unanswered};
+    use crate::acp::Item;
+
+    const ID: &str = "2026-01-05-fix-login";
+
+    fn agent(text: &str) -> Item {
+        Item::Agent(text.to_string())
+    }
+
+    /// The app's own message, as the conversation shows it, with the person's notes after it.
+    fn asked() -> Item {
+        Item::Coop(format!("{INVESTIGATE_SHOWN} You wrote:\n\n**Context:** It fails."))
+    }
+
+    #[test]
+    fn an_offer_for_the_task_with_no_question_is_ready() {
+        let items = [asked(), Item::Tool("Read task.md".into()), agent("Described.\n\n```actions\npromote 2026-01-05-fix-login\n```")];
+        assert_eq!(investigation_report(&items, ID), Report::Ready);
+        // The board names a task by its queue when two queues hold the id; the agent may too.
+        assert_eq!(investigation_report(&items, "billing/.agent/tasks/2026-01-05-fix-login"), Report::Ready);
+        let scoped = [agent("```actions\npromote billing/.agent/tasks/2026-01-05-fix-login\n```")];
+        assert_eq!(investigation_report(&scoped, ID), Report::Ready);
+    }
+
+    #[test]
+    fn a_question_holds_the_task_even_beside_an_offer() {
+        let items = [agent("```ask\nWhich store?\n- Postgres\n- Redis\n```\n```actions\npromote 2026-01-05-fix-login\n```")];
+        assert_eq!(investigation_report(&items, ID), Report::Asks);
+        let split = [agent("```ask\nWhich store?\n```"), Item::Tool("Edit task.md".into()), agent("```actions\npromote 2026-01-05-fix-login\n```")];
+        assert_eq!(investigation_report(&split, ID), Report::Asks);
+    }
+
+    #[test]
+    fn no_offer_or_an_offer_for_another_task_moves_nothing() {
+        assert_eq!(investigation_report(&[agent("I could not find the code.")], ID), Report::Open);
+        assert_eq!(investigation_report(&[agent("```actions\npromote 2026-01-06-other\n```")], ID), Report::Open);
+        assert_eq!(investigation_report(&[agent("```actions\nrun 2026-01-05-fix-login\n```")], ID), Report::Open);
+        assert_eq!(investigation_report(&[], ID), Report::Open);
+    }
+
+    #[test]
+    fn only_the_reply_after_the_last_message_counts() {
+        let offer = agent("```actions\npromote 2026-01-05-fix-login\n```");
+        // The person wrote again and the agent has not answered: the earlier offer is stale.
+        assert_eq!(investigation_report(&[offer.clone(), Item::You("Wait, use Redis.".into())], ID), Report::Open);
+        // An earlier question was answered, and the new reply offers the move.
+        let answered = [agent("```ask\nWhich store?\n```"), Item::You("Redis.".into()), offer];
+        assert_eq!(investigation_report(&answered, ID), Report::Ready);
+    }
+
+    #[test]
+    fn what_coop_says_in_between_is_no_message() {
+        let offer = agent("```actions\npromote 2026-01-05-fix-login\n```");
+        let notice = Item::Coop("The box is being rebuilt.".into());
+        // A notice after the reply hides nothing of it.
+        assert_eq!(investigation_report(&[asked(), offer.clone(), notice.clone()], ID), Report::Ready);
+        // A question before a notice still holds the task.
+        let hidden = [asked(), agent("```ask\nWhich store?\n```"), notice, offer.clone()];
+        assert_eq!(investigation_report(&hidden, ID), Report::Asks);
+        // The app's own message starts over: an offer made before it is stale.
+        assert_eq!(investigation_report(&[offer, asked()], ID), Report::Open);
+    }
+
+    #[test]
+    fn an_agent_that_never_answered_did_not_start() {
+        assert!(investigation_unanswered(&[]));
+        assert!(investigation_unanswered(&[asked(), Item::Coop("The box is being rebuilt.".into()), Item::Tool("Read task.md".into())]));
+        // What the person wrote since is not the agent's answer.
+        assert!(investigation_unanswered(&[asked(), Item::You("Try again.".into())]));
+        assert!(!investigation_unanswered(&[asked(), Item::You("Try again.".into()), agent("Described.")]));
+        // An older conversation's reply does not answer an investigation asked after it.
+        assert!(investigation_unanswered(&[agent("Earlier."), asked()]));
+    }
 }

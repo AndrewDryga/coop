@@ -937,11 +937,26 @@ fn main() {
                             ("attach", list) => shell.attach(list.split(';').map(std::path::PathBuf::from).collect(), cx),
                             // "tag=<file>;<file>": files tagged in the open task's message box.
                             ("tag", list) => shell.attach_to_message(list.split(';').map(std::path::PathBuf::from).collect(), cx),
+                            // "run-as=<agent>:<model>": a cheap agent for a check against a real project.
+                            ("run-as", spec) => shell.run_as_for_check(spec),
+                            // "search=<text>": the board narrowed to the cards that match.
+                            ("search", text) => shell.task_search.update(cx, |i, cx| i.set_text(text, cx)),
                             ("title", text) => shell.create_inputs[0].update(cx, |i, cx| i.set_text(text, cx)),
                             ("context", text) => shell.create_inputs[1].update(cx, |i, cx| i.set_text(text, cx)),
+                            // "described": Context, Acceptance and Approach written, so the form files the task as it is.
+                            ("described", _) => {
+                                for (at, text) in ["It fails for an empty list.", "An empty list returns no rows.", "Check the length first."].iter().enumerate() {
+                                    shell.create_inputs[at + 1].update(cx, |i, cx| i.set_text(text, cx));
+                                }
+                            }
                             ("subtask", text) => shell.create_subtasks.push(text.to_string()),
                             ("typing", text) => shell.subtask_input.update(cx, |i, cx| i.set_text(text, cx)),
                             ("create", _) => shell.create_task(cx),
+                            // The form's other button: file the task and have an agent describe it.
+                            // "idea": the form saves to the backlog instead of the queue.
+                            ("idea", _) => shell.create_backlog = true,
+                            ("investigate", _) => shell.create_and_investigate(cx),
+                            ("create-menu", _) => shell.toggle_run_menu("create", "", cx),
                             // The open form left unsaved: it becomes a draft's card.
                             ("hide", _) => shell.hide_create(cx),
                             ("activity", how) => shell.open_activity(how == "hosts", false, cx),
@@ -1040,6 +1055,28 @@ fn main() {
                     window.dispatch_event(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button: gpui::MouseButton::Left, position: at, modifiers: Default::default(), click_count: 1 }), cx);
                 });
                 cx.background_executor().timer(Duration::from_millis(std::env::var("COOP_GUI_CLICK_WAIT").ok().and_then(|v| v.parse().ok()).unwrap_or(500))).await;
+                let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+            }
+            // "wait=<seconds>" in COOP_GUI_TASKS: what the keys before it started goes on that long
+            // before the shot, as a simulated agent's reply does. --shot-after ends before them.
+            if let Some(secs) = std::env::var("COOP_GUI_TASKS").ok().and_then(|v| v.split(',').find_map(|k| k.strip_prefix("wait=").and_then(|s| s.parse::<f32>().ok()))) {
+                cx.background_executor().timer(Duration::from_secs_f32(secs.clamp(0.0, 900.0))).await;
+                let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+            }
+            // "then-as=<agent>", "then-say=<text>" and "then-wait=<seconds>" in COOP_GUI_TASKS: after
+            // that wait the agent changes, the open task's conversation gets the message, and its
+            // answer has that long before the shot. For a first agent that could not start.
+            let after = |name: &str| std::env::var("COOP_GUI_TASKS").ok().and_then(|v| v.split(',').find_map(|k| k.strip_prefix(name).map(String::from)));
+            if let Some(text) = after("then-say=") {
+                let _ = window.update(cx, |shell, _, cx| {
+                    if let Some(spec) = after("then-as=") {
+                        shell.run_as_for_check(&spec);
+                    }
+                    shell.thread_input.update(cx, |i, cx| i.set_text(&text, cx));
+                    shell.send_thread(cx);
+                });
+                let secs = after("then-wait=").and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
+                cx.background_executor().timer(Duration::from_secs_f32(secs.clamp(0.0, 900.0))).await;
                 let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
             }
             // "grow" in COOP_GUI_TASKS: the open task's text gets longer after it was drawn, as when
@@ -3056,6 +3093,245 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         })
         .unwrap_or(false);
     check("a task draft is written with the other drafts and comes back after a restart", kept);
+    // The form's main button follows what is written: it investigates until all three are.
+    let follows = window
+        .update(cx, |s, window, cx| {
+            s.set_scope(Some("atlas-api".into()), None, cx);
+            s.start_task(window, cx);
+            s.create_inputs[0].update(cx, |i, cx| i.set_text("Investigated for the queue", cx));
+            let bare = s.investigates_by_default(cx);
+            s.create_inputs[1].update(cx, |i, cx| i.set_text("Written by hand.", cx));
+            let partly = s.investigates_by_default(cx);
+            for at in 2..4 {
+                s.create_inputs[at].update(cx, |i, cx| i.set_text("Written by hand.", cx));
+            }
+            let written = !s.investigates_by_default(cx);
+            for at in 1..4 {
+                s.create_inputs[at].update(cx, |i, cx| i.set_text("", cx));
+            }
+            bare && partly && written
+        })
+        .unwrap_or(false);
+    check("the form investigates a task until its context, acceptance and approach are written", follows);
+    // What the board holds for a task of atlas-api, by its title: in the queue, in the backlog,
+    // its card in Todo, and what that card says.
+    let stands = |s: &ui::Shell, title: &str| -> (bool, bool, bool, Option<ui::Investigating>) {
+        let shared = s.shared().clone();
+        let w = shared.world.lock().unwrap();
+        let Some(p) = w.project("atlas-api") else { return (false, false, false, None) };
+        let queued = p.tasks.iter().any(|t| t.title == title);
+        match p.backlog.iter().find(|t| t.title == title) {
+            Some(t) => (queued, true, s.held_for_todo("atlas-api", t), s.investigating("atlas-api", t)),
+            None => (queued, false, false, None),
+        }
+    };
+    let id_of = |s: &ui::Shell, title: &str| -> String {
+        let shared = s.shared().clone();
+        let w = shared.world.lock().unwrap();
+        let task = w.project("atlas-api").and_then(|p| p.tasks.iter().chain(p.backlog.iter()).find(|t| t.title == title));
+        task.map(|t| t.id.clone()).unwrap_or_default()
+    };
+    // The simulated agent's reply to an investigation, written here so nothing waits for it.
+    let reply = |s: &mut ui::Shell, title: &str, text: &str| {
+        let id = id_of(s, title);
+        if let Some(thread) = s.threads.get(&("atlas-api".to_string(), id.clone())) {
+            thread.push(acp::Item::Agent(text.replace("<id>", &id)));
+        }
+    };
+    // What the person writes back in that conversation. Only replies after it count.
+    let says = |s: &mut ui::Shell, title: &str, text: &str| {
+        if let Some(thread) = s.threads.get(&("atlas-api".to_string(), id_of(s, title))) {
+            thread.push(acp::Item::You(text.to_string()));
+        }
+    };
+    let investigated = window
+        .update(cx, |s, _, cx| {
+            s.create_and_investigate(cx);
+            let filed = stands(s, "Investigated for the queue") == (false, true, true, Some(ui::Investigating::Waits));
+            s.sync_investigations(cx);
+            let runs = stands(s, "Investigated for the queue") == (false, true, true, Some(ui::Investigating::Runs));
+            // An offer to move another task moves nothing.
+            reply(s, "Investigated for the queue", "Done.\n\n```actions\npromote 2026-01-01-another-task\n```");
+            s.sync_investigations(cx);
+            let other = stands(s, "Investigated for the queue") == (false, true, true, Some(ui::Investigating::NeedsYou));
+            // A question keeps it in the backlog, even beside an offer.
+            says(s, "Investigated for the queue", "That is another task.");
+            reply(s, "Investigated for the queue", "```ask\nWhich store?\n- Postgres\n- Redis\n```\n```actions\npromote <id>\n```");
+            s.sync_investigations(cx);
+            let asks = stands(s, "Investigated for the queue") == (false, true, true, Some(ui::Investigating::NeedsYou));
+            // Answered, the agent offers the move alone, and the task goes to todo.
+            says(s, "Investigated for the queue", "Postgres.");
+            s.sync_investigations(cx);
+            let waits = stands(s, "Investigated for the queue") == (false, true, true, Some(ui::Investigating::NeedsYou));
+            reply(s, "Investigated for the queue", "Described.\n\n```actions\npromote <id>\n```");
+            s.sync_investigations(cx);
+            let moved = stands(s, "Investigated for the queue") == (true, false, false, None) && s.investigations.is_empty();
+            filed && runs && other && asks && waits && moved
+        })
+        .unwrap_or(false);
+    check("an investigated task waits in the backlog with its card in Todo, and moves once its agent offers it and asks nothing", investigated);
+    // coop files no half-written task. With an investigation the agent gets what is written.
+    let noted = window
+        .update(cx, |s, window, cx| {
+            let title = "Investigated with a note";
+            s.start_task(window, cx);
+            s.create_inputs[0].update(cx, |i, cx| i.set_text(title, cx));
+            s.create_inputs[1].update(cx, |i, cx| i.set_text("Uploads fail on slow links.", cx));
+            s.create_subtasks.push("Reproduce it".into());
+            s.create_task(cx);
+            let refused = s.creating && stands(s, title) == (false, false, false, None);
+            s.create_and_investigate(cx);
+            let filed = stands(s, title) == (false, true, true, Some(ui::Investigating::Waits));
+            let notes = s.investigations.last().map(|i| i.notes.clone()).unwrap_or_default();
+            let kept = notes == "**Context:** Uploads fail on slow links.\n\n**Subtasks:**\n- Reproduce it";
+            // The notes are written with the investigation, for one that starts after a restart.
+            let text = s.drafts_text(cx);
+            s.investigations.clear();
+            s.read_drafts(&text);
+            let back = s.investigations.last().is_some_and(|i| i.notes == notes);
+            s.sync_investigations(cx);
+            let first = s.threads.get(&("atlas-api".to_string(), id_of(s, title))).and_then(|t| t.items().into_iter().next());
+            let shown = matches!(first, Some(acp::Item::Coop(line)) if line.ends_with(&format!("You wrote:\n\n{notes}")));
+            reply(s, title, "Described.\n\n```actions\npromote <id>\n```");
+            s.sync_investigations(cx);
+            refused && filed && kept && back && shown && stands(s, title).0 && s.investigations.is_empty()
+        })
+        .unwrap_or(false);
+    check("a form with part of the description is refused as it is and goes to an investigating agent with what is written", noted);
+    // Two run at once. The third starts when one of them ends.
+    let limited = window
+        .update(cx, |s, window, cx| {
+            let titles = ["Investigated first", "Investigated second", "Investigated third"];
+            for title in titles {
+                s.start_task(window, cx);
+                s.create_inputs[0].update(cx, |i, cx| i.set_text(title, cx));
+                s.create_and_investigate(cx);
+            }
+            s.sync_investigations(cx);
+            let marks: Vec<_> = titles.iter().map(|t| stands(s, t).3).collect();
+            let two = marks == [Some(ui::Investigating::Runs), Some(ui::Investigating::Runs), Some(ui::Investigating::Waits)];
+            reply(s, "Investigated first", "Described.\n\n```actions\npromote <id>\n```");
+            s.sync_investigations(cx);
+            s.sync_investigations(cx);
+            let next = stands(s, "Investigated first").0 && stands(s, "Investigated third").3 == Some(ui::Investigating::Runs);
+            // A card dropped on the backlog stays there: nothing moves it to todo.
+            let second = id_of(s, "Investigated second");
+            s.drop_card("atlas-api", &second, true, cx);
+            let kept = stands(s, "Investigated second") == (false, true, false, Some(ui::Investigating::Runs));
+            reply(s, "Investigated second", "Described.\n\n```actions\npromote <id>\n```");
+            s.sync_investigations(cx);
+            let stayed = stands(s, "Investigated second") == (false, true, false, None);
+            // What is left is written with the drafts. After a restart no conversation is
+            // open, and an agent that had not answered is asked again.
+            let text = s.drafts_text(cx);
+            let before = s.investigations.clone();
+            s.investigations.clear();
+            s.threads.remove(&("atlas-api".to_string(), id_of(s, "Investigated third")));
+            s.read_drafts(&text);
+            s.read_drafts(&text);
+            let back = before.len() == 1
+                && s.investigations.len() == 1
+                && s.investigations[0].path == before[0].path
+                && s.investigations[0].to_queue
+                && stands(s, "Investigated third").3 == Some(ui::Investigating::Waits);
+            s.sync_investigations(cx);
+            let again = stands(s, "Investigated third").3 == Some(ui::Investigating::Runs);
+            reply(s, "Investigated third", "Described.\n\n```actions\npromote <id>\n```");
+            s.sync_investigations(cx);
+            let ended = stands(s, "Investigated third").0 && s.investigations.is_empty();
+            two && next && kept && stayed && back && again && ended
+        })
+        .unwrap_or(false);
+    check("two investigations run at once, a card dropped on the backlog stays there, and one not answered yet is kept over a restart", limited);
+    // An agent that could not start leaves the card waiting for the person, for a queue task
+    // and for an idea alike, and several cards sent to the backlog take a held one along.
+    let stopped = window
+        .update(cx, |s, window, cx| {
+            let titles = ["Investigation that could not start", "Idea that could not start"];
+            for (at, title) in titles.iter().enumerate() {
+                s.start_task(window, cx);
+                s.create_inputs[0].update(cx, |i, cx| i.set_text(*title, cx));
+                s.create_backlog = at == 1;
+                s.create_and_investigate(cx);
+            }
+            s.sync_investigations(cx);
+            for title in titles {
+                let key = ("atlas-api".to_string(), id_of(s, title));
+                let said = s.threads.get(&key).map(|t| t.items()).unwrap_or_default();
+                s.threads.insert(key, acp::Thread::shown(said, acp::State::Failed("The container runtime is not running.".into())));
+            }
+            s.sync_investigations(cx);
+            s.sync_investigations(cx);
+            let waits = stands(s, titles[0]) == (false, true, true, Some(ui::Investigating::NeedsYou))
+                && stands(s, titles[1]) == (false, true, false, Some(ui::Investigating::NeedsYou));
+            // Picked with another card and sent to the backlog, the held one stays there.
+            s.picked = vec![("atlas-api".to_string(), id_of(s, titles[0])), ("atlas-api".to_string(), id_of(s, titles[1]))];
+            s.move_picked(true, cx);
+            let kept = stands(s, titles[0]) == (false, true, false, Some(ui::Investigating::NeedsYou));
+            // Picked and sent to todo, a held card is not taken from its agent.
+            s.start_task(window, cx);
+            s.create_inputs[0].update(cx, |i, cx| i.set_text("Held while others move", cx));
+            s.create_and_investigate(cx);
+            s.sync_investigations(cx);
+            s.picked = vec![("atlas-api".to_string(), id_of(s, "Held while others move")), ("atlas-api".to_string(), id_of(s, titles[1]))];
+            s.move_picked(false, cx);
+            let held = stands(s, "Held while others move") == (false, true, true, Some(ui::Investigating::Runs)) && stands(s, titles[1]).0;
+            // The agent answers at last, and each ends as it would have.
+            reply(s, titles[0], "Described.\n\n```actions\npromote <id>\n```");
+            reply(s, "Held while others move", "Described.\n\n```actions\npromote <id>\n```");
+            s.sync_investigations(cx);
+            s.sync_investigations(cx);
+            let ended = stands(s, titles[0]) == (false, true, false, None) && stands(s, "Held while others move").0;
+            // The idea moved by hand is dropped once it has been out of the backlog for a minute.
+            let left = s.investigations.len() == 1 && s.investigations[0].path.ends_with(&id_of(s, titles[1]));
+            s.investigations.clear();
+            waits && kept && held && ended && left
+        })
+        .unwrap_or(false);
+    check("an agent that could not start leaves the card waiting, and cards moved together leave a held one with its agent", stopped);
+    // Another queue's task with the same id renames this one on the board. Its conversation
+    // follows, and a card whose agent asked a question ends its wait when dropped on the backlog.
+    let renamed = window
+        .update(cx, |s, window, cx| {
+            let title = "Renamed while investigated";
+            s.start_task(window, cx);
+            s.create_inputs[0].update(cx, |i, cx| i.set_text(title, cx));
+            s.create_and_investigate(cx);
+            s.sync_investigations(cx);
+            let old = id_of(s, title);
+            let new = format!("billing/.agent/tasks/{old}");
+            s.demo.update(|w| {
+                let ideas = w.projects.iter_mut().find(|p| p.name == "atlas-api").map(|p| &mut p.backlog);
+                if let Some(t) = ideas.and_then(|l| l.iter_mut().find(|t| t.id == old)) {
+                    t.id = new.clone();
+                }
+            });
+            s.sync_investigations(cx);
+            let kept = |s: &ui::Shell, id: &str| s.threads.contains_key(&("atlas-api".to_string(), id.to_string()));
+            let followed = kept(s, &new) && !kept(s, &old) && stands(s, title) == (false, true, true, Some(ui::Investigating::Runs));
+            reply(s, title, "```ask\nWhich store?\n```");
+            s.sync_investigations(cx);
+            let asks = stands(s, title) == (false, true, true, Some(ui::Investigating::NeedsYou));
+            s.drop_card("atlas-api", &new, true, cx);
+            followed && asks && stands(s, title) == (false, true, false, None) && s.investigations.is_empty()
+        })
+        .unwrap_or(false);
+    check("a renamed task keeps its conversation, and one whose agent asked ends its wait when dropped on the backlog", renamed);
+    // Saved to the backlog, it is described there and nothing moves it.
+    let idea = window
+        .update(cx, |s, window, cx| {
+            s.start_task(window, cx);
+            s.create_inputs[0].update(cx, |i, cx| i.set_text("Investigated as an idea", cx));
+            s.create_backlog = true;
+            s.create_and_investigate(cx);
+            s.sync_investigations(cx);
+            let runs = stands(s, "Investigated as an idea") == (false, true, false, Some(ui::Investigating::Runs));
+            reply(s, "Investigated as an idea", "Described.\n\n```actions\npromote <id>\n```");
+            s.sync_investigations(cx);
+            runs && stands(s, "Investigated as an idea") == (false, true, false, None) && s.investigations.is_empty()
+        })
+        .unwrap_or(false);
+    check("an idea saved with an investigation is described in the backlog and stays there", idea);
     // Tab in the subtask field adds what is typed and stays there for the next one; an empty field moves on.
     let _ = window.update(cx, |s, window, cx| {
         s.start_task(window, cx);

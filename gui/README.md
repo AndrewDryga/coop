@@ -141,6 +141,27 @@ Opening a card puts any unfinished form aside. **Resume draft** shows its projec
 restores its fields, labels and attachments. **New task** opens a fresh form. Hidden
 drafts stay in this window until you close it, with the most recent available first.
 
+**Create and investigate** files the task in the backlog, where no loop takes it, and asks
+an agent in the task's conversation to read the code and write the task's context,
+acceptance criteria, approach and subtasks. The agent is told to change nothing outside the
+task's folder. When its reply offers the task for todo and asks nothing, the window moves
+the task there. When it asks a question, the task waits for your answer. With Backlog
+chosen the button reads **Save and investigate**: the idea stays in the backlog, and the
+agent's reply has a button that moves it to todo. Until the task moves, its card is in Todo
+and reads **Investigating**, **Waiting to investigate** or **Waiting for you**. Dropping
+that card on the backlog keeps the task there. Two investigations run at a time, and one
+that has not finished continues after the window restarts.
+
+When the agent could not start, for example because the container runtime is not running,
+the card reads **Waiting for you** and the conversation says why. Your next message in that
+conversation starts the investigation, with what you wrote in the form.
+
+Investigating is the form's main button until Context, Acceptance criteria and Approach
+are all written. The plain **Create task** or **Save idea** is in the button's menu. With
+all three written the two swap. `coop tasks add` takes the three together or not at all,
+so a form with part of them can only be investigated: the task is filed by its title, and
+the agent gets what you wrote with its first message.
+
 | Page | Reads |
 | --- | --- |
 | Needs you | Project status, blocked decisions, account sign-in state, pending approvals and blocked hosts |
