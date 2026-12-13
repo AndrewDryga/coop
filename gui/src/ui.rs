@@ -3301,7 +3301,7 @@ impl Shell {
     ) {
         let first = {
             let w = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
-            w.project(project).is_some_and(|p| p.background_loop.is_some() && !p.loop_ran)
+            w.project(project).is_some_and(|p| p.first_loop())
         };
         if first {
             return self.console(&format!("First run · {project}"), &dir, &argv, false, cx);

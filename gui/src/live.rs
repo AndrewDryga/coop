@@ -3927,10 +3927,10 @@ mod tests {
         status["queues"] = json!([{"counts":{"todo":3,"done":48}}]);
         status["generated_at"] = json!("2026-12-12T18:01:03.9Z");
         // A project where no loop has run has no start time: its first start shows its build.
-        assert!(!snapshot().loop_ran);
+        assert!(!snapshot().loop_ran && snapshot().first_loop());
         status["loop"] = json!({"running":true,"started_at":"2026-12-12T18:00:00Z"});
         assert!(apply_status(&live, path, &status.to_string(), false));
-        assert!(snapshot().loop_ran);
+        assert!(snapshot().loop_ran && !snapshot().first_loop());
         status_interrupted(&live, path);
         status_interrupted(&live, path);
         assert_eq!(snapshot().status_problems.len(), 1);

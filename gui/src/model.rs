@@ -2796,6 +2796,12 @@ impl Task {
 }
 
 impl Project {
+    /// No background loop has run here, as far as `coop status` says: the next start builds the
+    /// project's images before it detaches, which the app shows in a panel. Unknown is not first.
+    pub fn first_loop(&self) -> bool {
+        self.background_loop.is_some() && !self.loop_ran
+    }
+
     pub fn preferred_queue(&self, last: Option<&String>) -> Option<String> {
         self.queues
             .iter()
