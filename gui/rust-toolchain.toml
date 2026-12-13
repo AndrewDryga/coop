@@ -1,0 +1,4 @@
+[toolchain]
+# GPUI 0.3.0 builds with this release and not with older ones. Bump it together with gpui.
+channel = "1.100.1"
+profile = "minimal"

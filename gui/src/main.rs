@@ -17,6 +17,7 @@ mod model;
 mod onboard;
 mod setup;
 mod shelltool;
+mod updater;
 mod theme;
 mod ui;
 mod views;
@@ -51,6 +52,7 @@ actions!(
         GoAccounts,
         OpenProject,
         InstallCommand,
+        CheckForUpdates,
         RemoveCommand,
         GoBack,
         GoForward,
@@ -95,7 +97,36 @@ fn with_window(cx: &mut App, f: impl FnOnce(&mut Shell, &mut gpui::Window, &mut 
 }
 
 fn go_on<A: Action>(cx: &mut App, page: Page) {
-    cx.on_action(move |_: &A, cx| with_shell(cx, move |shell, cx| shell.go(page, cx)));
+    // A page shortcut pressed on the welcome page or during a first project's setup would
+    // throw that page away, so it does nothing there.
+    cx.on_action(move |_: &A, cx| {
+        with_shell(cx, move |shell, cx| {
+            if !shell.is_bare() {
+                shell.go(page, cx)
+            }
+        })
+    });
+}
+
+/// What the packaged app carries, for the release build's own check: no window is opened.
+fn check_bundle() -> i32 {
+    let Some(dir) = live::bundle_dir() else {
+        println!("not an app bundle: this binary runs the coop on the PATH");
+        return 1;
+    };
+    let mut missing = 0;
+    for program in ["coop", "coop-network-history"] {
+        let path = dir.join(program);
+        let present = path.is_file();
+        missing += usize::from(!present);
+        println!("{program}: {}", if present { path.display().to_string() } else { "missing".into() });
+    }
+    let version = std::process::Command::new(dir.join("coop")).arg("version").output().ok();
+    let version = version.map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or_default().to_string()).unwrap_or_default();
+    println!("coop version: {}", if version.is_empty() { "none" } else { &version });
+    missing += usize::from(version.is_empty());
+    println!("updater: {}", if updater::Updater::available() { "Sparkle" } else { "none" });
+    i32::from(missing > 0)
 }
 
 fn menus_and_keys(cx: &mut App) {
@@ -105,6 +136,17 @@ fn menus_and_keys(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &CloseWindow, cx| cx.quit());
     cx.on_action(|_: &OpenProject, cx| with_shell(cx, |shell, cx| shell.choose_project(cx)));
+    // The released app carries its updater; any other build has none and shows no menu item.
+    let updates = updater::Updater::start();
+    let can_update = updates.is_some();
+    if let Some(updates) = updates {
+        cx.set_global(updates);
+    }
+    cx.on_action(|_: &CheckForUpdates, cx| {
+        if let Some(updates) = cx.try_global::<updater::Updater>() {
+            updates.check();
+        }
+    });
     cx.on_action(|_: &InstallCommand, cx| with_shell(cx, |shell, cx| shell.install_command(cx)));
     cx.on_action(|_: &RemoveCommand, cx| with_shell(cx, |shell, cx| shell.remove_command(cx)));
     cx.on_action(|_: &CopyDebugInfo, cx| with_shell(cx, |shell, cx| shell.copy_debug_info(cx)));
@@ -182,14 +224,15 @@ fn menus_and_keys(cx: &mut App) {
     // focus, and to the window only when none has.
     input::bind_keys(cx);
     cx.set_menus([
-        Menu::new("co:op").items([
+        Menu::new("co:op").items(
+            can_update.then(|| MenuItem::action("Check for Updates…", CheckForUpdates)).into_iter().chain([
             MenuItem::action("Install Command-Line Tool", InstallCommand),
             MenuItem::action("Remove Command-Line Tool", RemoveCommand),
             MenuItem::separator(),
             MenuItem::action("Close Window", CloseWindow),
             MenuItem::separator(),
             MenuItem::action("Quit co:op", Quit),
-        ]),
+        ])),
         Menu::new("File").items([MenuItem::action("Open Project…", OpenProject)]),
         Menu::new("View").items([
             MenuItem::action("Overview", GoOverview),
@@ -226,6 +269,8 @@ OPTIONS
                     as the rail names it, for example atlas-api:loop
   --selftest        click through a hidden window on simulated data and
                     report what worked; exits 1 on a failure
+  --check-bundle    say which coop, history reader and updater this app carries,
+                    and exit 1 when one it should carry is missing
   --notify-test     post one test notification and quit
   --answer-test <a> with one project path: answer its first blocked task with
                     <a> through the window, for real, and report what coop said
@@ -313,6 +358,7 @@ fn args() -> Args {
                 print!("{HELP}");
                 std::process::exit(0);
             }
+            "--check-bundle" => std::process::exit(check_bundle()),
             "--demo" => a.mode = Mode::Demo,
             "--open-task" => a.open_task = true,
             "--scope" => match it.next() {
@@ -3587,7 +3633,7 @@ async fn setup_for_real(window: WindowHandle<Shell>, dir: String, cx: &mut gpui:
         .update(cx, |shell, _, _| {
             let shared = shell.shared().clone();
             let w = shared.world.lock().unwrap_or_else(|e| e.into_inner());
-            shell.setup.as_ref().map(|s| (s.step(&w), s.apply_error.clone(), s.plan.as_ref().is_some_and(|p| p.done())))
+            shell.setup.as_ref().map(|s| (s.step(&w), s.apply_error.clone().map(|e| e.1), s.plan.as_ref().is_some_and(|p| p.done())))
         })
         .ok()
         .flatten();

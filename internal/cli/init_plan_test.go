@@ -594,3 +594,31 @@ func TestUnplannedChangesAreDifferences(t *testing.T) {
 		t.Errorf("unplanned = %v, want %v", got, want)
 	}
 }
+
+// On a Mac without Apple's developer tools /usr/bin/git exists and does not run.
+func TestGitInstalledSeesThroughTheMacStandIn(t *testing.T) {
+	at := func(path string) func(string) (string, error) {
+		return func(string) (string, error) {
+			if path == "" {
+				return "", exec.ErrNotFound
+			}
+			return path, nil
+		}
+	}
+	yes, no := func() bool { return true }, func() bool { return false }
+	for _, tc := range []struct {
+		name  string
+		path  string
+		tools func() bool
+		want  bool
+	}{
+		{"no git on the PATH", "", yes, false},
+		{"the stand-in without the tools", "/usr/bin/git", no, false},
+		{"the stand-in with the tools", "/usr/bin/git", yes, true},
+		{"a Git installed another way needs no tools", "/opt/homebrew/bin/git", no, true},
+	} {
+		if got := gitInstalled(at(tc.path), tc.tools); got != tc.want {
+			t.Errorf("%s: installed = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

@@ -102,9 +102,22 @@ update the app.
 The app needs macOS 13 or later on Apple silicon. Its version is the release's, and its build
 number is the commit count, so it grows with every release.
 
+**Updates.** A build made with `SPARKLE_PUBLIC_KEY` carries the [Sparkle](https://sparkle-project.org)
+updater, pinned by version and checksum in `package.sh`. It reads the feed at `SUFeedURL`
+(`https://coop.dryga.com/appcast.xml` unless `SPARKLE_FEED_URL` says otherwise) once a day, accepts
+only an image signed with that EdDSA key, and installs only after you press Install: it never
+installs by itself, because agents may be running. **Check for Updates…** in the app menu asks
+now. A build without the key has no updater and no menu item. `make desktop-release` with
+`SPARKLE_KEY_FILE` also writes the signed `appcast.xml` for the image. Publish that file at the
+feed address only after the image is downloadable.
+
+`coop-gui --check-bundle` prints which coop, history reader and updater the app carries and exits
+1 when one is missing. The packaging script runs it on every build.
+
 **Install Command-Line Tool** in the app menu links `coop` to the app's own coop, in
 `/usr/local/bin` or else `~/.local/bin`, and says when that folder is not on your shell's PATH.
-It never replaces a `coop` installed another way. **Remove Command-Line Tool** removes only that
+It never replaces a `coop` installed another way, and it refuses while the app runs from its disk
+image, where the link would break on eject. **Remove Command-Line Tool** removes only that
 link.
 
 ## What each page reads
@@ -425,6 +438,7 @@ the comment field on one.
 | `src/setup.rs` | Asking coop for a project's setup plan, readiness and apply |
 | `src/onboard.rs` | The welcome page's and the setup page's state and actions |
 | `src/shelltool.rs` | The optional `coop` link for a terminal |
+| `src/updater.rs` | Loading Sparkle from the bundle and asking it to check |
 | `package.sh` | The release build: bundle, signature, disk image, notarization |
 | `src/views/` | One file per page |
 | `src/charts.rs` | Sparklines, the scrolling throughput chart and the boundary diagram |

@@ -46,3 +46,5 @@ opt-level = 3
 lto = "thin"
 codegen-units = 16
 debug = false
+# package.sh strips the binary with Apple's strip; cargo's own needs an LLVM this toolchain lacks.
+strip = "none"

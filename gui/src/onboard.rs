@@ -29,7 +29,10 @@ pub struct Setup {
     pub open_file: Option<String>,
     pub applying: bool,
     /// Why the last attempt to write the files did not finish.
-    pub apply_error: Option<String>,
+    /// What went wrong with the last write: a title and a sentence.
+    pub apply_error: Option<(&'static str, String)>,
+    /// Why coop could not say whether Git and the runtime are ready.
+    pub check_error: Option<String>,
     /// The sign-in running in the console, with the agent it signs in to.
     pub login: Option<(String, Arc<Console>)>,
     /// The command preparing the sandbox, and whether one finished here.
@@ -136,7 +139,7 @@ impl Setup {
 impl Shell {
     /// The first launch: this Mac's coop lists no project and none was added here.
     pub fn welcome(&self, w: &World) -> bool {
-        self.setup.is_none() && (self.staged_bare || (self.mode == Mode::Live && w.projects.is_empty() && w.fresh))
+        self.setup.is_none() && (self.staged_bare || (self.mode == Mode::Live && w.projects.is_empty() && w.fresh && !self.opened_project))
     }
 
     /// The window shows a page of its own with no rail: the welcome, or a first project's setup.
@@ -144,18 +147,32 @@ impl Shell {
         self.welcome(w) || (self.setup.is_some() && (w.projects.is_empty() || self.staged_bare))
     }
 
+    /// `bare`, for a caller that does not hold the world.
+    pub fn is_bare(&self) -> bool {
+        let shared = self.shared().clone();
+        let w = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+        self.bare(&w)
+    }
+
     /// Opens folders as projects. One Coop already set up joins the list at once; any other
     /// opens the setup page, where nothing is written until the person has seen it.
     pub fn open_folders(&mut self, folders: Vec<String>, cx: &mut Context<Self>) {
         for dir in folders {
             let choices = Choices::default();
+            // Reading a large project takes a moment, and the page would otherwise stand still.
+            self.opening = Some(folder_name(&dir));
+            cx.notify();
             cx.spawn(async move |this, cx| {
                 let asked = dir.clone();
                 let plan = cx.background_executor().spawn(async move { setup::plan(&asked, &Choices::default()) }).await;
-                let _ = this.update(cx, |this, cx| match plan {
-                    Ok(plan) if plan.done() => this.add_ready_project(&plan.root, cx),
-                    Ok(plan) => this.open_setup(plan, choices, cx),
-                    Err(why) => this.warn(format!("{}: {why}", folder_name(&dir)), cx),
+                let _ = this.update(cx, |this, cx| {
+                    this.opening = None;
+                    match plan {
+                        Ok(plan) if plan.done() => this.add_ready_project(&plan.root, cx),
+                        Ok(plan) => this.open_setup(plan, choices, cx),
+                        Err(why) => this.warn(format!("{}: {why}", folder_name(&dir)), cx),
+                    }
+                    cx.notify();
                 });
             })
             .detach();
@@ -164,6 +181,12 @@ impl Shell {
 
     fn add_ready_project(&mut self, root: &str, cx: &mut Context<Self>) {
         live::add_project(root);
+        self.opened_project = true;
+        // Another folder's setup stays open: narrowing to the new project would close it.
+        if self.setup.is_some() {
+            self.live.poke.store(true, Ordering::Relaxed);
+            return self.say(format!("Added {}", folder_name(root)), cx);
+        }
         self.live.poke.store(true, Ordering::Relaxed);
         let name = folder_name(root);
         self.set_scope(Some(name.clone()), None, cx);
@@ -174,6 +197,10 @@ impl Shell {
         // A second folder waits its turn: one setup at a time keeps every button's meaning plain.
         if let Some(open) = self.setup.as_ref().filter(|s| s.dir != plan.root) {
             return self.say(format!("Finish setting up {} first, then open {}.", open.name, folder_name(&plan.root)), cx);
+        }
+        // The same folder opened again keeps its page, with the sign-in or build it is running.
+        if self.setup.is_some() {
+            return;
         }
         self.setup_seq += 1;
         self.dismiss_transient_controls();
@@ -189,6 +216,7 @@ impl Shell {
             open_file: None,
             applying: false,
             apply_error: None,
+            check_error: None,
             login: None,
             prepare: None,
             prepared: false,
@@ -221,6 +249,7 @@ impl Shell {
             open_file,
             applying: false,
             apply_error: None,
+            check_error: None,
             login: None,
             prepare: None,
             prepared: false,
@@ -233,6 +262,10 @@ impl Shell {
         });
         cx.notify();
     }
+
+    /// A build without screenshot support has no staged pages.
+    #[cfg(not(feature = "shots"))]
+    pub fn stage_setup(&mut self, _stage: &str, _cx: &mut Context<Self>) {}
 
     /// Puts the window in one stage of a first launch, from a plan saved from a real project:
     /// welcome, first (no runtime, no account), stopped, connect, review, prepare, ready, or add
@@ -293,8 +326,9 @@ impl Shell {
                         Setup::accounts(&world)
                     };
                     let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened) else { return true };
-                    if let Ok(check) = check {
-                        s.check = Some(check);
+                    match check {
+                        Ok(check) => (s.check, s.check_error) = (Some(check), None),
+                        Err(why) => s.check_error = Some(why),
                     }
                     let exit = |c: &Arc<Console>| c.text.lock().unwrap_or_else(|e| e.into_inner()).exit;
                     // A finished sign-in: the account list is read again, and the plan with it,
@@ -418,20 +452,20 @@ impl Shell {
                         this.setup_replan(cx);
                     }
                     Ok(Applied::Stale(plan)) => {
-                        s.apply_error =
-                            Some("The folder changed since these files were shown, so nothing was written. Look at them again.".into());
+                        let why = "The folder changed since these files were shown, so nothing was written. Look at them again.";
+                        s.apply_error = Some(("The files were not written", why.into()));
                         s.open_file = plan.files().find(|c| c.after.is_some()).map(|c| c.path.clone());
                         (s.plan, s.reviewing) = (Some(*plan), true);
                     }
                     Ok(Applied::Differs(paths)) => {
-                        s.apply_error = Some(format!(
+                        s.apply_error = Some(("The files were written, with a difference", format!(
                             "The files were written, and {} not what was shown: {}.",
                             if paths.len() == 1 { "one is" } else { "some are" },
                             paths.join(", ")
-                        ));
+                        )));
                         this.setup_replan(cx);
                     }
-                    Err(why) => s.apply_error = Some(why),
+                    Err(why) => s.apply_error = Some(("The files were not written", why)),
                 }
                 cx.notify();
             });
@@ -493,6 +527,7 @@ impl Shell {
     pub fn setup_finish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.setup.take() else { return };
         live::add_project(&s.dir);
+        self.opened_project = true;
         self.live.poke.store(true, Ordering::Relaxed);
         self.set_scope(Some(s.name.clone()), None, cx);
         self.go(Page::Tasks, cx);
@@ -566,6 +601,12 @@ impl Shell {
             self.warn("This build of the app carries no coop of its own, so there is nothing to link.", cx);
             return;
         };
+        // An app run from its disk image, or one macOS runs from a hidden copy because it was
+        // never moved, is at a path that is gone after an eject or a restart.
+        if own.starts_with("/Volumes") || own.components().any(|c| c.as_os_str() == "AppTranslocation") {
+            self.warn("Move the app to the Applications folder and open it from there first. The command would point at a place that goes away.", cx);
+            return;
+        }
         cx.spawn(async move |this, cx| {
             let done = cx
                 .background_executor()

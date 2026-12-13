@@ -1,0 +1,70 @@
+name: desktop
+
+# The Mac desktop app (gui/) has its own Rust build and needs a macOS runner, which costs more
+# than a Linux one, so this runs only when the app or what it bundles changes. It is not part
+# of the release gate: release.yml reuses ci.yml alone. Fold it in there once it has a record
+# of green runs on hosted runners.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'gui/**'
+      - 'internal/cli/init_*.go'
+      - 'internal/scaffold/**'
+      - 'Makefile'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/desktop.yml'
+  pull_request:
+    paths:
+      - 'gui/**'
+      - 'internal/cli/init_*.go'
+      - 'internal/scaffold/**'
+      - 'Makefile'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    runs-on: macos-15 # Apple silicon
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0 # the app's version and build number come from the tags and the commit count
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # gui/rust-toolchain.toml names the release; rustup installs it on first use.
+      - name: install the pinned Rust toolchain
+        working-directory: gui
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: history reader tests
+        run: go test ./gui/blocked
+      # Unit tests, the window self-test on simulated data, and a packaged app that checks its
+      # own version, signature and macOS floor.
+      - name: desktop tests
+        run: make desktop-test
+      - name: disk image, signed ad hoc
+        run: make desktop-dmg
+      # The image is signed ad hoc, so it opens only on the Mac that built it. It is kept to
+      # inspect the bundle's layout and size, not to install.
+      - name: keep the disk image for inspection
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: co-op-desktop-unsigned
+          path: gui/target/dist/*.dmg
+          if-no-files-found: error
+          retention-days: 7

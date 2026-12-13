@@ -11,7 +11,7 @@ use crate::ui::*;
 pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     match &shell.setup {
         Some(s) => page(shell, s, w, cx),
-        None => welcome(w, cx),
+        None => welcome(shell, w, cx),
     }
 }
 
@@ -20,7 +20,7 @@ fn big(id: &'static str, label: &'static str, primary: bool) -> gpui::Stateful<D
     button(id, label, primary).h(px(38.)).px(px(18.)).rounded(px(10.)).text_size(px(14.))
 }
 
-fn welcome(w: &World, cx: &mut Context<Shell>) -> Div {
+fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     div()
         .flex_1()
         .min_h_0()
@@ -72,7 +72,10 @@ fn welcome(w: &World, cx: &mut Context<Shell>) -> Div {
                         .on_click(cx.listener(|this, _, window, cx| this.enter_demo(window, cx))),
                 ),
         )
-        .child(div().text_size(px(12.5)).text_color(theme::muted()).child("You can also drop a folder on this window."))
+        .child(div().text_size(px(12.5)).text_color(theme::muted()).child(match &shell.opening {
+            Some(name) => format!("Reading {name}…"),
+            None => "You can also drop a folder on this window.".to_string(),
+        }))
         .children(
             (!w.notes.is_empty())
                 .then(|| div().mt(px(10.)).w_full().max_w(px(560.)).child(notice(Tone::Fail, "Coop could not start", w.notes.join(" ")))),
@@ -169,7 +172,13 @@ fn git_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
 }
 
 fn runtime_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
-    let Some(check) = &s.check else { return row(Mark::Busy, "Container runtime", "Looking for one…", Vec::new()) };
+    let Some(check) = &s.check else {
+        return match &s.check_error {
+            // The page asks again every few seconds, so this line clears itself.
+            Some(why) => row(Mark::Problem, "Coop could not check this Mac", why.clone(), Vec::new()),
+            None => row(Mark::Busy, "Container runtime", "Looking for one…", Vec::new()),
+        };
+    };
     let app = setup::runtime_app();
     match check.runtime {
         Runtime::Ready => {
@@ -680,7 +689,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .child(divider())
                 .child(sandbox_row(s, w, cx)),
         )
-        .children(s.apply_error.clone().map(|why| notice(Tone::Fail, "The files were not written", why)))
+        .children(s.apply_error.clone().map(|(title, why)| notice(Tone::Fail, title, why)))
         .children(review(shell, s, cx));
     let width = if wide { 1040. } else { 760. };
     let scrolling = div()

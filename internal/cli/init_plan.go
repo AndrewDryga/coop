@@ -259,10 +259,29 @@ type initCheckImgJSON struct {
 	Built *bool `json:"built,omitempty"`
 }
 
+// gitInstalled is whether a Git that runs is on the PATH. On a Mac, /usr/bin/git is there
+// without Apple's developer tools: it is a stand-in that asks to install them when run. So
+// that path counts only when the tools are installed, and it is never run to find out.
+func gitInstalled(look func(string) (string, error), tools func() bool) bool {
+	path, err := look("git")
+	if err != nil {
+		return false
+	}
+	return path != "/usr/bin/git" || tools()
+}
+
+// appleDeveloperTools is whether the Mac has the tools /usr/bin/git stands in for. Anywhere
+// but a Mac, /usr/bin/git is Git itself.
+func appleDeveloperTools() bool {
+	if _, err := os.Stat("/usr/bin/xcode-select"); err != nil {
+		return true
+	}
+	return exec.Command("/usr/bin/xcode-select", "-p").Run() == nil
+}
+
 func (a *app) initCheck(repo string) (int, error) {
 	out := initCheckJSON{Version: 1, Root: repo}
-	_, gitErr := exec.LookPath("git")
-	out.Git.Installed = gitErr == nil
+	out.Git.Installed = gitInstalled(exec.LookPath, appleDeveloperTools)
 	if _, inGit, err := forkspace.RepositoryRoot(repo); err == nil {
 		out.Git.Repository = inGit
 	}

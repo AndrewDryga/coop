@@ -23,14 +23,22 @@ pub enum Removed {
 
 /// The folders a link may go in, most widely used first.
 pub fn folders(home: &str) -> Vec<PathBuf> {
-    vec![PathBuf::from("/usr/local/bin"), Path::new(home).join(".local/bin")]
+    let mut out = vec![PathBuf::from("/usr/local/bin")];
+    // Without a home folder the second place would be a folder beside wherever the app runs.
+    if Path::new(home).is_absolute() {
+        out.push(Path::new(home).join(".local/bin"));
+    }
+    out
 }
 
 /// Whether the entry is a link into an app bundle's coop: this app's, or a copy of it that has
 /// since moved or been replaced.
 fn ours(entry: &Path) -> bool {
     let Ok(target) = std::fs::read_link(entry) else { return false };
-    target.ends_with("Contents/MacOS/coop") && target.ancestors().nth(3).is_some_and(|app| app.extension().is_some_and(|e| e == "app"))
+    // This app's bundle by its name, or any bundle that holds this app's binary beside its
+    // coop: a renamed copy. Another program's bundle with a coop inside is not ours.
+    target.ends_with("Contents/MacOS/coop")
+        && target.ancestors().nth(3).is_some_and(|app| app.file_name().is_some_and(|n| n == "co-op.app") || target.with_file_name("coop-gui").is_file())
 }
 
 fn exists(entry: &Path) -> bool {
@@ -98,8 +106,14 @@ pub fn remove(folders: &[PathBuf]) -> Removed {
 /// bare one macOS gives a program opened from the Dock.
 pub fn shell_path() -> String {
     let shell = std::env::var("SHELL").ok().filter(|s| Path::new(s).is_file()).unwrap_or_else(|| "/bin/zsh".into());
-    let out = std::process::Command::new(shell).args(["-l", "-c", "printf '%s' \"$PATH\""]).stdin(std::process::Stdio::null()).output();
-    out.ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).filter(|p| !p.is_empty()).unwrap_or_else(|| "/usr/local/bin:/usr/bin:/bin".into())
+    // An interactive login shell reads the same files a new terminal window does, and may
+    // print a greeting, so the answer is the line after a marker. fish keeps PATH as a list.
+    let script = if shell.ends_with("/fish") { "echo; echo coop-path:(string join : $PATH)" } else { "printf '\\ncoop-path:%s\\n' \"$PATH\"" };
+    let out = std::process::Command::new(shell).args(["-l", "-i", "-c", script]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output();
+    out.ok()
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).lines().rev().find_map(|l| l.strip_prefix("coop-path:").map(str::to_string)))
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "/usr/local/bin:/usr/bin:/bin".into())
 }
 
 #[cfg(test)]
@@ -151,13 +165,16 @@ mod tests {
         std::fs::create_dir_all(&bin).unwrap();
         let own = app(&root, "co-op.app");
         let folders = vec![bin.clone(), root.join("later")];
-        for foreign in ["file", "link"] {
+        std::fs::create_dir_all(root.join("Other.app/Contents/MacOS")).unwrap();
+        for foreign in ["file", "link", "another app"] {
             let at = bin.join("coop");
             let _ = std::fs::remove_file(&at);
             if foreign == "file" {
                 std::fs::write(&at, "another coop\n").unwrap();
-            } else {
+            } else if foreign == "link" {
                 std::os::unix::fs::symlink(root.join("elsewhere/coop"), &at).unwrap();
+            } else {
+                std::os::unix::fs::symlink(root.join("Other.app/Contents/MacOS/coop"), &at).unwrap();
             }
             assert_eq!(install(&own, &folders, ""), Installed::Foreign { at: at.clone() }, "{foreign}");
             assert!(!exists(&root.join("later/coop")), "{foreign}: a second coop was added beside the first");

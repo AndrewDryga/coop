@@ -329,6 +329,10 @@ pub struct Shell {
     pub visiting_demo: bool,
     /// A screenshot or test asked for the first launch's look, whatever this Mac holds.
     pub staged_bare: bool,
+    /// A project was opened in this window, so the welcome page is behind it for good.
+    pub opened_project: bool,
+    /// The folder being read before its setup page or project opens.
+    pub opening: Option<String>,
     pub page: Page,
     /// Every project, one project, or one agent. The rail sets it and every
     /// page but Accounts narrows to it.
@@ -1053,6 +1057,8 @@ impl Shell {
             setup_seq: 0,
             visiting_demo: false,
             staged_bare: false,
+            opened_project: false,
+            opening: None,
             page,
             scope: Scope::default(),
             task: None,
