@@ -10,8 +10,8 @@
 #   VERSION            the release's name, as in v16.2.0 (default: git describe)
 #   BUILD              the bundle's build number, which must grow with every release
 #                      (default: the number of commits)
-#   CODESIGN_IDENTITY  a "Developer ID Application: ..." identity (default: ad hoc, which runs
-#                      on this Mac only)
+#   CODESIGN_IDENTITY  a "Developer ID Application: ..." identity (default: ad hoc, which
+#                      another Mac opens only after its owner allows it in System Settings)
 #   NOTARY_PROFILE     a notarytool keychain profile, or NOTARY_KEY, NOTARY_KEY_ID and
 #                      NOTARY_ISSUER for an App Store Connect API key
 #   SPARKLE_PUBLIC_KEY the EdDSA public key updates are checked against. With it the app
@@ -212,7 +212,10 @@ if [ "$identity" != - ]; then
 fi
 hdiutil verify -quiet "$dmg"
 echo "package: $dmg ($(du -h "$dmg" | cut -f1))"
-[ "$what" = dmg ] && exit 0
+if [ "$what" = dmg ]; then
+  (cd "$dist" && shasum -a 256 "$(basename "$dmg")" >"$(basename "$dmg").sha256")
+  exit 0
+fi
 
 # Notarize the image, staple the ticket to it, then check it the way a download is checked.
 notarize "$dmg"

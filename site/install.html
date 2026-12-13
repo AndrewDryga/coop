@@ -173,15 +173,30 @@ image and test it, as above.</p>
 </section><section class="doc-section reference-section" id="desktop-app-for-macos"><h2>Desktop app for macOS</h2>
 <p>The desktop app shows what every agent is doing, sets a project up from a window and carries its
 own <code>coop</code>, so it needs no command-line install. It runs on macOS 13 or later on Apple silicon and
-needs Docker, from <a href="https://orbstack.dev" target="_blank" rel="nofollow noopener">OrbStack</a> or Docker Desktop. Until a signed download is
-published, build it from source:</p>
+needs Docker, from <a href="https://orbstack.dev" target="_blank" rel="nofollow noopener">OrbStack</a> or Docker Desktop.</p>
+<p>Download <code>co-op-&lt;version&gt;-macos-arm64.dmg</code> from the
+<a href="https://github.com/AndrewDryga/coop/releases/latest" target="_blank" rel="nofollow noopener">latest release</a>, open it and drag the app
+to Applications.</p>
+<p>The app is not signed with an Apple Developer ID yet, so macOS stops it the first time:</p>
+<ul>
+<li><strong>macOS 15 or later:</strong> open the app and close the warning. Then open System Settings, choose
+Privacy &amp; Security, scroll to Security and press <strong>Open Anyway</strong>.</li>
+<li><strong>macOS 13 or 14:</strong> hold Control, click the app, choose <strong>Open</strong>, then <strong>Open</strong> again.</li>
+</ul>
+<p>After that it opens like any other app. The first window offers to open a project folder or a
+demo project. <strong>Install Command-Line Tool</strong> in the app menu links the app&#39;s <code>coop</code> for use in a
+terminal.</p>
+<p>To check that the image was built by this repository&#39;s release workflow:</p>
+<div class="reference-code-frame code-file" data-copy-kind="command"><p class="code-file-name">Shell</p><pre class="code" role="region" aria-label="Desktop app for macOS code example" tabindex="0" data-copy-source=""><code class="language-copy">gh attestation verify co-op-*-macos-arm64.dmg --repo AndrewDryga/coop
+</code></pre></div>
+<p>This build does not update itself. To update, download the newer image and replace the app in
+Applications; macOS asks you to allow it again.</p>
+<p>To build it from source instead:</p>
 <div class="reference-code-frame code-file" data-copy-kind="command"><p class="code-file-name">Shell</p><pre class="code" role="region" aria-label="Desktop app for macOS code example" tabindex="0" data-copy-source=""><code class="language-copy">git clone https://github.com/AndrewDryga/coop &amp;&amp; \
   cd coop &amp;&amp; make desktop-dmg
 </code></pre></div>
-<p>The build needs Go, Rust 1.100.1 or later and the Xcode Command Line Tools. It writes a disk image
-to <code>gui/target/dist/</code>. An image you build is signed for your Mac only. Open it, drag the app to
-Applications and start it: the first window offers to open a project folder or a demo project.
-<strong>Install Command-Line Tool</strong> in the app menu links the app&#39;s <code>coop</code> for use in a terminal.</p>
+<p>The build needs Go, Rust 1.100.1 or later and the Xcode Command Line Tools. It writes the disk
+image to <code>gui/target/dist/</code>.</p>
 </section><section class="doc-section reference-section" id="update"><h2>Update</h2>
 <p><code>coop update</code> installs the newest release, then rebuilds the box image for this project&#39;s network
 mode. Add at most one of these options:</p>

@@ -55,18 +55,40 @@ image and test it, as above.
 
 The desktop app shows what every agent is doing, sets a project up from a window and carries its
 own `coop`, so it needs no command-line install. It runs on macOS 13 or later on Apple silicon and
-needs Docker, from [OrbStack](https://orbstack.dev) or Docker Desktop. Until a signed download is
-published, build it from source:
+needs Docker, from [OrbStack](https://orbstack.dev) or Docker Desktop.
+
+Download `co-op-<version>-macos-arm64.dmg` from the
+[latest release](https://github.com/AndrewDryga/coop/releases/latest), open it and drag the app
+to Applications.
+
+The app is not signed with an Apple Developer ID yet, so macOS stops it the first time:
+
+- **macOS 15 or later:** open the app and close the warning. Then open System Settings, choose
+  Privacy & Security, scroll to Security and press **Open Anyway**.
+- **macOS 13 or 14:** hold Control, click the app, choose **Open**, then **Open** again.
+
+After that it opens like any other app. The first window offers to open a project folder or a
+demo project. **Install Command-Line Tool** in the app menu links the app's `coop` for use in a
+terminal.
+
+To check that the image was built by this repository's release workflow:
+
+```bash copy
+gh attestation verify co-op-*-macos-arm64.dmg --repo AndrewDryga/coop
+```
+
+This build does not update itself. To update, download the newer image and replace the app in
+Applications; macOS asks you to allow it again.
+
+To build it from source instead:
 
 ```bash copy
 git clone https://github.com/AndrewDryga/coop && \
   cd coop && make desktop-dmg
 ```
 
-The build needs Go, Rust 1.100.1 or later and the Xcode Command Line Tools. It writes a disk image
-to `gui/target/dist/`. An image you build is signed for your Mac only. Open it, drag the app to
-Applications and start it: the first window offers to open a project folder or a demo project.
-**Install Command-Line Tool** in the app menu links the app's `coop` for use in a terminal.
+The build needs Go, Rust 1.100.1 or later and the Xcode Command Line Tools. It writes the disk
+image to `gui/target/dist/`.
 
 ## Update
 

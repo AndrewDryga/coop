@@ -612,8 +612,8 @@ func TestReleaseWorkflowQualification(t *testing.T) {
 	if len(ci.Jobs) != 6 {
 		t.Fatal("CI must contain exactly its free checks, aggregate, three runtime boundaries and image scanning")
 	}
-	if len(release.Jobs) != 2 {
-		t.Error("release must have only qualification and its dependent publisher")
+	if len(release.Jobs) != 4 {
+		t.Error("release must have only qualification, the archive builder, the desktop builder and the publisher")
 	}
 	if _, ok := ci.On["workflow_call"]; !ok {
 		t.Error("canonical CI must be callable by the release workflow")
@@ -668,6 +668,11 @@ func TestReleaseWorkflowQualification(t *testing.T) {
 					if step.Uses != "" {
 						t.Error("status aggregate must not use actions, caches or executable artifacts")
 					}
+				}
+			} else if name == "release" && id == "publish" {
+				// The publisher builds nothing: it runs one command on the release the builders drafted.
+				if checkouts != 0 || len(job.Steps) != 1 || job.Steps[0].Uses != "" {
+					t.Error("release.publish must only make the draft public, with no checkout or action")
 				}
 			} else if job.Uses == "" && checkouts != 1 {
 				t.Errorf("%s.%s needs one exact checkout", name, id)
@@ -782,13 +787,14 @@ func TestReleaseWorkflowQualification(t *testing.T) {
 		t.Errorf("preflight must follow checkout and Go setup, and remote recheck immediately precede publisher: setup=%d notes=%d remote=%d publisher=%d",
 			setup, notes, remote, publisher)
 	}
-	// A release goes public only after its provenance is attested: GoReleaser publishes a draft,
-	// the attestation follows, and the last step undrafts it. Attesting before GoReleaser would
-	// attest archives that do not exist yet; a draft never undrafted is never released.
-	if attest < 0 || attest < publisher || undraft != len(publish.Steps)-1 || undraft < attest {
-		t.Errorf("the release must be published as the last step, after its provenance is attested: publisher=%d attest=%d undraft=%d",
+	// A release goes public only after its provenance is attested: GoReleaser publishes a draft
+	// and the attestation follows. Attesting before GoReleaser would attest archives that do not
+	// exist yet. The draft is made public by the publish job alone, so this job never undrafts.
+	if attest < 0 || attest < publisher || attest != len(publish.Steps)-1 || undraft != -1 {
+		t.Errorf("the archive builder must end with its attestation and leave the draft: publisher=%d attest=%d undraft=%d",
 			publisher, attest, undraft)
 	}
+	checkReleaseDesktopAndPublish(t, release)
 	data, err := os.ReadFile(".goreleaser.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -843,5 +849,68 @@ func TestReleaseCIAggregateRejectsFalseGreenDependencyStates(t *testing.T) {
 				t.Errorf("aggregate passed on results %q", strings.Join(results, " "))
 			}
 		}
+	}
+}
+
+// checkReleaseDesktopAndPublish pins the two jobs that follow the archive builder. The desktop
+// job builds the Mac app from the event commit with no cache or imported artifact, attests the
+// image and adds it to the draft. The publish job is the only one that makes the draft public,
+// and it waits for both builders, so a release without its attested desktop image stays a draft.
+func checkReleaseDesktopAndPublish(t *testing.T, release releaseWorkflow) {
+	t.Helper()
+	tagEnv := map[string]string{
+		"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "GH_REPO": "${{ github.repository }}", "RELEASE_TAG": "${{ github.ref_name }}",
+	}
+	desktop := release.Jobs["desktop"]
+	if desktop.Needs != "goreleaser" {
+		t.Error("the desktop image must be built after the draft exists")
+	}
+	if !reflect.DeepEqual(desktop.Permissions, map[string]string{"contents": "write", "id-token": "write", "attestations": "write"}) {
+		t.Error("desktop builder permissions must remain explicitly scoped")
+	}
+	build, attest, upload, setups := -1, -1, -1, 0
+	for i, step := range desktop.Steps {
+		switch {
+		case strings.HasPrefix(step.Uses, "actions/checkout@"):
+			if step.With["fetch-depth"] != "0" {
+				t.Error("the desktop build number needs full history")
+			}
+		case strings.HasPrefix(step.Uses, "actions/setup-go@"):
+			setups++
+			if step.With["cache"] != "false" || step.With["go-version-file"] != "go.mod" {
+				t.Error("the desktop builder must use the repo toolchain without a cache")
+			}
+		case strings.HasPrefix(step.Uses, "actions/cache"), strings.HasPrefix(step.Uses, "actions/download-artifact@"):
+			t.Error("the desktop builder must never consume cached or downloaded build artifacts")
+		case strings.HasPrefix(step.Uses, "actions/attest-build-provenance@"):
+			attest = i
+			if step.With["subject-path"] != "gui/target/dist/co-op-*.dmg" {
+				t.Error("provenance must cover the published disk image")
+			}
+		case strings.TrimSpace(step.Run) == `make desktop-dmg VERSION="$RELEASE_TAG"`:
+			build = i
+			if !reflect.DeepEqual(step.Env, map[string]string{"RELEASE_TAG": "${{ github.ref_name }}"}) {
+				t.Error("the tag must enter the desktop build as quoted data, with no other environment")
+			}
+		case strings.TrimSpace(step.Run) == `gh release upload "$RELEASE_TAG" gui/target/dist/co-op-*.dmg gui/target/dist/co-op-*.dmg.sha256`:
+			upload = i
+			if !reflect.DeepEqual(step.Env, tagEnv) {
+				t.Error("the upload must target the event tag's release in this repository")
+			}
+		}
+	}
+	if setups != 1 || build < 0 || attest != build+1 || upload != attest+1 || upload != len(desktop.Steps)-1 {
+		t.Errorf("the desktop job must build, attest, then upload as its last step: setups=%d build=%d attest=%d upload=%d", setups, build, attest, upload)
+	}
+	publish := release.Jobs["publish"]
+	if !reflect.DeepEqual(publish.Needs, []any{"goreleaser", "desktop"}) {
+		t.Error("publication must wait for the attested archives and the attested desktop image")
+	}
+	if !reflect.DeepEqual(publish.Permissions, map[string]string{"contents": "write"}) {
+		t.Error("the publisher needs only to edit the release")
+	}
+	if len(publish.Steps) != 1 || strings.TrimSpace(publish.Steps[0].Run) != `gh release edit "$RELEASE_TAG" --draft=false` ||
+		!reflect.DeepEqual(publish.Steps[0].Env, tagEnv) {
+		t.Error("the publisher must make the event tag's draft public in this repository, and do nothing else")
 	}
 }

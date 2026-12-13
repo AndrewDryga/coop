@@ -1,8 +1,47 @@
 # Releasing the desktop app
 
-The app is released with the same version as `coop`. This page is the procedure and the list of
-what has to exist before the first signed release. `make desktop-release` runs steps 2 to 5 and
-stops at the first one that fails.
+The app is released with the same version as `coop`.
+
+## What a release publishes today
+
+The release workflow builds the app on every tagged release. Its `desktop` job runs
+`make desktop-dmg` on a `macos-15` runner, attests the image and adds
+`co-op-vX.Y.Z-macos-arm64.dmg` with its `.sha256` to the draft release. The `publish` job makes
+the draft public only after the archives and the image are both there. A failed desktop build
+leaves the release a draft.
+
+That image is signed ad hoc, because there is no Developer ID yet. A person who downloads it has
+to allow it once in System Settings (`docs/install.md` has the steps), and the app has no updater:
+without `SPARKLE_PUBLIC_KEY` the build leaves Sparkle out. No Homebrew cask is published for an
+unsigned image.
+
+Before the first tag after this change, push `main` and wait for the `desktop` workflow to pass
+on the hosted runner. The build has only run on a developer's Mac so far.
+
+## Checking a release on another Mac
+
+Run this on a Mac that has never had the app or Coop's images, or in a new user account, and
+record each result in the release's notes for yourself:
+
+1. Download the image from the release page with a browser. Note the macOS version.
+2. Run `gh attestation verify co-op-*-macos-arm64.dmg --repo AndrewDryga/coop`. It must pass.
+3. Open the image, drag the app to Applications, open it. macOS must stop it; follow the steps in
+   `docs/install.md` for that macOS version and note whether they are exact.
+4. The welcome page appears. Press **Try a demo project**, look around, go back.
+5. Press **Open a project** and choose a small project. Note what the page says about Git, the
+   container runtime and the AI account, and whether each button leads where it says.
+6. If the page offers **Add to the box**, press it. Press **Look at the files**, then write them.
+7. Press **Prepare the sandbox**. Time it from the press to the green mark, and note the free
+   disk space before and after.
+8. Start the suggested first task. Time it from the press to the agent's commit.
+9. Quit and reopen the app: it must open the project, not the welcome page.
+
+## The signed release
+
+This is the procedure for the first signed release and the list of what has to exist before it.
+`make desktop-release` runs steps 2 to 5 and stops at the first one that fails. When the
+credentials exist, the release workflow's `desktop` job changes from `make desktop-dmg` to
+`make desktop-release`, with the secrets below.
 
 ## What must exist first
 

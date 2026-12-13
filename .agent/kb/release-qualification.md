@@ -3,7 +3,7 @@ name: release-qualification
 description: "tagged releases reuse exact-commit CI, validate finalized notes and preserve tag identity; a live qualification fails on a skip outside the platform allow-list"
 subsystem: release
 sources: [Makefile, .github/workflows/ci.yml, .github/workflows/release.yml, .goreleaser.yaml, tools/releasenotes/main.go, .github/release-notes.md, release_test.go, internal/cli/help.go, internal/cli/selfupdate.go, tools/livequal/main.go, tools/livequal/allow-darwin.txt, tools/livequal/allow-linux.txt]
-updated: 2026-12-11
+updated: 2026-12-13
 ---
 
 Release `ci` locally calls ci.yml from the event commit; its Make-owned broad checks, Docker
@@ -16,6 +16,13 @@ The status-only `check` job runs even after a dependency fails and passes only w
 owner, both runtime jobs and the image scan succeeded. Read-only jobs may cache modules and compiled objects;
 tests rerun. The publisher remains fresh, uncached and without imported CI artifacts. See
 [[ci-free-checks]].
+
+The release has three jobs after `ci`. `goreleaser` builds the archives into a draft release and
+attests them. `desktop` (macos-15) builds the Mac app's disk image from the same commit with
+`make desktop-dmg`, attests it and uploads it to the draft. `publish` needs both and runs the one
+`gh release edit --draft=false`, with no checkout and no action. So a release whose desktop image
+failed to build stays a draft; a rerun replaces it. The image is signed ad hoc until a Developer
+ID exists (`gui/RELEASING.md`). `TestReleaseWorkflowQualification` pins all three jobs.
 
 The preflight, `go run ./tools/releasenotes notes <tag>`, runs right after checkout and Go setup.
 It compares the event tag's peeled commit to HEAD, requires CHANGELOG.md's first real ATX H2
@@ -114,3 +121,5 @@ that a live test in `internal/box` declares.
 - 2026-09-06 — created from M01; verified workflow dependencies, tag/notes helper fixtures and
   pinned GoReleaser pipeline ordering. No repository settings change or public tag probe.
 - 2026-12-11 — the release also waits on CI's network-runtime job.
+- 2026-12-13 — the release builds and attests the Mac desktop image in a `desktop` job, and a separate
+  `publish` job undrafts after both builders. The hosted macOS build had not run yet when this was written.

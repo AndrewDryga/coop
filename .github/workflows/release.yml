@@ -4,7 +4,7 @@ on:
   push:
     tags: ['v*']
 
-# Least privilege at the top; the release job is granted what it needs, below.
+# Least privilege at the top; each release job is granted what it needs, below.
 permissions:
   contents: read
 
@@ -58,8 +58,59 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: 'dist/coop_*.tar.gz'
-      # GoReleaser published a draft (.goreleaser.yaml release.draft). Only an attested build
-      # becomes public: a failed attestation leaves the draft, which a job rerun replaces.
+      # GoReleaser published a draft (.goreleaser.yaml release.draft). It stays a draft here:
+      # the publish job makes it public once the desktop image is on it too.
+
+  # The Mac desktop app for Apple silicon, built from the same commit and added to the draft.
+  # The image is signed ad hoc: there is no Developer ID yet, so macOS asks the person to
+  # allow it once (docs/install.md), and the app carries no updater. Its provenance is
+  # attested the same way the archives' is.
+  desktop:
+    needs: goreleaser # the draft exists, and nothing is public yet
+    runs-on: macos-15 # Apple silicon
+    timeout-minutes: 60
+    permissions:
+      contents: write # upload the image to the draft release
+      id-token: write # build provenance (Sigstore OIDC)
+      attestations: write # record the build-provenance attestation
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0 # the app's build number is the commit count
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod # the app carries its own coop, built here
+          cache: false # no cache → a poisoned cache can't reach a release artifact
+      # gui/rust-toolchain.toml names the release; rustup installs it on first use.
+      - name: Install the pinned Rust toolchain
+        working-directory: gui
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Build the desktop disk image
+        run: make desktop-dmg VERSION="$RELEASE_TAG"
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+      # Verify with: gh attestation verify co-op-<ver>-macos-arm64.dmg --repo AndrewDryga/coop
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: 'gui/target/dist/co-op-*.dmg'
+      - name: Add the disk image to the draft release
+        run: gh release upload "$RELEASE_TAG" gui/target/dist/co-op-*.dmg gui/target/dist/co-op-*.dmg.sha256
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+
+  # Only a release whose archives and desktop image are built and attested becomes public: a
+  # failure before this job leaves the draft, which a rerun replaces.
+  publish:
+    needs: [goreleaser, desktop]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # make the draft release public
+    steps:
       - name: Publish the attested draft release
         run: gh release edit "$RELEASE_TAG" --draft=false
         env:
