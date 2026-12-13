@@ -1,0 +1,500 @@
+//! Setting a project up for Coop: what `coop init --plan`, `--check` and `--apply` print, read
+//! into the facts the setup page shows. Coop decides what a project needs and makes every
+//! change; this file only asks and reads the answers.
+use std::process::{Command, Stdio};
+
+use serde_json::Value;
+
+use crate::live;
+
+/// What a person chose on the setup page, as the options coop takes.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Choices {
+    /// The agents to set up, or `None` to let coop take the ones that are signed in.
+    pub agents: Option<Vec<String>>,
+    pub services: Vec<String>,
+    pub git_init: bool,
+}
+
+impl Choices {
+    pub fn args(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(agents) = self.agents.as_ref().filter(|a| !a.is_empty()) {
+            out.extend(["--agents".to_string(), agents.join(",")]);
+        }
+        if !self.services.is_empty() {
+            out.extend(["--services".to_string(), self.services.join(",")]);
+        }
+        if self.git_init {
+            out.push("--git-init".into());
+        }
+        out
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Change {
+    pub path: String,
+    /// A file that exists and gets new content; otherwise it is created.
+    pub changes: bool,
+    /// file, link or folder
+    pub kind: String,
+    pub target: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Plan {
+    pub root: String,
+    pub initialized: bool,
+    pub ready: bool,
+    pub git_repository: bool,
+    pub stacks: Vec<String>,
+    pub tool_versions: bool,
+    pub subprojects: Vec<String>,
+    pub agents_available: Vec<String>,
+    pub agents: Vec<String>,
+    pub services_available: Vec<String>,
+    pub services: Vec<String>,
+    /// Headline and detail of each thing coop kept as it was and what to do about it.
+    pub notices: Vec<(String, String)>,
+    pub changes: Vec<Change>,
+    /// Changes outside the project's files, as sentences.
+    pub effects: Vec<String>,
+    pub digest: String,
+}
+
+impl Plan {
+    /// The files the plan creates or changes, without the folders that hold them.
+    pub fn files(&self) -> impl Iterator<Item = &Change> {
+        self.changes.iter().filter(|c| c.kind != "folder")
+    }
+
+    /// Nothing is left for setup to do.
+    pub fn done(&self) -> bool {
+        self.ready && self.initialized && self.changes.is_empty() && self.effects.is_empty()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Runtime {
+    Ready,
+    Stopped,
+    #[default]
+    Missing,
+}
+
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Check {
+    pub git_installed: bool,
+    pub runtime: Runtime,
+    /// docker or container, or empty when none is installed.
+    pub runtime_name: String,
+    pub runtime_detail: String,
+    /// filtered, open or offline
+    pub network: String,
+    /// The command that builds what the first run needs.
+    pub prepare: Vec<String>,
+    /// For an open or offline project: whether its image is built.
+    pub image_built: Option<bool>,
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+
+fn text(v: &Value) -> String {
+    v.as_str().unwrap_or_default().to_string()
+}
+
+pub fn parse_plan(v: &Value) -> Option<Plan> {
+    // A document without a digest is not a plan: an error object, or another version's output.
+    let digest = v.get("digest")?.as_str()?.to_string();
+    Some(Plan {
+        root: text(&v["root"]),
+        initialized: v["initialized"].as_bool().unwrap_or(false),
+        ready: v["ready"].as_bool().unwrap_or(false),
+        git_repository: v["git"]["repository"].as_bool().unwrap_or(false),
+        stacks: strings(&v["detected"]["stacks"]),
+        tool_versions: v["detected"]["tool_versions"].as_bool().unwrap_or(false),
+        subprojects: strings(&v["detected"]["subprojects"]),
+        agents_available: strings(&v["choices"]["agents"]["available"]),
+        agents: strings(&v["choices"]["agents"]["selected"]),
+        services_available: strings(&v["choices"]["services"]["available"]),
+        services: strings(&v["choices"]["services"]["selected"]),
+        notices: v["notices"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|n| {
+                        (
+                            text(&n["headline"]),
+                            [text(&n["reason"]), text(&n["action"])].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" "),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        changes: v["changes"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|c| Change {
+                        path: text(&c["path"]),
+                        changes: c["action"] == "change",
+                        kind: text(&c["kind"]),
+                        target: text(&c["target"]),
+                        before: c["before"].as_str().map(String::from),
+                        after: c["after"].as_str().map(String::from),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        effects: v["effects"].as_array().map(|a| a.iter().map(|e| text(&e["detail"])).collect()).unwrap_or_default(),
+        digest,
+    })
+}
+
+pub fn parse_check(v: &Value) -> Option<Check> {
+    let state = v["runtime"]["state"].as_str()?;
+    Some(Check {
+        git_installed: v["git"]["installed"].as_bool().unwrap_or(false),
+        runtime: match state {
+            "ready" => Runtime::Ready,
+            "stopped" => Runtime::Stopped,
+            _ => Runtime::Missing,
+        },
+        runtime_name: text(&v["runtime"]["name"]),
+        runtime_detail: text(&v["runtime"]["detail"]),
+        network: text(&v["image"]["network"]),
+        prepare: strings(&v["image"]["prepare"]),
+        image_built: v["image"]["built"].as_bool(),
+    })
+}
+
+/// Why a `--json` command failed, as coop's own headline and cause.
+fn failure(v: &Value, stderr: &str) -> String {
+    let e = &v["error"];
+    let said: Vec<String> = [text(&e["headline"]), text(&e["cause"])].into_iter().filter(|s| !s.is_empty()).collect();
+    if !said.is_empty() {
+        return said.join(". ").replace("..", ".");
+    }
+    let last = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("coop did not answer").trim();
+    last.trim_start_matches('✗').trim().to_string()
+}
+
+fn init_json(dir: &str, args: &[String]) -> Result<(Value, bool), String> {
+    if let Some(why) = live::damaged() {
+        return Err(why);
+    }
+    let out = Command::new(live::find("coop"))
+        .arg("init")
+        .args(args)
+        .current_dir(dir)
+        .env("PATH", live::child_path())
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err| format!("Could not run coop: {err}"))?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| failure(&Value::Null, &stderr))?;
+    if v.get("error").is_some() {
+        return Err(failure(&v, &stderr));
+    }
+    Ok((v, out.status.success()))
+}
+
+/// What setting the folder up would change. Nothing in the folder is written or run.
+pub fn plan(dir: &str, choices: &Choices) -> Result<Plan, String> {
+    let mut args = vec!["--plan".to_string(), "--json".into()];
+    args.extend(choices.args());
+    let (v, _) = init_json(dir, &args)?;
+    parse_plan(&v).ok_or_else(|| "coop printed a plan this app cannot read. Update the app.".to_string())
+}
+
+/// Whether Git, the container runtime and the image are ready.
+pub fn check(dir: &str) -> Result<Check, String> {
+    let (v, _) = init_json(dir, &["--check".to_string(), "--json".into()])?;
+    parse_check(&v).ok_or_else(|| "coop printed a check this app cannot read. Update the app.".to_string())
+}
+
+pub enum Applied {
+    /// Every planned change was made. The strings are what coop kept as it was.
+    Done,
+    /// The project or the choices changed since the plan: nothing was written, and this is
+    /// the plan to show now.
+    Stale(Box<Plan>),
+    /// The changes were made, and these paths do not hold what the plan said.
+    Differs(Vec<String>),
+}
+
+/// Makes the changes of the plan with this digest, and no others.
+pub fn apply(dir: &str, digest: &str, choices: &Choices) -> Result<Applied, String> {
+    let mut args = vec!["--apply".to_string(), digest.to_string(), "--json".into()];
+    args.extend(choices.args());
+    let (v, _) = init_json(dir, &args)?;
+    if v["stale"].as_bool() == Some(true) {
+        return parse_plan(&v["plan"])
+            .map(|p| Applied::Stale(Box::new(p)))
+            .ok_or_else(|| "The project changed, and coop printed no new plan.".to_string());
+    }
+    if v["applied"].as_bool() != Some(true) {
+        return Err("coop did not set the project up and gave no reason.".into());
+    }
+    let differs = strings(&v["differences"]);
+    if !differs.is_empty() {
+        return Ok(Applied::Differs(differs));
+    }
+    Ok(Applied::Done)
+}
+
+/// A change as unified diff text, which the diff rows are read from. A new file is all added
+/// lines; a changed file shows the lines that differ with three lines around them.
+pub fn diff_text(change: &Change) -> String {
+    let after: Vec<&str> = change.after.as_deref().unwrap_or_default().lines().collect();
+    let before: Vec<&str> = change.before.as_deref().unwrap_or_default().lines().collect();
+    let mut out = format!("diff --git a/{0} b/{0}\n", change.path);
+    if !change.changes {
+        out.push_str(&format!("new file mode 100644\n--- /dev/null\n+++ b/{}\n@@ -0,0 +1,{} @@\n", change.path, after.len()));
+        for line in &after {
+            out.push('+');
+            out.push_str(line);
+            out.push('\n');
+        }
+        return out;
+    }
+    out.push_str(&format!("--- a/{0}\n+++ b/{0}\n", change.path));
+    // The longest common run of lines, by the usual table. These files are short: a
+    // .gitignore, a project file.
+    let (n, m) = (before.len(), after.len());
+    let mut table = vec![vec![0u32; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            table[i][j] = if before[i] == after[j] { table[i + 1][j + 1] + 1 } else { table[i + 1][j].max(table[i][j + 1]) };
+        }
+    }
+    // (sign, text, old line, new line)
+    let mut ops: Vec<(char, &str)> = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    while i < n || j < m {
+        if i < n && j < m && before[i] == after[j] {
+            ops.push((' ', before[i]));
+            i += 1;
+            j += 1;
+        } else if j < m && (i == n || table[i][j + 1] > table[i + 1][j]) {
+            ops.push(('+', after[j]));
+            j += 1;
+        } else {
+            ops.push(('-', before[i]));
+            i += 1;
+        }
+    }
+    // Hunks: each changed line with up to three unchanged lines on either side.
+    let keep: Vec<bool> = (0..ops.len()).map(|k| ops[k.saturating_sub(3)..(k + 4).min(ops.len())].iter().any(|o| o.0 != ' ')).collect();
+    let (mut old, mut new) = (1u32, 1u32);
+    let mut k = 0;
+    while k < ops.len() {
+        if !keep[k] {
+            old += 1;
+            new += 1;
+            k += 1;
+            continue;
+        }
+        let end = (k..ops.len()).find(|&e| !keep[e]).unwrap_or(ops.len());
+        let olds = ops[k..end].iter().filter(|o| o.0 != '+').count();
+        let news = ops[k..end].iter().filter(|o| o.0 != '-').count();
+        out.push_str(&format!("@@ -{old},{olds} +{new},{news} @@\n"));
+        for (sign, line) in &ops[k..end] {
+            out.push(*sign);
+            out.push_str(line);
+            out.push('\n');
+            if *sign != '+' {
+                old += 1;
+            }
+            if *sign != '-' {
+                new += 1;
+            }
+        }
+        k = end;
+    }
+    out
+}
+
+/// The sentence under the page's title: what coop found, from files that are there.
+pub fn found(plan: &Plan) -> String {
+    let stack = match plan.stacks.as_slice() {
+        [] => "a project".to_string(),
+        [one] => format!("{} project", article(&stack_name(one))),
+        many => format!("a project with {}", list(&many.iter().map(|s| stack_name(s)).collect::<Vec<_>>())),
+    };
+    let mut said = format!("Coop found {stack}");
+    if !plan.subprojects.is_empty() {
+        said.push_str(&format!(" with {} subproject{}", plan.subprojects.len(), if plan.subprojects.len() == 1 { "" } else { "s" }));
+    }
+    said.push('.');
+    said
+}
+
+fn stack_name(lang: &str) -> String {
+    match lang {
+        "go" => "Go".into(),
+        "rust" => "Rust".into(),
+        "elixir" => "Elixir".into(),
+        "terraform" => "Terraform".into(),
+        "node" | "javascript" => "JavaScript".into(),
+        "typescript" => "TypeScript".into(),
+        "python" => "Python".into(),
+        "ruby" => "Ruby".into(),
+        other => other.to_string(),
+    }
+}
+
+fn article(noun: &str) -> String {
+    let an = noun.chars().next().is_some_and(|c| "AEIOUaeiou".contains(c));
+    format!("{} {noun}", if an { "an" } else { "a" })
+}
+
+pub fn list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [a, b] => format!("{a} and {b}"),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// An agent's name as its maker writes it.
+pub fn agent_name(agent: &str) -> String {
+    match agent {
+        "claude" => "Claude".into(),
+        "codex" => "Codex".into(),
+        "grok" => "Grok".into(),
+        "antigravity" => "Antigravity".into(),
+        other => other.to_string(),
+    }
+}
+
+/// The app that runs containers on this Mac, when one is installed: its name and how to
+/// open it. Coop works with any Docker engine; these two are the ones with an app to start.
+pub fn runtime_app() -> Option<(&'static str, &'static str)> {
+    [("OrbStack", "/Applications/OrbStack.app"), ("Docker Desktop", "/Applications/Docker.app")]
+        .into_iter()
+        .find(|(_, path)| std::path::Path::new(path).is_dir())
+}
+
+/// The message to give a coding agent that should set the project up through coop's own plan.
+pub fn agent_prompt(dir: &str) -> String {
+    let coop = live::find("coop");
+    let coop = if coop.is_absolute() { shell_quote(&coop.to_string_lossy()) } else { "coop".to_string() };
+    format!(
+        "Prepare the repository at {dir} for Coop.\n\n\
+         Inspect its development instructions, CI, toolchain versions, dependency manifests, test commands and service definitions. \
+         Identify independent subprojects, the names of required environment variables and the network destinations it needs.\n\n\
+         Then run `{coop} init --plan --json` in that folder. It prints the files setup would create or change and writes nothing. \
+         Add `--agents <list>` or `--services <list>` if the project needs a different choice than the plan shows.\n\n\
+         Show me the file changes, the evidence for each choice and any open question. \
+         Stop for my review before writing files, running repository code or granting permissions. \
+         Do not print secrets or the contents of environment files.\n\n\
+         When I agree, apply exactly what I reviewed with `{coop} init --apply <digest> --json` and the same options. \
+         If it answers \"stale\": true, show me the new plan instead."
+    )
+}
+
+fn shell_quote(text: &str) -> String {
+    if text.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c)) {
+        return text.to_string();
+    }
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn sample() -> Value {
+        json!({
+            "version": 1, "root": "/work/atlas", "initialized": false, "ready": true,
+            "git": {"repository": true, "init": false},
+            "detected": {"stacks": ["go", "rust"], "tool_versions": true, "subprojects": ["web"]},
+            "choices": {"agents": {"available": ["claude", "codex"], "selected": ["claude"]}, "services": {"available": ["postgres", "redis"], "selected": []}},
+            "questions": [],
+            "notices": [{"headline": "Coop kept your AGENTS.md", "reason": "It already existed.", "action": "Move it aside."}],
+            "changes": [
+                {"path": ".agent", "action": "create", "kind": "folder"},
+                {"path": ".gitignore", "action": "change", "kind": "file", "mode": "0644", "before": "bin/\n", "after": "bin/\n\n# coop\n.agent/tasks/\n"},
+                {"path": "CLAUDE.md", "action": "create", "kind": "link", "target": "AGENTS.md"},
+                {"path": "AGENTS.md", "action": "create", "kind": "file", "mode": "0644", "after": "# Agents\nline two\n"}
+            ],
+            "effects": [{"kind": "git_config", "detail": "Set core.hooksPath"}],
+            "digest": "abc"
+        })
+    }
+
+    #[test]
+    fn a_plan_is_read_with_its_changes_and_choices() {
+        let plan = parse_plan(&sample()).unwrap();
+        assert_eq!((plan.root.as_str(), plan.ready, plan.initialized, plan.digest.as_str()), ("/work/atlas", true, false, "abc"));
+        assert_eq!(plan.files().map(|c| c.path.as_str()).collect::<Vec<_>>(), [".gitignore", "CLAUDE.md", "AGENTS.md"]);
+        assert!(plan.changes[1].changes && !plan.changes[3].changes);
+        assert_eq!(plan.notices, [("Coop kept your AGENTS.md".to_string(), "It already existed. Move it aside.".to_string())]);
+        assert_eq!(plan.effects, ["Set core.hooksPath"]);
+        assert_eq!(found(&plan), "Coop found a project with Go and Rust with 1 subproject.");
+        assert!(!plan.done());
+        // An error object is not a plan.
+        assert!(parse_plan(&json!({"error": {"headline": "no"}})).is_none());
+    }
+
+    #[test]
+    fn a_new_file_is_all_added_lines_and_a_changed_one_shows_only_what_differs() {
+        let plan = parse_plan(&sample()).unwrap();
+        let new = diff_text(&plan.changes[3]);
+        assert!(new.contains("@@ -0,0 +1,2 @@\n+# Agents\n+line two\n"), "{new}");
+        let changed = diff_text(&plan.changes[1]);
+        assert!(changed.contains("@@ -1,1 +1,4 @@\n bin/\n+\n+# coop\n+.agent/tasks/\n"), "{changed}");
+        let rows = crate::model::parse_diff(&changed, 1000);
+        assert_eq!((rows.added, rows.removed), (3, 0));
+        // A change in the middle of a long file keeps three lines around it.
+        let before: String = (1..=20).map(|n| format!("line {n}\n")).collect();
+        let after = before.replace("line 10\n", "line ten\n");
+        let middle = diff_text(&Change {
+            path: "f".into(),
+            changes: true,
+            kind: "file".into(),
+            before: Some(before),
+            after: Some(after),
+            ..Default::default()
+        });
+        assert!(
+            middle.contains("@@ -7,7 +7,7 @@\n line 7\n line 8\n line 9\n-line 10\n+line ten\n line 11\n line 12\n line 13\n"),
+            "{middle}"
+        );
+    }
+
+    #[test]
+    fn a_check_names_the_runtime_state() {
+        let check = parse_check(&json!({"git": {"installed": true, "repository": true}, "runtime": {"name": "docker", "state": "stopped", "detail": "Docker is installed, and it is not running."}, "image": {"network": "filtered", "prepare": ["coop", "net", "setup"]}})).unwrap();
+        assert_eq!((check.runtime, check.git_installed, check.image_built), (Runtime::Stopped, true, None));
+        assert_eq!(check.prepare, ["coop", "net", "setup"]);
+        assert!(parse_check(&json!({"error": {}})).is_none());
+    }
+
+    #[test]
+    fn choices_become_the_options_coop_takes() {
+        assert!(Choices::default().args().is_empty());
+        let c = Choices { agents: Some(vec!["claude".into(), "codex".into()]), services: vec!["postgres".into()], git_init: true };
+        assert_eq!(c.args(), ["--agents", "claude,codex", "--services", "postgres", "--git-init"]);
+        // An empty agent list is left to coop, which refuses an empty --agents value.
+        assert!(Choices { agents: Some(Vec::new()), ..Default::default() }.args().is_empty());
+    }
+
+    #[test]
+    fn a_failure_is_coops_own_words() {
+        assert_eq!(
+            failure(&json!({"error": {"headline": "Could not read .tool-versions", "cause": "It is a folder."}}), ""),
+            "Could not read .tool-versions. It is a folder."
+        );
+        assert_eq!(failure(&Value::Null, "\n✗ This folder is your home folder\n\n"), "This folder is your home folder");
+    }
+}

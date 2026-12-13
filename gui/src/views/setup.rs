@@ -1,0 +1,711 @@
+//! The welcome page of a first launch, and the page that sets one project up.
+use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, SharedString, div, img, prelude::*, px, uniform_list};
+
+use crate::controls::{action, button, icon_button, idle_button, toggle_chip};
+use crate::model::*;
+use crate::onboard::{Setup, Step};
+use crate::setup::{self, Runtime};
+use crate::theme::{self, DISPLAY, MONO, alpha};
+use crate::ui::*;
+
+pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
+    match &shell.setup {
+        Some(s) => page(shell, s, w, cx),
+        None => welcome(w, cx),
+    }
+}
+
+/// A button of the size the two pages use for what a person came to do.
+fn big(id: &'static str, label: &'static str, primary: bool) -> gpui::Stateful<Div> {
+    button(id, label, primary).h(px(38.)).px(px(18.)).rounded(px(10.)).text_size(px(14.))
+}
+
+fn welcome(w: &World, cx: &mut Context<Shell>) -> Div {
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(14.))
+        .px(px(40.))
+        // A folder dropped anywhere on the page opens it.
+        .on_drop(cx.listener(|this, dropped: &gpui::ExternalPaths, _, cx| this.add_projects(dropped.paths().to_vec(), cx)))
+        .child(img("coop-lockup.svg").w(px(176.)).h(px(48.)))
+        .child(
+            div()
+                .mt(px(14.))
+                .max_w(px(560.))
+                .text_align(gpui::TextAlign::Center)
+                .font_family(DISPLAY)
+                .text_size(px(26.))
+                .line_height(px(34.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::text())
+                .child("Run coding agents in parallel, each in its own sandbox."),
+        )
+        .child(
+            div()
+                .max_w(px(520.))
+                .text_align(gpui::TextAlign::Center)
+                .text_size(px(14.))
+                .line_height(px(21.))
+                .text_color(theme::body())
+                .child("Open a project folder to begin. You see every file Coop adds before it is written."),
+        )
+        .child(
+            div()
+                .mt(px(12.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(
+                    big("welcome-open", "Open a project", true)
+                        .gap(px(10.))
+                        .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).opacity(0.7).child("⌘O"))
+                        .on_click(cx.listener(|this, _, _, cx| this.choose_project(cx))),
+                )
+                .child(
+                    big("welcome-demo", "Try a demo project", false)
+                        .tooltip(tip("Opens a sample project with simulated agents. Nothing is installed, and no account is used."))
+                        .on_click(cx.listener(|this, _, window, cx| this.enter_demo(window, cx))),
+                ),
+        )
+        .child(div().text_size(px(12.5)).text_color(theme::muted()).child("You can also drop a folder on this window."))
+        .children(
+            (!w.notes.is_empty())
+                .then(|| div().mt(px(10.)).w_full().max_w(px(560.)).child(notice(Tone::Fail, "Coop could not start", w.notes.join(" ")))),
+        )
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mark {
+    Done,
+    Todo,
+    Busy,
+    Problem,
+}
+
+fn mark(m: Mark) -> AnyElement {
+    match m {
+        Mark::Done => icon("check-circle", 18., theme::success()).into_any_element(),
+        Mark::Todo => icon("ring", 18., theme::white(0.32)).into_any_element(),
+        Mark::Problem => icon("alert", 18., theme::warning()).into_any_element(),
+        // A ring that breathes: the app's clock draws it, as it draws every pulse.
+        Mark::Busy => {
+            let phase = ((now() * 2.4).sin() as f32 + 1.0) / 2.0;
+            icon("ring", 18., alpha(theme::cyan(), 0.45 + 0.55 * phase)).into_any_element()
+        }
+    }
+}
+
+/// One line of the list: where it stands, what it is, one sentence, and what to press.
+fn row(m: Mark, title: impl Into<SharedString>, detail: impl Into<SharedString>, actions: Vec<AnyElement>) -> Div {
+    let detail: SharedString = detail.into();
+    div()
+        .min_h(px(58.))
+        .px(px(18.))
+        .py(px(11.))
+        .flex()
+        .items_center()
+        .gap(px(14.))
+        .child(div().flex_none().child(mark(m)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .child(div().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(title.into()))
+                .when(!detail.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .text_size(px(12.5))
+                            .line_height(px(18.))
+                            .text_color(if m == Mark::Problem { theme::body() } else { theme::muted() })
+                            .child(detail),
+                    )
+                }),
+        )
+        .child(div().flex_none().flex().items_center().gap(px(8.)).children(actions))
+}
+
+fn divider() -> Div {
+    div().h(px(1.)).mx(px(18.)).bg(theme::rule())
+}
+
+fn git_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
+    let (Some(plan), check) = (&s.plan, &s.check) else { return row(Mark::Busy, "Git repository", "Reading the folder…", Vec::new()) };
+    if check.as_ref().is_some_and(|c| !c.git_installed) {
+        return row(
+            Mark::Problem,
+            "Git is not installed",
+            "macOS installs Git with Apple's developer tools. This page continues by itself when it is there.",
+            vec![
+                button("setup-git-install", "Install Git", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.setup_install_git(cx)))
+                    .into_any_element(),
+            ],
+        );
+    }
+    if plan.git_repository {
+        return row(Mark::Done, "Git repository", "", Vec::new());
+    }
+    if s.choices.git_init {
+        return row(Mark::Todo, "Git repository", "A repository is created in this folder together with the project files.", Vec::new());
+    }
+    row(
+        Mark::Todo,
+        "This folder is not a Git repository",
+        "Coop keeps each agent's work on a Git branch, so the project has to be a repository.",
+        vec![
+            button("setup-git-init", "Create a repository", false)
+                .on_click(cx.listener(|this, _, _, cx| this.setup_create_repository(cx)))
+                .into_any_element(),
+        ],
+    )
+}
+
+fn runtime_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
+    let Some(check) = &s.check else { return row(Mark::Busy, "Container runtime", "Looking for one…", Vec::new()) };
+    let app = setup::runtime_app();
+    match check.runtime {
+        Runtime::Ready => {
+            let name = match (check.runtime_name.as_str(), app) {
+                ("docker", Some((name, _))) => name,
+                ("docker", None) => "Docker",
+                ("container", _) => "Apple container",
+                _ => "The runtime",
+            };
+            row(Mark::Done, "Container runtime", format!("{name} is running."), Vec::new())
+        }
+        Runtime::Stopped => match app {
+            Some((name, _)) => row(
+                Mark::Problem,
+                format!("{name} is not running"),
+                "Agents run in containers. This page continues by itself once it is up.",
+                vec![
+                    button("setup-runtime-start", "Start it", false)
+                        .on_click(cx.listener(|this, _, _, cx| this.setup_start_runtime(cx)))
+                        .into_any_element(),
+                ],
+            ),
+            None => row(Mark::Problem, "Docker is not running", "Start Docker. This page continues by itself once it is up.", Vec::new()),
+        },
+        Runtime::Missing => row(
+            Mark::Todo,
+            "A container runtime is needed",
+            "Agents run in containers. Install OrbStack or Docker Desktop and open it. This page continues by itself.",
+            vec![
+                button("setup-get-orbstack", "Get OrbStack", false)
+                    .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://orbstack.dev/download")))
+                    .into_any_element(),
+                button("setup-get-docker", "Get Docker Desktop", false)
+                    .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://www.docker.com/products/docker-desktop/")))
+                    .into_any_element(),
+            ],
+        ),
+    }
+}
+
+fn account_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
+    let signed_in = s.signed_in(w);
+    if let Some((agent, _)) = &s.login {
+        return row(
+            Mark::Busy,
+            format!("Signing in to {}", setup::agent_name(agent)),
+            "Follow the steps in the panel below. It opens your browser.",
+            Vec::new(),
+        );
+    }
+    if !signed_in.is_empty() {
+        let names: Vec<String> = signed_in.iter().map(|a| setup::agent_name(a)).collect();
+        return row(
+            Mark::Done,
+            "AI account",
+            format!("{} {} signed in.", setup::list(&names), if names.len() == 1 { "is" } else { "are" }),
+            Vec::new(),
+        );
+    }
+    let agents: Vec<String> = s.plan.as_ref().map(|p| p.agents_available.clone()).unwrap_or_default();
+    let buttons = agents
+        .into_iter()
+        .enumerate()
+        .map(|(i, agent)| {
+            let name = setup::agent_name(&agent);
+            action(("setup-connect", i))
+                .h(px(28.))
+                .px(px(10.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(6.))
+                .rounded(px(8.))
+                .bg(theme::white(0.06))
+                .border_1()
+                .border_color(theme::white(0.10))
+                .text_size(px(12.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::text())
+                .hover(|s| s.bg(theme::white(0.10)))
+                .child(agent_icon(&agent, RunKind::Run, 13., theme::text()))
+                .child(name)
+                .on_click(cx.listener(move |this, _, _, cx| this.setup_connect(&agent, cx)))
+                .into_any_element()
+        })
+        .collect();
+    row(Mark::Todo, "Sign in to an AI account", "Use a subscription you already have. Coop keeps the sign-in on this Mac.", buttons)
+}
+
+fn files_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
+    if let Some(why) = &s.plan_error {
+        return row(
+            Mark::Problem,
+            "Coop could not read this project",
+            why.clone(),
+            vec![
+                button("setup-replan", "Try again", false).on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx))).into_any_element(),
+            ],
+        );
+    }
+    let Some(plan) = &s.plan else { return row(Mark::Busy, "Project files", "Reading the project…", Vec::new()) };
+    if plan.done() {
+        return row(Mark::Done, "Project files", "Coop is set up in this project.", Vec::new());
+    }
+    if s.applying {
+        return row(Mark::Busy, "Project files", "Writing the files…", Vec::new());
+    }
+    if !plan.ready {
+        return row(Mark::Todo, "Project files", "Shown once the folder is a Git repository.", Vec::new());
+    }
+    let (new, changed) = (plan.files().filter(|c| !c.changes).count(), plan.files().filter(|c| c.changes).count());
+    let count = |n: usize, word: &str| format!("{n} file{} {word}", if n == 1 { "" } else { "s" });
+    let detail = match (new, changed) {
+        (n, 0) => format!("{} to add. Your own files stay as they are.", count(n, "")).replace("  ", " "),
+        (0, c) => format!("{} to change.", count(c, "")).replace("  ", " "),
+        (n, c) => format!("{} to add and {c} to change. Your other files stay as they are.", count(n, "")).replace("  ", " "),
+    };
+    row(
+        if s.planning { Mark::Busy } else { Mark::Todo },
+        "Project files",
+        detail,
+        vec![
+            button("setup-review", if s.reviewing { "Hide the files" } else { "Look at the files" }, false)
+                .on_click(cx.listener(|this, _, _, cx| this.setup_review(cx)))
+                .into_any_element(),
+        ],
+    )
+}
+
+fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
+    let ready = s.prepared || s.check.as_ref().is_some_and(|c| c.image_built == Some(true));
+    if ready {
+        return row(Mark::Done, "Sandbox", "Built and checked. The first task starts at once.", Vec::new());
+    }
+    if s.prepare.is_some() {
+        return row(
+            Mark::Busy,
+            "Preparing the sandbox",
+            "Coop builds the images agents run in and checks their network rules. The first time takes a few minutes.",
+            Vec::new(),
+        );
+    }
+    let title = if s.prepare_failed { "The sandbox was not prepared" } else { "Sandbox" };
+    let detail = if s.prepare_failed {
+        "The panel below says why. You can try again, or continue: the first task prepares it too."
+    } else {
+        "Coop builds the images agents run in. The first time takes a few minutes; the first task does it too if you skip this."
+    };
+    let label = if s.prepare_failed { "Try again" } else { "Prepare now" };
+    let why = match s.step(w) {
+        Step::Prepare | Step::Open => None,
+        Step::GetRuntime | Step::StartRuntime => Some("Needs the container runtime to be running."),
+        _ => Some("Available once the project files are written."),
+    };
+    let press = match why {
+        None => button("setup-prepare", label, false).on_click(cx.listener(|this, _, _, cx| this.setup_prepare(cx))).into_any_element(),
+        Some(why) => idle_button("setup-prepare", label, why).into_any_element(),
+    };
+    row(if s.prepare_failed { Mark::Problem } else { Mark::Todo }, title, detail, vec![press])
+}
+
+/// The files setup writes: what to choose, the list, and the open file's content.
+fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
+    let plan = s.plan.as_ref().filter(|p| s.reviewing && p.ready && !p.done())?;
+    let agents = plan.agents_available.iter().enumerate().map(|(i, agent)| {
+        let (on, agent) = (plan.agents.contains(agent), agent.clone());
+        toggle_chip(("setup-agent", i), setup::agent_name(&agent), None, on, theme::cyan())
+            .child(agent_icon(&agent, RunKind::Run, 12., if on { theme::cyan() } else { theme::muted() }))
+            .on_click(cx.listener(move |this, _, _, cx| this.setup_toggle_agent(&agent, cx)))
+    });
+    let services = plan.services_available.iter().enumerate().map(|(i, service)| {
+        let (on, service) = (plan.services.contains(service), service.clone());
+        let label = match service.as_str() {
+            "postgres" => "PostgreSQL".to_string(),
+            "redis" => "Redis".to_string(),
+            other => other.to_string(),
+        };
+        toggle_chip(("setup-service", i), label, None, on, theme::cyan())
+            .on_click(cx.listener(move |this, _, _, cx| this.setup_toggle_service(&service, cx)))
+    });
+    let choice = |label: &'static str, hint: &'static str, chips: Vec<AnyElement>| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(div().w(px(84.)).flex_none().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(theme::body()).child(label))
+            .child(div().flex().flex_wrap().gap(px(6.)).children(chips))
+            .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(theme::muted()).child(hint))
+    };
+    let files: Vec<setup::Change> = plan.files().cloned().collect();
+    let open = s.open_file.clone();
+    let list = div()
+        .id("setup-files")
+        .w(px(330.))
+        .flex_none()
+        .h_full()
+        .overflow_y_scroll()
+        .border_r_1()
+        .border_color(theme::rule())
+        .py(px(6.))
+        .children(files.iter().enumerate().map(|(i, c)| {
+            let on = open.as_deref() == Some(c.path.as_str());
+            let path = c.path.clone();
+            let (dir, name) = match c.path.rsplit_once('/') {
+                Some((dir, name)) => (format!("{dir}/"), name.to_string()),
+                None => (String::new(), c.path.clone()),
+            };
+            let what = match (c.kind.as_str(), c.changes) {
+                ("link", _) => ("link", theme::muted()),
+                (_, true) => ("changed", theme::warning()),
+                _ => ("new", theme::success()),
+            };
+            action(("setup-file", i))
+                .h(px(28.))
+                .mx(px(6.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .rounded(px(7.))
+                .when(on, |d| d.bg(theme::white(0.08)))
+                .hover(|s| s.bg(theme::white(0.06)))
+                .font_family(MONO)
+                .text_size(px(12.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(div().flex_shrink(1.).min_w_0().overflow_hidden().text_ellipsis().text_color(theme::muted()).child(dir))
+                        .child(div().flex_none().text_color(theme::text()).child(name)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .font_family(theme::SANS)
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(what.1)
+                        .child(what.0),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.setup_show_file(&path, cx)))
+        }));
+    let rows = s.open_rows();
+    let shown = files.iter().find(|c| open.as_deref() == Some(c.path.as_str()));
+    let content: AnyElement = match shown {
+        Some(c) if c.kind == "link" => {
+            empty(&format!("A link to {}", c.target), "It keeps one copy of the instructions for every agent.").into_any_element()
+        }
+        Some(c) if c.after.is_none() => empty("This file is not text", &c.path).into_any_element(),
+        Some(_) if !rows.is_empty() => {
+            let drawn = rows.clone();
+            let scroll = s.scroll.clone();
+            div()
+                .size_full()
+                .relative()
+                .child(
+                    uniform_list(
+                        "setup-content",
+                        rows.len(),
+                        cx.processor(move |_: &mut Shell, range: std::ops::Range<usize>, _, _| {
+                            range.map(|i| line(&drawn[i])).collect::<Vec<_>>()
+                        }),
+                    )
+                    .track_scroll(&scroll)
+                    .size_full(),
+                )
+                .child(shell.scroll("setup-content").uniform_bar(&s.scroll))
+                .into_any_element()
+        }
+        _ => empty("Choose a file", "").into_any_element(),
+    };
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                panel()
+                    .px(px(18.))
+                    .py(px(14.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(choice(
+                        "Agents",
+                        "Each gets its own instructions and skills folder.",
+                        agents.map(|c| c.into_any_element()).collect(),
+                    ))
+                    .child(choice(
+                        "Services",
+                        "A starter Compose file agents can start. Leave off if the project has its own.",
+                        services.map(|c| c.into_any_element()).collect(),
+                    ))
+                    .children((!plan.effects.is_empty()).then(|| {
+                        div().pt(px(4.)).flex().flex_col().gap(px(3.)).children(plan.effects.iter().map(|e| {
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .text_size(px(12.5))
+                                .text_color(theme::body())
+                                .child(div().text_color(theme::muted()).child("+"))
+                                .child(e.clone())
+                        }))
+                    })),
+            )
+            .children(plan.notices.iter().map(|(title, detail)| notice(Tone::Warn, title.clone(), detail.clone())))
+            .child(panel().h(px(380.)).overflow_hidden().flex().child(list).child(div().flex_1().min_w_0().h_full().child(content))),
+    )
+}
+
+/// One line of a file's content, drawn as the review page draws a diff line.
+fn line(r: &DiffRow) -> AnyElement {
+    let base = div().h(px(22.)).w_full().flex().items_center().font_family(MONO).text_size(px(12.)).whitespace_nowrap().overflow_hidden();
+    let number = |n: Option<u32>| {
+        div()
+            .w(px(44.))
+            .flex_none()
+            .pr(px(8.))
+            .text_align(gpui::TextAlign::Right)
+            .text_color(theme::white(0.28))
+            .child(n.map(|n| n.to_string()).unwrap_or_default())
+    };
+    match r.kind {
+        RowKind::File => base.into_any_element(),
+        RowKind::Hunk => {
+            base.px(px(14.)).bg(alpha(theme::cyan(), 0.06)).text_color(theme::muted()).child(r.text.clone()).into_any_element()
+        }
+        RowKind::Note => base.px(px(14.)).font_family(theme::SANS).text_color(theme::muted()).child(r.text.clone()).into_any_element(),
+        kind => {
+            let (bg, sign) = match kind {
+                RowKind::Add => (alpha(theme::success(), 0.09), "+"),
+                RowKind::Del => (alpha(theme::danger(), 0.10), "−"),
+                _ => (gpui::transparent_black(), ""),
+            };
+            base.bg(bg)
+                .child(number(r.new.or(r.old)))
+                .child(
+                    div()
+                        .w(px(16.))
+                        .flex_none()
+                        .text_color(if kind == RowKind::Add { theme::success() } else { theme::danger() })
+                        .child(sign),
+                )
+                .child(div().text_color(if kind == RowKind::Context { theme::body() } else { theme::text() }).child(r.text.clone()))
+                .into_any_element()
+        }
+    }
+}
+
+/// The one button that does the next thing, and what it leaves for later.
+fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
+    let step = s.step(w);
+    let primary: AnyElement = match step {
+        Step::Reading => {
+            idle_button("setup-next", "Reading the project…", "Coop is reading the folder.").h(px(38.)).px(px(18.)).into_any_element()
+        }
+        Step::InstallGit => {
+            big("setup-next", "Install Git", true).on_click(cx.listener(|this, _, _, cx| this.setup_install_git(cx))).into_any_element()
+        }
+        Step::CreateRepository => big("setup-next", "Create a repository", true)
+            .on_click(cx.listener(|this, _, _, cx| this.setup_create_repository(cx)))
+            .into_any_element(),
+        Step::GetRuntime => big("setup-next", "Get OrbStack", true)
+            .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://orbstack.dev/download")))
+            .into_any_element(),
+        Step::StartRuntime => match setup::runtime_app() {
+            Some(_) => big("setup-next", "Start the runtime", true)
+                .on_click(cx.listener(|this, _, _, cx| this.setup_start_runtime(cx)))
+                .into_any_element(),
+            None => idle_button("setup-next", "Waiting for Docker", "Start Docker, and this page continues by itself.")
+                .h(px(38.))
+                .px(px(18.))
+                .into_any_element(),
+        },
+        Step::Connect => match &s.login {
+            Some(_) => {
+                idle_button("setup-next", "Signing in…", "Finish the sign-in in the panel below.").h(px(38.)).px(px(18.)).into_any_element()
+            }
+            None => {
+                let first = s
+                    .plan
+                    .as_ref()
+                    .and_then(|p| p.agents_available.iter().find(|a| *a == "claude").or(p.agents_available.first()).cloned())
+                    .unwrap_or_else(|| "claude".into());
+                big("setup-next", "Sign in to an account", true)
+                    .tooltip(tip(format!("Signs in to {}. The other agents are on the line above.", setup::agent_name(&first))))
+                    .on_click(cx.listener(move |this, _, _, cx| this.setup_connect(&first, cx)))
+                    .into_any_element()
+            }
+        },
+        Step::Write if s.plan_error.is_some() => {
+            big("setup-next", "Try again", true).on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx))).into_any_element()
+        }
+        Step::Write if s.applying || s.planning => {
+            idle_button("setup-next", "Working…", "Coop is reading or writing the project files.").h(px(38.)).px(px(18.)).into_any_element()
+        }
+        // The files are written only after they were on screen.
+        Step::Write if !s.reviewing => {
+            big("setup-next", "Look at the files", true).on_click(cx.listener(|this, _, _, cx| this.setup_review(cx))).into_any_element()
+        }
+        Step::Write => {
+            big("setup-next", "Write these files", true).on_click(cx.listener(|this, _, _, cx| this.setup_apply(cx))).into_any_element()
+        }
+        Step::Prepare if s.prepare.is_some() => {
+            idle_button("setup-next", "Preparing…", "The sandbox is being built. You can open the project meanwhile.")
+                .h(px(38.))
+                .px(px(18.))
+                .into_any_element()
+        }
+        Step::Prepare => {
+            big("setup-next", "Prepare the sandbox", true).on_click(cx.listener(|this, _, _, cx| this.setup_prepare(cx))).into_any_element()
+        }
+        Step::Open => big("setup-next", "Open the project", true)
+            .on_click(cx.listener(|this, _, window, cx| this.setup_finish(window, cx)))
+            .into_any_element(),
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        // Nothing is left to work out once the files are written.
+        .when(!s.plan.as_ref().is_some_and(|p| p.done()), |d| d.child(
+            action("setup-prompt")
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme::cyan())
+                .hover(|s| s.text_color(theme::text()))
+                .tooltip(tip("For a project with an unusual build: copies a message for a coding agent you already use. It works out the setup and shows it to you through the same preview."))
+                .child(icon("copy", 13., theme::cyan()))
+                .child("Copy a setup prompt for my agent")
+                .on_click(cx.listener(|this, _, _, cx| this.copy_setup_prompt(cx))),
+        ))
+        .child(div().flex_1())
+        // Once the files are there the project works; preparing the sandbox can wait for the first task.
+        .when(matches!(step, Step::Prepare), |d| {
+            d.child(big("setup-skip", "Open the project", false).on_click(cx.listener(|this, _, window, cx| this.setup_finish(window, cx))))
+        })
+        .child(primary)
+}
+
+fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let shown = match s.dir.strip_prefix(&home) {
+        Some(rest) if !home.is_empty() => format!("~{rest}"),
+        _ => s.dir.clone(),
+    };
+    let found = s.plan.as_ref().map(setup::found).unwrap_or_default();
+    let wide = s.reviewing;
+    let body = div()
+        .w_full()
+        .max_w(px(if wide { 1040. } else { 760. }))
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(
+                    icon_button("setup-back", "left", "Back. Nothing more is written.")
+                        .on_click(cx.listener(|this, _, _, cx| this.setup_close(cx))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .font_family(DISPLAY)
+                                .text_size(px(22.))
+                                .line_height(px(28.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme::text())
+                                .child(format!("Set up {}", s.name)),
+                        )
+                        .child(
+                            div()
+                                .font_family(MONO)
+                                .text_size(px(12.))
+                                .text_color(theme::muted())
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(shown),
+                        ),
+                ),
+        )
+        .when(!found.is_empty(), |d| d.child(div().text_size(px(13.5)).text_color(theme::body()).child(found)))
+        .child(
+            panel()
+                .flex()
+                .flex_col()
+                .child(git_row(s, cx))
+                .child(divider())
+                .child(runtime_row(s, cx))
+                .child(divider())
+                .child(account_row(s, w, cx))
+                .child(divider())
+                .child(files_row(s, cx))
+                .child(divider())
+                .child(sandbox_row(s, w, cx)),
+        )
+        .children(s.apply_error.clone().map(|why| notice(Tone::Fail, "The files were not written", why)))
+        .children(review(shell, s, cx));
+    let width = if wide { 1040. } else { 760. };
+    let scrolling = div()
+        .id("setup-page")
+        .size_full()
+        .overflow_y_scroll()
+        // Clear of the window's own buttons, which sit over the top left corner.
+        .pt(px(if shell.bare(w) { 56. } else { 28. }))
+        .pb(px(20.))
+        .px(px(28.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(body)
+        .scrolled(&shell.scroll("setup-page"));
+    // The button that does the next thing stays in view however long the page is.
+    div().flex_1().min_h_0().flex().flex_col().child(div().flex_1().min_h_0().child(scrolling)).child(
+        div()
+            .flex_none()
+            .px(px(28.))
+            .py(px(14.))
+            .border_t_1()
+            .border_color(theme::rule())
+            .flex()
+            .justify_center()
+            .child(footer(s, w, cx).w_full().max_w(px(width))),
+    )
+}

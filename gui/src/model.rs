@@ -1696,6 +1696,8 @@ pub struct World {
     /// Things a source could not read, said plainly.
     pub notes: Vec<String>,
     pub projects_interrupted: bool,
+    /// coop lists no project on this Mac and none was added here: a first launch.
+    pub fresh: bool,
     /// Simulated data only: changes a person asked a fork's agent for.
     pub rounds: Vec<Round>,
 }

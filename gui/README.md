@@ -60,6 +60,53 @@ this Mac and not to a project.
 To choose the projects yourself, pass their paths: `gui/run ~/Projects/os/coop ~/Projects/emisar`.
 Without paths, the window follows the projects known to Coop and the folders you add or hide.
 
+## First launch and a new project
+
+A Mac where coop knows no project opens on a welcome page with two buttons: **Open a project**
+(cmd-o, or drop a folder on the window) and **Try a demo project**. The demo opens the simulated
+data in the same window, and **Leave the demo** in the header returns.
+
+Opening a folder Coop has not set up shows the setup page. A folder that is already set up joins
+the project list at once. The page has five lines, and its one main button does the first thing
+still missing:
+
+| Line | Ready when | The button |
+| --- | --- | --- |
+| Git repository | Git is installed and the folder is a repository | Installs Apple's developer tools, or creates the repository together with the files |
+| Container runtime | OrbStack, Docker Desktop or Apple `container` answers | Opens the download page, or starts the installed app |
+| AI account | One agent is signed in | Runs `coop login <agent>` in the panel at the bottom |
+| Project files | `coop init --plan` has nothing left to write | Shows every file with its content, then writes them |
+| Sandbox | The images agents run in are built | Runs `coop net setup`, or `coop build` for an open or offline project |
+
+The page asks `coop init --check --json` every few seconds, so installing or starting the runtime
+elsewhere moves it on by itself. Nothing is written before **Write these files**: the app passes
+the plan's digest to `coop init --apply`, and coop refuses when the folder changed since the files
+were shown. Then the page shows the new plan. **Copy a setup prompt for my agent** copies a message
+for a coding agent you already use, for a project whose build needs more than the defaults.
+
+## The app as it ships
+
+`make desktop` builds `gui/target/dist/co-op.app` without opening it. The app carries its own
+`coop` and history reader beside its binary and runs those, whatever `coop` is on the PATH. A
+released app that has lost one of them says to download the app again. It never runs a same-named
+program from somewhere else. `coop update` run from the app's coop changes nothing and says to
+update the app.
+
+| Target | Does |
+| --- | --- |
+| `make desktop` | Optimized app, signed ad hoc for this Mac |
+| `make desktop-test` | Unit tests, the window self-test, and a packaged app that checks its own version, signature and macOS floor |
+| `make desktop-dmg` | The disk image with an Applications shortcut |
+| `make desktop-release` | Signs with a Developer ID, notarizes, staples and verifies. Needs `VERSION=vX.Y.Z`, `CODESIGN_IDENTITY`, and `NOTARY_PROFILE` or the three `NOTARY_KEY` values |
+
+The app needs macOS 13 or later on Apple silicon. Its version is the release's, and its build
+number is the commit count, so it grows with every release.
+
+**Install Command-Line Tool** in the app menu links `coop` to the app's own coop, in
+`/usr/local/bin` or else `~/.local/bin`, and says when that folder is not on your shell's PATH.
+It never replaces a `coop` installed another way. **Remove Command-Line Tool** removes only that
+link.
+
 ## What each page reads
 
 The window follows known projects with `coop status --json --watch --all-projects`.
@@ -353,6 +400,12 @@ open -n target/co-op.app --args --notify-test
   comment, which adds a task to its queue.
 - `--notify-test` posts one test notification and quits.
 
+`COOP_GUI_SETUP=welcome`, `first`, `stopped`, `connect`, `review`, `prepare`, `ready` or `add`
+shows that stage of a first launch for `--demo --shot`, from a plan saved from a real project in
+`fixtures/setup-plan.json`. `--setup-test <folder>` sets a real folder up the way the page does
+and checks coop then has nothing left to write. Give it a scratch folder and throwaway
+`XDG_CONFIG_HOME` and `XDG_STATE_HOME`.
+
 `--land fork:<project>/<name>`, `--land branch:<project>` or `--land commit:<project>`, with
 `--tab summary`, `files`, `checks` or `activity`, opens the Review page there, for `--shot`.
 `--comment <row>:<text>` puts a comment on a row of the open diff, and `--compose <row>` opens
@@ -369,6 +422,10 @@ the comment field on one.
 | `src/controls.rs` | Buttons, keyboard focus, menus, filters and side panels |
 | `src/input.rs` | Editing, selection, clipboard, links and selectable output |
 | `src/files.rs` | Project attachments and replacing saved files |
+| `src/setup.rs` | Asking coop for a project's setup plan, readiness and apply |
+| `src/onboard.rs` | The welcome page's and the setup page's state and actions |
+| `src/shelltool.rs` | The optional `coop` link for a terminal |
+| `package.sh` | The release build: bundle, signature, disk image, notarization |
 | `src/views/` | One file per page |
 | `src/charts.rs` | Sparklines, the scrolling throughput chart and the boundary diagram |
 | `src/theme.rs` | Colors, fonts and icons, from `brand/DESIGN.md` |

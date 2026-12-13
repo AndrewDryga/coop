@@ -38,3 +38,11 @@ incremental = true
 [profile.dev.package."*"]
 opt-level = 2
 debug = false
+
+# The app people download: `make desktop` builds it with --release --no-default-features, so it
+# has no screenshot mode and no GPUI test support.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+debug = false

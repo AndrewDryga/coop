@@ -322,6 +322,13 @@ pub struct Shell {
     pub live: Arc<Shared>,
     pub demo: Arc<Shared>,
     pub mode: Mode,
+    /// The project being set up, which takes the page's place while it is open.
+    pub setup: Option<crate::onboard::Setup>,
+    pub setup_seq: u64,
+    /// The simulated project was opened from this Mac's own window, so it offers a way back.
+    pub visiting_demo: bool,
+    /// A screenshot or test asked for the first launch's look, whatever this Mac holds.
+    pub staged_bare: bool,
     pub page: Page,
     /// Every project, one project, or one agent. The rail sets it and every
     /// page but Accounts narrows to it.
@@ -1042,6 +1049,10 @@ impl Shell {
             live,
             demo,
             mode,
+            setup: None,
+            setup_seq: 0,
+            visiting_demo: false,
+            staged_bare: false,
             page,
             scope: Scope::default(),
             task: None,
@@ -1258,7 +1269,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn dismiss_transient_controls(&mut self) {
+    pub fn dismiss_transient_controls(&mut self) {
         // Maximized drawers replace the page. Restore their normal height
         // when navigation would otherwise happen invisibly behind them.
         self.dock_full = false;
@@ -1317,6 +1328,8 @@ impl Shell {
             return;
         }
         self.dismiss_transient_controls();
+        // Going anywhere leaves a project's setup. Opening the folder again resumes it.
+        self.setup = None;
         if page != Page::Network || self.activity.open {
             self.clear_network_panel();
         }
@@ -1530,6 +1543,7 @@ impl Shell {
 
     pub fn set_scope(&mut self, project: Option<String>, run: Option<String>, cx: &mut Context<Self>) {
         self.dismiss_transient_controls();
+        self.setup = None;
         self.stash_drafts(cx);
         let per_agent = matches!(self.page, Page::Overview | Page::Network | Page::Boxes);
         if self.page == Page::Accounts || (run.is_some() && !per_agent) {
@@ -8068,12 +8082,8 @@ impl Shell {
         if folders.is_empty() {
             return self.say("Only a folder can be a project.", cx);
         }
-        for folder in &folders {
-            live::add_project(folder);
-        }
-        self.live.poke.store(true, Ordering::Relaxed);
-        let name = std::path::Path::new(&folders[0]).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        self.say(if folders.len() == 1 { format!("Added {name}") } else { format!("Added {} projects", folders.len()) }, cx);
+        // A folder Coop is set up in joins the list; any other opens its setup first.
+        self.open_folders(folders, cx);
     }
 
     /// Takes a project off the list. Its folder is not touched, and adding it brings it back.
@@ -9676,6 +9686,14 @@ impl Shell {
                         d.child(div().ml(px(8.)).text_size(px(12.)).text_color(theme::amber()).child("Simulated"))
                     }),
             )
+            // The sample project was opened from the welcome page: this is the way back.
+            .when(self.visiting_demo, |d| {
+                d.child(
+                    button("leave-demo", "Leave the demo", false)
+                        .tooltip(tip("Close the sample project and return to this Mac's own projects."))
+                        .on_click(cx.listener(|this, _, window, cx| this.leave_demo(window, cx))),
+                )
+            })
     }
 }
 
@@ -9733,7 +9751,12 @@ impl Render for Shell {
                 .text_color(theme::body())
                 .child(viewer);
         }
+        // The welcome and a project's setup take the page's place, with no title bar of the
+        // usual kind; on a first launch there is no rail either.
+        let bare = self.bare(w);
+        let onboarding = bare || self.setup.is_some();
         let page = match self.page {
+            _ if onboarding => views::setup::render(self, w, cx).into_any_element(),
             Page::Overview => views::overview::render(self, w, window, cx).into_any_element(),
             Page::Needs => views::needs::render(self, w, cx).into_any_element(),
             Page::Tasks => views::tasks::render(self, w, window, cx).into_any_element(),
@@ -9780,7 +9803,7 @@ impl Render for Shell {
                     }
                 }),
             )
-            .child(self.rail(w, cx))
+            .when(!bare, |d| d.child(self.rail(w, cx)))
             .child({
                 let task_panel = self.page == Page::Tasks && views::tasks::has_detail(self, w);
                 let net_panel = self.page == Page::Network && views::network::has_side_panel(self, w);
@@ -9788,19 +9811,28 @@ impl Render for Shell {
                 let side = if task_panel || net_panel { PANEL_WIDTH } else { 0. };
                 // A drawer made to cover the page takes the page's place, title included.
                 let full = self.dock_full && (self.console.is_some() || self.agent_open.is_some());
-                div().flex_1().min_w_0().h_full().flex().flex_col().when(!full, |d| d.child(self.header(side, cx)).child(page)).child(
-                    div()
-                        .map(|d| if full { d.flex_1().min_h_0() } else { d.flex_none() })
-                        .flex()
-                        .flex_col()
-                        .mr(px(side))
-                        .children(self.agent_panel(w, window, cx))
-                        .children(self.console_panel(cx))
-                        .children(self.console_tabs(w, cx)),
-                )
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .when(!full, |d| d.when(!onboarding, |d| d.child(self.header(side, cx))).child(page))
+                    .child(
+                        div()
+                            .map(|d| if full { d.flex_1().min_h_0() } else { d.flex_none() })
+                            .flex()
+                            .flex_col()
+                            .mr(px(side))
+                            // A first launch has no project for an agent to talk about; the strip
+                            // appears there only with the sign-in or the build it holds.
+                            .children(self.agent_panel(w, window, cx).filter(|_| !bare))
+                            .children(self.console_panel(cx))
+                            .children(self.console_tabs(w, cx).filter(|_| !bare || self.console.is_some())),
+                    )
             })
             .children(self.stack_preview.clone().map(|v| div().absolute().top(px(300.)).left(px(560.)).child(v)))
-            .when(self.page == Page::Tasks, |d| {
+            .when(self.page == Page::Tasks && !onboarding, |d| {
                 d.children(views::tasks::open_detail(self, w, window, cx).map(|panel| {
                     side_panel("task-panel")
                         .on_drop(cx.listener(|this, dropped: &gpui::ExternalPaths, window, cx| {
@@ -9815,12 +9847,12 @@ impl Render for Shell {
             })
             // On Review the line between the list and what is open runs to the top of the window,
             // as the side panels of Tasks and Network do, instead of starting under the title.
-            .when(self.page == Page::Review && !views::review::wide(self, w), |d| {
+            .when(self.page == Page::Review && !onboarding && !views::review::wide(self, w), |d| {
                 d.child(div().absolute().top_0().left(px(RAIL + views::review::LIST_W - 1.)).w(px(1.)).h(px(72.)).bg(theme::rule()))
             })
             // A window too narrow for the page and a side panel shows the panel alone: the page
             // dims behind it, a press there closes the panel, and Tab stays in the panel.
-            .when(self.net_modal.get(), |d| {
+            .when(self.net_modal.get() && !onboarding, |d| {
                 d.child(
                     div()
                         .id("network-scrim")
@@ -9837,7 +9869,7 @@ impl Render for Shell {
                         })),
                 )
             })
-            .when(self.page == Page::Network && !self.activity.open, |d| {
+            .when(self.page == Page::Network && !onboarding && !self.activity.open, |d| {
                 let framed = |id: &'static str| side_panel(id).when_some(trap_focus(Trap::Panel).filter(|_| self.net_modal.get()), |d, focus| d.track_focus(&focus));
                 d.children(views::network::approval_panel(self, w, cx).map(|panel| framed("approval-panel").child(panel)))
                     .children(views::network::blocked_panel(self, w, cx).map(|panel| framed("blocked-panel").child(panel)))
@@ -9851,9 +9883,10 @@ impl Render for Shell {
                     toast.lasts().map(|secs| ((secs as f32 - age) / 0.3).clamp(0.0, 1.0)).unwrap_or(1.0)
                 };
                 let o = (age / 0.15).min(1.0) * fade;
+                let toast_left = if bare { 0. } else { RAIL };
                 let stays = toast.lasts().is_none();
                 d.child(
-                    div().absolute().bottom(px(16.) + px(dock)).left(px(RAIL)).right_0().px(px(24.)).flex().justify_center().child(
+                    div().absolute().bottom(px(16.) + px(dock)).left(px(toast_left)).right_0().px(px(24.)).flex().justify_center().child(
                         div()
                             .id("toast")
                             .occlude()

@@ -30,6 +30,24 @@ install: ## Build from source and install to ~/.local/bin/coop
 	@go build -trimpath -ldflags "$(LDFLAGS)" -o "$(HOME)/.local/bin/coop" .
 	@echo "installed $(HOME)/.local/bin/coop ($(VERSION)) — run 'coop build' to build the box image"
 
+# The desktop app (gui/) has its own Rust build. GPUI follows the newest stable Rust, so a
+# toolchain kept in ~/.cache/coop-gui/rust goes first when it is there.
+DESKTOP_ENV := PATH="$(HOME)/.cache/coop-gui/rust/bin:$(PATH)"
+
+desktop: ## Assemble the optimized desktop app in gui/target/dist/co-op.app without opening it (macOS)
+	@VERSION="$(VERSION)" gui/package.sh app
+
+desktop-test: ## Desktop unit tests, the window self-test on simulated data, and a packaged bundle that checks itself (macOS)
+	@cd gui && $(DESKTOP_ENV) cargo test --locked
+	@cd gui && $(DESKTOP_ENV) cargo build --locked && ./target/debug/coop-gui --selftest
+	@VERSION="$(VERSION)" gui/package.sh app
+
+desktop-dmg: ## Build the desktop disk image with an Applications shortcut, signed ad hoc for this Mac (macOS)
+	@VERSION="$(VERSION)" gui/package.sh dmg
+
+desktop-release: ## Sign, notarize, staple and verify the desktop disk image; needs VERSION=vX.Y.Z, CODESIGN_IDENTITY and notary credentials (macOS)
+	@VERSION="$(VERSION)" gui/package.sh release
+
 test: require-git-lfs ## Run unit tests (no container runtime needed)
 	@# -p 4 for the same reason as the race target: every package at once oversubscribes a laptop
 	@# until fixture guards and production grace periods expire in tests that pass alone.
@@ -530,6 +548,7 @@ help: ## List targets
 .PHONY: deadcode install-deadcode live-qualification
 .PHONY: install-npm npm-audit install-shellcheck install-trivy image-vuln build install test test-minimal-path cover fmt-check lint staticcheck-version install-staticcheck govulncheck-version vuln shellcheck snapshot doctor docs docs-check align rules-check build-all race check provider-scripted-e2e live-process-control provider-live-e2e provider-live-e2e-all provider-resume-live-e2e provider-resume-live-e2e-all provider-network-live-e2e provider-network-live-e2e-all provider-loop-live-e2e provider-loop-live-e2e-all provider-consult-live-e2e provider-consult-live-e2e-all acp-scripted-e2e acp-e2e review-writes-e2e native-roles-e2e skills-e2e mcp-e2e box-runtime-e2e task-channel-e2e private-folders-e2e ssh-channel-e2e ssh-access-e2e ssh-route-e2e network-runtime-e2e clean help
 .PHONY: provider-delegate-live-e2e-all provider-accounts-live-e2e-all
+.PHONY: desktop desktop-test desktop-dmg desktop-release
 .PHONY: check-local docs-tests bench-tools-test services-bench lifecycle-bench require-services-workspace
 .PHONY: full-gate trim-gate-cache check-static check-unit check-process check-race
 .PHONY: check-process-loop check-process-rest check-race-rest check-race-sessionsvc-1 check-race-sessionsvc-2

@@ -14,6 +14,9 @@ mod input;
 mod live;
 mod markdown;
 mod model;
+mod onboard;
+mod setup;
+mod shelltool;
 mod theme;
 mod ui;
 mod views;
@@ -46,6 +49,9 @@ actions!(
         GoNetwork,
         GoBoxes,
         GoAccounts,
+        OpenProject,
+        InstallCommand,
+        RemoveCommand,
         GoBack,
         GoForward,
         Dismiss,
@@ -98,6 +104,9 @@ fn menus_and_keys(cx: &mut App) {
     cx.on_action(|_: &ToggleList, cx| with_shell(cx, |shell, cx| shell.toggle_list(cx)));
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &CloseWindow, cx| cx.quit());
+    cx.on_action(|_: &OpenProject, cx| with_shell(cx, |shell, cx| shell.choose_project(cx)));
+    cx.on_action(|_: &InstallCommand, cx| with_shell(cx, |shell, cx| shell.install_command(cx)));
+    cx.on_action(|_: &RemoveCommand, cx| with_shell(cx, |shell, cx| shell.remove_command(cx)));
     cx.on_action(|_: &CopyDebugInfo, cx| with_shell(cx, |shell, cx| shell.copy_debug_info(cx)));
     cx.on_action(|_: &AskAgent, cx| with_shell(cx, |shell, cx| shell.ask_agent(cx)));
     cx.on_action(|_: &NextUnviewed, cx| {
@@ -145,6 +154,7 @@ fn menus_and_keys(cx: &mut App) {
         KeyBinding::new("cmd-j", AskAgent, None),
         KeyBinding::new("cmd-shift-u", NextUnviewed, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
+        KeyBinding::new("cmd-o", OpenProject, None),
         KeyBinding::new("cmd-1", GoOverview, None),
         KeyBinding::new("cmd-2", GoNeeds, None),
         KeyBinding::new("cmd-3", GoTasks, None),
@@ -173,10 +183,14 @@ fn menus_and_keys(cx: &mut App) {
     input::bind_keys(cx);
     cx.set_menus([
         Menu::new("co:op").items([
+            MenuItem::action("Install Command-Line Tool", InstallCommand),
+            MenuItem::action("Remove Command-Line Tool", RemoveCommand),
+            MenuItem::separator(),
             MenuItem::action("Close Window", CloseWindow),
             MenuItem::separator(),
             MenuItem::action("Quit co:op", Quit),
         ]),
+        Menu::new("File").items([MenuItem::action("Open Project…", OpenProject)]),
         Menu::new("View").items([
             MenuItem::action("Overview", GoOverview),
             MenuItem::action("Needs You", GoNeeds),
@@ -258,6 +272,7 @@ struct Args {
     tab: Option<String>,
     land_test: Option<String>,
     checks_test: Option<String>,
+    setup_test: Option<String>,
     open_box: Option<String>,
     hover_block: bool,
     /// For --shot: comments to place on diff rows, and the row whose comment field is open.
@@ -281,6 +296,7 @@ fn args() -> Args {
         comment_test: None,
         push_test: false,
         land: None,
+        setup_test: None,
         comments: Vec::new(),
         compose: None,
         tab: None,
@@ -339,6 +355,10 @@ fn args() -> Args {
             "--land-test" => match it.next() {
                 Some(fork) => a.land_test = Some(fork),
                 None => fail("--land-test takes a fork's name"),
+            },
+            "--setup-test" => match it.next() {
+                Some(dir) => a.setup_test = Some(dir),
+                None => fail("--setup-test takes a folder to set up"),
             },
             "--checks-test" => match it.next() {
                 Some(fork) => a.checks_test = Some(fork),
@@ -505,7 +525,7 @@ fn main() {
     let live = Arc::new(Shared::default());
     let demo = Arc::new(Shared::default());
     match args.mode {
-        Mode::Demo => demo::spawn(demo.clone()),
+        Mode::Demo => demo::spawn_once(demo.clone()),
         Mode::Live => live::spawn(live.clone(), args.projects.clone()),
     }
 
@@ -525,13 +545,14 @@ fn main() {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions { title: Some("co:op".into()), appears_transparent: true, traffic_light_position: Some(point(px(18.), px(18.))) }),
             window_min_size: Some(size(px(1180.), px(720.))),
-            show: args.shot.is_none() && !args.selftest && args.answer_test.is_none() && args.land_test.is_none() && args.comment_test.is_none() && !args.push_test && args.checks_test.is_none(),
-            focus: args.shot.is_none() && !args.selftest && args.answer_test.is_none() && args.land_test.is_none() && args.comment_test.is_none() && !args.push_test && args.checks_test.is_none(),
+            show: args.shot.is_none() && !args.selftest && args.answer_test.is_none() && args.land_test.is_none() && args.comment_test.is_none() && !args.push_test && args.checks_test.is_none() && args.setup_test.is_none(),
+            focus: args.shot.is_none() && !args.selftest && args.answer_test.is_none() && args.land_test.is_none() && args.comment_test.is_none() && !args.push_test && args.checks_test.is_none() && args.setup_test.is_none(),
             ..Default::default()
         };
         let (mode, page, shot, shot_after, open_task, selftest, scope, notify_test, answer_test) = (args.mode, args.page, args.shot.clone(), args.shot_after, args.open_task, args.selftest, args.scope.clone(), args.notify_test, args.answer_test.clone());
         let (land, tab, land_test, open_box, hover_block) = (args.land.clone(), args.tab.clone(), args.land_test.clone(), args.open_box.clone(), args.hover_block);
         let checks_test = args.checks_test.clone();
+        let setup_test = args.setup_test.clone();
         let (comments, compose, comment_test, push_test) = (args.comments.clone(), args.compose, args.comment_test.clone(), args.push_test);
         let window = cx.open_window(options, move |_, cx| cx.new(|cx| Shell::new(live, demo, mode, page, cx)));
         cx.on_window_closed(|cx, _| cx.quit()).detach();
@@ -556,6 +577,11 @@ fn main() {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 cx.update(|cx| cx.quit());
                 return;
+            }
+            if let Some(dir) = setup_test {
+                let ok = setup_for_real(window, dir, cx).await;
+                cx.update(|cx| cx.quit());
+                std::process::exit(if ok { 0 } else { 1 });
             }
             if let Some(fork) = checks_test {
                 let ok = land_for_real(window, fork, model::OpKind::Checks, cx).await;
@@ -690,6 +716,12 @@ fn main() {
             cx.background_executor().timer(Duration::from_secs_f32(shot_after)).await;
             if open_task {
                 let _ = window.update(cx, |shell, _, cx| shell.open_first_blocked(cx));
+                cx.background_executor().timer(Duration::from_millis(400)).await;
+            }
+            // COOP_GUI_SETUP shows one stage of a first launch: welcome, first, stopped, connect, review, prepare, ready or add.
+            #[cfg(feature = "shots")]
+            if let Ok(stage) = std::env::var("COOP_GUI_SETUP") {
+                let _ = window.update(cx, |shell, _, cx| shell.stage_setup(&stage, cx));
                 cx.background_executor().timer(Duration::from_millis(400)).await;
             }
             // COOP_GUI_TASKS sets up the Tasks page for a shot: "group=project,backlog,new,open=<title part>".
@@ -3170,6 +3202,55 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     send(cx, vec![]);
     let allowed = window.update(cx, |s, _, _| s.blocked.as_ref().is_some_and(|(_, host)| host == "registry.yarnpkg.com") && !s.activity.open).unwrap_or(false);
     check("Allow… on a blocked host opens the panel with that host's fix", allowed);
+
+    // The first launch, from a plan saved from a real project. Each stage's main button names
+    // the first thing still missing.
+    let stage = |cx: &mut gpui::AsyncApp, name: &'static str| {
+        window
+            .update(cx, |s, _, cx| {
+                s.stage_setup(name, cx);
+                let shared = s.shared().clone();
+                let w = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+                (s.welcome(&w), s.bare(&w), s.setup.as_ref().map(|setup| setup.step(&w)))
+            })
+            .unwrap_or((false, false, None))
+    };
+    let welcome = stage(cx, "welcome");
+    send(cx, vec![]);
+    snap(cx, "welcome");
+    check("a first launch shows the welcome page alone", welcome == (true, true, None));
+    let first = stage(cx, "first");
+    send(cx, vec![]);
+    snap(cx, "setup-first");
+    let stopped = stage(cx, "stopped");
+    let connect = stage(cx, "connect");
+    check(
+        "setup asks for the container runtime, then for it to run, then for an account",
+        first == (false, true, Some(onboard::Step::GetRuntime)) && stopped.2 == Some(onboard::Step::StartRuntime) && connect.2 == Some(onboard::Step::Connect),
+    );
+    let review = stage(cx, "review");
+    send(cx, vec![]);
+    snap(cx, "setup-review");
+    let shown = window.update(cx, |s, _, _| s.setup.as_ref().map(|s| (s.reviewing, s.open_rows().len() > 10))).ok().flatten();
+    // "Hide the files", on the Project files line.
+    click(cx, 1167., 368.);
+    send(cx, vec![]);
+    let hidden = window.update(cx, |s, _, _| s.setup.as_ref().map(|s| s.reviewing)).ok().flatten();
+    if !(review.2 == Some(onboard::Step::Write) && shown == Some((true, true)) && hidden == Some(false)) {
+        println!("setup review: stage {review:?}, shown {shown:?}, hidden {hidden:?}");
+    }
+    check("the files setup writes are shown with their content before they are written", review.2 == Some(onboard::Step::Write) && shown == Some((true, true)) && hidden == Some(false));
+    let prepare = stage(cx, "prepare");
+    let ready = stage(cx, "ready");
+    send(cx, vec![]);
+    snap(cx, "setup-ready");
+    check("written files leave the sandbox to prepare, and then the project opens", prepare.2 == Some(onboard::Step::Prepare) && ready.2 == Some(onboard::Step::Open));
+    // A second project is set up beside the others, and Back leaves the page.
+    let add = stage(cx, "add");
+    let _ = window.update(cx, |s, _, cx| s.setup_close(cx));
+    send(cx, vec![]);
+    let closed = window.update(cx, |s, _, _| s.setup.is_none()).unwrap_or(false);
+    check("another project's setup keeps the rail, and Back closes it", add == (false, false, Some(onboard::Step::Write)) && closed);
     println!("{}", if failed == 0 { "all checks passed".to_string() } else { format!("{failed} checks failed") });
     failed == 0
 }
@@ -3445,6 +3526,81 @@ async fn work_for_real(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> 
 /// Merges a real project's fork through the window: open it, read its
 /// review, run the merge, wait, and print what coop said. Meant for a
 /// throwaway project, because it changes the branch and deletes the fork.
+/// Sets a real folder up the way the setup page does: opens it, reads coop's plan and
+/// readiness, looks at the files, writes them, and checks coop then has nothing left to do.
+/// It signs in to nothing, builds nothing and does not add the project to the window's list.
+async fn setup_for_real(window: WindowHandle<Shell>, dir: String, cx: &mut gpui::AsyncApp) -> bool {
+    let wait = |_: &mut gpui::AsyncApp, what: &'static str, ready: fn(&onboard::Setup) -> bool| {
+        let window = window;
+        async move |cx: &mut gpui::AsyncApp| {
+            for _ in 0..120 {
+                let done = window.update(cx, |shell, _, _| shell.setup.as_ref().is_some_and(ready)).unwrap_or(false);
+                if done {
+                    return true;
+                }
+                cx.background_executor().timer(Duration::from_millis(250)).await;
+            }
+            println!("FAIL  {what} within 30 seconds");
+            false
+        }
+    };
+    let _ = window.update(cx, |shell, _, cx| shell.open_folders(vec![dir.clone()], cx));
+    if !wait(cx, "the plan and the readiness check did not arrive", |s| s.plan.is_some() && s.check.is_some())(cx).await {
+        let said = window.update(cx, |shell, _, _| shell.toast.as_ref().map(|t| t.text.to_string())).ok().flatten();
+        println!("the window said: {said:?}");
+        return false;
+    }
+    let first = window
+        .update(cx, |shell, _, _| {
+            let shared = shell.shared().clone();
+            let w = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            shell.setup.as_ref().map(|s| (s.step(&w), s.plan.as_ref().map(|p| (p.ready, p.files().count(), p.effects.len())), s.check.clone()))
+        })
+        .ok()
+        .flatten();
+    println!("opened: {first:?}");
+    let Some((_, Some((true, files, _)), _)) = first else {
+        println!("FAIL  the plan is not ready to write");
+        return false;
+    };
+    if files == 0 {
+        println!("FAIL  the plan lists no files");
+        return false;
+    }
+    let rows = window
+        .update(cx, |shell, _, cx| {
+            shell.setup_review(cx);
+            shell.setup.as_ref().map(|s| (s.reviewing, s.open_file.clone(), s.open_rows().len()))
+        })
+        .ok()
+        .flatten();
+    println!("review: {rows:?}");
+    if !matches!(rows, Some((true, Some(_), n)) if n > 0) {
+        println!("FAIL  the review shows no file content");
+        return false;
+    }
+    let _ = window.update(cx, |shell, _, cx| shell.setup_apply(cx));
+    if !wait(cx, "the files were not written and read back", |s| !s.applying && !s.planning && (s.apply_error.is_some() || s.plan.as_ref().is_some_and(|p| p.done())))(cx).await {
+        return false;
+    }
+    let after = window
+        .update(cx, |shell, _, _| {
+            let shared = shell.shared().clone();
+            let w = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            shell.setup.as_ref().map(|s| (s.step(&w), s.apply_error.clone(), s.plan.as_ref().is_some_and(|p| p.done())))
+        })
+        .ok()
+        .flatten();
+    println!("written: {after:?}");
+    let on_disk = std::path::Path::new(&dir).join(".agent/project.yaml").is_file() && std::path::Path::new(&dir).join("AGENTS.md").is_file();
+    if !matches!(after, Some((_, None, true))) || !on_disk {
+        println!("FAIL  setup did not finish: on disk {on_disk}");
+        return false;
+    }
+    println!("ok  the folder is set up");
+    true
+}
+
 async fn land_for_real(window: WindowHandle<Shell>, fork: String, kind: model::OpKind, cx: &mut gpui::AsyncApp) -> bool {
     let project = |cx: &mut gpui::AsyncApp| {
         let fork = fork.clone();

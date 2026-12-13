@@ -21,28 +21,74 @@ const MAX_PROJECTS: usize = 40;
 /// Finds a program the way a shell would, plus the places a window started
 /// from the Dock does not have on its PATH.
 pub fn find(program: &str) -> PathBuf {
+    // The app ships its own coop and history reader beside its binary. They are the ones it
+    // runs, whatever coop is on the PATH, so the window and its coop are always one version.
+    if matches!(program, "coop" | "coop-network-history")
+        && let Some(own) = bundled(program)
+    {
+        return own;
+    }
     let home = std::env::var("HOME").unwrap_or_default();
     let mut dirs: Vec<PathBuf> =
         std::env::var("PATH").unwrap_or_default().split(':').filter(|d| !d.is_empty()).map(PathBuf::from).collect();
-    for extra in [
+    dirs.extend(extra_dirs(&home).into_iter().map(PathBuf::from));
+    dirs.push("/usr/bin".into());
+    dirs.into_iter().map(|d| d.join(program)).find(|p| p.is_file()).unwrap_or_else(|| PathBuf::from(program))
+}
+
+/// The folder of the app's own programs, when it runs from an app bundle.
+pub fn bundle_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    (dir.ends_with("Contents/MacOS") && dir.parent()?.parent()?.extension()? == "app").then(|| dir.to_path_buf())
+}
+
+/// A program the app ships, by its place beside the app's binary. A released app always has it:
+/// there the path is returned even when the file is gone, so a damaged app fails and says so
+/// (`damaged`) and never runs a same-named program from somewhere else. The app `gui/run` builds
+/// for development has no coop of its own and uses the one on the PATH.
+fn bundled(program: &str) -> Option<PathBuf> {
+    let own = bundle_dir()?.join(program);
+    (own.is_file() || RELEASE).then_some(own)
+}
+
+/// A build made for release, which has no screenshot mode.
+pub const RELEASE: bool = !cfg!(feature = "shots");
+
+/// What is missing from a released app, in words for a notice, or `None` when it is whole.
+pub fn damaged() -> Option<String> {
+    if !RELEASE {
+        return None;
+    }
+    let dir = bundle_dir()?;
+    let missing: Vec<&str> = ["coop", "coop-network-history"].into_iter().filter(|p| !dir.join(p).is_file()).collect();
+    (!missing.is_empty())
+        .then(|| format!("This copy of the app is missing {}. Download the app again and replace this copy.", missing.join(" and ")))
+}
+
+/// Where Homebrew, OrbStack, Docker Desktop and coop install programs. A window opened from the
+/// Dock inherits none of them.
+fn extra_dirs(home: &str) -> Vec<String> {
+    vec![
         format!("{home}/.local/bin"),
         "/opt/homebrew/bin".into(),
         "/usr/local/bin".into(),
         format!("{home}/.orbstack/bin"),
-        "/usr/bin".into(),
-    ] {
-        dirs.push(extra.into());
-    }
-    dirs.into_iter().map(|d| d.join(program)).find(|p| p.is_file()).unwrap_or_else(|| PathBuf::from(program))
+        format!("{home}/.docker/bin"),
+        "/Applications/Docker.app/Contents/Resources/bin".into(),
+    ]
 }
 
-/// The PATH given to every command: the inherited one plus the places Homebrew,
-/// OrbStack and coop install to. A window opened from the Dock inherits almost
-/// none of these, and coop itself needs to find docker and git.
+/// The PATH given to every command: the app's own programs first, then the inherited one, then
+/// the places Homebrew, OrbStack, Docker Desktop and coop install to. coop itself needs to find
+/// docker and git, and a command typed in a terminal the app opens gets the app's coop.
 pub fn child_path() -> String {
     let home = std::env::var("HOME").unwrap_or_default();
     let mut path = std::env::var("PATH").unwrap_or_default();
-    for extra in [format!("{home}/.local/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into(), format!("{home}/.orbstack/bin")] {
+    if let Some(own) = bundle_dir().filter(|d| d.join("coop").is_file()) {
+        path = format!("{}:{path}", own.display());
+    }
+    for extra in extra_dirs(&home) {
         if !path.split(':').any(|p| p == extra) {
             path = format!("{path}:{extra}");
         }
@@ -185,6 +231,8 @@ struct Parts {
     focus: Vec<String>,
     boxes: Vec<BoxStat>,
     notes: Vec<(&'static str, String)>,
+    /// coop listed no project when the window opened.
+    fresh: bool,
 }
 
 impl Parts {
@@ -365,6 +413,7 @@ fn publish(parts: &Parts, w: &mut World) {
     });
     w.notes = parts.notes.iter().map(|n| n.1.clone()).collect();
     w.projects_interrupted = parts.notes.iter().any(|(source, _)| *source == "projects");
+    w.fresh = parts.fresh && parts.fixed_paths.is_empty();
     for p in &parts.projects {
         w.notes.extend(p.project.status_problems.iter().map(|problem| format!("{} · {problem}", p.project.name)));
         if p.history_stale {
@@ -1549,7 +1598,11 @@ pub struct BlockedHistory {
 }
 
 pub fn blocked_history() -> Option<BlockedHistory> {
-    let reader = std::env::current_exe().ok()?.with_file_name("coop-network-history");
+    let reader = match bundle_dir() {
+        Some(_) => find("coop-network-history"),
+        // Run straight from the build folder, the reader is beside the binary.
+        None => std::env::current_exe().ok()?.with_file_name("coop-network-history"),
+    };
     let data: Value = serde_json::from_str(&run(&reader, &[], None)?).ok()?;
     let mut sources = Vec::new();
     for row in data["runs"].as_array()? {
@@ -1709,7 +1762,9 @@ fn network_loop(live: Arc<Live>) {
                     parts.note("coop", None);
                 });
             } else {
-                live.update(|parts| parts.note("coop", Some("coop did not answer. Is it installed and on your PATH?".into())));
+                live.update(|parts| {
+                    parts.note("coop", Some(damaged().unwrap_or_else(|| "coop did not answer. Is it installed and on your PATH?".into())))
+                });
             }
         }
 
@@ -2428,8 +2483,21 @@ pub fn spawn(shared: Arc<Shared>, fixed: Vec<String>) {
     });
     let _ = LIVE.set(live.clone());
     if live.parts.lock().unwrap_or_else(|e| e.into_inner()).fixed_paths.is_empty() {
-        let live = live.clone();
-        std::thread::spawn(move || follow_all(live));
+        let follow = live.clone();
+        std::thread::spawn(move || follow_all(follow));
+        // The watch above prints a line per project and nothing for none, so whether this is a
+        // first launch is asked once, with a command that ends. A coop that does not answer
+        // counts as none too: the welcome page is where its problem is said.
+        let first = live.clone();
+        std::thread::spawn(move || {
+            let listed = run(&first.coop, &["status", "--json", "--all-projects"], std::env::var("HOME").ok().as_deref())
+                .and_then(|out| serde_json::from_str::<Value>(&out).ok())
+                .map(|v| list(&v, "projects").iter().filter(|p| is_project(&text(p, "project"))).count());
+            let (added, _) = chosen();
+            if listed.unwrap_or(0) == 0 && added.is_empty() {
+                first.update(|parts| parts.fresh = true);
+            }
+        });
     }
     for work in [accounts_loop as fn(Arc<Live>), network_loop, projects_loop, docker_loop, sample_loop] {
         let live = live.clone();

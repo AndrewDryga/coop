@@ -6,5 +6,6 @@ pub mod needs;
 pub mod network;
 pub mod overview;
 pub mod review;
+pub mod setup;
 pub mod tasks;
 pub mod timeline;

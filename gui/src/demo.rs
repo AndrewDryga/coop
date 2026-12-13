@@ -1310,6 +1310,12 @@ fn next_task(w: &mut World, project: &str, worker: Option<String>, rng: &mut Rng
     next
 }
 
+/// Starts the simulated world the first time it is asked for, and never twice.
+pub fn spawn_once(shared: Arc<Shared>) {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| spawn(shared));
+}
+
 pub fn spawn(shared: Arc<Shared>) {
     std::thread::spawn(move || {
         let mut rng = Rng(0x9E3779B97F4A7C15);

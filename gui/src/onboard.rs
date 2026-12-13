@@ -1,0 +1,614 @@
+//! The first launch and a new project's setup: opening a folder, the checks before an agent can
+//! run in it, the preview of what setup writes, and the simulated project a person can try
+//! first. `setup.rs` asks coop; this file is what the window does with the answers.
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use gpui::{ClipboardItem, Context, Window};
+
+use crate::live;
+use crate::model::World;
+use crate::setup::{self, Applied, Check, Choices, Plan, Runtime};
+use crate::ui::{Console, Mode, Page, Shell};
+
+/// One project being set up. Nothing here is saved: opening the folder again starts from what
+/// the folder holds then.
+pub struct Setup {
+    /// The project folder, as coop names it.
+    pub dir: String,
+    pub name: String,
+    pub choices: Choices,
+    pub plan: Option<Plan>,
+    pub plan_error: Option<String>,
+    pub planning: bool,
+    pub check: Option<Check>,
+    /// The file list and the diff are open.
+    pub reviewing: bool,
+    /// The file whose content is shown, by its path in the plan.
+    pub open_file: Option<String>,
+    pub applying: bool,
+    /// Why the last attempt to write the files did not finish.
+    pub apply_error: Option<String>,
+    /// The sign-in running in the console, with the agent it signs in to.
+    pub login: Option<(String, Arc<Console>)>,
+    /// The command preparing the sandbox, and whether one finished here.
+    pub prepare: Option<Arc<Console>>,
+    pub prepared: bool,
+    pub prepare_failed: bool,
+    /// The open file's rows, kept for the plan and file they were read from.
+    rows: std::cell::RefCell<Option<(String, Arc<Vec<crate::model::DiffRow>>)>>,
+    /// Where the open file's content is scrolled to.
+    pub scroll: gpui::UniformListScrollHandle,
+    /// A screenshot or test asked for the look of a Mac with no account signed in.
+    pub staged_signed_out: bool,
+    /// Counts plans asked for, so an answer to an older question is dropped.
+    asked: u64,
+    /// Told apart from another setup opened later for the same folder.
+    opened: u64,
+}
+
+/// What the setup page's main button does next.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Step {
+    /// Still reading the folder.
+    Reading,
+    InstallGit,
+    CreateRepository,
+    GetRuntime,
+    StartRuntime,
+    Connect,
+    /// Write the files, after looking at them.
+    Write,
+    Prepare,
+    Open,
+}
+
+impl Setup {
+    /// The accounts that are signed in, as "claude", from the window's own account list.
+    pub fn signed_in(&self, w: &World) -> Vec<String> {
+        if self.staged_signed_out {
+            return Vec::new();
+        }
+        Self::accounts(w)
+    }
+
+    fn accounts(w: &World) -> Vec<String> {
+        w.providers.iter().filter(|p| p.accounts.iter().any(|a| a.ok)).map(|p| p.name.to_lowercase()).collect()
+    }
+
+    /// The open file as diff rows: a new file is all added lines.
+    pub fn open_rows(&self) -> Arc<Vec<crate::model::DiffRow>> {
+        let (Some(plan), Some(path)) = (&self.plan, &self.open_file) else { return Arc::default() };
+        let key = format!("{}:{path}", plan.digest);
+        let mut kept = self.rows.borrow_mut();
+        if let Some((_, rows)) = kept.as_ref().filter(|(k, _)| *k == key) {
+            return rows.clone();
+        }
+        let rows = plan
+            .changes
+            .iter()
+            .find(|c| &c.path == path)
+            .map(|c| {
+                Arc::new(
+                    crate::model::parse_diff(&setup::diff_text(c), 4000)
+                        .rows
+                        .iter()
+                        .filter(|r| r.kind != crate::model::RowKind::File)
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .unwrap_or_default();
+        *kept = Some((key, rows.clone()));
+        rows
+    }
+
+    /// The first thing still missing, in the order a person has to do them.
+    pub fn step(&self, w: &World) -> Step {
+        let (Some(plan), Some(check)) = (&self.plan, &self.check) else {
+            return if self.plan_error.is_some() { Step::Write } else { Step::Reading };
+        };
+        if !check.git_installed {
+            return Step::InstallGit;
+        }
+        if !plan.ready {
+            return Step::CreateRepository;
+        }
+        match check.runtime {
+            Runtime::Missing => return Step::GetRuntime,
+            Runtime::Stopped => return Step::StartRuntime,
+            Runtime::Ready => {}
+        }
+        if self.signed_in(w).is_empty() {
+            return Step::Connect;
+        }
+        if !plan.done() {
+            return Step::Write;
+        }
+        if !self.prepared && check.image_built != Some(true) {
+            return Step::Prepare;
+        }
+        Step::Open
+    }
+}
+
+impl Shell {
+    /// The first launch: this Mac's coop lists no project and none was added here.
+    pub fn welcome(&self, w: &World) -> bool {
+        self.setup.is_none() && (self.staged_bare || (self.mode == Mode::Live && w.projects.is_empty() && w.fresh))
+    }
+
+    /// The window shows a page of its own with no rail: the welcome, or a first project's setup.
+    pub fn bare(&self, w: &World) -> bool {
+        self.welcome(w) || (self.setup.is_some() && (w.projects.is_empty() || self.staged_bare))
+    }
+
+    /// Opens folders as projects. One Coop already set up joins the list at once; any other
+    /// opens the setup page, where nothing is written until the person has seen it.
+    pub fn open_folders(&mut self, folders: Vec<String>, cx: &mut Context<Self>) {
+        for dir in folders {
+            let choices = Choices::default();
+            cx.spawn(async move |this, cx| {
+                let asked = dir.clone();
+                let plan = cx.background_executor().spawn(async move { setup::plan(&asked, &Choices::default()) }).await;
+                let _ = this.update(cx, |this, cx| match plan {
+                    Ok(plan) if plan.done() => this.add_ready_project(&plan.root, cx),
+                    Ok(plan) => this.open_setup(plan, choices, cx),
+                    Err(why) => this.warn(format!("{}: {why}", folder_name(&dir)), cx),
+                });
+            })
+            .detach();
+        }
+    }
+
+    fn add_ready_project(&mut self, root: &str, cx: &mut Context<Self>) {
+        live::add_project(root);
+        self.live.poke.store(true, Ordering::Relaxed);
+        let name = folder_name(root);
+        self.set_scope(Some(name.clone()), None, cx);
+        self.say(format!("Added {name}"), cx);
+    }
+
+    fn open_setup(&mut self, plan: Plan, choices: Choices, cx: &mut Context<Self>) {
+        // A second folder waits its turn: one setup at a time keeps every button's meaning plain.
+        if let Some(open) = self.setup.as_ref().filter(|s| s.dir != plan.root) {
+            return self.say(format!("Finish setting up {} first, then open {}.", open.name, folder_name(&plan.root)), cx);
+        }
+        self.setup_seq += 1;
+        self.dismiss_transient_controls();
+        self.setup = Some(Setup {
+            dir: plan.root.clone(),
+            name: folder_name(&plan.root),
+            choices,
+            plan: Some(plan),
+            plan_error: None,
+            planning: false,
+            check: None,
+            reviewing: false,
+            open_file: None,
+            applying: false,
+            apply_error: None,
+            login: None,
+            prepare: None,
+            prepared: false,
+            prepare_failed: false,
+            rows: Default::default(),
+            scroll: gpui::UniformListScrollHandle::new(),
+            staged_signed_out: false,
+            asked: 0,
+            opened: self.setup_seq,
+        });
+        self.setup_watch(cx);
+        cx.notify();
+    }
+
+    /// Shows a setup page from a plan and a check given as they are, for the screenshot and
+    /// self-test modes: nothing is asked of coop and nothing is polled.
+    #[cfg(feature = "shots")]
+    pub fn show_setup(&mut self, plan: Plan, check: Option<Check>, reviewing: bool, cx: &mut Context<Self>) {
+        self.setup_seq += 1;
+        let open_file = reviewing.then(|| plan.files().find(|c| c.after.is_some()).map(|c| c.path.clone())).flatten();
+        self.setup = Some(Setup {
+            dir: plan.root.clone(),
+            name: folder_name(&plan.root),
+            choices: Choices::default(),
+            plan: Some(plan),
+            plan_error: None,
+            planning: false,
+            check,
+            reviewing,
+            open_file,
+            applying: false,
+            apply_error: None,
+            login: None,
+            prepare: None,
+            prepared: false,
+            prepare_failed: false,
+            rows: Default::default(),
+            scroll: gpui::UniformListScrollHandle::new(),
+            staged_signed_out: false,
+            asked: 0,
+            opened: self.setup_seq,
+        });
+        cx.notify();
+    }
+
+    /// Puts the window in one stage of a first launch, from a plan saved from a real project:
+    /// welcome, first (no runtime, no account), stopped, connect, review, prepare, ready, or add
+    /// (a second project, beside the others).
+    #[cfg(feature = "shots")]
+    pub fn stage_setup(&mut self, stage: &str, cx: &mut Context<Self>) {
+        let Some(mut plan) = serde_json::from_str(include_str!("../fixtures/setup-plan.json")).ok().and_then(|v| setup::parse_plan(&v))
+        else {
+            return;
+        };
+        self.staged_bare = stage != "add";
+        let mut check = Check {
+            git_installed: true,
+            runtime: Runtime::Ready,
+            runtime_name: "docker".into(),
+            network: "filtered".into(),
+            prepare: vec!["coop".into(), "net".into(), "setup".into()],
+            ..Check::default()
+        };
+        match stage {
+            "welcome" => {
+                self.setup = None;
+                cx.notify();
+                return;
+            }
+            "first" => check.runtime = Runtime::Missing,
+            "stopped" => check.runtime = Runtime::Stopped,
+            "prepare" | "ready" => {
+                plan.initialized = true;
+                plan.changes.clear();
+                plan.effects.clear();
+            }
+            _ => {}
+        }
+        self.show_setup(plan, Some(check), matches!(stage, "review" | "add"), cx);
+        if let Some(s) = &mut self.setup {
+            s.prepared = stage == "ready";
+            s.staged_signed_out = matches!(stage, "first" | "stopped" | "connect");
+        }
+    }
+
+    /// While a setup is open: asks coop whether Git and the runtime are ready every few
+    /// seconds, so starting Docker or installing Git shows without a button press, and notices
+    /// when a sign-in or the sandbox preparation ends.
+    fn setup_watch(&mut self, cx: &mut Context<Self>) {
+        let Some(opened) = self.setup.as_ref().map(|s| s.opened) else { return };
+        cx.spawn(async move |this, cx| {
+            let mut accounts = None::<Vec<String>>;
+            loop {
+                let Ok(Some(dir)) = this.update(cx, |this, _| this.setup.as_ref().filter(|s| s.opened == opened).map(|s| s.dir.clone()))
+                else {
+                    return;
+                };
+                let check = cx.background_executor().spawn(async move { setup::check(&dir) }).await;
+                let ended = this.update(cx, |this, cx| {
+                    let signed_in = {
+                        let world = this.live.world.lock().unwrap_or_else(|e| e.into_inner());
+                        Setup::accounts(&world)
+                    };
+                    let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened) else { return true };
+                    if let Ok(check) = check {
+                        s.check = Some(check);
+                    }
+                    let exit = |c: &Arc<Console>| c.text.lock().unwrap_or_else(|e| e.into_inner()).exit;
+                    // A finished sign-in: the account list is read again, and the plan with it,
+                    // because the agents coop sets up are the ones signed in.
+                    let mut replan = false;
+                    if s.login.as_ref().is_some_and(|(_, c)| exit(c).is_some()) {
+                        s.login = None;
+                        this.live.poke.store(true, Ordering::Relaxed);
+                    }
+                    if accounts.as_ref() != Some(&signed_in) {
+                        replan = accounts.is_some() && s.choices.agents.is_none();
+                        accounts = Some(signed_in);
+                    }
+                    if let Some(code) = s.prepare.as_ref().and_then(exit) {
+                        s.prepare = None;
+                        (s.prepared, s.prepare_failed) = (code == 0, code != 0);
+                    }
+                    if replan {
+                        this.setup_replan(cx);
+                    }
+                    cx.notify();
+                    false
+                });
+                if !matches!(ended, Ok(false)) {
+                    return;
+                }
+                cx.background_executor().timer(Duration::from_millis(2500)).await;
+            }
+        })
+        .detach();
+    }
+
+    /// Asks coop for the plan again, with the choices as they are now.
+    pub fn setup_replan(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.setup.as_mut() else { return };
+        s.asked += 1;
+        s.planning = true;
+        let (dir, choices, asked, opened) = (s.dir.clone(), s.choices.clone(), s.asked, s.opened);
+        cx.spawn(async move |this, cx| {
+            let plan = cx.background_executor().spawn(async move { setup::plan(&dir, &choices) }).await;
+            let _ = this.update(cx, |this, cx| {
+                // An answer for another folder, or to a question asked before the last change.
+                let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened && s.asked == asked) else { return };
+                s.planning = false;
+                match plan {
+                    Ok(plan) => {
+                        if s.open_file.as_ref().is_some_and(|open| !plan.changes.iter().any(|c| &c.path == open)) {
+                            s.open_file = plan.files().find(|c| c.after.is_some()).map(|c| c.path.clone());
+                        }
+                        (s.plan, s.plan_error) = (Some(plan), None);
+                    }
+                    Err(why) => s.plan_error = Some(why),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn setup_toggle_agent(&mut self, agent: &str, cx: &mut Context<Self>) {
+        let Some(s) = self.setup.as_mut() else { return };
+        let mut chosen = s.choices.agents.clone().or_else(|| s.plan.as_ref().map(|p| p.agents.clone())).unwrap_or_default();
+        match chosen.iter().position(|a| a == agent) {
+            Some(at) => drop(chosen.remove(at)),
+            None => chosen.push(agent.to_string()),
+        }
+        s.choices.agents = Some(chosen);
+        self.setup_replan(cx);
+    }
+
+    pub fn setup_toggle_service(&mut self, service: &str, cx: &mut Context<Self>) {
+        let Some(s) = self.setup.as_mut() else { return };
+        match s.choices.services.iter().position(|a| a == service) {
+            Some(at) => drop(s.choices.services.remove(at)),
+            None => s.choices.services.push(service.to_string()),
+        }
+        self.setup_replan(cx);
+    }
+
+    /// The person agreed to make the folder a Git repository. It is created with the files.
+    pub fn setup_create_repository(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.setup.as_mut() else { return };
+        s.choices.git_init = true;
+        self.setup_replan(cx);
+    }
+
+    pub fn setup_review(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.setup.as_mut() else { return };
+        s.reviewing = !s.reviewing;
+        if s.reviewing && s.open_file.is_none() {
+            s.open_file = s.plan.as_ref().and_then(|p| p.files().find(|c| c.after.is_some()).map(|c| c.path.clone()));
+        }
+        cx.notify();
+    }
+
+    pub fn setup_show_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        if let Some(s) = self.setup.as_mut() {
+            s.open_file = Some(path.to_string());
+            cx.notify();
+        }
+    }
+
+    /// Writes the files of the plan on screen. Coop refuses when the folder changed since.
+    pub fn setup_apply(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.setup.as_mut() else { return };
+        let Some(plan) = s.plan.as_ref().filter(|_| !s.applying && !s.planning) else { return };
+        s.applying = true;
+        s.apply_error = None;
+        let (dir, digest, choices, opened) = (s.dir.clone(), plan.digest.clone(), s.choices.clone(), s.opened);
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_executor().spawn(async move { setup::apply(&dir, &digest, &choices) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened) else { return };
+                s.applying = false;
+                match done {
+                    Ok(Applied::Done) => {
+                        s.reviewing = false;
+                        // The repository exists now, so the choice is spent.
+                        s.choices.git_init = false;
+                        this.setup_replan(cx);
+                    }
+                    Ok(Applied::Stale(plan)) => {
+                        s.apply_error =
+                            Some("The folder changed since these files were shown, so nothing was written. Look at them again.".into());
+                        s.open_file = plan.files().find(|c| c.after.is_some()).map(|c| c.path.clone());
+                        (s.plan, s.reviewing) = (Some(*plan), true);
+                    }
+                    Ok(Applied::Differs(paths)) => {
+                        s.apply_error = Some(format!(
+                            "The files were written, and {} not what was shown: {}.",
+                            if paths.len() == 1 { "one is" } else { "some are" },
+                            paths.join(", ")
+                        ));
+                        this.setup_replan(cx);
+                    }
+                    Err(why) => s.apply_error = Some(why),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Signs in to an agent in the console, where its questions and its code can be read.
+    pub fn setup_connect(&mut self, agent: &str, cx: &mut Context<Self>) {
+        let Some(dir) = self.setup.as_ref().map(|s| s.dir.clone()) else { return };
+        if self.setup.as_ref().is_some_and(|s| s.login.is_some()) {
+            return;
+        }
+        let before = self.consoles.len();
+        self.console(
+            &format!("Sign in · {}", setup::agent_name(agent)),
+            &dir,
+            &["coop".to_string(), "login".into(), agent.to_string()],
+            false,
+            cx,
+        );
+        if let (Some(s), Some(console)) = (self.setup.as_mut(), self.consoles.get(before)) {
+            s.login = Some((agent.to_string(), console.clone()));
+        }
+    }
+
+    /// Opens the app that runs containers. The page notices by itself once it answers.
+    pub fn setup_start_runtime(&mut self, cx: &mut Context<Self>) {
+        let Some((name, path)) = setup::runtime_app() else { return };
+        match std::process::Command::new("/usr/bin/open").args(["-g", "-a", path]).spawn() {
+            Ok(_) => self.say(format!("Starting {name}"), cx),
+            Err(err) => self.warn(format!("Could not start {name}: {err}"), cx),
+        }
+    }
+
+    /// Asks macOS to install Apple's command line tools, which include Git.
+    pub fn setup_install_git(&mut self, cx: &mut Context<Self>) {
+        match std::process::Command::new("/usr/bin/xcode-select").arg("--install").spawn() {
+            Ok(_) => self.say("macOS is asking to install its developer tools, which include Git", cx),
+            Err(err) => self.warn(format!("Could not ask macOS to install Git: {err}"), cx),
+        }
+    }
+
+    /// Builds what the first run needs, in the console, so that run starts at once.
+    pub fn setup_prepare(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.setup.as_ref() else { return };
+        let Some(argv) = s.check.as_ref().map(|c| c.prepare.clone()).filter(|a| !a.is_empty() && s.prepare.is_none()) else { return };
+        let dir = s.dir.clone();
+        let before = self.consoles.len();
+        self.console("Prepare the sandbox", &dir, &argv, false, cx);
+        if let (Some(s), Some(console)) = (self.setup.as_mut(), self.consoles.get(before)) {
+            s.prepare = Some(console.clone());
+            s.prepare_failed = false;
+        }
+    }
+
+    /// The project joins the list and opens on its tasks, with a first one suggested.
+    pub fn setup_finish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.setup.take() else { return };
+        live::add_project(&s.dir);
+        self.live.poke.store(true, Ordering::Relaxed);
+        self.set_scope(Some(s.name.clone()), None, cx);
+        self.go(Page::Tasks, cx);
+        self.suggest_first_task(&s.name, window, cx);
+    }
+
+    /// Leaves the setup page. Files already written stay; nothing else was changed.
+    pub fn setup_close(&mut self, cx: &mut Context<Self>) {
+        if self.setup.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub fn copy_setup_prompt(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = self.setup.as_ref().map(|s| s.dir.clone()) else { return };
+        cx.write_to_clipboard(ClipboardItem::new_string(setup::agent_prompt(&dir)));
+        self.say("Copied. Paste it to a coding agent you already use.", cx);
+    }
+
+    /// Opens the new task form with a small first task that suits any project: it changes one
+    /// file, shows the whole path from a task to a reviewed change, and leaves instructions
+    /// every later agent reads.
+    pub fn suggest_first_task(&mut self, project: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = project;
+        self.start_task(window, cx);
+        let texts = [
+            "Describe how to build, test and run this project in AGENTS.md",
+            "Agents working here read AGENTS.md first. It does not yet say how this project is built, tested and run, so each agent has to work that out again.",
+            "AGENTS.md has a short section with the exact commands to install dependencies, build, run the tests and start the project, each checked by running it. Nothing else in the repository changes.",
+            "Read the README, the build files and the CI configuration. Run each command before writing it down, and say plainly which ones could not be run in the sandbox.",
+        ];
+        for (field, text) in self.create_inputs.clone().iter().zip(texts) {
+            field.update(cx, |i, cx| i.set_text(text, cx));
+        }
+        cx.notify();
+    }
+
+    /// Shows the simulated project in this window. The real sources idle while it is shown.
+    pub fn enter_demo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.switch_world(Mode::Demo, window, cx);
+    }
+
+    /// Returns from the simulated project to this Mac's real state.
+    pub fn leave_demo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.switch_world(Mode::Live, window, cx);
+    }
+
+    fn switch_world(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == mode {
+            return;
+        }
+        // What this window started stays with it: its consoles are closed as on quitting.
+        self.close_consoles(cx);
+        let (live, demo) = (self.live.clone(), self.demo.clone());
+        if mode == Mode::Demo {
+            crate::demo::spawn_once(demo.clone());
+        }
+        // A fresh window state for the other world, so no selection, draft or open panel of
+        // one is ever applied to the other.
+        window.replace_root(cx, |_, cx| {
+            let mut shell = Shell::new(live, demo, mode, Page::Overview, cx);
+            shell.visiting_demo = mode == Mode::Demo;
+            shell
+        });
+    }
+
+    /// Links `coop` on the PATH to the coop this app carries, for use in a terminal.
+    pub fn install_command(&mut self, cx: &mut Context<Self>) {
+        use crate::shelltool::{self, Installed};
+        let Some(own) = live::bundle_dir().map(|d| d.join("coop")).filter(|p| p.is_file()) else {
+            self.warn("This build of the app carries no coop of its own, so there is nothing to link.", cx);
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_executor()
+                .spawn(async move {
+                    let home = std::env::var("HOME").unwrap_or_default();
+                    shelltool::install(&own, &shelltool::folders(&home), &shelltool::shell_path())
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| match done {
+                Installed::Linked { at, on_path: true } => this.say(format!("The coop command is installed at {}. A new terminal window has it.", tilde(&at)), cx),
+                Installed::Linked { at, on_path: false } => {
+                    let dir = at.parent().map(tilde).unwrap_or_default();
+                    this.say(format!("The coop command is installed at {}. Add {dir} to your shell's PATH to use it.", tilde(&at)), cx)
+                }
+                Installed::Foreign { at } => this.warn(format!("Another coop is installed at {}. It was left as it is: remove it first to use this app's coop in a terminal.", tilde(&at)), cx),
+                Installed::Failed { at, why } => this.warn(format!("Could not install the coop command at {}: {why}", tilde(&at)), cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Removes the link `install_command` made, and nothing else.
+    pub fn remove_command(&mut self, cx: &mut Context<Self>) {
+        use crate::shelltool::{self, Removed};
+        let home = std::env::var("HOME").unwrap_or_default();
+        match shelltool::remove(&shelltool::folders(&home)) {
+            Removed::Unlinked { at } => self.say(format!("Removed the coop command from {}.", tilde(&at)), cx),
+            Removed::Foreign { at } => self.warn(format!("The coop at {} was not installed by this app, so it was left as it is.", tilde(&at)), cx),
+            Removed::Absent => self.say("This app's coop command is not installed.", cx),
+            Removed::Failed { at, why } => self.warn(format!("Could not remove {}: {why}", tilde(&at)), cx),
+        }
+    }
+}
+
+/// A path as a person writes it, with ~ for their home folder.
+fn tilde(path: &std::path::Path) -> String {
+    let shown = path.display().to_string();
+    match std::env::var("HOME") {
+        Ok(home) if !home.is_empty() && shown.starts_with(&format!("{home}/")) => format!("~{}", &shown[home.len()..]),
+        _ => shown,
+    }
+}
+
+pub fn folder_name(path: &str) -> String {
+    std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string())
+}
