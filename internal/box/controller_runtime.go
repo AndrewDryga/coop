@@ -162,6 +162,16 @@ func serviceComposeDefinition(ctx context.Context, file, workspace string, readO
 	return readValidatedCompose(file, workspace, readOnly)
 }
 
+// Never narrow the test process when applying service limits.
+func (g *ControllerRuntime) serviceConfig(cfg *config.Config) *config.Config {
+	if g.Runtime.ServiceMemoryBytes == 0 {
+		return cfg
+	}
+	service := cfg.Clone()
+	service.Memory = fmt.Sprint(g.Runtime.ServiceMemoryBytes)
+	return service
+}
+
 type controllerServicesKey struct{}
 type controllerServiceBudgetKey struct{}
 type controllerServiceJobKey struct{}

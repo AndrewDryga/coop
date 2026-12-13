@@ -13,6 +13,7 @@ type sessionCapabilities struct {
 	ServiceRelayVersions               []int `json:"service_relay_versions,omitempty"`
 	FleetWorkspaceInputVersions        []int `json:"fleet_workspace_input_versions,omitempty"`
 	ProjectServiceBudgetVersions       []int `json:"project_service_budget_versions,omitempty"`
+	ProjectServiceMemoryVersions       []int `json:"project_service_memory_versions,omitempty"`
 	ModelProxyVersions                 []int `json:"model_proxy_versions,omitempty"`
 	JobSpecVersions                    []int `json:"job_spec_versions"`
 	ProjectRuntimeVersions             []int `json:"project_runtime_versions,omitempty"`
@@ -70,6 +71,9 @@ func readCapabilities(ctx context.Context, api API) ([]workerproto.Capability, b
 	}
 	if proves(document.ProjectServiceBudgetVersions, 1) {
 		result = append(result, workerproto.Capability{Name: "project-service-budget", Version: "1"})
+	}
+	if proves(document.ProjectServiceMemoryVersions, 1) {
+		result = append(result, workerproto.Capability{Name: "project-service-memory", Version: "1"})
 	}
 	if proves(document.ProjectRuntimeVersions, 1) {
 		result = append(result, workerproto.Capability{Name: "project-runtime", Version: "1"})

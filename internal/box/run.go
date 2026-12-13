@@ -1982,7 +1982,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				serviceCtx = context.WithValue(serviceCtx, serviceCaseExposureKey{}, cfg.AllowCaseExposedSecrets)
 				serviceCtx = context.WithValue(serviceCtx, markServiceDefinitionKey{}, spec.SupervisorID != "")
 				if spec.ControllerRuntime != nil {
-					serviceCtx = context.WithValue(serviceCtx, controllerServicesKey{}, cfg)
+					serviceCtx = context.WithValue(serviceCtx, controllerServicesKey{}, spec.ControllerRuntime.serviceConfig(cfg))
 					serviceCtx = context.WithValue(serviceCtx, controllerServiceBudgetKey{}, spec.ControllerRuntime.Runtime.MaxServices)
 				}
 				started, err = startServicesFileContext(serviceCtx, rt, spec.Repo, cf, serviceOwner, serviceNetwork, runServiceLabels(spec, serviceOwner), io.Discard, &composeStderr, spec.RepoReadOnly, !sections.loop, nil, nil, privateRoots...)

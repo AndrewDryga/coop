@@ -196,7 +196,11 @@ provider account the same name on all workers. To allow three concurrent jobs on
 their reset. Each fallback and preset account holds a permit for the job&#39;s lifetime.</p>
 <p>Docker workers measure the daemon&#39;s CPU and memory. The worker holds back one quarter for the host.
 For Compose jobs set <code>runtime.max_services</code> to the number of services the job may start. The
-controller reserves the per-container limits for the agent and each allowed service. A normal
+controller reserves the box limits once and charges every allowed service. With a worker
+that advertises <code>project-service-memory:1</code>, set <code>runtime.service_memory_bytes</code> to grant each
+service a separate memory cap from 6 MiB through the box limit. The charge is the box cap
+plus the service count times that cap. Omitting the field charges the box limit for every
+container. The CPU and PID caps are the same for each container. A normal
 invitation waits for a machine report before offering jobs. An operator can explicitly admit a
 slot-only worker with <code>--slots-only</code>. That mode uses the worker&#39;s slot report for placement and
 accepts jobs without a Compose stack:</p>
@@ -1014,6 +1018,7 @@ use up one of those review attempts.</p>
 <p><code>GET /v1/capabilities</code> returns:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">JSON</p><pre class="code" role="region" aria-label="Health code example" tabindex="0" data-copy-source=""><code class="language-json">{
   &#34;project_service_budget_versions&#34;: [1],
+  &#34;project_service_memory_versions&#34;: [1],
   &#34;job_spec_versions&#34;: [2],
   &#34;project_runtime_versions&#34;: [1],
   &#34;job_preset_versions&#34;: [1],
@@ -1222,6 +1227,10 @@ version. If the connector can&#39;t verify a capability, it leaves it out of the
 <tr>
 <td><code>project-service-budget:1</code></td>
 <td><code>project_<wbr/>service_<wbr/>budget_<wbr/>versions: [1]</code></td>
+</tr>
+<tr>
+<td><code>project-service-memory:1</code></td>
+<td><code>project_<wbr/>service_<wbr/>memory_<wbr/>versions: [1]</code></td>
 </tr>
 <tr>
 <td><code>service-relay:1</code></td>

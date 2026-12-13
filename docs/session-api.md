@@ -70,7 +70,11 @@ their reset. Each fallback and preset account holds a permit for the job's lifet
 
 Docker workers measure the daemon's CPU and memory. The worker holds back one quarter for the host.
 For Compose jobs set `runtime.max_services` to the number of services the job may start. The
-controller reserves the per-container limits for the agent and each allowed service. A normal
+controller reserves the box limits once and charges every allowed service. With a worker
+that advertises `project-service-memory:1`, set `runtime.service_memory_bytes` to grant each
+service a separate memory cap from 6 MiB through the box limit. The charge is the box cap
+plus the service count times that cap. Omitting the field charges the box limit for every
+container. The CPU and PID caps are the same for each container. A normal
 invitation waits for a machine report before offering jobs. An operator can explicitly admit a
 slot-only worker with `--slots-only`. That mode uses the worker's slot report for placement and
 accepts jobs without a Compose stack:
@@ -835,6 +839,7 @@ use up one of those review attempts.
 ```json
 {
   "project_service_budget_versions": [1],
+  "project_service_memory_versions": [1],
   "job_spec_versions": [2],
   "project_runtime_versions": [1],
   "job_preset_versions": [1],
@@ -997,6 +1002,7 @@ version. If the connector can't verify a capability, it leaves it out of the nex
 | `project-secrets:1` | `project_secrets_versions: [1]` |
 | `fast-target:1` | `fast_target_versions: [1]` |
 | `project-service-budget:1` | `project_service_budget_versions: [1]` |
+| `project-service-memory:1` | `project_service_memory_versions: [1]` |
 | `service-relay:1` | `service_relay_versions: [1]` |
 | `fleet-workspace-input:1` | `fleet_workspace_input_versions: [1]` |
 | `model-proxy:1` | `model_proxy_versions: [1]` |

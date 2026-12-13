@@ -226,3 +226,19 @@ func TestCheckpointUpstreamCapabilityRequiresExactLiveProof(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceMemoryRequiresSeparateProof(t *testing.T) {
+	for _, pair := range []struct {
+		body  string
+		count int
+	}{
+		{`{"project_service_budget_versions":[1]}`, 1},
+		{`{"project_service_budget_versions":[1],"project_service_memory_versions":[1]}`, 2},
+		{`{"project_service_budget_versions":[1],"project_service_memory_versions":[2]}`, 1},
+	} {
+		got := LiveCapabilities(context.Background(), &capabilityAPI{response: json.RawMessage(pair.body)})
+		if len(got) != pair.count || (pair.count == 2 && (got[1].Name != "project-service-memory" || got[1].Version != "1")) {
+			t.Fatalf("%s returned %+v", pair.body, got)
+		}
+	}
+}

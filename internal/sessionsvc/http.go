@@ -309,6 +309,7 @@ type sessionCapabilitiesDTO struct {
 	ServiceRelayVersions               []int `json:"service_relay_versions,omitempty"`
 	FleetWorkspaceInputVersions        []int `json:"fleet_workspace_input_versions,omitempty"`
 	ProjectServiceBudgetVersions       []int `json:"project_service_budget_versions"`
+	ProjectServiceMemoryVersions       []int `json:"project_service_memory_versions"`
 	ModelProxyVersions                 []int `json:"model_proxy_versions,omitempty"`
 	JobSpecVersions                    []int `json:"job_spec_versions"`
 	ProjectRuntimeVersions             []int `json:"project_runtime_versions"`
@@ -409,6 +410,7 @@ func (h *sessionHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			ServiceRelayVersions:               relays,
 			FleetWorkspaceInputVersions:        inputs,
 			ProjectServiceBudgetVersions:       []int{1},
+			ProjectServiceMemoryVersions:       []int{1},
 			ModelProxyVersions:                 models,
 			JobSpecVersions:                    []int{2},
 			ProjectRuntimeVersions:             []int{1},

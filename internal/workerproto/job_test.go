@@ -458,3 +458,53 @@ func TestJobSpecEnforcesExistingSessionBounds(t *testing.T) {
 		})
 	}
 }
+
+// A five-service verification gave the test process 939 MiB and ran out of
+// memory twice. The box and service caps must be distinct, verified authority.
+func TestCountedServicesCanReserveLessMemoryThanTheTestBox(t *testing.T) {
+	spec := validJobSpec()
+	spec.RepositoryReadOnly = false
+	spec.Runtime = &JobRuntime{Version: 1, MaxServices: 5, Compose: ".agent/compose.yml", Environment: map[string]string{}}
+	spec.Resources.MemoryBytes = 2816 << 20
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := spec.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := func(s string) []byte { return []byte(strings.Replace(string(raw), `"max_services":5`, s, 1)) }
+	job, err := DecodeJobSpec(change(`"max_services":5,"service_memory_bytes":590558003`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := job.Digest(); err != nil || digest == got {
+		t.Fatal("service memory missing from digest", err)
+	}
+	for _, payload := range []string{`"service_memory_bytes":590558003`, `"max_services":5,"service_memory_bytes":0`, `"max_services":5,"service_memory_bytes":null`, `"max_services":5,"service_memory_bytes":6291455`, `"max_services":5,"service_memory_bytes":2952790017`} {
+		if _, err := DecodeJobSpec(change(payload)); err == nil {
+			t.Errorf("accepted %s", payload)
+		}
+	}
+}
+
+func TestMachineRequestChargesAllContainersAtTheirOwnLimits(t *testing.T) {
+	job := validJobSpec()
+	job.Resources.CPUMillis = 500
+	job.Resources.MemoryBytes = 2816 << 20
+	job.Runtime = &JobRuntime{Version: 1, MaxServices: 5, Compose: "services.yml", ServiceMemoryBytes: 590558003}
+	m := MachineCapacity{CPUMillis: 3000, MemoryBytes: 7820802048}
+	r := job.MachineRequest(m)
+	if r.MemoryBytes != (2816<<20)+5*590558003 || r.CPUMillis != 3000 {
+		t.Fatalf("split stack = %+v", r)
+	}
+	job.Runtime.ServiceMemoryBytes = 0
+	if got := job.MachineRequest(m); got.MemoryBytes != 6*job.Resources.MemoryBytes {
+		t.Fatalf("original counted job = %+v", got)
+	}
+	job.Runtime.MaxServices = 0
+	if got := job.MachineRequest(m); got.MemoryBytes != m.MemoryBytes {
+		t.Fatalf("uncounted job = %+v", got)
+	}
+}

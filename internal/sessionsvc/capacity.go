@@ -233,17 +233,7 @@ func (s *Service) lockRuntimeCapacity(ctx context.Context, id string, worker boo
 				unlock()
 				return nil, err
 			}
-			request = job.Resources
-			if job.Runtime != nil && job.Runtime.Compose != "" {
-				if job.Runtime.MaxServices > 0 {
-					request.CPUMillis *= 1 + job.Runtime.MaxServices
-					request.MemoryBytes *= int64(1 + job.Runtime.MaxServices)
-				} else {
-					// A previously accepted job has no portable sidecar count.
-					request.CPUMillis = int(machine.CPUMillis)
-					request.MemoryBytes = machine.MemoryBytes
-				}
-			}
+			request = job.MachineRequest(*machine)
 			if int64(request.CPUMillis) > machine.CPUMillis || request.MemoryBytes > machine.MemoryBytes {
 				unlock()
 				return nil, fmt.Errorf("job exceeds worker machine budget")

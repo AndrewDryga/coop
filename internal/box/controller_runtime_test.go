@@ -362,3 +362,16 @@ func TestControllerServiceCatalogUsesOnlyDeclaredTCPPorts(t *testing.T) {
 		t.Fatalf("unexpected service catalog: %+v, %v", services, err)
 	}
 }
+
+func TestServiceCapLeavesTheBoxBudgetAlone(t *testing.T) {
+	cfg := &config.Config{Memory: "2952790016", CPUs: "0.5", Pids: "4096"}
+	grant := ControllerRuntime{Runtime: &workerproto.JobRuntime{MaxServices: 5, ServiceMemoryBytes: 590558003}}
+	service := grant.serviceConfig(cfg)
+	if service.Memory != "590558003" || cfg.Memory != "2952790016" || service.CPUs != cfg.CPUs || service.Pids != cfg.Pids {
+		t.Fatal("incorrect service or box budget")
+	}
+	grant.Runtime.ServiceMemoryBytes = 0
+	if grant.serviceConfig(cfg).Memory != cfg.Memory {
+		t.Fatal("old cap changed")
+	}
+}

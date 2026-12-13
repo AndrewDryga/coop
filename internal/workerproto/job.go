@@ -47,11 +47,12 @@ type JobSpec struct {
 // paths select the shared toolchain or no services. Environment contains project defaults, below
 // review overrides and controller-enforced values; repository policy cannot widen this grant.
 type JobRuntime struct {
-	MaxServices int               `json:"max_services,omitempty"`
-	Version     int               `json:"version"`
-	Dockerfile  string            `json:"dockerfile"`
-	Compose     string            `json:"compose"`
-	Environment map[string]string `json:"environment"`
+	ServiceMemoryBytes int64             `json:"service_memory_bytes,omitempty"`
+	MaxServices        int               `json:"max_services,omitempty"`
+	Version            int               `json:"version"`
+	Dockerfile         string            `json:"dockerfile"`
+	Compose            string            `json:"compose"`
+	Environment        map[string]string `json:"environment"`
 }
 
 // The host-parent relay carries one runtime document. Bound encoded project defaults so every
@@ -59,6 +60,9 @@ type JobRuntime struct {
 const maxProjectEnvironmentBytes = 64 << 10
 
 func (r JobRuntime) Validate() error {
+	if r.ServiceMemoryBytes != 0 && (r.MaxServices < 1 || r.ServiceMemoryBytes < 6<<20 || r.ServiceMemoryBytes > 1<<40) {
+		return errors.New("invalid project service memory limit")
+	}
 	if r.Version != 1 || r.MaxServices < 0 || r.MaxServices > 64 || r.MaxServices > 0 && r.Compose == "" || !validJobRuntimePath(r.Dockerfile) || !validJobRuntimePath(r.Compose) || !validJobEnvironment(r.Environment) {
 		return errors.New("invalid job project runtime")
 	}
@@ -260,8 +264,15 @@ func requireJobFields(document []byte) error {
 		}
 	}
 	if raw, ok := root["runtime"]; ok {
-		if _, err := object(raw, []string{"version", "dockerfile", "compose", "environment"}, "max_services"); err != nil {
+		runtime, err := object(raw, []string{"version", "dockerfile", "compose", "environment"}, "max_services", "service_memory_bytes")
+		if err != nil {
 			return fmt.Errorf("job runtime: %w", err)
+		}
+		if value, present := runtime["service_memory_bytes"]; present {
+			var limit int64
+			if json.Unmarshal(value, &limit) != nil || limit <= 0 {
+				return errors.New("invalid project service memory")
+			}
 		}
 	}
 	if _, ok := root["source"]; !ok {
@@ -448,7 +459,7 @@ func (s JobSpec) Validate() error {
 			return err
 		}
 	}
-	if s.Runtime != nil && (s.Source == nil || s.RepositoryReadOnly || s.Runtime.Validate() != nil) {
+	if s.Runtime != nil && (s.Source == nil || s.RepositoryReadOnly || s.Runtime.Validate() != nil || s.Runtime.ServiceMemoryBytes > s.Resources.MemoryBytes) {
 		return errors.New("job project runtime requires a writable source and valid setup")
 	}
 	if len(s.Companions) > 32 {
@@ -508,6 +519,29 @@ func validJobCheck(check JobCheck) bool {
 		}
 	}
 	return true
+}
+
+// MachineRequest reserves the box once and all allowed services. A job without a
+// separate service cap still grants each container the full box allowance.
+func (s JobSpec) MachineRequest(machine MachineCapacity) JobResources {
+	request := s.Resources
+	if s.Runtime == nil || s.Runtime.Compose == "" {
+		return request
+	}
+	count := s.Runtime.MaxServices
+	if count == 0 {
+		// Previously frozen jobs without a portable count occupy the whole machine.
+		request.CPUMillis = int(machine.CPUMillis)
+		request.MemoryBytes = machine.MemoryBytes
+		return request
+	}
+	service := s.Runtime.ServiceMemoryBytes
+	if service == 0 {
+		service = request.MemoryBytes
+	}
+	request.CPUMillis *= 1 + count
+	request.MemoryBytes += int64(count) * service
+	return request
 }
 
 func (r JobResources) Valid() bool {

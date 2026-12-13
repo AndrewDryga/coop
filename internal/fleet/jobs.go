@@ -313,8 +313,11 @@ func place(tx *sql.Tx, w workerproto.WorkerHello) error {
 	}
 	var reserved, active int
 	var reservedCPU, reservedMemory, pendingCPU, pendingMemory int64
-	const containers = "(1+coalesce(json_extract(CAST(spec AS TEXT),'$.runtime.max_services'),0))"
-	if err := tx.QueryRow(`WITH claims AS (SELECT stage IN ('creating','operation','session','starting') AS pending,json_extract(CAST(spec AS TEXT),'$.resources.cpu_millis')*`+containers+` AS cpu,json_extract(CAST(spec AS TEXT),'$.resources.memory_bytes')*`+containers+` AS memory FROM jobs WHERE worker=? AND stage IN `+occupied+`) SELECT count(*),coalesce(sum(pending),0),coalesce(sum(cpu),0),coalesce(sum(memory),0),coalesce(sum(cpu*pending),0),coalesce(sum(memory*pending),0) FROM claims`, w.ID).Scan(&reserved, &active, &reservedCPU, &reservedMemory, &pendingCPU, &pendingMemory); err != nil {
+	const services = "coalesce(json_extract(CAST(spec AS TEXT),'$.runtime.max_services'),0)"
+	const containers = "(1+" + services + ")"
+	const boxMemory = "json_extract(CAST(spec AS TEXT),'$.resources.memory_bytes')"
+	const stackMemory = "(" + boxMemory + "+" + services + "*coalesce(json_extract(CAST(spec AS TEXT),'$.runtime.service_memory_bytes')," + boxMemory + "))"
+	if err := tx.QueryRow(`WITH claims AS (SELECT stage IN ('creating','operation','session','starting') AS pending,json_extract(CAST(spec AS TEXT),'$.resources.cpu_millis')*`+containers+` AS cpu,`+stackMemory+` AS memory FROM jobs WHERE worker=? AND stage IN `+occupied+`) SELECT count(*),coalesce(sum(pending),0),coalesce(sum(cpu),0),coalesce(sum(memory),0),coalesce(sum(cpu*pending),0),coalesce(sum(memory*pending),0) FROM claims`, w.ID).Scan(&reserved, &active, &reservedCPU, &reservedMemory, &pendingCPU, &pendingMemory); err != nil {
 		return err
 	}
 	if reserved >= w.Capacity.TurnSlotsTotal || active >= w.Capacity.TurnSlotsFree {
@@ -350,16 +353,17 @@ func place(tx *sql.Tx, w workerproto.WorkerHello) error {
 	}
 	err = tx.QueryRow(`SELECT id,spec FROM jobs j WHERE stage='queued' AND pool=?
 		AND json_extract(CAST(spec AS TEXT),'$.resources.cpu_millis')*`+containers+`<=?
-		AND json_extract(CAST(spec AS TEXT),'$.resources.memory_bytes')*`+containers+`<=?
+		AND `+stackMemory+`<=?
 		AND (json_extract(CAST(spec AS TEXT),'$.runtime.max_services') IS NULL OR ?)
 		AND (json_extract(CAST(spec AS TEXT),'$.runtime.max_services') IS NULL OR ?)
+		AND (json_extract(CAST(spec AS TEXT),'$.runtime.service_memory_bytes') IS NULL OR ?)
 		AND json_extract(CAST(spec AS TEXT),'$.model_credentials') IS NULL
 		AND NOT EXISTS (SELECT 1 FROM job_accounts a WHERE a.job=j.id AND a.account NOT IN (SELECT value FROM json_each(?)))
 		AND (json_type(CAST(spec AS TEXT),'$.runtime') IS NULL OR ?)
 		AND (json_type(CAST(spec AS TEXT),'$.preset') IS NULL OR ?)
 		AND (? OR NOT EXISTS (SELECT 1 FROM json_each(CAST(spec AS TEXT),'$.targets') WHERE value LIKE '%+fast@%') AND NOT EXISTS (SELECT 1 FROM json_each(CAST(spec AS TEXT),'$.preset.roles') roles,json_each(roles.value,'$.targets') targets WHERE targets.value LIKE '%+fast@%'))
 		AND NOT EXISTS (`+blockedAccounts+`)
-		ORDER BY j.rowid LIMIT 1`, w.WorkspaceRef, cpu, memory, w.Capacity.Machine != nil, has("project-service-budget", "1"), string(accounts), has("project-runtime", "1"), has("job-preset", "1"), has("fast-target", "1"), time.Now().Unix()).Scan(&id, &doc)
+		ORDER BY j.rowid LIMIT 1`, w.WorkspaceRef, cpu, memory, w.Capacity.Machine != nil, has("project-service-budget", "1"), has("project-service-memory", "1"), string(accounts), has("project-runtime", "1"), has("job-preset", "1"), has("fast-target", "1"), time.Now().Unix()).Scan(&id, &doc)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
