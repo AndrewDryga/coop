@@ -26,14 +26,16 @@ Build *to* them, then *check the diff against them*.
 
 ## 1. Prepare
 - Set the runtime's persistent goal/tracker when it exists: do not stop until every scoped task is
-  committed and archived or properly blocked, and both `00_todo/` and `10_in_progress/` are empty.
+  committed and archived or properly blocked, `10_in_progress/` is empty, and `00_todo/` holds no
+  task that can start. A task that waits on another task or on a future `not_before:` time is
+  skipped: it stays in `00_todo/` and does not hold the sweep.
 - Read `AGENTS.md` in full (the gate **and** the contract), `.agent/tasks/README.md`,
   and the `.agent/kb/rules/README.md` index (open a rule card only when a task touches its scope).
   In a box that offers the `coop-tasks` tools, call `tasks_list`; if `coop` is on PATH, run
   `coop tasks`; otherwise inspect the queue state directories directly
   to announce the open `00_todo/` count.
 
-## 2. The loop — claim the next task, repeat until 00_todo/ and 10_in_progress/ are empty
+## 2. The loop — claim the next task, repeat until no task can start and 10_in_progress/ is empty
 1. **Claim** — in a box with the `coop-tasks` tools, call `tasks_claim`; if `coop` is on PATH, run
    `coop tasks claim <id>`; otherwise move the task folder from `00_todo/` to the existing
    `10_in_progress/` directory yourself. Do this *first*, so a
@@ -78,9 +80,11 @@ Build *to* them, then *check the diff against them*.
    the current task.
 
 ## 3. Finish
-- When `00_todo/` and `10_in_progress/` are empty, run a completeness pass: re-check every task
+- When `10_in_progress/` is empty and every task left in `00_todo/` is waiting, run a
+  completeness pass: re-check every task
   you moved to `99_done/` against `git log` —
   relevant checks/review green *and* a commit exists. Run pending campaign-wide checks before
   declaring the requested outcome finished. Reopen anything that doesn't hold up with
   `coop tasks claim <id>` when available, or move it back to `10_in_progress/`, and go again.
-- Report: tasks shipped, anything parked in the backlog or `50_blocked/`, gate status.
+- Report: tasks shipped, anything parked in the backlog or `50_blocked/`, each task skipped
+  because it waits and what it waits for, gate status.

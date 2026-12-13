@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- The `/sweep` skill and `AGENTS.md` now say a sweep is finished when no todo task can start and nothing is in progress. A task that waits on another task or on a future `not_before:` time is skipped and named in the report. Before, the text said to continue until `00_todo/` was empty, which a waiting task never allows. The Stop hook already skipped such tasks.
 - A final review or final verification that runs in parts keeps the number of parts its first part named. Before, a part planned right at the prompt limit no longer fit once an earlier part reopened a task, so the banners read `Part 1 of 2`, then `Part 2 of 3`. The first split now leaves 4 KB free in each part, and later parts keep the planned count while they fit. The total still grows when a later prompt outgrows its part.
 - Closing, blocking or reopening a task now replaces a `Status` or `Next action` value in `state.md` that wraps over several lines as a whole. Before, only its first line changed, so a closed task read `Next action: none` followed by the rest of the old sentence. A paragraph, list or heading after the value stays.
 - `coop usage` now prices requests of Codex's automatic approval reviewer (`codex-auto-review`) instead of counting them as unpriced, which made the whole 30-day estimate `partial`. OpenAI publishes no price for that name, so co:op uses the GPT-5.6 Luna rates: Codex runs that model for the same review on an API key.
