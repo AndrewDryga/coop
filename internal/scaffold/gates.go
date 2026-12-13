@@ -68,6 +68,33 @@ func Toolchains(repo string, langs []string) []Toolchain {
 	return out
 }
 
+// PinTools adds pins, lines such as "golang 1.26.5", to the project's .tool-versions, creating
+// the file when there is none. The write stays inside repo.
+func PinTools(repo string, pins []string) error {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	old, err := readRegular(root, ".tool-versions", ".tool-versions")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	text := strings.Join(pins, "\n") + "\n"
+	if len(old) > 0 && !strings.HasSuffix(string(old), "\n") {
+		text = "\n" + text
+	}
+	file, err := root.OpenFile(".tool-versions", os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := file.WriteString(text); err != nil {
+		file.Close()
+		return err
+	}
+	return file.Close()
+}
+
 // goVersion is the Go release go.mod names, the way asdf installs it: its toolchain line, else
 // its go line. Go 1.21 and later number every release x.y.z, so a bare "go 1.26" there means
 // 1.26.0. A box can write go.mod, so anything but plain digits and dots names nothing.

@@ -2050,10 +2050,13 @@ PREVIEW, FOR ANOTHER PROGRAM
   --plan --json            print the changes setup would make; writes nothing
   --apply &lt;digest&gt; --json  make the changes of the plan with that digest
   --git-init               with --plan or --apply: create the Git repository
+  --pin-tools              with --plan or --apply: add the project&#39;s languages
+                           to .tool-versions and build the box from it
   --check --json           print whether Git, the container runtime and the
                            box image are ready; changes nothing
 
-  Pass the same --agents, --services and --stack to --apply as to --plan.
+  Pass the same --agents, --services, --stack, --git-init and --pin-tools to
+  --apply as to --plan.
   If the project or the options changed since the plan, --apply writes
   nothing and prints the new plan.</code></pre></div></section><section class="doc-section reference-section" id="coop-build-build-the-coop-box-image"><h2>coop build: build the Coop box image</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop build: build the Coop box image code example" tabindex="0"><code>Usage:
   coop build [--egress &lt;mode&gt;]

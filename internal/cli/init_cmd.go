@@ -144,6 +144,9 @@ func (a *app) cmdInit(args []string) (int, error) {
 		case "--git-init":
 			preview.gitInit = true
 			continue
+		case "--pin-tools":
+			preview.pinTools = true
+			continue
 		}
 		if v, n, ok, e := flagValue(args, i, "--apply"); ok {
 			if e != nil {
@@ -212,7 +215,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 		if !agentsSet {
 			agentDirs = scaffoldAgentSet(a.cfg)
 		}
-		return a.initPreview(repo, preview, initChoices{stack: stack, agentDirs: agentDirs, services: services, gitInit: preview.gitInit})
+		return a.initPreview(repo, preview, initChoices{stack: stack, agentDirs: agentDirs, services: services, gitInit: preview.gitInit, pinTools: preview.pinTools})
 	}
 	// `coop init --services` on its own is a request to ADD services to a project that already
 	// exists. It writes nothing else, asks nothing else, and starts nothing.

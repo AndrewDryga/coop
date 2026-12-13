@@ -307,6 +307,18 @@ fn files_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
     )
 }
 
+/// The languages the agents' box cannot build yet, with coop's offer to add them. `None` when
+/// the box has what the project needs.
+fn tools_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
+    if s.choices.pin_tools {
+        let detail = "Added to .tool-versions together with the project files. The box is built from that file.";
+        return Some(row(Mark::Todo, "Languages for the agents' box", detail, Vec::new()));
+    }
+    let (title, detail) = s.plan.as_ref()?.tools_question.clone()?;
+    let add = button("setup-pin-tools", "Add to the box", false).on_click(cx.listener(|this, _, _, cx| this.setup_pin_tools(cx)));
+    Some(row(Mark::Todo, title, detail, vec![add.into_any_element()]))
+}
+
 fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
     let ready = s.prepared || s.check.as_ref().is_some_and(|c| c.image_built == Some(true));
     if ready {
@@ -685,6 +697,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .child(account_row(s, w, cx))
                 .child(divider())
                 .child(files_row(s, cx))
+                .children(tools_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .child(divider())
                 .child(sandbox_row(s, w, cx)),
         )

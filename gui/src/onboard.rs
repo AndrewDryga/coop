@@ -268,7 +268,7 @@ impl Shell {
     pub fn stage_setup(&mut self, _stage: &str, _cx: &mut Context<Self>) {}
 
     /// Puts the window in one stage of a first launch, from a plan saved from a real project:
-    /// welcome, first (no runtime, no account), stopped, connect, review, prepare, ready, or add
+    /// welcome, first (no runtime, no account), stopped, connect, tools, review, prepare, ready, or add
     /// (a second project, beside the others).
     #[cfg(feature = "shots")]
     pub fn stage_setup(&mut self, stage: &str, cx: &mut Context<Self>) {
@@ -293,6 +293,10 @@ impl Shell {
             }
             "first" => check.runtime = Runtime::Missing,
             "stopped" => check.runtime = Runtime::Stopped,
+            "tools" => {
+                let detail = "The box has no Go toolchain. Coop can add golang 1.27.0 to .tool-versions and build the box from it.";
+                plan.tools_question = Some(("Agents cannot build Go in this project's box".into(), detail.into()));
+            }
             "prepare" | "ready" => {
                 plan.initialized = true;
                 plan.changes.clear();
@@ -416,6 +420,14 @@ impl Shell {
         self.setup_replan(cx);
     }
 
+    /// The person agreed to add the project's languages to the agents' box. The pin is written
+    /// with the project files, so it shows in the same review.
+    pub fn setup_pin_tools(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.setup.as_mut() else { return };
+        s.choices.pin_tools = true;
+        self.setup_replan(cx);
+    }
+
     pub fn setup_review(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.setup.as_mut() else { return };
         s.reviewing = !s.reviewing;
@@ -449,6 +461,7 @@ impl Shell {
                         s.reviewing = false;
                         // The repository exists now, so the choice is spent.
                         s.choices.git_init = false;
+                        s.choices.pin_tools = false;
                         this.setup_replan(cx);
                     }
                     Ok(Applied::Stale(plan)) => {

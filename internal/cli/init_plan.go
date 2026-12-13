@@ -42,6 +42,10 @@ type initChoices struct {
 	agentDirs []string
 	services  []string
 	gitInit   bool
+	// pinTools asks setup to pin the toolchains the box lacks; pins are the lines it adds to
+	// .tool-versions, worked out from the project and never from the mirror.
+	pinTools bool
+	pins     []string
 }
 
 // initDone is what setup wrote that its report names.
@@ -53,6 +57,15 @@ type initDone struct {
 // scaffoldProject makes every change `coop init` makes inside the project folder.
 func (a *app) scaffoldProject(repo string, c initChoices) (initDone, error) {
 	var done initDone
+	if len(c.pins) > 0 {
+		if err := scaffold.PinTools(repo, c.pins); err != nil {
+			return done, err
+		}
+		if c.stack == "" {
+			// The pins install nothing by themselves: the asdf box is what reads them.
+			c.stack = "asdf"
+		}
+	}
 	notices, err := scaffold.Init(repo, c.stack, c.langs, c.agentDirs, c.services...)
 	done.notices = notices
 	if err != nil {
@@ -103,6 +116,7 @@ type initPreview struct {
 	apply     string
 	json      bool
 	gitInit   bool
+	pinTools  bool
 }
 
 func (p initPreview) active() bool { return p.plan || p.readiness || p.apply != "" }
@@ -112,14 +126,14 @@ func (p initPreview) check(servicesChooser bool) error {
 		return &ui.UsageError{Headline: headline, Rows: [][2]string{{"Fix:", fix}, {"Preview setup:", "coop init --plan --json"}}}
 	}
 	switch {
-	case !p.active() && (p.json || p.gitInit):
-		return usage("--json and --git-init work only with --plan or --apply", "Add --plan, or remove the option.")
+	case !p.active() && (p.json || p.gitInit || p.pinTools):
+		return usage("--json, --git-init and --pin-tools work only with --plan or --apply", "Add --plan, or remove the option.")
 	case !p.active():
 		return nil
 	case (p.plan && p.apply != "") || (p.readiness && (p.plan || p.apply != "")):
 		return usage("--plan, --apply and --check cannot be used together", "Use one of them.")
-	case p.readiness && p.gitInit:
-		return usage("--git-init works only with --plan or --apply", "Remove --git-init.")
+	case p.readiness && (p.gitInit || p.pinTools):
+		return usage("--git-init and --pin-tools work only with --plan or --apply", "Remove the option.")
 	case !p.json:
 		return usage("--plan, --apply and --check print JSON", "Add --json.")
 	case servicesChooser:
@@ -130,6 +144,8 @@ func (p initPreview) check(servicesChooser bool) error {
 
 // initPlanJSON is coop init --plan --json.
 type initPlanJSON struct {
+	// pins are the .tool-versions lines applying adds, set when --pin-tools said yes.
+	pins    []string
 	Version int    `json:"version"`
 	Root    string `json:"root"`
 	// Initialized is a project Coop already set up: the changes add only what is missing.
@@ -157,8 +173,17 @@ type initDetectedJSON struct {
 	Stacks       []string `json:"stacks"`
 	ToolVersions bool     `json:"tool_versions"`
 	Subprojects  []string `json:"subprojects"`
-	Dockerfile   string   `json:"dockerfile,omitempty"`
-	Compose      string   `json:"compose,omitempty"`
+	// Toolchains are the languages the project uses that its box cannot build yet.
+	Toolchains []initToolchainJSON `json:"toolchains"`
+	Dockerfile string              `json:"dockerfile,omitempty"`
+	Compose    string              `json:"compose,omitempty"`
+}
+
+type initToolchainJSON struct {
+	Name string `json:"name"`
+	// Pins are the .tool-versions lines that add it; "<version>" stands where the project
+	// names no version.
+	Pins []string `json:"pins"`
 }
 
 type initChoicesJSON struct {
@@ -362,7 +387,7 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 	if err != nil {
 		return 1, setupFailure(repo, err)
 	}
-	c.langs = plan.Detected.Stacks
+	c.langs, c.pins = plan.Detected.Stacks, plan.pins
 	done, err := a.scaffoldProject(repo, c)
 	if err != nil {
 		return 1, setupFailure(repo, err)
@@ -437,7 +462,7 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 		return nil, setupFailure(repo, err)
 	}
 	_, toolErr := os.Stat(filepath.Join(repo, ".tool-versions"))
-	plan.Detected = initDetectedJSON{Stacks: orEmpty(c.langs), ToolVersions: toolErr == nil, Subprojects: orEmpty(subs)}
+	plan.Detected = initDetectedJSON{Stacks: orEmpty(c.langs), ToolVersions: toolErr == nil, Subprojects: orEmpty(subs), Toolchains: []initToolchainJSON{}}
 	if docker := scaffold.DetectDockerSetup(repo); docker != nil {
 		plan.Detected.Dockerfile, plan.Detected.Compose = filepath.ToSlash(docker.Dockerfile), filepath.ToSlash(docker.Compose)
 	}
@@ -458,11 +483,56 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 		return plan, nil
 	}
 	plan.Ready = true
+	unpinned := a.planToolchains(repo, plan, &c)
 	if err := a.planChanges(repo, plan, c); err != nil {
 		return nil, err
 	}
+	if unpinned != nil {
+		plan.Notices = append(plan.Notices, *unpinned)
+	}
 	plan.Digest = plan.digest(c)
 	return plan, nil
+}
+
+// planToolchains records the languages the box cannot build. When the project names every
+// version, it asks whether to pin them, or pins them when --pin-tools said yes. Otherwise it
+// returns a notice, because Coop will not guess a version.
+func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *initNoticeJSON {
+	// box.dockerfile comes from project.yaml; a project with its own box image decides its tools.
+	if fileExists(filepath.Join(repo, project.DockerfilePath(repo))) {
+		return nil
+	}
+	var names, pins []string
+	known := true
+	for _, tc := range scaffold.Toolchains(repo, c.langs) {
+		plan.Detected.Toolchains = append(plan.Detected.Toolchains, initToolchainJSON{Name: tc.Name, Pins: tc.Pins})
+		names = append(names, tc.Name)
+		for _, pin := range tc.Pins {
+			pins = append(pins, pin)
+			known = known && !strings.Contains(pin, "<version>")
+		}
+	}
+	lines := "`" + strings.Join(pins, "`, `") + "`"
+	switch {
+	case len(names) == 0:
+		return nil
+	case !known:
+		return &initNoticeJSON{
+			Headline: "Agents cannot build " + ui.List(names, "or") + " in this project's box",
+			Reason:   "The box has no " + ui.List(names, "or") + " toolchain, and the project does not name the version to install.",
+			Action:   "Add " + lines + " to .tool-versions with the versions you use, then set the project up again.",
+		}
+	case c.pinTools:
+		c.pins, plan.pins = pins, pins
+	default:
+		plan.Questions = append(plan.Questions, initQuestionJSON{
+			ID:       "tools",
+			Headline: "Agents cannot build " + ui.List(names, "or") + " in this project's box",
+			Detail:   "The box has no " + ui.List(names, "or") + " toolchain. Coop can add " + lines + " to .tool-versions and build the box from it.",
+			Option:   "--pin-tools",
+		})
+	}
+	return nil
 }
 
 func orEmpty(list []string) []string {
@@ -585,7 +655,8 @@ func (p *initPlanJSON) digest(c initChoices) string {
 		Changes   []change
 		Effects   []initEffectJSON
 		Questions []initQuestionJSON
-	}{p.Version, p.Root, p.Ready, p.Git, c.stack, c.langs, c.agentDirs, c.services, changes, p.Effects, p.Questions})
+		Pins      []string
+	}{p.Version, p.Root, p.Ready, p.Git, c.stack, c.langs, c.agentDirs, c.services, changes, p.Effects, p.Questions, c.pins})
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:])
 }

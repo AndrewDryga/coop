@@ -622,3 +622,81 @@ func TestGitInstalledSeesThroughTheMacStandIn(t *testing.T) {
 		}
 	}
 }
+
+// A Go project whose go.mod names its release gets a question, and --pin-tools answers it: the
+// pin and the box Dockerfile are planned changes, and applying writes exactly them. A project
+// that names no version gets a notice and no pin, because Coop does not guess one.
+func TestInitPlanPinsTheToolsTheBoxLacks(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	a, repo := planFixture{agent: "claude", files: map[string]string{
+		"go.mod": "module x\n\ngo 1.26.5\n", ".tool-versions": "nodejs 26.0.0",
+	}}.build(t)
+	var asked initPlanJSON
+	if code := runInitJSON(t, a, []string{"--plan", "--json"}, &asked); code != 0 {
+		t.Fatalf("plan exit = %d", code)
+	}
+	if !asked.Ready || len(asked.Questions) != 1 || asked.Questions[0].ID != "tools" || asked.Questions[0].Option != "--pin-tools" ||
+		!strings.Contains(asked.Questions[0].Detail, "`golang 1.26.5`") {
+		t.Fatalf("plan asked %+v, ready %v", asked.Questions, asked.Ready)
+	}
+	if len(asked.Detected.Toolchains) != 1 || asked.Detected.Toolchains[0].Name != "Go" {
+		t.Fatalf("toolchains = %+v", asked.Detected.Toolchains)
+	}
+	for _, ch := range asked.Changes {
+		if ch.Path == ".tool-versions" {
+			t.Fatal("the plan pins tools before the person said yes")
+		}
+	}
+	var pinned initPlanJSON
+	if code := runInitJSON(t, a, []string{"--plan", "--json", "--pin-tools"}, &pinned); code != 0 {
+		t.Fatalf("pinned plan exit = %d", code)
+	}
+	planned := map[string]string{}
+	for _, ch := range pinned.Changes {
+		if ch.After != nil {
+			planned[ch.Path] = *ch.After
+		}
+	}
+	if planned[".tool-versions"] != "nodejs 26.0.0\ngolang 1.26.5\n" || planned[".agent/Dockerfile"] == "" || len(pinned.Questions) != 0 {
+		t.Fatalf("pinned plan: .tool-versions %q, Dockerfile planned %v, questions %+v",
+			planned[".tool-versions"], planned[".agent/Dockerfile"] != "", pinned.Questions)
+	}
+	if pinned.Digest == asked.Digest {
+		t.Fatal("the answer did not change the digest")
+	}
+	// The digest of the plan without the answer cannot apply the pins.
+	var stale initApplyJSON
+	if code := runInitJSON(t, a, []string{"--apply", asked.Digest, "--json", "--pin-tools"}, &stale); code != 1 || !stale.Stale {
+		t.Fatalf("apply with the other plan's digest = %d, stale %v", code, stale.Stale)
+	}
+	if data, _ := os.ReadFile(filepath.Join(repo, ".tool-versions")); string(data) != "nodejs 26.0.0" {
+		t.Fatalf("a refused apply wrote .tool-versions: %q", data)
+	}
+	var applied initApplyJSON
+	if code := runInitJSON(t, a, []string{"--apply", pinned.Digest, "--json", "--pin-tools"}, &applied); code != 0 || len(applied.Differences) != 0 {
+		t.Fatalf("apply = %d, differences %v", code, applied.Differences)
+	}
+	if data, _ := os.ReadFile(filepath.Join(repo, ".tool-versions")); string(data) != "nodejs 26.0.0\ngolang 1.26.5\n" {
+		t.Fatalf(".tool-versions = %q", data)
+	}
+	var after initPlanJSON
+	runInitJSON(t, a, []string{"--plan", "--json"}, &after)
+	if len(after.Questions) != 0 || len(after.Detected.Toolchains) != 0 {
+		t.Fatalf("after pinning: questions %+v, toolchains %+v", after.Questions, after.Detected.Toolchains)
+	}
+
+	b, _ := planFixture{agent: "claude", files: map[string]string{"Cargo.toml": "[package]\nname = \"x\"\n"}}.build(t)
+	var unknown initPlanJSON
+	if code := runInitJSON(t, b, []string{"--plan", "--json", "--pin-tools"}, &unknown); code != 0 {
+		t.Fatalf("plan exit = %d", code)
+	}
+	if len(unknown.Questions) != 0 || len(unknown.Notices) == 0 || !strings.Contains(unknown.Notices[len(unknown.Notices)-1].Action, "`rust <version>`") {
+		t.Fatalf("no version named: questions %+v, notices %+v", unknown.Questions, unknown.Notices)
+	}
+	for _, ch := range unknown.Changes {
+		if ch.Path == ".tool-versions" {
+			t.Fatal("the plan pinned a version the project does not name")
+		}
+	}
+}

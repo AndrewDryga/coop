@@ -14,6 +14,8 @@ pub struct Choices {
     pub agents: Option<Vec<String>>,
     pub services: Vec<String>,
     pub git_init: bool,
+    /// Add the project's languages to .tool-versions, so the agents' box can build them.
+    pub pin_tools: bool,
 }
 
 impl Choices {
@@ -27,6 +29,9 @@ impl Choices {
         }
         if self.git_init {
             out.push("--git-init".into());
+        }
+        if self.pin_tools {
+            out.push("--pin-tools".into());
         }
         out
     }
@@ -52,6 +57,8 @@ pub struct Plan {
     pub git_repository: bool,
     pub stacks: Vec<String>,
     pub tool_versions: bool,
+    /// Headline and detail of coop's offer to add the project's languages to the agents' box.
+    pub tools_question: Option<(String, String)>,
     pub subprojects: Vec<String>,
     pub agents_available: Vec<String>,
     pub agents: Vec<String>,
@@ -118,6 +125,10 @@ pub fn parse_plan(v: &Value) -> Option<Plan> {
         git_repository: v["git"]["repository"].as_bool().unwrap_or(false),
         stacks: strings(&v["detected"]["stacks"]),
         tool_versions: v["detected"]["tool_versions"].as_bool().unwrap_or(false),
+        tools_question: v["questions"]
+            .as_array()
+            .and_then(|q| q.iter().find(|q| q["id"] == "tools"))
+            .map(|q| (text(&q["headline"]), text(&q["detail"]).replace('`', ""))),
         subprojects: strings(&v["detected"]["subprojects"]),
         agents_available: strings(&v["choices"]["agents"]["available"]),
         agents: strings(&v["choices"]["agents"]["selected"]),
@@ -422,7 +433,9 @@ mod tests {
             "git": {"repository": true, "init": false},
             "detected": {"stacks": ["go", "rust"], "tool_versions": true, "subprojects": ["web"]},
             "choices": {"agents": {"available": ["claude", "codex"], "selected": ["claude"]}, "services": {"available": ["postgres", "redis"], "selected": []}},
-            "questions": [],
+            "questions": [
+                {"id": "tools", "headline": "Agents cannot build Go", "detail": "Coop can add `golang 1.27.0`.", "option": "--pin-tools"}
+            ],
             "notices": [{"headline": "Coop kept your AGENTS.md", "reason": "It already existed.", "action": "Move it aside."}],
             "changes": [
                 {"path": ".agent", "action": "create", "kind": "folder"},
@@ -443,6 +456,7 @@ mod tests {
         assert!(plan.changes[1].changes && !plan.changes[3].changes);
         assert_eq!(plan.notices, [("Coop kept your AGENTS.md".to_string(), "It already existed. Move it aside.".to_string())]);
         assert_eq!(plan.effects, ["Set core.hooksPath"]);
+        assert_eq!(plan.tools_question, Some(("Agents cannot build Go".to_string(), "Coop can add golang 1.27.0.".to_string())));
         assert_eq!(found(&plan), "Coop found a project with Go and Rust with 1 subproject.");
         assert!(!plan.done());
         // An error object is not a plan.
@@ -489,8 +503,8 @@ mod tests {
     #[test]
     fn choices_become_the_options_coop_takes() {
         assert!(Choices::default().args().is_empty());
-        let c = Choices { agents: Some(vec!["claude".into(), "codex".into()]), services: vec!["postgres".into()], git_init: true };
-        assert_eq!(c.args(), ["--agents", "claude,codex", "--services", "postgres", "--git-init"]);
+        let c = Choices { agents: Some(vec!["claude".into(), "codex".into()]), services: vec!["postgres".into()], git_init: true, pin_tools: true };
+        assert_eq!(c.args(), ["--agents", "claude,codex", "--services", "postgres", "--git-init", "--pin-tools"]);
         // An empty agent list is left to coop, which refuses an empty --agents value.
         assert!(Choices { agents: Some(Vec::new()), ..Default::default() }.args().is_empty());
     }
