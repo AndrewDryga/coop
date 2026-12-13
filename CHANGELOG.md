@@ -1,8 +1,6 @@
 # Changelog
 
-## Unreleased
-
-<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+## 17.0.0
 
 - The desktop app's **New task** form can start an agent that describes the task. **Create and investigate** files the task in the backlog, where no loop takes it, and asks an agent in the task's conversation to read the code and write the task's context, acceptance criteria, approach and subtasks. The agent is told to change nothing outside the task's folder. When its reply offers the task for todo and asks nothing, the task moves there. When it asks a question, the task waits for your answer. When the agent could not start, your next message in the task's conversation starts the investigation. With Backlog chosen the button reads **Save and investigate**: the idea stays in the backlog, and the agent's reply has a button that moves it to todo. Investigating is the form's main button until Context, Acceptance criteria and Approach are all written, and the plain **Create task** or **Save idea** is in its menu; with all three written the two swap. A form with only part of them goes to the agent with what you wrote. Two investigations run at a time. Until the task moves, its card is in Todo and reads **Investigating**, **Waiting to investigate** or **Waiting for you**.
 - An agent in the desktop app can offer to move a backlog task to todo: its reply then has a **Move … to todo** button, which runs `coop backlog promote`.

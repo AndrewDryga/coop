@@ -3,7 +3,7 @@
 Older upgrade notes are in
 [the v16.2.2 copy of this file](https://github.com/AndrewDryga/coop/blob/v16.2.2/MIGRATING.md).
 
-## Unreleased: checks and a blocked task's questions are lists in `coop fork review --json` and `coop status --json`
+## v17.0.0: checks and a blocked task's questions are lists in `coop fork review --json` and `coop status --json`
 
 `coop fork review --json` and `coop status --json` now have `"version": 2`, because `gate:` can
 name several checks and a blocked task can ask several questions. `checks.list` holds one entry
@@ -29,7 +29,7 @@ replaces `decision`. A script that reads either document must change:
   are what `decision` held. Each entry also has `options` (a list of strings), `recommendation` and
   the `answer`.
 
-## Unreleased: Antigravity CLI replaces Gemini CLI
+## v17.0.0: Antigravity CLI replaces Gemini CLI
 
 co:op no longer runs Gemini CLI. The `gemini` agent is gone, and the new `antigravity` agent runs
 Google's Antigravity CLI (`agy`). co:op reads nothing that names `gemini`: its accounts, presets,
