@@ -161,6 +161,9 @@ pub fn parse_check(v: &Value) -> Option<Check> {
     Some(Check {
         git_installed: v["git"]["installed"].as_bool().unwrap_or(false),
         runtime: match state {
+            // Apple's container runs commands and cannot run an agent: the broker that keeps an
+            // account's credentials outside the box needs Docker.
+            "ready" if v["runtime"]["name"].as_str() == Some("container") => Runtime::Missing,
             "ready" => Runtime::Ready,
             "stopped" => Runtime::Stopped,
             _ => Runtime::Missing,
@@ -478,6 +481,9 @@ mod tests {
         assert_eq!((check.runtime, check.git_installed, check.image_built), (Runtime::Stopped, true, None));
         assert_eq!(check.prepare, ["coop", "net", "setup"]);
         assert!(parse_check(&json!({"error": {}})).is_none());
+        // Apple's container is running, and an agent still cannot run there.
+        let apple = parse_check(&json!({"git": {"installed": true}, "runtime": {"name": "container", "state": "ready"}, "image": {}})).unwrap();
+        assert_eq!(apple.runtime, Runtime::Missing);
     }
 
     #[test]

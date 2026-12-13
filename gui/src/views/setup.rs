@@ -185,7 +185,6 @@ fn runtime_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
             let name = match (check.runtime_name.as_str(), app) {
                 ("docker", Some((name, _))) => name,
                 ("docker", None) => "Docker",
-                ("container", _) => "Apple container",
                 _ => "The runtime",
             };
             row(Mark::Done, "Container runtime", format!("{name} is running."), Vec::new())
@@ -205,8 +204,8 @@ fn runtime_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
         },
         Runtime::Missing => row(
             Mark::Todo,
-            "A container runtime is needed",
-            "Agents run in containers. Install OrbStack or Docker Desktop and open it. This page continues by itself.",
+            "Docker is needed",
+            "Agents run in Docker containers. Install OrbStack or Docker Desktop and open it. This page continues by itself.",
             vec![
                 button("setup-get-orbstack", "Get OrbStack", false)
                     .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://orbstack.dev/download")))

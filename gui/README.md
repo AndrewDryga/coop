@@ -73,7 +73,7 @@ still missing:
 | Line | Ready when | The button |
 | --- | --- | --- |
 | Git repository | Git is installed and the folder is a repository | Installs Apple's developer tools, or creates the repository together with the files |
-| Container runtime | OrbStack, Docker Desktop or Apple `container` answers | Opens the download page, or starts the installed app |
+| Container runtime | Docker answers, from OrbStack or Docker Desktop. Apple `container` cannot run an agent, so it does not count | Opens the download page, or starts the installed app |
 | AI account | One agent is signed in | Runs `coop login <agent>` in the panel at the bottom |
 | Project files | `coop init --plan` has nothing left to write | Shows every file with its content, then writes them |
 | Sandbox | The images agents run in are built | Runs `coop net setup`, or `coop build` for an open or offline project |

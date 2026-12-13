@@ -44,6 +44,27 @@ collect credentials in chat. `coop init` creates project settings, task
 infrastructure and agent instructions: inspect existing files before running it,
 and do not reinitialize an established project to repair an unrelated failure.
 
+To show the operator what setup changes before anything is written, use the
+preview instead of running `coop init` directly:
+
+```sh
+coop init --check --json            # Git, the container runtime, the box image
+coop init --plan --json             # every file to create or change; writes nothing
+coop init --apply <digest> --json   # makes exactly the previewed changes
+```
+
+Read the plan's `changes` (path, `create` or `change`, and the text before and
+after), its `effects` (changes outside the project's files, such as Git's hooks
+path) and its `notices`. Summarize them for the operator and wait for a clear
+yes. Then pass the plan's `digest` to `--apply`, with the same `--agents`,
+`--services` and `--stack` options the plan had. If the folder or the options
+changed, `--apply` writes nothing, exits 1 and prints a new plan under
+`"stale": true`: show that plan and ask again. A plan with `"ready": false`
+carries a question, such as whether to create a Git repository. Put the
+question to the operator and add `--git-init` only on their yes. After a
+successful apply, check that `differences` is empty. The desktop app shows the
+same preview on its setup page, so a project set up there needs none of this.
+
 ## Run in the current checkout
 
 ```sh
