@@ -18,7 +18,10 @@
 #                      carries the Sparkle updater; without it the app has no updater.
 #   SPARKLE_FEED_URL   where the app looks for updates (default: the site's appcast.xml)
 #   SPARKLE_KEY_FILE   for `release`: a file with the EdDSA private key, to write the signed
-#                      appcast.xml beside the image. Without it, sign the feed by hand.
+#                      appcast.xml beside the image
+#   SPARKLE_ACCOUNT    for `release`, in place of SPARKLE_KEY_FILE: the login keychain account
+#                      that holds the key, as generate_keys --account made it. With neither,
+#                      sign the feed by hand.
 #   SPARKLE_DIR        an unpacked Sparkle release to use, in place of downloading the pinned one
 set -eu
 cd "$(dirname "$0")"
@@ -225,11 +228,17 @@ spctl --assess --type open --context context:primary-signature --verbose "$dmg"
 (cd "$dist" && shasum -a 256 "$(basename "$dmg")" >"$(basename "$dmg").sha256")
 # The feed entry for this image, signed with the update key. Publish it at SPARKLE_FEED_URL
 # only after the image is downloadable at this address.
-if [ -n "${SPARKLE_KEY_FILE:-}" ]; then
+if [ -n "${SPARKLE_KEY_FILE:-}" ] || [ -n "${SPARKLE_ACCOUNT:-}" ]; then
   feed="$dist/appcast"
   mkdir -p "$feed"
   cp "$dmg" "$feed/"
-  "$sparkle/bin/generate_appcast" --ed-key-file "$SPARKLE_KEY_FILE" \
+  if [ -n "${SPARKLE_KEY_FILE:-}" ]; then
+    key="--ed-key-file $SPARKLE_KEY_FILE"
+  else
+    key="--account $SPARKLE_ACCOUNT"
+  fi
+  # shellcheck disable=SC2086 # key is an option and its value, two words on purpose
+  "$sparkle/bin/generate_appcast" $key \
     --download-url-prefix "https://github.com/AndrewDryga/coop/releases/download/$VERSION/" "$feed"
   cp "$feed/appcast.xml" "$dist/appcast.xml"
   rm -rf "$feed"

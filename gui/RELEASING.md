@@ -10,7 +10,8 @@ The release workflow builds the app on every tagged release. Its `desktop` job r
 the draft public only after the archives and the image are both there. A failed desktop build
 leaves the release a draft.
 
-That image is signed ad hoc, because there is no Developer ID yet. A person who downloads it has
+That image is signed ad hoc: the Developer ID and the notary and update keys are only on the
+maintainer's Mac, and the workflow has none of them. A person who downloads it has
 to allow it once in System Settings (`docs/install.md` has the steps), and the app has no updater:
 without `SPARKLE_PUBLIC_KEY` the build leaves Sparkle out. No Homebrew cask is published for an
 unsigned image.
@@ -39,10 +40,12 @@ record each result in the release's notes for yourself:
 
 ## The signed release
 
-This is the procedure for the first signed release and the list of what has to exist before it.
-`make desktop-release` runs steps 2 to 5 and stops at the first one that fails. When the
-credentials exist, the release workflow's `desktop` job changes from `make desktop-dmg` to
-`make desktop-release`, with the secrets below.
+This is the procedure for a signed release and the list of what has to exist before it.
+`make desktop-release` runs steps 2 to 5 and stops at the first one that fails. It ran in full on
+the maintainer's Mac on 2026-12-13: Apple accepted the app and the image, and a notarized 16.3.0
+updated itself to 16.3.1 from a local feed. For the release workflow to sign, its `desktop` job
+changes from `make desktop-dmg` to `make desktop-release`, with the credentials below stored as
+secrets.
 
 ## What must exist first
 
@@ -50,7 +53,11 @@ credentials exist, the release workflow's `desktop` job changes from `make deskt
 | --- | --- | --- |
 | Developer ID Application certificate | An Apple Developer Program membership | `CODESIGN_IDENTITY`, the identity's name in the keychain |
 | Notarization credential | `xcrun notarytool store-credentials`, or an App Store Connect API key | `NOTARY_PROFILE`, or `NOTARY_KEY`, `NOTARY_KEY_ID` and `NOTARY_ISSUER` |
-| Update signing key | `generate_keys` from the pinned Sparkle release, run once. It keeps the private key in the login keychain; export it to a file with `generate_keys -x` and store that file as a secret | `SPARKLE_PUBLIC_KEY` for every build, `SPARKLE_KEY_FILE` to sign the feed |
+| Update signing key | `generate_keys` from the pinned Sparkle release, run once. It keeps the private key in the login keychain; export it to a file with `generate_keys -x` to back it up or to store it as a secret | `SPARKLE_PUBLIC_KEY` for every build; `SPARKLE_ACCOUNT` (the keychain account) or `SPARKLE_KEY_FILE` to sign the feed |
+
+The maintainer's Mac has all three: the identity `Developer ID Application: CreditPilot LLC
+(MMWKJ4RYB7)`, the notary profile `coop-notary` and the update key in the keychain account
+`com.dryga.coop.gui`, whose public key is `yZdmdoivBpvCsY/kCSS1crxw5Voe/km/kD82WeNOf7E=`.
 
 The update key is for life: an installed app accepts only updates signed with the key it was built
 with. Losing it means every user downloads the next version by hand. Keep a copy outside the Mac.
@@ -64,16 +71,16 @@ with. Losing it means every user downloads the next version by hand. Keep a copy
 3. Notarize and staple the app, so the copy in Applications opens on a Mac that is offline.
 4. Build the disk image, sign it, notarize and staple it, and check it with `spctl` as a download
    is checked. Write its SHA-256 beside it.
-5. With `SPARKLE_KEY_FILE`, write `appcast.xml` for the image.
+5. With `SPARKLE_ACCOUNT` or `SPARKLE_KEY_FILE`, write `appcast.xml` for the image.
 6. Upload `co-op-vX.Y.Z-macos-arm64.dmg` and its `.sha256` to the release.
 7. Publish `appcast.xml` at `https://coop.dryga.com/appcast.xml` only after the image downloads
    from the release. Installed apps find the update within a day.
 
 ```sh
 make desktop-release VERSION=v17.0.0 \
-  CODESIGN_IDENTITY="Developer ID Application: Example (TEAMID)" \
+  CODESIGN_IDENTITY="Developer ID Application: CreditPilot LLC (MMWKJ4RYB7)" \
   NOTARY_PROFILE=coop-notary \
-  SPARKLE_PUBLIC_KEY=... SPARKLE_KEY_FILE=~/keys/coop-sparkle.key
+  SPARKLE_PUBLIC_KEY=yZdmdoivBpvCsY/kCSS1crxw5Voe/km/kD82WeNOf7E= SPARKLE_ACCOUNT=com.dryga.coop.gui
 ```
 
 ## Checking a release before it is announced
