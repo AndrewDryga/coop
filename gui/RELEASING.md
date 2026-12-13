@@ -15,8 +15,9 @@ to allow it once in System Settings (`docs/install.md` has the steps), and the a
 without `SPARKLE_PUBLIC_KEY` the build leaves Sparkle out. No Homebrew cask is published for an
 unsigned image.
 
-Before the first tag after this change, push `main` and wait for the `desktop` workflow to pass
-on the hosted runner. The build has only run on a developer's Mac so far.
+Before a tag, run `make desktop-test` on a Mac with a display, and check that the `desktop`
+workflow passed on `main`. The workflow runs the unit tests and builds the image on a hosted
+runner. It does not run the window self-test, whose click and typing checks fail there.
 
 ## Checking a release on another Mac
 
