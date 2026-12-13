@@ -621,7 +621,7 @@ func sessionReviewGateHost(cfg *config.Config, rt runtime.Runtime) forkctl.Host 
 			if output == nil {
 				output = os.Stderr
 			}
-			return box.BuildManagedBase(gateRuntime, cfg, resolveVersion(), output)
+			return box.BuildManagedBase(context.Background(), gateRuntime, cfg, resolveVersion(), output)
 		},
 	}
 }

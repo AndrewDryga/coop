@@ -335,9 +335,10 @@ func ManagedBaseRepair(rt runtime.Runtime, cfg *config.Config) (builtBy string, 
 }
 
 // BuildManagedBase builds the managed base alone. It reads nothing and writes build output to w:
-// an ACP child or a session daemon can reach it, and their stdio is not a terminal.
-func BuildManagedBase(rt runtime.Runtime, cfg *config.Config, version string, w io.Writer) error {
-	return buildBaseImage(context.Background(), rt, cfg, false, version, w, w)
+// an ACP child or a session daemon can reach it, and their stdio is not a terminal. Cancelling ctx
+// ends the build.
+func BuildManagedBase(ctx context.Context, rt runtime.Runtime, cfg *config.Config, version string, w io.Writer) error {
+	return buildBaseImage(ctx, rt, cfg, false, version, w, w)
 }
 
 // ImageExists reports whether the given image is present locally.
@@ -351,8 +352,9 @@ func ImageExists(rt runtime.Runtime, image string) bool {
 // is `coop update`); the clients are Coop's qualified set either way.
 // version is the building coop's version, stamped beside the image so a later
 // launch can flag binary/image skew (box can't resolve it itself — cli owns it).
-func Build(rt runtime.Runtime, cfg *config.Config, repo string, fresh bool, version string) error {
-	return BuildWith(rt, cfg, repo, fresh, version, os.Stdin, os.Stdout)
+// Cancelling ctx ends the build.
+func Build(ctx context.Context, rt runtime.Runtime, cfg *config.Config, repo string, fresh bool, version string) error {
+	return buildWith(ctx, rt, cfg, repo, fresh, version, os.Stdin, os.Stdout)
 }
 
 // BuildWith is Build with the runtime's own stdin/stdout supplied by the caller. `coop acp` speaks
@@ -361,6 +363,10 @@ func Build(rt runtime.Runtime, cfg *config.Config, repo string, fresh bool, vers
 // editor's initialize. It passes an empty reader and os.Stderr instead (ui.* is already stderr-only,
 // so progress lands in the editor's agent log either way).
 func BuildWith(rt runtime.Runtime, cfg *config.Config, repo string, fresh bool, version string, stdin io.Reader, stdout io.Writer) error {
+	return buildWith(context.Background(), rt, cfg, repo, fresh, version, stdin, stdout)
+}
+
+func buildWith(ctx context.Context, rt runtime.Runtime, cfg *config.Config, repo string, fresh bool, version string, stdin io.Reader, stdout io.Writer) error {
 	plan, err := PlanBuild(rt, cfg, repo, fresh)
 	if err != nil {
 		return err
@@ -392,7 +398,7 @@ func BuildWith(rt runtime.Runtime, cfg *config.Config, repo string, fresh bool, 
 			ui.Note("building %s (shared base) first — %s inherits it via COOP_BASE_IMAGE", cfg.BaseImage, plan.Dockerfile)
 		}
 	}
-	return BuildPlanned(context.Background(), rt, cfg, repo, plan, fresh, version, stdin, stdout)
+	return BuildPlanned(ctx, rt, cfg, repo, plan, fresh, version, stdin, stdout)
 }
 
 // BuildPlan is what a build is about to do, resolved before it starts so a caller can say so in

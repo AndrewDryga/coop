@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -364,5 +366,62 @@ func TestEnsureManagedBaseRebuildsARemovedBase(t *testing.T) {
 	got := captureStderr(t, func() { err = a.ensureManagedBase() })
 	if err != nil || !strings.Contains(got, "  The box image is missing.\n") || strings.Contains(got, "built by") || builds(t, recorder) != 1 {
 		t.Fatalf("removed base = %v after %d builds:\n%s", err, builds(t, recorder), got)
+	}
+}
+
+// A kill or Ctrl-C while a launch updates the Coop box ends the runtime's build with Coop. Coop
+// used to die there and leave `docker build` running with no owner, filling the disk.
+func TestStoppingCoopWhileTheBoxUpdatesEndsTheBuild(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
+		t.Run(sig.String(), func(t *testing.T) {
+			a, recorder := tagShimApp(t, newerBase, olderBase)
+			stampImage(t, a.cfg, olderBase, "coop v9.0.0\ndef older\n")
+			pidFile := filepath.Join(t.TempDir(), "build-pid")
+			// The build writes its process ID and then waits far longer than the test.
+			script := "#!/bin/sh\necho \"$@\" >> " + strconv.Quote(recorder) + "\n" +
+				"case \"$1\" in\n" +
+				"image) [ \"$3\" = " + strconv.Quote(olderBase) + " ]; exit $? ;;\n" +
+				"build) echo $$ > " + strconv.Quote(pidFile) + ".tmp && mv " + strconv.Quote(pidFile+".tmp") + " " + strconv.Quote(pidFile) +
+				"; exec sleep 600 ;;\n" +
+				"info) [ \"$2\" = --format ] && echo linux/aarch64 && exit 0; exit 1 ;;\n" +
+				"esac\n"
+			if err := os.WriteFile(a.rt.Name, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			pid := make(chan int, 1)
+			go func() {
+				for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+					if data, err := os.ReadFile(pidFile); err == nil {
+						n, _ := strconv.Atoi(strings.TrimSpace(string(data)))
+						pid <- n
+						_ = syscall.Kill(os.Getpid(), sig)
+						return
+					}
+				}
+				pid <- 0
+			}()
+			var err error
+			out := captureStderr(t, func() { err = a.ensureManagedBase() })
+			child := <-pid
+			if child <= 0 {
+				t.Fatalf("the build never started:\n%s", out)
+			}
+			if !errors.Is(err, ui.ErrReported) || !errors.Is(err, context.Canceled) {
+				t.Fatalf("ensureManagedBase = %v, want a reported cancellation\n%s", err, out)
+			}
+			if !strings.Contains(out, "Stopped updating the box") || strings.Contains(out, "Box updated") {
+				t.Errorf("the section does not say the build was stopped:\n%s", out)
+			}
+			// The build is gone once ensureManagedBase returns: a kill of a process that no longer
+			// exists fails with ESRCH. A zombie would still answer, so give the reaper a moment.
+			gone := false
+			for deadline := time.Now().Add(5 * time.Second); !gone && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+				gone = errors.Is(syscall.Kill(child, 0), syscall.ESRCH)
+			}
+			if !gone {
+				_ = syscall.Kill(child, syscall.SIGKILL)
+				t.Fatal("the runtime's build was still running after Coop stopped")
+			}
+		})
 	}
 }

@@ -1,7 +1,11 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -30,7 +34,9 @@ func (a *app) checkCoopBox(repo, img string) error {
 	if !skewed {
 		return nil
 	}
-	return a.updateCoopBox(updatingNarration(builtBy), func() error { return box.Build(a.rt, a.cfg, repo, false, resolveVersion()) })
+	return a.updateCoopBox(updatingNarration(builtBy), func(ctx context.Context) error {
+		return box.Build(ctx, a.rt, a.cfg, repo, false, resolveVersion())
+	})
 }
 
 // ensureManagedBase builds this Coop's own base when a launch needs it and it is missing on a host
@@ -49,7 +55,9 @@ func (a *app) ensureManagedBase() error {
 	}
 	// Build output goes to stderr and the build reads nothing: an ACP child reaches this too, and
 	// its stdio is the editor's protocol.
-	return a.updateCoopBox(narration, func() error { return box.BuildManagedBase(a.rt, a.cfg, resolveVersion(), os.Stderr) })
+	return a.updateCoopBox(narration, func(ctx context.Context) error {
+		return box.BuildManagedBase(ctx, a.rt, a.cfg, resolveVersion(), os.Stderr)
+	})
 }
 
 // updatingNarration says which Coop built the image being replaced and which one it is updated for.
@@ -63,8 +71,9 @@ func updatingNarration(builtBy string) [2]string {
 }
 
 // updateCoopBox is the one `Checking the Coop box` section a launch opens to bring Coop's own
-// image up to date before the box starts.
-func (a *app) updateCoopBox(narration [2]string, build func() error) error {
+// image up to date before the box starts. The build can take many minutes, so Ctrl-C or a kill
+// while it runs ends the build with Coop, instead of leaving it running without its owner.
+func (a *app) updateCoopBox(narration [2]string, build func(context.Context) error) error {
 	ui.Section("Checking the Coop box")
 	ui.Note("  %s", narration[0])
 	ui.Note("  %s", narration[1])
@@ -73,7 +82,13 @@ func (a *app) updateCoopBox(narration [2]string, build func() error) error {
 		ui.Fail("Could not update the box", runtimeUnavailableReason(a.rt.Name), "Start Docker, then "+again+".")
 		return ui.Reported(err)
 	}
-	if err := build(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if err := build(ctx); err != nil {
+		if ctx.Err() != nil {
+			ui.Fail("Stopped updating the box", "The build was stopped before it finished.", "Run '"+a.launchCommand()+"' again to build it.")
+			return ui.Reported(errors.Join(err, context.Canceled))
+		}
 		ui.Fail("Could not update the box", err.Error(), "Fix what the build reported above, then "+again+". Coop retries the update automatically.")
 		return ui.Reported(err)
 	}
