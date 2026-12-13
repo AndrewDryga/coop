@@ -181,6 +181,10 @@ to Applications.</p>
 once whether to open it. The first window offers to open a project folder or a
 demo project. <strong>Install Command-Line Tool</strong> in the app menu links the app&#39;s <code>coop</code> for use in a
 terminal.</p>
+<p>With Homebrew, this installs the same app and links its <code>coop</code>:</p>
+<div class="reference-code-frame code-file" data-copy-kind="command"><p class="code-file-name">Shell</p><pre class="code" role="region" aria-label="Desktop app for macOS code example" tabindex="0" data-copy-source=""><code class="language-copy">brew install --cask andrewdryga/tap/co-op
+</code></pre></div>
+<p>If Homebrew refuses the tap as untrusted, run <code>brew trust andrewdryga/tap</code> first.</p>
 <p>To check that the image was built by this repository&#39;s release workflow:</p>
 <div class="reference-code-frame code-file" data-copy-kind="command"><p class="code-file-name">Shell</p><pre class="code" role="region" aria-label="Desktop app for macOS code example" tabindex="0" data-copy-source=""><code class="language-copy">gh attestation verify co-op-*-macos-arm64.dmg --repo AndrewDryga/coop
 </code></pre></div>

@@ -92,6 +92,8 @@ installed apps: they keep running and ask again the next day.
 
 ## Homebrew
 
-A cask can follow the first signed release. It needs the image's address and SHA-256, and
-`auto_updates true`, because the app updates itself. The draft is in the desktop distribution
-task's `artifacts/`.
+The cask is `Casks/co-op.rb` in [AndrewDryga/homebrew-tap](https://github.com/AndrewDryga/homebrew-tap).
+After each release, set its `version` and the `sha256` from the release's
+`co-op-vX.Y.Z-macos-arm64.dmg.sha256`, then check it with `brew style` and
+`brew audit --cask --strict --online andrewdryga/tap/co-op`. A cask that lags a release still
+installs a working app: `auto_updates true` leaves the update to the app.

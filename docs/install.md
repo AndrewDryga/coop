@@ -66,6 +66,14 @@ once whether to open it. The first window offers to open a project folder or a
 demo project. **Install Command-Line Tool** in the app menu links the app's `coop` for use in a
 terminal.
 
+With Homebrew, this installs the same app and links its `coop`:
+
+```bash copy
+brew install --cask andrewdryga/tap/co-op
+```
+
+If Homebrew refuses the tap as untrusted, run `brew trust andrewdryga/tap` first.
+
 To check that the image was built by this repository's release workflow:
 
 ```bash copy
