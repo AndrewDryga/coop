@@ -682,6 +682,35 @@ func TestTasksDoneSurfacesTmpCleanupFailure(t *testing.T) {
 	}
 }
 
+func TestNormalizeCompletedTaskStateReplacesWrappedValues(t *testing.T) {
+	for name, tc := range map[string]struct{ state, want string }{
+		"wrapped then another field": {
+			"**Status:** waiting on the\nowner's question.\n**Done so far:** the fix\nis in.\n**Next action:** flip the flag in\n`locals.tf`. It is not cosmetic.\n**Traps:** one\n",
+			"**Status:** complete\n**Done so far:** the fix\nis in.\n**Next action:** none\n**Traps:** one\n",
+		},
+		"wrapped then a blank line": {
+			"**Status:** waiting on the\nowner's question.\n\n**Done so far:** x\n\n**Next action:** flip the flag\nin the config.\n\nA paragraph of its own.\n\n**Traps:** one\n",
+			"**Status:** complete\n\n**Done so far:** x\n\n**Next action:** none\n\nA paragraph of its own.\n\n**Traps:** one\n",
+		},
+		"a list, a heading and a quote stay": {
+			"**Status:** ready\n- a list item\n**Done so far:** x\n**Next action:** commit\n> a quote\n## A heading\n**Traps:** one\n",
+			"**Status:** complete\n- a list item\n**Done so far:** x\n**Next action:** none\n> a quote\n## A heading\n**Traps:** one\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			taskDir := t.TempDir()
+			statePath := filepath.Join(taskDir, "state.md")
+			writeTaskFile(t, statePath, tc.state)
+			if err := normalizeCompletedTaskState("task-id", taskDir); err != nil {
+				t.Fatal(err)
+			}
+			if got := readFileString(statePath); got != tc.want {
+				t.Errorf("state.md:\n%q\nwant:\n%q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestNormalizeCompletedTaskStatePreservesAgentFields(t *testing.T) {
 	taskDir := t.TempDir()
 	statePath := filepath.Join(taskDir, "state.md")

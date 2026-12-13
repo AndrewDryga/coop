@@ -2558,7 +2558,7 @@ func normalizeCompletedTaskState(id, taskDir string) error {
 
 // NormalizeTaskState atomically replaces only Coop-owned lifecycle fields in a valid state.md.
 // Agent-authored summaries, traps, headings, and surrounding prose remain byte-for-byte apart
-// from those two lines. A state.md without each of the four fields once, in the order ReadTaskState
+// from those two values, each with the lines it wraps onto (replaceStateValue). A state.md without each of the four fields once, in the order ReadTaskState
 // reads them, is rewritten whole: a Done so far or Traps field found once keeps all its lines, and
 // the old lines the new file does not keep are quoted in log.md (keepRewrittenStateText), so the
 // rewrite loses nothing the agent wrote.
@@ -2589,8 +2589,9 @@ func normalizeTaskStateRoot(id string, root *os.Root, statusValue, nextValue, do
 	// them in another one would stay unreadable to it after every move.
 	if err == nil && len(status) == 1 && len(done) == 1 && len(next) == 1 && len(traps) == 1 &&
 		status[0] < done[0] && done[0] < next[0] && next[0] < traps[0] {
-		lines[status[0]] = taskStateStatus + " " + statusValue
-		lines[next[0]] = taskStateNext + " " + nextValue
+		// The later field first, so the earlier one's index still holds.
+		lines = replaceStateValue(lines, next[0], taskStateNext+" "+nextValue)
+		lines = replaceStateValue(lines, status[0], taskStateStatus+" "+statusValue)
 		out = strings.Join(lines, "\n")
 	} else {
 		title := "# State — " + id
@@ -2708,6 +2709,28 @@ func shortenedStateNote(rest []string, room int) string {
 		return ""
 	}
 	return none
+}
+
+// replaceStateValue puts field in place of the field at lines[at] and of the lines its value wraps
+// onto. An agent wraps a long value at a fixed width; replacing only the first line would leave
+// the rest of the old sentence under the new value. The wrapped lines end at a blank line, the next
+// "**Key:**" field, a heading, a list item or a quote, so a paragraph of its own stays.
+func replaceStateValue(lines []string, at int, field string) []string {
+	end := at + 1
+	for end < len(lines) && continuesStateValue(lines[end]) {
+		end++
+	}
+	return slices.Concat(lines[:at], []string{field}, lines[end:])
+}
+
+func continuesStateValue(line string) bool {
+	text := strings.TrimSpace(line)
+	if text == "" {
+		return false
+	}
+	return !slices.ContainsFunc([]string{"**", "#", "- ", "* ", ">"}, func(start string) bool {
+		return strings.HasPrefix(text, start)
+	})
 }
 
 // keptField is label's field as a rewritten state.md keeps it: the label's line and the lines under
