@@ -207,7 +207,7 @@ func TestFilesystemPreparationNarrationStartsBeforeBuild(t *testing.T) {
 			sections := newLaunchSections(RunSpec{Quiet: quiet})
 			sections.prepareSecrets()
 			sections.filesystemProgress("Building the filesystem protection helper")
-			sections.secrets(2)
+			sections.secrets(2, 0)
 		})
 		if quiet {
 			if out != "" {

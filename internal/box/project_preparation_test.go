@@ -242,7 +242,7 @@ func TestReviewedProjectBuildExecutesOnlyItsPrivateSnapshot(t *testing.T) {
 	var image string
 	output := captureStderr(t, func() {
 		image, _, err = filteredProjectImage(t.Context(), &config.Config{}, d, f.store, RunSpec{Repo: repo}, candidate)
-		newLaunchSections(RunSpec{Agent: "claude"}).secrets(53)
+		newLaunchSections(RunSpec{Agent: "claude"}).secrets(53, 0)
 	})
 	if !strings.Contains(output, "Unchanged since it was built\n\nProtecting secrets\n") {
 		t.Fatalf("project summary runs into secret protection: %q", output)

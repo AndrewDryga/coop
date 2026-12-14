@@ -1223,8 +1223,11 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		secretCount = ShadowCount(mounts)
 		mountProtected = true
 	}
+	// Read on the host, where the hidden files are readable. A list Git cannot give is said in the
+	// agents' note (hiddenTrackedNote); it never stops a launch that protection already admitted.
+	hiddenTracked, hiddenTrackedErr := trackedHiddenPaths(spec.Repo, hiddenPaths)
 	if sections.on {
-		sections.secrets(secretCount)
+		sections.secrets(secretCount, len(hiddenTracked))
 		if mountProtected {
 			sections.mountProtection()
 		}
@@ -1343,9 +1346,6 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if spec.TaskTools != nil {
 		boxNotes += taskToolsInstructionNote
 	}
-	// Read on the host, where the hidden files are readable. A list Git cannot give is said in the
-	// note; it never stops a launch that protection already admitted.
-	hiddenTracked, hiddenTrackedErr := trackedHiddenPaths(spec.Repo, hiddenPaths)
 	boxNotes += hiddenTrackedNote(hiddenTracked, mountProtected, hiddenTrackedErr)
 
 	// A single empty read-only file shadows every secret file; a single empty read-only
