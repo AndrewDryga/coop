@@ -2,7 +2,7 @@
 name: fork-lifecycle-state-file
 description: one generation-bound owner-v2 file names a fork's detached worker by pid+start token; the parent writes it under the lock its child must take first; unreadable bytes stay held and only pid+start-token — never file age — may decide that worker is gone
 subsystem: fork
-sources: [internal/forkspace/state_root.go, internal/forkspace/request.go, internal/cli/fork_rework.go, internal/forkspace/loop_background.go, internal/forkspace/log_attempts.go, internal/forkctl/task_log.go, internal/cli/loop_background.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkspace/gitview.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkspace/lock_sweep.go, internal/forkctl/gone_records.go, internal/forkspace/record_read.go, internal/tasks/pending_review.go, internal/tasks/pending_review_registry_test.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go]
+sources: [internal/forkspace/state_root.go, internal/forkspace/request.go, internal/cli/fork_rework.go, internal/forkspace/loop_background.go, internal/forkspace/log_attempts.go, internal/forkctl/task_log.go, internal/cli/loop_background.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkspace/gitview.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/forkspace/linked_worktree.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkspace/lock_sweep.go, internal/forkctl/gone_records.go, internal/forkspace/record_read.go, internal/tasks/pending_review.go, internal/tasks/pending_review_registry_test.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go]
 updated: 2026-12-14
 ---
 A fork's detached loop is recorded in ONE small file, `<name>.pid` in the project's fork records
@@ -324,7 +324,11 @@ own after-teardown `validateRemoval` and treats teardown as best effort.
 `forkspace.Destroy(repo, name, pinned)` renames the pinned workspace into `.discarding`
 (`StageWorkspaceDiscardLocked`, which refuses a workspace replaced since the pin) before it deletes
 anything, the parent's `review/<name>` branch included; rm, `--fresh` and merge pass the
-`forkspace.Pin` info they checked, and sessionsvc, which stages first itself, passes nil. On NFS,
+`forkspace.Pin` info they checked, and sessionsvc, which stages first itself, passes nil. An older
+fork whose folder is a linked worktree (`.git` is a `gitdir:` file) holds no primary-snapshot
+receipt, and once it is staged Destroy removes its entry in the project's `<common dir>/worktrees/`
+(`findLinkedWorktreeAdmin`, proved by `gitDirsOf` from both ends before the move); a pointer
+anywhere else is ignored, so nothing outside the fork is deleted. On NFS,
 SMB and exFAT the no-replace rename answers EINVAL, ENOTSUP or ENOSYS, and staging falls back to a
 plain rename to the random staged name (`renameIntoStaging`; `renameNoReplace` is the test seam).
 `clearWorkspaceName` then handles what was made at the name after the move: a link is unlinked
@@ -458,6 +462,8 @@ checkout), which is its pid+start token for `coop loop stop`, its row in `coop s
 The checkout lock (`loop.CheckCheckoutFree`, `lockLoopCheckout`) stays the authority.
 
 ## Changelog
+- 2026-12-14 — rm deletes an older linked-worktree fork and its git worktree entry; a `.git` file
+  reads as no snapshot receipt (task 2026-12-14-let-fork-rm-delete-an-older-format-fork-whose-fo).
 - 2026-12-14 — a sessions-service discard unlinks its fork's lock; the daily pass removes empty
   records folders and unheld locks of forks with no record (task
   2026-12-14-remove-a-discarded-session-fork-s-lock-and-sweep).

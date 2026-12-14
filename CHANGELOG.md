@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **`coop fork rm` deletes an older fork that is a git worktree.** A fork from an older Coop build whose folder is a linked git worktree stopped rm with `coop-primary-snapshot.json: not a directory`. `rm --force` now deletes it in one command and removes the worktree entry git keeps for it in the project, so `git worktree list` no longer shows it.
 - **Delete old task lock files by hand.** `coop tasks rm --old-locks` lists the empty task lock files that name no task, such as the ones Coop's tests left in September: how many, where, and when they were created. It deletes them once you confirm, skips any lock in use, and never runs on its own.
 - **`coop init --check-tools` says to rebuild when `.tool-versions` changed since the build.** A tool whose pinned version the box image lacks shows the reason and `coop build` as the next step.
 - **Optional API secrets.** A `box.secrets` entry can be a mapping with `optional: true` and `requests:`. When an optional secret is not saved on the machine, the box starts without its variable: the launch prints a line with the `coop secrets add` command, and the agent's instructions name the missing secret. A filtered run does not allow its requests while it is missing. `coop approve` marks optional secrets, and turning `optional` on or off needs approval again: the name then reads `(now optional)` or `(now required)`. Secrets in the list form stay required.
