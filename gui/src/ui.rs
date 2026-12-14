@@ -587,6 +587,13 @@ pub struct Shell {
     pick_forced: bool,
     /// What a place starts from before anything was picked in it.
     pick_default: (String, RunChoices),
+    /// The agents with an account signed in, as coop names them, from the last frame's accounts.
+    /// Empty until the accounts are read.
+    signed_in: Vec<String>,
+    /// A saved pick named an agent that is signed out now: what to tell the person, once.
+    pick_switched: Option<String>,
+    /// The window's starting agent is one the person chose before, not the built-in one.
+    pick_saved: bool,
     pub run_target: String,
     /// The account, model and effort for that agent. None is the agent's own default.
     pub run_account: Option<String>,
@@ -1055,6 +1062,7 @@ impl Shell {
             }
             _ => ("claude".to_string(), (None, None, None)),
         };
+        let pick_saved = mode == Mode::Live && read_run_choices().0.is_some();
         let pick_default = (run_target.clone(), (run_account.clone(), run_model.clone(), run_effort.clone()));
         let picks = if mode == Mode::Live { read_picks() } else { HashMap::new() };
         Shell {
@@ -1062,6 +1070,9 @@ impl Shell {
             pick_scope: String::new(),
             pick_forced: false,
             pick_default,
+            signed_in: Vec::new(),
+            pick_switched: None,
+            pick_saved,
             review_ask,
             auto_review_open: false,
             auto_review_shut: 0.0,
@@ -9694,19 +9705,43 @@ impl Shell {
     /// own pickers show. A place nothing was picked in starts from the window's default.
     pub fn use_picks(&mut self, at: u8, dir: &str) {
         let key = format!("{at}\t{dir}");
-        if self.pick_scope == key {
-            return;
+        if self.pick_scope != key {
+            if !self.pick_scope.is_empty() {
+                self.picks.insert(
+                    self.pick_scope.clone(),
+                    (self.run_target.clone(), (self.run_account.clone(), self.run_model.clone(), self.run_effort.clone())),
+                );
+            }
+            let picked = self.picks.get(&key).filter(|_| !self.pick_forced).cloned();
+            let (target, (account, model, effort)) = picked.unwrap_or_else(|| self.pick_default.clone());
+            (self.run_target, self.run_account, self.run_model, self.run_effort) = (target, account, model, effort);
+            self.pick_scope = key.clone();
         }
-        if !self.pick_scope.is_empty() {
-            self.picks.insert(
-                self.pick_scope.clone(),
-                (self.run_target.clone(), (self.run_account.clone(), self.run_model.clone(), self.run_effort.clone())),
-            );
+        // The accounts may have been read, or one signed out, since this place was last used.
+        let Some(agent) = self.usable_agent(&self.run_target, dir) else { return };
+        // Only a choice the person made is worth a sentence: the built-in start is not theirs.
+        if self.picks.contains_key(&key) || self.pick_saved {
+            let (was, now) = (crate::setup::agent_name(&self.run_target), crate::setup::agent_name(&agent));
+            self.pick_switched = Some(format!("{was} has no account signed in here, so this uses {now}."));
         }
-        let picked = self.picks.get(&key).filter(|_| !self.pick_forced).cloned();
-        let (target, (account, model, effort)) = picked.unwrap_or_else(|| self.pick_default.clone());
-        (self.run_target, self.run_account, self.run_model, self.run_effort) = (target, account, model, effort);
-        self.pick_scope = key;
+        (self.run_account, self.run_model, self.run_effort) = read_run_choices().1.remove(&agent).unwrap_or_default();
+        self.run_target = agent;
+    }
+
+    /// The agent to use in place of `target` when `target` cannot run: an agent with no account
+    /// signed in, or a preset that names one. `None` when it can run, and when no account is
+    /// signed in at all, where the pickers lead to the sign-in instead.
+    fn usable_agent(&self, target: &str, dir: &str) -> Option<String> {
+        if self.pick_forced {
+            return None;
+        }
+        let needs = self.preset_agents_cache.get(dir).and_then(|presets| presets.get(target));
+        usable_agent(target, self.run_presets.iter().any(|p| p == target), needs.map(Vec::as_slice), &self.signed_in)
+    }
+
+    /// For a check: the agents that count as signed in until the next frame reads the accounts.
+    pub fn signed_in_for_check(&mut self, agents: &[&str]) {
+        self.signed_in = agents.iter().map(|a| a.to_string()).collect();
     }
 
     /// The same for a project by its name.
@@ -9729,10 +9764,19 @@ impl Shell {
     /// What one place's pickers show: its own picks, in use or not.
     pub fn pick_of(&self, at: u8, dir: &str) -> (String, RunChoices) {
         let key = format!("{at}\t{dir}");
-        if self.pick_scope == key {
-            return (self.run_target.clone(), (self.run_account.clone(), self.run_model.clone(), self.run_effort.clone()));
+        let pick = if self.pick_scope == key {
+            (self.run_target.clone(), (self.run_account.clone(), self.run_model.clone(), self.run_effort.clone()))
+        } else {
+            self.picks.get(&key).filter(|_| !self.pick_forced).cloned().unwrap_or_else(|| self.pick_default.clone())
+        };
+        // Shown as it will start: `use_picks` makes the same change when this place is used.
+        match self.usable_agent(&pick.0, dir) {
+            Some(agent) => {
+                let choices = read_run_choices().1.remove(&agent).unwrap_or_default();
+                (agent, choices)
+            }
+            None => pick,
         }
-        self.picks.get(&key).filter(|_| !self.pick_forced).cloned().unwrap_or_else(|| self.pick_default.clone())
     }
 
     /// A press landed outside the automatic review's card: it closes, unless the press was in
@@ -10501,6 +10545,10 @@ impl Render for Shell {
         let shared = self.shared().clone();
         let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
         let w: &World = &world;
+        self.signed_in = w.providers.iter().filter(|p| p.accounts.iter().any(|a| a.ok)).map(|p| p.name.to_lowercase()).collect();
+        if let Some(text) = self.pick_switched.take() {
+            self.say(text, cx);
+        }
         if self.offer_facts.borrow().revision != Some(w.revision) {
             self.note_names(w);
             self.note_offers(w);
@@ -11742,6 +11790,20 @@ fn run_logged(op: &Op, step: &Step, nth: usize) -> i32 {
 
 pub type RunChoices = (Option<String>, Option<String>, Option<String>);
 
+/// The agent to start in place of `target`, when `target` has no account signed in: the first
+/// agent that has one. `needs` is the agents a preset runs, when they are known. `None` leaves
+/// the pick as it is: it can run, or nothing is signed in and a sign-in comes first.
+fn usable_agent(target: &str, preset: bool, needs: Option<&[String]>, signed_in: &[String]) -> Option<String> {
+    let first = signed_in.first()?;
+    let runs = match (preset, needs) {
+        (true, Some(needs)) => needs.iter().all(|agent| signed_in.contains(agent)),
+        // A preset whose agents are not read yet is left alone.
+        (true, None) => true,
+        (false, _) => signed_in.iter().any(|agent| agent == target),
+    };
+    (!runs).then(|| first.clone())
+}
+
 fn run_choices_file() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".cache/coop-gui/run.txt")
 }
@@ -12195,6 +12257,28 @@ fn color_or(color: Hsla, plain: Hsla) -> Hsla {
 fn short_container(name: &str) -> String {
     let name = name.strip_prefix("coop-").unwrap_or(name);
     name.split('-').map(|part| if part.len() > 12 && part.chars().all(|c| c.is_ascii_hexdigit()) { &part[..8] } else { part }).collect::<Vec<_>>().join("-")
+}
+
+#[cfg(test)]
+mod pick_tests {
+    use super::usable_agent;
+
+    #[test]
+    fn a_pick_without_an_account_becomes_a_signed_in_agent() {
+        let only_codex = ["codex".to_string()];
+        let both = ["claude".to_string(), "codex".to_string()];
+        // The built-in start, or a saved choice whose account is gone.
+        assert_eq!(usable_agent("claude", false, None, &only_codex), Some("codex".into()));
+        // A pick that can run stays, also when it is not the first one signed in.
+        assert_eq!(usable_agent("codex", false, None, &both), None);
+        // With no account at all there is nothing to change to: the sign-in comes first.
+        assert_eq!(usable_agent("claude", false, None, &[]), None);
+        // A preset runs only when every agent it names is signed in.
+        let needs = ["codex".to_string(), "claude".to_string()];
+        assert_eq!(usable_agent("frontier", true, Some(&needs), &only_codex), Some("codex".into()));
+        assert_eq!(usable_agent("frontier", true, Some(&needs), &both), None);
+        assert_eq!(usable_agent("frontier", true, None, &only_codex), None);
+    }
 }
 
 #[cfg(test)]

@@ -2308,6 +2308,26 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             (other, elsewhere, in_use, back)
         })
         .unwrap_or_default();
+    // With only Codex signed in, a place nobody picked in shows and starts Codex, not the
+    // built-in Claude. With no account read yet the built-in one stays.
+    let started = window
+        .update(cx, |shell, _, _| {
+            shell.signed_in_for_check(&[]);
+            let unread = shell.pick_of(2, "/tmp/c").0;
+            shell.signed_in_for_check(&["codex"]);
+            let shown = shell.pick_of(2, "/tmp/c").0;
+            shell.use_picks(4, "/tmp/c");
+            let starts = shell.run_spec();
+            shell.use_picks(0, "/tmp/a");
+            (unread, shown, starts)
+        })
+        .unwrap_or_default();
+    // What starts may carry the model and effort last used with that agent, as "codex:model".
+    let codex = |spec: &str| spec == "codex" || spec.starts_with("codex:");
+    check(
+        "with only one agent signed in, every place shows and starts that agent",
+        started.0 == "claude" && started.1 == "codex" && codex(&started.2),
+    );
     check(
         "a pick made in one place does not change another's, and comes back",
         kept.0.as_deref() != Some("model-for-tasks")

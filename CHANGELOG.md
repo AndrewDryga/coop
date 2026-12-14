@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- The desktop app starts an agent that has an account signed in. With only Codex signed in, a new task's investigation, a fork's conversation and **Auto review** show and start Codex. Before, they showed Claude Code, asked for its sign-in and left the work waiting. When a saved choice names an agent that is signed out now, the app uses a signed-in one and says so.
 ## 17.1.0
 
 - When the container runtime is slow to list a project's containers, as it can be for a moment after the Mac wakes, the desktop app says so in a sentence. Before, it showed `containers: context deadline exceeded`.
