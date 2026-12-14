@@ -105,12 +105,60 @@ func setUses(repo string, p *project.Project, target, value string) (int, error)
 	return 0, nil
 }
 
-// listUses prints each dependency: where it resolved, whether its ports answer, and every value.
+// listUses prints each dependency: where it resolved, whether its ports answer, and every value;
+// then, for a project that serves, the projects that use it and the variables its boxes get.
 func listUses(ctx context.Context, w io.Writer, pal ui.Palette, repo string, p *project.Project) (int, error) {
 	if len(p.Uses) == 0 {
-		ui.Note("No dependencies: %s has no uses:.", project.File)
-		return 0, nil
+		if len(p.Serve.Ports) == 0 {
+			ui.Note("No dependencies: %s has no uses:.", project.File)
+			return 0, nil
+		}
+		return listConsumers(w, pal, repo)
 	}
+	if code, err := listDependencies(ctx, w, pal, repo, p); code != 0 || err != nil || len(p.Serve.Ports) == 0 {
+		return code, err
+	}
+	fmt.Fprintln(w)
+	return listConsumers(w, pal, repo)
+}
+
+// listConsumers prints the checkouts whose approved uses: name this one, and the COOP_CONSUMER_
+// variables its boxes get from them.
+func listConsumers(w io.Writer, pal ui.Palette, repo string) (int, error) {
+	consumers, err := box.Consumers(repo)
+	if err != nil {
+		return 1, err
+	}
+	fmt.Fprintln(w, pal.Bold("Used by"))
+	if len(consumers) == 0 {
+		fmt.Fprintln(w, "  no project approved on this computer")
+	}
+	var checkouts, variables [][2]string
+	for _, consumer := range consumers {
+		urls := make([]string, len(consumer.Ports))
+		for i, port := range consumer.Ports {
+			urls[i] = port.URL()
+		}
+		checkouts = append(checkouts, [2]string{ui.SafeInline(consumer.Path), strings.Join(urls, ", ")})
+	}
+	env := box.ConsumerEnvironment(consumers)
+	for _, variable := range slices.Sorted(maps.Keys(env)) {
+		variables = append(variables, [2]string{variable, env[variable]})
+	}
+	// Two tables: a long checkout path would push every variable's value far right.
+	for _, rows := range [][][2]string{checkouts, variables} {
+		width := 0
+		for _, row := range rows {
+			width = max(width, len(row[0]))
+		}
+		for _, row := range rows {
+			fmt.Fprintln(w, strings.TrimRight("  "+padRight(row[0], width)+"  "+row[1], " "))
+		}
+	}
+	return 0, nil
+}
+
+func listDependencies(ctx context.Context, w io.Writer, pal ui.Palette, repo string, p *project.Project) (int, error) {
 	review, err := box.ReviewUses(ctx, repo, p)
 	if err != nil {
 		return 1, err

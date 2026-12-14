@@ -262,6 +262,37 @@ func TestUsesListShowsWhereAndValues(t *testing.T) {
 	}
 }
 
+// coop uses in a producer lists the projects approved to use it and the variables its boxes get;
+// before the consumer's approval, none, with COOP_CONSUMER_URLS still shown.
+func TestUsesListShowsApprovedConsumers(t *testing.T) {
+	consumer, producer := usesPair(t, webUsesAPI+"serve:\n  ports: [3000]\n")
+	list := func() string {
+		t.Helper()
+		var out bytes.Buffer
+		if code, err := listUses(context.Background(), &out, ui.Palette{}, producer, mustLoad(t, producer)); code != 0 || err != nil {
+			t.Fatal(code, err)
+		}
+		return out.String()
+	}
+	if out := list(); !strings.Contains(out, "Used by\n  no project approved on this computer\n  COOP_CONSUMER_URLS\n") {
+		t.Errorf("unapproved consumer listed:\n%s", out)
+	}
+	review, err := box.ReviewUses(context.Background(), consumer, mustLoad(t, consumer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := review.Approve(); err != nil {
+		t.Fatal(err)
+	}
+	url := "http://localhost:" + strconv.Itoa(project.HostPort(consumer, 3000))
+	out := list()
+	for _, want := range []string{consumer + "  " + url, "COOP_CONSUMER_URLS          " + url, "COOP_CONSUMER_WEB_3000_URL  " + url} {
+		if !strings.Contains(out, want) {
+			t.Errorf("list lacks %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestRepoIdentityNormalizesRemotes(t *testing.T) {
 	for remote, want := range map[string]string{
 		"https://github.com/acme/api.git":      "github.com/acme/api",

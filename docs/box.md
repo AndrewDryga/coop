@@ -1109,6 +1109,39 @@ give it yourself.
 When a dependency's dev server isn't running as a box starts, the variables are still set, and
 the box's instructions name the dependency.
 
+#### The projects that use a producer
+
+An API often needs its callers' URLs, such as the origins its CORS check allows. A consumer's URL is
+its own stable serve port, which depends on where it is checked out, so the producer can't write it
+down, and it should not list its consumers in `uses:` for that. Instead, the box and the services of
+a project with `serve.ports` get the URLs of the consumers whose approved `uses:` resolve to its
+checkout on this computer:
+
+| Variable | Value |
+| --- | --- |
+| `COOP_CONSUMER_URLS` | Every consumer serve URL, joined by commas: the form a CORS list takes. It is set, and empty, when no consumer is approved. |
+| `COOP_CONSUMER_<NAME>_<PORT>_URL` | One consumer port's URL. `<NAME>` is the consumer's folder name in upper case, with each character outside A-Z and 0-9 as `_`: `admin-web` serving port 3000 gives `COOP_CONSUMER_ADMIN_WEB_3000_URL`. |
+
+The producer adds the consumers to its own list:
+
+```bash
+# api/.agent/dev, the producer's dev server
+export CORS_ORIGINS="${CORS_ORIGINS:+$CORS_ORIGINS,}$COOP_CONSUMER_URLS"
+exec bin/server
+```
+
+A second web app, an admin app or a fork of the web app is allowed once its `uses:` are approved,
+with no change to the producer's repository. Only consumers you approved count, and the producer
+approves nothing: it reads the approvals its network join reads. Two checkouts with one folder name
+that serve one port, such as two clones named `web`, would give one variable name: the checkout
+whose path sorts first keeps it, and both URLs stay in `COOP_CONSUMER_URLS`. `coop uses` in the
+producer lists its consumers and the variables.
+
+The producer reads the list when its box starts, the same moment it joins the consumers' networks.
+A consumer approved while the producer runs appears after the producer restarts, as described
+above: each box the consumer starts says to restart it until then. A change to a consumer's own
+`serve.ports` also appears when the producer restarts, and nothing says so.
+
 #### Loops, editor sessions and forks
 
 A loop, a review or an editor session never starts a producer. With `in_loops: shared`, the

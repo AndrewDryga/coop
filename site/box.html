@@ -1242,6 +1242,45 @@ the variables, and its instructions say that their URLs don&#39;t answer there. 
 give it yourself.</p>
 <p>When a dependency&#39;s dev server isn&#39;t running as a box starts, the variables are still set, and
 the box&#39;s instructions name the dependency.</p>
+<h4 id="the-projects-that-use-a-producer">The projects that use a producer</h4>
+<p>An API often needs its callers&#39; URLs, such as the origins its CORS check allows. A consumer&#39;s URL is
+its own stable serve port, which depends on where it is checked out, so the producer can&#39;t write it
+down, and it should not list its consumers in <code>uses:</code> for that. Instead, the box and the services of
+a project with <code>serve.ports</code> get the URLs of the consumers whose approved <code>uses:</code> resolve to its
+checkout on this computer:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="The projects that use a producer table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Variable</th>
+<th scope="col">Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>COOP_<wbr/>CONSUMER_<wbr/>URLS</code></td>
+<td>Every consumer serve URL, joined by commas: the form a CORS list takes. It is set, and empty, when no consumer is approved.</td>
+</tr>
+<tr>
+<td><code>COOP_<wbr/>CONSUMER_<wbr/>&lt;NAME&gt;_<wbr/>&lt;PORT&gt;_<wbr/>URL</code></td>
+<td>One consumer port&#39;s URL. <code>&lt;NAME&gt;</code> is the consumer&#39;s folder name in upper case, with each character outside A-Z and 0-9 as <code>_<wbr/></code>: <code>admin-web</code> serving port 3000 gives <code>COOP_<wbr/>CONSUMER_<wbr/>ADMIN_<wbr/>WEB_<wbr/>3000_<wbr/>URL</code>.</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>The producer adds the consumers to its own list:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="The projects that use a producer code example" tabindex="0"><code class="language-bash"># api/.agent/dev, the producer&#39;s dev server
+export CORS_ORIGINS=&#34;${CORS_ORIGINS:+$CORS_ORIGINS,}$COOP_CONSUMER_URLS&#34;
+exec bin/server
+</code></pre></div>
+<p>A second web app, an admin app or a fork of the web app is allowed once its <code>uses:</code> are approved,
+with no change to the producer&#39;s repository. Only consumers you approved count, and the producer
+approves nothing: it reads the approvals its network join reads. Two checkouts with one folder name
+that serve one port, such as two clones named <code>web</code>, would give one variable name: the checkout
+whose path sorts first keeps it, and both URLs stay in <code>COOP_CONSUMER_URLS</code>. <code>coop uses</code> in the
+producer lists its consumers and the variables.</p>
+<p>The producer reads the list when its box starts, the same moment it joins the consumers&#39; networks.
+A consumer approved while the producer runs appears after the producer restarts, as described
+above: each box the consumer starts says to restart it until then. A change to a consumer&#39;s own
+<code>serve.ports</code> also appears when the producer restarts, and nothing says so.</p>
 <h4 id="loops-editor-sessions-and-forks">Loops, editor sessions and forks</h4>
 <p>A loop, a review or an editor session never starts a producer. With <code>in_loops: shared</code>, the
 default, it uses the dev server you run: it gets the variables, and when the producer isn&#39;t

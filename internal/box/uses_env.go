@@ -39,11 +39,22 @@ type UsesReach struct {
 	Ports    []UsePort
 }
 
-// ResolveUsesEnvironment is the environment the consumer at repo gets from its approved uses: for a
-// run of this kind ("" for coop up). A dependency that does not resolve, or dependencies nobody
-// approved, give nothing, with a warning on stderr: the run starts without them rather than not at
-// all.
+// ResolveUsesEnvironment is the environment the project at repo gets for a run of this kind (""
+// for coop up): from its approved uses:, and, when it serves, the URLs of the projects that use it
+// (uses_consumers.go). A dependency that does not resolve, or dependencies nobody approved, give
+// nothing, with a warning on stderr: the run starts without them rather than not at all.
 func ResolveUsesEnvironment(ctx context.Context, repo string, p *project.Project, kind forkspace.ExecutionKind) UsesEnvironment {
+	env := resolveDependencies(ctx, repo, p, kind)
+	if consumers := consumerEnvironment(repo, p); consumers != nil {
+		if env.Env == nil {
+			env.Env = map[string]string{}
+		}
+		maps.Copy(env.Env, consumers)
+	}
+	return env
+}
+
+func resolveDependencies(ctx context.Context, repo string, p *project.Project, kind forkspace.ExecutionKind) UsesEnvironment {
 	if len(p.Uses) == 0 {
 		return UsesEnvironment{}
 	}

@@ -2099,6 +2099,8 @@ Usage:
 
   Lists each uses: entry in .agent/project.yaml: the checkout or URL it
   resolved to, whether its ports answer, and the value of each variable.
+  In a project with serve.ports, also lists the projects approved on this
+  computer that use it, with the URLs in COOP_CONSUMER_URLS.
 
   Coop looks for a dependency in the folder its path: names, when that
   checkout has a remote that matches repo:, then among the projects Coop

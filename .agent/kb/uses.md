@@ -1,8 +1,8 @@
 ---
 name: uses
-description: how uses: resolves another project's dev server on the host, where its per-machine state lives, what coop approve records for it, and how a project's other boxes reach its own serve box
+description: how uses: resolves another project's dev server on the host, where its per-machine state lives, what coop approve records for it, how a project's other boxes reach its own serve box, and how a producer learns its consumers' URLs
 subsystem: box/services
-sources: [internal/box/own_serve.go, internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go, internal/box/uses_network.go, internal/networkgateway/uses_routes.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/filesystem_execution.go, internal/box/project_mcp.go, internal/box/fork_approvals.go]
+sources: [internal/box/own_serve.go, internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go, internal/box/uses_network.go, internal/networkgateway/uses_routes.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/filesystem_execution.go, internal/box/project_mcp.go, internal/box/fork_approvals.go, internal/box/uses_consumers.go]
 updated: 2026-12-14
 ---
 `uses:` (consumer) and named `serve.ports` / `provides:` (producer) are parsed in
@@ -130,6 +130,21 @@ is never on the network (keyed by this checkout's path), only the declared serve
 (the filtered gateway's `validUsesRoutes` still bounds both lists), and no `-p` or host address is
 added.
 
+Consumer URLs (`internal/box/uses_consumers.go`, task 2026-12-14-give-a-producer-s-box-the-urls-of-the-projects-t):
+`ResolveUsesEnvironment` also adds, for a project with `serve.ports`, `COOP_CONSUMER_URLS` (comma
+list, set and empty with no consumer) and `COOP_CONSUMER_<NAME>_<PORT>_URL`. `Consumers(repo)` reads
+the same `usesConsumersOf` approvals the network join reads (grants with ports whose `Location` is
+the repo: policyRepo in `box.Run`, so a loop worktree gets its main checkout's consumers), dedupes
+by consumer path, sorts by path, and loads each consumer's own `project.yaml` for its serve ports at
+`project.HostPort(consumerPath, port)`; a consumer whose file does not load has no URLs. `<NAME>` is
+the folder's base name, upper case, other characters `_`; a variable name two consumers share goes
+to the path that sorts first (`ConsumerEnvironment`). Read once at launch, like the network join, so
+a newly approved consumer appears after the producer restarts; the consumer's existing "started
+before this project's uses: were approved" warning covers it. The restart offer does not, since a
+consumer can't have started the producer before its first approval. A change to a consumer's own
+serve ports changes no grant, so nothing warns. `coop uses` in a serving project prints a "Used by"
+block (`listConsumers`).
+
 Loops and sessions: `ResolveUsesEnvironment` takes the run's `ExecutionKind`; anything but "",
 interactive and fork-interactive is a loop, review or editor session (`loopOrSession`). Box runs
 never start producers, so `in_loops: shared` needs nothing more than the down note. `private` is
@@ -139,6 +154,8 @@ under `uses` on every workspace (forkctl `usesValues`), only when `services` is 
 runs git on each producer.
 
 ## Changelog
+- 2026-12-14 — a serving project's boxes get COOP_CONSUMER_URLS and COOP_CONSUMER_<NAME>_<PORT>_URL
+  from the approved consumers (uses_consumers.go); coop uses lists them.
 - 2026-12-14 — a project's other boxes reach its own serve box over a per-checkout, per-mode network
   (own_serve.go); the abuse case and why localhost:<box port> stays local.
 - 2026-12-14 — a new fork copies the parent's uses state record (overrides, grants,
