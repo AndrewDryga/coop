@@ -806,6 +806,9 @@ boxes on those ports.</p>
 one. An open dev server runs code the agent can change with no network limits, so a filtered agent
 that could call it could reach whatever that code reaches. A filtered serve box also joins the
 network for open boxes, which gains them nothing they didn&#39;t have.</p>
+<p>co:op removes such a network when its last box ends, unless another box is about to join it. The
+daily cleanup removes the empty networks, these and the ones for another project&#39;s dev server, of a
+checkout that has been missing for 30 days.</p>
 </section><section class="doc-section reference-section" id="tls-ports-and-localhost"><h2>TLS ports and localhost</h2>
 <p>A <code>tls</code> rule isn&#39;t limited to port 443. The rule lists its ports, such as <code>[443]</code>, <code>[853]</code> or
 <code>[443, 8443]</code>, and the gateway redirects only those. The gateway reads the original destination

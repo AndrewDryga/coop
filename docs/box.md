@@ -26,7 +26,8 @@ are not in the volume: each run starts with an empty log folder.
 co:op labels each cache volume with its project's folder. Once a day, co:op checks those folders.
 When one has been missing for 30 days, co:op removes the project's cache volume, its
 [private folder](#private-folders-boxprivate) volumes and the `<project>-filtered` and
-`coop-<folder>` images built from it, unless a container uses them. It never removes the volumes of
+`coop-<folder>` images built from it, unless a container uses them, and the Docker networks its
+boxes used to reach dev servers, unless a box is on them. It never removes the volumes of
 the project's [services](#project-services), which hold its databases: `coop doctor` lists them
 with the `docker volume rm` command that removes them.
 
@@ -943,8 +944,12 @@ private network [another project's dev server](#using-another-projects-dev-serve
 - A filtered box reaches the dev server only when it runs filtered too. A dev server with open
   networking runs code the agent can change without network limits, so calling it would take a
   filtered agent past its rules. A box with open networking reaches either.
+- An editor session's box that serves the ports is a dev server itself and reaches none. The other
+  boxes don't reach it: the session moves its link between its boxes. Their instructions say that
+  the dev server answers on your computer but that they can't reach it.
 - It needs Docker Engine 28 or later. Otherwise the box's instructions say that it can't reach the
-  dev server. A dev server that an older co:op started reaches the other boxes after one restart.
+  dev server. A dev server that an older co:op started reaches the other boxes after one restart;
+  until then their instructions say that they can't reach it, and the launch names the restart.
 
 ### Using another project's dev server
 

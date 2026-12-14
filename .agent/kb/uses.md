@@ -2,7 +2,7 @@
 name: uses
 description: how uses: resolves another project's dev server on the host, where its per-machine state lives, what coop approve records for it, how a project's other boxes reach its own serve box, and how a producer learns its consumers' URLs
 subsystem: box/services
-sources: [internal/box/own_serve.go, internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go, internal/box/uses_network.go, internal/networkgateway/uses_routes.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/filesystem_execution.go, internal/box/project_mcp.go, internal/box/fork_approvals.go, internal/box/uses_consumers.go]
+sources: [internal/box/own_serve.go, internal/box/gone_checkouts.go, internal/box/filtered_cleanup.go, internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go, internal/box/uses_network.go, internal/networkgateway/uses_routes.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/filesystem_execution.go, internal/box/project_mcp.go, internal/box/fork_approvals.go, internal/box/uses_consumers.go]
 updated: 2026-12-14
 ---
 `uses:` (consumer) and named `serve.ports` / `provides:` (producer) are parsed in
@@ -109,15 +109,28 @@ accepts until it restarts. The producer joins every approved consumer's network,
 Own dev server (`internal/box/own_serve.go`, task 2026-12-14-let-a-project-s-other-boxes-reach-its-own-runnin):
 the box holding any of the checkout's stable serve ports is an implicit producer for the same
 checkout's other boxes, with no `uses:` entry or approval. `ownServeFor(spec.Repo, spec.servePorts,
-stableServePorts(plan), filtered, spec.Serve)` gives a box that holds none of them `reach` = every
-declared serve port at `project.HostPort(spec.Repo, port)` (the workspace, not policyRepo, so a fork
-reaches its own serve box, as the publish side hashes). It rides `planUsesLinks` as a nameless
+plan, filtered, spec.Serve)` gives a box that holds none of them `reach` = every declared serve port
+at `project.HostPort(spec.Repo, port)` (the workspace, not policyRepo, so a fork reaches its own
+serve box, as the publish side hashes). "Holds" includes an editor session's box whose private bind
+the session forwards the stable port to (Published, Bind != 0, !HostTaken): it reaches nothing, but
+it does NOT serve at the fixed address, because a session's warm boxes all publish private ports at
+once and would race for that one address (a filtered box fails closed on a failed join), and the
+session moves its link between them. Other boxes then see the host port answer with no serve box on
+the network: `answering` (`ownServeAnswers`, a host dial) makes the note say "answers on the host
+… can't reach it" and the launch warn with the restart, as for a serve box an older Coop started.
+The note lists `ownForwarded()` (route-granted ports, no 53), not every declared port. It rides `planUsesLinks` as a nameless
 `usesConsumerLink` (planned first, so `MaxUsesRoutes` counts it), so routes, forwards, joins and
 `verifyJoined` are the uses: ones; `usesJoin.serve`, not an empty dependency, marks the serving
 join. The network's consumer key is `ownServeConsumer(repo, filtered)` = repo + NUL +
 `serve-open`/`serve-filtered`: no path, so no approval names it, and `coop down` still finds it by
-the producer label. `running` = the fixed address is a member at plan time; the note
-(`ownServe.note`) is static, and a later serve box joins at the fixed address so the URL answers
+the producer label. Every project with serve ports makes these networks and Docker's default pools
+hold about 31, so `usesLinks.release` (with the plan's Docker, before it is closed: the filtered
+cleanup calls it just before `f.docker.Close`) removes the box's own-serve networks with
+`removeEmptyUsesNetwork` (exclusive non-blocking lock, no members), and `ReapGoneCheckouts` runs
+`removeUsesNetworks` for each checkout missing 30 days, found by path from its records (labels are
+digests, so a checkout that never had a labelled volume, image or record is not found). A serve box
+on Docker < 28 warns nothing either, and one failed mode network does not stop the other. `running`
+= the fixed address is a member at plan time; the note (`usesLinks.ownNote`) is static, and a later serve box joins at the fixed address so the URL answers
 without a box restart. `COOP_SERVE_URL_<port>` is added only for `!spec.Serve` boxes (a serve plan
 already sets it). A plan failure warns nothing on the consumer side (Docker < 28 would warn at every
 launch); the note says it can't reach. `localhost:<box port>` is deliberately NOT forwarded: it
@@ -156,6 +169,8 @@ runs git on each producer.
 ## Changelog
 - 2026-12-14 — a serving project's boxes get COOP_CONSUMER_URLS and COOP_CONSUMER_<NAME>_<PORT>_URL
   from the approved consumers (uses_consumers.go); coop uses lists them.
+- 2026-12-14 — review fixes: own-serve networks removed at release and by the gone-checkout pass;
+  editor-session boxes hold, not reach; an "answers but can't reach" note; the note lists forwarded ports.
 - 2026-12-14 — a project's other boxes reach its own serve box over a per-checkout, per-mode network
   (own_serve.go); the abuse case and why localhost:<box port> stays local.
 - 2026-12-14 — a new fork copies the parent's uses state record (overrides, grants,

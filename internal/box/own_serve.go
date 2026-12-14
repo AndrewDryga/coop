@@ -2,8 +2,13 @@ package box
 
 import (
 	"fmt"
+	"net"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/AndrewDryga/coop/internal/networkgateway"
 	"github.com/AndrewDryga/coop/internal/project"
 )
 
@@ -16,12 +21,13 @@ import (
 // The network is one per checkout and network mode. A filtered box meets only a serve box that is
 // filtered too: an open dev server runs code the agent can edit with no network limits, so reaching
 // one would let a filtered agent drive its own code past its rules. A filtered serve box joins both,
-// as an open box reaching it gains nothing it lacked.
+// as an open box reaching it gains nothing it lacked. A network goes once its last box ends
+// (usesLinks.release), or with its checkout (ReapGoneCheckouts).
 
 // ownServe is this box's side of its project's own dev server.
 type ownServe struct {
 	// reach is each serve port this box reaches in the serve box, at its stable host port. It is
-	// empty in the box that holds any of those ports: that box is the serve box.
+	// empty in a box that holds any of those ports itself.
 	reach []UsePort
 	// filtered is this box's network mode, which picks the network it joins.
 	filtered bool
@@ -29,16 +35,23 @@ type ownServe struct {
 	// set them.
 	urls bool
 	// reached is whether planUsesLinks planned the network; running, whether the serve box was on
-	// it when this box started.
-	reached, running bool
+	// it when this box started; answering, whether, when it was not, something on the host answered
+	// at the URL: a dev server this box can't reach.
+	reached, running, answering bool
 }
 
-// ownServeFor is the ownServe of a box of checkout repo whose project declares ports, of which it
-// holds served on their stable host ports itself. A dev server's port is reached at the same host
-// port the serve box publishes: project.HostPort of this checkout, so a fork reaches its own.
-func ownServeFor(repo string, ports, served []int, filtered, serve bool) ownServe {
+// ownServeFor is the ownServe of a box of checkout repo whose project declares ports and whose own
+// publication is plan. A dev server's port is reached at the same host port the serve box
+// publishes: project.HostPort of this checkout, so a fork reaches its own.
+//
+// A box that holds a port reaches none: on its stable host port it is the serve box, and in an
+// editor session that holds the stable port for it, it is the dev server the session's link
+// reaches. Such an editor box does not serve the other boxes: a session's warm boxes all publish
+// at once and would race for the one fixed address, which a filtered box refuses to start without,
+// and the session moves its link between them.
+func ownServeFor(repo string, ports []int, plan []servePublication, filtered, serve bool) ownServe {
 	own := ownServe{filtered: filtered, urls: !serve}
-	if len(served) > 0 {
+	if slices.ContainsFunc(plan, func(s servePublication) bool { return s.Published && (s.Bind == 0 || !s.HostTaken) }) {
 		return own
 	}
 	for _, port := range ports {
@@ -57,6 +70,16 @@ func ownServeConsumer(repo string, filtered bool) string {
 	return repo + "\x00serve-open"
 }
 
+// ownServeAnswers reports whether something on the host accepts a connection on port; tests replace it.
+var ownServeAnswers = func(port int) bool {
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 300*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
 // env is the COOP_SERVE_URL_<port> variables a box that publishes nothing gets for its project's
 // dev server.
 func (o ownServe) env() []string {
@@ -70,13 +93,37 @@ func (o ownServe) env() []string {
 	return args
 }
 
-// note tells the agent whether this project's dev server runs, and where this box reaches it.
-func (o ownServe) note() string {
-	if len(o.reach) == 0 {
+// ownForwarded is the project's own serve ports this box forwards: the ones its route grants, so
+// never 53 or one past the gateway's bound.
+func (l usesLinks) ownForwarded() []UsePort {
+	i := slices.IndexFunc(l.consumes, func(link usesConsumerLink) bool { return link.name == "" })
+	if i < 0 {
+		return nil
+	}
+	producers, _ := l.routes()
+	address := l.consumes[i].network.producer()
+	j := slices.IndexFunc(producers, func(route networkgateway.UsesRoute) bool { return route.Network.Addr() == address })
+	var out []UsePort
+	for _, port := range l.consumes[i].ports {
+		if j >= 0 && slices.Contains(producers[j].Ports, port.Port) {
+			out = append(out, port)
+		}
+	}
+	return out
+}
+
+// ownNote tells the agent whether this project's dev server runs, and where this box reaches it.
+func (l usesLinks) ownNote() string {
+	o := l.own
+	ports := o.reach
+	if o.reached {
+		ports = l.ownForwarded()
+	}
+	if len(ports) == 0 {
 		return ""
 	}
-	urls := make([]string, 0, len(o.reach))
-	for _, port := range o.reach {
+	urls := make([]string, 0, len(ports))
+	for _, port := range ports {
 		urls = append(urls, fmt.Sprintf("%s (its port %d, in COOP_SERVE_URL_%d)", port.URL(), port.Port, port.Port))
 	}
 	list := strings.Join(urls, ", ")
@@ -85,10 +132,12 @@ func (o ownServe) note() string {
 		return fmt.Sprintf("\nThis box can't reach this project's dev server at %s.\n", list)
 	case o.running:
 		return fmt.Sprintf("\nThis project's dev server runs in another box. This box reaches it at the URL a browser on the host uses: %s. "+
-			"Check your changes there, since it reloads them, instead of starting a second dev server.\n", list)
-	case o.filtered:
-		return fmt.Sprintf("\nThis project's dev server is not running in a filtered box, so %s does not answer here. "+
-			"Once it runs filtered, it answers at that URL with no restart of this box.\n", list)
+			"Check your changes there instead of starting a second dev server.\n", list)
+	case o.answering && o.filtered:
+		return fmt.Sprintf("\nThis project's dev server answers on the host at %s, but this box can't reach it: "+
+			"a filtered box reaches only a dev server that runs filtered too.\n", list)
+	case o.answering:
+		return fmt.Sprintf("\nThis project's dev server answers on the host at %s, but this box can't reach it.\n", list)
 	default:
 		return fmt.Sprintf("\nThis project's dev server is not running, so %s does not answer here. "+
 			"Once it runs, it answers at that URL with no restart of this box.\n", list)

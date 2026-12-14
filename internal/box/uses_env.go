@@ -129,7 +129,7 @@ func usesRunArgs(env UsesEnvironment, links usesLinks) (args, forwards []string)
 // and which ones this box can't reach.
 func usesNote(env UsesEnvironment, links usesLinks) string {
 	var b strings.Builder
-	b.WriteString(links.own.note())
+	b.WriteString(links.ownNote())
 	if len(env.Down) > 0 {
 		fmt.Fprintf(&b, "\nThese projects' dev servers, from uses: in .agent/project.yaml, are not running: %s. "+
 			"Their variables are set, but their URLs will not answer until someone starts them on the host.\n", strings.Join(env.Down, ", "))

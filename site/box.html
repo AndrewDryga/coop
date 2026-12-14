@@ -159,7 +159,8 @@ are not in the volume: each run starts with an empty log folder.</p>
 <p>co:op labels each cache volume with its project&#39;s folder. Once a day, co:op checks those folders.
 When one has been missing for 30 days, co:op removes the project&#39;s cache volume, its
 <a href="#private-folders-boxprivate">private folder</a> volumes and the <code>&lt;project&gt;-filtered</code> and
-<code>coop-&lt;folder&gt;</code> images built from it, unless a container uses them. It never removes the volumes of
+<code>coop-&lt;folder&gt;</code> images built from it, unless a container uses them, and the Docker networks its
+boxes used to reach dev servers, unless a box is on them. It never removes the volumes of
 the project&#39;s <a href="#project-services">services</a>, which hold its databases: <code>coop doctor</code> lists them
 with the <code>docker volume rm</code> command that removes them.</p>
 <p>A cache volume that an earlier co:op version created has no label, and stays until you remove it:</p>
@@ -1040,8 +1041,12 @@ fork&#39;s own host ports, never the main checkout&#39;s.</li>
 <li>A filtered box reaches the dev server only when it runs filtered too. A dev server with open
 networking runs code the agent can change without network limits, so calling it would take a
 filtered agent past its rules. A box with open networking reaches either.</li>
+<li>An editor session&#39;s box that serves the ports is a dev server itself and reaches none. The other
+boxes don&#39;t reach it: the session moves its link between its boxes. Their instructions say that
+the dev server answers on your computer but that they can&#39;t reach it.</li>
 <li>It needs Docker Engine 28 or later. Otherwise the box&#39;s instructions say that it can&#39;t reach the
-dev server. A dev server that an older co:op started reaches the other boxes after one restart.</li>
+dev server. A dev server that an older co:op started reaches the other boxes after one restart;
+until then their instructions say that they can&#39;t reach it, and the launch names the restart.</li>
 </ul>
 <h3 id="using-another-projects-dev-server">Using another project&#39;s dev server</h3>
 <p>One project can use another&#39;s dev server, such as a web app that calls an API kept in its own

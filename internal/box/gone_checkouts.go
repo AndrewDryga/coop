@@ -95,8 +95,9 @@ func checkoutPath(value string) bool {
 	return filepath.IsAbs(value) && filepath.Clean(value) == value
 }
 
-// ReapGoneCheckouts removes the cache and box.private volumes, and the project images, of every
-// checkout the daily pass has seen missing for goneCheckoutKept, and reports how many objects went.
+// ReapGoneCheckouts removes the cache and box.private volumes, the project images and the empty
+// uses: networks of every checkout the daily pass has seen missing for goneCheckoutKept, and reports
+// how many objects went.
 // Each is found by the checkout label Coop gave it, never by its name, so an unlabelled one stays. A
 // volume a container mounts stays, since the runtime refuses it, and so does an image a container,
 // running or stopped, was created from, one with a tag Coop did not give it, and an open-mode image
@@ -150,12 +151,19 @@ func ReapGoneCheckouts(ctx context.Context, rt runtime.Runtime) (int, error) {
 			present[boxAgentIdentity().projectImage(ServicesProject(path))+":latest"] = true
 		}
 	}
+	var goneNetworks []string // a checkout whose volumes and images went on an earlier pass keeps its record
 	for _, path := range checkouts {
-		if checkoutMissingFor(dir, path, now) >= goneCheckoutKept && labelled[path] && len(gone) < goneCheckoutsPerPass {
+		if checkoutMissingFor(dir, path, now) < goneCheckoutKept {
+			continue
+		}
+		if labelled[path] && len(gone) < goneCheckoutsPerPass {
 			gone = append(gone, path)
 		}
+		if len(goneNetworks) < goneCheckoutsPerPass {
+			goneNetworks = append(goneNetworks, path)
+		}
 	}
-	removed := 0
+	removed := reapGoneUsesNetworks(ctx, rt, goneNetworks)
 	var failures []error
 	for _, path := range gone {
 		for _, label := range []string{LabelCacheCheckout, LabelPrivateCheckout} {
@@ -177,6 +185,41 @@ func ReapGoneCheckouts(ctx context.Context, rt runtime.Runtime) (int, error) {
 		}
 	}
 	return removed, errors.Join(failures...)
+}
+
+// goneUsesDocker binds the Docker the daily pass removes uses: networks through; tests replace it.
+var goneUsesDocker = func(ctx context.Context, rt runtime.Runtime) (usesDocker, func(), error) {
+	if !rt.IsDocker() {
+		return nil, nil, errors.New("not Docker")
+	}
+	endpoint, daemon := rt.ComposeBinding()
+	d, err := runtime.BindDockerForSetup(ctx, rt, endpoint, daemon)
+	if err != nil {
+		return nil, nil, err
+	}
+	return d, func() { _ = d.Close() }, nil
+}
+
+// reapGoneUsesNetworks removes the uses: and own-serve networks of gone checkouts, as consumer or
+// producer, that no box is on and no launch holds, and reports how many went. Their labels carry a
+// checkout's digest, never its path, so they are found from the paths the pass already knows. Every
+// project with serve ports makes them, and only coop down in that checkout removed them before, so
+// a deleted checkout or fork held its networks, and their subnets, for good. A runtime that is not
+// Docker, or a Docker the pass can't bind, has none to remove.
+func reapGoneUsesNetworks(ctx context.Context, rt runtime.Runtime, checkouts []string) int {
+	if len(checkouts) == 0 {
+		return 0
+	}
+	d, closeDocker, err := goneUsesDocker(ctx, rt)
+	if err != nil {
+		return 0
+	}
+	defer closeDocker()
+	removed := 0
+	for _, checkout := range checkouts {
+		removed += removeUsesNetworks(ctx, d, checkout)
+	}
+	return removed
 }
 
 // removeGoneCheckoutImage removes one image built from a gone checkout, by the tags Coop gave it: the

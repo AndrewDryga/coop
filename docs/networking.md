@@ -627,6 +627,10 @@ one. An open dev server runs code the agent can change with no network limits, s
 that could call it could reach whatever that code reaches. A filtered serve box also joins the
 network for open boxes, which gains them nothing they didn't have.
 
+co:op removes such a network when its last box ends, unless another box is about to join it. The
+daily cleanup removes the empty networks, these and the ones for another project's dev server, of a
+checkout that has been missing for 30 days.
+
 ## TLS ports and localhost
 
 A `tls` rule isn't limited to port 443. The rule lists its ports, such as `[443]`, `[853]` or

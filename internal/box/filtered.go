@@ -402,7 +402,7 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 	// the gateway's uses: routes are the only way across them.
 	if !spec.HandshakeOnly && !spec.ControllerJob {
 		served := stableServePorts(f.servePlan)
-		f.uses = planUsesLinks(ctx, docker, spec.usesEnv, spec.Repo, served, ownServeFor(spec.Repo, spec.servePorts, served, true, spec.Serve))
+		f.uses = planUsesLinks(ctx, docker, spec.usesEnv, spec.Repo, served, ownServeFor(spec.Repo, spec.servePorts, f.servePlan, true, spec.Serve))
 		var forwards []string
 		f.usesEnv, forwards = usesRunArgs(spec.usesEnv, f.uses)
 		if len(forwards) > 0 {

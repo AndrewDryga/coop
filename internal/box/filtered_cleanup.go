@@ -41,7 +41,6 @@ func (f *filteredExecution) cleanupWithFilesystem(workload string, retire func()
 	if f.releasePublish != nil {
 		defer f.releasePublish() // after the controller, which holds the host ports, is gone
 	}
-	defer f.uses.release() // last, once the controller has left the uses: networks
 	if closeFilesystem := retire; closeFilesystem != nil {
 		retire = func() error { return keptFileProtection(closeFilesystem()) }
 	}
@@ -86,6 +85,9 @@ func (f *filteredExecution) cleanupWithFilesystem(workload string, retire func()
 		if evidence != nil {
 			result = errors.Join(result, evidence.Close())
 		}
+		// Once the controller has left the uses: networks, and while the Docker it removes this
+		// checkout's empty own-serve networks through is still bound.
+		f.uses.release()
 		result = errors.Join(result, f.docker.Close())
 	}()
 	if f.record.ID == "" {
