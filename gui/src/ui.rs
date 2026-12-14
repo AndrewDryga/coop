@@ -584,8 +584,8 @@ pub struct Shell {
     /// Where each queued task's bar starts on the timeline as last drawn, by project and task.
     pub timeline_starts: RefCell<HashMap<(String, String), f32>>,
     /// Where each commit's marks sit on the timeline as last drawn: its row, the middle of the
-    /// filled mark when it is on main, and the middle of the ring when one is drawn.
-    pub timeline_marks: RefCell<Vec<(usize, Option<f32>, Option<f32>)>>,
+    /// filled mark when it is on main, the middle of the ring when one is drawn, and whether it waits in a fork.
+    pub timeline_marks: RefCell<Vec<(usize, Option<f32>, Option<f32>, bool)>>,
     /// The card the last commit tooltip showed.
     pub commit_card: Rc<RefCell<Option<CommitCard>>>,
     /// Where the timeline's chart is on screen, as last drawn.

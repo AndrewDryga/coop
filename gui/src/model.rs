@@ -1163,6 +1163,8 @@ pub struct Shipped {
     pub release: Option<Release>,
     /// Whether it is on the main branch, and since when. None when the project has no main branch.
     pub landed: Option<Landed>,
+    /// The fork it was written in: where it waits, or where its change on main came from.
+    pub fork: Option<String>,
 }
 
 /// Where a commit is against the main branch.
@@ -1172,6 +1174,10 @@ pub enum Landed {
     Main(SystemTime),
     /// Only on this branch, which is empty when HEAD is detached.
     Off(String),
+    /// On this branch, and on main as another commit with the same change: its short sha.
+    OffAs(String, String),
+    /// Only in its fork's workspace, and what the fork waits for, when the app knows.
+    Fork(String),
 }
 
 /// One file a commit changed, by its path after the commit. A binary file has no counts.
@@ -1223,7 +1229,17 @@ impl Shipped {
             Landed::Main(at) => format!("On main since {}", weekday_time(*at)),
             Landed::Off(branch) if branch.is_empty() => "Not on main".into(),
             Landed::Off(branch) => format!("On {branch}, not on main"),
+            Landed::OffAs(branch, sha) => format!("On {branch}; on main as {sha}"),
+            Landed::Fork(_) => format!("In fork {}, not landed", self.fork.as_deref().unwrap_or_default()),
         });
+        let place = match (place, &self.landed, &self.fork) {
+            (Some(place), Some(Landed::Main(_)), Some(fork)) => Some(format!("{place}, from fork {fork}")),
+            (place, ..) => place,
+        };
+        let state = match &self.landed {
+            Some(Landed::Fork(state)) if !state.is_empty() => Some(state.to_lowercase()),
+            _ => None,
+        };
         let release = self.release.as_ref().map(|r| match r {
             Release::In(tag) => format!("in {tag}"),
             Release::Pushed => "pushed".into(),
@@ -1231,7 +1247,7 @@ impl Shipped {
         });
         // The release part reads on from the place, so it starts a line only when the place is unknown.
         let release = release.map(|r| if place.is_some() { r } else { r[..1].to_uppercase() + &r[1..] });
-        let shipped = place.into_iter().chain(release).collect();
+        let shipped = place.into_iter().chain(state).chain(release).collect();
         CommitCard { written, files, rows, more, who, shipped }
     }
 
@@ -1240,7 +1256,7 @@ impl Shipped {
     pub fn landed_at(&self) -> Option<SystemTime> {
         match &self.landed {
             Some(Landed::Main(at)) => Some(*at),
-            Some(Landed::Off(_)) => None,
+            Some(Landed::Off(_) | Landed::OffAs(..) | Landed::Fork(_)) => None,
             None => Some(self.at),
         }
     }
@@ -1868,6 +1884,9 @@ pub struct World {
     pub usage_loaded: bool,
     /// Commits that closed a task, newest first.
     pub shipped: Vec<Shipped>,
+    /// Task commits in forks whose change is not on main yet. Kept apart from `shipped`, so the
+    /// figures count only what landed.
+    pub unlanded: Vec<Shipped>,
     /// The hosts each agent's own provider access allows, as coop confirms them.
     pub provider_rules: Vec<Rule>,
     /// Labels for the 14 days `Project::shipped` counts, oldest first.
@@ -3560,6 +3579,7 @@ fn worktrees_share_shipping_totals_but_abbreviations_are_project_local() {
         top: Vec::new(),
         release: None,
         landed: None,
+        fork: None,
     };
     let world = World {
         days: vec!["today".into()],
@@ -3718,6 +3738,7 @@ mod preset_tests {
             top,
             release: Some(Release::In("v1.2.0".into())),
             landed: None,
+            fork: None,
         };
         let card = c.card();
         assert!(card.written.starts_with("0123456 · ") && card.written.ends_with(" · now"), "{}", card.written);
@@ -3745,5 +3766,12 @@ mod preset_tests {
         assert_eq!(c.landed_at(), Some(noon + std::time::Duration::from_secs(30)));
         (c.landed, c.release) = (Some(Landed::Off("feature-x".into())), Some(Release::Pushed));
         assert_eq!((c.card().shipped, c.landed_at()), (vec!["On feature-x, not on main".to_string(), "pushed".into()], None));
+        c.landed = Some(Landed::OffAs("feature-x".into(), "89abcde".into()));
+        assert_eq!(c.card().shipped[0], "On feature-x; on main as 89abcde");
+        // A fork's commit says which fork holds it and what the fork waits for; once on main, where it came from.
+        (c.landed, c.release, c.fork) = (Some(Landed::Fork("Ready to merge".into())), None, Some("quota".into()));
+        assert_eq!((c.card().shipped, c.landed_at()), (vec!["In fork quota, not landed".to_string(), "ready to merge".into()], None));
+        c.landed = Some(Landed::Main(noon + hour));
+        assert_eq!(c.card().shipped, [format!("On main since {}, from fork quota", super::weekday_time(noon + hour))]);
     }
 }

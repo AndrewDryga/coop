@@ -119,7 +119,20 @@ reflog line is read once: `Landings::last` holds the newest. An empty commit has
 id and goes by its sha. A symbolic origin/HEAD whose target ref is missing is not listed by
 `for-each-ref`, so `main_branch` then falls back to the local main.
 
+A fork's workspace is a clone with its own objects, and its base is the clone's
+origin/HEAD, which `coop fork merge` moves to the landed commit. `ForkCommits` reads each
+listed fork with one `git rev-parse HEAD origin/HEAD` a pass; only when that moves does it
+run `load_commits` over `<base>..<HEAD>` and one patch-id listing there. main's task
+commits in the 15-day window get one patch-id listing in the checkout, again only when
+main's tip moves (`Landings::tip`, the newest reflog line). The two sides meet by patch id
+in the app, so nothing is fetched between them. A fork commit whose change main or the
+checkout's branch has is not drawn; main's copy says "from fork". `seen` keeps each fork
+patch id for the session, because after the merge the fork's range is empty. Fork commits
+go to `World::unlanded`, never `shipped`, so the figures count only landed work. A fork
+workspace that git cannot read is left out without a message.
+
 ## Changelog
+- 2026-12-14 — fork commits: the per-fork reader cached by HEAD and base, the patch-id match with main, and the dashed ring.
 - 2026-12-14 — landing on main: the reflog walk by patch id, and the ring, line and dot.
 - 2026-12-14 — commit tooltips: the cached release reader, the card and the hover check.
 - 2026-12-13 — ran an investigation with a real agent in a disposable project: a queue task, a half-written backlog idea, and a first agent that could not start.

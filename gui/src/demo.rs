@@ -971,6 +971,20 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         }
     }
     w.shipped.sort_by_key(|c| std::cmp::Reverse(c.at));
+    // A fork's finished tasks are committed in the fork and wait there to land, a few hours apart.
+    // Their shas come from a generator of their own, so the rest of the simulation draws what it did.
+    let forked = &mut Rng(0x9e37_79b9_7f4a_7c15);
+    for p in &w.projects {
+        for f in &p.forks {
+            let finished = p.tasks.iter().filter(|t| t.fork.as_ref() == Some(&f.name) && t.total > 0 && t.done == t.total);
+            for (n, t) in finished.enumerate() {
+                let at = ago(3 * 3600 + n as u64 * 4 * 3600);
+                let state = Landed::Fork(f.standing().into());
+                let c = shipped(&p.name, &t.title, &sha(forked), at);
+                w.unlanded.push(Shipped { task: t.id.clone(), landed: Some(state), fork: Some(f.name.clone()), release: None, ..c });
+            }
+        }
+    }
     refresh_blocked(&mut w);
     unsigned_needs(&mut w, SystemTime::now());
     (w, links)
@@ -1633,6 +1647,7 @@ fn shipped(project: &str, subject: &str, sha: &str, at: SystemTime) -> Shipped {
             _ => Release::NotPushed,
         }),
         landed: Some(Landed::Main(at)),
+        fork: None,
     }
 }
 
@@ -1946,13 +1961,17 @@ pub fn op_apply(w: &mut World, kind: OpKind, project: &str, target: &str, projec
             let fork = p.forks.remove(i);
             w.rounds.retain(|r| !(r.project == project && r.fork == target));
             let now = SystemTime::now();
+            // What waited in the fork lands now, written when it was.
+            let waited: Vec<Shipped> = w.unlanded.extract_if(.., |c| c.project == project && c.fork.as_deref() == Some(target)).collect();
             for (sha, subject) in review.commits.iter().rev() {
                 if let Some(branch) = p.branch.as_mut() {
                     branch.ahead.insert(0, Ahead { sha: sha.clone(), subject: subject.clone(), signed: true, at: now });
                 }
                 // A reply commit goes on the branch, but only a task closure counts as shipped.
                 if let Some(a) = fork.tasks.iter().find(|a| a.title == *subject) {
-                    w.shipped.insert(0, Shipped { task: a.id.clone(), ..shipped(project, subject, sha, now) });
+                    let authored = waited.iter().find(|c| c.task == a.id).map_or(now, |c| c.authored);
+                    let c = shipped(project, subject, sha, now);
+                    w.shipped.insert(0, Shipped { task: a.id.clone(), authored, fork: Some(target.to_string()), ..c });
                 }
             }
             for assignment in fork.tasks {
@@ -2150,6 +2169,8 @@ pub fn discard_fork(w: &mut World, project: &str, name: &str) {
     let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
     let Some(i) = p.forks.iter().position(|f| f.name == name) else { return };
     let fork = p.forks.remove(i);
+    w.unlanded.retain(|c| !(c.project == project && c.fork.as_deref() == Some(name)));
+    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
     for assignment in fork.tasks {
         if let Some(t) = p.tasks.iter_mut().find(|t| t.id == assignment.id) {
             t.fork = None;

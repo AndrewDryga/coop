@@ -2688,7 +2688,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     });
     send(cx, vec![]);
     // A commit written well before it reached main: a ring, a line and a filled mark.
-    let waited = |m: &&(usize, Option<f32>, Option<f32>)| m.1.is_some_and(|x| x > 0.) && m.2.is_some();
+    let waited = |m: &&(usize, Option<f32>, Option<f32>, bool)| m.1.is_some_and(|x| x > 0.) && m.2.is_some();
     // Scrolled so the first such commit's row is in view.
     let _ = window.update(cx, |shell, _, cx| {
         let first = shell.timeline_marks.borrow().iter().find(waited).copied();
@@ -2700,7 +2700,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     send(cx, vec![]);
     let at = window.update(cx, |shell, _, _| {
         let (rows, area) = (shell.scroll("timeline").handle, shell.timeline_box.get());
-        let (row, x, _) = shell.timeline_marks.borrow().iter().find(waited).copied()?;
+        let (row, x, ..) = shell.timeline_marks.borrow().iter().find(waited).copied()?;
         Some(point(area.origin.x + px(x?), rows.bounds().origin.y + rows.offset().y + px(row as f32 * 36. + 18.)))
     }).ok().flatten();
     if let Some(position) = at {
@@ -2712,6 +2712,28 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     let card = window.update(cx, |shell, _, _| shell.commit_card.borrow().clone()).ok().flatten();
     let alone = window.update(cx, |shell, _, _| shell.timeline_marks.borrow().iter().any(|m| m.1.is_some() && m.2.is_none()));
     let alone = alone.unwrap_or(false);
+    // A fork's commit that has not landed: a ring alone, whose tooltip names the fork.
+    let in_fork = |m: &&(usize, Option<f32>, Option<f32>, bool)| m.3 && m.1.is_none() && m.2.is_some_and(|x| x > 0.);
+    let _ = window.update(cx, |shell, _, cx| {
+        let first = shell.timeline_marks.borrow().iter().find(in_fork).copied();
+        if let Some((row, ..)) = first {
+            shell.scroll("timeline").handle.set_offset(point(px(0.), px(-(row as f32 * 36. - 200.).max(0.))));
+        }
+        cx.notify();
+    });
+    send(cx, vec![]);
+    let ring = window.update(cx, |shell, _, _| {
+        let (rows, area) = (shell.scroll("timeline").handle, shell.timeline_box.get());
+        let (row, _, x, _) = shell.timeline_marks.borrow().iter().find(in_fork).copied()?;
+        Some(point(area.origin.x + px(x?), rows.bounds().origin.y + rows.offset().y + px(row as f32 * 36. + 18.)))
+    }).ok().flatten();
+    if let Some(position) = ring {
+        send(cx, vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() })]);
+        cx.background_executor().timer(Duration::from_millis(900)).await;
+        send(cx, vec![]);
+    }
+    snap(cx, "fork-commit-tip");
+    let waits = window.update(cx, |shell, _, _| shell.commit_card.borrow().clone()).ok().flatten();
     let _ = window.update(cx, |shell, _, cx| {
         shell.task_group = model::TaskGroup::State;
         (shell.page, shell.scope) = (page, scope.clone());
@@ -2726,6 +2748,11 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         "a commit that waited to land has a ring, a line and a filled mark and says since when; one committed on main a mark alone",
         alone && card.as_ref().is_some_and(|c| c.shipped.first().is_some_and(|s| s.starts_with("On main since "))),
     );
+    check(
+        "a fork's commit that has not landed is a ring whose tooltip names the fork",
+        waits.as_ref().is_some_and(|c| c.shipped.first().is_some_and(|s| s.starts_with("In fork ") && s.ends_with(", not landed"))),
+    );
+    if waits.is_none() { println!("      at {ring:?}"); }
     // A reply written under an agent's note goes out with the next message to that agent.
     let _ = window.update(cx, |shell, _, cx| {
         shell.show_agent("atlas-api", cx);

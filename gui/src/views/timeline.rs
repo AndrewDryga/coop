@@ -906,9 +906,11 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             // When it waited for the person before, and since when it waits now.
             let (ended, asked) = waits(t, now);
             // The commits that carry its trailer: when each reached main, if it has, and when it was written.
+            // A fork's commit that has not landed is among them, though not among what shipped.
             let commits: Vec<(Option<f64>, f64, &Shipped)> = w
                 .shipped
                 .iter()
+                .chain(&w.unlanded)
                 .filter(|c| c.project == p.name && c.task == t.id)
                 .map(|c| (c.landed_at().map(day_frac), day_frac(c.authored), c))
                 .filter(|c| c.0.into_iter().chain([c.1]).any(|d| d >= start && d <= end))
@@ -1059,14 +1061,16 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         }))
                         // Each commit of the task: a filled mark when it reached main, and a ring when it was
                         // written, drawn when it is apart from the filled mark or off main. The line between
-                        // is how long it waited to land. A press on either mark opens the commit.
+                        // is how long it waited to land, and a dashed line to now that it still waits in a fork.
+                        // A press on either mark opens the commit, or the fork that holds it.
                         .children(commits.into_iter().enumerate().flat_map(|(k, (landed, written, c))| {
                             let at = |d: f64| x(d).clamp(-12., width + 12.);
                             let dot = landed.map(at);
                             let ring = Some(at(written)).filter(|r| dot.is_none_or(|d| (d - r).abs() > 10.));
-                            shell.timeline_marks.borrow_mut().push((i, dot, ring));
+                            let waiting = matches!(c.landed, Some(Landed::Fork(_)));
+                            shell.timeline_marks.borrow_mut().push((i, dot, ring, waiting));
                             let mark = |id: &'static str, middle: f32| {
-                                let (project, sha) = (p.name.clone(), c.sha.clone());
+                                let (project, sha, fork) = (p.name.clone(), c.sha.clone(), c.fork.clone().filter(|_| waiting));
                                 div()
                                     .id((id, i * 64 + k))
                                     .absolute()
@@ -1079,14 +1083,22 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                     .tooltip(commit_tip(c, shell.commit_card.clone()))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
-                                        this.open_commit(&project, &sha, cx)
+                                        match &fork {
+                                            Some(fork) => this.open_fork(&project, fork, cx),
+                                            None => this.open_commit(&project, &sha, cx),
+                                        }
                                     }))
                             };
+                            let (green, rail) = (theme::success(), theme::rail());
                             let line = dot.zip(ring).map(|(d, r)| {
                                 let line = div().absolute().top(px(17.25)).h(px(1.5)).left(px(d.min(r))).w(px((d - r).abs()));
-                                line.bg(theme::success()).into_any_element()
+                                line.bg(green).into_any_element()
                             });
-                            let (green, rail) = (theme::success(), theme::rail());
+                            let line = line.or_else(|| {
+                                let (r, to) = (ring.filter(|_| waiting)?, x(now).min(width + 12.));
+                                let line = div().absolute().top(px(17.25)).h(px(0.)).left(px(r)).w(px((to - r).max(0.)));
+                                Some(line.border_t(px(1.5)).border_dashed().border_color(green).into_any_element())
+                            });
                             let ring = ring.map(|r| mark("commit-ring", r).bg(rail).border_color(green).into_any_element());
                             let dot = dot.map(|d| mark("commit-mark", d).bg(green).border_color(rail).into_any_element());
                             [line, ring, dot].into_iter().flatten()
