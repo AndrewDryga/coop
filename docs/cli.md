@@ -1831,9 +1831,12 @@ Usage:
   Compose support.
 
   First, for each uses: entry with start: auto whose dev server is not
-  running, it runs coop up --serve in that project's checkout and waits up to
-  2 minutes for its ports. That dev server keeps running after this one
-  stops. See coop help uses.
+  running, it runs coop up --serve in that project's checkout and waits for
+  its ports: 2 minutes, or its ready_timeout, from when that dev server
+  starts, and longer while it keeps writing output. That dev server keeps
+  running after this one stops. When coop approve changed the ports used
+  from a dev server coop up started, it offers to restart it. See coop help
+  uses.
 
 OPTIONS
   --serve  then run serve.command in a box, as coop run -- <command> does,

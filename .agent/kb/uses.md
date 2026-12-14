@@ -40,6 +40,24 @@ starts are depth-first for free. The PID and its `processidentity.StartToken` go
 `coop down` there. `ReadyPorts()` falls back to every producer port when no variable names one,
 so `Running()` never reports "up" for a producer that names no port.
 
+Waiting (`producerWait`): the ready timeout (`readyTimeout`: the consumer's `uses.<name>.ready_timeout`,
+else the longest `ready_timeout` of `ReadyPorts()`, else `usesReadyTimeout` 2m) counts from the
+producer's dev server start, not from `cmd.Start`. The child gets `COOP_USES_LAUNCHED=<log>.launched`;
+`runInBoxMode` (no agent, not a login) calls `usesReportLaunch`, which chains `RunSpec.OnRuntimeLaunch`
+to create that file, so box setup and the producer's own services never count. Past the timeout the
+wait continues while the log file grows and ends after `usesQuietPeriod` (1m) without growth; the upper
+bound is `usesReadyLimit` (15m) past the timeout, from `cmd.Start`, and applies before the launch too.
+At a terminal (and no live sink) the latest log line (`lastLogLine`, last 4 KiB, last `\r` segment)
+shows in a one-line `ui.Region`; elsewhere nothing repaints.
+
+Restart offer (`offerRestart`): `UsesReview.Approve` stamps `usesState.PortsApproved[name]` when a
+dependency's grant is new or its `Ports`/`ServePorts` changed (other grant changes keep the stamp).
+For a running dependency, `startUses` offers a restart only when `started` holds its path, the PID
+still has its start token (`startedByUp`) and `StartedProducer.StartedAt` predates the stamp: a
+`ui.Confirm` at a terminal, otherwise one line naming `coop down --with-deps && coop up`. A yes runs
+`stopProducer` (shared with `coop down --with-deps`) and `startProducer`. A producer a person started
+has no record, so it is never offered.
+
 Environment (`internal/box/uses_env.go`): `box.Run` resolves `ResolveUsesEnvironment(policyRepo)`
 once, right after the project loads (never for a controller job or a handshake), so a fork uses the
 main checkout's overrides and approval. A pending approval or a resolve error is a warning and an
@@ -94,6 +112,8 @@ runs git on each producer.
 ## Changelog
 - 2026-12-14 — the state file also records the approved `mcp:` digest; `coop approve` asks about
   mcp: after uses:, and `approveWithoutTerminal` refuses while either is pending.
+- 2026-12-14 — ready_timeout, the wait counted from the dev server's launch and extended by output,
+  and the restart offer after an approval changed the ports (task 2026-12-14-wait-for-a-uses-producer-by-its-progress-not-a-f).
 - 2026-12-12 — the producer's `coop up --serve` and `coop down` run in its checkout, without `COOP_REPO` (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
 - 2026-12-12 — created with the uses: config and resolution commits; verified against the sources.
 - 2026-12-12 — start: auto, readiness, the cycle check and coop down --with-deps.

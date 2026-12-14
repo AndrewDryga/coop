@@ -52,7 +52,7 @@ func (a *app) cmdUp(args []string) (int, error) {
 		return -1, err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err = startUses(ctx, repo, p)
+	err = a.startUses(ctx, repo, p)
 	stop()
 	if err != nil {
 		return 1, err

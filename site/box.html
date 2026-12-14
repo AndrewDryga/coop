@@ -1049,6 +1049,11 @@ provides:
 <td><code>tcp</code></td>
 </tr>
 <tr>
+<td><code>ready_<wbr/>timeout</code></td>
+<td>How long a consumer&#39;s <code>coop up</code> waits for the port once the dev server starts, from <code>1s</code> to <code>1h</code>, such as <code>10m</code> for a first start that imports data. See <a href="#starting-the-producer">starting the producer</a>.</td>
+<td><code>2m</code></td>
+</tr>
+<tr>
 <td><code>scheme</code></td>
 <td>The scheme of the port&#39;s URL: <code>http</code>, <code>https</code>, <code>ws</code> or <code>wss</code>.</td>
 <td><code>http</code></td>
@@ -1098,6 +1103,11 @@ uses:
 <td><code>false</code></td>
 </tr>
 <tr>
+<td><code>ready_<wbr/>timeout</code></td>
+<td>How long <code>coop up</code> waits for the producer once its dev server starts, from <code>1s</code> to <code>1h</code>. It replaces the producer ports&#39; own <code>ready_<wbr/>timeout</code>.</td>
+<td>the longest <code>ready_<wbr/>timeout</code> of the ports it waits for, or <code>2m</code></td>
+</tr>
+<tr>
 <td><code>in_<wbr/>loops</code></td>
 <td>What a loop or editor session uses: <code>shared</code>, the dev server you run, or <code>private</code>, one of its own, which co:op doesn&#39;t start yet. See <a href="#loops-editor-sessions-and-forks">loops, editor sessions and forks</a>.</td>
 <td><code>shared</code></td>
@@ -1140,10 +1150,23 @@ from <code>coop uses set api.&lt;name&gt; &lt;value&gt;</code>. Until you set th
 is not running, co:op runs the producer&#39;s own <code>coop up --serve</code> in the producer&#39;s checkout, with
 the producer&#39;s settings, image and approvals, and waits until every port the consumer&#39;s variables
 name is ready, as its <code>ready:</code> key defines. When the variables name no port, it waits for all of
-the producer&#39;s ports. If a port is not ready after 2 minutes, or the producer&#39;s dev server stops
-first, <code>coop up</code> stops and prints the last lines of its output and the command to start it
-yourself. A producer that is not built or not approved stops that way too, with its own message:
-co:op never builds or approves another project for you.</p>
+the producer&#39;s ports. At a terminal, <code>coop up</code> shows the producer&#39;s latest line of output while it
+waits.</p>
+<p>The wait has three limits:</p>
+<ol>
+<li>The ready timeout, 2 minutes unless <code>ready_timeout</code> sets another, counts from when the
+producer&#39;s dev server starts. Setting up its box and starting its services don&#39;t count, so a
+first start that pulls images is not cut short. The consumer&#39;s <code>uses:</code> entry wins over the
+producer&#39;s port; with neither, the longest <code>ready_timeout</code> of the ports it waits for applies.</li>
+<li>Past the ready timeout, <code>coop up</code> keeps waiting while the producer writes output, such as a
+migration or a seed import, and stops once it has written nothing for 1 minute.</li>
+<li>However busy the producer is, <code>coop up</code> stops waiting 15 minutes past the ready timeout, counted
+from when it started the producer.</li>
+</ol>
+<p>When a limit ends the wait, or the producer&#39;s dev server stops first, <code>coop up</code> stops and prints
+the last lines of its output and the command to start it yourself. A producer that is not built or
+not approved stops that way too, with its own message: co:op never builds or approves another
+project for you.</p>
 <p>The producer&#39;s dev server keeps running when the consumer&#39;s <code>coop up</code> ends, and <code>coop down</code> in the
 consumer leaves it running. To stop it, run <code>coop down</code> in the producer&#39;s checkout, or
 <code>coop down --with-deps</code> in the consumer, which stops only the producers that the consumer&#39;s
@@ -1170,7 +1193,10 @@ allows on it. When both boxes run with open networking, the network sets no limi
 and a consumer reaches whatever the producer&#39;s dev server reaches or forwards.</p>
 <p>The producer&#39;s box joins the networks of the consumers approved when it starts. If it was already
 running when you approved a consumer&#39;s dependencies, restart it once with <code>coop up --serve</code>; each
-box the consumer starts says so until then. Withdrawing a dependency also takes effect when the
+box the consumer starts says so until then. When the consumer&#39;s <code>coop up</code> started that producer
+and <code>coop approve</code> changed the ports the consumer uses from it, <code>coop up</code> asks at a terminal
+whether to restart it. Without a terminal, it prints the command that does:
+<code>coop down --with-deps &amp;&amp; coop up</code>. A producer you started yourself is never restarted. Withdrawing a dependency also takes effect when the
 producer&#39;s box restarts. An editor session&#39;s boxes don&#39;t hold the stable ports, so they don&#39;t serve
 consumers. <code>coop down</code> removes the networks that no box is on and no starting box is about to join.</p>
 <p>When the box can&#39;t reach a producer, such as with a container runtime other than Docker, it gets

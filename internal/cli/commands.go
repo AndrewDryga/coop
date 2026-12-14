@@ -228,6 +228,9 @@ func (a *app) runInBoxMode(cmd []string, agent string, peers []agents.Target, se
 		spec.CompanionRepositories = nil
 		spec.Network, spec.Serve, spec.AgentCommand = false, false, false
 	}
+	if agent == "" && !spec.Login {
+		usesReportLaunch(&spec)
+	}
 	if forkIdentity != nil {
 		spec.ActivityKind = forkspace.ExecutionForkInteractive
 		spec.ForkName = forkIdentity.Name

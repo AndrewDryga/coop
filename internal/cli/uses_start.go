@@ -6,11 +6,13 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -24,8 +26,15 @@ import (
 )
 
 var (
-	// usesReadyTimeout bounds the wait for a started producer's ports.
-	usesReadyTimeout = 120 * time.Second
+	// usesReadyTimeout is how long a started producer's ports have to be ready once its dev server
+	// runs, when neither the consumer's uses: entry nor the producer's port sets ready_timeout.
+	usesReadyTimeout = 2 * time.Minute
+	// usesQuietPeriod is how long a producer past its ready timeout may write nothing before coop up
+	// gives up on it: a migration or a seed import writes as it goes, and a stuck start goes quiet.
+	usesQuietPeriod = time.Minute
+	// usesReadyLimit is how much longer than its ready timeout coop up waits for a producer that
+	// keeps writing, counted from when it started the producer.
+	usesReadyLimit = 15 * time.Minute
 	// usesReadyPoll is the time between readiness checks.
 	usesReadyPoll = 500 * time.Millisecond
 	// usesLogTail is how many of a producer's last log lines a failed start prints.
@@ -33,6 +42,26 @@ var (
 	// usesProducerCommand replaces producerUpCommand in tests; nil runs it.
 	usesProducerCommand func(path string) (*exec.Cmd, error)
 )
+
+// usesLaunchedEnv names the file a producer's coop up --serve creates when its dev server's box
+// starts (usesReportLaunch): a first start can spend minutes on the box and its services, and that
+// must not count against its ready timeout.
+const usesLaunchedEnv = "COOP_USES_LAUNCHED"
+
+// usesReportLaunch makes the dev server of a producer coop up started tell it when it starts.
+func usesReportLaunch(spec *box.RunSpec) {
+	path := os.Getenv(usesLaunchedEnv)
+	if path == "" {
+		return
+	}
+	launch := spec.OnRuntimeLaunch
+	spec.OnRuntimeLaunch = func() {
+		if launch != nil {
+			launch()
+		}
+		_ = os.WriteFile(path, nil, 0o600)
+	}
+}
 
 // producerUpCommand is `coop up --serve` in the producer's checkout, or the test stand-in.
 func producerUpCommand(path string) (*exec.Cmd, error) {
@@ -51,7 +80,7 @@ func producerUpCommand(path string) (*exec.Cmd, error) {
 // approved, starts each `start: auto` one that is not running with its own `coop up --serve` in its
 // checkout, and waits until its ports are ready. A `start: never` dependency that is down is only
 // reported. The producer's own coop up starts its dependencies in turn, so starts go depth-first.
-func startUses(ctx context.Context, repo string, p *project.Project) error {
+func (a *app) startUses(ctx context.Context, repo string, p *project.Project) error {
 	if len(p.Uses) == 0 {
 		return nil
 	}
@@ -72,7 +101,11 @@ func startUses(ctx context.Context, repo string, p *project.Project) error {
 		switch {
 		case use.Missing():
 			ui.Note("uses.%s: not on this computer; its variables are unset.", use.Name)
-		case use.URL != "" || use.Running():
+		case use.URL != "":
+		case use.Running():
+			if err := a.offerRestart(ctx, repo, use); err != nil {
+				return err
+			}
 		case use.Start != project.StartAuto:
 			ui.Note("uses.%s is not running. Start it: cd %s && coop up --serve", use.Name, ui.SafeInline(use.Path))
 		default:
@@ -108,9 +141,16 @@ func startProducer(ctx context.Context, consumer string, use box.ResolvedUse) er
 		return err
 	}
 	defer devNull.Close()
+	launched := strings.TrimSuffix(logPath, ".log") + ".launched"
+	if err := os.Remove(launched); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	cmd.Env = append(cmd.Environ(), usesLaunchedEnv+"="+launched)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = devNull, logFile, logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	ui.Note("Starting uses.%s in %s…", use.Name, ui.SafeInline(use.Path))
+	wait := producerWait{timeout: readyTimeout(use), begun: time.Now()}
+	wait.output = wait.begun
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start uses.%s: %w", use.Name, err)
 	}
@@ -120,16 +160,20 @@ func startProducer(ctx context.Context, consumer string, use box.ResolvedUse) er
 		_ = cmd.Wait()
 		close(exited)
 	}()
-	if err := box.RecordStartedProducer(consumer, box.StartedProducer{Name: use.Name, Path: use.Path, PID: pid, Start: processidentity.StartToken(pid)}); err != nil {
+	record := box.StartedProducer{Name: use.Name, Path: use.Path, PID: pid, Start: processidentity.StartToken(pid), StartedAt: wait.begun}
+	if err := box.RecordStartedProducer(consumer, record); err != nil {
 		ui.Note("uses.%s: Coop could not record that it started it, so coop down --with-deps won't stop it: %s", use.Name, safeErrorText(err))
 	}
+	status := newProducerStatus(use.Name)
+	defer status.clear()
 	failed := func(headline string) error {
+		status.clear()
 		return &ui.UsageError{ExitCode: 1,
 			Headline: fmt.Sprintf("uses.%s: %s", use.Name, headline),
 			Cause:    logTail(logPath, usesLogTail),
 			Rows:     [][2]string{{"Its log:", logPath}, {"Start it yourself:", "cd " + ui.SafeInline(use.Path) + " && coop up --serve"}}}
 	}
-	deadline := time.Now().Add(usesReadyTimeout)
+	var size int64
 	for !portsReady(ctx, use.ReadyPorts()) {
 		select {
 		case <-exited:
@@ -139,12 +183,147 @@ func startProducer(ctx context.Context, consumer string, use box.ResolvedUse) er
 			return ctx.Err()
 		case <-time.After(usesReadyPoll):
 		}
-		if time.Now().After(deadline) {
-			return failed(fmt.Sprintf("its dev server was not ready after %s", usesReadyTimeout))
+		now := time.Now()
+		if _, err := os.Stat(launched); err == nil && wait.launched.IsZero() {
+			wait.launched = now
+		}
+		if info, err := os.Stat(logPath); err == nil && info.Size() != size {
+			size, wait.output = info.Size(), now
+			status.show(lastLogLine(logPath))
+		}
+		if why := wait.over(now); why != "" {
+			return failed(why)
 		}
 	}
+	status.clear()
 	ui.OK("uses.%s is ready", use.Name)
 	return nil
+}
+
+// readyTimeout is how long a started producer has to be ready once its dev server runs: the
+// consumer's ready_timeout, else the longest one its ready ports set, else usesReadyTimeout.
+func readyTimeout(use box.ResolvedUse) time.Duration {
+	if use.ReadyTimeout > 0 {
+		return use.ReadyTimeout
+	}
+	var longest time.Duration
+	for _, port := range use.ReadyPorts() {
+		longest = max(longest, port.ReadyTimeout)
+	}
+	if longest > 0 {
+		return longest
+	}
+	return usesReadyTimeout
+}
+
+// producerWait is how long coop up waits for a producer it started. The ready timeout counts from
+// when the producer's dev server starts, not from when coop up started it. Past the timeout, the
+// wait goes on while the producer keeps writing output, and ends once its output stops for
+// usesQuietPeriod, or usesReadyLimit past the timeout however busy it is.
+type producerWait struct {
+	timeout  time.Duration
+	begun    time.Time // when coop up started the producer
+	launched time.Time // when its dev server started; zero until then
+	output   time.Time // when its log last grew
+}
+
+// over is why the wait has ended at now, or "" while it goes on.
+func (w producerWait) over(now time.Time) string {
+	if limit := w.timeout + usesReadyLimit; now.Sub(w.begun) >= limit {
+		return fmt.Sprintf("its dev server was not ready %s after Coop started it", ui.Duration(limit))
+	}
+	if w.launched.IsZero() || now.Sub(w.launched) < w.timeout || now.Sub(w.output) < usesQuietPeriod {
+		return ""
+	}
+	return fmt.Sprintf("its dev server was not ready after %s and has written nothing for %s", ui.Duration(w.timeout), ui.Duration(now.Sub(w.output)))
+}
+
+// producerStatus shows a starting producer's latest log line on one line that a terminal updates in
+// place. Without a terminal it shows nothing, and the log file keeps every line.
+type producerStatus struct {
+	name   string
+	region *ui.Region
+}
+
+func newProducerStatus(name string) *producerStatus {
+	if !ui.IsTerminal(os.Stderr) || ui.LiveActive() {
+		return &producerStatus{}
+	}
+	return &producerStatus{name: name, region: ui.NewRegion(os.Stderr, func() int { return ui.TermWidth(os.Stderr) })}
+}
+
+func (s *producerStatus) show(line string) {
+	if s.region != nil && line != "" {
+		s.region.Update("", []string{"  uses." + s.name + ": " + line})
+	}
+}
+
+func (s *producerStatus) clear() {
+	if s.region != nil {
+		s.region.Clear()
+	}
+}
+
+// lastLogLine is the last line of a log with text on it, read from its end so a long log costs
+// the same as a short one.
+func lastLogLine(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	const tail = 4096
+	info, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	buf := make([]byte, min(tail, info.Size()))
+	if _, err := f.ReadAt(buf, info.Size()-int64(len(buf))); err != nil && !errors.Is(err, io.EOF) {
+		return ""
+	}
+	lines := strings.Split(string(bytes.ToValidUTF8(buf, []byte("?"))), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		// A progress bar redraws its line with carriage returns: what shows is the last of them.
+		line := lines[i]
+		if cr := strings.LastIndexByte(strings.TrimRight(line, "\r"), '\r'); cr >= 0 {
+			line = line[cr+1:]
+		}
+		if line = strings.TrimSpace(line); line != "" {
+			return ui.SafeInline(line)
+		}
+	}
+	return ""
+}
+
+// offerRestart offers to restart a running producer this project's coop up started before coop
+// approve changed the ports the project uses from it: until it starts again it has no network or
+// route for them, and requests on those ports find nothing. A producer someone else started is not
+// Coop's to restart.
+func (a *app) offerRestart(ctx context.Context, consumer string, use box.ResolvedUse) error {
+	approved, err := box.PortsApprovedAt(consumer, use.Name)
+	if err != nil || approved.IsZero() {
+		return err
+	}
+	started, err := box.StartedProducers(consumer)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(started, func(s box.StartedProducer) bool { return s.Path == use.Path })
+	if i < 0 || !startedByUp(started[i]) || started[i].StartedAt.IsZero() || !started[i].StartedAt.Before(approved) {
+		return nil
+	}
+	if !ui.CanAsk() {
+		ui.Note("uses.%s has been running since before coop approve changed its ports. Restart it: coop down --with-deps && coop up", use.Name)
+		return nil
+	}
+	ui.Note("uses.%s has been running since before coop approve changed its ports.", use.Name)
+	if !ui.Confirm("Restart uses."+use.Name+"?", false) {
+		return nil
+	}
+	if err := a.stopProducer(started[i]); err != nil {
+		return err
+	}
+	return startProducer(ctx, consumer, use)
 }
 
 // portsReady is whether every port is ready: it accepts a connection, and for an HTTP ready path,
@@ -215,25 +394,8 @@ func (a *app) stopStartedProducers(repo string) error {
 	}
 	var errs []error
 	for _, producer := range started {
-		if producer.PID > 0 && processidentity.StartToken(producer.PID) == producer.Start && producer.Start != "" {
-			ui.Note("Stopping uses.%s in %s…", producer.Name, ui.SafeInline(producer.Path))
-			_ = syscall.Kill(-producer.PID, syscall.SIGINT)
-			deadline := time.Now().Add(stopGrace)
-			for processidentity.StartToken(producer.PID) == producer.Start && time.Now().Before(deadline) {
-				time.Sleep(100 * time.Millisecond)
-			}
-			if processidentity.StartToken(producer.PID) == producer.Start {
-				_ = syscall.Kill(-producer.PID, syscall.SIGKILL)
-				// Killed, it could not remove its box: the box's execution record names what to remove.
-				observations, _ := forkspace.Executions(producer.Path)
-				for _, observation := range observations {
-					if observation.Record.PID == producer.PID {
-						if _, err := a.stopBox(producer.Path, observation, true); err != nil {
-							errs = append(errs, err)
-						}
-					}
-				}
-			}
+		if err := a.stopProducer(producer); err != nil {
+			errs = append(errs, err)
 		}
 		down, err := serveChildCmd("down")
 		if err != nil {
@@ -248,6 +410,41 @@ func (a *app) stopStartedProducers(repo string) error {
 		}
 		if err := box.ForgetStartedProducer(repo, producer.Path); err != nil {
 			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// startedByUp is whether the recorded producer is still the process coop up started, not one whose
+// PID the system has since given to another.
+func startedByUp(producer box.StartedProducer) bool {
+	return producer.PID > 0 && producer.Start != "" && processidentity.StartToken(producer.PID) == producer.Start
+}
+
+// stopProducer stops a producer coop up started while it is still that process: an interrupt to its
+// session, then after stopGrace a kill and the removal of the box the killed process left.
+func (a *app) stopProducer(producer box.StartedProducer) error {
+	if !startedByUp(producer) {
+		return nil
+	}
+	ui.Note("Stopping uses.%s in %s…", producer.Name, ui.SafeInline(producer.Path))
+	_ = syscall.Kill(-producer.PID, syscall.SIGINT)
+	deadline := time.Now().Add(stopGrace)
+	for startedByUp(producer) && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !startedByUp(producer) {
+		return nil
+	}
+	_ = syscall.Kill(-producer.PID, syscall.SIGKILL)
+	// Killed, it could not remove its box: the box's execution record names what to remove.
+	var errs []error
+	observations, _ := forkspace.Executions(producer.Path)
+	for _, observation := range observations {
+		if observation.Record.PID == producer.PID {
+			if _, err := a.stopBox(producer.Path, observation, true); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	}
 	return errors.Join(errs...)

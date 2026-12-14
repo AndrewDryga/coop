@@ -4,17 +4,18 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestServePortsTakeNumbersAndNamedMappings(t *testing.T) {
-	p, err := Parse([]byte("serve:\n  ports:\n    - 5173\n    - {port: 4000, name: api, ready: /health, scheme: https}\n  command: ./run\n"))
+	p, err := Parse([]byte("serve:\n  ports:\n    - 5173\n    - {port: 4000, name: api, ready: /health, ready_timeout: 10m, scheme: https}\n  command: ./run\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := []int{5173, 4000}; !reflect.DeepEqual(p.Serve.Ports, want) {
 		t.Fatalf("Ports = %v, want %v", p.Serve.Ports, want)
 	}
-	want := []ServePort{{Port: 5173}, {Port: 4000, Name: "api", Ready: "/health", Scheme: "https"}}
+	want := []ServePort{{Port: 5173}, {Port: 4000, Name: "api", Ready: "/health", ReadyTimeout: 10 * time.Minute, Scheme: "https"}}
 	if !reflect.DeepEqual(p.Serve.Named, want) || p.Serve.Command != "./run" {
 		t.Fatalf("Serve = %+v", p.Serve)
 	}
@@ -33,7 +34,10 @@ func TestServePortsTakeNumbersAndNamedMappings(t *testing.T) {
 
 func TestServePortsRefuseBadEntries(t *testing.T) {
 	for file, want := range map[string]string{
-		"serve:\n  ports: [{port: 80, nme: api}]\n":                     `takes port, name, ready and scheme, not "nme"`,
+		"serve:\n  ports: [{port: 80, nme: api}]\n":                     `takes port, name, ready, ready_timeout and scheme, not "nme"`,
+		"serve:\n  ports: [{port: 80, ready_timeout: soon}]\n":          `ready_timeout "soon" should be a duration such as 5m`,
+		"serve:\n  ports: [{port: 80, ready_timeout: 300ms}]\n":         "ready_timeout: 300ms must be from 1s to 1h",
+		"serve:\n  ports: [{port: 80, ready_timeout: 2h}]\n":            "ready_timeout: 2h0m0s must be from 1s to 1h",
 		"serve:\n  ports: [{name: api}]\n":                              "needs port:",
 		"serve:\n  ports: [{port: 80, name: Api}]\n":                    `name "Api" must be`,
 		"serve:\n  ports: [{port: 80, name: a}, {port: 81, name: a}]\n": `name "a" is used twice`,
@@ -78,12 +82,12 @@ func TestProvidesValuesAreLiteralOrOwnPorts(t *testing.T) {
 }
 
 func TestUsesValidatesAndFillsDefaults(t *testing.T) {
-	p, err := Parse([]byte("uses:\n  auth:\n    repo: github.com/acme/auth.git\n    path: ../auth\n    env:\n      AUTH_URL: api\n      ISSUER: '{api.url}/realms/{realm}'\n"))
+	p, err := Parse([]byte("uses:\n  auth:\n    repo: github.com/acme/auth.git\n    path: ../auth\n    ready_timeout: 5m\n    env:\n      AUTH_URL: api\n      ISSUER: '{api.url}/realms/{realm}'\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	use := p.Uses["auth"]
-	if use.Repo != "github.com/acme/auth" || use.Start != StartNever || use.InLoops != LoopsShared || use.Path != "../auth" {
+	if use.Repo != "github.com/acme/auth" || use.Start != StartNever || use.InLoops != LoopsShared || use.Path != "../auth" || use.ReadyTimeout != 5*time.Minute {
 		t.Fatalf("Uses = %+v", use)
 	}
 	for file, want := range map[string]string{
@@ -102,7 +106,17 @@ func TestUsesValidatesAndFillsDefaults(t *testing.T) {
 		"uses:\n  auth: {repo: github.com/a/b, env: {X: '{api.url.x}'}}\n": "refers to {api.url.x}",
 		"uses:\n  auth: {repo: github.com/a/b, env: {X: ''}}\n":            "must be one line of 1 to",
 		"uses:\n  auth: {repo: github.com/a/b, env: {X: '{API}'}}\n":       "refers to {API}",
+		"uses:\n  auth: {repo: github.com/a/b, ready_timeout: 0s}\n":       "",
+		"uses:\n  auth: {repo: github.com/a/b, ready_timeout: 61m}\n":      "uses.auth.ready_timeout: 1h1m0s must be from 1s to 1h",
+		"uses:\n  auth: {repo: github.com/a/b, ready_timeout: later}\n":    "later",
+		"uses:\n  auth: {repo: github.com/a/b, ready_timeout: 300}\n":      "300",
 	} {
+		if want == "" {
+			if _, err := Parse([]byte(file)); err != nil {
+				t.Errorf("Parse(%q) = %v, want no error: 0s is unset", file, err)
+			}
+			continue
+		}
 		if _, err := Parse([]byte(file)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Parse(%q) = %v, want %q", file, err, want)
 		}
