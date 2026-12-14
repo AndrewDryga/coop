@@ -456,15 +456,11 @@ func PublishForkCandidate(repo string, identity forkspace.Identity, head, tree s
 		return ForkCandidate{}, false, errors.New("fork changed after candidate review")
 	}
 	if manifest.Phase == forkCandidatePublishing {
-		round := pendingRound(manifest)
-		supersedes := ""
-		if manifest.Current != nil {
-			supersedes = manifest.Current.ID
+		record, err := publishingRoundRecord(repo, manifest)
+		if err != nil {
+			return ForkCandidate{}, false, err
 		}
-		if err := writeForkCandidateRound(repo, forkCandidateRoundRecord{
-			Version: forkCandidateRoundVersion, Round: round, Candidate: candidate,
-			Supersedes: supersedes, CreatedAt: candidate.CreatedAt,
-		}); err != nil {
+		if err := writeForkCandidateRound(repo, record); err != nil {
 			return ForkCandidate{}, false, err
 		}
 	}
@@ -688,19 +684,14 @@ func DiscardForkCandidateStateLocked(repo string, identity forkspace.Identity) e
 		terminalID = manifest.Current.ID
 	}
 	if manifest.Phase == forkCandidatePublishing {
-		candidate := *manifest.Pending
-		round := pendingRound(manifest)
-		supersedes := ""
-		if manifest.Current != nil {
-			supersedes = manifest.Current.ID
-		}
-		if err := writeForkCandidateRound(repo, forkCandidateRoundRecord{
-			Version: forkCandidateRoundVersion, Round: round, Candidate: candidate,
-			Supersedes: supersedes, CreatedAt: candidate.CreatedAt,
-		}); err != nil {
+		record, err := publishingRoundRecord(repo, manifest)
+		if err != nil {
 			return err
 		}
-		manifest.Current = &forkCandidateRef{Round: round, ID: candidate.ID}
+		if err := writeForkCandidateRound(repo, record); err != nil {
+			return err
+		}
+		manifest.Current = &forkCandidateRef{Round: record.Round, ID: record.Candidate.ID}
 	}
 	manifest.Phase, manifest.Pending, manifest.TerminalID, manifest.UpdatedAt =
 		forkCandidateDiscarded, nil, terminalID, time.Now().UTC()

@@ -255,6 +255,66 @@ func TestForkReviewKeepsTheRebaseAndTheNotesMarkInLaterRounds(t *testing.T) {
 	}
 }
 
+// The fork's rebase request file holds one request, so the next one replaces it. The round the
+// rebase made keeps what the review shows of it: after a gated review records its conflict for that
+// round, and after a merge records a new conflict over that, the review still names round two as the
+// rebase of round one, with its reported checks, and the notes as written for round one.
+func TestForkReviewKeepsTheRebaseAfterALaterRequest(t *testing.T) {
+	f := setUpConflictingForksWith(t, sharedFilePasses{note: workerNote, reportChecks: true})
+	a := f.a
+	short := func(id string) string { return id[:7] }
+	f.passes.attempts = []rebaseAttempt{rebaseAndResolve}
+	if code, out, err := f.loop(t); code != 0 || err != nil {
+		t.Fatalf("loop that rebases round one = (%d, %v)\n%s", code, err, out)
+	}
+	second := forkspace.GitOut(f.ws, "rev-parse", "HEAD")
+	keepsTheRebase := func(after string) {
+		t.Helper()
+		code, out, err := reviewForkForTest(t, a, "beta", "--stat")
+		if err != nil || code != 0 {
+			t.Fatalf("review after %s = (%d, %v)\n%s", after, code, err, out)
+		}
+		for _, want := range []string{
+			"Reviewed commit\n  " + short(second) + " passed review round 2\n",
+			"  Round 2 is round 1 rebased onto main at " + short(f.parent) + "\n",
+			"  Rebase checks the agent reported for " + short(second) + ":\n    " + rebaseCheckReport + "\n",
+			"(written for round 1, before the rebase):\n    " + workerNote + "\n",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("the review after %s does not say %q:\n%s", after, want, out)
+			}
+		}
+		doc := reviewJSONForTest(t, a, "beta", "--stat")
+		if r := doc.Reviewed; r == nil || r.Round != 2 || r.Commit != second || r.Rebase == nil || r.Rebase.Round != 2 ||
+			r.Rebase.Commit != second || r.Rebase.FromRound != 1 || r.Rebase.Onto != f.parent || r.Rebase.Branch != "main" ||
+			r.Rebase.Checks != rebaseCheckReport {
+			t.Errorf("review --json after %s: reviewed = %+v", after, r)
+		} else if len(doc.Notes) != 1 || !doc.Notes[0].BeforeRebase || doc.Notes[0].WrittenForRound != 1 {
+			t.Errorf("review --json after %s: notes %+v", after, doc.Notes)
+		}
+	}
+	keepsTheRebase("the rebase")
+
+	// Main changes the same line again: a gated review records its conflict for round two.
+	parent := commitOnMain(t, f.repo, "shared.txt", "alpha\ngamma\n")
+	if code, out, err := gatedReviewForTest(t, a, "beta"); code != 1 || err != nil {
+		t.Fatalf("gated review of the conflicting round two = (%d, %v)\n%s", code, err, out)
+	}
+	if request, ok, err := tasks.ReadForkCandidateRebase(f.repo, f.beta); err != nil || !ok || request.Onto != parent || request.Cause != tasks.RebaseCauseReviewConflict {
+		t.Fatalf("rebase request after the gated review = %+v, %v, %v; want a review conflict onto %s", request, ok, err, parent)
+	}
+	keepsTheRebase("the gated review's conflict")
+
+	// A merge meets the same conflict and replaces the review's request with its own.
+	if code, out, err := mergeForkForTest(t, a, "beta"); code == 0 || err == nil {
+		t.Fatalf("merge of the conflicting round two = (%d, %v)\n%s", code, err, out)
+	}
+	if request, ok, err := tasks.ReadForkCandidateRebase(f.repo, f.beta); err != nil || !ok || request.Onto != parent || request.Cause != tasks.RebaseCauseConflict {
+		t.Fatalf("rebase request after the merge = %+v, %v, %v; want a conflict onto %s", request, ok, err, parent)
+	}
+	keepsTheRebase("the merge's conflict")
+}
+
 // What the records do not hold is said, never filled in. A rebase pass that reported no checks reads
 // as none. A round repaired after its rebase has a new commit no rebase pass checked, and its task's
 // record was written to since, so its notes are no longer marked as older than the rebase.
