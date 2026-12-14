@@ -5303,6 +5303,10 @@ func TestSessionServiceDiscardPlanAndReplay(t *testing.T) {
 	if err != nil || discarded.State != session.SessionDiscarded {
 		t.Fatalf("discard = %+v, err=%v", discarded, err)
 	}
+	// The discard unlinks the fork's lifecycle lock as coop fork rm does; its name is never used again.
+	if lock := forkspace.LockPath(plan.Plan.Workspace.Repo, plan.Plan.Workspace.Name); pathExists(lock) {
+		t.Fatalf("the discard left the fork's lock %s", lock)
+	}
 	replayed, err := service.Discard(context.Background(), "discard", DiscardRequest{PlanOperationID: plan.OperationID})
 	if err != nil || replayed.ID != discarded.ID || pathExists(plan.Plan.Workspace.Workspace) {
 		t.Fatalf("discard replay = %+v, err=%v", replayed, err)

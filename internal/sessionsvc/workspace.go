@@ -1257,7 +1257,7 @@ func applySessionWorkspaceDiscardLocked(plan WorkspaceDiscardPlan, validated *va
 				return err
 			}
 		}
-		return confirmSessionWorkspaceRemoved(plan)
+		return finishSessionWorkspaceDiscardLocked(plan)
 	}
 	if plan.Running || forkspace.NeedsStop(plan.Repo, plan.Name) {
 		return errors.New("refusing to discard a workspace that started running")
@@ -1287,7 +1287,18 @@ func applySessionWorkspaceDiscardLocked(plan WorkspaceDiscardPlan, validated *va
 			return fmt.Errorf("remove discarded session workspace reservation: %w", err)
 		}
 	}
-	return confirmSessionWorkspaceRemoved(plan)
+	return finishSessionWorkspaceDiscardLocked(plan)
+}
+
+// finishSessionWorkspaceDiscardLocked confirms the workspace is gone, then unlinks the fork's lock,
+// which the caller still holds, as coop fork rm does: forkspace.Destroy keeps it for the caller, and
+// a discarded fork's remote-<hex> name is never locked again.
+func finishSessionWorkspaceDiscardLocked(plan WorkspaceDiscardPlan) error {
+	if err := confirmSessionWorkspaceRemoved(plan); err != nil {
+		return err
+	}
+	forkspace.RemoveLockLocked(plan.Repo, plan.Name)
+	return nil
 }
 
 // confirmSessionWorkspaceRemoved is the receipt rule: a discard has not succeeded until this

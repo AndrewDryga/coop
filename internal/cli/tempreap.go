@@ -128,6 +128,8 @@ func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 	_, _ = forkspace.SweepGitViews()
 	// Service-launch locks of repositories that are gone; one held is never touched.
 	_, _ = forkspace.SweepServiceLaunchLocks(serviceLockSweepLimit)
+	// Fork records folders that hold no record, and lock files of forks that have none left.
+	_, _ = forkspace.SweepForkRecords(serviceLockSweepLimit, time.Now())
 	// Hidden-files records and service approvals of checkouts gone for a month, and empty records.
 	_, _ = box.SweepGoneHiddenFiles(serviceLockSweepLimit, time.Now())
 	_, _ = box.SweepGoneServiceApprovals(serviceLockSweepLimit, time.Now())

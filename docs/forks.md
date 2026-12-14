@@ -437,7 +437,8 @@ coop fork rm --gone
 
 The command lists the repositories that no longer exist, then asks before it removes their records
 and any record folders that hold only unused lock files. `--yes` skips the question, but the command
-still needs a terminal.
+still needs a terminal. co:op also removes unused lock files and record folders that hold only them
+once a day, when it starts a box; it never removes a record without this command.
 
 A repository counts as gone only when it and its forks folder are missing, while the folder that
 held the repository still holds other files and is on the same disk as the folder above it. co:op

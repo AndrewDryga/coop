@@ -544,7 +544,8 @@ terminal, from any folder:</p>
 </code></pre></div>
 <p>The command lists the repositories that no longer exist, then asks before it removes their records
 and any record folders that hold only unused lock files. <code>--yes</code> skips the question, but the command
-still needs a terminal.</p>
+still needs a terminal. co:op also removes unused lock files and record folders that hold only them
+once a day, when it starts a box; it never removes a record without this command.</p>
 <p>A repository counts as gone only when it and its forks folder are missing, while the folder that
 held the repository still holds other files and is on the same disk as the folder above it. co:op
 keeps the records of every other repository: one on a disk that isn&#39;t connected, one whose whole
