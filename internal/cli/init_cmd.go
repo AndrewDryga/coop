@@ -123,6 +123,10 @@ func scaffoldAgentSet(cfg *config.Config) []string {
 }
 
 func (a *app) cmdInit(args []string) (int, error) {
+	// --check-tools sets nothing up: it is a command of its own, with its own options (init_tools.go).
+	if slices.Contains(args, "--check-tools") {
+		return a.cmdInitCheckTools(args)
+	}
 	stack := ""
 	var services []string
 	servicesSet, servicesChooser := false, false

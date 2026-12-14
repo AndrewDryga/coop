@@ -1,0 +1,529 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/scaffold"
+	"github.com/AndrewDryga/coop/internal/ui"
+)
+
+// `coop init --check-tools [--json]` answers what the plan's `ready` does not: whether the box this
+// project starts can run the project's languages. It runs each detected language's version command
+// (scaffold.ToolProbes) in one offline box and lists what answered.
+//
+// The commands are fixed in Coop. Nothing of the project runs, on the host or in the box, and the
+// check builds no image and installs nothing: an image that is not built leaves every row unchecked.
+// The last result is saved in Coop's private state for the project, and coop init --plan --json
+// shows it as tool_check while the image and the project's requirements are the ones it was
+// checked against.
+
+const (
+	toolCommandLimit = 10 * time.Second // one version command
+	toolCheckLimit   = 2 * time.Minute  // the whole check, the box's start included
+	toolOutputLimit  = 200              // characters kept of a command's first line
+
+	toolCheckFolder = "tool-check" // inside the project's private state folder
+	toolCheckFile   = "result.json"
+	toolCheckScript = "/coop-tool-check.sh"
+)
+
+// The four states of a row.
+const (
+	toolFound     = "found"     // the command ran and exited 0; Output is its first line
+	toolMissing   = "missing"   // the command is not on the box's PATH
+	toolFailed    = "failed"    // the command is there, and it exited non-zero or did not answer in time
+	toolUnchecked = "unchecked" // nothing ran; Reason says why
+)
+
+// toolCheckJSON is coop init --check-tools --json, and tool_check in coop init --plan --json.
+type toolCheckJSON struct {
+	Version   int                `json:"version"`
+	Root      string             `json:"root"`
+	CheckedAt string             `json:"checked_at"`
+	Image     toolCheckImageJSON `json:"image"`
+	// OK is true when every tool was found. It is also true for a project with no known language.
+	OK    bool          `json:"ok"`
+	Tools []toolRowJSON `json:"tools"`
+}
+
+type toolCheckImageJSON struct {
+	Name string `json:"name"`
+	// ID is the image the box ran, absent when it is not built or the runtime does not report one.
+	ID string `json:"id,omitempty"`
+}
+
+type toolRowJSON struct {
+	Language string   `json:"language"`
+	Name     string   `json:"name"`
+	Command  []string `json:"command"`
+	State    string   `json:"state"`
+	// Output is the first line the command printed, for found and failed.
+	Output string `json:"output,omitempty"`
+	// Reason says why a row is failed or unchecked.
+	Reason string `json:"reason,omitempty"`
+	// Pins are the .tool-versions lines that add a missing tool; "<version>" stands where the
+	// project names no version.
+	Pins []string `json:"pins,omitempty"`
+	// Option is what to add to coop init --plan and --apply so that Coop writes Pins.
+	Option string `json:"option,omitempty"`
+	// Dockerfile is the box Dockerfile to add a missing tool to, where .tool-versions does not decide.
+	Dockerfile string `json:"dockerfile,omitempty"`
+	// Next are the commands to run, in order.
+	Next []string `json:"next"`
+}
+
+// toolBox is what the check asks of the container runtime. Tests replace it.
+type toolBox interface {
+	// ready reports a runtime that answers, or why there is none.
+	ready(ctx context.Context) error
+	// imageID is the image's ID and whether the runtime holds the image.
+	imageID(ctx context.Context, image string) (id string, built bool)
+	// run starts one offline box of repo on image, runs script in it and returns what it printed.
+	run(ctx context.Context, repo, image, script string) (stdout string, err error)
+}
+
+// newToolBox is the test seam: the real runtime outside this package's tests.
+var newToolBox = func(a *app) toolBox { return &runtimeToolBox{a: a} }
+
+type runtimeToolBox struct {
+	a  *app
+	rt runtime.Runtime
+}
+
+func (b *runtimeToolBox) ready(ctx context.Context) error {
+	rt := b.a.rt
+	if !b.a.rtSet {
+		var err error
+		if rt, err = runtime.DetectContext(ctx, b.a.cfg.RuntimeName); err != nil {
+			return err
+		}
+	}
+	if err := rt.EnsureDaemonContext(ctx); err != nil {
+		return errors.New(runtimeTitle(rt.Name) + " is not running")
+	}
+	b.rt = rt
+	return nil
+}
+
+func (b *runtimeToolBox) imageID(ctx context.Context, image string) (string, bool) {
+	id := b.rt.ImageIDContext(ctx, image)
+	return id, id != "" || box.ImageExists(b.rt, image)
+}
+
+// run starts the box as coop run --egress offline does for a raw command: the project mounted at
+// its own path with its secrets hidden, the same homes and cache, no agent and no network. It joins
+// no services network, so the check starts no service.
+func (b *runtimeToolBox) run(ctx context.Context, repo, image, script string) (string, error) {
+	file, cleanup, err := writeProbeFile(script)
+	if err != nil {
+		return "", err
+	}
+	defer cleanup()
+	offline := b.a.cfg.Clone()
+	offline.SetEgress(string(egress.None))
+	launch := &app{cfg: offline, rt: b.rt, rtSet: true, started: b.a.started}
+	var out, errOut bytes.Buffer
+	_, err = launch.runBox(box.RunSpec{
+		Image: image, Repo: repo, Cmd: []string{"sh", toolCheckScript},
+		Homes: offline.Homes, Cache: offline.Cache,
+		Batch: true, Quiet: true, Stdout: &out, Stderr: &errOut,
+		ExtraArgs: []string{"-v", file + ":" + toolCheckScript + ":ro"},
+		Ctx:       ctx,
+	})
+	if err == nil && out.Len() == 0 && errOut.Len() > 0 {
+		err = errors.New(strings.TrimSpace(errOut.String()))
+	}
+	return out.String(), err
+}
+
+// toolScript is the program the box runs: one line per probe, each under a time limit, each
+// answering "RESULT <language> <exit status> <first line>". The words come from Coop's own table
+// and are quoted, so the script holds nothing a project wrote.
+func toolScript(probes []scaffold.ToolProbe) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `#!/bin/sh
+limit=""
+command -v timeout >/dev/null 2>&1 && limit="timeout -k 2 %d"
+probe() {
+  id=$1; shift
+  out=$($limit "$@" 2>&1 </dev/null); code=$?
+  line=$(printf '%%s\n' "$out" | grep -m1 . | cut -c1-%d)
+  printf 'RESULT %%s %%s %%s\n' "$id" "$code" "$line"
+}
+`, int(toolCommandLimit.Seconds()), toolOutputLimit)
+	for _, p := range probes {
+		b.WriteString("probe '" + p.Lang + "'")
+		for _, word := range p.Argv {
+			b.WriteString(" '" + word + "'")
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+type toolResult struct {
+	code int
+	line string
+}
+
+// parseToolResults reads the script's RESULT lines, the first one per language.
+func parseToolResults(stdout string) map[string]toolResult {
+	out := map[string]toolResult{}
+	for _, line := range strings.Split(stdout, "\n") {
+		f := strings.SplitN(strings.TrimRight(line, "\r"), " ", 4)
+		if len(f) < 3 || f[0] != "RESULT" {
+			continue
+		}
+		code, err := strconv.Atoi(f[2])
+		if _, seen := out[f[1]]; seen || err != nil {
+			continue
+		}
+		r := toolResult{code: code}
+		if len(f) == 4 {
+			r.line = toolLine(f[3])
+		}
+		out[f[1]] = r
+	}
+	return out
+}
+
+// toolLine keeps the printable part of a line a box printed, up to toolOutputLimit characters.
+func toolLine(line string) string {
+	clean := strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(line, "")))
+	if r := []rune(clean); len(r) > toolOutputLimit {
+		clean = string(r[:toolOutputLimit])
+	}
+	return clean
+}
+
+// checkTools runs the check and saves its result. It returns a row for every detected language
+// whatever happened: a check that could not run says so in each row.
+func (a *app) checkTools(ctx context.Context, repo string, tb toolBox) *toolCheckJSON {
+	probes := scaffold.ToolProbes(repo)
+	image := box.ImageForRepo(repo, a.cfg.BaseImage, a.cfg.ImageOverride)
+	out := &toolCheckJSON{
+		Version: 1, Root: repo, CheckedAt: time.Now().UTC().Format(time.RFC3339),
+		Image: toolCheckImageJSON{Name: image}, Tools: []toolRowJSON{},
+	}
+	for _, p := range probes {
+		out.Tools = append(out.Tools, toolRowJSON{Language: p.Lang, Name: p.Name, Command: p.Argv, State: toolUnchecked, Next: []string{}})
+	}
+	if len(probes) == 0 {
+		out.OK = true
+		return out
+	}
+	unchecked := func(reason string, next ...string) *toolCheckJSON {
+		for i := range out.Tools {
+			out.Tools[i].Reason, out.Tools[i].Next = reason, append([]string{}, next...)
+		}
+		return out
+	}
+	ctx, cancel := context.WithTimeout(ctx, toolCheckLimit)
+	defer cancel()
+	if err := tb.ready(ctx); err != nil {
+		return unchecked(sentence(firstLine(err)))
+	}
+	build := a.toolBuildCommand(ctx, repo)
+	id, built := tb.imageID(ctx, image)
+	switch {
+	case !built && image == a.cfg.ImageOverride:
+		return unchecked("Image " + image + " from COOP_IMAGE is not on this host.")
+	case !built:
+		return unchecked("Image "+image+" is not built.", build)
+	}
+	out.Image.ID = id
+	dockerfile := project.DockerfilePath(repo)
+	requirements := scaffold.ToolRequirements(repo, dockerfile, probes)
+	stdout, runErr := tb.run(ctx, repo, image, toolScript(probes))
+	results := parseToolResults(stdout)
+	if len(results) == 0 {
+		reason := "The box printed no result."
+		switch {
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			reason = toolDeadlineReason()
+		case runErr != nil:
+			reason = "The box did not start: " + sentence(firstLine(runErr))
+		}
+		return unchecked(reason)
+	}
+	advice := a.toolAdvice(repo, dockerfile, build)
+	out.OK = true
+	for i := range out.Tools {
+		row := &out.Tools[i]
+		r, ran := results[row.Language]
+		switch {
+		case !ran && errors.Is(ctx.Err(), context.DeadlineExceeded):
+			row.Reason = toolDeadlineReason()
+		case !ran:
+			row.Reason = "The box stopped before this command ran."
+		case r.code == 0:
+			row.State, row.Output = toolFound, r.line
+		case r.code == 127:
+			row.State = toolMissing
+			advice.fill(row)
+		case r.code == 124 || r.code == 137 || r.code == 143:
+			row.State, row.Output = toolFailed, r.line
+			row.Reason = fmt.Sprintf("No answer within %d seconds.", int(toolCommandLimit.Seconds()))
+		default:
+			row.State, row.Output = toolFailed, r.line
+			row.Reason = fmt.Sprintf("Exit status %d.", r.code)
+		}
+		out.OK = out.OK && row.State == toolFound
+	}
+	// Saved only for an image and requirements that held still for the whole check: an image that
+	// was rebuilt meanwhile, or a file that changed, is not what these rows describe.
+	if after, _ := tb.imageID(ctx, image); id != "" && after == id &&
+		requirements == scaffold.ToolRequirements(repo, project.DockerfilePath(repo), scaffold.ToolProbes(repo)) {
+		if err := saveToolCheck(repo, savedToolCheck{Image: image, ImageID: id, Requirements: requirements, Result: out}); err != nil {
+			ui.Warning("Could not save the tool check", sentence(firstLine(err)), "coop init --plan --json will not show this result.")
+		}
+	}
+	return out
+}
+
+func toolDeadlineReason() string {
+	return fmt.Sprintf("The check stopped after %d minutes.", int(toolCheckLimit.Minutes()))
+}
+
+// toolBuildCommand is the command that builds the image the check runs. A project with filtered
+// networking builds its filtered image with a plain coop build, and the image an offline box
+// starts from with --egress open.
+func (a *app) toolBuildCommand(ctx context.Context, repo string) string {
+	if scaffold.Initialized(repo) {
+		if access, err := box.ProjectNetworkAccess(ctx, a.cfg, repo); err == nil && access.Mode != egress.Filtered {
+			return "coop build"
+		}
+	}
+	return "coop build --egress open"
+}
+
+// toolAdvice is what a missing tool's row says to do, worked out once for the project.
+type toolAdvice struct {
+	override     bool                // COOP_IMAGE names the image, which Coop does not build
+	dockerfile   string              // the box Dockerfile's path in the project
+	ownsImage    bool                // that file exists: the project decides its tools there
+	toolVersions bool                // the project has a .tool-versions
+	pins         map[string][]string // by language name, the lines that add a toolchain .tool-versions lacks
+	pinnable     bool                // every such line names its version, so --pin-tools can write them
+	build        string
+}
+
+func (a *app) toolAdvice(repo, dockerfile, build string) toolAdvice {
+	advice := toolAdvice{
+		override: a.cfg.ImageOverride != "", dockerfile: filepath.ToSlash(dockerfile), build: build,
+		ownsImage:    fileExists(filepath.Join(repo, dockerfile)),
+		toolVersions: fileExists(filepath.Join(repo, ".tool-versions")),
+		pins:         map[string][]string{}, pinnable: true,
+	}
+	for _, tc := range scaffold.Toolchains(repo, scaffold.DetectStacks(repo)) {
+		advice.pins[tc.Name] = tc.Pins
+		for _, pin := range tc.Pins {
+			advice.pinnable = advice.pinnable && !strings.Contains(pin, "<version>")
+		}
+	}
+	return advice
+}
+
+// fill gives a missing row its next steps. Where .tool-versions decides the box's tools, they are
+// the lines to add and the commands that build the box from them; where the project has its own box
+// Dockerfile, or the language has no asdf plugin Coop names, the tool goes into that file.
+func (v toolAdvice) fill(row *toolRowJSON) {
+	pins := v.pins[row.Name]
+	switch {
+	case v.override:
+		row.Reason = "COOP_IMAGE names this image, and Coop does not build it."
+	case v.ownsImage:
+		row.Dockerfile, row.Next = v.dockerfile, []string{v.build}
+	case len(pins) > 0:
+		row.Pins = pins
+		if v.pinnable {
+			row.Option = "--pin-tools"
+		}
+		// A line whose version the project names is a command; one with "<version>" is for the
+		// person to complete, so it stays a fact in Pins.
+		for _, pin := range pins {
+			if !strings.Contains(pin, "<version>") {
+				row.Next = append(row.Next, fmt.Sprintf("echo %q >> .tool-versions", pin))
+			}
+		}
+		row.Next = append(row.Next, "coop init --stack asdf", v.build)
+	case v.toolVersions:
+		// Already pinned, and this image was built without it.
+		row.Next = []string{"coop init --stack asdf", v.build}
+	default:
+		row.Dockerfile, row.Next = v.dockerfile, []string{v.build}
+	}
+}
+
+// savedToolCheck is the last result with what it was checked against.
+type savedToolCheck struct {
+	Image        string         `json:"image"`
+	ImageID      string         `json:"image_id"`
+	Requirements string         `json:"requirements"`
+	Result       *toolCheckJSON `json:"result"`
+}
+
+func saveToolCheck(repo string, saved savedToolCheck) error {
+	data, err := json.MarshalIndent(saved, "", "  ")
+	if err != nil {
+		return err
+	}
+	root, err := forkspace.OpenStateRoot(repo, toolCheckFolder, true)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	// Written whole under another name first, so a reader never sees half a result.
+	if err := root.WriteFile(toolCheckFile+".tmp", append(data, '\n'), 0o600); err != nil {
+		return err
+	}
+	return root.Rename(toolCheckFile+".tmp", toolCheckFile)
+}
+
+// currentToolCheck returns the saved result while it still describes this project's box: the same
+// .tool-versions, box Dockerfile and detected languages, the same image name and the same image
+// behind that name. Anything else, a runtime that does not answer included, returns nil, so a
+// result never carries over to another image or other requirements.
+func (a *app) currentToolCheck(repo string) *toolCheckJSON {
+	root, err := forkspace.OpenStateRoot(repo, toolCheckFolder, false)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	data, err := root.ReadFile(toolCheckFile)
+	if err != nil {
+		return nil
+	}
+	var saved savedToolCheck
+	if json.Unmarshal(data, &saved) != nil || saved.Result == nil || saved.Result.Version != 1 || saved.ImageID == "" {
+		return nil
+	}
+	if saved.Requirements != scaffold.ToolRequirements(repo, project.DockerfilePath(repo), scaffold.ToolProbes(repo)) ||
+		saved.Image != box.ImageForRepo(repo, a.cfg.BaseImage, a.cfg.ImageOverride) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	tb := newToolBox(a)
+	if tb.ready(ctx) != nil {
+		return nil
+	}
+	if id, _ := tb.imageID(ctx, saved.Image); id != saved.ImageID {
+		return nil
+	}
+	return saved.Result
+}
+
+// cmdInitCheckTools is coop init --check-tools [--json]. It exits 0 when every tool was found and 1
+// otherwise, so a script can use it.
+func (a *app) cmdInitCheckTools(args []string) (int, error) {
+	asJSON := false
+	for _, arg := range args {
+		switch arg {
+		case "--check-tools":
+		case "--json":
+			asJSON = true
+		default:
+			return 2, &ui.UsageError{
+				Headline: "--check-tools takes only --json",
+				Rows:     [][2]string{{"Fix:", "Remove " + arg + "."}, {"Example:", "coop init --check-tools --json"}, {"Help:", ui.HelpCommand("coop init")}},
+			}
+		}
+	}
+	repo, _, err := loadProject(a.cfg.RepoOverride)
+	if err != nil {
+		return -1, err
+	}
+	// The check starts a box, so it refuses the folders every box command refuses.
+	if err := box.CheckCoopFolders(a.cfg, repo); err != nil {
+		return -1, err
+	}
+	var result *toolCheckJSON
+	if stopped, _ := box.UntilInterrupted(func(ctx context.Context) error {
+		result = a.checkTools(ctx, repo, newToolBox(a))
+		return nil
+	}); stopped != 0 {
+		return stopped, nil
+	}
+	if asJSON {
+		if err := printInitJSON(result); err != nil {
+			return 1, err
+		}
+	} else {
+		printToolCheck(result)
+	}
+	if !result.OK {
+		return 1, nil
+	}
+	return 0, nil
+}
+
+// printToolCheck prints the rows: each tool, its state and what the command printed, then the
+// commands a missing tool needs. A box printed the output and can name the files, so both are
+// shown escaped.
+func printToolCheck(result *toolCheckJSON) {
+	ui.Note("%s", ui.Bold("Tools in this project's box"))
+	image := result.Image.Name
+	if image == "" {
+		image = "none"
+	}
+	ui.Note("  Image: %s", ui.SafeInline(image))
+	if len(result.Tools) == 0 {
+		ui.Note("  Tools: none detected")
+		return
+	}
+	width := 0
+	for _, row := range result.Tools {
+		width = max(width, len(row.Name))
+	}
+	ui.Note("")
+	for _, row := range result.Tools {
+		command := strings.Join(row.Command, " ")
+		detail := row.Output
+		switch row.State {
+		case toolMissing:
+			detail = command
+			if row.Reason != "" {
+				detail += ": " + row.Reason
+			}
+		case toolFailed:
+			detail = command + ": " + row.Reason
+			if row.Output != "" {
+				detail += " " + row.Output
+			}
+		case toolUnchecked:
+			detail = row.Reason
+		}
+		ui.Note("  %-*s  %-9s  %s", width, row.Name, row.State, ui.SafeInline(detail))
+		for _, pin := range row.Pins {
+			if strings.Contains(pin, "<version>") {
+				ui.Note("    Add to .tool-versions: %s", ui.SafeInline(pin))
+			}
+		}
+		if row.Dockerfile != "" {
+			ui.Note("    Add to the box Dockerfile: %s", ui.SafeInline(row.Dockerfile))
+		}
+		for _, next := range row.Next {
+			ui.Note("    %s %s", ui.Cyan("→"), ui.SafeInline(next))
+		}
+	}
+}

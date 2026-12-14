@@ -201,6 +201,35 @@ USER node
 
 After you change `.agent/Dockerfile` or `.tool-versions`, run `coop build`.
 
+### Check the tools in the box
+
+`coop init --check-tools` runs the version command of each language co:op detects in the project,
+such as `go version`, `node --version` and `cargo --version`. They run in one box of the project,
+started as `coop run --egress offline` starts it. The check runs nothing from the repository,
+builds no image and installs nothing.
+
+```bash
+coop init --check-tools         # one row per tool
+coop init --check-tools --json  # the same result as JSON
+```
+
+Each tool gets one of four states:
+
+| State | Meaning |
+| --- | --- |
+| `found` | The command ran. The row shows the first line it printed. |
+| `missing` | The command is not in the box. The row lists the commands that add it. |
+| `failed` | The command is in the box, and it exited with an error or gave no answer in 10 seconds. |
+| `unchecked` | No box ran. The row gives the reason, such as an image that is not built. |
+
+The command exits 0 when every tool is found and 1 otherwise. Run it again after a build. It
+checks the image that open and offline runs use, which `coop build --egress open` builds in a
+project with filtered networking.
+
+co:op saves the last result outside the repository. `coop init --plan --json` shows it as
+`tool_check` while the image, `.tool-versions`, the box Dockerfile and the detected languages are
+the ones that were checked.
+
 The Dockerfile must be a regular file inside the repo, not a symlink. The same applies to the
 ignore files a build reads: `.dockerignore` and the Dockerfile's own, such as
 `.agent/Dockerfile.dockerignore`.

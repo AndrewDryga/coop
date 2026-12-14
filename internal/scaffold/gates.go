@@ -29,11 +29,12 @@ var knownStacks = []struct {
 	tools   []string                           // .tool-versions tool names (lowercased)
 	pins    []string                           // the asdf tools that install it, in install order
 	version func(repo string) (string, string) // the version the repository names for its one pin and where, or ""
+	probe   []string                           // the fixed command that prints the toolchain's version (toolprobe.go)
 }{
-	{"go", "Go", []string{"go.mod"}, []string{"go", "golang"}, []string{"golang"}, goVersion},
-	{"terraform", "Terraform", nil, []string{"terraform", "opentofu", "tofu"}, []string{"terraform"}, nil},
-	{"elixir", "Elixir", []string{"mix.exs"}, []string{"elixir"}, []string{"erlang", "elixir"}, nil},
-	{"rust", "Rust", []string{"Cargo.toml"}, []string{"rust"}, []string{"rust"}, nil},
+	{"go", "Go", []string{"go.mod"}, []string{"go", "golang"}, []string{"golang"}, goVersion, []string{"go", "version"}},
+	{"terraform", "Terraform", nil, []string{"terraform", "opentofu", "tofu"}, []string{"terraform"}, nil, []string{"terraform", "version"}},
+	{"elixir", "Elixir", []string{"mix.exs"}, []string{"elixir"}, []string{"erlang", "elixir"}, nil, []string{"mix", "--version"}},
+	{"rust", "Rust", []string{"Cargo.toml"}, []string{"rust"}, []string{"rust"}, nil, []string{"cargo", "--version"}},
 }
 
 // otherLanguages are the languages setup recognizes and writes no commit format check for. A
@@ -49,13 +50,14 @@ var otherLanguages = []struct {
 	tools   []string                   // .tool-versions tool names that already pin it
 	pins    func(repo string) []string // the asdf tools that install it; nil when the box has it
 	version func(repo string) string   // the version the repository names for its first pin, or ""
+	probe   []string                   // the fixed command that prints the toolchain's version (toolprobe.go)
 }{
-	{"javascript", "JavaScript", []string{"package.json"}, nil, []string{"nodejs"}, nil, nil},
-	{"python", "Python", []string{"pyproject.toml", "requirements.txt", "setup.py", "Pipfile"}, nil, []string{"python"}, pin("python"), versionFile(".python-version", "")},
-	{"ruby", "Ruby", []string{"Gemfile"}, nil, []string{"ruby"}, pin("ruby"), versionFile(".ruby-version", "ruby-")},
-	{"java", "Java", []string{"pom.xml", "build.gradle", "build.gradle.kts"}, nil, []string{"java"}, javaPins, nil},
-	{"php", "PHP", []string{"composer.json"}, nil, []string{"php"}, pin("php"), nil},
-	{"dotnet", ".NET", []string{"global.json"}, []string{"*.sln", "*.csproj", "*.fsproj"}, []string{"dotnet", "dotnet-core"}, pin("dotnet"), dotnetVersion},
+	{"javascript", "JavaScript", []string{"package.json"}, nil, []string{"nodejs"}, nil, nil, []string{"node", "--version"}},
+	{"python", "Python", []string{"pyproject.toml", "requirements.txt", "setup.py", "Pipfile"}, nil, []string{"python"}, pin("python"), versionFile(".python-version", ""), []string{"python3", "--version"}},
+	{"ruby", "Ruby", []string{"Gemfile"}, nil, []string{"ruby"}, pin("ruby"), versionFile(".ruby-version", "ruby-"), []string{"ruby", "--version"}},
+	{"java", "Java", []string{"pom.xml", "build.gradle", "build.gradle.kts"}, nil, []string{"java"}, javaPins, nil, []string{"java", "-version"}},
+	{"php", "PHP", []string{"composer.json"}, nil, []string{"php"}, pin("php"), nil, []string{"php", "--version"}},
+	{"dotnet", ".NET", []string{"global.json"}, []string{"*.sln", "*.csproj", "*.fsproj"}, []string{"dotnet", "dotnet-core"}, pin("dotnet"), dotnetVersion, []string{"dotnet", "--version"}},
 }
 
 func pin(tools ...string) func(string) []string {

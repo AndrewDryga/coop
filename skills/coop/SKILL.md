@@ -51,6 +51,7 @@ preview instead of running `coop init` directly:
 coop init --check --json            # Git, the container runtime, the box image
 coop init --plan --json             # every file to create or change; writes nothing
 coop init --apply <digest> --json   # makes exactly the previewed changes
+coop init --check-tools --json      # which of the project's tools the box has
 ```
 
 Read the plan's `changes` (path, `create` or `change`, and the text before and
@@ -71,7 +72,10 @@ the `coop build` command a run waits for. When the project has its own
 Show that text, and on the operator's yes plan again with `--add-instructions`:
 the `AGENTS.md` change then holds the file before and after. With
 `"available": false`, Coop will not edit the file: give the operator the
-`reason` and the `text` to add by hand. After a
+`reason` and the `text` to add by hand. `--check-tools` runs each detected
+language's version command in one offline box and builds nothing: each entry
+of `tools` has a `state` of `found`, `missing`, `failed` or `unchecked`, and a
+`missing` one lists its `next` commands. After a
 successful apply, check that `differences` is empty. The desktop app shows the
 same preview on its setup page, so a project set up there needs none of this.
 

@@ -2365,6 +2365,13 @@ OPTIONS
   --add-instructions    show Coop's instructions for agents, then ask before
                         adding them after your own text in AGENTS.md
 
+  --check-tools         run each detected language's version command in this
+                        project's box, with no network, and list the tools
+                        as found, missing, failed or unchecked
+                        builds no image and changes no project file
+                        exit status 0 when every tool is found, 1 otherwise
+                        add --json to print the result as JSON
+
   Without options, Coop detects what it can and asks before initializing Git,
   adding formatting checks, or adding Postgres or Redis.
 

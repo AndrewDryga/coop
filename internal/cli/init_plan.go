@@ -172,6 +172,9 @@ type initPlanJSON struct {
 	// Effects are changes outside the project's files.
 	Effects []initEffectJSON `json:"effects"`
 	Digest  string           `json:"digest"`
+	// ToolCheck is the last coop init --check-tools result, present only while the image and the
+	// project's requirements are the ones it was checked against. The digest does not cover it.
+	ToolCheck *toolCheckJSON `json:"tool_check,omitempty"`
 }
 
 type initPlanGitJSON struct {
@@ -582,6 +585,7 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 		plan.Notices = append(plan.Notices, *unpinned)
 	}
 	plan.Digest = plan.digest(c)
+	plan.ToolCheck = a.currentToolCheck(repo)
 	return plan, nil
 }
 

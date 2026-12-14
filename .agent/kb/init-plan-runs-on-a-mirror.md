@@ -2,7 +2,7 @@
 name: init-plan-runs-on-a-mirror
 description: coop init --plan runs the real setup on a mirror of the project and reports the difference; what the mirror holds, why a recording dry run was rejected, what the digest binds, and what --apply checks afterwards
 subsystem: cli
-sources: [internal/cli/init_plan.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go]
+sources: [internal/cli/init_plan.go, internal/cli/init_cmd.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go]
 updated: 2026-12-14
 ---
 
@@ -70,7 +70,21 @@ will not edit exits 1 before any write with the section to add by hand.
 Only `--git-init` answers it, and then `git init` runs at apply time, never during the plan. `--apply` on a
 plan that is not ready writes nothing and returns the plan with `stale: false`.
 
+**`tool_check` is outside the digest.** `coop init --check-tools` (`init_tools.go`) is a command of
+its own: `cmdInit` hands it the arguments before its option loop, and it takes only `--json`. It
+runs each detected language's version command (the `probe` column of the detection tables in
+`scaffold/gates.go`) in one offline box, started through `runBox` like `coop run --egress offline`,
+and builds nothing: it does not go through `checkCoopBox`, which rebuilds a stale base. The result
+is saved in the project's private state (`forkspace.OpenStateRoot(repo, "tool-check")`) with the
+image name, the image ID and `scaffold.ToolRequirements`. The plan shows it as `tool_check` only
+while all three still match, which costs one image inspection and only when a result is saved.
+`digest()` builds its own struct, so the field never changes a digest. The check uses the image
+open and offline runs use. In a filtered project agents run the filtered image, which
+`coop build` builds from the same Dockerfile, so the two can differ until both are built.
+
 ## Changelog
+- 2026-12-14: `--check-tools` and `tool_check` (task
+  2026-12-13-check-project-tools-inside-the-sandbox-after-def).
 - 2026-12-14: `--add-instructions` and `choices.instructions` (task
   2026-12-13-preview-adding-coop-instructions-to-an-existing). Changing a heading in
   `templates/AGENTS.md` changes the section, so a project that added the earlier text is then
