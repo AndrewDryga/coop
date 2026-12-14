@@ -291,7 +291,9 @@ struct Wire {
 /// box runs only while the conversation is in use; the session is reopened by its id.
 pub struct Thread {
     pub spec: Spec,
-    items: Mutex<Vec<Item>>,
+    // Shared so the window can take a copy every frame for the price of a count; a change
+    // while a copy is out copies the list once (`Arc::make_mut`).
+    items: Mutex<Arc<Vec<Item>>>,
     // Only the current turn can offer a one-click answer to a specific decision.
     decision: Mutex<Option<(usize, String)>>,
     state: Mutex<State>,
@@ -553,7 +555,7 @@ impl Thread {
             details: Mutex::new(details),
             handed: Mutex::new(handed),
             spec,
-            items: Mutex::new(items.unwrap_or_default()),
+            items: Mutex::new(Arc::new(items.unwrap_or_default())),
             decision: Mutex::default(),
             state: Mutex::new(State::Off),
             session: Mutex::new(session),
@@ -613,7 +615,7 @@ impl Thread {
 
     pub fn shown(items: Vec<Item>, state: State) -> Arc<Thread> {
         let t = Thread::open(Spec::default());
-        *locked(&t.items) = items;
+        *locked(&t.items) = Arc::new(items);
         *locked(&t.state) = state;
         t
     }
@@ -627,8 +629,19 @@ impl Thread {
         locked(&self.decision).as_ref().is_some_and(|(sent, question)| question == key && *sent < index)
     }
 
-    pub fn items(&self) -> Vec<Item> {
+    /// What was said, as it is now. Cheap: the list is shared, not copied.
+    pub fn items(&self) -> Arc<Vec<Item>> {
         locked(&self.items).clone()
+    }
+
+    /// The newest thing said.
+    pub fn last_item(&self) -> Option<Item> {
+        locked(&self.items).last().cloned()
+    }
+
+    /// Whether the person said anything here yet.
+    pub fn has_you(&self) -> bool {
+        locked(&self.items).iter().any(|i| matches!(i, Item::You(_)))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -725,7 +738,7 @@ impl Thread {
         if self.spec.argv.is_empty() && matches!(item, Item::Agent(_)) {
             self.set(State::Waiting);
         }
-        locked(&self.items).push(item);
+        Arc::make_mut(&mut locked(&self.items)).push(item);
         self.touch();
     }
 
@@ -1073,7 +1086,8 @@ impl Thread {
                                 // filtered is on the Network page and is not repeated here.
                                 if update.get("messageId").and_then(Value::as_str).is_some_and(|id| id.starts_with("coop-notice-")) {
                                     if !text.trim_start().starts_with("**Internet is filtered.**") {
-                                        let mut items = locked(&self.items);
+                                        let mut kept = locked(&self.items);
+                                        let items = Arc::make_mut(&mut kept);
                                         let said = said_again(items.last(), text.trim());
                                         match said {
                                             Again::Same => {}
@@ -1083,17 +1097,18 @@ impl Thread {
                                             }
                                             Again::New => items.push(Item::Coop(text.trim().to_string())),
                                         }
-                                        drop(items);
+                                        drop(kept);
                                         self.touch();
                                     }
                                     continue;
                                 }
-                                let mut items = locked(&self.items);
+                                let mut kept = locked(&self.items);
+                                let items = Arc::make_mut(&mut kept);
                                 match items.last_mut() {
                                     Some(Item::Agent(said)) => said.push_str(text),
                                     _ => items.push(Item::Agent(text.to_string())),
                                 }
-                                drop(items);
+                                drop(kept);
                                 self.touch();
                             }
                         }
@@ -1170,7 +1185,7 @@ impl Thread {
                                 self.touch();
                             }
                             if let (Some(title), Some(at)) = (title, at) {
-                                if let Some(Item::Tool(line)) = locked(&self.items).get_mut(*at) {
+                                if let Some(Item::Tool(line)) = Arc::make_mut(&mut locked(&self.items)).get_mut(*at) {
                                     *line = title.to_string();
                                 }
                                 self.touch();
@@ -1243,5 +1258,22 @@ mod tests {
         assert_eq!(said_again(Some(&Item::You("hi".into())), wait), Again::New);
         assert_eq!(said_again(Some(&opening), "**Starting this project's box.**"), Again::New);
         assert_eq!(said_again(None, wait), Again::New);
+    }
+
+    #[test]
+    fn a_long_conversation_is_shared_not_copied_per_look() {
+        let big = "x".repeat(4_000);
+        let items: Vec<Item> = (0..2_000).map(|n| if n % 2 == 0 { Item::You(big.clone()) } else { Item::Agent(big.clone()) }).collect();
+        let t = Thread::shown(items, State::Waiting);
+        let (a, b) = (t.items(), t.items());
+        assert!(Arc::ptr_eq(&a, &b), "two looks share one list");
+        assert!(t.has_you());
+        assert!(matches!(t.last_item(), Some(Item::Agent(_))));
+        // What was taken stays as it was when more is said.
+        t.push(Item::Tool("ls".into()));
+        assert_eq!(a.len(), 2_000);
+        assert_eq!(t.items().len(), 2_001);
+        assert!(matches!(t.last_item(), Some(Item::Tool(_))));
+        assert!(!Thread::shown(vec![Item::Agent("hi".into())], State::Waiting).has_you());
     }
 }

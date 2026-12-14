@@ -2090,7 +2090,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, _asked: 
                 .child(div().flex_1())
                 .children(shell.talk_steps(
                     true,
-                    thread.as_ref().is_some_and(|t| t.items().iter().any(|i| matches!(i, crate::acp::Item::You(_)))),
+                    thread.as_ref().is_some_and(|t| t.has_you()),
                     cx,
                 ))
         })

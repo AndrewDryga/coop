@@ -530,7 +530,7 @@ fn main() {
             while thread.busy() {
                 std::thread::sleep(Duration::from_millis(200));
             }
-            for item in thread.items() {
+            for item in thread.items().iter() {
                 match item {
                     acp::Item::You(t) => println!("you: {t}"),
                     acp::Item::Agent(t) => println!("agent: {t}"),
@@ -3658,7 +3658,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             s.read_drafts(&text);
             let back = s.investigations.last().is_some_and(|i| i.notes == notes);
             s.sync_investigations(cx);
-            let first = s.threads.get(&("atlas-api".to_string(), id_of(s, title))).and_then(|t| t.items().into_iter().next());
+            let first = s.threads.get(&("atlas-api".to_string(), id_of(s, title))).and_then(|t| t.items().first().cloned());
             let shown = matches!(first, Some(acp::Item::Coop(line)) if line.ends_with(&format!("You wrote:\n\n{notes}")));
             reply(s, title, "Described.\n\n```actions\npromote <id>\n```");
             s.sync_investigations(cx);
@@ -3725,7 +3725,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             s.sync_investigations(cx);
             for title in titles {
                 let key = ("atlas-api".to_string(), id_of(s, title));
-                let said = s.threads.get(&key).map(|t| t.items()).unwrap_or_default();
+                let said = s.threads.get(&key).map(|t| t.items().to_vec()).unwrap_or_default();
                 s.threads.insert(key, acp::Thread::shown(said, acp::State::Failed("The container runtime is not running.".into())));
             }
             s.sync_investigations(cx);
@@ -4439,7 +4439,7 @@ async fn work_for_real(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> 
         }
     }
     let items = window.update(cx, |shell, _, _| shell.threads.get(&key).map(|t| t.items()).unwrap_or_default()).unwrap_or_default();
-    for item in &items {
+    for item in items.iter() {
         let (who, text) = match item {
             acp::Item::You(t) => ("you", t),
             acp::Item::Agent(t) => ("agent", t),

@@ -2841,7 +2841,7 @@ impl Shell {
                 Some(t) if t.busy() && !open => (
                     format!(
                         "{name_of} · {}",
-                        match t.items().last() {
+                        match t.last_item().as_ref() {
                             Some(crate::acp::Item::Tool(title)) => title.clone(),
                             Some(crate::acp::Item::Coop(said)) if views::tasks::thread_command(w, &t.spec, said).is_some() =>
                                 "waiting for you".to_string(),
@@ -4984,7 +4984,7 @@ impl Shell {
             window.focus(&focus, cx);
         }
         let typed = !self.agent_input.read(cx).text().trim().is_empty() || self.has_answers(Some(&thread), cx);
-        let steps = self.talk_steps(false, thread.items().iter().any(|i| matches!(i, crate::acp::Item::You(_))), cx);
+        let steps = self.talk_steps(false, thread.has_you(), cx);
         // Read from the frame's own project list: asking the window for it here would wait on
         // the lock this frame holds.
         let dir = w.project(&project).map(|p| p.path.clone()).unwrap_or_default();
