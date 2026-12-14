@@ -1119,6 +1119,7 @@ coop approve --digest <digest> --yes    # save that review
 | `ssh_not_approved` | each `box.ssh` host a yes leaves out, and why |
 | `needs_terminal` | why only `coop approve` in a terminal can answer this review; `--yes` refuses it |
 | `services_need_rules` | with nothing pending, why a filtered box can't start because its services have no rules |
+| `services_missing_files` | the files the approved services need and the host does not have, each with its `service` and its `path` in the repository; a filtered start is refused until they exist |
 | `digest` | a SHA-256 of everything a yes saves |
 
 `coop approve --digest <digest> --yes` saves the review only if its digest is still `<digest>`. If

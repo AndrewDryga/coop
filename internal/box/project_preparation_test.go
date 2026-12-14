@@ -1582,6 +1582,39 @@ func TestEditorServiceFilesReadiness(t *testing.T) {
 	}
 }
 
+// A view of a project's readiness gets the files its approved services lack, by a stat alone, and
+// none once they exist, under an open mode, or while no service rule is approved.
+func TestServiceFilesMissingUnder(t *testing.T) {
+	repo, _ := writeCompose(t, "services:\n  db:\n    image: postgres:18\n    volumes: [\"../certs/tls.crt:/tls.crt:ro\"]\n")
+	rule := egress.Rule{To: egress.Destination{Service: "db"}, Protocol: "tcp", Ports: []int{5432}}
+	approved := NetworkAccess{Mode: egress.Filtered, Approval: &networkstate.Approval{Envelope: []egress.Rule{rule}}}
+	cfg := &config.Config{Network: true}
+	want := []MissingServiceFile{{Service: "db", Path: "certs/tls.crt"}}
+	if got := ServiceFilesMissingUnder(cfg, repo, approved); !slices.Equal(got, want) {
+		t.Fatalf("missing = %v, want %v", got, want)
+	}
+	for name, access := range map[string]NetworkAccess{
+		"open mode":         {Mode: egress.Open, Approval: approved.Approval},
+		"nothing approved":  {Mode: egress.Filtered},
+		"no service rule":   {Mode: egress.Filtered, Approval: &networkstate.Approval{}},
+		"another's service": {Mode: egress.Filtered, Approval: &networkstate.Approval{Envelope: []egress.Rule{{To: egress.Destination{Domain: "example.com"}, Protocol: "tls", Ports: []int{443}}}}},
+	} {
+		if got := ServiceFilesMissingUnder(cfg, repo, access); got != nil {
+			t.Errorf("%s: missing = %v, want none", name, got)
+		}
+	}
+	// A directory in the file's place is there for a stat; the start says what is wrong with it.
+	if err := os.MkdirAll(filepath.Join(repo, "certs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "certs", "tls.crt"), nil, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if got := ServiceFilesMissingUnder(cfg, repo, approved); got != nil {
+		t.Fatalf("missing once the file exists, unreadable = %v, want none", got)
+	}
+}
+
 // An editor connects first: admission skips the build question and goes on to qualify the host, so a
 // box can start. Any other launch still refuses before that work.
 func TestFilteredAdmissionDefersTheProjectBuildForAnEditor(t *testing.T) {

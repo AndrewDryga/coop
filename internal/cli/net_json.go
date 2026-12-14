@@ -30,6 +30,9 @@ type netAccessJSON struct {
 	// ServicesNeedRules is set when the project's services need network rules nobody asked for yet,
 	// which refuses every launch.
 	ServicesNeedRules string `json:"services_need_rules,omitempty"`
+	// ServicesMissingFiles are the files the approved services need and the host does not have. A
+	// filtered start is refused until each exists; only the host can create them.
+	ServicesMissingFiles []netMissingServiceFileJSON `json:"services_missing_files,omitempty"`
 }
 
 type netApprovedSSHJSON struct {
@@ -62,8 +65,22 @@ func netSourceWord(source string) string {
 	return "default"
 }
 
-func printNetAccessJSON(repo string, access box.NetworkAccess, services *box.ServicesNeedRules) error {
-	body, err := json.MarshalIndent(netAccessDocument(repo, access, services), "", "  ")
+// netMissingServiceFileJSON is one file a service needs, by its path in the repository.
+type netMissingServiceFileJSON struct {
+	Service string `json:"service"`
+	Path    string `json:"path"`
+}
+
+func netMissingServiceFiles(missing []box.MissingServiceFile) []netMissingServiceFileJSON {
+	var files []netMissingServiceFileJSON
+	for _, file := range missing {
+		files = append(files, netMissingServiceFileJSON{Service: file.Service, Path: file.Path})
+	}
+	return files
+}
+
+func printNetAccessJSON(repo string, access box.NetworkAccess, services *box.ServicesNeedRules, missing []box.MissingServiceFile) error {
+	body, err := json.MarshalIndent(netAccessDocument(repo, access, services, missing), "", "  ")
 	if err != nil {
 		return err
 	}
@@ -71,7 +88,7 @@ func printNetAccessJSON(repo string, access box.NetworkAccess, services *box.Ser
 	return err
 }
 
-func netAccessDocument(repo string, access box.NetworkAccess, services *box.ServicesNeedRules) netAccessJSON {
+func netAccessDocument(repo string, access box.NetworkAccess, services *box.ServicesNeedRules, missing []box.MissingServiceFile) netAccessJSON {
 	doc := netAccessJSON{
 		Version: 1, Project: repo, Mode: access.Mode, Source: netSourceWord(access.Source),
 		Summary: netModeExplanation(access.Mode, access.Source), Widening: access.Widening, Rules: []egress.Rule{},
@@ -95,5 +112,6 @@ func netAccessDocument(repo string, access box.NetworkAccess, services *box.Serv
 	if services != nil {
 		doc.ServicesNeedRules = services.Headline()
 	}
+	doc.ServicesMissingFiles = netMissingServiceFiles(missing)
 	return doc
 }

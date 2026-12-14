@@ -491,7 +491,7 @@ func (a *app) statusDocument(repo string) statusJSON {
 		if access.Pending == nil {
 			services, _ = box.ServicesRefusalUnder(a.cfg, repo, access)
 		}
-		network := netAccessDocument(repo, access, services)
+		network := netAccessDocument(repo, access, services, box.ServiceFilesMissingUnder(a.cfg, repo, access))
 		return statusNetworkPart{&network, nil}
 	})
 

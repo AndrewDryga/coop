@@ -438,6 +438,13 @@ fn image_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
 }
 
 fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
+    // A built image still starts no box of a service whose files are not on this Mac.
+    let missing = w.projects.iter().find(|p| p.path == s.dir).and_then(|p| p.policy.as_ref()).map(|pol| pol.missing_files.as_slice());
+    if let Some(missing) = missing.filter(|m| !m.is_empty() && s.sandbox_ready()) {
+        let mut lines: Vec<String> = missing.iter().map(|(service, path)| format!("Service {service} needs {path}.")).collect();
+        lines.push("Create them on this Mac. No box that uses the service starts until then.".into());
+        return row(Mark::Problem, "Files of the project's services are missing", lines.join("\n"), Vec::new());
+    }
     if s.sandbox_ready() {
         // The image alone does not start a task: a shallow clone is refused before any agent runs.
         let says = if s.plan.as_ref().is_some_and(|p| p.history_unreadable) {

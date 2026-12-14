@@ -1401,6 +1401,10 @@ coop approve --digest &lt;digest&gt; --yes    # save that review
 <td>with nothing pending, why a filtered box can&#39;t start because its services have no rules</td>
 </tr>
 <tr>
+<td><code>services_<wbr/>missing_<wbr/>files</code></td>
+<td>the files the approved services need and the host does not have, each with its <code>service</code> and its <code>path</code> in the repository; a filtered start is refused until they exist</td>
+</tr>
+<tr>
 <td><code>digest</code></td>
 <td>a SHA-256 of everything a yes saves</td>
 </tr>

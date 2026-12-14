@@ -494,7 +494,8 @@ is the same as without `--json`.
 `approved_rules` (in the form `box.egress_rules` takes), `approved_secrets` (names only),
 `approved_ssh` (`host`, `port`, `user`) and, when new runs wait for `coop approve`, `pending` with
 its `headline`, `reason`, `remedy`, `refused` (true when the request itself must change) and the
-rules it would `add` and `remove`.
+rules it would `add` and `remove`. `services_missing_files` lists each file the approved services
+need and the host does not have, with its `service` and its `path` in the repository.
 
 When a command run with `--json` fails, it prints one object on stdout,
 `{"error": {"headline", "cause", "rows", "exit_code"}}`, and exits with that code. `rows` are

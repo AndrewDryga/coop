@@ -43,7 +43,9 @@ type approveReviewJSON struct {
 	// ServicesNeedRules is set when nothing is pending but the project's services have no network
 	// rules, which refuses every filtered launch; coop approve at a terminal offers to add them.
 	ServicesNeedRules string `json:"services_need_rules,omitempty"`
-	Digest            string `json:"digest,omitempty"`
+	// ServicesMissingFiles is coop net's field of that name, set when nothing is pending.
+	ServicesMissingFiles []netMissingServiceFileJSON `json:"services_missing_files,omitempty"`
+	Digest               string                      `json:"digest,omitempty"`
 }
 
 // approveAccessJSON is a network approval as it is saved: the mode, the rules, the digest of each
@@ -216,6 +218,9 @@ func (a *app) approveJSON(repo string, caseExposure bool) (int, error) {
 		}
 		if services != nil {
 			doc.ServicesNeedRules = services.Headline()
+		}
+		if access, err := box.ProjectNetworkAccess(context.Background(), a.cfg, repo); err == nil {
+			doc.ServicesMissingFiles = netMissingServiceFiles(box.ServiceFilesMissingUnder(a.cfg, repo, access))
 		}
 	}
 	body, err := json.MarshalIndent(doc, "", "  ")

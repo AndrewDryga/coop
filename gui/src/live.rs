@@ -522,6 +522,7 @@ fn publish(parts: &Parts, w: &mut World) {
                 fork: None,
             });
         }
+        needs.extend(p.project.policy.iter().flat_map(|policy| missing_file_needs(&p.project.name, policy)));
         if p.unsigned {
             needs.push(Need {
                 kind: NeedKind::Unsigned,
@@ -2921,7 +2922,29 @@ fn policy_from(v: &Value) -> Policy {
         policy.services_need_rules = true;
         policy.attention = "Services need network rules. No box starts until each service it uses has a rule you approved".into();
     }
+    policy.missing_files = list(v, "services_missing_files")
+        .iter()
+        .map(|f| (text(f, "service"), text(f, "path")))
+        .filter(|(service, path)| !service.is_empty() && !path.is_empty())
+        .collect();
     policy
+}
+
+/// One item for each file a service of the project needs and this Mac lacks, so the person sees
+/// every path to create at once.
+pub fn missing_file_needs(project: &str, policy: &Policy) -> Vec<Need> {
+    let need = |(service, path): &(String, String)| Need {
+        kind: NeedKind::Files,
+        title: format!("Service {service} needs {path}"),
+        project: project.to_string(),
+        detail: "The file does not exist. Create it on this Mac. No box that uses the service starts until then".into(),
+        since: None,
+        action: "Show the folder",
+        argv: Vec::new(),
+        task: None,
+        fork: None,
+    };
+    policy.missing_files.iter().map(need).collect()
 }
 
 /// The boxes `coop status --json` says run now, with the agent, target, stage and roles each one
@@ -3678,6 +3701,23 @@ pub fn round_diff(dir: &str, since: &str, fork: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn each_missing_service_file_is_one_item_with_its_path() {
+        let policy = super::policy_from(&serde_json::json!({"mode": "filtered", "services_missing_files": [
+            {"service": "keycloak", "path": "dev/certs/tls.crt"},
+            {"service": "keycloak", "path": "dev/certs/tls.key"},
+            {"service": "", "path": "x"}
+        ]}));
+        assert_eq!(policy.missing_files.len(), 2);
+        let needs = super::missing_file_needs("atlas", &policy);
+        assert_eq!(needs.iter().map(|n| n.title.as_str()).collect::<Vec<_>>(), [
+            "Service keycloak needs dev/certs/tls.crt",
+            "Service keycloak needs dev/certs/tls.key"
+        ]);
+        assert!(needs.iter().all(|n| n.kind == super::NeedKind::Files && n.argv.is_empty() && n.project == "atlas"));
+        assert!(super::policy_from(&serde_json::json!({"mode": "filtered"})).missing_files.is_empty());
+    }
+
     use super::*;
 
     #[test]

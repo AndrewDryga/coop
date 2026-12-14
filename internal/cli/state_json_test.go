@@ -27,7 +27,7 @@ func TestNetAccessJSON(t *testing.T) {
 		ApprovedSecrets: map[string][]string{"GH_TOKEN": {"GET https://api.github.com/**"}},
 	}
 	out := captureStdout(t, func() {
-		if err := printNetAccessJSON("/repo", access, nil); err != nil {
+		if err := printNetAccessJSON("/repo", access, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	})

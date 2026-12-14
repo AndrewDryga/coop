@@ -418,6 +418,9 @@ pub struct Policy {
     /// The project has services, and no approved rule lets a filtered box reach them: no box
     /// starts until `coop approve` adds the rules.
     pub services_need_rules: bool,
+    /// The files the approved services need and the host does not have, as (service, path in
+    /// the repository). No filtered box starts until each exists.
+    pub missing_files: Vec<(String, String)>,
 }
 
 /// What a project file asks for that you have not approved: coop's own words, and the change.
@@ -761,6 +764,8 @@ pub enum NeedKind {
     Blocked,
     Approval,
     Unsigned,
+    /// A file a service needs does not exist on this Mac.
+    Files,
     /// An agent answered in a conversation and waits for the person.
     Reply,
 }

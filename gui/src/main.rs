@@ -927,6 +927,15 @@ fn main() {
                                 shell.review_note.update(cx, |input, cx| input.set_text(note, cx));
                                 shell.run_menu = Some("review");
                             }
+                            // Two files a service of the project needs are not on this Mac.
+                            ("missing", project) => shell.shared().update(|w| {
+                                let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+                                let policy = p.policy.get_or_insert_with(Default::default);
+                                let file = |name: &str| ("keycloak".to_string(), format!("dev/certs/{name}"));
+                                policy.missing_files = vec![file("tls.crt"), file("tls.key")];
+                                let needs = live::missing_file_needs(project, policy);
+                                w.needs.splice(0..0, needs);
+                            }),
                             ("approval", project) => shell.open_approval(project, cx),
                             ("blocked", at) => {
                                 let (project, host) = at.split_once(':').unwrap_or((at, ""));

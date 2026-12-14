@@ -747,6 +747,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             attention: String::new(),
             pending: None,
             services_need_rules: false,
+            missing_files: Vec::new(),
         });
     }
     // One project whose file asks for more than was approved.

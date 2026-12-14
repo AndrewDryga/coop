@@ -568,6 +568,31 @@ func ServicesRefusalUnder(cfg *config.Config, repo string, access NetworkAccess)
 	return nil, err
 }
 
+// ServiceFilesMissingUnder is every file the services approved under access need and the host does not
+// have, for a view that shows a project's readiness before a first run. A filtered start of the project
+// refuses with the same list (checkServiceFilesExist). It only stats the sources: no source is opened
+// and Docker is not asked. A project it cannot read, and one with no approved service, has none.
+func ServiceFilesMissingUnder(cfg *config.Config, repo string, access NetworkAccess) []MissingServiceFile {
+	if access.Mode != egress.Filtered || access.Approval == nil {
+		return nil
+	}
+	var approved egress.Snapshot
+	for _, rule := range access.Approval.Envelope {
+		approved.Grants = append(approved.Grants, egress.Grant{Rule: rule})
+	}
+	p, err := project.Load(repo)
+	if err != nil {
+		return nil
+	}
+	spec := RunSpec{Repo: repo, Network: cfg.Network}
+	applyProjectPolicy(cfg, p, &spec)
+	var missing *ServiceFilesMissing
+	if errors.As(checkServiceFilesExist(spec, ComposeFileAt(spec.Repo, p.ComposeRel()), serviceGrants(approved)), &missing) {
+		return missing.Missing
+	}
+	return nil
+}
+
 // EditorBoxStamp changes when a person may have settled what EditorBoxReadiness reported: a project
 // build or an approval finished, the project's configuration or Dockerfile changed, or the service
 // launch lock came free or changed hands. Reading the build's files on every poll would cost a large project about a

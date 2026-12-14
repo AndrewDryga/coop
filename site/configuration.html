@@ -1094,7 +1094,8 @@ is the same as without <code>--json</code>.</p>
 <code>approved_rules</code> (in the form <code>box.egress_rules</code> takes), <code>approved_secrets</code> (names only),
 <code>approved_ssh</code> (<code>host</code>, <code>port</code>, <code>user</code>) and, when new runs wait for <code>coop approve</code>, <code>pending</code> with
 its <code>headline</code>, <code>reason</code>, <code>remedy</code>, <code>refused</code> (true when the request itself must change) and the
-rules it would <code>add</code> and <code>remove</code>.</p>
+rules it would <code>add</code> and <code>remove</code>. <code>services_missing_files</code> lists each file the approved services
+need and the host does not have, with its <code>service</code> and its <code>path</code> in the repository.</p>
 <p>When a command run with <code>--json</code> fails, it prints one object on stdout,
 <code>{&#34;error&#34;: {&#34;headline&#34;, &#34;cause&#34;, &#34;rows&#34;, &#34;exit_code&#34;}}</code>, and exits with that code. <code>rows</code> are
 <code>[label, command]</code> pairs. The message for a person still goes to stderr.</p>

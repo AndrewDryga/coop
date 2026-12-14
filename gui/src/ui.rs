@@ -11611,6 +11611,7 @@ pub fn need_look(kind: NeedKind) -> (&'static str, Hsla) {
         NeedKind::Blocked => ("ban", theme::danger()),
         NeedKind::Approval => ("lock", theme::cyan()),
         NeedKind::Unsigned => ("commit", theme::text()),
+        NeedKind::Files => ("alert", theme::amber()),
         NeedKind::Reply => ("comment", theme::cyan()),
     }
 }
@@ -11655,6 +11656,7 @@ pub fn need_row(ix: usize, n: &Need, wide: bool, cx: &mut Context<Shell>) -> Sta
         (Some(_), _, _) => "Opens the task. You answer it there.".to_string(),
         (_, Some(_), _) => "Opens the fork on the Review page.".to_string(),
         (_, _, NeedKind::Unsigned) => "Opens the branch on the Review page, where you sign and push.".to_string(),
+        (_, _, NeedKind::Files) => "Shows the project's folder in Finder. Coop does not create the file.".to_string(),
         (_, _, NeedKind::Approval) if n.action == "Add rules" => {
             "Runs coop approve in the console. It drafts a rule for each service and asks before it adds them.".to_string()
         }
@@ -11679,6 +11681,10 @@ pub fn need_row(ix: usize, n: &Need, wide: bool, cx: &mut Context<Shell>) -> Sta
             (Some(id), _, _) => this.open_task(&project, id, cx),
             (_, Some(name), _) => this.open_fork(&project, name, cx),
             (_, _, NeedKind::Unsigned) => this.open_branch(&project, cx),
+            (_, _, NeedKind::Files) => match this.project_path(&project) {
+                Some(path) => this.reveal(&path, cx),
+                None => this.warn("Coop does not know this project's folder", cx),
+            },
             (_, _, NeedKind::Approval) if adds_rules => this.add_service_rules(&project, cx),
             (_, _, NeedKind::Approval) => this.open_approval(&project, cx),
             (_, _, NeedKind::SignIn) if argv.is_empty() => this.go(Page::Accounts, cx),
