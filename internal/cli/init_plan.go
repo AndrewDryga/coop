@@ -119,20 +119,31 @@ type initPreview struct {
 	plan      bool
 	readiness bool
 	apply     string
-	json      bool
-	gitInit   bool
-	pinTools  bool
+	// commit is --commit, and commitDigest the digest that may follow it.
+	commit       bool
+	commitDigest string
+	json         bool
+	gitInit      bool
+	pinTools     bool
 	// addInstructions is --add-instructions, which a plain coop init takes too.
 	addInstructions bool
 }
 
 func (p initPreview) active() bool { return p.plan || p.readiness || p.apply != "" }
 
-func (p initPreview) check(servicesChooser bool) error {
+// check refuses options that do not go together. choices is whether --stack, --agents or
+// --services was passed.
+func (p initPreview) check(servicesChooser, choices bool) error {
 	usage := func(headline, fix string) error {
 		return &ui.UsageError{Headline: headline, Rows: [][2]string{{"Fix:", fix}, {"Preview setup:", "coop init --plan --json"}}}
 	}
 	switch {
+	case p.commit && p.active():
+		return usage("--plan, --apply, --check and --commit cannot be used together", "Use one of them.")
+	case p.commit && (p.gitInit || p.pinTools || p.addInstructions || choices):
+		return &ui.UsageError{Headline: "--commit takes only a digest and --json", Rows: [][2]string{{"Fix:", "Remove the other options."}, {"Example:", "coop init --commit"}}}
+	case p.commit:
+		return nil
 	case !p.active() && (p.json || p.gitInit || p.pinTools):
 		return usage("--json, --git-init and --pin-tools work only with --plan or --apply", "Add --plan, or remove the option.")
 	case !p.active():
@@ -155,6 +166,9 @@ func (p initPreview) check(servicesChooser bool) error {
 type initPlanJSON struct {
 	// pins are the .tool-versions lines applying adds, set when --pin-tools said yes.
 	pins []string
+	// setupFiles are the paths setup can write in this project, worked out from the plan's
+	// mirror when the project can have setup files that are not committed.
+	setupFiles []string
 	// instructions is the addition to AGENTS.md applying makes, set when --add-instructions said yes.
 	instructions scaffold.InstructionsProposal
 	Version      int    `json:"version"`
@@ -184,6 +198,12 @@ type initPlanGitJSON struct {
 	// HistoryUnreadable is true in a shallow clone whose history Coop cannot read to check an
 	// attempt: setup works there, and no loop or fork loop starts until git fetch --unshallow.
 	HistoryUnreadable bool `json:"history_unreadable"`
+	// Uncommitted are the files setup manages that exist and are untracked or differ from the
+	// last commit, which is where a fork starts. UncommittedDigest names them with what they
+	// hold now, for coop init --commit, and is empty when there are none. Neither is part of
+	// the plan's digest.
+	Uncommitted       []string `json:"uncommitted"`
+	UncommittedDigest string   `json:"uncommitted_digest"`
 }
 
 type initDetectedJSON struct {
@@ -290,6 +310,12 @@ type initApplyJSON struct {
 	// Differences are paths that do not hold what the plan said after applying it.
 	Differences []string         `json:"differences"`
 	Notices     []initNoticeJSON `json:"notices"`
+	// Uncommitted and UncommittedDigest are the plan's git.uncommitted and
+	// git.uncommitted_digest once the changes are made. Commit is the command that commits those
+	// files, present when there are any.
+	Uncommitted       []string `json:"uncommitted"`
+	UncommittedDigest string   `json:"uncommitted_digest"`
+	Commit            []string `json:"commit,omitempty"`
 }
 
 // initCheckJSON is coop init --check --json: what this Mac still needs before an agent can run
@@ -430,7 +456,7 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 	if p.plan {
 		return 0, printInitJSON(plan)
 	}
-	out := initApplyJSON{Version: 1, Differences: []string{}, Notices: []initNoticeJSON{}}
+	out := initApplyJSON{Version: 1, Differences: []string{}, Notices: []initNoticeJSON{}, Uncommitted: []string{}}
 	if !plan.Ready {
 		// The digest can match a plan that still asks a question: nothing is stale, and
 		// nothing can be written until the question has its answer.
@@ -489,6 +515,12 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 		return 1, setupFailure(repo, err)
 	}
 	out.Differences = append(out.Differences, unplanned(before, after, plan.Changes, out.Differences)...)
+	// The changes are made whether or not this list can be read, and the plan reports a list it
+	// cannot read.
+	if setup, err := a.uncommittedSetupFiles(repo); err == nil && len(setup.paths) > 0 {
+		out.Uncommitted, out.UncommittedDigest = setup.paths, setup.digest
+		out.Commit = []string{"coop", "init", "--commit", setup.digest, "--json"}
+	}
 	if err := printInitJSON(out); err != nil {
 		return 1, err
 	}
@@ -533,7 +565,7 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 		Version:     1,
 		Root:        repo,
 		Initialized: scaffold.Initialized(repo),
-		Git:         initPlanGitJSON{Repository: inGit, Init: !inGit && c.gitInit, HistoryUnreadable: inGit && loop.ShallowHistoryUnreadable(repo)},
+		Git:         initPlanGitJSON{Repository: inGit, Init: !inGit && c.gitInit, HistoryUnreadable: inGit && loop.ShallowHistoryUnreadable(repo), Uncommitted: []string{}},
 		Questions:   []initQuestionJSON{},
 		Notices:     []initNoticeJSON{},
 		Changes:     []initChangeJSON{},
@@ -584,6 +616,11 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 	if unpinned != nil {
 		plan.Notices = append(plan.Notices, *unpinned)
 	}
+	setup, err := uncommittedAmong(repo, plan.setupFiles)
+	if err != nil {
+		return nil, initFailed("Could not list the setup files that are not committed", sentence(ui.SafeInline(firstLine(err))), "No files were changed.")
+	}
+	plan.Git.Uncommitted, plan.Git.UncommittedDigest = orEmpty(setup.paths), setup.digest
 	plan.Digest = plan.digest(c)
 	plan.ToolCheck = a.currentToolCheck(repo)
 	return plan, nil
@@ -691,6 +728,12 @@ func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error 
 		}
 		return setupFailure(repo, err)
 	}
+	// From the mirror as copied, before setup runs in it.
+	if setupFilesApply(repo) {
+		if plan.setupFiles, err = a.setupFiles(repo, mirror); err != nil {
+			return initFailed("Could not list the setup files that are not committed", sentence(ui.SafeInline(firstLine(err))), "No files were changed.")
+		}
+	}
 	// The hooks path decides whether setup points Git at .githooks. An empty template keeps
 	// Git's sample hooks, and anything a person put in their own template, out of the mirror.
 	hooksBefore := ""
@@ -709,7 +752,11 @@ func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error 
 	if err != nil {
 		return err
 	}
-	done, err := a.scaffoldProject(mirror, c)
+	var done initDone
+	err = scaffold.Scratch(func() (err error) {
+		done, err = a.scaffoldProject(mirror, c)
+		return err
+	})
 	if err != nil {
 		// Setup would stop here. The reason names the mirror's copy of the file, so the mirror's
 		// folder is replaced by the project's, in both forms macOS gives a temporary path.
@@ -769,6 +816,9 @@ func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error 
 // File text is left out, because the sums already cover it.
 func (p *initPlanJSON) digest(c initChoices) string {
 	type change struct{ Path, Action, Kind, Mode, Target, Before, After string }
+	// Whether the setup files are committed changes nothing setup writes.
+	git := p.Git
+	git.Uncommitted, git.UncommittedDigest = nil, ""
 	changes := []change{}
 	for _, ch := range p.Changes {
 		changes = append(changes, change{ch.Path, ch.Action, ch.Kind, ch.Mode, ch.Target, ch.BeforeSum, ch.AfterSum})
@@ -786,7 +836,7 @@ func (p *initPlanJSON) digest(c initChoices) string {
 		Effects   []initEffectJSON
 		Questions []initQuestionJSON
 		Pins      []string
-	}{p.Version, p.Root, p.Ready, p.Git, c.stack, c.langs, c.agentDirs, c.services, changes, p.Effects, p.Questions, c.pins})
+	}{p.Version, p.Root, p.Ready, git, c.stack, c.langs, c.agentDirs, c.services, changes, p.Effects, p.Questions, c.pins})
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:])
 }

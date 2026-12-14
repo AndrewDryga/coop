@@ -2174,24 +2174,37 @@ OPTIONS
                         exit status 0 when every tool is found, 1 otherwise
                         add --json to print the result as JSON
 
+  --commit              list the setup files that are not committed, then ask
+                        before committing them as "Set up Coop"
+
   Without options, Coop detects what it can and asks before initializing Git,
   adding formatting checks, or adding Postgres or Redis.
 
+  --commit commits only the setup files. Other staged changes stay staged.
+  Git's own settings choose the author. Commit hooks do not run: a hook is
+  code in the project, and Coop runs none of that outside a box.
+  A fork starts from your last commit, so it has the setup files after this.
+
 PREVIEW, FOR ANOTHER PROGRAM
-  --plan --json            print the changes setup would make; writes nothing
-  --apply <digest> --json  make the changes of the plan with that digest
-  --git-init               with --plan or --apply: create the Git repository
-  --pin-tools              with --plan or --apply: add the project's languages
-                           to .tool-versions, for the box coop build builds
-  --add-instructions       with --plan or --apply: add Coop's instructions to
-                           AGENTS.md; the plan lists the change
-  --check --json           print whether Git, the container runtime and the
-                           box image are ready; changes nothing
+  --plan --json             print the changes setup would make; writes nothing
+  --apply <digest> --json   make the changes of the plan with that digest
+  --commit <digest> --json  commit the setup files the plan lists under
+                            git.uncommitted, without asking; the digest is
+                            the plan's git.uncommitted_digest
+  --git-init                with --plan or --apply: create the Git repository
+  --pin-tools               with --plan or --apply: add the project's languages
+                            to .tool-versions, for the box coop build builds
+  --add-instructions        with --plan or --apply: add Coop's instructions to
+                            AGENTS.md; the plan lists the change
+  --check --json            print whether Git, the container runtime and the
+                            box image are ready; changes nothing
 
   Pass the same --agents, --services, --stack, --git-init, --pin-tools and
   --add-instructions to --apply as to --plan.
   If the project or the options changed since the plan, --apply writes
-  nothing and prints the new plan.`,
+  nothing and prints the new plan.
+  If a setup file changed since the plan, --commit commits nothing and
+  prints the files as they are now.`,
 
 	"eval": `coop eval: check whether a model, preset or loop change helped
 

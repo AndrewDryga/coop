@@ -7,6 +7,24 @@ A fork's `origin` is your local project, not a remote server, so a `git push` fr
 reach GitHub or wherever you host the code. The fork starts from your last commit, so uncommitted
 and Git-ignored files aren't copied into it. Secrets already in Git history are.
 
+`coop init` commits nothing, so a fork made right after setup starts without `AGENTS.md`, the
+skills and the other files setup wrote. Commit them before the first fork:
+
+```bash
+coop init --commit  # lists the setup files that aren't committed, then asks
+```
+
+The commit holds only those files. Other staged changes stay staged, and co:op leaves your other
+changed, untracked and ignored files as they are. Your Git settings choose the author, and the
+commit is not signed. co:op refuses during a rebase, merge or cherry-pick, and when Git has no
+`user.name` and `user.email`. Without the commit, the fork's agent may write its own `AGENTS.md`,
+which then conflicts with yours at the merge.
+
+Commit hooks do not run for this commit, and co:op says so (`Hooks:  not run`). A hook is a
+program in the project, in a folder an agent's box can write, and co:op never runs a project's
+code outside a box. So the project's own commit checks did not see these files. To have them
+checked, commit the files yourself with `git commit`.
+
 Open a fork, let the agent work, review its changes, then merge them:
 
 ```bash

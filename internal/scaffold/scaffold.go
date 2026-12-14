@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
@@ -306,7 +307,23 @@ func writeAndSync(file *os.File, data []byte) error {
 	if _, err := file.Write(data); err != nil {
 		return err
 	}
+	if scratchRuns.Load() > 0 {
+		return nil
+	}
 	return file.Sync()
+}
+
+// scratchRuns counts the Scratch calls in progress.
+var scratchRuns atomic.Int32
+
+// Scratch runs setup in a temporary copy that is deleted afterwards, a preview's mirror, and
+// skips flushing each file it writes to the disk. A flush is what keeps a project's new files
+// across a power cut, and on a Mac it takes a few milliseconds per file, which is most of the
+// time a preview takes. Nothing reads a scratch copy after a crash.
+func Scratch(run func() error) error {
+	scratchRuns.Add(1)
+	defer scratchRuns.Add(-1)
+	return run()
 }
 
 // writeNewRepoFile is the one create-only boundary for scaffolded repository files. os.Root keeps

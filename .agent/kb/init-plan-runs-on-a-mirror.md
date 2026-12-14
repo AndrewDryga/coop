@@ -2,7 +2,7 @@
 name: init-plan-runs-on-a-mirror
 description: coop init --plan runs the real setup on a mirror of the project and reports the difference; what the mirror holds, why a recording dry run was rejected, what the digest binds, and what --apply checks afterwards
 subsystem: cli
-sources: [internal/cli/init_plan.go, internal/cli/init_cmd.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go]
+sources: [internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go]
 updated: 2026-12-14
 ---
 
@@ -82,9 +82,39 @@ while all three still match, which costs one image inspection and only when a re
 open and offline runs use. In a filtered project agents run the filtered image, which
 `coop build` builds from the same Dockerfile, so the two can differ until both are built.
 
+**Setup files that are not committed.** A fork starts from the last commit and setup commits
+nothing, so the plan's `git.uncommitted` lists the setup files the last commit lacks, with
+`git.uncommitted_digest` over their paths and content; `--apply` prints both again with the
+`commit` command. Neither is part of the plan's digest. "Setup files" has no list of its own
+(`setupFiles` in `init_commit.go`): it is every path `scaffoldProject` writes in two runs in one
+scratch repository. The first is on `scaffold.MirrorInputs` (the mirror without what Coop's
+folders hold) with no agent chosen, for the box Dockerfile, members' queues and the files an
+agent gets when it is not chosen. The second is in an empty folder with every agent and service,
+for the files a choice decides and the ones at the top of a project (`AGENTS.md`, `CLAUDE.md`,
+`.gitignore`), which the copy already has. So the list does not depend on the run's choices.
+`TestInitPlanListsEveryFileSetupWrote` fails when a run stops finding a file setup writes. A
+listed path must exist as a file or link, and `git status` under the trusted view must report it,
+which leaves out ignored paths and does not refresh the index. A project setup has not written
+to, and a folder that is not the top of its repository, list none.
+
+**Cost.** The desktop app asks for the plan often. The plan makes the list from its own mirror
+(a few files) instead of walking the project again, and every setup run in a scratch copy goes
+through `scaffold.Scratch`, which skips the flush to disk after each file. On a project of 2,000
+files the plan took 80 to 120 ms longer than before the list existed (best of 30: 139 ms to
+215 ms; median: 164 ms to 279 ms, on a busy Mac). Before those two changes it took 126 to 350 ms
+longer.
+
+**`coop init --commit [<digest>]`** commits exactly those paths and runs no hook: see
+"A commit of chosen paths" in `trusted-git-view.md`. It refuses outside a repository, in a folder
+that is not the repository's top, during a rebase, merge, cherry-pick or revert, with nothing to
+commit, with a digest that no longer matches, and when Git has no `user.name` and `user.email`.
+Not listed: a `.tool-versions` that `--pin-tools` edited, because it is the project's own file.
+
 ## Changelog
 - 2026-12-14: `--check-tools` and `tool_check` (task
   2026-12-13-check-project-tools-inside-the-sandbox-after-def).
+- 2026-12-14: `git.uncommitted` and `coop init --commit` (task
+  2026-12-13-give-the-first-fork-the-setup-files-the-desktop).
 - 2026-12-14: `--add-instructions` and `choices.instructions` (task
   2026-12-13-preview-adding-coop-instructions-to-an-existing). Changing a heading in
   `templates/AGENTS.md` changes the section, so a project that added the earlier text is then

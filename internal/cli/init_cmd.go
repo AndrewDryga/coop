@@ -155,6 +155,23 @@ func (a *app) cmdInit(args []string) (int, error) {
 			preview.addInstructions = true
 			continue
 		}
+		// --commit takes an optional digest, so it is read before the shared parser, as a bare
+		// --services is: --commit= is a missing value.
+		if args[i] == "--commit" {
+			preview.commit = true
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				preview.commitDigest = args[i+1]
+				i++
+			}
+			continue
+		}
+		if v, ok := strings.CutPrefix(args[i], "--commit="); ok {
+			if v == "" {
+				return 2, ui.MissingOptionValue("--commit", "coop init", "coop init --commit <digest> --json")
+			}
+			preview.commit, preview.commitDigest = true, v
+			continue
+		}
 		if v, n, ok, e := flagValue(args, i, "--apply"); ok {
 			if e != nil {
 				return 2, ui.MissingOptionValue("--apply", "coop init", "coop init --apply <digest> --json")
@@ -211,12 +228,15 @@ func (a *app) cmdInit(args []string) (int, error) {
 		// silently ignoring it and acting as if a flag were never passed.
 		return 2, extraArgErr(args[i], "coop init", "coop init [<options>]", initOptions)
 	}
-	if err := preview.check(servicesChooser); err != nil {
+	if err := preview.check(servicesChooser, stack != "" || servicesSet || agentsSet); err != nil {
 		return 2, err
 	}
 	repo, err := box.ResolveRepo(a.cfg.RepoOverride)
 	if err != nil {
 		return -1, err
+	}
+	if preview.commit {
+		return a.initCommit(repo, preview.commitDigest, preview.json)
 	}
 	if preview.active() {
 		if !agentsSet {

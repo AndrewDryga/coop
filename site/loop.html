@@ -919,6 +919,9 @@ knowledge your agents share. Every agent reads it when it starts and after its c
 compacted. Git ignores the task queue and other local state, and tracks the knowledge and rules
 (<code>kb/</code>, including <code>kb/rules/</code>), workflows (<code>skills/</code>, <code>presets/</code>), fallback Claude settings
 (<code>claude/</code>), <code>project.yaml</code>, <code>loop.yaml</code>, <code>compose.yml</code>, <code>Dockerfile</code> and <code>tasks/README.md</code>.</p>
+<p><code>coop init</code> commits none of the files it writes. <code>coop init --commit</code> lists the ones your last
+commit lacks and commits only those after you agree. A <a href="forks.html">fork</a> starts from your last
+commit, so make this commit before your first fork.</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="The .agent/ folder table"><table class="ref">
 <thead>
 <tr>

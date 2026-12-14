@@ -142,6 +142,19 @@ decide whether to merge them.</p>
 <p>A fork&#39;s <code>origin</code> is your local project, not a remote server, so a <code>git push</code> from the fork can&#39;t
 reach GitHub or wherever you host the code. The fork starts from your last commit, so uncommitted
 and Git-ignored files aren&#39;t copied into it. Secrets already in Git history are.</p>
+<p><code>coop init</code> commits nothing, so a fork made right after setup starts without <code>AGENTS.md</code>, the
+skills and the other files setup wrote. Commit them before the first fork:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Overview code example" tabindex="0"><code class="language-bash">coop init --commit  # lists the setup files that aren&#39;t committed, then asks
+</code></pre></div>
+<p>The commit holds only those files. Other staged changes stay staged, and co:op leaves your other
+changed, untracked and ignored files as they are. Your Git settings choose the author, and the
+commit is not signed. co:op refuses during a rebase, merge or cherry-pick, and when Git has no
+<code>user.name</code> and <code>user.email</code>. Without the commit, the fork&#39;s agent may write its own <code>AGENTS.md</code>,
+which then conflicts with yours at the merge.</p>
+<p>Commit hooks do not run for this commit, and co:op says so (<code>Hooks:  not run</code>). A hook is a
+program in the project, in a folder an agent&#39;s box can write, and co:op never runs a project&#39;s
+code outside a box. So the project&#39;s own commit checks did not see these files. To have them
+checked, commit the files yourself with <code>git commit</code>.</p>
 <p>Open a fork, let the agent work, review its changes, then merge them:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Overview code example" tabindex="0"><code class="language-bash">coop fork perf codex   # create ../&lt;repo&gt;-forks/perf and run codex
 coop fork perf         # reopen it and continue codex&#39;s last session

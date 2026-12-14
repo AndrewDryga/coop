@@ -658,6 +658,10 @@ compacted. Git ignores the task queue and other local state, and tracks the know
 (`kb/`, including `kb/rules/`), workflows (`skills/`, `presets/`), fallback Claude settings
 (`claude/`), `project.yaml`, `loop.yaml`, `compose.yml`, `Dockerfile` and `tasks/README.md`.
 
+`coop init` commits none of the files it writes. `coop init --commit` lists the ones your last
+commit lacks and commits only those after you agree. A [fork](forks.md) starts from your last
+commit, so make this commit before your first fork.
+
 | Path | What it's for |
 |---|---|
 | `tasks/` | The task queue, one folder per task. A task folder holds `task.md` and, as needed, `spec.md`, `log.md`, `state.md` and `decision.md`. `coop tasks` moves the folder between states. |
