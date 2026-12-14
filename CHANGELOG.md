@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **A complete `coop usage` check removes everything in its cache it did not use.** That includes folders with names Coop never writes, such as a sync tool's conflicted copies, and empty folders.
 - **`coop tasks done` removes a `tmp/` folder that came back in other done tasks.** It removes up to 20 per completion in the same queue, skips a task whose folder changed in the last day, and leaves `artifacts/` alone.
 - **The desktop timeline shows commits that wait in a fork.** A task's commit that waits in a fork shows as a ring with a dashed line to now, and its tooltip says "In fork <name>, not landed" and what the fork waits for. Once the change is on main, it is drawn once and says "from fork <name>". A checkout branch's commit already on main says "on main as <sha>".
 - **A new fork starts with your project's `uses:` and `mcp:` approvals.** A fork, including one recreated with `--fresh`, now gets your project's `uses:` and `mcp:` approvals and your `coop uses set` answers, copied once when you create it. Before, every fork ran without the project's dependencies and MCP servers until you ran `coop approve` in the fork. Approvals you give your project later don't reach an existing fork, and a fork whose `project.yaml` differs still asks.

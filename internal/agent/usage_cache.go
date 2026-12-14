@@ -7,8 +7,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 	"sync"
 	"syscall"
 
@@ -214,11 +212,12 @@ func (cache *UsageCache) record(key string, used map[string]bool, complete bool)
 	}
 }
 
-// Prune deletes the entries this inspection did not use: those of transcripts that are gone, and
-// every entry of a root it did not read, whose emptied directory goes too. Call it only after an
-// uninterrupted inspection that read every provider's roots; to a narrower one, live entries look
-// unused. A root whose walk may have missed a transcript keeps every entry. Only private regular
-// files named like Coop's entries are removed, through os.Root, so links and other files stay.
+// Prune deletes everything in the cache this inspection did not use, whatever its name: the
+// entries of transcripts that are gone, every root it did not read, and anything else, such as a
+// sync tool's copy of a folder. A root it read loses its unused entries and then its folder once
+// empty. Call it only after an uninterrupted inspection that read every provider's roots; to a
+// narrower one, live entries look unused. A root whose walk may have missed a transcript keeps
+// every entry. Removal goes through os.Root, which unlinks a link without following it.
 func (cache *UsageCache) Prune() {
 	if cache == nil {
 		return
@@ -230,41 +229,36 @@ func (cache *UsageCache) Prune() {
 	defer base.Close()
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
-	for _, key := range usageCacheNames(base, "") {
+	for _, key := range usageCacheNames(base) {
 		if cache.incomplete[key] {
+			continue
+		}
+		used, read := cache.used[key]
+		if !read {
+			_ = base.RemoveAll(key)
 			continue
 		}
 		root := openUsageCacheDir(base, key)
 		if root == nil {
-			continue
+			continue // The walk used it, so it was this private folder; it changed since.
 		}
-		used, read := cache.used[key]
-		for _, name := range usageCacheNames(root, ".json") {
-			if used[name] {
-				continue
-			}
-			if info, err := root.Lstat(name); err == nil && info.Mode().IsRegular() && info.Mode().Perm() == 0o600 {
-				_ = root.Remove(name)
+		for _, name := range usageCacheNames(root) {
+			if !used[name] {
+				_ = root.RemoveAll(name)
 			}
 		}
 		root.Close()
-		if !read {
-			_ = base.Remove(key) // Fails, keeping the directory, while anything else is inside.
-		}
+		_ = base.Remove(key) // Fails, keeping the folder, while it still holds a live entry.
 	}
 }
 
-// usageCacheNames lists the names Coop gives roots (no suffix) and entries (".json"): a lowercase
-// SHA-256 digest and the suffix. A read error only shortens the list.
-func usageCacheNames(root *os.Root, suffix string) []string {
+// usageCacheNames lists a folder's names. A read error only shortens the list.
+func usageCacheNames(root *os.Root) []string {
 	dir, err := root.Open(".")
 	if err != nil {
 		return nil
 	}
 	defer dir.Close()
 	names, _ := dir.Readdirnames(-1)
-	return slices.DeleteFunc(names, func(name string) bool {
-		digest, ok := strings.CutSuffix(name, suffix)
-		return !ok || len(digest) != 64 || strings.Trim(digest, "0123456789abcdef") != ""
-	})
+	return names
 }

@@ -344,7 +344,8 @@ func TestUsageCachePruneAfterCompleteScan(t *testing.T) {
 	if err := os.RemoveAll(retired); err != nil {
 		t.Fatal(err)
 	}
-	// Only private regular files named like Coop's entries are Coop's to delete.
+	// Everything in the cache the check did not use goes, whatever its name; links are unlinked,
+	// never followed.
 	outside := filepath.Join(t.TempDir(), "outside.json")
 	if err := os.WriteFile(outside, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
@@ -369,20 +370,40 @@ func TestUsageCachePruneAfterCompleteScan(t *testing.T) {
 	if err := os.Symlink(filepath.Base(filepath.Dir(kept)), rootLink); err != nil {
 		t.Fatal(err)
 	}
+	// A folder named like no root, as a sync tool's conflicted copy of one, and a stray file.
+	conflicted := filepath.Join(dir, filepath.Base(filepath.Dir(kept))+" (conflicted copy)")
+	if err := os.MkdirAll(filepath.Join(conflicted, "nested"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(conflicted, "nested", "entry.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stray := filepath.Join(filepath.Dir(kept), ".entry.json-123")
+	if err := os.WriteFile(stray, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A root the check reads but that holds no transcript leaves an empty folder behind.
+	empty := t.TempDir()
+	emptyKey, _ := usageCacheKey(empty, (claudeAgent{}).Usage().HistoryCacheID)
 
 	second := NewUsageCache(dir)
 	h := ReadUsageHistory(context.Background(), profile, spec, second)
 	ReadUsageHistory(context.Background(), retired, spec, second)
+	ReadUsageHistory(context.Background(), empty, spec, second)
+	if _, err := os.Stat(filepath.Join(dir, emptyKey)); err != nil {
+		t.Fatalf("the check made no folder for an empty root: %v", err)
+	}
 	second.Prune()
 	if calls != 5 || len(h.Events) != 2 || !h.Partial {
 		t.Fatalf("live entries were not reused: calls=%d history=%+v", calls, h)
 	}
-	for _, removed := range []string{gone, filepath.Dir(retiredEntry), unlistedEntry} {
+	for _, removed := range []string{gone, filepath.Dir(retiredEntry), filepath.Dir(unlistedEntry), note, link, shared,
+		rootLink, conflicted, stray, filepath.Join(dir, emptyKey)} {
 		if _, err := os.Lstat(removed); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("unused cache entry %s survived a complete scan: %v", removed, err)
 		}
 	}
-	for _, survivor := range []string{kept, rejected, link, outside, shared, note, rootLink} {
+	for _, survivor := range []string{kept, rejected, outside, filepath.Dir(kept)} {
 		if _, err := os.Lstat(survivor); err != nil {
 			t.Fatalf("prune removed %s: %v", survivor, err)
 		}

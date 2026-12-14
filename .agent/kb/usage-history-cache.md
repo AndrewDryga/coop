@@ -3,7 +3,7 @@ name: usage-history-cache
 description: coop usage's per-transcript token cache; changed files invalidate entries, and a complete full check prunes each history folder's unused entries
 subsystem: usage
 sources: [internal/agent/usage.go, internal/agent/usage_cache.go, internal/cli/usage.go, internal/cli/target.go, internal/box/history.go, internal/box/profiles.go, internal/config/config.go]
-updated: 2026-11-17
+updated: 2026-12-14
 ---
 
 `ReadUsageHistory` caches normalized token records in private `LocalHome()/usage-cache`
@@ -21,13 +21,15 @@ Pruning: one `UsageCache` per check records the entries each history folder's wa
 `cmdUsage` calls `Prune` only after an uninterrupted bare `coop usage` whose root listings all
 succeeded (`usageUnlisted` is empty). Prune then decides per history folder, so one incomplete
 folder never stops the others: a folder whose walk missed something keeps every entry; a complete
-folder loses the entries it did not look up (deleted transcripts); a folder the check did not read
-loses every entry, then its directory once empty. A walk misses something on cancellation or
+folder loses everything in it the walk did not look up (deleted transcripts, a crash's temp file,
+anything else), then the folder itself once empty; anything else in the cache folder, whatever its
+name, goes whole (a history folder the check did not read, a sync tool's conflicted copy, a
+link, which is unlinked and never followed). A walk misses something on cancellation or
 excess depth, an unstattable path, a link, a non-regular or oversized file, an unreadable
 directory, a filter error, or a root or cache folder it could not open. A transcript that reached
 its cache lookup counts as seen even if it then fails to open or decode, so its folder can still
-be pruned. Prune removes only private regular files with digest names from real 0700 folders,
-through `os.Root`.
+be pruned. Removal goes through `os.Root` (`RemoveAll`), so nothing outside the cache is touched.
+An empty folder of a history root with no transcripts is removed and made again by the next check.
 
 Root listing: `usageCredentials` finds the folders through `box.EffectiveProfiles` (the
 `profiles/` listing in `Config.Profiles`, then `credentials/`), `box.HistoryStores` and
@@ -52,6 +54,7 @@ Best-effort callers (completion, rotation, hints) ignore the error and say why; 
 account qualifier refuses a catalog it cannot read.
 
 ## Changelog
+- 2026-12-14 — Prune removes everything the complete check did not use, whatever its name, and empty history folders; it used to match only digest names, so Dropbox conflicted copies moved in by `MoveLocalRecords` and 572 empty folders stayed forever (task 2026-12-14-let-the-usage-cache-prune-remove-folders-it-does).
 - 2026-11-17 — named the one-time move of an older `BoxHome/usage-cache` (`MoveLocalRecords`).
 - 2026-11-17 — the cache lives under `LocalHome()` since 3d4b11fc, not `BoxHome` (audit AG-16);
   entries are written without an fsync (AG-10); verified against internal/cli/usage.go and

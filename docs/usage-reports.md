@@ -49,7 +49,8 @@ once.
 
 co:op caches the token records it parses under `usage-cache` in `~/.local/state/coop`, so later
 checks read only the changed files. The cache holds no conversation text. A finished check of every
-provider removes the records of deleted files.
+provider removes everything in the cache it did not use: the records of deleted files, empty
+folders, and any file or folder co:op did not write there.
 
 ## Account limits
 
