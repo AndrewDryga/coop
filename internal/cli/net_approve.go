@@ -96,11 +96,12 @@ func (a *app) cmdApprove(args []string) (int, error) {
 
 func (a *app) approveProject(ctx context.Context, repo string, caseExposure bool, confirm func(string) bool) (int, error) {
 	usesCode, usesErr := approveUses(ctx, os.Stderr, repo, confirm)
+	mcpCode, mcpErr := approveProjectMCP(os.Stderr, repo, a.cfg, confirm)
 	code, err := a.approveProjectAccess(ctx, repo, caseExposure, confirm)
 	if err != nil || code != 0 {
-		return code, errors.Join(err, usesErr)
+		return code, errors.Join(err, usesErr, mcpErr)
 	}
-	return usesCode, usesErr
+	return max(usesCode, mcpCode), errors.Join(usesErr, mcpErr)
 }
 
 func (a *app) approveProjectAccess(ctx context.Context, repo string, caseExposure bool, confirm func(string) bool) (int, error) {
@@ -195,6 +196,16 @@ func (a *app) approveWithoutTerminal(caseExposure bool) (int, error) {
 		}
 		if uses.Pending() {
 			return 1, netTerminalOnly("coop approve") // --json does not cover uses: yet
+		}
+	}
+	if p, err := project.Load(repo); err == nil && len(p.MCP) != 0 {
+		shared, _ := box.PersonalMCPNames(a.cfg)
+		servers, err := box.ReviewProjectMCP(repo, p, shared)
+		if err != nil {
+			return 1, err
+		}
+		if servers.Pending() {
+			return 1, netTerminalOnly("coop approve") // --json does not cover mcp: either
 		}
 	}
 	services, err := box.ProjectServicesRefusal(context.Background(), a.cfg, repo)

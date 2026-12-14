@@ -98,6 +98,8 @@ type usesState struct {
 	Overrides map[string]UsesOverride `json:"overrides,omitempty"`
 	Approved  *[]UseGrant             `json:"approved,omitempty"` // nil: never reviewed
 	Started   []StartedProducer       `json:"started,omitempty"`
+	// MCP is the digest of the mcp: servers a person approved (project_mcp.go), "" when none.
+	MCP string `json:"mcp,omitempty"`
 }
 
 // StartedProducer is a producer `coop up` started for this consumer, which `coop down --with-deps`

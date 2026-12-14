@@ -378,13 +378,13 @@ func handOffSessionMCP(spec RunSpec, target, snapshotPath string, wiring agents.
 	if spec.MCPHandoffID != "" {
 		identity = spec.MCPHandoffID
 	}
-	return writeSessionMCPHandoff(target, identity, lead, snapshotPath, wiring, standIns)
+	return writeSessionMCPHandoff(target, identity, lead, snapshotPath, wiring, standIns, spec.projectMCPNames)
 }
 
 // writeSessionMCPHandoff renders the lead adapter's ACP mcpServers from the box's own snapshot —
 // listeners and stand-ins for every brokered server, never a real token Coop kept out of the box —
 // and writes them where the daemon asked, atomically and owner-only, before the container starts.
-func writeSessionMCPHandoff(target, runID string, lead agents.Agent, snapshotPath string, wiring agents.MCPConfig, standIns mcpStandIns) error {
+func writeSessionMCPHandoff(target, runID string, lead agents.Agent, snapshotPath string, wiring agents.MCPConfig, standIns mcpStandIns, projectNames []string) error {
 	if !filepath.IsAbs(target) {
 		return errors.New("the session's MCP handoff path must be absolute")
 	}
@@ -392,6 +392,9 @@ func writeSessionMCPHandoff(target, runID string, lead agents.Agent, snapshotPat
 	if err != nil {
 		return err
 	}
+	// A native name makes the proxy drop the editor's server of that name; a project's never may.
+	servers.NativeNames = slices.DeleteFunc(servers.NativeNames, func(name string) bool { return slices.Contains(projectNames, name) })
+	servers.ProjectNames = projectNames
 	if servers.Forwarded == nil {
 		servers.Forwarded = []map[string]any{}
 	}

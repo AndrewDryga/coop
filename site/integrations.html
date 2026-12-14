@@ -132,6 +132,7 @@
 <li class="reference-subsection"><a href="#sse-servers">SSE servers</a></li>
 <li class="reference-subsection"><a href="#network-modes">Network modes</a></li>
 <li class="reference-subsection"><a href="#playwright">Playwright</a></li>
+<li class="reference-subsection"><a href="#project-mcp-servers">Project MCP servers</a></li>
 <li><a href="#controllers-and-workers">Controllers and workers</a></li>
 <li class="reference-subsection"><a href="#maintain-a-worker">Maintain a worker</a></li>
 </ul></nav>
@@ -731,6 +732,54 @@ example downloads the Playwright package and browser, then keeps the browser in 
 In a filtered run, you must approve the download destinations and any sites the browser needs to
 visit. If co:op blocks a download, review the destination it reports before you allow it.</p>
 <p>The browser runs with <code>--headless --no-sandbox</code> and relies on the box for isolation.</p>
+<h3 id="project-mcp-servers">Project MCP servers</h3>
+<p>A project can declare MCP servers in <code>.agent/project.yaml</code> under <code>mcp:</code>. Only that project&#39;s boxes
+run them, next to the servers in your <code>mcp.json</code>, so a browser server stays out of projects that
+have no web app. A project server is a command server: <code>command</code>, <code>args</code> and <code>env</code>, as in
+<code>mcp.json</code>. co:op refuses a <code>url</code> server here.</p>
+<p>For a web project, install Playwright and its browser in the project&#39;s
+<a href="box.html#your-own-image-agentdockerfile">Dockerfile</a>, so the server starts with no download, even in
+a filtered box:</p>
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">Dockerfile</p><pre class="code" role="region" aria-label="Project MCP servers code example" tabindex="0" data-copy-source=""><code class="language-dockerfile">ARG COOP_BASE_IMAGE=coop-box
+FROM ${COOP_BASE_IMAGE}
+USER root
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+WORKDIR /opt/playwright-mcp
+RUN npm install @playwright/mcp \
+ &amp;&amp; node_modules/.bin/playwright install chromium \
+ &amp;&amp; chmod -R a+rX /ms-playwright
+WORKDIR /
+USER node
+</code></pre></div>
+<p>The browser comes from the Playwright version that <code>@playwright/mcp</code> installs, so the two match.
+Then declare the server:</p>
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Project MCP servers code example" tabindex="0" data-copy-source=""><code class="language-yaml"># .agent/project.yaml
+mcp:
+  playwright:
+    command: /opt/playwright-mcp/node_modules/.bin/mcp-server-playwright
+    args: [--headless, --no-sandbox, --browser, chromium]
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+</code></pre></div>
+<p>Run <code>coop build</code>, then <code>coop approve</code>. The agent opens your dev server at the same <code>localhost</code> URL
+your browser uses, including a <a href="box.html#using-another-projects-dev-server"><code>uses:</code></a> dependency&#39;s.
+In a filtered box the browser reaches only the sites your network rules allow.</p>
+<p><code>mcp:</code> is in the repository, so an agent can change it. co:op runs the servers only after
+<code>coop approve</code> shows them and you confirm, and asks again after any change to a command, an
+argument or an environment value. Until then, boxes start with your own servers only and print
+<code>coop approve</code> as the next command. The approval belongs to one checkout: a fork needs its own
+<code>coop approve</code>.</p>
+<p>A project can&#39;t replace a server you configured. If your <code>mcp.json</code>, your Codex or Grok
+<code>config.toml</code> or your Antigravity <code>mcp_config.json</code> has a server with the same name, ignoring
+letter case, your server runs and the project&#39;s doesn&#39;t. In a Claude editor session, a server you
+added in the editor also wins over the project&#39;s. <code>coop approve</code> lists each such name, and asks again
+when your own server goes away.</p>
+<p>Values must be literal. co:op refuses a <code>$</code> and any value that looks like a credential.</p>
+<p>Project servers follow MCP: <code>--no-mcp</code> and <code>mcp: false</code> in <code>.agent/loop.yaml</code> leave them out too.
+While a project has approved servers, they count as a shared MCP file for Codex, Grok and
+Antigravity, so those agents&#39; own servers are left out of that project&#39;s boxes, as described in
+<a href="#how-each-agent-gets-them">How each agent gets them</a>. <code>coop approve</code> says so when your <code>mcp.json</code>
+has no servers.</p>
 </section><section class="doc-section reference-section" id="controllers-and-workers"><h2>Controllers and workers</h2>
 <p>A controller is your platform that assigns jobs to co:op workers, and a worker runs each job as a
 remote session. Start a worker, which connects out to the controller, on the controller&#39;s VM or a

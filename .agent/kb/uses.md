@@ -2,8 +2,8 @@
 name: uses
 description: how uses: resolves another project's dev server on the host, where its per-machine state lives, and what coop approve records for it
 subsystem: box/services
-sources: [internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go, internal/box/uses_network.go, internal/networkgateway/uses_routes.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/filesystem_execution.go]
-updated: 2026-12-12
+sources: [internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go, internal/box/uses_network.go, internal/networkgateway/uses_routes.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/filesystem_execution.go, internal/box/project_mcp.go]
+updated: 2026-12-14
 ---
 `uses:` (consumer) and named `serve.ports` / `provides:` (producer) are parsed in
 `internal/project/uses.go`. `Serve` has a hand-written `UnmarshalYAML` because a port is an int or a
@@ -21,7 +21,8 @@ for this. Values never need the producer to run: a port's URL is
 
 Per-machine state is one JSON file per consumer checkout at
 `$XDG_STATE_HOME/coop/uses/<sha256(path)>.json`: `overrides`, `approved` (nil = never reviewed),
-and `started`. It is outside the repository, so a box can't write it. `UseGrant` is what
+`started`, and `mcp` (the digest of the approved `mcp:` servers, `box/project_mcp.go`; see
+[[mcp-authority-projection]]). It is outside the repository, so a box can't write it. `UseGrant` is what
 `coop approve` compares: name, repo, resolved location, start, in_loops and sorted host ports.
 `approveProject` asks about uses first, then runs the network review; an unresolvable dependency
 is returned after the network review so it never blocks that one. `coop approve --json` /
@@ -91,6 +92,8 @@ under `uses` on every workspace (forkctl `usesValues`), only when `services` is 
 runs git on each producer.
 
 ## Changelog
+- 2026-12-14 — the state file also records the approved `mcp:` digest; `coop approve` asks about
+  mcp: after uses:, and `approveWithoutTerminal` refuses while either is pending.
 - 2026-12-12 — the producer's `coop up --serve` and `coop down` run in its checkout, without `COOP_REPO` (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
 - 2026-12-12 — created with the uses: config and resolution commits; verified against the sources.
 - 2026-12-12 — start: auto, readiness, the cycle check and coop down --with-deps.

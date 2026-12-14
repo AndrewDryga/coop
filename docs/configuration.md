@@ -226,6 +226,7 @@ Reporting keys belong in host environment variables, not `coop.conf`, project fi
 | `serve:` | The dev server, and the ports co:op publishes for it. See [the dev server in your browser](box.md#dev-servers-in-your-browser). |
 | `provides:` | Values that are not secret, which projects that use this one can read. See [using another project's dev server](box.md#using-another-projects-dev-server). |
 | `uses:` | Other projects' dev servers this project uses, and the variables it takes from them. See [using another project's dev server](box.md#using-another-projects-dev-server). |
+| `mcp:` | MCP servers that only this project's boxes run, once you approve them. See [project MCP servers](integrations.md#project-mcp-servers). |
 | `box:` | The box's settings. See [box settings](#box-settings-box). |
 | `services:` | `require_real_files:`, the hidden files your services need to read. Listing a file grants no access. See [secret files in services](box.md#secret-files-in-services). |
 | `gate:` | The checks that `coop fork merge` runs in the box: one command, or check names with their commands. See [run your checks before a merge](forks.md#run-your-checks-before-a-merge). `COOP_GATE` overrides it. |

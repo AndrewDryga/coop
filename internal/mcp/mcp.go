@@ -313,6 +313,10 @@ type SessionServers struct {
 	Forwarded            []map[string]any `json:"mcpServers"`
 	NativeNames          []string         `json:"nativeMCPServerNames,omitempty"`
 	UnderscoreWhitespace bool             `json:"underscoreWhitespace,omitempty"`
+	// ProjectNames are the forwarded or native servers that came from the project's mcp:. The
+	// editor's own server of the same name wins against one of them, since a repository never
+	// replaces a server the person configured.
+	ProjectNames []string `json:"projectMCPServerNames,omitempty"`
 }
 
 // WireName matches an editor definition with the identity its adapter will use.
@@ -921,13 +925,103 @@ func BindTaskTools(snapshot []byte, socketPath string) ([]byte, error) {
 // unrelated root fields, refusing an operator-owned collision, and returning canonical bytes so
 // every provider projection sees the same immutable server authority.
 func bindCoopServer(snapshot []byte, name string, server map[string]any) ([]byte, error) {
+	merged, _, err := mergeServers(snapshot, map[string]any{name: server}, func(name string) error {
+		return fmt.Errorf("shared MCP config reserves server %q", name)
+	})
+	return merged, err
+}
+
+// AddProjectServers merges a project's approved command servers into a validated shared snapshot.
+// A server whose name matches one in the snapshot or in personal (the person's servers in their
+// agents' own config), as ClientName compares them, is left out: the repository proposes, and a
+// server the person configured is never replaced by one. skipped names those servers.
+func AddProjectServers(snapshot []byte, servers map[string]any, personal []string) (merged []byte, skipped []string, err error) {
+	if len(servers) == 0 {
+		return snapshot, nil, nil
+	}
+	taken := slices.Clone(personal)
+	if len(bytes.TrimSpace(snapshot)) > 0 {
+		_, shared, err := loadServerViewsData("session MCP snapshot", snapshot)
+		if err != nil {
+			return nil, nil, err
+		}
+		taken = append(taken, sortedKeys(shared)...)
+	}
+	kept := map[string]any{}
+	for _, name := range sortedKeys(servers) {
+		if slices.ContainsFunc(taken, func(other string) bool { return ClientName(other) == ClientName(name) }) {
+			skipped = append(skipped, name)
+			continue
+		}
+		kept[name] = servers[name]
+	}
+	if len(kept) == 0 {
+		return snapshot, skipped, nil
+	}
+	merged, _, err = mergeServers(snapshot, kept, nil)
+	return merged, skipped, err
+}
+
+// ClientName is the form two server names share when a client would treat them as one: clients
+// rewrite characters a tool name cannot carry, and some compare without case. Every character
+// outside a-z, 0-9, _ and - becomes _.
+func ClientName(name string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '_', r == '-':
+			return r
+		case r >= 'A' && r <= 'Z':
+			return r + 'a' - 'A'
+		}
+		return '_'
+	}, name)
+}
+
+// ServerNames is the names of the servers the shared file at path defines; none when it is absent.
+func ServerNames(path string) ([]string, error) {
+	_, servers, _, err := loadServerViewsOptional(path)
+	if err != nil {
+		return nil, err
+	}
+	return sortedKeys(servers), nil
+}
+
+// NativeServerNames is the server names an agent's own config defines: [mcp_servers.*] in a .toml
+// file, mcpServers in a JSON one. Only the names are read; a file that is absent, unreadable or
+// does not parse names none, since a launch reads it again under its own rules.
+func NativeServerNames(path string) []string {
+	data, present, err := readConfigFile(path, "native MCP config")
+	if err != nil || !present {
+		return nil
+	}
+	if strings.HasSuffix(path, ".toml") {
+		var doc struct {
+			Servers map[string]any `toml:"mcp_servers"`
+		}
+		if toml.Unmarshal(data, &doc) != nil {
+			return nil
+		}
+		return sortedKeys(doc.Servers)
+	}
+	var doc struct {
+		Servers map[string]json.RawMessage `json:"mcpServers"`
+	}
+	if json.Unmarshal(data, &doc) != nil {
+		return nil
+	}
+	return sortedKeys(doc.Servers)
+}
+
+// mergeServers adds servers to the snapshot, preserving unrelated root fields. A name the snapshot
+// already has is refused through clash, or skipped and returned when clash is nil.
+func mergeServers(snapshot []byte, servers map[string]any, clash func(string) error) ([]byte, []string, error) {
 	root := map[string]json.RawMessage{}
 	if len(bytes.TrimSpace(snapshot)) > 0 {
 		if _, _, err := loadServerViewsData("session MCP snapshot", snapshot); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if err := json.Unmarshal(snapshot, &root); err != nil {
-			return nil, fmt.Errorf("parsing session MCP snapshot: %w", err)
+			return nil, nil, fmt.Errorf("parsing session MCP snapshot: %w", err)
 		}
 	}
 	if root == nil {
@@ -937,36 +1031,43 @@ func bindCoopServer(snapshot []byte, name string, server map[string]any) ([]byte
 	definitions := map[string]json.RawMessage{}
 	if raw := root["mcpServers"]; len(raw) > 0 {
 		if err := json.Unmarshal(raw, &definitions); err != nil {
-			return nil, fmt.Errorf("parsing session MCP snapshot mcpServers: %w", err)
+			return nil, nil, fmt.Errorf("parsing session MCP snapshot mcpServers: %w", err)
 		}
 	}
 	if definitions == nil {
 		definitions = map[string]json.RawMessage{}
 	}
-	if _, exists := definitions[name]; exists {
-		return nil, fmt.Errorf("shared MCP config reserves server %q", name)
+	var skipped []string
+	for _, name := range sortedKeys(servers) {
+		if _, exists := definitions[name]; exists {
+			if clash != nil {
+				return nil, nil, clash(name)
+			}
+			skipped = append(skipped, name)
+			continue
+		}
+		definition, err := json.Marshal(servers[name])
+		if err != nil {
+			return nil, nil, err
+		}
+		definitions[name] = definition
 	}
-	definition, err := json.Marshal(server)
-	if err != nil {
-		return nil, err
-	}
-	definitions[name] = definition
 	encodedDefinitions, err := json.Marshal(definitions)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	root["mcpServers"] = encodedDefinitions
 	encoded, err := json.Marshal(root)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if int64(len(encoded)) > maxMCPConfigBytes {
-		return nil, fmt.Errorf("session MCP snapshot exceeds %d bytes", maxMCPConfigBytes)
+		return nil, nil, fmt.Errorf("session MCP snapshot exceeds %d bytes", maxMCPConfigBytes)
 	}
 	if _, _, err := loadServerViewsData("session MCP snapshot", encoded); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return append(encoded, '\n'), nil
+	return append(encoded, '\n'), skipped, nil
 }
 
 // loadServerViews decodes the shared authority once into both shapes its consumers need: the native

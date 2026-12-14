@@ -70,7 +70,7 @@ var allowedEdges = map[string][]string{
 	"networkview":           {"egress"},
 	"preset":                {"agent", "safefile", "shadowpath", "yamltext"},
 	"processidentity":       nil,
-	"project":               {"egress", "yamltext"},
+	"project":               {"egress", "mcp", "secretscan", "yamltext"},
 	"randid":                nil,
 	"runtime":               {"config", "processidentity"},
 	"safefile":              nil,

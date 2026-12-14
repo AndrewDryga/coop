@@ -236,6 +236,9 @@ type RunSpec struct {
 	// claudeMCPFile is claude's own view of it, mounted for --mcp-config.
 	mcpSnapshot   []byte
 	claudeMCPFile string
+	// projectMCPNames are the snapshot's servers that came from the project's mcp:, for an editor
+	// session to let its own server of the same name win.
+	projectMCPNames []string
 	// gateSlotFile is this run's generated coop-gate-slot helper, mounted at GateSlotPath.
 	gateSlotFile string
 	// gateTmpfs is the --tmpfs value for GateTmpPath, where that helper puts a gate's temp files;
@@ -921,6 +924,11 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if err != nil {
 			return -1, fmt.Errorf("mcp.json: %w", err)
 		}
+		// Merged before every projection, so each agent gets them.
+		if mcpSnapshot, spec.projectMCPNames, err = projectMCPForRun(cfg, spec, policyRepo, p, mcpSnapshot); err != nil {
+			return -1, fmt.Errorf("mcp: in %s: %w", project.File, err)
+		}
+		mcpPresent = len(mcpSnapshot) > 0
 	}
 	if spec.TaskTools != nil {
 		volume := NewTaskChannelVolume()
