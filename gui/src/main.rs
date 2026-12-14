@@ -929,6 +929,9 @@ fn main() {
                             }
                             // One of coop's status problems, as the Overview words it.
                             ("problem", text) => shell.shared().update(|w| w.notes.push(live::plain_problem("soak", text))),
+                            // The question before a fork starts in a project whose setup files
+                            // are not committed.
+                            ("ask-fork", project) => shell.stage_fork_ask(project),
                             // No project has a task yet, as right after a first setup.
                             ("empty", _) => shell.shared().update(|w| {
                                 for p in w.projects.iter_mut() {
@@ -3818,6 +3821,41 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         offered == Some((true, false, false, Some(".agent/claude/hooks/commit-gate.sh".into())))
             && asked == Some((true, true, true, Some("AGENTS.md".into()))),
     );
+    // A project whose setup files are not in the last commit lists them, and a saved tool check
+    // that found a tool missing says so.
+    let rows = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |s, _, _| {
+                let plan = s.setup.as_ref()?.plan.as_ref()?;
+                Some((plan.uncommitted.len(), plan.tool_check.as_ref().map(|c| (c.ok, c.tools.len()))))
+            })
+            .ok()
+            .flatten()
+    };
+    stage(cx, "uncommitted");
+    let uncommitted = rows(cx);
+    send(cx, vec![]);
+    snap(cx, "setup-uncommitted");
+    stage(cx, "tools-missing");
+    let missing = rows(cx);
+    send(cx, vec![]);
+    snap(cx, "setup-tools-missing");
+    check(
+        "the setup page lists the setup files that are not committed, and a tool the box lacks",
+        uncommitted == Some((5, None)) && missing == Some((0, Some((false, 2)))),
+    );
+    // The question before a fork starts covers the window, and Escape closes it with no start.
+    stage(cx, "ready");
+    let asked = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.fork_ask.as_ref().map(|a| a.files.len())).ok().flatten();
+    let _ = window.update(cx, |s, _, cx| {
+        s.stage_fork_ask("atlas-api");
+        cx.notify();
+    });
+    send(cx, vec![]);
+    snap(cx, "fork-ask");
+    let open = asked(cx);
+    key(cx, "escape");
+    check("a fork start in a project with uncommitted setup files asks first, and Escape cancels", open == Some(5) && asked(cx).is_none());
     // The setup task is filed for a project that got its first Coop files on this page, and
     // for no other: not before the files are written, and not for a project that had them.
     let files_task = |cx: &mut gpui::AsyncApp, written: bool| {

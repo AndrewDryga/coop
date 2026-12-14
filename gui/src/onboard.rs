@@ -35,6 +35,15 @@ pub struct Setup {
     pub apply_error: Option<(&'static str, String)>,
     /// Why coop could not say whether Git and the runtime are ready.
     pub check_error: Option<String>,
+    /// The commit of the setup files is being made.
+    pub committing: bool,
+    /// Why the last commit of the setup files was not made.
+    pub commit_error: Option<String>,
+    /// The tool check this page ran, which a later build makes out of date.
+    pub tool_check: Option<setup::ToolCheck>,
+    pub checking_tools: bool,
+    /// Why the last tool check gave no answer.
+    pub tools_error: Option<String>,
     /// The sign-in running in the console, with the agent it signs in to.
     pub login: Option<(String, Arc<Console>)>,
     /// The command preparing the sandbox.
@@ -114,6 +123,11 @@ impl Setup {
             applying: false,
             apply_error: None,
             check_error: None,
+            committing: false,
+            commit_error: None,
+            tool_check: None,
+            checking_tools: false,
+            tools_error: None,
             login: None,
             prepare: None,
             prepare_cmd: Vec::new(),
@@ -413,7 +427,29 @@ impl Shell {
                     );
                 }
             }
-            "prepare" | "ready" | "shallow" => {
+            "prepare" | "ready" | "shallow" | "uncommitted" | "tools-unchecked" | "tools-found" | "tools-missing" => {
+                if stage == "uncommitted" {
+                    plan.uncommitted = [".agent/project.yaml", ".agent/tasks/README.md", ".githooks/pre-commit", ".gitignore", "AGENTS.md"]
+                        .map(String::from)
+                        .to_vec();
+                    plan.uncommitted_digest = "staged".into();
+                }
+                let tool = |name: &str, state: &str, output: &str| setup::Tool {
+                    name: name.into(),
+                    state: state.into(),
+                    output: output.into(),
+                    ..setup::Tool::default()
+                };
+                let go = tool("Go", "found", "go version go1.27.5 linux/arm64");
+                if stage == "tools-found" {
+                    plan.tool_check = Some(setup::ToolCheck { ok: true, tools: vec![go.clone(), tool("Node", "found", "v26.2.0")] });
+                }
+                if stage == "tools-missing" {
+                    let next = ["echo \"rust 1.90.0\" >> .tool-versions", "coop init --stack asdf", "coop build --egress filtered"];
+                    let (pins, next) = (vec!["rust 1.90.0".into()], next.map(String::from).to_vec());
+                    let missing = setup::Tool { pins, next, ..tool("Cargo", "missing", "") };
+                    plan.tool_check = Some(setup::ToolCheck { ok: false, tools: vec![go, missing] });
+                }
                 plan.history_unreadable = stage == "shallow";
                 plan.initialized = true;
                 plan.changes.clear();
@@ -426,7 +462,8 @@ impl Shell {
             if stage == "instructions-added" {
                 (s.choices.add_instructions, s.reviewing, s.open_file) = (true, true, Some("AGENTS.md".into()));
             }
-            s.built = matches!(stage, "ready" | "shallow").then(|| s.check.as_ref().map(|c| c.prepare.clone())).flatten();
+            let built = matches!(stage, "ready" | "shallow" | "uncommitted" | "tools-unchecked" | "tools-found" | "tools-missing");
+            s.built = built.then(|| s.check.as_ref().map(|c| c.prepare.clone())).flatten();
             s.staged_signed_out = matches!(stage, "first" | "stopped" | "building" | "connect");
             if stage == "building" {
                 let lines = ["#5 [stage-1  1/21] FROM docker.io/library/node:26-trixie-slim", "#9 [stage-1  8/21] RUN apt-get install"];
@@ -628,6 +665,65 @@ impl Shell {
             (s.reviewing, s.open_file) = (true, Some("AGENTS.md".into()));
         }
         self.setup_replan(cx);
+    }
+
+    /// Commits the setup files the plan lists, and only them, on the person's press. A fork
+    /// starts from the last commit, so the first fork has them after this.
+    pub fn setup_commit_files(&mut self, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo {
+            return self.say("Simulated data. On this Mac it would run  coop init --commit <digest> --json", cx);
+        }
+        let Some(s) = self.setup.as_mut() else { return };
+        let Some(plan) = s.plan.as_ref().filter(|p| !s.committing && !s.planning && !p.uncommitted.is_empty()) else { return };
+        (s.committing, s.commit_error) = (true, None);
+        let (dir, digest, opened) = (s.dir.clone(), plan.uncommitted_digest.clone(), s.opened);
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_executor().spawn(async move { setup::commit(&dir, &digest) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened) else { return };
+                s.committing = false;
+                match done {
+                    Ok(setup::Committed::Done(n)) => {
+                        this.say(format!("Committed {n} setup file{} as “Set up Coop”.", if n == 1 { "" } else { "s" }), cx);
+                        this.setup_replan(cx);
+                    }
+                    Ok(setup::Committed::Stale) => {
+                        let why = "The setup files changed since they were listed, so nothing was committed. The list is read again.";
+                        s.commit_error = Some(why.into());
+                        this.setup_replan(cx);
+                    }
+                    Err(why) => s.commit_error = Some(why),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Asks coop to run each detected language's version command in the project's box. Coop
+    /// gives the box no network, builds nothing and changes no file.
+    pub fn setup_check_tools(&mut self, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo {
+            return self.say("Simulated data. On this Mac it would run  coop init --check-tools --json", cx);
+        }
+        let Some(s) = self.setup.as_mut().filter(|s| !s.checking_tools) else { return };
+        (s.checking_tools, s.tools_error) = (true, None);
+        let (dir, opened) = (s.dir.clone(), s.opened);
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_executor().spawn(async move { setup::check_tools(&dir) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened) else { return };
+                s.checking_tools = false;
+                match done {
+                    Ok(check) => s.tool_check = Some(check),
+                    Err(why) => s.tools_error = Some(why),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Copies the section coop would add, for a file it will not edit.
@@ -851,6 +947,10 @@ impl Shell {
         }
         let dir = s.dir.clone();
         let started = self.start_console("Prepare the sandbox", &dir, &argv, false, cx);
+        // The build can change which tools the box has.
+        if let Some(s) = self.setup.as_mut() {
+            (s.tool_check, s.tools_error) = (None, None);
+        }
         if let (true, Some(console)) = (show, &started) {
             self.show_console(console.clone(), cx);
         }

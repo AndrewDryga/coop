@@ -66,6 +66,37 @@ pub struct Instructions {
     pub text: String,
 }
 
+/// One tool of a detected language, as `coop init --check-tools` found it in the box.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Tool {
+    pub name: String,
+    /// found, missing, failed or unchecked
+    pub state: String,
+    /// The first line the version command printed.
+    pub output: String,
+    pub reason: String,
+    /// The `.tool-versions` lines that add a missing tool.
+    pub pins: Vec<String>,
+    /// The box Dockerfile to add it to, where `.tool-versions` does not decide.
+    pub dockerfile: String,
+    /// The commands to run next, in order.
+    pub next: Vec<String>,
+}
+
+/// The last check of the project's tools in its box.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct ToolCheck {
+    pub ok: bool,
+    pub tools: Vec<Tool>,
+}
+
+impl ToolCheck {
+    /// No command ran: the image is not built, or the runtime is not there.
+    pub fn unchecked(&self) -> bool {
+        !self.tools.is_empty() && self.tools.iter().all(|t| t.state == "unchecked")
+    }
+}
+
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Plan {
     pub root: String,
@@ -75,6 +106,12 @@ pub struct Plan {
     /// A shallow clone whose history coop cannot read to check an attempt: no task runs there
     /// until the full history is fetched.
     pub history_unreadable: bool,
+    /// The setup files the last commit does not hold as they are now, and the digest that names
+    /// them to `coop init --commit`. A fork starts from the last commit, so it lacks these.
+    pub uncommitted: Vec<String>,
+    pub uncommitted_digest: String,
+    /// The last tool check, while the image and the tool list it saw are unchanged.
+    pub tool_check: Option<ToolCheck>,
     pub stacks: Vec<String>,
     pub tool_versions: bool,
     /// Headline and detail of coop's offer to add the project's languages to the agents' box.
@@ -155,6 +192,9 @@ pub fn parse_plan(v: &Value) -> Option<Plan> {
         ready: v["ready"].as_bool().unwrap_or(false),
         git_repository: v["git"]["repository"].as_bool().unwrap_or(false),
         history_unreadable: v["git"]["history_unreadable"].as_bool().unwrap_or(false),
+        uncommitted: strings(&v["git"]["uncommitted"]),
+        uncommitted_digest: text(&v["git"]["uncommitted_digest"]),
+        tool_check: parse_tool_check(&v["tool_check"]),
         // Every language coop recognized; a coop from before it listed them names its stacks.
         stacks: Some(strings(&v["detected"]["languages"])).filter(|l| !l.is_empty()).unwrap_or_else(|| strings(&v["detected"]["stacks"])),
         tool_versions: v["detected"]["tool_versions"].as_bool().unwrap_or(false),
@@ -203,6 +243,25 @@ pub fn parse_plan(v: &Value) -> Option<Plan> {
             .unwrap_or_default(),
         effects: v["effects"].as_array().map(|a| a.iter().map(|e| text(&e["detail"])).collect()).unwrap_or_default(),
         digest,
+    })
+}
+
+pub fn parse_tool_check(v: &Value) -> Option<ToolCheck> {
+    let tools = v["tools"].as_array()?;
+    Some(ToolCheck {
+        ok: v["ok"].as_bool().unwrap_or(false),
+        tools: tools
+            .iter()
+            .map(|t| Tool {
+                name: text(&t["name"]),
+                state: text(&t["state"]),
+                output: text(&t["output"]),
+                reason: text(&t["reason"]),
+                pins: strings(&t["pins"]),
+                dockerfile: text(&t["dockerfile"]),
+                next: strings(&t["next"]),
+            })
+            .collect(),
     })
 }
 
@@ -285,6 +344,33 @@ pub fn clients_image_built() -> Option<bool> {
 pub fn check(dir: &str) -> Result<Check, String> {
     let (v, _) = init_json(dir, &["--check".to_string(), "--json".into()])?;
     parse_check(&v).ok_or_else(|| "coop printed a check this app cannot read. Update the app.".to_string())
+}
+
+/// Runs each detected language's version command in the project's box, with no network. Coop
+/// builds no image and changes no project file for it.
+pub fn check_tools(dir: &str) -> Result<ToolCheck, String> {
+    let (v, _) = init_json(dir, &["--check-tools".to_string(), "--json".into()])?;
+    parse_tool_check(&v).ok_or_else(|| "coop printed a tool check this app cannot read. Update the app.".to_string())
+}
+
+pub enum Committed {
+    /// The commit holds this many setup files.
+    Done(usize),
+    /// The setup files changed since the plan listed them: nothing was committed.
+    Stale,
+}
+
+/// Commits the setup files the plan listed under this digest, and nothing else. Coop runs no
+/// commit hook for it.
+pub fn commit(dir: &str, digest: &str) -> Result<Committed, String> {
+    let (v, _) = init_json(dir, &["--commit".to_string(), digest.to_string(), "--json".into()])?;
+    if v["stale"].as_bool() == Some(true) {
+        return Ok(Committed::Stale);
+    }
+    if v["committed"].as_bool() != Some(true) {
+        return Err("coop did not commit the setup files and gave no reason.".into());
+    }
+    Ok(Committed::Done(strings(&v["paths"]).len()))
 }
 
 pub enum Applied {
@@ -557,6 +643,26 @@ mod tests {
         assert!(!again.set_up());
         // An error object is not a plan.
         assert!(parse_plan(&json!({"error": {"headline": "no"}})).is_none());
+    }
+
+    #[test]
+    fn a_plan_lists_the_setup_files_that_are_not_committed_and_the_last_tool_check() {
+        let plan = parse_plan(&sample()).unwrap();
+        assert!(plan.uncommitted.is_empty() && plan.tool_check.is_none());
+        let mut v = sample();
+        v["git"]["uncommitted"] = json!(["AGENTS.md", ".agent/project.yaml"]);
+        v["git"]["uncommitted_digest"] = json!("abc");
+        v["tool_check"] = json!({"ok": false, "tools": [
+            {"name": "go", "state": "found", "output": "go version go1.27.5 linux/arm64", "next": []},
+            {"name": "cargo", "state": "missing", "pins": ["rust 1.90.0"], "next": ["coop build"]},
+        ]});
+        let plan = parse_plan(&v).unwrap();
+        assert_eq!((plan.uncommitted.len(), plan.uncommitted_digest.as_str()), (2, "abc"));
+        let check = plan.tool_check.unwrap();
+        assert!(!check.ok && !check.unchecked());
+        assert_eq!(check.tools[1].pins, ["rust 1.90.0"]);
+        let none = json!({"ok": false, "tools": [{"name": "go", "state": "unchecked", "reason": "Image x is not built."}]});
+        assert!(parse_tool_check(&none).unwrap().unchecked());
     }
 
     #[test]

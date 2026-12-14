@@ -5422,3 +5422,77 @@ mod choice_tests {
         assert_eq!(crate::model::option_letter("No: you try it yourself."), None);
     }
 }
+
+/// The question before a fork starts in a project whose setup files are not committed. It
+/// covers the window, so nothing else is pressed until it is answered.
+pub fn fork_ask(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful<Div>> {
+    let ask = shell.fork_ask.as_ref()?;
+    let n = ask.files.len();
+    let title = if n == 1 { "1 setup file is not committed".to_string() } else { format!("{n} setup files are not committed") };
+    let shown = 8;
+    let mut files: Vec<String> = ask.files.iter().take(shown).cloned().collect();
+    if n > shown {
+        files.push(format!("and {} more", n - shown));
+    }
+    let says = format!("A fork starts from the last commit of {}, so the task would run without these files:", ask.project);
+    let waits = "Wait for the commit to finish.";
+    let commits = "One commit named “Set up Coop” with only these files, then the fork starts. No commit hook runs.";
+    let press = |id: &'static str, label: &'static str, primary: bool| match ask.busy {
+        true => idle_button(id, label, waits),
+        false => button(id, label, primary),
+    };
+    let card = panel()
+        .id("fork-ask")
+        .occlude()
+        .w(px(520.))
+        .p(px(20.))
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title))
+        .child(div().text_size(px(13.)).line_height(px(19.)).text_color(theme::body()).child(says))
+        .child(
+            div()
+                .font_family(MONO)
+                .text_size(px(12.))
+                .line_height(px(18.))
+                .text_color(theme::muted())
+                .flex()
+                .flex_col()
+                .children(files.into_iter().map(|f| div().overflow_hidden().whitespace_nowrap().child(f))),
+        )
+        .children(ask.error.clone().map(|why| notice(Tone::Fail, "The setup files were not committed", why)))
+        .child(
+            div()
+                .pt(px(6.))
+                .flex()
+                .justify_end()
+                .gap(px(8.))
+                .child(press("fork-ask-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.cancel_fork_ask(cx))))
+                .child(
+                    press("fork-ask-start", "Start without them", false)
+                        .tooltip(tip("Starts the fork from the last commit. The setup files stay uncommitted in the project."))
+                        .on_click(cx.listener(|this, _, _, cx| this.answer_fork_ask(false, cx))),
+                )
+                .child(
+                    press("fork-ask-commit", if ask.busy { "Committing…" } else { "Commit them and start" }, true)
+                        .tooltip(tip(commits))
+                        .on_click(cx.listener(|this, _, _, cx| this.answer_fork_ask(true, cx))),
+                ),
+        );
+    Some(
+        div()
+            .id("fork-ask-scrim")
+            .occlude()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .bg(alpha(theme::bg(), 0.72))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(card),
+    )
+}

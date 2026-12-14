@@ -427,6 +427,76 @@ fn instructions_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     Some(row(Mark::Todo, "Your AGENTS.md lacks Coop's instructions", detail, vec![add.into_any_element()]))
 }
 
+/// The setup files the last commit lacks, with the press that commits them and nothing else.
+/// `None` when the last commit holds them all, and before the files are written.
+fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
+    let plan = s.plan.as_ref().filter(|p| p.set_up() && !p.uncommitted.is_empty())?;
+    let n = plan.uncommitted.len();
+    let title = if n == 1 { "1 setup file is not committed".to_string() } else { format!("{n} setup files are not committed") };
+    if s.committing {
+        return Some(row(Mark::Busy, title, "Committing them…", Vec::new()));
+    }
+    let shown = 6;
+    let mut lines = vec!["A fork starts from the last commit, so a task that runs in a fork does not have them.".to_string()];
+    lines.extend(plan.uncommitted.iter().take(shown).cloned());
+    if n > shown {
+        lines.push(format!("and {} more", n - shown));
+    }
+    lines.extend(s.commit_error.clone());
+    let commit = button("setup-commit-files", "Commit the setup files", false)
+        .tooltip(tip("One commit named “Set up Coop” with only these files. No commit hook runs. Your other changes stay as they are."))
+        .on_click(cx.listener(|this, _, _, cx| this.setup_commit_files(cx)));
+    let mark = if s.commit_error.is_some() { Mark::Problem } else { Mark::Todo };
+    Some(row(mark, title, lines.join("\n"), vec![commit.into_any_element()]))
+}
+
+/// One tool of the check as a sentence: what the box has, or the commands that add it.
+fn tool_line(t: &setup::Tool) -> String {
+    let run = if t.next.is_empty() { String::new() } else { format!(" Run {}.", t.next.join(", then ")) };
+    match t.state.as_str() {
+        "found" => format!("{}: {}", t.name, if t.output.is_empty() { "found" } else { &t.output }),
+        "missing" if t.next.is_empty() && !t.dockerfile.is_empty() => format!("{}: missing. Add it to {}.", t.name, t.dockerfile),
+        "missing" => format!("{}: missing.{run}", t.name),
+        "failed" => format!("{}: the version command failed. {}", t.name, if t.reason.is_empty() { &t.output } else { &t.reason }),
+        _ => format!("{}: not checked. {}", t.name, t.reason),
+    }
+}
+
+/// Whether the box has the project's languages: the last check, and the press that runs it.
+/// `None` before the files are written and for a project with no language Coop knows.
+fn tool_check_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
+    let plan = s.plan.as_ref().filter(|p| p.set_up() && !p.stacks.is_empty())?;
+    let title = "Tools in the agents' box";
+    if s.checking_tools {
+        return Some(row(Mark::Busy, title, "Running each language's version command in the box…", Vec::new()));
+    }
+    let check = s.tool_check.as_ref().or(plan.tool_check.as_ref());
+    let label = if check.is_some() || s.tools_error.is_some() { "Check again" } else { "Check the tools in the box" };
+    let press = match s.step(w) {
+        Step::GetRuntime | Step::StartRuntime => {
+            idle_button("setup-check-tools", label, "Needs the container runtime to be running.").into_any_element()
+        }
+        _ => button("setup-check-tools", label, false)
+            .tooltip(tip("Runs each language's version command in the box, with no network. It builds nothing and changes no file."))
+            .on_click(cx.listener(|this, _, _, cx| this.setup_check_tools(cx)))
+            .into_any_element(),
+    };
+    if let Some(why) = &s.tools_error {
+        return Some(row(Mark::Problem, "The tools were not checked", why.clone(), vec![press]));
+    }
+    let Some(check) = check else {
+        return Some(row(Mark::Todo, title, "Not checked yet. An agent can only build with the languages its box has.", vec![press]));
+    };
+    let lines: Vec<String> = check.tools.iter().map(tool_line).collect();
+    if check.unchecked() {
+        let mut lines = vec![check.tools[0].reason.clone()];
+        lines.push("Check again once the project sandbox below is built.".into());
+        return Some(row(Mark::Todo, title, lines.join(" "), vec![press]));
+    }
+    let (mark, title) = if check.ok { (Mark::Done, title) } else { (Mark::Problem, "The agents' box lacks a tool this project uses") };
+    Some(row(mark, title, lines.join("\n"), vec![press]))
+}
+
 /// Coop's own box image, which this page builds by itself on a Mac that has none. A sign-in runs
 /// in it, so its line is above the sign-in's. `None` when the Mac had the image already.
 fn image_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
@@ -891,8 +961,10 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .child(files_row(s, cx))
                 .children(tools_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .children(instructions_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
+                .children(commit_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .child(divider())
-                .child(sandbox_row(s, w, cx)),
+                .child(sandbox_row(s, w, cx))
+                .children(tool_check_row(s, w, cx).map(|r| div().flex().flex_col().child(divider()).child(r))),
         )
         .children(s.apply_error.clone().map(|(title, why)| notice(Tone::Fail, title, why)));
     let width = if wide { 1040. } else { 760. };

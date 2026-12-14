@@ -497,6 +497,10 @@ pub struct Shell {
     pub docs: Option<TaskDocs>,
     docs_version: Option<(String, Option<std::time::SystemTime>, TaskState)>,
     pub toast: Option<Toast>,
+    /// A fork start that waits for an answer: the project's setup files are not committed.
+    pub fork_ask: Option<ForkAsk>,
+    /// The next fork start was asked about already, or needs no question.
+    fork_checked: bool,
     /// The window keeps its page, project, filters and place between starts. Off for a start with
     /// arguments, such as a screenshot or a test.
     /// Rows drawn in each long list, by the list's scroll name: see `rows_shown`.
@@ -1250,6 +1254,8 @@ impl Shell {
             docs: None,
             docs_version: None,
             toast: None,
+            fork_ask: None,
+            fork_checked: false,
             shown: RefCell::new(HashMap::new()),
             remember: false,
             saved_state: String::new(),
@@ -5967,6 +5973,10 @@ impl Shell {
     /// Starts one new fork whose loop takes the named todo tasks one after another, with the
     /// agent picked for a project's task runs. False when it did not start.
     pub fn run_group(&mut self, project: &str, fork: &str, ids: &[String], cx: &mut Context<Self>) -> bool {
+        // The question is the answer for now: the fork starts from the person's press.
+        if !self.fork_may_start(project, ForkStart::Group(fork.to_string(), ids.to_vec()), cx) {
+            return true;
+        }
         self.use_picks_of(0, project);
         let target = self.run_spec();
         let count = ids.len();
@@ -9578,7 +9588,105 @@ impl Shell {
         self.jump_section(0, true, cx);
     }
 
+    /// Whether a fork may start in the project now. When it is false, coop is asked which setup
+    /// files the last commit lacks, and the start runs again from the answer: at once when there
+    /// are none, and from the person's press when there are some.
+    fn fork_may_start(&mut self, project: &str, start: ForkStart, cx: &mut Context<Self>) -> bool {
+        if std::mem::take(&mut self.fork_checked) || self.mode == Mode::Demo {
+            return true;
+        }
+        let Some(dir) = self.project_path(project) else { return true };
+        let (project, at) = (project.to_string(), dir.clone());
+        cx.spawn(async move |this, cx| {
+            let plan = cx.background_executor().spawn(async move { crate::setup::plan(&at, &crate::setup::Choices::default()) }).await;
+            let _ = this.update(cx, |this, cx| match plan {
+                Ok(plan) if !plan.uncommitted.is_empty() => {
+                    let (files, digest) = (plan.uncommitted, plan.uncommitted_digest);
+                    this.fork_ask = Some(ForkAsk { project, dir, files, digest, start, busy: false, error: None });
+                    cx.notify();
+                }
+                // No list, as from a coop that prints none, never holds a fork back.
+                _ => this.start_fork(&project, start, cx),
+            });
+        })
+        .detach();
+        false
+    }
+
+    /// Runs a fork start that was asked about.
+    fn start_fork(&mut self, project: &str, start: ForkStart, cx: &mut Context<Self>) {
+        self.fork_checked = true;
+        match start {
+            ForkStart::Task(id) => self.run_task(project, &id, true, cx),
+            ForkStart::Group(fork, ids) => drop(self.run_group(project, &fork, &ids, cx)),
+            ForkStart::Picked => self.run_picked(true, cx),
+        }
+        self.fork_checked = false;
+    }
+
+    /// The answer to the question before a fork starts. `commit` makes the commit of the setup
+    /// files first, and starts nothing when it is refused. Without it the fork starts as asked.
+    pub fn answer_fork_ask(&mut self, commit: bool, cx: &mut Context<Self>) {
+        let Some(ask) = self.fork_ask.as_mut().filter(|a| !a.busy) else { return };
+        if !commit {
+            let Some(ask) = self.fork_ask.take() else { return };
+            return self.start_fork(&ask.project, ask.start, cx);
+        }
+        (ask.busy, ask.error) = (true, None);
+        let (dir, digest) = (ask.dir.clone(), ask.digest.clone());
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_executor().spawn(async move { crate::setup::commit(&dir, &digest) }).await;
+            let _ = this.update(cx, |this, cx| {
+                match done {
+                    Ok(crate::setup::Committed::Done(_)) => {
+                        if let Some(ask) = this.fork_ask.take() {
+                            this.start_fork(&ask.project, ask.start, cx);
+                        }
+                    }
+                    Ok(crate::setup::Committed::Stale) => {
+                        let why = "The setup files changed since they were listed, so nothing was committed and no fork started.";
+                        this.fork_ask = None;
+                        this.warn(why, cx);
+                    }
+                    Err(why) => {
+                        if let Some(ask) = this.fork_ask.as_mut() {
+                            (ask.busy, ask.error) = (false, Some(why));
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// A screenshot or test asked for the question, as for a project just set up.
+    pub fn stage_fork_ask(&mut self, project: &str) {
+        let files = [".agent/project.yaml", ".agent/tasks/README.md", ".githooks/pre-commit", ".gitignore", "AGENTS.md"];
+        self.fork_ask = Some(ForkAsk {
+            project: project.to_string(),
+            dir: String::new(),
+            files: files.map(String::from).to_vec(),
+            digest: String::new(),
+            start: ForkStart::Picked,
+            busy: false,
+            error: None,
+        });
+    }
+
+    /// Closes the question. No commit is made and no fork starts.
+    pub fn cancel_fork_ask(&mut self, cx: &mut Context<Self>) {
+        if self.fork_ask.as_ref().is_some_and(|a| !a.busy) {
+            self.fork_ask = None;
+            cx.notify();
+        }
+    }
+
     pub fn run_task(&mut self, project: &str, id: &str, in_fork: bool, cx: &mut Context<Self>) {
+        if in_fork && !self.fork_may_start(project, ForkStart::Task(id.to_string()), cx) {
+            return;
+        }
         self.use_picks_of(0, project);
         let target = self.run_spec();
         if self.mode == Mode::Demo {
@@ -9645,7 +9753,9 @@ impl Shell {
 
     /// Escape dismisses one layer, starting at the front.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
-        if self.lightbox.is_some() {
+        if self.fork_ask.is_some() {
+            self.cancel_fork_ask(cx)
+        } else if self.lightbox.is_some() {
             self.close_lightbox(cx)
         } else if self.run_menu.is_some() {
             self.shut_run_menu(cx)
@@ -9905,6 +10015,12 @@ impl Shell {
     /// Starts one agent on every picked task in the background, named with `--task` in the order
     /// picked: the project's loop, or one fork.
     pub fn run_picked(&mut self, in_fork: bool, cx: &mut Context<Self>) {
+        if in_fork
+            && let Some((project, _)) = self.picked.first().cloned()
+            && !self.fork_may_start(&project, ForkStart::Picked, cx)
+        {
+            return;
+        }
         if let Some((project, _)) = self.picked.first().cloned() {
             self.use_picks_of(3, &project);
         }
@@ -10772,6 +10888,7 @@ impl Render for Shell {
                     .children(views::network::blocked_panel(self, w, cx).map(|panel| framed("blocked-panel").child(panel)))
                     .children(views::network::record_panel(self, w, cx).map(|panel| framed("record-panel").child(panel)))
             })
+            .children(views::tasks::fork_ask(self, cx))
             .when_some(self.toast.clone(), |d, toast| {
                 let age = (now() - toast.at) as f32;
                 let fade = if self.toast_held {
@@ -10918,6 +11035,28 @@ pub struct Toast {
     pub fix: Option<Fix>,
     /// What the command made, opened on a press.
     pub open: Option<Made>,
+}
+
+/// The fork start a person asked for, kept while a question about it is open.
+#[derive(Clone)]
+pub enum ForkStart {
+    Task(String),
+    Group(String, Vec<String>),
+    Picked,
+}
+
+/// The question before a fork starts in a project whose setup files are not in its last commit.
+/// A fork starts from that commit, so it would run without them.
+pub struct ForkAsk {
+    pub project: String,
+    dir: String,
+    pub files: Vec<String>,
+    digest: String,
+    start: ForkStart,
+    /// The commit is being made.
+    pub busy: bool,
+    /// Why the commit was not made.
+    pub error: Option<String>,
 }
 
 /// What an alert reports as made.
