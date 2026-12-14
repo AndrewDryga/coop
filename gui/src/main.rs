@@ -2472,6 +2472,54 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         order
     }).ok().flatten();
     check("a queued task dropped on the first one in the timeline goes first in the queue", moved == Some((true, true)));
+    // The timeline: queued tasks that wait on nothing start together, and a dependent after its dependency.
+    let (was_page, was_scope) =
+        window.update(cx, |shell, _, _| (shell.page, shell.scope.clone())).unwrap_or((Page::Tasks, Default::default()));
+    let picked = window.update(cx, |shell, _, cx| {
+        shell.page = Page::Tasks;
+        shell.scope = Default::default();
+        shell.task_group = model::TaskGroup::Timeline;
+        (shell.timeline_scale, shell.timeline_pan) = (1.0, 0.0);
+        let mut picked = None;
+        shell.shared().update(|w| {
+            let Some(p) = w.projects.iter_mut().find(|p| p.name == "atlas-api") else { return };
+            let todo = |t: &&model::Task| t.state == model::TaskState::Todo && t.more.needs_host.is_none() && t.more.not_before.is_none();
+            // One that waits on nothing, and one freed from the task under way that another waits on.
+            let Some(free) = p.tasks.iter().filter(todo).find(|t| t.more.waits_on.is_none()).map(|t| t.id.clone()) else { return };
+            let Some((after, freed)) = p.tasks.iter().filter(todo).find_map(|t| {
+                let on = t.more.waits_on.clone()?;
+                p.tasks.iter().filter(todo).any(|o| o.id == on && o.more.waits_on.is_some()).then(|| (t.id.clone(), on))
+            }) else {
+                return;
+            };
+            let Some(t) = p.tasks.iter_mut().find(|t| t.id == freed) else { return };
+            picked = Some((free, freed, after, t.more.waits_on.take()));
+        });
+        cx.notify();
+        picked
+    }).ok().flatten();
+    cx.background_executor().timer(Duration::from_millis(400)).await;
+    send(cx, vec![]);
+    let starts = window.update(cx, |shell, _, cx| {
+        let (free, freed, after, on) = picked.clone()?;
+        let starts = shell.timeline_starts.borrow().clone();
+        let at = |id: &str| starts.get(&("atlas-api".to_string(), id.to_string())).copied();
+        shell.shared().update(|w| {
+            let p = w.projects.iter_mut().find(|p| p.name == "atlas-api");
+            if let Some(t) = p.and_then(|p| p.tasks.iter_mut().find(|t| t.id == freed)) {
+                t.more.waits_on = on.clone();
+            }
+        });
+        (shell.page, shell.scope, shell.task_group) = (was_page, was_scope.clone(), model::TaskGroup::State);
+        cx.notify();
+        Some((at(&free)?, at(&freed)?, at(&after)?))
+    }).ok().flatten();
+    check(
+        "queued tasks that wait on nothing start at the same place on the timeline",
+        starts.is_some_and(|(free, freed, _)| free == freed),
+    );
+    check("a queued task that waits on another starts after that one's bar", starts.is_some_and(|(_, freed, after)| after > freed + 46.));
+    if !starts.is_some_and(|(free, freed, after)| free == freed && after > freed + 46.) { println!("      {picked:?} {starts:?}"); }
     // Moving through time keeps the open task's row where it is on screen.
     let (page, scope) = window.update(cx, |shell, _, _| (shell.page, shell.scope.clone())).unwrap_or((Page::Tasks, Default::default()));
     let open = window.update(cx, |shell, _, cx| {

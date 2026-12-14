@@ -49,6 +49,8 @@ struct Item<'a> {
     /// Where its bar starts and ends.
     begin: f64,
     end: f64,
+    /// When a run that works its queue one task at a time is expected to finish it.
+    due: Option<f64>,
     kind: Kind,
 }
 
@@ -71,76 +73,95 @@ pub fn span(shell: &Shell) -> f64 {
     (shell.timeline_days.max(1) as f64 * shell.timeline_scale).clamp(SPAN.0, SPAN.1)
 }
 
-/// Places the tasks of one queue after `from`, in the order a loop takes them: one at a time,
-/// passing over a task whose blocker has not finished. `ends` is when each open task of the
-/// project ends and whether it is stuck behind a person; the placed tasks are added to it.
+/// When an open task ends: where its bar ends, when a run that works one task at a time is
+/// expected to finish it, and whether it is stuck behind a person.
+#[derive(Clone, Copy)]
+struct Ends {
+    bar: f64,
+    due: f64,
+    held: bool,
+}
+
+/// Places the tasks of one queue in the order a loop takes them: one at a time, passing over a
+/// task whose blocker has not finished. The order does not move a bar: each starts at `from`,
+/// or later where the task waits on another task's bar or on a time. `slot` is the width of a
+/// bar and `length` how long a task typically takes, which gives each task's `due`. `ends` holds
+/// the open tasks of the project; the placed tasks are added to it.
+#[allow(clippy::too_many_arguments)]
 fn plan<'a>(
     p: &'a Project,
     queue: Vec<&'a Task>,
     led: bool,
+    now: f64,
     from: f64,
     slot: f64,
+    length: f64,
     gap: f64,
-    ends: &mut HashMap<String, (f64, bool)>,
+    ends: &mut HashMap<String, Ends>,
 ) -> Vec<Item<'a>> {
     let mut placed: Vec<Item> = Vec::new();
     let mut held: Vec<&Task> = Vec::new();
     let mut waiting = queue;
     waiting.sort_by_key(|t| t.queue_order());
-    let mut cursor = from;
+    // When the run is free to take its next task.
+    let mut cursor = now;
     while !waiting.is_empty() {
         // A high-priority task scheduled for tomorrow must not delay a
         // ready task today. Equal start times keep priority and queue order.
-        let mut next: Option<(usize, f64)> = None;
+        let mut next: Option<(usize, f64, f64)> = None;
         for (index, t) in waiting.iter().enumerate() {
             if t.more.needs_host.is_some() {
                 continue;
             }
-            let mut begin = cursor;
+            let (mut taken, mut begin) = (cursor, from);
             if let Some(on) = &t.more.waits_on {
                 // Completed dependencies are cleared at ingestion. A missing
                 // or blocked dependency cannot supply an estimated start.
-                let Some(&(end, false)) = ends.get(on) else { continue };
-                begin = begin.max(end + gap * 2.5);
+                let Some(&Ends { bar, due, held: false }) = ends.get(on) else { continue };
+                taken = taken.max(due);
+                begin = begin.max(bar + gap * 2.5);
             }
             if let Some(at) = t.more.not_before {
+                taken = taken.max(day_frac(at));
                 begin = begin.max(day_frac(at));
             }
-            if next.is_none_or(|(_, best)| begin < best) {
-                next = Some((index, begin));
-                if begin == cursor {
+            if next.is_none_or(|(_, best, _)| taken < best) {
+                next = Some((index, taken, begin));
+                if taken == cursor {
                     break;
                 }
             }
         }
-        let Some((index, begin)) = next else {
+        let Some((index, taken, begin)) = next else {
             held = waiting;
             break;
         };
         let t = waiting.remove(index);
-        ends.insert(t.id.clone(), (begin + slot, false));
+        cursor = taken + length;
+        ends.insert(t.id.clone(), Ends { bar: begin + slot, due: cursor, held: false });
         placed.push(Item {
             p,
             t,
             filed: filed_of(t).unwrap_or(begin),
             begin,
             end: begin + slot,
+            due: Some(cursor),
             kind: Kind::Plan { order: placed.len(), held: false, led },
         });
-        cursor = cursor.max(begin + slot + gap);
     }
-    // What a blocked task holds back comes last: nothing takes it until a person answers.
+    // What a blocked task holds back comes last: nothing takes it until a person answers,
+    // so no date is given for it.
     for t in held {
-        ends.insert(t.id.clone(), (cursor + slot, true));
+        ends.insert(t.id.clone(), Ends { bar: from + slot, due: cursor, held: true });
         placed.push(Item {
             p,
             t,
-            filed: filed_of(t).unwrap_or(cursor),
-            begin: cursor,
-            end: cursor + slot,
+            filed: filed_of(t).unwrap_or(from),
+            begin: from,
+            end: from + slot,
+            due: None,
             kind: Kind::Plan { order: placed.len(), held: true, led },
         });
-        cursor += slot + gap;
     }
     placed
 }
@@ -169,7 +190,7 @@ fn waited_for_you(t: &Task, start: f64, now: f64) -> f64 {
 
 fn open_item<'a>(p: &'a Project, t: &'a Task, now: f64) -> Item<'a> {
     let filed = filed_of(t).unwrap_or(now).min(now - 0.01);
-    Item { p, t, filed, begin: filed, end: now, kind: if t.state == TaskState::Blocked { Kind::Blocked } else { Kind::Open } }
+    Item { p, t, filed, begin: filed, end: now, due: None, kind: if t.state == TaskState::Blocked { Kind::Blocked } else { Kind::Open } }
 }
 
 /// A queued task's row picked up to move it in the queue or give it to a fork.
@@ -349,7 +370,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     let mut typical: Vec<f64> = projects.iter().filter_map(|p| shell.histories.get(&p.name).and_then(|h| h.typical_days())).collect();
     typical.sort_by(f64::total_cmp);
     let typical = typical.get(typical.len() / 2).copied();
-    let slot = typical.unwrap_or(3.0 / 24.0).max(46.0 * total / width as f64);
+    let length = typical.unwrap_or(3.0 / 24.0);
+    let slot = length.max(46.0 * total / width as f64);
     let gap = 8.0 * total / width as f64;
 
     // A project may have years of archived cards. Index the newest closing
@@ -372,11 +394,11 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         let all: Vec<_> = p.tasks.iter().filter(|t| t.state != TaskState::Done || visible.contains(t.id.as_str())).collect();
         let shown = |item: &Item| visible.contains(item.t.id.as_str());
         // When each open task ends, and whether it is stuck behind a person.
-        let mut ends: HashMap<String, (f64, bool)> = p
+        let mut ends: HashMap<String, Ends> = p
             .tasks
             .iter()
             .filter(|t| matches!(t.state, TaskState::Blocked | TaskState::InProgress))
-            .map(|t| (t.id.clone(), (now, t.state == TaskState::Blocked || t.more.needs_host.is_some())))
+            .map(|t| (t.id.clone(), Ends { bar: now, due: now, held: t.state == TaskState::Blocked || t.more.needs_host.is_some() }))
             .collect();
         let mut body: Vec<Line> = Vec::new();
         let mut taken: Vec<String> = Vec::new();
@@ -400,7 +422,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 RunKind::Fork => all.iter().copied().filter(|t| t.state == TaskState::Todo && mine(t)).collect(),
                 _ => Vec::new(),
             };
-            items.extend(plan(p, queue, true, now + gap * 2.0, slot, gap, &mut ends));
+            items.extend(plan(p, queue, true, now, now + gap * 2.0, slot, length, gap, &mut ends));
             taken.extend(items.iter().map(|i| i.t.id.clone()));
             items.retain(shown);
             if items.is_empty() {
@@ -416,8 +438,10 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             p,
             rest.iter().copied().filter(|t| t.state == TaskState::Todo).collect(),
             false,
+            now,
             now + gap * 2.0,
             slot,
+            length,
             gap,
             &mut ends,
         ));
@@ -431,7 +455,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 // The id gives only the day a task was filed, and the chart puts that at mid-morning.
                 // A task closed earlier that day was filed before it closed, never after.
                 let filed = filed_of(t)?.min(closed - 0.02);
-                Some(Item { p, t, filed, begin: filed, end: closed, kind: Kind::Done })
+                Some(Item { p, t, filed, begin: filed, end: closed, due: None, kind: Kind::Done })
             })
             .collect();
         // The finished tasks are the ones whose bars are in the window, so moving back in
@@ -470,10 +494,11 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         lines.push(Line::Head(p, open, live));
         lines.extend(body);
     }
-    // When the queue is expected to be empty: the end of the last task placed in it.
+    // When the queue is expected to be empty: when the last task placed in it is due. A bar is
+    // never narrower than its label, so its end depends on the zoom and is not used here.
     let queue_end = lines
         .iter()
-        .filter_map(|l| if let Line::Task(it) = l { matches!(it.kind, Kind::Plan { held: false, .. }).then_some(it.end) } else { None })
+        .filter_map(|l| if let Line::Task(it) = l { it.due } else { None })
         .fold(None, |best: Option<f64>, end| Some(best.map_or(end, |b| b.max(end))));
     if lines.is_empty() {
         return page_state(empty_state("clock", "Nothing in this window", "No task ran or is planned in the time shown."));
@@ -532,6 +557,11 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             bars.insert((it.p.name.as_str(), it.t.id.as_str()), (i, x(it.begin), x(it.end), it.kind));
         }
     }
+    *shell.timeline_starts.borrow_mut() = bars
+        .iter()
+        .filter(|(_, b)| matches!(b.3, Kind::Plan { .. }))
+        .map(|((project, id), b)| ((project.to_string(), id.to_string()), b.1))
+        .collect();
     let selected = shell.task.clone();
     // Moving through time adds and drops rows above the open task. Its row stays where it
     // was on screen: the rows scroll by as much as they moved.
@@ -1136,9 +1166,40 @@ fn priority_does_not_make_ready_work_wait_for_a_timer_or_a_cycle() {
         }
     }
     let p = Project { tasks: tasks.into(), ..Default::default() };
-    let bars = plan(&p, p.tasks.iter().collect(), true, day_frac(SystemTime::now()), 0.1, 0.01, &mut HashMap::new());
+    let now = day_frac(SystemTime::now());
+    let bars = plan(&p, p.tasks.iter().collect(), true, now, now, 0.1, 0.1, 0.01, &mut HashMap::new());
     assert_eq!(bars[..3].iter().map(|i| i.t.id.as_str()).collect::<Vec<_>>(), ["urgent", "ordinary", "later"]);
     assert!(bars[3..].iter().all(|i| matches!(i.kind, Kind::Plan { held: true, .. })));
+}
+
+#[test]
+fn a_queued_task_starts_when_it_can_and_the_estimate_ignores_the_zoom() {
+    let (mut tasks, _) = crate::live::tasks_from(&serde_json::json!({"tasks":[
+        {"id":"first","state":"todo"},{"id":"second","state":"todo"},{"id":"third","state":"todo","waits_on":"first"},
+        {"id":"timed","state":"todo"},{"id":"host","state":"todo","needs_host":"Needs local login"}
+    ]}));
+    let now = day_frac(SystemTime::now());
+    let at = SystemTime::now() + std::time::Duration::from_secs(2 * 86400);
+    tasks.iter_mut().find(|t| t.id == "timed").unwrap().more.not_before = Some(at);
+    let p = Project { tasks: tasks.into(), ..Default::default() };
+    // The same queue at two zooms: a bar is wider and the gaps longer when more days are shown.
+    let near = plan(&p, p.tasks.iter().collect(), false, now, now + 0.002, 0.125, 0.125, 0.001, &mut HashMap::new());
+    let far = plan(&p, p.tasks.iter().collect(), false, now, now + 0.2, 4.0, 0.125, 0.1, &mut HashMap::new());
+    for (bars, from, slot, gap) in [(&near, now + 0.002, 0.125, 0.001), (&far, now + 0.2, 4.0, 0.1)] {
+        let bar = |id: &str| bars.iter().find(|i| i.t.id == id).unwrap();
+        assert_eq!(bars.iter().map(|i| i.t.id.as_str()).collect::<Vec<_>>(), ["first", "second", "third", "timed", "host"]);
+        assert_eq!((bar("first").begin, bar("second").begin), (from, from), "ready tasks start together");
+        assert_eq!(bar("third").begin, bar("first").end + gap * 2.5, "a dependent starts after its dependency's bar");
+        assert_eq!(bar("first").end, from + slot);
+        assert_eq!(bar("timed").begin, day_frac(at), "a timed task starts at its time");
+        assert_eq!(bar("host").begin, from, "a task that waits for a person has no date");
+        assert!(matches!(bar("host").kind, Kind::Plan { held: true, .. }) && bar("host").due.is_none());
+    }
+    // Three tasks one after another, then the timed one from its time.
+    let due = |bars: &[Item]| bars.iter().filter_map(|i| i.due).fold(0.0, f64::max);
+    assert_eq!(due(&near), due(&far));
+    assert_eq!(due(&near), day_frac(at) + 0.125);
+    assert_eq!(near.iter().find(|i| i.t.id == "third").unwrap().due, Some(now + 3.0 * 0.125));
 }
 
 #[test]

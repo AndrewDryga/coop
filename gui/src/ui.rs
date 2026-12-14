@@ -577,6 +577,8 @@ pub struct Shell {
     /// The timeline's zoom on top of that range, and how many days it is moved from now.
     pub timeline_scale: f64,
     pub timeline_pan: f64,
+    /// Where each queued task's bar starts on the timeline as last drawn, by project and task.
+    pub timeline_starts: RefCell<HashMap<(String, String), f32>>,
     /// Where the timeline's chart is on screen, as last drawn.
     pub timeline_box: Rc<Cell<Bounds<Pixels>>>,
     /// A drag over the chart: where it began, the pan it began from, and where the pointer last was.
@@ -1099,6 +1101,7 @@ impl Shell {
             agent_last: None,
             timeline_scale: 1.0,
             timeline_pan: 0.0,
+            timeline_starts: RefCell::new(HashMap::new()),
             timeline_box: Rc::new(Cell::new(Bounds::default())),
             timeline_drag: None,
             timeline_moved: false,
