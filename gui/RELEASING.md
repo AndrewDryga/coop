@@ -32,9 +32,10 @@ record each result in the release's notes for yourself:
 5. Press **Open a project** and choose a small project. Note what the page says about Git, the
    container runtime and the AI account, and whether each button leads where it says.
 6. If the page offers **Add to the box**, press it. Press **Look at the files**, then write them.
-7. Press **Prepare the sandbox**. Time it from the press to the green mark, and note the free
-   disk space before and after.
-8. Start the suggested first task. Time it from the press to the agent's commit.
+7. The sandbox builds by itself. Time it from the first progress bar to the green mark on
+   **Project sandbox**, and note the free disk space before and after.
+8. Open the project, press **Suggest a first task** and start it. Time it from the press to the
+   agent's commit.
 9. Quit and reopen the app: it must open the project, not the welcome page.
 
 ## The signing keys
