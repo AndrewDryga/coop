@@ -334,6 +334,50 @@ func AdmitHoldingNetwork(cfg *config.Config, rt runtime.Runtime, spec RunSpec, o
 	return captureFilteredNetwork(cfg, rt, spec, options, canonical, root, exposed, holdingAdmission(input), mcpSnapshot)
 }
 
+// AdmitNoDestinations captures a filtered launch of spec's project whose box may reach nothing: no
+// rule, no provider, no MCP server, and at launch none of the project's box.ssh, box.secrets or uses:
+// (CapturedEgress.NoDestinations). The box still runs the image the project's filtered agents run.
+// Like any launch it refuses a withdrawal, a replaced folder and a project image no person approved,
+// and it never sets the host up or builds an image: those refuse with the command that does. It reads
+// back the policy it captured and refuses one that grants anything.
+func AdmitNoDestinations(cfg *config.Config, rt runtime.Runtime, spec RunSpec) (*CapturedEgress, error) {
+	if cfg == nil {
+		return nil, errors.New("filtered networking needs host configuration")
+	}
+	if spec.Homes || spec.Agent != "" || spec.Login || spec.Serve || spec.Network {
+		return nil, errors.New("a box that reaches nothing runs no agent, no sign-in and no services")
+	}
+	canonical, err := canonicalProjectDir(projectPolicyRepo(spec))
+	if err != nil {
+		return nil, err
+	}
+	root, err := NetworkStatePath()
+	if err != nil {
+		return nil, err
+	}
+	exposed, err := networkExposureRoots(cfg, spec)
+	if err != nil {
+		return nil, err
+	}
+	filtered := egress.Filtered
+	cfg.SetEgress(string(filtered))
+	capture, err := captureFilteredNetwork(cfg, rt, spec, NetworkAdmission{ExistingQualification: true}, canonical, root, exposed,
+		networkstate.Admission{InvocationMode: &filtered}, nil)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := capture.Policy()
+	if err == nil && (policy.Mode != egress.Filtered || len(policy.Grants)+len(policy.Dependencies) != 0) {
+		err = errors.New("the network rules captured for a box that reaches nothing grant something")
+	}
+	if err != nil {
+		_ = capture.Close()
+		return nil, err
+	}
+	capture.NoDestinations = true
+	return capture, nil
+}
+
 // holdingAdmission is what a child that holds prompts runs under: the person's own flags, the host's
 // shared connectivity and what the providers need, and nothing a project's file asks for, approved or
 // not. No turn runs there to use any of it, and a service grant would start the project's sidecars.

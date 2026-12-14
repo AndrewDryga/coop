@@ -73,7 +73,8 @@ Show that text, and on the operator's yes plan again with `--add-instructions`:
 the `AGENTS.md` change then holds the file before and after. With
 `"available": false`, Coop will not edit the file: give the operator the
 `reason` and the `text` to add by hand. `--check-tools` runs each detected
-language's version command in one offline box and builds nothing: each entry
+language's version command with no network, in the box the project's agents
+run, and builds nothing: each entry
 of `tools` has a `state` of `found`, `missing`, `failed` or `unchecked`, and a
 `missing` one lists its `next` commands. After a
 successful apply, check that `differences` is empty. The desktop app shows the

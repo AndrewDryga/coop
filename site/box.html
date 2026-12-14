@@ -320,9 +320,12 @@ USER node
 <p>After you change <code>.agent/Dockerfile</code> or <code>.tool-versions</code>, run <code>coop build</code>.</p>
 <h3 id="check-the-tools-in-the-box">Check the tools in the box</h3>
 <p><code>coop init --check-tools</code> runs the version command of each language co:op detects in the project,
-such as <code>go version</code>, <code>node --version</code> and <code>cargo --version</code>. They run in one box of the project,
-started as <code>coop run --egress offline</code> starts it. The check runs nothing from the repository,
-builds no image and installs nothing.</p>
+such as <code>go version</code>, <code>node --version</code> and <code>cargo --version</code>. They run in one box of the project
+with no network access, on the image the project&#39;s agents run. When the project&#39;s network access
+is filtered, that is the image a filtered run starts, behind the same gateway with nothing allowed:
+no rule, no agent account, and none of the project&#39;s <code>box.ssh</code>, <code>box.secrets</code> or <code>uses:</code>. Otherwise
+the box starts as <code>coop run --egress offline</code> starts it. The check runs nothing from the repository,
+builds no image, sets nothing up and installs nothing.</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Check the tools in the box code example" tabindex="0"><code class="language-bash">coop init --check-tools         # one row per tool
 coop init --check-tools --json  # the same result as JSON
 </code></pre></div>
@@ -349,13 +352,13 @@ coop init --check-tools --json  # the same result as JSON
 </tr>
 <tr>
 <td><code>unchecked</code></td>
-<td>No box ran. The row gives the reason, such as an image that is not built.</td>
+<td>No box ran. The row gives the reason and the command that fixes it, such as <code>coop build</code> for an image that is not built, or <code>coop net setup</code> for a host not set up for filtered runs.</td>
 </tr>
 </tbody>
 </table></div></div>
-<p>The command exits 0 when every tool is found and 1 otherwise. Run it again after a build. It
-checks the image that open and offline runs use, which <code>coop build --egress open</code> builds in a
-project with filtered networking.</p>
+<p>The command exits 0 when every tool is found and 1 otherwise. Run it again after a build. In a
+filtered project, a filtered box that cannot start with nothing allowed leaves every row
+<code>unchecked</code>; the check never uses the open image instead.</p>
 <p>co:op saves the last result outside the repository. <code>coop init --plan --json</code> shows it as
 <code>tool_check</code> while the image, <code>.tool-versions</code>, the box Dockerfile and the detected languages are
 the ones that were checked.</p>

@@ -23,10 +23,15 @@ import (
 
 // `coop init --check-tools [--json]` answers what the plan's `ready` does not: whether the box this
 // project starts can run the project's languages. It runs each detected language's version command
-// (scaffold.ToolProbes) in one offline box and lists what answered.
+// (scaffold.ToolProbes) in one box with no network access and lists what answered. That box runs the
+// image the project's agents run: for a project whose network access is filtered, the image a filtered
+// launch picks, started through the filtered launcher with no allowed destination; otherwise the image
+// an offline run starts.
 //
 // The commands are fixed in Coop. Nothing of the project runs, on the host or in the box, and the
-// check builds no image and installs nothing: an image that is not built leaves every row unchecked.
+// check builds no image, sets up no host and installs nothing: an image that is not built, or a
+// filtered box that cannot start reaching nothing, leaves every row unchecked. It never checks
+// another image instead.
 // The last result is saved in Coop's private state for the project, and coop init --plan --json
 // shows it as tool_check while the image and the project's requirements are the ones it was
 // checked against.
@@ -92,8 +97,14 @@ type toolBox interface {
 	ready(ctx context.Context) error
 	// imageID is the image's ID and whether the runtime holds the image.
 	imageID(ctx context.Context, image string) (id string, built bool)
-	// run starts one offline box of repo on image, runs script in it and returns what it printed.
-	run(ctx context.Context, repo, image, script string) (stdout string, err error)
+	// filteredImage is the name of the image a filtered launch of repo runs. It starts nothing.
+	filteredImage(ctx context.Context, repo string) (string, error)
+	// isolate admits a filtered launch of repo whose box may reach nothing, and returns it with the
+	// name and ID of the image it runs, both from the launch's qualification.
+	isolate(ctx context.Context, repo string) (launch *box.CapturedEgress, name, id string, err error)
+	// run starts one box of repo on image, runs script in it and returns what it printed. With no
+	// launch the box is offline; with one it is the filtered box isolate admitted, and image its ID.
+	run(ctx context.Context, repo, image string, launch *box.CapturedEgress, script string) (stdout string, err error)
 }
 
 // newToolBox is the test seam: the real runtime outside this package's tests.
@@ -124,26 +135,55 @@ func (b *runtimeToolBox) imageID(ctx context.Context, image string) (string, boo
 	return id, id != "" || box.ImageExists(b.rt, image)
 }
 
-// run starts the box as coop run --egress offline does for a raw command: the project mounted at
-// its own path with its secrets hidden, the same homes and cache, no agent and no network. It joins
-// no services network, so the check starts no service.
-func (b *runtimeToolBox) run(ctx context.Context, repo, image, script string) (string, error) {
+func (b *runtimeToolBox) filteredImage(ctx context.Context, repo string) (string, error) {
+	return box.FilteredImageName(ctx, b.rt, repo)
+}
+
+// isolate admits the box as a filtered run of the project, with nothing it may reach: no rule, no
+// agent or account, and none of the project's box.ssh, box.secrets or uses:. It never sets the host
+// up or builds the project's image.
+func (b *runtimeToolBox) isolate(ctx context.Context, repo string) (*box.CapturedEgress, string, string, error) {
+	launch, err := box.AdmitNoDestinations(b.a.cfg.Clone(), b.rt, toolSpec(ctx, repo))
+	if err != nil {
+		return nil, "", "", err
+	}
+	name, id, err := box.FilteredImage(ctx, b.rt, launch)
+	if err != nil {
+		_ = launch.Close()
+		return nil, "", "", err
+	}
+	return launch, name, id, nil
+}
+
+// toolSpec is what both kinds of box share: the project mounted at its own path with its secrets
+// hidden, no agent, no services and no output but the script's.
+func toolSpec(ctx context.Context, repo string) box.RunSpec {
+	return box.RunSpec{Repo: repo, Cmd: []string{"sh", toolCheckScript}, Batch: true, Quiet: true, Ctx: ctx}
+}
+
+// run starts the box. The offline one is what coop run --egress offline starts for a raw command,
+// with the same homes. The filtered one runs exactly the image isolate named, behind the gateway it
+// admitted, and mounts no agent home. Both have the same cache, and neither joins a services network,
+// so the check starts no service.
+func (b *runtimeToolBox) run(ctx context.Context, repo, image string, launch *box.CapturedEgress, script string) (string, error) {
 	file, cleanup, err := writeProbeFile(script)
 	if err != nil {
 		return "", err
 	}
 	defer cleanup()
-	offline := b.a.cfg.Clone()
-	offline.SetEgress(string(egress.None))
-	launch := &app{cfg: offline, rt: b.rt, rtSet: true, started: b.a.started}
+	cfg := b.a.cfg.Clone()
 	var out, errOut bytes.Buffer
-	_, err = launch.runBox(box.RunSpec{
-		Image: image, Repo: repo, Cmd: []string{"sh", toolCheckScript},
-		Homes: offline.Homes, Cache: offline.Cache,
-		Batch: true, Quiet: true, Stdout: &out, Stderr: &errOut,
-		ExtraArgs: []string{"-v", file + ":" + toolCheckScript + ":ro"},
-		Ctx:       ctx,
-	})
+	spec := toolSpec(ctx, repo)
+	spec.Cache, spec.Stdout, spec.Stderr = cfg.Cache, &out, &errOut
+	spec.ExtraArgs = []string{"-v", file + ":" + toolCheckScript + ":ro"}
+	if launch == nil {
+		cfg.SetEgress(string(egress.None))
+		spec.Image, spec.Homes = image, cfg.Homes
+	} else {
+		cfg.SetEgress(string(egress.Filtered))
+		spec.CapturedEgress, spec.ExpectedImageID = launch, image
+	}
+	_, err = (&app{cfg: cfg, rt: b.rt, rtSet: true, started: b.a.started}).runBox(spec)
 	if err == nil && out.Len() == 0 && errOut.Len() > 0 {
 		err = errors.New(strings.TrimSpace(errOut.String()))
 	}
@@ -219,13 +259,15 @@ func toolLine(line string) string {
 // whatever happened: a check that could not run says so in each row.
 func (a *app) checkTools(ctx context.Context, repo string, tb toolBox) *toolCheckJSON {
 	probes := scaffold.ToolProbes(repo)
-	image := box.ImageForRepo(repo, a.cfg.BaseImage, a.cfg.ImageOverride)
-	out := &toolCheckJSON{
-		Version: 1, Root: repo, CheckedAt: time.Now().UTC().Format(time.RFC3339),
-		Image: toolCheckImageJSON{Name: image}, Tools: []toolRowJSON{},
-	}
+	out := &toolCheckJSON{Version: 1, Root: repo, CheckedAt: time.Now().UTC().Format(time.RFC3339), Tools: []toolRowJSON{}}
 	for _, p := range probes {
 		out.Tools = append(out.Tools, toolRowJSON{Language: p.Lang, Name: p.Name, Command: p.Argv, State: toolUnchecked, Next: []string{}})
+	}
+	ctx, cancel := context.WithTimeout(ctx, toolCheckLimit)
+	defer cancel()
+	filtered, accessErr := a.toolNetwork(ctx, repo)
+	if !filtered && accessErr == nil {
+		out.Image.Name = box.ImageForRepo(repo, a.cfg.BaseImage, a.cfg.ImageOverride)
 	}
 	if len(probes) == 0 {
 		out.OK = true
@@ -237,23 +279,42 @@ func (a *app) checkTools(ctx context.Context, repo string, tb toolBox) *toolChec
 		}
 		return out
 	}
-	ctx, cancel := context.WithTimeout(ctx, toolCheckLimit)
-	defer cancel()
+	// Which image the agents run is not known, so none is checked.
+	if accessErr != nil {
+		return unchecked("Coop cannot read this project's network access: " + sentence(firstLine(accessErr)))
+	}
 	if err := tb.ready(ctx); err != nil {
 		return unchecked(sentence(firstLine(err)))
 	}
-	build := a.toolBuildCommand(ctx, repo)
-	id, built := tb.imageID(ctx, image)
-	switch {
-	case !built && image == a.cfg.ImageOverride:
-		return unchecked("Image " + image + " from COOP_IMAGE is not on this host.")
-	case !built:
-		return unchecked("Image "+image+" is not built.", build)
+	image := out.Image.Name
+	var launch *box.CapturedEgress
+	if filtered {
+		// A box that cannot start reaching nothing leaves every row unchecked: no other image is checked.
+		var err error
+		if launch, out.Image.Name, out.Image.ID, err = tb.isolate(ctx, repo); err != nil {
+			reason, next := isolationRefusal(err)
+			return unchecked(reason, next...)
+		}
+		defer launch.Close()
+		image = out.Image.Name
+	} else {
+		id, built := tb.imageID(ctx, image)
+		switch {
+		case !built && image == a.cfg.ImageOverride:
+			return unchecked("Image " + image + " from COOP_IMAGE is not on this host.")
+		case !built:
+			return unchecked("Image "+image+" is not built.", toolBuild)
+		}
+		out.Image.ID = id
 	}
-	out.Image.ID = id
+	id := out.Image.ID
 	dockerfile := project.DockerfilePath(repo)
 	requirements := scaffold.ToolRequirements(repo, dockerfile, probes)
-	stdout, runErr := tb.run(ctx, repo, image, toolScript(probes))
+	runImage := image
+	if launch != nil {
+		runImage = id // the filtered box runs exactly the image its launch admitted
+	}
+	stdout, runErr := tb.run(ctx, repo, runImage, launch, toolScript(probes))
 	results := parseToolResults(stdout)
 	if len(results) == 0 {
 		reason := "The box printed no result."
@@ -265,7 +326,7 @@ func (a *app) checkTools(ctx context.Context, repo string, tb toolBox) *toolChec
 		}
 		return unchecked(reason)
 	}
-	advice := a.toolAdvice(repo, dockerfile, build)
+	advice := a.toolAdvice(repo, dockerfile, toolBuild)
 	out.OK = true
 	for i := range out.Tools {
 		row := &out.Tools[i]
@@ -286,7 +347,7 @@ func (a *app) checkTools(ctx context.Context, repo string, tb toolBox) *toolChec
 		case strings.HasPrefix(r.line, "No version is set for command") && !advice.override:
 			// asdf's shim: .tool-versions names a version this image was not built with.
 			row.State, row.Output = toolFailed, r.line
-			row.Reason, row.Next = "The image was built before .tool-versions named this version.", []string{build}
+			row.Reason, row.Next = "The image was built before .tool-versions named this version.", []string{toolBuild}
 		default:
 			row.State, row.Output = toolFailed, r.line
 			row.Reason = fmt.Sprintf("Exit status %d.", r.code)
@@ -294,7 +355,8 @@ func (a *app) checkTools(ctx context.Context, repo string, tb toolBox) *toolChec
 		out.OK = out.OK && row.State == toolFound
 	}
 	// Saved only for an image and requirements that held still for the whole check: an image that
-	// was rebuilt meanwhile, or a file that changed, is not what these rows describe.
+	// was rebuilt meanwhile, or a file that changed, is not what these rows describe. A filtered
+	// image's name must still stand for the image its box ran.
 	if after, _ := tb.imageID(ctx, image); id != "" && after == id &&
 		requirements == scaffold.ToolRequirements(repo, project.DockerfilePath(repo), scaffold.ToolProbes(repo)) {
 		if err := saveToolCheck(repo, savedToolCheck{Image: image, ImageID: id, Requirements: requirements, Result: out}); err != nil {
@@ -308,16 +370,37 @@ func toolDeadlineReason() string {
 	return fmt.Sprintf("The check stopped after %d minutes.", int(toolCheckLimit.Minutes()))
 }
 
-// toolBuildCommand is the command that builds the image the check runs. A project with filtered
-// networking builds its filtered image with a plain coop build, and the image an offline box
-// starts from with --egress open.
-func (a *app) toolBuildCommand(ctx context.Context, repo string) string {
-	if scaffold.Initialized(repo) {
-		if access, err := box.ProjectNetworkAccess(ctx, a.cfg, repo); err == nil && access.Mode != egress.Filtered {
-			return "coop build"
-		}
+// isolationRefusal is why a filtered box that reaches nothing did not start, and the command that
+// fixes it where there is one. The check never sets the host up or builds the image itself.
+func isolationRefusal(err error) (string, []string) {
+	var required *box.ProjectBuildRequired
+	var notBuilt *box.FilteredImageNotBuilt
+	switch {
+	case errors.Is(err, box.ErrNetworkSetupRequired):
+		return "This host is not set up for filtered runs.", []string{"coop net setup"}
+	case errors.As(err, &required) && required.Refused:
+		return "Coop refused the last build of this project's box: " + sentence(firstLine(errors.New(required.Reason))), nil
+	case errors.As(err, &required):
+		return "This project's filtered box is not built: " + sentence(firstLine(errors.New(required.Reason))), []string{toolBuild}
+	case errors.As(err, &notBuilt):
+		return "This project's filtered box is not built.", []string{toolBuild}
 	}
-	return "coop build --egress open"
+	return "The filtered box cannot start with no network access: " + sentence(firstLine(err)), nil
+}
+
+// toolBuild builds the image the check runs. A plain coop build builds the image of the project's own
+// network mode, as the check picks it.
+const toolBuild = "coop build"
+
+// toolNetwork reports whether the project's agents run filtered, decided as a launch decides it: the
+// remembered approval, COOP_EGRESS, the project's box.egress, then the built-in default, which is
+// filtered for a project that is not set up too.
+func (a *app) toolNetwork(ctx context.Context, repo string) (bool, error) {
+	access, err := box.ProjectNetworkAccess(ctx, a.cfg, repo)
+	if err != nil {
+		return false, err
+	}
+	return access.Mode == egress.Filtered, nil
 }
 
 // toolAdvice is what a missing tool's row says to do, worked out once for the project.
@@ -404,9 +487,10 @@ func saveToolCheck(repo string, saved savedToolCheck) error {
 }
 
 // currentToolCheck returns the saved result while it still describes this project's box: the same
-// .tool-versions, box Dockerfile and detected languages, the same image name and the same image
-// behind that name. Anything else, a runtime that does not answer included, returns nil, so a
-// result never carries over to another image or other requirements.
+// .tool-versions, box Dockerfile and detected languages, the same image name (the filtered image's
+// for a project whose network access is filtered) and the same image behind that name. Anything
+// else, a runtime that does not answer included, returns nil, so a result never carries over to
+// another image or other requirements.
 func (a *app) currentToolCheck(repo string) *toolCheckJSON {
 	root, err := forkspace.OpenStateRoot(repo, toolCheckFolder, false)
 	if err != nil {
@@ -421,8 +505,7 @@ func (a *app) currentToolCheck(repo string) *toolCheckJSON {
 	if json.Unmarshal(data, &saved) != nil || saved.Result == nil || saved.Result.Version != 1 || saved.ImageID == "" {
 		return nil
 	}
-	if saved.Requirements != scaffold.ToolRequirements(repo, project.DockerfilePath(repo), scaffold.ToolProbes(repo)) ||
-		saved.Image != box.ImageForRepo(repo, a.cfg.BaseImage, a.cfg.ImageOverride) {
+	if saved.Requirements != scaffold.ToolRequirements(repo, project.DockerfilePath(repo), scaffold.ToolProbes(repo)) {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -431,7 +514,20 @@ func (a *app) currentToolCheck(repo string) *toolCheckJSON {
 	if tb.ready(ctx) != nil {
 		return nil
 	}
-	if id, _ := tb.imageID(ctx, saved.Image); id != saved.ImageID {
+	image := box.ImageForRepo(repo, a.cfg.BaseImage, a.cfg.ImageOverride)
+	filtered, err := a.toolNetwork(ctx, repo)
+	if err != nil {
+		return nil
+	}
+	if filtered {
+		if image, err = tb.filteredImage(ctx, repo); err != nil {
+			return nil
+		}
+	}
+	if saved.Image != image {
+		return nil
+	}
+	if id, _ := tb.imageID(ctx, image); id != saved.ImageID {
 		return nil
 	}
 	return saved.Result

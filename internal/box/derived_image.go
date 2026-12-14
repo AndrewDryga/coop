@@ -320,54 +320,90 @@ func buildPreparedFilteredProject(ctx context.Context, rt runtime.Runtime, cfg *
 // launch authority: each cold box still proves its layers and clients. A parked box may be reused
 // only while both its immutable image and the host-approved project inputs remain current.
 func FilteredImageIdentity(ctx context.Context, rt runtime.Runtime, capture *CapturedEgress) (string, error) {
+	_, id, err := FilteredImage(ctx, rt, capture)
+	return id, err
+}
+
+// FilteredImageNotBuilt is FilteredImage's refusal when the image a filtered launch needs is not
+// built for the project's current files and client image. Its text names the build.
+type FilteredImageNotBuilt struct{ Reason string }
+
+func (e *FilteredImageNotBuilt) Error() string { return e.Reason }
+
+// FilteredImage is the image a filtered launch under capture runs: the name it goes by (the locked
+// client image's tag, or the project build's) and its ID, both from the capture's qualification.
+func FilteredImage(ctx context.Context, rt runtime.Runtime, capture *CapturedEgress) (name, id string, err error) {
 	if capture == nil || capture.Store == nil {
-		return "", errors.New("filtered image identity requires a host capture")
+		return "", "", errors.New("filtered image identity requires a host capture")
 	}
 	q, err := capture.Store.HoldQualification(ctx, capture.QualificationID)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	docker, err := runtime.BindDocker(ctx, rt, q.Candidate.Runtime.Endpoint, q.Candidate.Runtime.DaemonID)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer docker.Close()
 	if capture.SessionID != "" {
 		policy, err := capture.Policy()
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		q.Candidate, _, err = sessionLaunchQualification(ctx, docker, capture, policy, q.Candidate, "")
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
-	image := q.Candidate.ClientImage
+	definition, _, closure, err := lockedImageDefinition(agents.ClientPlatform{
+		OS: q.Candidate.Runtime.OS, Architecture: q.Candidate.Runtime.Architecture, Libc: q.Candidate.Libc})
+	if err != nil {
+		return "", "", err
+	}
+	name, image := definition.Tag, q.Candidate.ClientImage
 	if dfRel := filteredProjectDockerfile(capture.Project); dfRel != "" {
-		definition, _, closure, err := lockedImageDefinition(agents.ClientPlatform{
-			OS: q.Candidate.Runtime.OS, Architecture: q.Candidate.Runtime.Architecture, Libc: q.Candidate.Libc})
-		if err != nil {
-			return "", err
-		}
 		entries, err := buildContextSelection(ctx, capture.Project)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		tree, err := contextDigest(ctx, capture.Project, entries, nil)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		tag := filteredProjectTag(capture.Project, image)
-		image = capture.Store.ApprovedProjectBuild(tag, projectBuildInputs(tree, q.Candidate, closure, definition.Tag, tag, dfRel))
+		name = filteredProjectTag(capture.Project, image)
+		image = capture.Store.ApprovedProjectBuild(name, projectBuildInputs(tree, q.Candidate, closure, definition.Tag, name, dfRel))
 		if image == "" {
-			return "", fmt.Errorf("review %s and its copied build files, then run 'coop build --egress filtered' on the host", dfRel)
+			return "", "", &FilteredImageNotBuilt{fmt.Sprintf("review %s and its copied build files, then run 'coop build --egress filtered' on the host", dfRel)}
 		}
 	}
-	id, _, err := docker.Image(ctx, image)
-	if err != nil || id != image {
-		return "", errors.New("the prepared filtered image is missing — run 'coop build --egress filtered' on the host")
+	if id, _, err = docker.Image(ctx, image); err != nil || id != image {
+		return "", "", &FilteredImageNotBuilt{"the prepared filtered image is missing — run 'coop build --egress filtered' on the host"}
 	}
-	return image, nil
+	return name, image, nil
+}
+
+// FilteredImageName is the name of the image a filtered launch of repo runs: the tag of the project's
+// own build when it has a box Dockerfile, else Coop's locked client image. It only reads the runtime,
+// so a saved result can ask whether that name still stands for the image it was made on.
+func FilteredImageName(ctx context.Context, rt runtime.Runtime, repo string) (string, error) {
+	docker, err := runtime.InspectDocker(ctx, rt)
+	if err != nil {
+		return "", err
+	}
+	defer docker.Close()
+	binding := networkRuntimeBinding(docker.Info(), docker.Endpoint())
+	definition, _, _, err := lockedImageDefinition(agents.ClientPlatform{OS: binding.OS, Architecture: binding.Architecture, Libc: "glibc"})
+	if err != nil {
+		return "", err
+	}
+	if filteredProjectDockerfile(repo) == "" {
+		return definition.Tag, nil
+	}
+	client, _, err := docker.Image(ctx, definition.Tag)
+	if err != nil {
+		return "", err
+	}
+	return filteredProjectTag(repo, client), nil
 }
 
 // proveDerivedImage refuses everything the built image cannot show it inherited.

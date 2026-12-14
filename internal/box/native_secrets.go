@@ -46,6 +46,9 @@ func attachProjectSecrets(cfg *config.Config, spec RunSpec, p *project.Project, 
 	if spec.CapturedEgress != nil && spec.CapturedEgress.Pending != nil {
 		return spec.native, nil, nil // a box that only holds an editor session while approval waits runs no project work
 	}
+	if spec.CapturedEgress.reachesNothing() {
+		return spec.native, nil, nil // a box admitted to reach nothing reaches no secret's host either
+	}
 	var attached []nativeRunSecret
 	var missing []missingSecret
 	var err error

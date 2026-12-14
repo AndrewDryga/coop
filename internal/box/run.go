@@ -773,12 +773,15 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 		noticeIgnoredProjectPids(cfg, p, spec)
 		cfg = applyProjectPolicy(cfg, p, &spec)
-		usesCtx := spec.Ctx
-		if usesCtx == nil {
-			usesCtx = context.Background()
+		// A box admitted to reach nothing reaches no other project's dev server either.
+		if !spec.CapturedEgress.reachesNothing() {
+			usesCtx := spec.Ctx
+			if usesCtx == nil {
+				usesCtx = context.Background()
+			}
+			usesEnv = ResolveUsesEnvironment(usesCtx, policyRepo, p, spec.ActivityKind)
+			spec.usesEnv = usesEnv
 		}
-		usesEnv = ResolveUsesEnvironment(usesCtx, policyRepo, p, spec.ActivityKind)
-		spec.usesEnv = usesEnv
 	}
 	// MCP assembly may replace cfg with a generated snapshot later. Mount authority still protects
 	// the operator's original config and MCP source, not merely that disposable copy.
@@ -814,6 +817,10 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		projectEnv, composeFile, spec.servePorts = nil, "", nil
 	}
 	spec = spec.forHandshake()
+	if spec.CapturedEgress.reachesNothing() {
+		// After project policy, so box.network cannot join the services network or start services.
+		spec.Network, spec.Serve, spec.servePorts, composeFile = false, false, nil, ""
+	}
 	if spec.FormatCorrection {
 		if !spec.AgentCommand || !spec.Batch || !spec.RepoReadOnly {
 			return -1, errors.New("review format correction requires a read-only batch agent command")

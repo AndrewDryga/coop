@@ -2,7 +2,7 @@
 name: init-plan-runs-on-a-mirror
 description: coop init --plan runs the real setup on a mirror of the project and reports the difference; what the mirror holds, why a recording dry run was rejected, what the digest binds, and what --apply checks afterwards
 subsystem: cli
-sources: [internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go]
+sources: [internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go, internal/box/network_admission.go, internal/box/derived_image.go, internal/box/filtered.go, internal/box/run.go]
 updated: 2026-12-14
 ---
 
@@ -89,14 +89,28 @@ plan that is not ready writes nothing and returns the plan with `stale: false`.
 **`tool_check` is outside the digest.** `coop init --check-tools` (`init_tools.go`) is a command of
 its own: `cmdInit` hands it the arguments before its option loop, and it takes only `--json`. It
 runs each detected language's version command (the `probe` column of the detection tables in
-`scaffold/gates.go`) in one offline box, started through `runBox` like `coop run --egress offline`,
-and builds nothing: it does not go through `checkCoopBox`, which rebuilds a stale base. The result
-is saved in the project's private state (`forkspace.OpenStateRoot(repo, "tool-check")`) with the
-image name, the image ID and `scaffold.ToolRequirements`. The plan shows it as `tool_check` only
-while all three still match, which costs one image inspection and only when a result is saved.
-`digest()` builds its own struct, so the field never changes a digest. The check uses the image
-open and offline runs use. In a filtered project agents run the filtered image, which
-`coop build` builds from the same Dockerfile, so the two can differ until both are built.
+`scaffold/gates.go`) in one box with no network, and builds nothing: it does not go through
+`checkCoopBox`, which rebuilds a stale base. Which box follows the mode a launch would resolve
+(`toolNetwork`, through `box.ProjectNetworkAccess`), so a project that is not set up gets the
+filtered default; an access that cannot be read leaves every row unchecked. Open or offline: an
+offline box through `runBox`, like `coop run --egress offline`. Filtered: the image a filtered
+launch picks (the locked client image, or the approved project build), started by the filtered
+launcher itself. `box.AdmitNoDestinations` captures a policy with no rule, no provider bundle and
+no MCP server, reads it back and refuses one with any grant, never sets the host up
+(`ErrNetworkSetupRequired` → `coop net setup`) and never builds (`ProjectBuildRequired` or
+`FilteredImageNotBuilt` → `coop build`); `box.FilteredImage` gives the image's name and ID from the
+capture's qualification, and the run pins the ID as `ExpectedImageID`. The capture carries
+`NoDestinations`: after project policy `box.Run` turns off `box.network`, serve and the Compose
+file, and skips `box.ssh`, `box.secrets` and `uses:` resolution; `prepareFilteredExecution` refuses
+a run that still asks for a way out (`asksToReach`, before Docker) and a gateway configuration that
+reaches anything (`reachableFrom`). Any failure leaves every row unchecked; there is no fallback to
+the offline image. The result is saved in the project's private state
+(`forkspace.OpenStateRoot(repo, "tool-check")`) with the image name, the image ID and
+`scaffold.ToolRequirements`. The plan reads a filtered image's name with `box.FilteredImageName`
+(the locked definition's tag, or the project build's tag), without starting anything. The plan shows
+the result as `tool_check` only while all three still match, which costs one image inspection
+and only when a result is saved. `digest()` builds its own struct, so the field never changes a
+digest.
 
 **Setup files that are not committed.** A fork starts from the last commit and setup commits
 nothing, so the plan's `git.uncommitted` lists the setup files the last commit lacks, with
@@ -169,6 +183,8 @@ and returns a notice with the lines to add to the link's target.
   that a changed template heading makes an added section read as edited.
 - 2026-12-14: a linked `AGENTS.md` is kept and reported in `choices.instructions` instead of
   failing the plan (task 2026-12-14-report-a-linked-agents-md-in-the-setup-plan-inst).
+- 2026-12-14: a filtered project's tools are checked in its filtered image through
+  `box.AdmitNoDestinations` (task 2026-12-14-check-the-tools-of-a-restricted-network-project).
 - 2026-12-14: `--check-tools` and `tool_check` (task
   2026-12-13-check-project-tools-inside-the-sandbox-after-def).
 - 2026-12-14: `git.uncommitted` and `coop init --commit` (task

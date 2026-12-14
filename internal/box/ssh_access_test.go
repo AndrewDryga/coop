@@ -163,7 +163,8 @@ func TestAttachProjectSSHLeavesOtherRunsAlone(t *testing.T) {
 	l.project.Box.SSH = nil
 	for name, spec := range map[string]RunSpec{
 		"no box.ssh": {}, "sign-in": {Login: true, OneRunSSH: []networkstate.SSHGrant{{Host: "x"}}},
-		"holding child": {CapturedEgress: &CapturedEgress{Pending: &networkstate.PendingApproval{}}, OneRunSSH: []networkstate.SSHGrant{{Host: "x"}}},
+		"holding child":    {CapturedEgress: &CapturedEgress{Pending: &networkstate.PendingApproval{}}, OneRunSSH: []networkstate.SSHGrant{{Host: "x"}}},
+		"reaching nothing": {CapturedEgress: &CapturedEgress{NoDestinations: true}, OneRunSSH: []networkstate.SSHGrant{{Host: "x"}}},
 	} {
 		if access, err := l.attach(spec); err != nil || access != nil {
 			t.Errorf("%s: attach = %+v, %v", name, access, err)

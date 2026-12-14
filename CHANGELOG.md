@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **`coop init --check-tools` checks a restricted-network project in the image its agents run.** For a project with filtered networking, including one not set up yet on a host whose default is filtered, it starts that image through the filtered launcher with no network access: no rules, no agent account, no services, and none of the project's SSH hosts, secrets or `uses:`. If that box cannot start, every row says why and what to run (`coop net setup`, `coop build`); the check never falls back to the open image.
 - **The Network page says how many connections a run made.** The connections list shows the true total and links to the run's record for older ones, and the record counts every connection and loads more, a page at a time, as you scroll.
 - **The desktop app's network page stays small over long runs.** Ended network records, their box links and map animations are cleaned up while loops run, so its memory no longer grows for days.
 - **The desktop app no longer hides projects past 40.** Projects you added and projects with a box running always appear, recently used ones come next, and the rest are listed under "N more projects" at the foot of the sidebar, where a click adds one.

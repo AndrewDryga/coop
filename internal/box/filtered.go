@@ -55,7 +55,14 @@ type CapturedEgress struct {
 	// that hold prompts, until an admission of the fixed file replaces it. A child proving a reference
 	// never carries it.
 	BrokenFile bool
+	// NoDestinations says the capture grants nothing and its box may reach nothing (AdmitNoDestinations).
+	// The launch then adds none of the project's box.ssh, box.secrets or uses:, and refuses a gateway
+	// configuration that would let the box reach anything.
+	NoDestinations bool
 }
+
+// reachesNothing reports a capture whose box may reach no destination at all.
+func (c *CapturedEgress) reachesNothing() bool { return c != nil && c.NoDestinations }
 
 // HoldsOnly reports that no real box may start under this capture: only a child that holds prompts.
 func (c *CapturedEgress) HoldsOnly() bool { return c != nil && (c.Pending != nil || c.BrokenFile) }
@@ -242,6 +249,10 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 	if err := policy.RequireSupported(); err != nil {
 		return nil, err
 	}
+	// Asked before Docker does any work; the gateway configuration is checked again once it is whole.
+	if capture.reachesNothing() && asksToReach(cfg, spec, policy) {
+		return nil, errReachesSomething
+	}
 	authMarkers := profileMarkerSnapshot(cfg)
 	brokerPlan, err := selectCredentialPlanWithMarkers(ctx, cfg, spec, authMarkers)
 	if err != nil {
@@ -401,7 +412,7 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 	}
 	// The uses: networks exist before the envelope below is read, so their subnets are protected and
 	// the gateway's uses: routes are the only way across them.
-	if !spec.HandshakeOnly && !spec.ControllerJob {
+	if !spec.HandshakeOnly && !spec.ControllerJob && !capture.reachesNothing() {
 		served := stableServePorts(f.servePlan)
 		own := ownServeFor(spec.Repo, spec.servePorts, f.servePlan, true, spec.Serve)
 		own.session = spec.SupervisorID
@@ -468,6 +479,9 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 	if err := launch.Validate(); err != nil {
 		return f, err
 	}
+	if capture.reachesNothing() && reachableFrom(launch) {
+		return f, errReachesSomething
+	}
 	data, err := json.Marshal(launch)
 	if err != nil {
 		return f, err
@@ -481,6 +495,23 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 	}
 	f.runfiles, err = f.store.RunFilesPath(f.record.ID)
 	return f, err
+}
+
+var errReachesSomething = errors.New("this box was to reach nothing, and its network gateway would let it reach something")
+
+// asksToReach reports a run of a capture that reaches nothing which still asks for a way out: a rule,
+// an agent account, services, served ports, SSH hosts, secrets or another project's dev server.
+func asksToReach(cfg *config.Config, spec RunSpec, policy egress.Snapshot) bool {
+	return len(policy.Grants)+len(policy.Dependencies)+len(credentialScope(cfg, spec))+len(spec.servePorts)+len(spec.usesEnv.Reach) != 0 ||
+		spec.Network || spec.Serve || spec.Login || spec.ssh.active() || spec.native != nil
+}
+
+// reachableFrom reports a gateway configuration that lets its box reach anything, or be reached: a
+// rule, a provider or MCP route, a service, a secret's or SSH host, a uses: route or a served port.
+func reachableFrom(launch networkgateway.LaunchConfig) bool {
+	return len(launch.Policy.Grants)+len(launch.Policy.Dependencies)+len(launch.Services)+len(launch.ServiceProxyClients)+
+		len(launch.Serve)+len(launch.Brokers)+len(launch.NativeOrigins)+len(launch.SecretOrigins)+len(launch.SSHDestinations)+
+		len(launch.UsesProducers)+len(launch.UsesConsumers) != 0
 }
 
 func (f *filteredExecution) selectImage(ctx context.Context, rt runtime.Runtime, cfg *config.Config, spec RunSpec, candidate networkstate.CandidateSpec, projectImage bool) error {

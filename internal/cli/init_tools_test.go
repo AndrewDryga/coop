@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 )
 
@@ -21,10 +22,30 @@ type fakeToolBox struct {
 	runErr   error
 	wait     bool // run returns only when the check's own time limit ends it
 
-	runs   int
-	script string
-	repo   string
-	image  string
+	// A filtered launch: the name of the image it runs, the ID isolate admits, or why it cannot.
+	filteredName string
+	filteredErr  error
+	isolatedID   string
+	isolateErr   error
+
+	runs       int
+	isolations int
+	script     string
+	repo       string
+	image      string
+	launch     *box.CapturedEgress // what the last run ran under; nil is offline
+}
+
+func (f *fakeToolBox) filteredImage(context.Context, string) (string, error) {
+	return f.filteredName, f.filteredErr
+}
+
+func (f *fakeToolBox) isolate(context.Context, string) (*box.CapturedEgress, string, string, error) {
+	f.isolations++
+	if f.isolateErr != nil {
+		return nil, "", "", f.isolateErr
+	}
+	return &box.CapturedEgress{NoDestinations: true}, f.filteredName, f.isolatedID, nil
 }
 
 func (f *fakeToolBox) ready(context.Context) error { return f.readyErr }
@@ -36,9 +57,9 @@ func (f *fakeToolBox) imageID(_ context.Context, image string) (string, bool) {
 	return f.anyID, f.anyID != ""
 }
 
-func (f *fakeToolBox) run(ctx context.Context, repo, image, script string) (string, error) {
+func (f *fakeToolBox) run(ctx context.Context, repo, image string, launch *box.CapturedEgress, script string) (string, error) {
 	f.runs++
-	f.repo, f.image, f.script = repo, image, script
+	f.repo, f.image, f.launch, f.script = repo, image, launch, script
 	if f.wait {
 		<-ctx.Done()
 		return "", ctx.Err()
@@ -49,10 +70,20 @@ func (f *fakeToolBox) run(ctx context.Context, repo, image, script string) (stri
 const testBaseImage = "coop-box:test"
 
 // toolProject is a project whose box starts from testBaseImage, checked through fake.
+// It runs with COOP_EGRESS=open, so the check starts the offline box.
 func toolProject(t *testing.T, fake *fakeToolBox, files map[string]string) (*app, string) {
+	t.Helper()
+	return toolProjectIn(t, fake, "open", files)
+}
+
+// toolProjectIn is toolProject with COOP_EGRESS set to hostEgress, or left unset when it is "".
+func toolProjectIn(t *testing.T, fake *fakeToolBox, hostEgress string, files map[string]string) (*app, string) {
 	t.Helper()
 	a, repo := planFixture{files: files}.build(t)
 	a.cfg.BaseImage = testBaseImage
+	if hostEgress != "" {
+		a.cfg.SetEgress(hostEgress)
+	}
 	old := newToolBox
 	newToolBox = func(*app) toolBox { return fake }
 	t.Cleanup(func() { newToolBox = old })
@@ -104,12 +135,12 @@ func TestCheckToolsReportsFoundMissingAndFailed(t *testing.T) {
 	if len(out.Tools) != 4 {
 		t.Fatalf("want a row per detected language, got %+v", out.Tools)
 	}
-	if fake.runs != 1 || fake.repo != repo || fake.image != testBaseImage {
-		t.Fatalf("want one box of this project on its image: runs %d, repo %q, image %q", fake.runs, fake.repo, fake.image)
+	if fake.runs != 1 || fake.repo != repo || fake.image != testBaseImage || fake.launch != nil || fake.isolations != 0 {
+		t.Fatalf("want one offline box of this project on its image: runs %d, repo %q, image %q, filtered %v", fake.runs, fake.repo, fake.image, fake.launch != nil)
 	}
 
 	missing := rowOf(t, out, "go")
-	wantNext := []string{`echo "golang 1.24.0" >> .tool-versions`, "coop init --stack asdf", "coop build --egress open"}
+	wantNext := []string{`echo "golang 1.24.0" >> .tool-versions`, "coop init --stack asdf", "coop build"}
 	if missing.State != toolMissing || missing.Output != "" || !slices.Equal(missing.Command, []string{"go", "version"}) {
 		t.Fatalf("go row = %+v", missing)
 	}
@@ -160,7 +191,7 @@ func TestCheckToolsNamesTheVersionLineItCannotWrite(t *testing.T) {
 	a, _ := toolProject(t, fake, map[string]string{"Gemfile": ""})
 	out, _ := checkToolsJSON(t, a)
 	row := rowOf(t, out, "ruby")
-	if !slices.Equal(row.Pins, []string{"ruby <version>"}) || row.Option != "" || !slices.Equal(row.Next, []string{"coop init --stack asdf", "coop build --egress open"}) {
+	if !slices.Equal(row.Pins, []string{"ruby <version>"}) || row.Option != "" || !slices.Equal(row.Next, []string{"coop init --stack asdf", "coop build"}) {
 		t.Fatalf("ruby row = %+v", row)
 	}
 }
@@ -170,7 +201,7 @@ func TestCheckToolsPointsAtTheBoxDockerfileWhereTheProjectHasOne(t *testing.T) {
 	a, _ := toolProject(t, fake, map[string]string{"go.mod": goAndNode["go.mod"], ".agent/Dockerfile": "FROM coop-box\n"})
 	out, _ := checkToolsJSON(t, a)
 	row := rowOf(t, out, "go")
-	if row.Dockerfile != ".agent/Dockerfile" || len(row.Pins) != 0 || !slices.Equal(row.Next, []string{"coop build --egress open"}) {
+	if row.Dockerfile != ".agent/Dockerfile" || len(row.Pins) != 0 || !slices.Equal(row.Next, []string{"coop build"}) {
 		t.Fatalf("go row = %+v", row)
 	}
 }
@@ -185,7 +216,7 @@ func TestCheckToolsLeavesRowsUncheckedWhenNothingCanRun(t *testing.T) {
 	}{
 		{name: "no runtime", fake: &fakeToolBox{readyErr: errors.New("no container runtime found\ninstall Docker")}, reason: "No container runtime found."},
 		{name: "runtime stopped", fake: &fakeToolBox{readyErr: errors.New("Docker is not running")}, reason: "Docker is not running."},
-		{name: "image not built", fake: &fakeToolBox{}, reason: "Image coop-box:test is not built.", next: []string{"coop build --egress open"}},
+		{name: "image not built", fake: &fakeToolBox{}, reason: "Image coop-box:test is not built.", next: []string{"coop build"}},
 		{name: "override image absent", fake: &fakeToolBox{}, override: "mine:1", reason: "Image mine:1 from COOP_IMAGE is not on this host."},
 		{name: "box did not start", fake: &fakeToolBox{anyID: "sha256:one", runErr: errors.New("mount refused\nmore")}, reason: "The box did not start: Mount refused."},
 		{name: "box printed nothing", fake: &fakeToolBox{anyID: "sha256:one"}, reason: "The box printed no result."},
@@ -266,7 +297,7 @@ func TestCheckToolsPrintsRowsOfFacts(t *testing.T) {
 		"  Go          missing    go version",
 		`    → echo "golang 1.24.0" >> .tool-versions`,
 		"    → coop init --stack asdf",
-		"    → coop build --egress open",
+		"    → coop build",
 		"  JavaScript  found      v24.11.1",
 		"  Ruby        failed     ruby --version: Exit status 3. ruby: broken install",
 		"",
@@ -355,6 +386,7 @@ func TestCheckToolsDoesNotSaveAcrossAnImageChange(t *testing.T) {
 	fake := &changingToolBox{fakeToolBox: fakeToolBox{anyID: "sha256:one", stdout: "RESULT go 0 go version go1.24.0\n"}}
 	a, repo := planFixture{files: map[string]string{"go.mod": goAndNode["go.mod"]}}.build(t)
 	a.cfg.BaseImage = testBaseImage
+	a.cfg.SetEgress("open")
 	if out := a.checkTools(context.Background(), repo, fake); !out.OK {
 		t.Fatalf("check = %+v", out)
 	}
@@ -365,9 +397,9 @@ func TestCheckToolsDoesNotSaveAcrossAnImageChange(t *testing.T) {
 
 type changingToolBox struct{ fakeToolBox }
 
-func (f *changingToolBox) run(ctx context.Context, repo, image, script string) (string, error) {
+func (f *changingToolBox) run(ctx context.Context, repo, image string, launch *box.CapturedEgress, script string) (string, error) {
 	f.anyID = "sha256:two"
-	return f.fakeToolBox.run(ctx, repo, image, script)
+	return f.fakeToolBox.run(ctx, repo, image, launch, script)
 }
 
 // A pin the image was not built with fails through asdf's shim; the row says why and gives the build.
@@ -377,7 +409,188 @@ func TestCheckToolsSendsAStalePinToTheBuild(t *testing.T) {
 	out, code := checkToolsJSON(t, a)
 	row := rowOf(t, out, "go")
 	if code != 1 || row.State != toolFailed || row.Reason != "The image was built before .tool-versions named this version." ||
-		!slices.Equal(row.Next, []string{"coop build --egress open"}) {
+		!slices.Equal(row.Next, []string{"coop build"}) {
 		t.Fatalf("stale pin row = %+v (exit %d)", row, code)
+	}
+}
+
+const filteredImage, filteredID = "coop-clients:test", "sha256:filtered"
+
+// accessProject is goAndNode in a project Coop set up, its network access saved as access.
+func accessProject(access string) map[string]string {
+	files := map[string]string{"AGENTS.md": "# Agents\n", ".agent/tasks/": "", ".agent/project.yaml": "box:\n  egress: " + access + "\n"}
+	for name, body := range goAndNode {
+		files[name] = body
+	}
+	return files
+}
+
+// filteredToolBox holds both images: an offline box would run too, so a check that fell back to it
+// would answer.
+func filteredToolBox(stdout string) *fakeToolBox {
+	return &fakeToolBox{ids: map[string]string{filteredImage: filteredID}, anyID: "sha256:open", stdout: stdout,
+		filteredName: filteredImage, isolatedID: filteredID}
+}
+
+// A filtered project's tools are checked in the image its filtered agents run, through the filtered
+// launch that reaches nothing, and its rows build that image with a plain coop build.
+func TestCheckToolsChecksAFilteredProjectInItsFilteredBox(t *testing.T) {
+	fake := filteredToolBox("RESULT go 127 \nRESULT javascript 0 v24.11.1\n")
+	a, repo := toolProjectIn(t, fake, "", accessProject("filtered"))
+	out, code := checkToolsJSON(t, a)
+	if code != 1 || out.Image.Name != filteredImage || out.Image.ID != filteredID {
+		t.Fatalf("code %d, image %+v", code, out.Image)
+	}
+	if fake.isolations != 1 || fake.runs != 1 || fake.launch == nil || !fake.launch.NoDestinations || fake.image != filteredID || fake.repo != repo {
+		t.Fatalf("want one box that reaches nothing on image %s: isolations %d, runs %d, launch %+v, image %q", filteredID, fake.isolations, fake.runs, fake.launch, fake.image)
+	}
+	if row := rowOf(t, out, "go"); row.State != toolMissing || !slices.Equal(row.Next, []string{`echo "golang 1.24.0" >> .tool-versions`, "coop init --stack asdf", "coop build"}) {
+		t.Fatalf("go row = %+v", row)
+	}
+	if row := rowOf(t, out, "javascript"); row.State != toolFound || row.Output != "v24.11.1" {
+		t.Fatalf("javascript row = %+v", row)
+	}
+}
+
+// A filtered box that cannot start reaching nothing leaves every row unchecked with why and what to
+// run. No offline box runs instead, and nothing is saved.
+func TestCheckToolsNeverChecksAnotherImageForAFilteredProject(t *testing.T) {
+	cases := []struct {
+		name   string
+		break_ func(*fakeToolBox)
+		reason string
+		next   []string
+	}{
+		{"no host setup", func(f *fakeToolBox) { f.isolateErr = box.ErrNetworkSetupRequired },
+			"This host is not set up for filtered runs.", []string{"coop net setup"}},
+		{"no project build", func(f *fakeToolBox) {
+			f.isolateErr = &box.ProjectBuildRequired{Dockerfile: ".agent/Dockerfile", Reason: "the explicitly built project image is missing"}
+		}, "This project's filtered box is not built: The explicitly built project image is missing.", []string{"coop build"}},
+		{"a refused build", func(f *fakeToolBox) {
+			f.isolateErr = &box.ProjectBuildRequired{Dockerfile: ".agent/Dockerfile", Reason: "the Dockerfile is a link\nfix it", Refused: true}
+		}, "Coop refused the last build of this project's box: The Dockerfile is a link.", nil},
+		{"another refusal", func(f *fakeToolBox) {
+			f.isolateErr = errors.New("a filtered box runs coop's own image — unset COOP_IMAGE to start one")
+		}, "The filtered box cannot start with no network access: A filtered box runs coop's own image — unset COOP_IMAGE to start one.", nil},
+		{"the image is not built", func(f *fakeToolBox) {
+			f.isolateErr = &box.FilteredImageNotBuilt{Reason: "the prepared filtered image is missing — run 'coop build --egress filtered' on the host"}
+		}, "This project's filtered box is not built.", []string{"coop build"}},
+		{"the gateway did not start", func(f *fakeToolBox) { f.runErr = errors.New("the network gateway did not start") },
+			"The box did not start: The network gateway did not start.", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := filteredToolBox("")
+			tc.break_(fake)
+			a, repo := toolProjectIn(t, fake, "", accessProject("filtered"))
+			out, code := checkToolsJSON(t, a)
+			if code != 1 || out.OK || len(out.Tools) != 2 {
+				t.Fatalf("code %d, %+v", code, out)
+			}
+			for _, row := range out.Tools {
+				if row.State != toolUnchecked || row.Reason != tc.reason || !slices.Equal(row.Next, append([]string{}, tc.next...)) {
+					t.Errorf("row = %+v, want unchecked %q next %q", row, tc.reason, tc.next)
+				}
+			}
+			if fake.runs != 0 && fake.launch == nil || fake.runs > 1 {
+				t.Errorf("an offline box ran for a filtered project: runs %d", fake.runs)
+			}
+			if out.Image.Name == testBaseImage {
+				t.Errorf("the result names the offline image")
+			}
+			if _, err := forkspace.OpenStateRoot(repo, toolCheckFolder, false); err == nil {
+				t.Errorf("an unchecked result was saved")
+			}
+		})
+	}
+}
+
+// The mode is decided as a launch decides it: a project that is not set up runs its agents filtered
+// by default, and COOP_EGRESS decides over that default.
+func TestCheckToolsDecidesTheBoxAsALaunchDoes(t *testing.T) {
+	for _, tc := range []struct{ hostEgress, files string }{{"", "filtered"}, {"open", "offline"}, {"none", "offline"}} {
+		t.Run("COOP_EGRESS="+tc.hostEgress, func(t *testing.T) {
+			fake := filteredToolBox("RESULT go 0 go version go1.24.0\nRESULT javascript 0 v24.11.1\n")
+			a, _ := toolProjectIn(t, fake, tc.hostEgress, goAndNode) // no AGENTS.md and no .agent: not set up
+			if out, code := checkToolsJSON(t, a); code != 0 || !out.OK {
+				t.Fatalf("code %d, %+v", code, out)
+			}
+			if filtered := fake.launch != nil; filtered != (tc.files == "filtered") || fake.runs != 1 {
+				t.Fatalf("filtered box %v, runs %d, want filtered %v", filtered, fake.runs, tc.files == "filtered")
+			}
+		})
+	}
+}
+
+// A project whose network access cannot be read is not checked in any box: which one its agents run
+// is not known.
+func TestCheckToolsChecksNothingWhenTheAccessCannotBeRead(t *testing.T) {
+	fake := filteredToolBox("RESULT go 0 go version go1.24.0\nRESULT javascript 0 v24.11.1\n")
+	a, repo := toolProjectIn(t, fake, "", accessProject("filtered"))
+	t.Setenv("XDG_STATE_HOME", "relative") // where the approvals live cannot be found
+	out := a.checkTools(t.Context(), repo, fake)
+	if out.OK || fake.runs != 0 || fake.isolations != 0 || out.Image.Name != "" {
+		t.Fatalf("ok %v, runs %d, isolations %d, image %+v", out.OK, fake.runs, fake.isolations, out.Image)
+	}
+	for _, row := range out.Tools {
+		if row.State != toolUnchecked || !strings.HasPrefix(row.Reason, "Coop cannot read this project's network access: ") || len(row.Next) != 0 {
+			t.Errorf("row = %+v", row)
+		}
+	}
+	if a.currentToolCheck(repo) != nil {
+		t.Error("a result is shown for a project whose access cannot be read")
+	}
+}
+
+// An open or offline project is checked as before: in the offline box, built by a plain coop build.
+func TestCheckToolsChecksAnOpenOrOfflineProjectOffline(t *testing.T) {
+	for _, access := range []string{"open", "offline"} {
+		t.Run(access, func(t *testing.T) {
+			fake := filteredToolBox("RESULT go 127 \nRESULT javascript 0 v24.11.1\n")
+			a, _ := toolProjectIn(t, fake, "", accessProject(access))
+			out, _ := checkToolsJSON(t, a)
+			if fake.isolations != 0 || fake.runs != 1 || fake.launch != nil || fake.image != testBaseImage || out.Image.Name != testBaseImage || out.Image.ID != "sha256:open" {
+				t.Fatalf("isolations %d, runs %d, filtered %v, image %q, result %+v", fake.isolations, fake.runs, fake.launch != nil, fake.image, out.Image)
+			}
+			if row := rowOf(t, out, "go"); !slices.Equal(row.Next, []string{`echo "golang 1.24.0" >> .tool-versions`, "coop init --stack asdf", "coop build"}) {
+				t.Fatalf("go row = %+v", row)
+			}
+		})
+	}
+}
+
+// A filtered project's saved result stands while the filtered image's name still means the image it
+// was checked on, and goes when that image is rebuilt or the project's access changes.
+func TestPlanShowsAFilteredToolCheckOnlyWhileItStillMatches(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(*testing.T, string, *fakeToolBox)
+		kept   bool
+	}{
+		{"nothing changed", func(*testing.T, string, *fakeToolBox) {}, true},
+		{"the filtered image was rebuilt", func(_ *testing.T, _ string, f *fakeToolBox) { f.ids[filteredImage] = "sha256:rebuilt" }, false},
+		{"another filtered image is selected", func(_ *testing.T, _ string, f *fakeToolBox) { f.filteredName = "coop-clients:next" }, false},
+		{"the filtered image has no name", func(_ *testing.T, _ string, f *fakeToolBox) { f.filteredErr = errors.New("gone") }, false},
+		{"the project is now open", func(t *testing.T, repo string, _ *fakeToolBox) {
+			if err := os.WriteFile(filepath.Join(repo, ".agent", "project.yaml"), []byte("box:\n  egress: open\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := filteredToolBox("RESULT go 0 go version go1.24.0\nRESULT javascript 0 v24.11.1\n")
+			a, repo := toolProjectIn(t, fake, "", accessProject("filtered"))
+			if out, code := checkToolsJSON(t, a); code != 0 || !out.OK {
+				t.Fatalf("check: code %d, %+v", code, out)
+			}
+			if shown := a.currentToolCheck(repo); shown == nil || shown.Image.Name != filteredImage {
+				t.Fatalf("the saved filtered result is not shown: %+v", shown)
+			}
+			tc.change(t, repo, fake)
+			if got := a.currentToolCheck(repo); (got != nil) != tc.kept {
+				t.Fatalf("after %q tool_check shown=%v, want %v", tc.name, got != nil, tc.kept)
+			}
+		})
 	}
 }

@@ -169,6 +169,7 @@ func TestAttachProjectSecretsSkipsRunsThatUseNone(t *testing.T) {
 		"sign-in":          {Login: true},
 		"handshake only":   {HandshakeOnly: true},
 		"holding a prompt": {CapturedEgress: &CapturedEgress{Pending: &networkstate.PendingApproval{Reason: "pending"}}},
+		"reaching nothing": {CapturedEgress: &CapturedEgress{NoDestinations: true}},
 	} {
 		if run, err := l.attach(spec); err != nil || len(run.secrets) != 0 {
 			t.Errorf("%s: attach = %+v, %v; want no secrets and no refusal", name, run.secrets, err)

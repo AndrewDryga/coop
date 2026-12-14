@@ -123,7 +123,7 @@ func attachProjectSSH(cfg *config.Config, rt runtime.Runtime, spec RunSpec, p *p
 		return nil, nil
 	}
 	asked := len(requested) != 0 || len(spec.OneRunSSH) != 0
-	if !asked || spec.CapturedEgress.HoldsOnly() {
+	if !asked || spec.CapturedEgress.HoldsOnly() || spec.CapturedEgress.reachesNothing() {
 		return nil, nil
 	}
 	if cfg.Egress == "none" {

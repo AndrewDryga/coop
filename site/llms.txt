@@ -2378,9 +2378,9 @@ OPTIONS
                         adding them after your own text in AGENTS.md, or
                         before updating the section another version added
 
-  --check-tools         run each detected language's version command in this
-                        project's box, with no network, and list the tools
-                        as found, missing, failed or unchecked
+  --check-tools         run each detected language's version command in the
+                        box this project's agents run, with no network, and
+                        list the tools as found, missing, failed or unchecked
                         builds no image and changes no project file
                         exit status 0 when every tool is found, 1 otherwise
                         add --json to print the result as JSON
