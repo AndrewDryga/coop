@@ -221,7 +221,17 @@ if [ "$what" = install ]; then
   fi
   mv "$to/.co-op.app.new" "$to/co-op.app"
   rm -rf "$to/.co-op.app.old"
-  codesign --verify --strict --deep "$to/co-op.app"
+  # Right after the copy, macOS can still be checking the new files, and a verify then fails once
+  # with "nested code is modified or invalid" on a bundle that is whole. So it gets three tries.
+  tries=0
+  until codesign --verify --strict --deep "$to/co-op.app" 2>/dev/null; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 3 ]; then
+      codesign --verify --strict --deep "$to/co-op.app"
+      exit 1
+    fi
+    sleep 1
+  done
   echo "package: installed $to/co-op.app ($VERSION)"
   if pgrep -qf "$to/co-op.app/Contents/MacOS/coop-gui"; then
     echo "package: co-op is open; quit it and open it again to run this build"
