@@ -232,11 +232,12 @@ fn stop_argv(argv: &[String]) -> Option<Vec<String>> {
 /// The commits of a project whose short id is all digits, as names a reply can link: such an
 /// id reads as a number, so it is a commit only when the project has one that starts with it.
 fn digit_ids(w: &World, p: &Project) -> Vec<(String, String, bool)> {
-    let shipped = w.shipped.iter().filter(|c| c.project == p.name).map(|c| &c.sha);
+    let shipped = w.shipped.iter().chain(&w.history).filter(|c| c.project == p.name).map(|c| &c.sha);
     let ahead = p.branch.iter().flat_map(|b| b.ahead.iter().map(|c| &c.sha));
+    let mut seen = std::collections::HashSet::new();
     shipped
         .chain(ahead)
-        .filter(|sha| sha.len() >= 7 && sha.bytes().take(7).all(|b| b.is_ascii_digit()))
+        .filter(|sha| sha.len() >= 7 && sha.bytes().take(7).all(|b| b.is_ascii_digit()) && seen.insert(*sha))
         .flat_map(|sha| {
             [7usize, 8]
                 .into_iter()
@@ -1566,10 +1567,7 @@ impl Shell {
                             .map(|p| Landing::Branch { project: p.name.clone() })
                     })
                     .or_else(|| {
-                        world
-                            .shipped
-                            .iter()
-                            .find(|c| self.scope.has_project(&c.project))
+                        views::review::newest_shipped(&world, &self.scope)
                             .map(|c| Landing::Commit { project: c.project.clone(), sha: c.sha.clone() })
                     })
             };
@@ -5511,6 +5509,7 @@ impl Shell {
         for c in &w.shipped {
             (&c.project, &c.sha).hash(&mut hash);
         }
+        w.history_key.hash(&mut hash);
         let mut names = self.names.borrow_mut();
         if names.0 == hash.finish() {
             return;
@@ -6842,6 +6841,13 @@ impl Shell {
         *count
     }
 
+    /// A scrolling area has been laid out and its end is in view, or nearly.
+    pub fn near_end(&self, key: &str) -> bool {
+        let handle = self.scroll(key).handle;
+        let (at, max) = (-f32::from(handle.offset().y), f32::from(handle.max_offset().y));
+        f32::from(handle.bounds().size.height) > 0.0 && at >= max - 400.0
+    }
+
     pub fn scroll_on(&self, key: &str, handle: &ScrollHandle) -> Scroll {
         self.scrolls.borrow_mut().entry(key.to_string()).or_insert_with(|| Scroll { handle: handle.clone(), ..Default::default() }).clone()
     }
@@ -7416,7 +7422,7 @@ impl Shell {
         let count = pending.len() + usize::from(!note.is_empty());
         match landing {
             Landing::Commit { project, sha } => {
-                let shipped = world.shipped.iter().find(|c| c.project == project && c.sha == sha);
+                let shipped = world.commit(&project, &sha);
                 let ahead = world.project(&project).and_then(|p| p.branch.as_ref()).and_then(|b| b.ahead.iter().find(|c| c.sha == sha));
                 let subject =
                     shipped.map(|c| c.subject.clone()).or_else(|| ahead.map(|c| c.subject.clone())).unwrap_or_else(|| sha.clone());

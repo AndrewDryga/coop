@@ -1911,6 +1911,14 @@ pub struct World {
     /// Task commits in forks whose change is not on main yet. Kept apart from `shipped`, so the
     /// figures count only what landed.
     pub unlanded: Vec<Shipped>,
+    /// Every commit of each project's checked-out history, task commits or not, newest first
+    /// within a project, as far back as the Review list has read. Kept apart from `shipped`, so
+    /// the figures count only finished tasks.
+    pub history: Vec<Shipped>,
+    /// The projects whose history goes back further than `history` holds.
+    pub history_more: Vec<String>,
+    /// Which logs `history` was built from, so it is built again only when one changes.
+    pub history_key: u64,
     /// The hosts each agent's own provider access allows, as coop confirms them.
     pub provider_rules: Vec<Rule>,
     /// Labels for the 14 days `Project::shipped` counts, oldest first.
@@ -1997,10 +2005,22 @@ impl World {
     /// may identify one object, never two different ones.
     pub fn commit_id(&self, project: &str, prefix: &str) -> Option<&str> {
         let ahead = self.project(project).and_then(|p| p.branch.as_ref()).into_iter().flat_map(|b| b.ahead.iter().map(|c| c.sha.as_str()));
-        let mut hits =
-            self.shipped.iter().filter(|c| c.project == project).map(|c| c.sha.as_str()).chain(ahead).filter(|id| id.starts_with(prefix));
+        let mut hits = self
+            .shipped
+            .iter()
+            .chain(&self.history)
+            .filter(|c| c.project == project)
+            .map(|c| c.sha.as_str())
+            .chain(ahead)
+            .filter(|id| id.starts_with(prefix));
         let first = hits.next()?;
         hits.all(|id| id == first).then_some(first)
+    }
+
+    /// A commit by its full id: a task commit as the figures know it, else from the history the
+    /// Review list has read.
+    pub fn commit(&self, project: &str, sha: &str) -> Option<&Shipped> {
+        self.shipped.iter().chain(&self.history).find(|c| c.project == project && c.sha == sha)
     }
 
     pub fn project(&self, name: &str) -> Option<&Project> {
@@ -3614,6 +3634,18 @@ fn worktrees_share_shipping_totals_but_abbreviations_are_project_local() {
     assert_eq!(world.shipped_in(&Scope { project: Some("other".into()), ..Default::default() }), [2]);
     assert_eq!(world.commit_id("main", "aabbccd"), Some("aabbccdde"));
     assert_eq!(world.commit_id("other", "aabbccd"), None);
+
+    // An older or plain commit the Review list read is found too; a task commit wins.
+    let world = World {
+        shipped: vec![Shipped { task: "t1".into(), ..commit("main", "aabbccdde") }],
+        history: vec![commit("main", "aabbccdde"), commit("main", "1234567ff")],
+        ..Default::default()
+    };
+    assert_eq!(world.commit("main", "aabbccdde").map(|c| c.task.as_str()), Some("t1"));
+    assert_eq!(world.commit("main", "1234567ff").map(|c| c.sha.as_str()), Some("1234567ff"));
+    assert_eq!(world.commit_id("main", "aabbccd"), Some("aabbccdde"));
+    assert_eq!(world.commit_id("main", "123456"), Some("1234567ff"));
+    assert!(world.commit("other", "1234567ff").is_none());
 }
 
 #[cfg(test)]

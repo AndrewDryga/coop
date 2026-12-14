@@ -908,7 +908,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     let (changes, asks, replies) = review_counts(shell.open_comments());
     // Comments on a commit that closed a task reopen that task.
     let reopens = matches!(&draft, Some(ReviewDraft::Task { argv, .. }) if argv.get(2).is_some_and(|verb| verb == "reopen"));
-    let closed_task = matches!(&shell.landing, Some(Landing::Commit { project, sha }) if w.shipped.iter().any(|c| c.project == *project && c.sha == *sha && !c.task.is_empty()));
+    let closed_task = matches!(&shell.landing, Some(Landing::Commit { project, sha }) if w.commit(project, sha).is_some_and(|c| !c.task.is_empty()));
     let label = if reopens {
         "Reopen the task"
     } else if !fork {
@@ -2756,12 +2756,8 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
         format!("Everything here is on {}", b.upstream)
     } else {
         // Everything the push decision needs, on one line.
-        let tasks: std::collections::HashSet<&str> = _w
-            .shipped
-            .iter()
-            .filter(|c| !c.task.is_empty() && b.ahead.iter().any(|a| a.sha == c.sha))
-            .map(|c| c.task.as_str())
-            .collect();
+        let tasks: std::collections::HashSet<&str> =
+            b.ahead.iter().filter_map(|a| _w.commit(&project.name, &a.sha)).filter(|c| !c.task.is_empty()).map(|c| c.task.as_str()).collect();
         let mut said = format!("{} {} not on {} yet", b.ahead.len(), if b.ahead.len() == 1 { "commit is" } else { "commits are" }, b.upstream);
         if !tasks.is_empty() {
             said.push_str(&format!(" · {} {}", tasks.len(), if tasks.len() == 1 { "task" } else { "tasks" }));
@@ -3043,7 +3039,7 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
 }
 
 fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Context<Shell>) -> Div {
-    let shipped = w.shipped.iter().find(|c| c.project == project && c.sha == sha);
+    let shipped = w.commit(project, sha);
     let ahead = w.project(project).and_then(|p| p.branch.as_ref()).and_then(|b| b.ahead.iter().find(|c| c.sha == sha));
     let subject = shipped.map(|c| c.subject.clone()).or_else(|| ahead.map(|c| c.subject.clone())).unwrap_or_else(|| sha.to_string());
     let at = shipped.map(|c| c.at).or_else(|| ahead.map(|c| c.at));
@@ -3139,7 +3135,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
         .child(well().when(shell.diff.is_some(), |d| d.child(review_bar(shell, w, cx))).child(body))
 }
 
-fn section(title: &str, count: usize) -> Div {
+fn section(title: &str, count: impl ToString) -> Div {
     div()
         .flex_none()
         .h(px(30.))
@@ -3170,6 +3166,54 @@ fn item(id: SharedString, on: bool) -> Stateful<Div> {
         .when(!on, |d| d.hover(|s| s.bg(theme::white(0.035))))
 }
 
+/// The newest commit Shipped lists, which Review opens on when nothing waits for a person.
+pub fn newest_shipped<'a>(w: &'a World, scope: &Scope) -> Option<&'a Shipped> {
+    shipped_list(w, scope).0.first().copied()
+}
+
+/// The commits Shipped lists, newest first, and the projects whose older commits it needs next.
+/// A repository and its worktrees share their history, so a commit is listed once. While a
+/// project has older commits to read, no other project's commit from its oldest read second or
+/// before is listed, so a page read later never lands between rows already shown.
+fn shipped_list<'a>(w: &'a World, scope: &Scope) -> (Vec<&'a Shipped>, Vec<&'a str>) {
+    // A commit that waits to be pushed is listed under its branch, so Shipped holds only what
+    // is on the upstream already. A branch with no upstream has nowhere to push to: its commits
+    // stay under Shipped.
+    let waiting: std::collections::HashSet<&str> = w
+        .projects
+        .iter()
+        .filter(|p| scope.has_project(&p.name))
+        .filter_map(|p| p.branch.as_ref())
+        .filter(|b| !b.upstream.is_empty())
+        .flat_map(|b| b.ahead.iter().map(|c| c.sha.as_str()))
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut commits: Vec<&Shipped> = w
+        .history
+        .iter()
+        .filter(|c| scope.has_project(&c.project) && !waiting.contains(c.sha.as_str()) && seen.insert(c.sha.as_str()))
+        .collect();
+    let unread: Vec<(&str, SystemTime)> = w
+        .history_more
+        .iter()
+        .filter(|p| scope.has_project(p))
+        .filter_map(|p| Some((p.as_str(), w.history.iter().filter(|c| c.project == *p).map(|c| c.at).min()?)))
+        .collect();
+    let edge = unread.iter().map(|p| p.1).max();
+    let next: Vec<&str> = unread.into_iter().filter(|p| Some(p.1) == edge).map(|p| p.0).collect();
+    if let Some(edge) = edge {
+        commits.retain(|c| c.at > edge || next.contains(&c.project.as_str()));
+    }
+    // Stable, so commits made in the same second keep Git's order.
+    commits.sort_by_key(|c| std::cmp::Reverse(c.at));
+    (commits, next)
+}
+
+/// How long ago, while that reads at a glance, else the day: "586d ago" says less than "Apr 1, 2025".
+fn commit_age(at: SystemTime) -> String {
+    if elapsed(at) < 30 * 86_400 { fmt_ago(at) } else { fmt_day(&iso_day(local_day(at))) }
+}
+
 /// The width of the list on the left, with its right border.
 pub const LIST_W: f32 = 396.0;
 
@@ -3178,22 +3222,7 @@ const BRANCH_ROWS: usize = 6;
 
 pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoElement {
     let projects: Vec<&Project> = w.projects.iter().filter(|p| shell.scope.has_project(&p.name)).collect();
-    // A repository and its worktrees share their history, so a commit is listed once.
-    let mut seen = std::collections::HashSet::new();
-    // A commit that waits to be pushed is listed under its branch, so Shipped holds only what
-    // is on the upstream already. A branch with no upstream has nowhere to push to: its commits
-    // stay under Shipped.
-    let waiting: std::collections::HashSet<&str> = projects
-        .iter()
-        .filter_map(|p| p.branch.as_ref())
-        .filter(|b| !b.upstream.is_empty())
-        .flat_map(|b| b.ahead.iter().map(|c| c.sha.as_str()))
-        .collect();
-    let commits: Vec<&Shipped> = w
-        .shipped
-        .iter()
-        .filter(|c| shell.scope.has_project(&c.project) && !waiting.contains(c.sha.as_str()) && seen.insert(c.sha.as_str()))
-        .collect();
+    let (commits, older) = shipped_list(w, &shell.scope);
 
     // Forks: what waits to merge first, then what is still being worked on.
     let mut forks: Vec<(&Project, &Fork)> = projects.iter().flat_map(|p| p.forks.iter().map(move |f| (*p, f))).collect();
@@ -3381,7 +3410,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
             (false, false) => "Push",
         };
         list.push(
-            section("Not pushed", branches.iter().map(|(_, b)| b.ahead.len()).sum())
+            section("Not pushed", branches.iter().map(|(_, b)| b.ahead.len()).sum::<usize>())
                 .child(div().flex_1())
                 .when(!pushable.is_empty(), |d| {
                     d.child(if shell.op_running() {
@@ -3549,11 +3578,33 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
             ))
             .child("Fetch and rebase")
             .on_click(cx.listener(|this, _, _, cx| this.fetch_and_rebase(cx)));
-        list.push(section("Shipped", commits.len()).child(div().flex_1()).child(sync).into_any_element());
+        let count = if older.is_empty() { commits.len().to_string() } else { format!("{}+", commits.len()) };
+        list.push(section("Shipped", count).child(div().flex_1()).child(sync).into_any_element());
     }
-    for (i, c) in commits.iter().take(shell.rows_shown("landing", 60, commits.len())).enumerate() {
+    let shown = shell.rows_shown("landing", 60, commits.len());
+    // A list the wide diff hides keeps its last place, which may be its end.
+    if !wide(shell, w) && shown >= commits.len() && shell.near_end("landing") {
+        for name in &older {
+            if let Some(p) = w.project(name) {
+                live::more_history(&p.path);
+            }
+        }
+    }
+    for (i, c) in commits.iter().take(shown).enumerate() {
         let on = shell.landing == Some(Landing::Commit { project: c.project.clone(), sha: c.sha.clone() });
         let (project, sha) = (c.project.clone(), c.sha.clone());
+        // A commit that closed a task is marked, and names the task on hover.
+        let mark = if c.task.is_empty() {
+            icon("commit", 13., theme::muted()).into_any_element()
+        } else {
+            let title = w.project(&c.project).and_then(|p| p.find_task(&c.task)).map_or(c.task.as_str(), |t| t.title.as_str());
+            div()
+                .id(SharedString::from(format!("commit-task-{i}")))
+                .flex_none()
+                .tooltip(tip(format!("Closed task: {title}")))
+                .child(icon("check-circle", 13., theme::success()))
+                .into_any_element()
+        };
         list.push(
             item(SharedString::from(format!("commit-{i}")), on)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx)))
@@ -3580,11 +3631,12 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                                 .gap(px(6.))
                                 .text_size(px(12.))
                                 .text_color(theme::muted())
+                                .child(mark)
                                 .child(div().flex_none().max_w(px(110.)).truncate().text_color(theme::body()).child(c.project.clone()))
                                 .child(dot_sep())
                                 .child(mono(c.sha.chars().take(7).collect::<String>()))
                                 .child(dot_sep())
-                                .child(num(fmt_ago(c.at)))
+                                .child(num(commit_age(c.at)))
                                 .child(div().flex_1())
                                 .child(counts(c.added, c.removed)),
                         ),
@@ -3632,4 +3684,81 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         })
         .child(div().flex_1().min_w_0().h_full().flex().flex_col().child(detail))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod shipped_tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn commit(project: &str, sha: &str, mins: u64, task: &str) -> Shipped {
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000 - mins * 60);
+        Shipped {
+            sha: sha.into(),
+            project: project.into(),
+            at,
+            subject: sha.into(),
+            task: task.into(),
+            files: 1,
+            added: 1,
+            removed: 0,
+            authored: at,
+            author: String::new(),
+            coauthors: Vec::new(),
+            top: Vec::new(),
+            release: None,
+            landed: None,
+            fork: None,
+        }
+    }
+
+    /// Plain commits are listed with task commits, newest first, and a project with older
+    /// commits unread holds back what is older than its oldest one read.
+    #[test]
+    fn shipped_lists_every_commit_up_to_the_oldest_one_a_project_still_has_to_page_past() {
+        let world = |extra: Vec<Shipped>, projects: Vec<Project>| World {
+            history: [
+                commit("api", "a1", 1, ""),
+                commit("api", "a2", 30, "2026-12-01-fix"),
+                commit("api", "a3", 50, ""),
+                commit("web", "w1", 10, ""),
+                commit("web", "w2", 40, ""),
+                commit("web", "w3", 90, ""),
+                // A worktree of api shares its history.
+                commit("api-wt", "a1", 1, ""),
+            ]
+            .into_iter()
+            .chain(extra)
+            .collect(),
+            history_more: vec!["api".into()],
+            projects,
+            ..Default::default()
+        };
+        let w = world(Vec::new(), Vec::new());
+        let (list, older) = shipped_list(&w, &Scope::default());
+        let shas: Vec<&str> = list.iter().map(|c| c.sha.as_str()).collect();
+        assert_eq!(shas, ["a1", "w1", "a2", "w2", "a3"], "w3 is older than api's oldest read commit");
+        assert_eq!(older, ["api"]);
+        assert_eq!(list[2].task, "2026-12-01-fix");
+        assert_eq!(newest_shipped(&w, &Scope::default()).map(|c| (c.project.as_str(), c.sha.as_str())), Some(("api", "a1")));
+
+        // A project read to its end lists everything; nothing waits to be read.
+        let web = Scope { project: Some("web".into()), ..Default::default() };
+        let (list, older) = shipped_list(&w, &web);
+        assert_eq!(list.iter().map(|c| c.sha.as_str()).collect::<Vec<_>>(), ["w1", "w2", "w3"]);
+        assert!(older.is_empty());
+
+        // Another project's commit from the edge's own second waits for the edge project's next page.
+        let w = world(vec![commit("web", "w-edge", 50, "")], Vec::new());
+        let (list, _) = shipped_list(&w, &Scope::default());
+        assert!(list.iter().all(|c| c.sha != "w-edge"));
+        assert!(list.iter().any(|c| c.sha == "a3"));
+
+        // A commit waiting to be pushed is listed under its branch, not here.
+        let ahead = Ahead { sha: "a1".into(), subject: String::new(), signed: true, at: SystemTime::UNIX_EPOCH };
+        let branch = Branch { upstream: "origin/main".into(), ahead: vec![ahead], ..Default::default() };
+        let w = world(Vec::new(), vec![Project { name: "api".into(), branch: Some(branch), ..Default::default() }]);
+        let (list, _) = shipped_list(&w, &Scope::default());
+        assert!(list.iter().all(|c| c.sha != "a1"));
+    }
 }

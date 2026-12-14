@@ -981,6 +981,23 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         }
     }
     w.shipped.sort_by_key(|c| std::cmp::Reverse(c.at));
+    // The history holds the task commits and the commits people made without a task, older ones too.
+    let plain: &[(u64, &str, &str, &str)] = &[
+        (2_400, "ledger", "Bump the Postgres driver to 1.14.2", "Sam Ortiz"),
+        (7_800, "atlas-api", "Merge the billing webhooks pull request", "Riley Chen"),
+        (40_000, "orbit-web", "Tighten the spacing on the invoice table", "Ana Silva"),
+        (130_000, "dispatch", "Rename the retry setting to max_attempts", "Sam Ortiz"),
+        (400_000, "atlas-api", "Update the API reference for v2.3", "Riley Chen"),
+        (1_500_000, "ledger", "Split the reports module", "Ana Silva"),
+        (2_600_000, "orbit-web", "Move the build to Vite 7", "Sam Ortiz"),
+        (4_000_000, "atlas-api", "Release v2.2.0", "Riley Chen"),
+    ];
+    w.history = w.shipped.clone();
+    for (secs, project, text, author) in plain {
+        let c = shipped(project, text, &sha(rng), ago(*secs));
+        w.history.push(Shipped { task: String::new(), author: author.to_string(), coauthors: Vec::new(), ..c });
+    }
+    w.history.sort_by_key(|c| std::cmp::Reverse(c.at));
     // A fork's finished tasks are committed in the fork and wait there to land, a few hours apart.
     // Their shas come from a generator of their own, so the rest of the simulation draws what it did.
     let forked = &mut Rng(0x9e37_79b9_7f4a_7c15);
@@ -1234,6 +1251,8 @@ impl Sim {
                     }
                     w.shipped.insert(0, Shipped { task: task.clone(), ..shipped(&project, &title, &tag, wall) });
                     w.shipped.truncate(120);
+                    w.history.insert(0, w.shipped[0].clone());
+                    w.history.truncate(160);
                     self.commits += 1;
                     let worker = finish_task(w, &project, &task);
                     let (id, next, total) = next_task(w, &project, worker, rng);
@@ -1982,6 +2001,7 @@ pub fn op_apply(w: &mut World, kind: OpKind, project: &str, target: &str, projec
                     let authored = waited.iter().find(|c| c.task == a.id).map_or(now, |c| c.authored);
                     let c = shipped(project, subject, sha, now);
                     w.shipped.insert(0, Shipped { task: a.id.clone(), authored, fork: Some(target.to_string()), ..c });
+                    w.history.insert(0, w.shipped[0].clone());
                 }
             }
             for assignment in fork.tasks {

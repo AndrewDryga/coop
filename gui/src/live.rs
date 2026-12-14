@@ -182,6 +182,12 @@ struct ProjectPart {
     /// Task commits in its forks that neither main nor the checkout's branch has.
     unlanded: Vec<Commit>,
     history_stale: bool,
+    /// The newest commits of the checkout's history, task commits or not, as far back as the
+    /// Review list has asked for. Read from `log_head`.
+    log: Vec<Commit>,
+    log_head: String,
+    /// The history goes back further than `log`.
+    log_more: bool,
 }
 
 struct Conn {
@@ -1023,6 +1029,19 @@ fn publish(parts: &Parts, w: &mut World) {
     };
     w.shipped = parts.projects.iter().flat_map(|p| p.commits.iter().map(move |c| shipped(p, c))).collect();
     w.shipped.sort_by_key(|item| std::cmp::Reverse(item.at));
+    // The history can hold thousands of commits, and the world is published on every change: it
+    // is built again only when a project's log changed.
+    use std::hash::{Hash, Hasher};
+    let mut key = std::hash::DefaultHasher::new();
+    for p in &parts.projects {
+        (&p.project.name, &p.log_head, p.log.len(), p.log_more).hash(&mut key);
+    }
+    let key = key.finish();
+    if key != w.history_key {
+        w.history = parts.projects.iter().flat_map(|p| p.log.iter().map(move |c| shipped(p, c))).collect();
+        w.history_more = parts.projects.iter().filter(|p| p.log_more).map(|p| p.project.name.clone()).collect();
+        w.history_key = key;
+    }
     // What waits in forks, with what each fork waits for as its card says it.
     w.unlanded = parts
         .projects
@@ -1300,22 +1319,49 @@ fn forks_from(workspaces: &[Value]) -> Vec<Fork> {
     forks
 }
 
+/// The task commits of the last 15 days in `head`, which may be a range.
 fn load_commits(git: &Path, path: &str, head: &str) -> Option<Vec<Commit>> {
+    read_log(git, path, &["--since=15 days ago", "--regexp-ignore-case", "--grep=^Coop-Task:"], head, true)
+}
+
+/// How many commits the Review list reads from a project's history at a time.
+const LOG_PAGE: usize = 60;
+
+/// Up to `count` commits of `head`'s history after its newest `skip`, task commits or not.
+fn load_log(git: &Path, path: &str, head: &str, skip: usize, count: usize) -> Option<Vec<Commit>> {
+    let (skip, count) = (format!("--skip={skip}"), format!("--max-count={count}"));
+    let mut commits = read_log(git, path, &[&skip, &count], head, false)?;
+    // The list shows each commit's totals only, and the world copies this list on every change.
+    for c in &mut commits {
+        c.changes = Vec::new();
+    }
+    Some(commits)
+}
+
+/// How many commits on top of `page`, the first page read after HEAD moved, are new, when the rest
+/// of the page is how the list read before begins. A list scrolled far back then keeps its place
+/// and costs one page to bring up to date. A rebase or a reset reads the list again from the top.
+fn new_on_top(page: &[Commit], before: &[Commit]) -> Option<usize> {
+    let at = page.iter().position(|c| Some(&c.sha) == before.first().map(|b| &b.sha))?;
+    let rest = &page[at..];
+    (rest.len() <= before.len() && rest.iter().zip(before).all(|(a, b)| a.sha == b.sha)).then_some(at)
+}
+
+fn read_log(git: &Path, path: &str, filter: &[&str], head: &str, tasks_only: bool) -> Option<Vec<Commit>> {
     // One header line per commit, marked so it cannot be mistaken for the
     // per-file counts that follow it.
     let format = "--format=%x1e%H%x1f%ct%x1f%s%x1f%(trailers:key=Coop-Task,valueonly,separator=%x20)%x1f%at%x1f%an\
                   %x1f%(trailers:key=Co-Authored-By,valueonly,separator=%x1d)";
-    let out = run(
-        git,
-        &["-C", path, "log", "--since=15 days ago", "--regexp-ignore-case", "--grep=^Coop-Task:", "--numstat", format, head, "--"],
-        None,
-    )?;
+    let mut args = vec!["-C", path, "log"];
+    args.extend_from_slice(filter);
+    args.extend(["--numstat", format, head, "--"]);
+    let out = run(git, &args, None)?;
     let mut commits: Vec<Commit> = Vec::new();
     let mut keep = false;
     for line in out.lines() {
         if let Some(header) = line.strip_prefix('\x1e') {
             let f: Vec<&str> = header.split('\x1f').collect();
-            keep = f.len() >= 7 && !f[3].trim().is_empty();
+            keep = f.len() >= 7 && (!tasks_only || !f[3].trim().is_empty());
             if !keep {
                 continue;
             }
@@ -1839,6 +1885,52 @@ pub fn refresh_worktree(path: &str) {
     }
 }
 
+/// The projects whose older commits are being read, by path, so a list held at its end asks once.
+static LOG_READING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Reads the next page of a project's older commits for the Review list. The window calls it
+/// while it draws, holding the world, so the parts are locked only in the thread: `Live::update`
+/// takes them in the other order.
+pub fn more_history(path: &str) {
+    let Some(live) = LIVE.get() else { return };
+    {
+        let mut reading = LOG_READING.lock().unwrap_or_else(|e| e.into_inner());
+        if reading.iter().any(|p| p == path) {
+            return;
+        }
+        reading.push(path.to_string());
+    }
+    let path = path.to_string();
+    std::thread::spawn(move || {
+        // Released however the thread ends, or the project would never read further this session.
+        struct Reading<'a>(&'a str);
+        impl Drop for Reading<'_> {
+            fn drop(&mut self) {
+                LOG_READING.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| p != self.0);
+            }
+        }
+        let _reading = Reading(&path);
+        let from = {
+            let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
+            parts.projects.iter().find(|p| p.project.path == path && p.log_more).map(|p| (p.log_head.clone(), p.log.len()))
+        };
+        if let Some((head, have)) = from {
+            match load_log(&live.git, &path, &head, have, LOG_PAGE + 1) {
+                Some(mut page) => live.update(|parts| {
+                    // HEAD moved or the list changed meanwhile: the page is dropped, and asked for again.
+                    if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path && p.log_head == head && p.log.len() == have) {
+                        p.log_more = page.len() > LOG_PAGE;
+                        page.truncate(LOG_PAGE);
+                        p.log.extend(page);
+                    }
+                }),
+                // The list asks again while it is held at its end: not sooner than this.
+                None => std::thread::sleep(Duration::from_secs(30)),
+            }
+        }
+    });
+}
+
 fn project_name(path: &str) -> String {
     Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string())
 }
@@ -1924,6 +2016,9 @@ fn projects_loop(live: Arc<Live>) {
                         commits: Vec::new(),
                         unlanded: Vec::new(),
                         history_stale: false,
+                        log: Vec::new(),
+                        log_head: String::new(),
+                        log_more: false,
                     });
                 }
             }
@@ -3821,6 +3916,7 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
             // The forks' commits main lacks, and what the last view of them depended on.
             let (mut forked, mut forks_seen) = (ForkCommits::default(), String::new());
             let mut releases = Releases::default();
+            let mut log_seen: Option<String> = None;
             while active.load(Ordering::Acquire) {
                 // HEAD on the first line, then every tag and remote branch, and last the branch HEAD
                 // is on: what the release states and the places depend on, in the one call that reads HEAD.
@@ -3831,6 +3927,30 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
                 // Diffing two weeks of commits costs seconds on a large repo. Still refresh
                 // periodically for the moving date cutoff and deepened shallow clones.
                 let reload = !last.as_ref().is_some_and(|(sha, at)| Some(sha) == head.as_ref() && at.elapsed() < Duration::from_secs(300));
+                // The Review list's commits, read again when HEAD moves. Shown at once: the reads
+                // below cost seconds on a large repository.
+                if let Some(sha) = head.as_ref().filter(|sha| log_seen.as_ref() != Some(*sha))
+                    && let Some(mut page) = load_log(&live.git, &path, sha, 0, LOG_PAGE + 1)
+                {
+                    log_seen = Some(sha.clone());
+                    live.update(|parts| {
+                        if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) {
+                            match new_on_top(&page, &p.log) {
+                                Some(new) => {
+                                    page.truncate(new);
+                                    page.append(&mut p.log);
+                                    p.log = page;
+                                }
+                                None => {
+                                    p.log_more = page.len() > LOG_PAGE;
+                                    page.truncate(LOG_PAGE);
+                                    p.log = page;
+                                }
+                            }
+                            p.log_head = sha.clone();
+                        }
+                    });
+                }
                 let commits = if reload { head.as_ref().and_then(|sha| load_commits(&live.git, &path, sha)) } else { None };
                 if !active.load(Ordering::Acquire) {
                     break;
@@ -4659,6 +4779,50 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The Review list reads every commit, a page at a time, and keeps each one's task trailer.
+    #[test]
+    fn the_history_log_pages_through_every_commit_and_keeps_task_trailers() {
+        let (dir, git) = scratch_repo("history-log");
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        git(&["add", "a.txt"]);
+        git(&["commit", "-q", "-m", "Add a", "-m", "Coop-Task: 2026-12-01-add-a"]);
+        for n in 2..=5 {
+            git(&["commit", "-q", "--allow-empty", "-m", &format!("Change {n}")]);
+        }
+        let head = git(&["rev-parse", "HEAD"]);
+        let (path, gitbin) = (dir.to_string_lossy().into_owned(), find("git"));
+        let first = load_log(&gitbin, &path, &head, 0, 3).unwrap();
+        assert_eq!(first.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), ["Change 5", "Change 4", "Change 3"]);
+        assert!(first.iter().all(|c| c.task.is_empty()));
+        let rest = load_log(&gitbin, &path, &head, 3, 3).unwrap();
+        assert_eq!(rest.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), ["Change 2", "Add a"]);
+        assert_eq!((rest[1].task.as_str(), rest[1].files, rest[1].added), ("2026-12-01-add-a", 1, 1));
+        assert!(rest[1].changes.is_empty(), "the list keeps totals only");
+        // The task list still reads only commits that close a task.
+        let tasks = load_commits(&gitbin, &path, &head).unwrap();
+        assert_eq!(tasks.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), ["Add a"]);
+        assert!(load_log(&gitbin, &path, "0000000000000000000000000000000000000000", 0, 3).is_none());
+
+        // After HEAD moves on, one page brings a list scrolled far back up to date.
+        let before: Vec<Commit> = first.iter().chain(&rest).cloned().collect();
+        git(&["commit", "-q", "--allow-empty", "-m", "Change 6"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        let page = load_log(&gitbin, &path, &head, 0, 3).unwrap();
+        assert_eq!(new_on_top(&page, &before), Some(1));
+        // A rebased or reset branch does not continue the list: it is read again.
+        git(&["reset", "-q", "--hard", "HEAD~2"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "Change 4 again"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        let page = load_log(&gitbin, &path, &head, 0, 3).unwrap();
+        assert_eq!(new_on_top(&page, &before), None);
+        assert_eq!(new_on_top(&page, &[]), None);
+        // A merge that brings older commits in reorders what follows the old head: read again.
+        let renamed = |c: &Commit, sha: &str| Commit { sha: sha.into(), ..c.clone() };
+        let merged = [renamed(&page[0], "m"), before[0].clone(), renamed(&page[0], "older"), before[1].clone()];
+        assert_eq!(new_on_top(&merged, &before), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn only_tags_named_as_a_version_are_releases_at_their_tagger_or_commit_time() {
         for name in ["v17.1.0", "2.0.0", "v3.0.0-rc.1", "1.2.3+build.7", "v1.0.0-alpha-2"] {
@@ -4931,6 +5095,9 @@ mod tests {
             unlanded: vec![],
             running: vec![],
             history_stale: false,
+            log: vec![],
+            log_head: String::new(),
+            log_more: false,
         };
         let live = Live {
             shared: Arc::new(Shared::default()),

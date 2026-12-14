@@ -68,8 +68,15 @@ review. Activity alone cannot establish that a fork answered a change request.
 
 The demo and live reader share `Fork::review_need` and `World::shipped_in`.
 Keep a reviewed assignment open in the parent until Merge. Only commits that
-close tasks belong in Shipped. A reply to a review can advance the branch
-without closing another task. Review reads the newest commit first. An active
+close tasks belong in `World::shipped`, which the figures count. A reply to a
+review can advance the branch without closing another task. Review's Shipped
+list reads `World::history` instead: every commit of each checkout's HEAD,
+60 at a time, with the Coop-Task trailer marking the ones that closed a task.
+The watcher reads it again when HEAD moves; `live::more_history` reads the next
+page when the list is drawn at its end. That call runs while the window holds
+the world lock, so it must not lock `Live::parts` on that thread: `Live::update`
+takes parts, then the world, and the window froze when both met. Look commits up
+with `World::commit`, which falls back from `shipped` to `history`. Review reads the newest commit first. An active
 check keeps its output, while a saved result for that commit supersedes the
 window's finished run for an older revision.
 
@@ -168,3 +175,4 @@ left to its checkout.
 - 2026-12-12 — checked wrap boundaries, drag capture and timeline waits against the GPUI and Coop readers.
 - 2026-12-12 — verified against the shared controls, GPUI event tests and a disposable CLI project.
 - 2026-12-13 — a task panel's Changes list scrolls in its card; `ScrollHandle::bounds_for_item` gives a row's laid-out place, so a check adds `offset()` before it clicks a row in a scrolled list.
+- 2026-12-14 — Shipped on Review reads the paged `World::history`; recorded the world-then-parts lock order a call from a page's render must respect.

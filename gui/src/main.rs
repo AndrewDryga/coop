@@ -675,7 +675,12 @@ fn main() {
                         }
                         Some(("branch", project)) => shell.open_branch(project, cx),
                         Some(("commit", project)) => {
-                            let sha = shell.shared().world.lock().ok().and_then(|w| w.shipped.iter().find(|c| c.project == project).map(|c| c.sha.clone()));
+                            let sha = shell
+                                .shared()
+                                .world
+                                .lock()
+                                .ok()
+                                .and_then(|w| w.shipped.iter().chain(&w.history).find(|c| c.project == project).map(|c| c.sha.clone()));
                             match sha {
                                 Some(sha) => shell.open_commit(project, &sha, cx),
                                 None => shell.go(Page::Review, cx),
