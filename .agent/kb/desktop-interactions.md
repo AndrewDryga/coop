@@ -131,7 +131,18 @@ patch id for the session, because after the merge the fork's range is empty. For
 go to `World::unlanded`, never `shipped`, so the figures count only landed work. A fork
 workspace that git cannot read is left out without a message.
 
+A release is a tag named as a semantic version. `Releases` in `watch_project` runs one `git
+for-each-ref refs/tags` only when the `rev-parse` refs output moves, and parses nothing when that
+listing is unchanged. for-each-ref takes `%1f`, not log's `%x1f`. An annotated tag's time is its
+tagger date and its commit is `%(*objectname)`; a lightweight tag uses the commit's own. Each
+release in the last 180 days gets one `rev-list --format` for its commits and distinct Coop-Task
+trailers since the release before it, kept by that pair of commits. The timeline draws a release
+line in the `under` layer from below its project's header row to its last row, and the labels in
+the header row merge with `merge_labels` when they would overlap. The self-test reads them from
+`timeline_releases` and the hovered tooltip from `release_card`.
+
 ## Changelog
+- 2026-12-14 — release lines: the tag reader, the per-pair counts, and the merged header labels.
 - 2026-12-14 — fork commits: the per-fork reader cached by HEAD and base, the patch-id match with main, and the dashed ring.
 - 2026-12-14 — landing on main: the reflog walk by patch id, and the ring, line and dot.
 - 2026-12-14 — commit tooltips: the cached release reader, the card and the hover check.

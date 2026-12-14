@@ -27,6 +27,8 @@ const ROW: f32 = 36.;
 const AHEAD: f64 = 0.6;
 /// The widest and narrowest the chart zooms: days before now.
 const SPAN: (f64, f64) = (0.2, 180.0);
+/// The space kept between two release labels in a header row.
+const LABEL_GAP: f32 = 6.;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -61,6 +63,30 @@ enum Line<'a> {
     /// The rest of a project, by what they wait for.
     Group(&'static str, usize),
     Task(Item<'a>),
+}
+
+/// About how wide a release label is: the tag, and "+N" when it stands for N more.
+fn label_width(name: &str, more: usize) -> f32 {
+    let text = if more > 0 { format!("{name} +{more}") } else { name.to_string() };
+    text.chars().count() as f32 * 6.2 + 14.
+}
+
+/// The release labels of one header row, each at its line, oldest first, gathered into groups
+/// that do not overlap. A group's label is its newest tag's, at that tag's line, so a tag joins
+/// the group before it when its own label would start inside that group's label.
+fn merge_labels(marks: &[(f32, &str)]) -> Vec<Vec<usize>> {
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for (k, (at, _)) in marks.iter().enumerate() {
+        if let Some(last) = groups.last_mut() {
+            let (newest, name) = marks[last[last.len() - 1]];
+            if *at < newest + label_width(name, last.len() - 1) + LABEL_GAP {
+                last.push(k);
+                continue;
+            }
+        }
+        groups.push(vec![k]);
+    }
+    groups
 }
 
 /// A day's filing time is not recorded, only its date: a task is drawn from that morning.
@@ -381,6 +407,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         closed_at.entry((c.project.as_str(), c.task.as_str())).or_insert(c.at);
     }
     let mut lines: Vec<Line> = Vec::new();
+    // Each project's header row, and how many rows it has under it.
+    let mut spans: Vec<(&Project, usize, usize)> = Vec::new();
     for p in projects {
         let visible: std::collections::HashSet<&str> = shown
             .iter()
@@ -491,6 +519,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 visible.contains(t.id.as_str()) && t.state != TaskState::Done && (t.run(&p.name, &w.runs).is_some() || t.worker.is_some())
             })
             .count();
+        spans.push((p, lines.len(), body.len()));
         lines.push(Line::Head(p, open, live));
         lines.extend(body);
     }
@@ -719,6 +748,21 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             0.022
         })));
     }
+    // Each release in view: a line through its own project's rows, from under its label in the
+    // project's header row. Labels that would overlap become one.
+    let release = alpha(theme::body(), 0.32);
+    let mut releases: HashMap<usize, Vec<(f32, Vec<&Tag>)>> = HashMap::new();
+    for (p, head, rows) in &spans {
+        let tags: Vec<(f32, &Tag)> =
+            p.releases.iter().map(|t| (x(day_frac(t.at)), t)).filter(|(at, _)| (0.0..=width).contains(at)).collect();
+        let (top, bottom) = (*head as f32 * ROW + 27., (head + 1 + rows) as f32 * ROW);
+        for (at, _) in &tags {
+            under = under.child(div().absolute().top(px(top)).h(px(bottom - top)).left(px(*at)).w(px(1.)).bg(release));
+        }
+        let marks: Vec<(f32, &str)> = tags.iter().map(|(at, t)| (*at, t.name.as_str())).collect();
+        let groups = merge_labels(&marks).into_iter().map(|g| (tags[g[g.len() - 1]].0, g.iter().map(|&k| tags[k].1).collect()));
+        releases.insert(*head, groups.collect());
+    }
     under = under
         .child(div().absolute().top_0().bottom_0().left(px(x(now))).w(px(1.5)).bg(alpha(theme::cyan(), 0.55)))
         .child(charts::joins(joins, ROW).absolute().size_full());
@@ -727,9 +771,11 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     // now is off to the left.
     let pinned = (x(now) + 14.).clamp(10., (width - 240.).max(10.));
     shell.timeline_marks.borrow_mut().clear();
+    shell.timeline_releases.borrow_mut().clear();
     let rows = lines.into_iter().enumerate().map(|(i, line)| match line {
         Line::Head(p, open, live) => div()
             .id(("timeline-head", i))
+            .relative()
             .h(px(ROW))
             .flex_none()
             .flex()
@@ -751,6 +797,35 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         chip(("fork-drop", i * 64 + k), f.name.clone()).on_drop(cx.listener(move |this, d: &DragRow, _, cx| this.drop_on_fork(d, &name, running, cx)))
                     }))
                     .child(chip(("fork-drop-new", i), "a new fork".to_string()).on_drop(cx.listener(|this, d: &DragRow, _, cx| this.run_task(&d.project, &d.id, true, cx))))
+            })
+            // The project's release labels, over the chart, each at its line. A merged label's
+            // tooltip lists its tags, newest first.
+            .when_some(releases.get(&i), |d, groups| {
+                let labels = groups.iter().enumerate().map(|(k, (at, tags))| {
+                    let newest = tags[tags.len() - 1];
+                    shell.timeline_releases.borrow_mut().push((i, *at, newest.name.clone(), tags.len() - 1));
+                    div()
+                        .id(("release", i * 64 + k))
+                        .absolute()
+                        .top(px(9.))
+                        .left(px(*at))
+                        .h(px(18.))
+                        .px(px(6.))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .rounded_r(px(4.))
+                        .border_1()
+                        .border_color(release)
+                        .bg(theme::bg())
+                        .text_size(px(10.5))
+                        .text_color(theme::body())
+                        .whitespace_nowrap()
+                        .tooltip(lines_tip(tags.iter().rev().map(|t| t.says()).collect(), shell.release_card.clone()))
+                        .child(newest.name.clone())
+                        .when(tags.len() > 1, |d| d.child(div().text_color(theme::muted()).child(format!("+{}", tags.len() - 1))))
+                });
+                d.child(div().absolute().top_0().bottom_0().left(px(titles)).right_0().overflow_hidden().children(labels))
             }),
         Line::Run(r, count) => {
             let name = match r.kind {
@@ -1181,6 +1256,20 @@ pub const RANGES: [(&str, u32); 3] = [("24h", 1), ("7d", 7), ("30d", 30)];
 /// A range's chip id.
 pub fn range_id(days: u32) -> SharedString {
     SharedString::from(format!("range-{days}"))
+}
+
+#[test]
+fn release_labels_that_would_overlap_merge_into_the_newest() {
+    let width = label_width("v1.0.0", 0) + LABEL_GAP;
+    // Apart: two labels. Close: one, and a third close to that one joins it too.
+    assert_eq!(merge_labels(&[(10., "v1.0.0"), (10. + width, "v1.1.0")]), vec![vec![0], vec![1]]);
+    assert_eq!(merge_labels(&[(10., "v1.0.0"), (10. + width - 1., "v1.1.0")]), vec![vec![0, 1]]);
+    let more = label_width("v1.1.0", 1) + LABEL_GAP;
+    let three = [(10., "v1.0.0"), (20., "v1.1.0"), (20. + more - 1., "v1.2.0"), (300., "v2.0.0")];
+    assert_eq!(merge_labels(&three), vec![vec![0, 1, 2], vec![3]]);
+    // A group's label grows with its "+N", and the next tag is measured against that.
+    assert!(label_width("v1.1.0", 1) > label_width("v1.1.0", 0));
+    assert!(merge_labels(&[]).is_empty());
 }
 
 #[test]

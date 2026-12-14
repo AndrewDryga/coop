@@ -299,6 +299,16 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
                 vec![(".agent/tasks".into(), true)]
             },
             checks: demo_checks(name),
+            // Two releases on one day, close enough on the timeline to share a label. The
+            // commits older than the second say they are in it.
+            releases: if *name == "atlas-api" {
+                vec![
+                    Tag { name: "v2.2.1".into(), at: ago(2 * 86_400 + 4 * 3600), counts: Some((4, 2)) },
+                    Tag { name: "v2.3.0".into(), at: ago(2 * 86_400), counts: Some((11, 7)) },
+                ]
+            } else {
+                Vec::new()
+            },
             loaded: true,
             ..Default::default()
         };

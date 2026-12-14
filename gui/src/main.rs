@@ -2734,6 +2734,26 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     }
     snap(cx, "fork-commit-tip");
     let waits = window.update(cx, |shell, _, _| shell.commit_card.borrow().clone()).ok().flatten();
+    // The demo's two releases, hours apart, are two lines under one label in their project's header row.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.scroll("timeline").handle.set_offset(point(px(0.), px(0.)));
+        shell.release_card.replace(None);
+        cx.notify();
+    });
+    send(cx, vec![]);
+    let label = window.update(cx, |shell, _, _| {
+        let (rows, area) = (shell.scroll("timeline").handle, shell.timeline_box.get());
+        let (row, x, ..) = shell.timeline_releases.borrow().first().cloned()?;
+        Some(point(area.origin.x + px(x + 14.), rows.bounds().origin.y + rows.offset().y + px(row as f32 * 36. + 18.)))
+    }).ok().flatten();
+    if let Some(position) = label {
+        send(cx, vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() })]);
+        cx.background_executor().timer(Duration::from_millis(900)).await;
+        send(cx, vec![]);
+    }
+    snap(cx, "release-tip");
+    let merged = window.update(cx, |shell, _, _| shell.timeline_releases.borrow().iter().any(|r| r.2 == "v2.3.0" && r.3 == 1));
+    let released = window.update(cx, |shell, _, _| shell.release_card.borrow().clone()).ok().flatten();
     let _ = window.update(cx, |shell, _, cx| {
         shell.task_group = model::TaskGroup::State;
         (shell.page, shell.scope) = (page, scope.clone());
@@ -2753,6 +2773,12 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         waits.as_ref().is_some_and(|c| c.shipped.first().is_some_and(|s| s.starts_with("In fork ") && s.ends_with(", not landed"))),
     );
     if waits.is_none() { println!("      at {ring:?}"); }
+    check(
+        "close releases are lines under one label whose tooltip lists each tag, newest first",
+        merged.unwrap_or(false)
+            && released.as_ref().is_some_and(|l| l.len() == 2 && l[0].starts_with("v2.3.0 · ") && l[1].starts_with("v2.2.1 · ")),
+    );
+    if released.is_none() { println!("      at {label:?}"); }
     // A reply written under an agent's note goes out with the next message to that agent.
     let _ = window.update(cx, |shell, _, cx| {
         shell.show_agent("atlas-api", cx);

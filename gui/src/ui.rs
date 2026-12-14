@@ -588,6 +588,11 @@ pub struct Shell {
     pub timeline_marks: RefCell<Vec<(usize, Option<f32>, Option<f32>, bool)>>,
     /// The card the last commit tooltip showed.
     pub commit_card: Rc<RefCell<Option<CommitCard>>>,
+    /// Each release label on the timeline as last drawn: its project's header row, where its line
+    /// is, and the newest tag with how many more it holds.
+    pub timeline_releases: RefCell<Vec<(usize, f32, String, usize)>>,
+    /// The lines the last release tooltip showed.
+    pub release_card: Rc<RefCell<Option<Vec<String>>>>,
     /// Where the timeline's chart is on screen, as last drawn.
     pub timeline_box: Rc<Cell<Bounds<Pixels>>>,
     /// A drag over the chart: where it began, the pan it began from, and where the pointer last was.
@@ -1113,6 +1118,8 @@ impl Shell {
             timeline_starts: RefCell::new(HashMap::new()),
             timeline_marks: RefCell::new(Vec::new()),
             commit_card: Rc::new(RefCell::new(None)),
+            timeline_releases: RefCell::new(Vec::new()),
+            release_card: Rc::new(RefCell::new(None)),
             timeline_box: Rc::new(Cell::new(Bounds::default())),
             timeline_drag: None,
             timeline_moved: false,
@@ -11457,6 +11464,23 @@ pub fn commit_tip(c: &Shipped, seen: Rc<RefCell<Option<CommitCard>>>) -> impl Fn
         let card = c.card();
         *seen.borrow_mut() = Some(card.clone());
         cx.new(|_| CommitTip(subject.clone(), card)).into()
+    }
+}
+
+struct LinesTip(Vec<String>);
+
+impl Render for LinesTip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        tip_frame().max_w(px(420.)).flex().flex_col().children(self.0.iter().map(|l| div().whitespace_nowrap().child(l.clone())))
+    }
+}
+
+/// What to pass to `.tooltip(..)` for a few lines of plain text. `seen` keeps them for the
+/// window's self-test.
+pub fn lines_tip(lines: Vec<String>, seen: Rc<RefCell<Option<Vec<String>>>>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |_, cx| {
+        *seen.borrow_mut() = Some(lines.clone());
+        cx.new(|_| LinesTip(lines.clone())).into()
     }
 }
 

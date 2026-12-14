@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **The desktop timeline marks each release.** A line at each release tag runs through its project's rows, labelled in the project's header row; close releases share one label, and its tooltip gives each tag's date and time and its commits and tasks since the previous release.
 - **Coop removes task-lease records of deleted repositories.** Once a day, the task-lease records of task queues whose repository has been deleted are removed.
 - **Discarding a session removes its fork's lock file.** Coop also removes unused fork lock files and fork-record folders that hold nothing, once a day.
 - **Coop keeps fewer hidden-files records.** A launch that hides no files keeps no hidden-files record, and Coop now removes, once a day, the hidden-files records and service approvals of checkouts that have been gone for 30 days.

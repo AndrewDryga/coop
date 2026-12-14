@@ -1398,6 +1398,102 @@ fn release_states(git: &Path, path: &str, head: &str, shas: &[String]) -> HashMa
     states
 }
 
+/// How far back a release gets its commit and task counts: the timeline's widest zoom.
+const RELEASES_COUNTED: Duration = Duration::from_secs(180 * 86_400);
+
+/// A semantic version, with or without a leading "v": 17.1.0, v3.0.0-rc.1, 2.0.0+build.5.
+fn is_release(name: &str) -> bool {
+    let name = name.strip_prefix('v').unwrap_or(name);
+    let (rest, build) = name.split_once('+').map_or((name, None), |(r, b)| (r, Some(b)));
+    let (core, pre) = rest.split_once('-').map_or((rest, None), |(c, p)| (c, Some(p)));
+    let ids = |s: &str| s.split('.').all(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
+    let parts: Vec<&str> = core.split('.').collect();
+    parts.len() == 3
+        && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+        && pre.is_none_or(ids)
+        && build.is_none_or(ids)
+}
+
+/// The release tags in `git for-each-ref refs/tags` output, oldest first: name, when it was cut
+/// (an annotated tag's tagger date, else its commit's time) and the commit it names.
+fn release_tags(out: &str) -> Vec<(String, SystemTime, String)> {
+    let mut tags = Vec::new();
+    for line in out.lines() {
+        let f: Vec<&str> = line.split('\x1f').collect();
+        let [refname, kind, tagged, peeled_at, committed, object, peeled_kind, peeled] = f[..] else { continue };
+        let Some(name) = refname.strip_prefix("refs/tags/").filter(|n| is_release(n)) else { continue };
+        // An annotated tag names its commit through the tag object.
+        let (commit, at) = match kind {
+            "commit" => (object, committed),
+            "tag" if peeled_kind == "commit" => (peeled, if tagged.is_empty() { peeled_at } else { tagged }),
+            _ => continue,
+        };
+        let Ok(secs) = at.trim().parse::<u64>() else { continue };
+        tags.push((name.to_string(), SystemTime::UNIX_EPOCH + Duration::from_secs(secs), commit.to_string()));
+    }
+    tags.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    tags
+}
+
+/// The commits in `from..to`, or all of `to` with no release before it, and how many distinct
+/// Coop-Task trailers they carry.
+fn release_counts(git: &Path, path: &str, from: Option<&str>, to: &str) -> Option<(u32, u32)> {
+    let not = from.map(|f| format!("^{f}"));
+    let mut args = vec!["-C", path, "rev-list", "--format=%x1e%(trailers:key=Coop-Task,valueonly,separator=%x1f)", to];
+    args.extend(not.as_deref());
+    args.push("--");
+    let out = run(git, &args, None)?;
+    // Each commit is a "commit <sha>" line, then its trailers on a line of their own.
+    let commits = out.lines().filter(|l| l.starts_with("commit ")).count() as u32;
+    let tasks: HashSet<&str> =
+        out.lines().filter_map(|l| l.strip_prefix('\x1e')).flat_map(|v| v.split('\x1f')).map(str::trim).filter(|v| !v.is_empty()).collect();
+    Some((commits, tasks.len() as u32))
+}
+
+/// A project's release tags, read again only when the tags have changed, and the counts of each
+/// recent release, kept by the pair of commits they were counted between.
+#[derive(Default)]
+struct Releases {
+    listed: Option<String>,
+    counted: HashMap<(Option<String>, String), (u32, u32)>,
+}
+
+impl Releases {
+    /// One `for-each-ref`, and one `rev-list` for each recent release not counted yet. The tags,
+    /// when they changed since the last read.
+    fn read(&mut self, git: &Path, path: &str) -> Option<Vec<Tag>> {
+        let format = "--format=%(refname)%1f%(objecttype)%1f%(taggerdate:unix)%1f%(*committerdate:unix)%1f%(committerdate:unix)\
+                      %1f%(objectname)%1f%(*objecttype)%1f%(*objectname)";
+        let out = run(git, &["-C", path, "for-each-ref", format, "refs/tags"], None)?;
+        if self.listed.as_ref() == Some(&out) {
+            return None;
+        }
+        let found = release_tags(&out);
+        let recent = SystemTime::now() - RELEASES_COUNTED;
+        let (mut counted, mut failed) = (HashMap::new(), false);
+        let mut tags = Vec::new();
+        for (k, (name, at, commit)) in found.iter().enumerate() {
+            let before = k.checked_sub(1).map(|b| found[b].2.clone());
+            let key = (before, commit.clone());
+            let counts = if *at < recent {
+                None
+            } else if let Some(c) = self.counted.get(&key) {
+                Some(*c)
+            } else {
+                release_counts(git, path, key.0.as_deref(), commit)
+            };
+            match counts {
+                Some(c) => _ = counted.insert(key, c),
+                None => failed |= *at >= recent,
+            }
+            tags.push(Tag { name: name.clone(), at: *at, counts });
+        }
+        // A count that failed is asked for again on the next pass.
+        (self.listed, self.counted) = (Some(out).filter(|_| !failed), counted);
+        Some(tags)
+    }
+}
+
 /// The main branch: the target of origin/HEAD, else the local main, else master.
 fn main_branch(git: &Path, path: &str) -> Option<String> {
     let wanted = ["refs/remotes/origin/HEAD", "refs/heads/main", "refs/heads/master"];
@@ -3724,6 +3820,7 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
             let (mut landings, mut placed) = (Landings::default(), HashMap::new());
             // The forks' commits main lacks, and what the last view of them depended on.
             let (mut forked, mut forks_seen) = (ForkCommits::default(), String::new());
+            let mut releases = Releases::default();
             while active.load(Ordering::Acquire) {
                 // HEAD on the first line, then every tag and remote branch, and last the branch HEAD
                 // is on: what the release states and the places depend on, in the one call that reads HEAD.
@@ -3739,6 +3836,8 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
                     break;
                 }
                 let moved = refs.is_some() && refs != refs_seen;
+                // The tags are among the refs, so they can only have changed when the refs moved.
+                let tags = if moved { releases.read(&live.git, &path) } else { None };
                 let landed = landings.read(&live.git, &path);
                 if (reload || moved || landed) && let (Some(head), Some(branch)) = (&head, &branch) {
                     let listed: Vec<(String, SystemTime)> = match &commits {
@@ -3776,7 +3875,7 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
                 if reload {
                     last = commits.as_ref().and(head).map(|sha| (sha, Instant::now()));
                 }
-                if reload || moved || landed || forks_moved {
+                if reload || moved || landed || forks_moved || tags.is_some() {
                     live.update(|parts| {
                         if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) {
                             if reload {
@@ -3794,6 +3893,9 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
                                 c.fork = view.from.get(&c.sha).cloned();
                             }
                             p.unlanded = view.unlanded;
+                            if let Some(tags) = tags {
+                                p.project.releases = tags;
+                            }
                         }
                     });
                 }
@@ -4554,6 +4656,64 @@ mod tests {
         let s = states(&head);
         assert_eq!((s.get(&shas[1]), s.get(&shas[0])), (Some(&Release::Pushed), Some(&Release::NotPushed)));
         assert_eq!(s.get(&shas[3]), Some(&Release::In("v1.0".into())));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_tags_named_as_a_version_are_releases_at_their_tagger_or_commit_time() {
+        for name in ["v17.1.0", "2.0.0", "v3.0.0-rc.1", "1.2.3+build.7", "v1.0.0-alpha-2"] {
+            assert!(is_release(name), "{name}");
+        }
+        for name in ["nightly", "v1.2", "v1.2.3.4", "release-1.2.3", "v1.2.3-", "v1.2.x", "vv1.2.3", "1.2.3-rc..1"] {
+            assert!(!is_release(name), "{name}");
+        }
+        let line = |f: [&str; 8]| f.join("\x1f");
+        let out = [
+            // Annotated: the tagger date, and the commit the tag object names.
+            line(["refs/tags/v1.1.0", "tag", "300", "200", "", "t1", "commit", "c2"]),
+            // Lightweight: the commit's own time.
+            line(["refs/tags/v1.0.0", "commit", "", "", "100", "c1", "", ""]),
+            line(["refs/tags/nightly", "commit", "", "", "400", "c3", "", ""]),
+            // A tag without a tagger falls back to its commit's time; a tag of a tree is not a release.
+            line(["refs/tags/2.0.0", "tag", "", "250", "", "t2", "commit", "c4"]),
+            line(["refs/tags/v9.9.9", "tag", "500", "", "", "t3", "tree", "x"]),
+        ]
+        .join("\n");
+        let at = |s: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
+        assert_eq!(
+            release_tags(&out),
+            vec![("v1.0.0".into(), at(100), "c1".into()), ("2.0.0".into(), at(250), "c4".into()), ("v1.1.0".into(), at(300), "c2".into())]
+        );
+    }
+
+    #[test]
+    fn a_release_counts_its_commits_and_tasks_since_the_release_before_it() {
+        let (dir, git) = scratch_repo("releases");
+        let commit = |subject: &str, task: Option<&str>| {
+            let body = task.map(|t| format!("Coop-Task: {t}")).unwrap_or_default();
+            git(&["commit", "-q", "--allow-empty", "-m", subject, "-m", &body]);
+        };
+        commit("One", Some("t1"));
+        commit("Two", None);
+        git(&["tag", "v1.0.0"]);
+        commit("Three", Some("t2"));
+        commit("Four", Some("t3"));
+        commit("Five", Some("t2"));
+        git(&["tag", "-a", "v1.1.0", "-m", "Release"]);
+        git(&["tag", "nightly"]);
+        let (path, gitbin) = (dir.to_string_lossy().into_owned(), find("git"));
+        let mut releases = Releases::default();
+        let tags = releases.read(&gitbin, &path).unwrap();
+        let named: Vec<(&str, Option<(u32, u32)>)> = tags.iter().map(|t| (t.name.as_str(), t.counts)).collect();
+        assert_eq!(named, vec![("v1.0.0", Some((2, 1))), ("v1.1.0", Some((3, 2)))]);
+        // Unchanged tags are not read again; a new one is, and keeps the earlier counts.
+        assert!(releases.read(&gitbin, &path).is_none());
+        commit("Six", Some("t4"));
+        git(&["tag", "v1.2.0"]);
+        let tags = releases.read(&gitbin, &path).unwrap();
+        assert_eq!(tags.iter().map(|t| t.counts).collect::<Vec<_>>(), vec![Some((2, 1)), Some((3, 2)), Some((1, 1))]);
+        assert!(tags[1].says().starts_with("v1.1.0 · ") && tags[1].says().ends_with(" · 3 commits, 2 tasks"), "{}", tags[1].says());
+        assert!(tags[2].says().ends_with(" · 1 commit, 1 task"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

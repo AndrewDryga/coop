@@ -714,6 +714,8 @@ pub struct Project {
     /// The checks coop runs before a fork merges, in order (`checks.list` in `coop status
     /// --json`), none run yet. Empty when none are set.
     pub checks: Vec<Check>,
+    /// Its release tags, oldest first.
+    pub releases: Vec<Tag>,
     pub loaded: bool,
 }
 
@@ -1193,6 +1195,27 @@ pub enum Release {
     In(String),
     Pushed,
     NotPushed,
+}
+
+/// A release: a tag named as a semantic version, and when it was cut.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tag {
+    pub name: String,
+    pub at: SystemTime,
+    /// Its commits and distinct Coop-Task trailers since the release tag before it, once counted.
+    pub counts: Option<(u32, u32)>,
+}
+
+impl Tag {
+    /// "v17.1.0 · Sat Dec 13, 22:29 · 23 commits, 14 tasks".
+    pub fn says(&self) -> String {
+        let mut line = format!("{} · {}", self.name, weekday_time(self.at));
+        if let Some((commits, tasks)) = self.counts {
+            let s = |n: u32| if n == 1 { "" } else { "s" };
+            line += &format!(" · {commits} commit{}, {tasks} task{}", s(commits), s(tasks));
+        }
+        line
+    }
 }
 
 /// The three files with the most changed lines, in that order.
