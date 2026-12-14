@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- The desktop app's sidebar marks **Network** with **Approve** while a project's network access waits for approval.
 - The desktop app's setup page builds a project's sandbox by itself as soon as the project's files are there and Coop's own image is built, also for a project with its own Dockerfile. Before, such a project waited for **Prepare now** unless the page had written its files.
 - The desktop app's setup page no longer shows the **Super agent** tab of another project beside its build and sign-in tabs.
 - The desktop app opens a project's setup page again when it was closed with that page open. Finished steps show as done, and a build the quit stopped starts again. Before, the next start showed the welcome page or the project list, and a project whose files were written skipped the rest of its setup.

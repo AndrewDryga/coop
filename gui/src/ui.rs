@@ -9986,7 +9986,21 @@ impl Shell {
             let live = theme::success().opacity(beat);
             let mut figure = String::new();
             let (parts, number, wants): (Vec<(u32, Hsla)>, u32, bool) = match page {
-                Page::Overview | Page::Network => (Vec::new(), 0, false),
+                Page::Overview => (Vec::new(), 0, false),
+                Page::Network => {
+                    // Network access a project asks for and nobody has approved yet: its agents
+                    // do not start until someone does, so the page that approves it says so.
+                    let asks = w
+                        .projects
+                        .iter()
+                        .filter(|p| self.scope.has_project(&p.name))
+                        .filter(|p| p.policy.as_ref().is_some_and(|policy| policy.pending.is_some()))
+                        .count();
+                    if asks > 0 {
+                        figure = "Approve".into();
+                    }
+                    (Vec::new(), asks as u32, true)
+                }
                 Page::Needs => (Vec::new(), waiting as u32, true),
                 Page::Tasks => (vec![(queue[0], live), (queue[1], theme::amber()), (queue[2], theme::white(0.22))], open, false),
                 Page::Review => {
