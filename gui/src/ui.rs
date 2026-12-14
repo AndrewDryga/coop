@@ -2098,6 +2098,11 @@ impl Shell {
         if !self.remember {
             return;
         }
+        // A project's setup is open: narrowing to the project of the last window would close it,
+        // in the middle of a build or a sign-in. What the person opened now wins.
+        if self.setup.is_some() {
+            self.restore_project = None;
+        }
         if let Some((project, asked)) = self.restore_project.clone() {
             let listed = {
                 let shared = self.shared().clone();
@@ -2487,6 +2492,27 @@ impl Shell {
     }
 
     /// Resolve the checkout again on click. A fork can disappear while a hint is visible.
+    /// Removes a checkout's network approval marker that coop can no longer check, because the
+    /// state it names is gone, and opens the review of the project's network access. coop leaves
+    /// the removal to a person, so this runs only on a press.
+    pub fn renew_network_approval(&mut self, origin: &str, dir: &str, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo {
+            return self.say("Simulated data. On this Mac it would remove the old approval and open the review", cx);
+        }
+        let marker = std::path::Path::new(dir).join(".coop-network-approval");
+        // Only the file coop writes there: a folder or a link in its place is not removed.
+        match std::fs::symlink_metadata(&marker) {
+            Ok(meta) if meta.is_file() => {
+                if let Err(err) = std::fs::remove_file(&marker) {
+                    return self.warn(format!("Could not remove {}: {err}", marker.display()), cx);
+                }
+            }
+            Ok(_) => return self.warn(format!("{} is not a file. Look at it before removing it.", marker.display()), cx),
+            Err(_) => {}
+        }
+        self.run_coop_fix(origin, dir, &["coop".to_string(), "approve".to_string()], cx);
+    }
+
     pub fn run_coop_fix(&mut self, origin: &str, dir: &str, argv: &[String], cx: &mut Context<Self>) {
         let Some(project) = self.action_project(origin, dir) else {
             return self.warn("That checkout is no longer available.", cx);

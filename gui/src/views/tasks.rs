@@ -4756,14 +4756,19 @@ pub fn coop_command(text: &str, dir: &str) -> Option<Vec<String>> {
 /// The same fork conversation appears in both Tasks and Review. It starts
 /// in the parent, but even a bare command in its messages belongs to the fork.
 pub fn thread_command<'a>(w: &'a World, spec: &'a crate::acp::Spec, text: &str) -> Option<(&'a str, Vec<String>)> {
-    let dir = match spec.argv.as_slice() {
+    let dir = thread_checkout(w, spec)?;
+    Some((dir, coop_command(text, dir)?))
+}
+
+/// The checkout a thread's agent runs in: its project's folder, or its fork's.
+fn thread_checkout<'a>(w: &'a World, spec: &'a crate::acp::Spec) -> Option<&'a str> {
+    match spec.argv.as_slice() {
         [coop, fork, name, acp, ..] if coop == "coop" && fork == "fork" && acp == "acp" => {
             let project = w.projects.iter().find(|p| p.path == spec.dir)?;
-            project.forks.iter().find(|f| f.name == *name && !f.path.is_empty())?.path.as_str()
+            Some(project.forks.iter().find(|f| f.name == *name && !f.path.is_empty())?.path.as_str())
         }
-        _ => &spec.dir,
-    };
-    Some((dir, coop_command(text, dir)?))
+        _ => Some(&spec.dir),
+    }
 }
 
 pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread>, blocked: bool, cx: &mut Context<Shell>) -> Div {
@@ -5131,6 +5136,20 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
             }
             _ => out.child(doing(theme::success(), "Thinking".into(), false)),
         },
+        // coop wrote the approval in this checkout when its state folder still existed. It cannot
+        // check it now, and leaves removing it to a person: here that is one press.
+        State::Failed(why) if why.contains("network approval marker") && thread_checkout(w, &thread.spec).is_some() => {
+            let (origin, dir) = (thread.spec.dir.clone(), thread_checkout(w, &thread.spec).unwrap_or_default().to_string());
+            let said = "Coop approved this project's network access before, and the record of that approval is gone, \
+                        as after Coop's state folder was removed or the project was copied. Review the access again to start agents here.";
+            out.child(notice(Tone::Warn, "This project's network approval has to be renewed", said)).child(
+                div().flex().child(
+                    button("renew-approval", "Remove the old approval and review again", true)
+                        .tooltip(tip("Removes .coop-network-approval in this checkout, then opens what waits for your approval."))
+                        .on_click(cx.listener(move |this, _, _, cx| this.renew_network_approval(&origin, &dir, cx))),
+                ),
+            )
+        }
         State::Failed(why) => out.child(notice(Tone::Fail, "The agent stopped", why)),
         State::Off | State::Waiting => out,
     }

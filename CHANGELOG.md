@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- The desktop app keeps a project's setup page open when the project of the last window is listed. Before, the app narrowed to that project a few seconds after the start and closed the setup page in the middle of a build.
+- When a project's network approval can no longer be checked, as after Coop's state folder was removed, an agent's conversation in the desktop app says so with **Remove the old approval and review again**. Before, it showed coop's error with the commands to type.
 - The desktop app's agent menu shows the agents each preset runs. One with no account signed in is marked in yellow, and its preset cannot be chosen until every agent it names is signed in: pressing it opens **Accounts**.
 - When the desktop app's setup page opens the project, it closes the tabs of its builds that worked. A build that failed keeps its tab.
 - The desktop app's setup page builds a new project's sandbox by itself once its files are written, and marks **Project sandbox** done when the images are already built. A project that brought its own Dockerfile still waits for **Prepare now**, because the build runs that file. A project Coop already set up shows **Project files** as done with nothing to look at.
