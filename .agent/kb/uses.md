@@ -2,7 +2,7 @@
 name: uses
 description: how uses: resolves another project's dev server on the host, where its per-machine state lives, and what coop approve records for it
 subsystem: box/services
-sources: [internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go, internal/box/uses_network.go, internal/networkgateway/uses_routes.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/filesystem_execution.go, internal/box/project_mcp.go]
+sources: [internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go, internal/box/uses_network.go, internal/networkgateway/uses_routes.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/filesystem_execution.go, internal/box/project_mcp.go, internal/box/fork_approvals.go]
 updated: 2026-12-14
 ---
 `uses:` (consumer) and named `serve.ports` / `provides:` (producer) are parsed in
@@ -22,7 +22,11 @@ for this. Values never need the producer to run: a port's URL is
 Per-machine state is one JSON file per consumer checkout at
 `$XDG_STATE_HOME/coop/uses/<sha256(path)>.json`: `overrides`, `approved` (nil = never reviewed),
 `started`, and `mcp` (the digest of the approved `mcp:` servers, `box/project_mcp.go`; see
-[[mcp-authority-projection]]). It is outside the repository, so a box can't write it. `UseGrant` is what
+[[mcp-authority-projection]]). It is outside the repository, so a box can't write it. Fork
+creation (`box.SnapshotForkApprovals` → `snapshotForkUses`) copies the parent's record to the fork's
+path once, minus `started` (those producers stay the parent's to stop); `ports_approved` stays, so
+the fork's restart offer compares real approval times. A parent with no record removes any file at
+the fork's path, and `RetireForkApprovals` removes the fork's on `coop fork rm`/merge cleanup. `UseGrant` is what
 `coop approve` compares: name, repo, resolved location, start, in_loops and sorted host ports.
 `approveProject` asks about uses first, then runs the network review; an unresolvable dependency
 is returned after the network review so it never blocks that one. `coop approve --json` /
@@ -59,8 +63,9 @@ still has its start token (`startedByUp`) and `StartedProducer.StartedAt` predat
 has no record, so it is never offered.
 
 Environment (`internal/box/uses_env.go`): `box.Run` resolves `ResolveUsesEnvironment(policyRepo)`
-once, right after the project loads (never for a controller job or a handshake), so a fork uses the
-main checkout's overrides and approval. A pending approval or a resolve error is a warning and an
+once, right after the project loads (never for a controller job or a handshake). An ordinary fork
+run is its own policy repo, so it reads the fork's record, which starts as the creation-time copy
+of the main checkout's; `path:` resolves against the fork's folder. A pending approval or a resolve error is a warning and an
 empty environment: a run is never refused over uses. The variables reach the box as `-e`, and the
 services through a context value (`WithUsesEnvironment`) that `startServicesFileOnce` turns into
 one more Compose override; `coop up` sets the same value on `LockComposeStart`'s context. Values
@@ -110,6 +115,9 @@ under `uses` on every workspace (forkctl `usesValues`), only when `services` is 
 runs git on each producer.
 
 ## Changelog
+- 2026-12-14 — a new fork copies the parent's uses state record (overrides, grants,
+  ports_approved, mcp digest; not started) at creation; fork removal deletes it
+  (2026-12-14-give-a-new-fork-the-parent-s-uses-and-mcp-approv).
 - 2026-12-14 — the state file also records the approved `mcp:` digest; `coop approve` asks about
   mcp: after uses:, and `approveWithoutTerminal` refuses while either is pending.
 - 2026-12-14 — ready_timeout, the wait counted from the dev server's launch and extended by output,

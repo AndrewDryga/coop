@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/egress"
@@ -200,6 +201,110 @@ func TestForkRefusedLoopListing(t *testing.T) {
 	})
 	if !strings.Contains(listing, "networked · stopped") || !strings.Contains(listing, reason) || strings.Contains(listing, "networked · idle") {
 		t.Errorf("fork ls does not show the stopped fork and its approval refusal:\n%s", listing)
+	}
+}
+
+// A new fork takes the parent's uses: and mcp: approvals once, at creation, under its own path, but
+// not the producers the parent's coop up started, and not an approval the parent makes later. The
+// approvals cover what was reviewed, so a fork whose project.yaml differs asks again.
+func TestForkApprovalSnapshotCopiesUsesAndMCP(t *testing.T) {
+	const yaml = "uses:\n  api:\n    repo: github.com/acme/api\n    env:\n      API_URL: api\n" +
+		"mcp:\n  docs:\n    command: docs-mcp\n    env: {ROOT: /docs}\n"
+	for _, isolated := range []bool{false, true} {
+		boundary := "ordinary"
+		if isolated {
+			boundary = "isolated"
+		}
+		t.Run(boundary, func(t *testing.T) {
+			ctx := context.Background()
+			repo := initRepo(t)
+			writeProjectYAML(t, repo, yaml)
+			commitForkNetworkPreflightFixture(t, repo)
+			forkNetworkPreflightApp(t, repo) // a private state and config home
+			producer, err := box.ResolveRepo(initRepo(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			git(t, producer, "remote", "add", "origin", "git@github.com:acme/api.git")
+			writeProjectYAML(t, producer, "serve:\n  ports:\n    - {port: 5173, name: api}\n")
+			parent, err := box.ResolveRepo(repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := box.SetUsesOverride(parent, "api", "", producer); err != nil {
+				t.Fatal(err)
+			}
+			pending := func(checkout string) (uses, mcp bool) {
+				t.Helper()
+				p := mustLoad(t, checkout)
+				usesReview, err := box.ReviewUses(ctx, checkout, p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				mcpReview, err := box.ReviewProjectMCP(checkout, p, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return usesReview.Pending(), mcpReview.Pending()
+			}
+			fork := func(name string) string {
+				t.Helper()
+				checkout, err := box.ResolveRepo(createForkApprovalSnapshotBoundary(t, repo, name, isolated))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return checkout
+			}
+
+			early := fork("early")
+			usesReview, err := box.ReviewUses(ctx, parent, mustLoad(t, parent))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := usesReview.Approve(); err != nil {
+				t.Fatal(err)
+			}
+			mcpReview, err := box.ReviewProjectMCP(parent, mustLoad(t, parent), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := mcpReview.Approve(); err != nil {
+				t.Fatal(err)
+			}
+			if err := box.RecordStartedProducer(parent, box.StartedProducer{Name: "api", Path: producer, PID: 1, Start: "token", StartedAt: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+
+			approved := fork("approved")
+			if uses, mcp := pending(approved); uses || mcp {
+				t.Fatalf("fork of an approved parent: uses pending %v, mcp pending %v; want both approved", uses, mcp)
+			}
+			parentAt, err := box.PortsApprovedAt(parent, "api")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if forkAt, err := box.PortsApprovedAt(approved, "api"); err != nil || parentAt.IsZero() || !forkAt.Equal(parentAt) {
+				t.Errorf("fork ports approved at %v (%v), want the parent's %v", forkAt, err, parentAt)
+			}
+			if started, err := box.StartedProducers(approved); err != nil || len(started) != 0 {
+				t.Errorf("fork started producers = %+v, %v; want the parent's left with the parent", started, err)
+			}
+			if started, err := box.StartedProducers(parent); err != nil || len(started) != 1 {
+				t.Errorf("parent started producers = %+v, %v; want its one", started, err)
+			}
+			if uses, mcp := pending(early); !uses || !mcp {
+				t.Errorf("fork created before the parent's approval: uses pending %v, mcp pending %v; want both asked", uses, mcp)
+			}
+
+			writeProjectYAML(t, approved, strings.Replace(yaml, "/docs", "/other", 1))
+			if _, mcp := pending(approved); !mcp {
+				t.Error("fork with changed mcp: servers is approved by the parent's snapshot")
+			}
+			writeProjectYAML(t, approved, strings.Replace(yaml, "    env:\n", "    start: auto\n    env:\n", 1))
+			if uses, _ := pending(approved); !uses {
+				t.Error("fork with a changed uses: entry is approved by the parent's snapshot")
+			}
+		})
 	}
 }
 

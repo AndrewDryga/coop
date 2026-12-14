@@ -73,12 +73,15 @@ A new fork also gets a copy of your project's approvals:
 - service approvals
 - project-build approvals
 - file approvals from `coop approve --case-exposure`
+- [`uses:`](box.md#using-another-projects-dev-server) and [`mcp:`](integrations.md#project-mcp-servers) approvals, with
+  your `coop uses set` answers
 
 The copies have the same approved inputs and restrictions, so co:op can build the fork's own image
 from unchanged approved files without asking again. An approved service volume that is external or
 has its own `name:` is the same Docker volume in the fork and in your project.
 
-New network rules, a changed Compose file or changed build files need approval in the fork.
+New network rules, a changed Compose file, changed build files and changed `uses:` or `mcp:`
+entries need approval in the fork.
 Approvals you give your project later don't reach an existing fork. Approve the changes in the
 fork's folder:
 

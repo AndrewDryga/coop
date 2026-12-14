@@ -78,7 +78,8 @@ session the handoff carries `ProjectNames` and leaves them out of `NativeNames`,
 mounts the project server natively next to the forwarded editor one — which codex-acp prefers is
 unverified). They start only when the digest of the whole `mcp:` map plus the names the shared file
 skips matches the one `coop approve` recorded in the run's policy repo's uses state file
-(`usesState.MCP`; a fork is its own policy repo, so it needs its own approval); otherwise a warning
+(`usesState.MCP`; a fork is its own policy repo, and `box.SnapshotForkApprovals` copies the record at
+creation); otherwise a warning
 and the run starts without them, as `uses:` does. `cfg.MCPFile == ""` (`--no-mcp`, loop.yaml
 `mcp: false`), a controller job and a handshake leave them out. Side effect to know:
 with only project servers, shared MCP is now "present", so Codex/Grok native `[mcp_servers]` and
@@ -243,6 +244,8 @@ including `${...}` syntax; Codex does not run a second expansion after the share
 Native Codex TOML still owns its distinct exact-reference restriction.
 
 ## Changelog
+- 2026-12-14 — a new fork takes the parent's `mcp:` digest at creation with its uses: record
+  (2026-12-14-give-a-new-fork-the-parent-s-uses-and-mcp-approv).
 - 2026-12-14 — project `mcp:` servers merge into the snapshot after approval; the person's server
   wins a name clash (`mcp.AddProjectServers`, `box.projectMCPForRun`, `cli.approveProjectMCP`),
   compared by `mcp.ClientName` against the shared file and the agents' own configs; an editor's

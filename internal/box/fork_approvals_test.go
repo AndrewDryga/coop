@@ -237,6 +237,9 @@ func TestSnapshotForkServiceApprovalRollsBackWhenNetworkSnapshotFails(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := saveUsesState(usesState{Path: parent, MCP: "parent-digest"}); err != nil {
+		t.Fatal(err)
+	}
 	err = SnapshotForkApprovals(t.Context(), nil, parent, fork)
 	if err == nil || !strings.Contains(err.Error(), "new fork already has a network approval marker") {
 		t.Fatalf("network snapshot error = %v, want the preexisting marker refusal", err)
@@ -246,6 +249,9 @@ func TestSnapshotForkServiceApprovalRollsBackWhenNetworkSnapshotFails(t *testing
 	}
 	if _, err := os.Lstat(filepath.Join(fork, serviceApprovalMarker)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("failed combined snapshot left a child service marker: %v", err)
+	}
+	if state, err := loadUsesState(fork); err != nil || state.MCP != "" {
+		t.Fatalf("failed combined snapshot left the fork's mcp: approval %q: %v", state.MCP, err)
 	}
 	if _, ok := ApprovedServiceSecrets(parent, parentFile, compose); !ok {
 		t.Fatal("rolling back the child service grant changed parent authority")
@@ -509,6 +515,15 @@ func TestRetireForkApprovalsRetiresOnlyTheForks(t *testing.T) {
 		return path
 	}
 	forkHidden, parentHidden := hiddenRecord(fork), hiddenRecord(parent)
+	for _, repo := range []string{fork, parent} {
+		if err := saveUsesState(usesState{Path: repo, MCP: "digest"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	forkUses, err := usesStateFile(fork)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	for range 2 { // a retry after a finished retirement finds nothing left and succeeds
 		if err := RetireForkApprovals(t.Context(), parent, fork); err != nil {
@@ -525,7 +540,7 @@ func TestRetireForkApprovalsRetiresOnlyTheForks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{casePath, filepath.Join(root, "service-"+anchor+".anchor"), filepath.Join(fork, serviceApprovalMarker), filepath.Join(fork, networkstate.ProjectApprovalMarker), forkHidden, forkHidden + ".lock"} {
+	for _, path := range []string{casePath, filepath.Join(root, "service-"+anchor+".anchor"), filepath.Join(fork, serviceApprovalMarker), filepath.Join(fork, networkstate.ProjectApprovalMarker), forkHidden, forkHidden + ".lock", forkUses} {
 		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("retirement left %s: %v", path, err)
 		}
@@ -541,6 +556,9 @@ func TestRetireForkApprovalsRetiresOnlyTheForks(t *testing.T) {
 	}
 	if _, err := os.Lstat(parentHidden); err != nil {
 		t.Errorf("retiring the fork removed the parent's hidden-file record: %v", err)
+	}
+	if state, err := loadUsesState(parent); err != nil || state.MCP != "digest" {
+		t.Errorf("retiring the fork changed the parent's uses: record: %+v, %v", state, err)
 	}
 	if _, ok := ApprovedServiceSecrets(other, otherFile, compose); !ok {
 		t.Error("retiring the fork's approvals removed another project's service approval")

@@ -107,7 +107,7 @@ func projectMCPForRun(cfg *config.Config, spec RunSpec, repo string, p *project.
 		ui.Warn("mcp: %s; this run starts without the servers in %s", ui.SafeInline(firstErrorLine(err)), project.File)
 		return snapshot, nil, nil
 	case review.Pending():
-		ui.Warn("mcp: the servers in %s are not approved for this checkout, and a fork needs its own approval; this run starts without them. Review them: coop approve", project.File)
+		ui.Warn("mcp: the servers in %s are not approved for this checkout; this run starts without them. Review them: coop approve", project.File)
 		return snapshot, nil, nil
 	}
 	servers := make(map[string]any, len(p.MCP))

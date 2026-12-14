@@ -2,15 +2,15 @@
 name: forks-snapshot-parent-approvals
 description: new forks snapshot existing host approvals with fresh identities and unchanged reviewed inputs; later parent approvals never carry over
 scope: security
-sources: [internal/cli/fork_isolated.go, internal/cli/fork_cmd.go, internal/box/fork_approvals.go, internal/box/caseapproval.go, internal/networkstate/fork_approvals.go, internal/box/project_build.go, internal/forkctl/rm.go, internal/forkctl/merge.go, internal/cli/fork_approval_snapshot_test.go, internal/box/fork_approvals_test.go, internal/networkstate/fork_approvals_test.go]
-check: "go test ./internal/cli -run 'TestForkApprovalSnapshot|TestForkApprovalRecoveryFollowsTheRefusal|TestForkFreshTakesTheParentsApprovalsAgain'"
-updated: 2026-11-06
+sources: [internal/cli/fork_isolated.go, internal/cli/fork_cmd.go, internal/box/fork_approvals.go, internal/box/caseapproval.go, internal/networkstate/fork_approvals.go, internal/box/project_build.go, internal/forkctl/rm.go, internal/forkctl/merge.go, internal/cli/fork_approval_snapshot_test.go, internal/box/fork_approvals_test.go, internal/networkstate/fork_approvals_test.go, internal/box/uses.go, internal/box/project_mcp.go]
+check: "go test ./internal/cli -run 'TestForkApprovalSnapshot|TestForkApprovalRecoveryFollowsTheRefusal|TestForkFreshTakesTheParentsApprovalsAgain|TestForkApprovalSnapshotCopiesUsesAndMCP'"
+updated: 2026-12-14
 ---
 
 # Snapshot approved inputs when creating a fork
 
 New ordinary and isolated forks, and forks recreated with `--fresh`, inherit the parent's existing
-network, service/secret, case-exposure and project-build approvals once, while creation owns the
+network, service/secret, case-exposure, project-build, `uses:` and `mcp:` approvals once, while creation owns the
 unpublished checkout. Re-key host records to fresh fork identities, preserving the reviewed
 digests, secret paths, accepted exposure paths, image pins and volume bindings. Project files and
 copied public markers never grant authority. Preserve withdrawal barriers and refuse invalid parent
@@ -32,6 +32,11 @@ Removing a fork retires what it holds through its own markers before the checkou
 (`box.RetireForkApprovals`), keeping withdrawal barriers and the parent's grants.
 
 ## Changelog
+- 2026-12-14 — the `uses:` and `mcp:` approvals (the uses state file) were not copied, so every
+  fork box ran without the project's dependencies and MCP servers until `coop approve` in the fork.
+  Creation now copies the record to the fork's path minus started producers; removal deletes it
+  (2026-12-14-give-a-new-fork-the-parent-s-uses-and-mcp-approv). Added
+  `TestForkApprovalSnapshotCopiesUsesAndMCP` to `check:`.
 - 2026-11-06 — the case-exposure approval (`coop approve --case-exposure`) was not copied, so a
   fresh fork of a parent that had accepted it still stopped for it. It now copies with the service
   approvals under the fork's own anchor, and a parent can hold it alone. Recorded the owner's

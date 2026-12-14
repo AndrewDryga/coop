@@ -620,8 +620,9 @@ In a filtered box the browser reaches only the sites your network rules allow.
 `mcp:` is in the repository, so an agent can change it. co:op runs the servers only after
 `coop approve` shows them and you confirm, and asks again after any change to a command, an
 argument or an environment value. Until then, boxes start with your own servers only and print
-`coop approve` as the next command. The approval belongs to one checkout: a fork needs its own
-`coop approve`.
+`coop approve` as the next command. A new [fork](forks.md) gets a copy of the approval when you
+create it. A change in the fork, or an approval you give your project later, needs `coop approve`
+in the fork.
 
 A project can't replace a server you configured. If your `mcp.json`, your Codex or Grok
 `config.toml` or your Antigravity `mcp_config.json` has a server with the same name, ignoring

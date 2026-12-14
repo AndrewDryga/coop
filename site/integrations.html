@@ -767,8 +767,9 @@ In a filtered box the browser reaches only the sites your network rules allow.</
 <p><code>mcp:</code> is in the repository, so an agent can change it. co:op runs the servers only after
 <code>coop approve</code> shows them and you confirm, and asks again after any change to a command, an
 argument or an environment value. Until then, boxes start with your own servers only and print
-<code>coop approve</code> as the next command. The approval belongs to one checkout: a fork needs its own
-<code>coop approve</code>.</p>
+<code>coop approve</code> as the next command. A new <a href="forks.html">fork</a> gets a copy of the approval when you
+create it. A change in the fork, or an approval you give your project later, needs <code>coop approve</code>
+in the fork.</p>
 <p>A project can&#39;t replace a server you configured. If your <code>mcp.json</code>, your Codex or Grok
 <code>config.toml</code> or your Antigravity <code>mcp_config.json</code> has a server with the same name, ignoring
 letter case, your server runs and the project&#39;s doesn&#39;t. In a Claude editor session, a server you

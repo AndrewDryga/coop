@@ -1983,7 +1983,7 @@ Usage: coop approve [--case-exposure] [--json | --digest <digest> --yes]
   For mcp:, it lists each server's command line and environment, and each
   name your own mcp.json or agent config also has, whose server runs
   instead. Changed servers are asked about again; until then boxes start
-  without them. A fork needs its own approval.
+  without them. A new fork starts with the approvals this checkout has.
 
 OPTIONS
   --case-exposure    additionally review file exposure with mount protection

@@ -1079,9 +1079,11 @@ server of its own for each run. co:op doesn't start one yet, so such a run gets 
 dependency's variables, and its instructions say so. `coop up`, `coop run` and an agent you start
 in a terminal always use the shared one.
 
-A fork of the consumer uses the main checkout's dependencies: the same `coop uses set` answers, the
-same approval, and `path:` relative to the main checkout. A fork of the producer has ports of its
-own; to use it, point at it with `coop uses set <name> <fork folder>`.
+A new fork of the consumer gets a copy of the main checkout's `coop uses set` answers and approval
+when you create it; approvals you give the main checkout later don't reach it. Its `path:` is
+relative to the fork's folder, so a dependency that resolves to another checkout there needs
+`coop approve` in the fork. A fork of the producer has ports of its own; to use it, point at it with
+`coop uses set <name> <fork folder>`.
 
 #### Approving dependencies
 

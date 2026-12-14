@@ -1212,9 +1212,11 @@ running, its instructions say so. With <code>in_loops: private</code>, the depen
 server of its own for each run. co:op doesn&#39;t start one yet, so such a run gets none of that
 dependency&#39;s variables, and its instructions say so. <code>coop up</code>, <code>coop run</code> and an agent you start
 in a terminal always use the shared one.</p>
-<p>A fork of the consumer uses the main checkout&#39;s dependencies: the same <code>coop uses set</code> answers, the
-same approval, and <code>path:</code> relative to the main checkout. A fork of the producer has ports of its
-own; to use it, point at it with <code>coop uses set &lt;name&gt; &lt;fork folder&gt;</code>.</p>
+<p>A new fork of the consumer gets a copy of the main checkout&#39;s <code>coop uses set</code> answers and approval
+when you create it; approvals you give the main checkout later don&#39;t reach it. Its <code>path:</code> is
+relative to the fork&#39;s folder, so a dependency that resolves to another checkout there needs
+<code>coop approve</code> in the fork. A fork of the producer has ports of its own; to use it, point at it with
+<code>coop uses set &lt;name&gt; &lt;fork folder&gt;</code>.</p>
 <h4 id="approving-dependencies">Approving dependencies</h4>
 <p><code>uses:</code> is in the repository, so an agent can change it. <code>coop approve</code> lists each dependency: its
 repository, the checkout or URL it resolved to, its <code>start</code> and <code>in_loops</code> policy, and the ports a
