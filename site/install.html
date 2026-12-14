@@ -109,6 +109,7 @@
       <details class="docs-side" open>
         <summary>On this page</summary><script>if(!matchMedia("(min-width:1280px)").matches)document.currentScript.parentElement.open=false</script>
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
+<li><a href="#homebrew">Homebrew</a></li>
 <li><a href="#container-runtimes">Container runtimes</a></li>
 <li><a href="#build-from-source">Build from source</a></li>
 <li><a href="#desktop-app-for-macos">Desktop app for macOS</a></li>
@@ -153,6 +154,17 @@ install Docker later, run those two steps yourself:</p>
 </tr>
 </tbody>
 </table></div></div>
+</section><section class="doc-section reference-section" id="homebrew"><h2>Homebrew</h2>
+<p>On macOS or Linux, Homebrew installs the same binary with its man page and its Bash and Zsh
+completions:</p>
+<div class="reference-code-frame code-file" data-copy-kind="command"><p class="code-file-name">Shell</p><pre class="code" role="region" aria-label="Homebrew code example" tabindex="0" data-copy-source=""><code class="language-copy">brew install protectoratehq/tap/coop
+</code></pre></div>
+<p>If Homebrew refuses the tap as untrusted, run <code>brew trust protectoratehq/tap</code> first. Then build the
+box image and test it, as above. <code>brew upgrade coop</code> updates this <code>coop</code>. <code>coop update</code> leaves it
+as it is and rebuilds only the box image.</p>
+<p>Zsh loads this completion on the first Tab after <code>coop</code>. With <code>setopt correct_all</code>, add
+<code>alias coop=&#39;nocorrect coop&#39;</code> to <code>~/.zshrc</code>, so that before then Zsh does not offer to correct the
+<code>claude</code> in <code>coop claude</code> to <code>.claude</code>.</p>
 </section><section class="doc-section reference-section" id="container-runtimes"><h2>Container runtimes</h2>
 <p>Running an agent needs Docker. The broker that keeps provider credentials outside the box works
 only there. Apple <a href="https://github.com/apple/container" target="_blank" rel="nofollow noopener">container</a> on macOS 26+ can run commands
@@ -181,10 +193,11 @@ to Applications.</p>
 once whether to open it. The first window offers to open a project folder or a
 demo project. <strong>Install Command-Line Tool</strong> in the app menu links the app&#39;s <code>coop</code> for use in a
 terminal.</p>
-<p>With Homebrew, this installs the same app and links its <code>coop</code>:</p>
-<div class="reference-code-frame code-file" data-copy-kind="command"><p class="code-file-name">Shell</p><pre class="code" role="region" aria-label="Desktop app for macOS code example" tabindex="0" data-copy-source=""><code class="language-copy">brew install --cask protectoratehq/tap/co-op
+<p>With <a href="#homebrew">Homebrew</a>, this installs the same app and links its <code>coop</code>:</p>
+<div class="reference-code-frame code-file" data-copy-kind="command"><p class="code-file-name">Shell</p><pre class="code" role="region" aria-label="Desktop app for macOS code example" tabindex="0" data-copy-source=""><code class="language-copy">brew install --cask protectoratehq/tap/coop-app
 </code></pre></div>
-<p>If Homebrew refuses the tap as untrusted, run <code>brew trust protectoratehq/tap</code> first.</p>
+<p>Install either <code>coop-app</code> or the <code>coop</code> formula. Both link <code>coop</code> into Homebrew&#39;s <code>bin</code>, and
+whichever you install second cannot.</p>
 <p>To check that the image was built by this repository&#39;s release workflow:</p>
 <div class="reference-code-frame code-file" data-copy-kind="command"><p class="code-file-name">Shell</p><pre class="code" role="region" aria-label="Desktop app for macOS code example" tabindex="0" data-copy-source=""><code class="language-copy">gh attestation verify co-op-*-macos-arm64.dmg --repo AndrewDryga/coop
 </code></pre></div>
@@ -221,9 +234,11 @@ mode. Add at most one of these options:</p>
 </tr>
 </tbody>
 </table></div></div>
-<p>Once a day, co:op checks for a newer release and tells you in the terminal when there is one. Set
-<code>COOP_NO_UPDATE_CHECK=1</code> to turn that check off. <a href="migrating.html">Upgrading</a> lists what to change
-when a new version needs it.</p>
+<p>A <code>coop</code> that Homebrew or the desktop app installed is left as it is: run <code>brew upgrade coop</code>, or
+update the app.</p>
+<p>Once a day, co:op checks for a newer release and tells you in the terminal when there is one, except
+for a <code>coop</code> from Homebrew or the desktop app. Set <code>COOP_NO_UPDATE_CHECK=1</code> to turn that check off.
+<a href="migrating.html">Upgrading</a> lists what to change when a new version needs it.</p>
 <p><code>coop update</code> and <code>install.sh</code> check a release the same way, described in
 <a href="#verifying-a-download">Verifying a download</a>. Without cosign, the signature is not checked.</p>
 </section><section class="doc-section reference-section" id="verifying-a-download"><h2>Verifying a download</h2>
@@ -298,7 +313,8 @@ docker volume rm $(docker volume ls -q --filter name=^coop-)
 </code></pre></div>
 <p>Removing an image by its tag keeps the image if another tag still uses it.</p>
 <p>Remove the binary and this machine&#39;s records: run history, network approvals and editor sessions.
-Use your <code>COOP_BIN_DIR</code> if you installed elsewhere, or <code>command -v coop</code> to find the binary.</p>
+Use your <code>COOP_BIN_DIR</code> if you installed elsewhere, or <code>command -v coop</code> to find the binary. With
+Homebrew, run <code>brew uninstall coop</code> or <code>brew uninstall --cask coop-app</code> in place of the first line.</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Uninstall code example" tabindex="0"><code class="language-bash">rm -f ~/.local/bin/coop
 rm -rf ~/.local/state/coop \
   &#34;${XDG_STATE_HOME:-$HOME/.local/state}/coop&#34;

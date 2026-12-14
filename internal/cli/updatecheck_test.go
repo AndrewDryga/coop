@@ -177,6 +177,46 @@ func TestCmdUpdateCheck(t *testing.T) {
 	}
 }
 
+// coop update leaves the coop of the desktop app or Homebrew alone, so --check names what updates
+// that coop and offers coop update for nothing but the box.
+func TestCmdUpdateCheckNamesTheAppOrHomebrew(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"tag_name":"v9.0.0"}`)
+	}))
+	defer srv.Close()
+	defer stub(&githubLatestURL, srv.URL)()
+	defer stub(&Version, "2.9.0")()
+	root := t.TempDir()
+	for name, tc := range map[string]struct{ exe, want string }{
+		"desktop app": {filepath.Join(root, "co-op.app", "Contents", "MacOS", "coop"), "Update the app to update Coop."},
+		"Homebrew":    {filepath.Join(root, "Cellar", "coop", "2.9.0", "bin", "coop"), "Run brew upgrade coop to update Coop."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer stub(&executablePath, func() (string, error) { return tc.exe, nil })()
+			cfg := openNetwork(&config.Config{BoxHome: t.TempDir(), RepoOverride: t.TempDir(), BaseImage: "coop-box"})
+			box.StampImageMeta(cfg, "coop-box", "v2.0.0")
+			if err := os.WriteFile(filepath.Join(cfg.BoxHome, "image-meta", "coop-box"), []byte("coop v2.0.0\ndef stale\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var lines []string
+			ui.SetLiveSink(func(s string) { lines = append(lines, s) })
+			defer ui.SetLiveSink(nil)
+			if code, err := (&app{cfg: cfg}).cmdUpdateCheck(); code != 0 || err != nil {
+				t.Fatalf("cmdUpdateCheck: code=%d err=%v", code, err)
+			}
+			joined := strings.Join(lines, "\n")
+			for _, want := range []string{"Coop v9.0.0 is available; you have v2.9.0.", tc.want, "Rebuild with coop build."} {
+				if !strings.Contains(joined, want) {
+					t.Errorf("--check output missing %q:\n%s", want, joined)
+				}
+			}
+			if strings.Contains(joined, "Update Coop and") {
+				t.Errorf("--check offered coop update for a coop it cannot update:\n%s", joined)
+			}
+		})
+	}
+}
+
 // An image this coop never built has no stamp; the dry-run must say so instead of calling it
 // current, since `coop run` is about to refuse that same image.
 func TestCmdUpdateCheckNamesAnUnbuiltImage(t *testing.T) {

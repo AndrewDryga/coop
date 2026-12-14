@@ -132,6 +132,19 @@ func updateNotice(cur, latest string) string {
 	return "Update Coop from v" + c + " to v" + l + ". Run 'coop update' (or set COOP_NO_UPDATE_CHECK=1)"
 }
 
+// updatedBy names what updates the running coop in place of coop update: the desktop app that
+// carries it, or the Homebrew formula that installed it. Both are "" for a coop that updates itself.
+func updatedBy() (app, formula string) {
+	exe, err := executablePath()
+	if err != nil {
+		return "", ""
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return appBundle(exe), homebrewFormula(exe)
+}
+
 // startUpdateCheck begins the daily background check when it's due and returns the
 // finisher Main defers: it prints the one notice line after the command's own output.
 // Silent no-op for: `coop update` (you're updating) and `coop acp` (stdio protocol),
@@ -144,11 +157,10 @@ func startUpdateCheck(cfg *config.Config, argv []string) func() {
 	if cfg.NoUpdateCheck || !releaseVersion(cur) || !ui.IsTerminal(os.Stdout) || !ui.IsTerminal(os.Stderr) {
 		return func() {}
 	}
-	// The desktop app updates the coop inside it, so there is no command to suggest.
-	if exe, err := executablePath(); err == nil {
-		if resolved, err := filepath.EvalSymlinks(exe); err == nil && appBundle(resolved) != "" {
-			return func() {}
-		}
+	// The desktop app and Homebrew update the coop they installed. Homebrew's formula can lag a
+	// release, so its brew upgrade may not offer the version GitHub reports yet.
+	if app, formula := updatedBy(); app != "" || formula != "" {
+		return func() {}
 	}
 	path := updateCheckPath(cfg)
 	if !updateCheckDue(path, time.Now()) {

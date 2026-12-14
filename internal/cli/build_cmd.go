@@ -463,6 +463,9 @@ func reportSelfUpdate(result selfUpdateResult) {
 	case selfUpdateBundled:
 		ui.Note("Coop v%s is part of the desktop app, %s.", result.Current, result.Executable)
 		ui.Note("Update the app to update Coop.")
+	case selfUpdateHomebrew:
+		ui.Note("Coop v%s was installed by Homebrew.", result.Current)
+		ui.Note("Run brew upgrade %s to update Coop.", result.Formula)
 	case selfUpdateInstalled:
 		ui.OK("Coop updated to v%s", result.Latest)
 		// The same rule install.sh follows, said the same way: the checksum is always checked, and
@@ -578,8 +581,16 @@ func (a *app) cmdUpdateCheck() (int, error) {
 		ui.Note("This is a development build: %s.", displayVersion(cur))
 		ui.Note("The latest release is v%s. Self-update does not replace development builds.", l)
 	case releaseBehind:
-		updateAvailable = true
 		ui.Note("Coop v%s is available; you have v%s.", l, c)
+		// coop update leaves the coop of the desktop app or Homebrew alone, so it is not offered.
+		switch app, formula := updatedBy(); {
+		case app != "":
+			ui.Note("Update the app to update Coop.")
+		case formula != "":
+			ui.Note("Run brew upgrade %s to update Coop.", formula)
+		default:
+			updateAvailable = true
+		}
 	case releaseEqual:
 		ui.Note("Coop v%s is up to date.", c)
 	case releaseAhead:

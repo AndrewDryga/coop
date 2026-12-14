@@ -63,8 +63,13 @@ _coop() {
   cands=(${(f)"$(coop __complete "${(@)words[2,$CURRENT]}" 2>/dev/null)"})
   compadd -- $cands
 }
-compdef _coop coop
 alias coop='nocorrect coop'
+# Autoloaded from fpath as _coop, as Homebrew installs it, this file is the first call itself.
+if [[ ${funcstack[1]-} == _coop ]]; then
+  _coop "$@"
+else
+  compdef _coop coop
+fi
 `
 
 // cmdCompletion prints the static completion script for a shell.

@@ -93,8 +93,8 @@ installed apps: they keep running and ask again the next day.
 
 ## Homebrew
 
-The cask is `Casks/co-op.rb` in [ProtectorateHQ/homebrew-tap](https://github.com/ProtectorateHQ/homebrew-tap).
+The cask is `Casks/coop-app.rb` in [ProtectorateHQ/homebrew-tap](https://github.com/ProtectorateHQ/homebrew-tap).
 After each release, set its `version` and the `sha256` from the release's
 `co-op-vX.Y.Z-macos-arm64.dmg.sha256`, then check it with `brew style` and
-`brew audit --cask --strict --online protectoratehq/tap/co-op`. A cask that lags a release still
+`brew audit --cask --strict --online protectoratehq/tap/coop-app`. A cask that lags a release still
 installs a working app: `auto_updates true` leaves the update to the app.

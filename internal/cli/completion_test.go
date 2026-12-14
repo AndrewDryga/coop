@@ -432,6 +432,37 @@ source "$TEST_COMPLETION"
 	}
 }
 
+// Homebrew installs completions/_coop into an fpath folder, where compinit autoloads the file as
+// the body of _coop. The first Tab must complete there, and sourcing must still register it.
+func TestZshCompletionWorksAutoloadedAndSourced(t *testing.T) {
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("zsh is not installed")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "_coop"), []byte(zshCompletion), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stubs := `compdef() { print -r -- "compdef $*"; }
+compadd() { print -r -- "compadd $*"; }
+coop() { print -r -- candidate; }
+words=(coop ""); CURRENT=2
+`
+	for _, tc := range []struct{ name, load, want string }{
+		{"autoloaded", `fpath=("$TEST_DIR" $fpath); autoload -Uz _coop; _coop`, "compadd -- candidate\n"},
+		{"sourced", `source "$TEST_DIR/_coop"`, "compdef _coop coop\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command(zsh, "-f", "-c", stubs+tc.load)
+			cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "TEST_DIR=" + dir}
+			out, err := cmd.CombinedOutput()
+			if err != nil || string(out) != tc.want {
+				t.Fatalf("output=%q err=%v, want %q", out, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestZshCompletionSuppressesOnlyCoopCorrection(t *testing.T) {
 	zsh, err := exec.LookPath("zsh")
 	if err != nil {

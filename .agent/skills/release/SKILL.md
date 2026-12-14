@@ -82,6 +82,13 @@ each time — this is the contract; follow it.
 - Then: `git push origin main && git push origin "v<version>"`.
 - Watch it land: `gh run watch` (or `gh run list --workflow=release.yml`), then
   `gh release view "v<version>"` to confirm the assets + `checksums.txt` uploaded.
+- Bump `Formula/coop.rb` in [ProtectorateHQ/homebrew-tap](https://github.com/ProtectorateHQ/homebrew-tap):
+  the version in its four `url`s and their `sha256` values from the release's `checksums.txt`
+  (it has no `version` line: `brew audit --strict` rejects one as redundant). Check it with
+  `brew style protectoratehq/tap`, `brew audit --strict --online --formula protectoratehq/tap/coop`,
+  `brew install` and `brew test`, then push. A `coop` from Homebrew never updates itself and gets
+  no update notice, so a formula that lags leaves its users on the old version. The desktop app's
+  cask follows `gui/RELEASING.md`.
 
 ## 5. If it breaks
 - Failed before publishing? Delete the tag both sides (`git tag -d "v<version>"`,

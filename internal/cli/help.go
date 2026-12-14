@@ -2651,15 +2651,18 @@ OPTIONS
   container runtime.
 
 HOW IT WORKS
-  Development builds and binaries newer than the latest release are kept.
-  A binary that cannot be replaced is an error. Update it with the tool
-  that installed it. The box rebuild can still finish independently.
+  Development builds, binaries newer than the latest release, and the coop
+  that the desktop app or Homebrew installed are kept. Update the app, or
+  run brew upgrade coop. A binary that cannot be replaced is an error.
+  Update it with the tool that installed it. The box rebuild can still
+  finish independently.
 
   New runs use the rebuilt image. Supervised editor sessions that run the
   replaced image restart and reconnect. Other running boxes use the old
   image until their next start. An unchanged image restarts nothing.
 
-  Coop checks for new releases once a day during terminal use.
+  Coop checks for new releases once a day during terminal use, except for
+  the coop that the desktop app or Homebrew installed.
   Set COOP_NO_UPDATE_CHECK=1 to turn off those notices.`,
 
 	"version": `coop version: print the installed Coop version

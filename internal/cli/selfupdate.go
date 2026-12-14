@@ -142,6 +142,7 @@ const (
 	selfUpdateAhead                              // newer than the latest release; kept
 	selfUpdateInstalled                          // replaced with a newer release
 	selfUpdateBundled                            // part of the desktop app, which updates it
+	selfUpdateHomebrew                           // installed by Homebrew, which updates it
 )
 
 // appBundle is the Mac app an executable belongs to: the .app folder whose Contents/MacOS holds
@@ -157,6 +158,18 @@ func appBundle(exe string) string {
 	return ""
 }
 
+// homebrewFormula is the Homebrew formula an executable belongs to: <formula> in
+// Cellar/<formula>/<version>/bin, or "". Replacing that file would leave Homebrew recording a
+// version that is no longer installed.
+func homebrewFormula(exe string) string {
+	bin := filepath.Dir(exe)
+	formula := filepath.Dir(filepath.Dir(bin))
+	if filepath.Base(bin) == "bin" && filepath.Base(filepath.Dir(formula)) == "Cellar" {
+		return filepath.Base(formula)
+	}
+	return ""
+}
+
 // selfUpdateResult carries the versions involved so the caller can name both without asking
 // GitHub a second time.
 type selfUpdateResult struct {
@@ -165,6 +178,7 @@ type selfUpdateResult struct {
 	Latest     string // the latest release, normalized; "" when it was never resolved
 	Executable string // resolved path actually replaced; only set after a verified install
 	Signed     bool   // cosign verified the release signature; false when cosign is not installed
+	Formula    string // the Homebrew formula that installed this binary
 }
 
 // installFailure is a hard binary-install failure, carrying the sentence a person reads and
@@ -204,6 +218,11 @@ func selfUpdate() (selfUpdateResult, error) {
 	// The command-line tools the app installs are a link to its own coop, resolved above.
 	if app := appBundle(exe); app != "" {
 		result.Outcome, result.Executable = selfUpdateBundled, app
+		return result, nil
+	}
+	// Homebrew links bin/coop to the file in its Cellar, resolved above.
+	if formula := homebrewFormula(exe); formula != "" {
+		result.Outcome, result.Formula = selfUpdateHomebrew, formula
 		return result, nil
 	}
 

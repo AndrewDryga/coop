@@ -27,6 +27,23 @@ curl -fsSL https://coop.dryga.com/install.sh | COOP_NO_BUILD=1 sh
 | `COOP_BIN_DIR` | Install into this folder instead of `~/.local/bin`. |
 | `COOP_NO_BUILD=1` | Skip building the box image. |
 
+## Homebrew
+
+On macOS or Linux, Homebrew installs the same binary with its man page and its Bash and Zsh
+completions:
+
+```bash copy
+brew install protectoratehq/tap/coop
+```
+
+If Homebrew refuses the tap as untrusted, run `brew trust protectoratehq/tap` first. Then build the
+box image and test it, as above. `brew upgrade coop` updates this `coop`. `coop update` leaves it
+as it is and rebuilds only the box image.
+
+Zsh loads this completion on the first Tab after `coop`. With `setopt correct_all`, add
+`alias coop='nocorrect coop'` to `~/.zshrc`, so that before then Zsh does not offer to correct the
+`claude` in `coop claude` to `.claude`.
+
 ## Container runtimes
 
 Running an agent needs Docker. The broker that keeps provider credentials outside the box works
@@ -66,13 +83,14 @@ once whether to open it. The first window offers to open a project folder or a
 demo project. **Install Command-Line Tool** in the app menu links the app's `coop` for use in a
 terminal.
 
-With Homebrew, this installs the same app and links its `coop`:
+With [Homebrew](#homebrew), this installs the same app and links its `coop`:
 
 ```bash copy
-brew install --cask protectoratehq/tap/co-op
+brew install --cask protectoratehq/tap/coop-app
 ```
 
-If Homebrew refuses the tap as untrusted, run `brew trust protectoratehq/tap` first.
+Install either `coop-app` or the `coop` formula. Both link `coop` into Homebrew's `bin`, and
+whichever you install second cannot.
 
 To check that the image was built by this repository's release workflow:
 
@@ -104,9 +122,12 @@ mode. Add at most one of these options:
 | `--self-only` | Updates only the binary. Needs no container runtime. |
 | `--box-only` | Prepares only this project's box image. |
 
-Once a day, co:op checks for a newer release and tells you in the terminal when there is one. Set
-`COOP_NO_UPDATE_CHECK=1` to turn that check off. [Upgrading](../MIGRATING.md) lists what to change
-when a new version needs it.
+A `coop` that Homebrew or the desktop app installed is left as it is: run `brew upgrade coop`, or
+update the app.
+
+Once a day, co:op checks for a newer release and tells you in the terminal when there is one, except
+for a `coop` from Homebrew or the desktop app. Set `COOP_NO_UPDATE_CHECK=1` to turn that check off.
+[Upgrading](../MIGRATING.md) lists what to change when a new version needs it.
 
 `coop update` and `install.sh` check a release the same way, described in
 [Verifying a download](#verifying-a-download). Without cosign, the signature is not checked.
@@ -201,7 +222,8 @@ docker volume rm $(docker volume ls -q --filter name=^coop-)
 Removing an image by its tag keeps the image if another tag still uses it.
 
 Remove the binary and this machine's records: run history, network approvals and editor sessions.
-Use your `COOP_BIN_DIR` if you installed elsewhere, or `command -v coop` to find the binary.
+Use your `COOP_BIN_DIR` if you installed elsewhere, or `command -v coop` to find the binary. With
+Homebrew, run `brew uninstall coop` or `brew uninstall --cask coop-app` in place of the first line.
 
 ```bash
 rm -f ~/.local/bin/coop

@@ -4,6 +4,10 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- The desktop app's Homebrew cask is `coop-app`: `brew install --cask protectoratehq/tap/coop-app`. The old name, `co-op`, still works. `brew install protectoratehq/tap/coop` installs only `coop`, on macOS or Linux, with its man page and Bash and Zsh completions. Install one of the two: both link `coop` into Homebrew's `bin`.
+- `coop update` leaves a `coop` that Homebrew installed as it is, says to run `brew upgrade coop`, and still rebuilds the box image. The daily update notice skips it, as it skips the desktop app's `coop`. `coop update --check` says `Run brew upgrade coop to update Coop.` for it, and `Update the app to update Coop.` for the desktop app's `coop`. Before, it offered `coop update` for the desktop app's `coop`, which `coop update` does not replace.
+- The Zsh completion that releases ship as `completions/_coop` completes on the first Tab when Zsh loads it from `fpath`, as Homebrew installs it. Before, the first Tab completed nothing. Sourcing it from `~/.zshrc` works as before.
+
 ## 17.1.0
 
 - A session API job can give each Compose service its own memory cap: with a worker that advertises `project-service-memory:1`, set `runtime.service_memory_bytes`, from 6 MiB through the box limit. The job is then charged the box's memory once plus that cap for each service. Without the field, every container is charged the box limit as before.

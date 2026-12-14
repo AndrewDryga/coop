@@ -596,3 +596,61 @@ func TestSelfUpdateKeepsTheDesktopAppsCoop(t *testing.T) {
 		}
 	}
 }
+
+// Homebrew owns the coop it installed: replacing the file in its Cellar would leave Homebrew
+// recording a version that is gone. An update leaves it alone, never asks GitHub, and names the
+// formula to upgrade, whether coop was started from the Cellar or through Homebrew's bin link.
+func TestSelfUpdateKeepsHomebrewsCoop(t *testing.T) {
+	defer stub(&Version, "2.7.2")()
+	asked := false
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked = true
+		fmt.Fprint(w, `{"tag_name":"v2.7.3"}`)
+	}))
+	defer api.Close()
+	defer stub(&githubLatestURL, api.URL)()
+	defer stub(&releaseFileURLFor, func(_, name string) string { return api.URL + "/" + name })()
+	prefix, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(prefix, "Cellar", "coop", "2.7.2", "bin", "coop")
+	if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, exe, "from homebrew")
+	link := filepath.Join(prefix, "bin", "coop")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "Cellar", "coop", "2.7.2", "bin", "coop"), link); err != nil {
+		t.Fatal(err)
+	}
+	for _, started := range []string{exe, link} {
+		defer stub(&executablePath, func() (string, error) { return started, nil })()
+		result, err := selfUpdate()
+		if err != nil || result.Outcome != selfUpdateHomebrew || result.Formula != "coop" {
+			t.Fatalf("started as %s: result=%+v err=%v, want the Homebrew outcome naming coop", started, result, err)
+		}
+		report := captureStderr(t, func() { reportSelfUpdate(result) })
+		if want := "Coop v2.7.2 was installed by Homebrew.\nRun brew upgrade coop to update Coop.\n"; !strings.HasPrefix(report, want) {
+			t.Errorf("report = %q, want it to start with %q", report, want)
+		}
+	}
+	if got, err := os.ReadFile(exe); err != nil || string(got) != "from homebrew" || asked {
+		t.Errorf("Homebrew's coop changed or GitHub was asked: bytes=%q err=%v asked=%v", got, err, asked)
+	}
+	for path, want := range map[string]string{
+		"/opt/homebrew/Cellar/coop/17.0.0/bin/coop":              "coop",
+		"/home/linuxbrew/.linuxbrew/Cellar/coop/17.0.0/bin/coop": "coop",
+		"/usr/local/Cellar/coop-nightly/1.0/bin/coop":            "coop-nightly",
+		"/opt/homebrew/bin/coop":                                 "",
+		"/opt/homebrew/Cellar/coop/bin/coop":                     "",
+		"/opt/homebrew/Cellar/coop/17.0.0/libexec/coop":          "",
+		"/usr/local/bin/coop":                                    "",
+	} {
+		if got := homebrewFormula(path); got != want {
+			t.Errorf("homebrewFormula(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
