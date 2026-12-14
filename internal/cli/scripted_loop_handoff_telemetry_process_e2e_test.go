@@ -65,7 +65,10 @@ func TestProviderScriptedReviewHandoffTelemetry(t *testing.T) {
 				assertLoopReviewContracts(t, suite, trace, taskID, attempts)
 				assertProcessTraceGone(t, trace)
 				records := readLoopStageRecords(t, suite)
-				cost, summary := loop.WorkspaceCost(suite.layout.Repo)
+				cost, summary, err := loop.WorkspaceCost(suite.layout.Repo)
+				if err != nil {
+					t.Fatal(err)
+				}
 				wantCost := float64(len(attempts)) * 0.25
 				wantSummary := fmt.Sprintf("$%.2f · %d in / %d out", wantCost, len(attempts)*101, len(attempts)*11)
 				t.Logf("provider attempts=%d stage rows=%d cost=$%.2f expected=$%.2f exit=%d final-pass=%t", len(attempts), len(records), cost, wantCost, result.ExitCode, strings.Contains(output, "All tasks passed final review"))

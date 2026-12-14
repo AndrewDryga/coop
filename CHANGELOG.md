@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Fork listings stay fast with long run histories.** `coop fork ls` reads each fork's cost from a per-run cache instead of re-reading every run file, and says when a fork has more than 4,096 run files instead of leaving its cost out.
 - **Agents can file a task that waits until a set time.** `tasks_propose` takes an optional `not_before` time, written to the task the way `coop tasks add --not-before` writes it, so the task waits in the queue until then. A time that has passed, an unreadable time, or a time on a backlog idea is refused.
 - **`coop tasks watch` uses less CPU while many tasks are busy.** When task files change on every tick, the board re-reads the queues at most every 2 seconds instead of every 0.4 seconds, and still shows each change within about 2 seconds.
 - **Every "+ N more" on `coop tasks watch` names the command that lists the rest.** Each line names the command for those tasks, forks or problems, and a board cut at the bottom of the terminal says how many lines it left out.

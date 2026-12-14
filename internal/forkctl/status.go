@@ -192,7 +192,10 @@ func (c *Control) gatherForkStatus(repo, name string, projectSnapshot tasks.Proj
 			request = &r
 		}
 	}
-	cost, _ := c.host.forkCost(ws)
+	cost, _, err := c.host.forkCost(ws)
+	if err != nil {
+		problems = append(problems, "cost: "+err.Error())
+	}
 	updatedAt := forkUpdatedAt(repo, ws)
 	launchWait, launchWaiting := forkspace.LaunchWaits(repo, name)
 	return forkStatus{

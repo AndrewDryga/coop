@@ -3,9 +3,11 @@ package forkctl
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -215,6 +217,38 @@ func TestForkLsJSONIncludesForkStatus(t *testing.T) {
 	if len(got.Workspaces) != 2 || got.Workspaces[1].Name != "legacy" || got.Workspaces[1].Status == nil ||
 		got.Workspaces[1].Status.State != "legacy" || !got.Workspaces[1].Status.Legacy {
 		t.Fatalf("legacy fork JSON status = %+v", got.Workspaces)
+	}
+}
+
+// A cost that was not counted is a problem the listing states, not a cost line that silently goes.
+func TestForkLsStatesACostThatWasNotCounted(t *testing.T) {
+	repo := t.TempDir()
+	workspace := forkspace.Workspace(repo, "busy")
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "README.md"), []byte("old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := &Control{cfg: &config.Config{RepoOverride: repo}, host: Host{ForkCost: func(string) (float64, string, error) {
+		return 0, "", errors.New("more than 4096 files in .agent/runs, not counted")
+	}}}
+	out := captureStdout(t, func() {
+		if code, err := c.ForkLs([]string{"--json"}); code != 0 || err != nil {
+			t.Fatalf("fork ls --json: (%d, %v)", code, err)
+		}
+	})
+	var got struct {
+		Problems []string `json:"problems"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(got.Problems, "fork busy: cost: more than 4096 files in .agent/runs, not counted") {
+		t.Fatalf("problems = %q, want the uncounted cost", got.Problems)
+	}
+	if line := c.host.costLine(workspace); line != "more than 4096 files in .agent/runs, not counted" {
+		t.Fatalf("review cost line = %q, want the reason", line)
 	}
 }
 

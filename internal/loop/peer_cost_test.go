@@ -57,11 +57,11 @@ func TestPeerCostArchiveAndHumanSummary(t *testing.T) {
 	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	rc := costForRepo(repo)
+	rc, _ := costForRepo(repo)
 	if rc.total.usd != 0.25 || rc.total.inTok != 32 || rc.total.outTok != 9 || len(rc.byModel) != 2 {
 		t.Fatalf("archived peer records = %+v", rc)
 	}
-	usd, _ := WorkspaceCost(repo)
+	usd, _, _ := WorkspaceCost(repo)
 	if usd != 0.25 {
 		t.Fatalf("workspace cost = %v, want reported $0.25", usd)
 	}

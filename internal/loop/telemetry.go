@@ -356,28 +356,39 @@ func ReadPeerRecords(repo, run string) []PeerRecord {
 // WorkspaceCost reports a workspace's total loop spend and its compact human summary, from the
 // loop's own usage telemetry. Both come from ONE read because every caller is a display site that
 // already has the workspace — it feeds forkctl.Host.ForkCost, whose signature this mirrors, so the
-// fork listing and review/merge can price a fork without knowing how a stage record is stored.
-func WorkspaceCost(ws string) (usd float64, summary string) {
-	rc := costForRepo(ws)
-	return rc.total.usd, costSummary(rc)
+// fork listing and review/merge can price a fork without knowing how a stage record is stored. An
+// error means the cost was not counted: the workspace has more run files than a listing reads.
+func WorkspaceCost(ws string) (usd float64, summary string, err error) {
+	rc, err := costForRepo(ws)
+	if err != nil {
+		return 0, "", err
+	}
+	return rc.total.usd, costSummary(rc), nil
 }
 
-func telemetryEntries(repo string) []os.DirEntry {
+var errTooManyRunFiles = fmt.Errorf("more than %d files in .agent/runs, not counted", maxRunTelemetryFiles)
+
+// telemetryEntries lists .agent/runs. A missing or unreadable folder lists nothing; a folder past
+// maxRunTelemetryFiles is errTooManyRunFiles, so a reader can say why it shows no total.
+func telemetryEntries(repo string) ([]os.DirEntry, error) {
 	runsRoot, err := openRunsRoot(repo, false)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	defer runsRoot.Close()
 	dir, err := runsRoot.Open(".")
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	entries, err := dir.ReadDir(maxRunTelemetryFiles + 1)
 	_ = dir.Close()
-	if err != nil || len(entries) > maxRunTelemetryFiles {
-		return nil
+	if err != nil {
+		return nil, nil
 	}
-	return entries
+	if len(entries) > maxRunTelemetryFiles {
+		return nil, errTooManyRunFiles
+	}
+	return entries, nil
 }
 
 // NetworkAgents matches a box to the effective provider of its loop stage.
@@ -385,7 +396,8 @@ func telemetryEntries(repo string) []os.DirEntry {
 // timestamp is not evidence that an agent owned a particular box.
 func NetworkAgents(repo string) map[string]string {
 	out := make(map[string]string)
-	for _, entry := range telemetryEntries(repo) {
+	entries, _ := telemetryEntries(repo)
+	for _, entry := range entries {
 		name := entry.Name()
 		if !strings.HasSuffix(name, ".jsonl") || strings.HasSuffix(name, ".peers.jsonl") {
 			continue
@@ -409,19 +421,148 @@ func NetworkAgents(repo string) map[string]string {
 
 // costForRepo aggregates EVERY run's telemetry under repo (.agent/runs/*.jsonl + the matching
 // *.peers.jsonl) into one runCost — a fork/clone's total spend across all its loop runs, for the
-// fork listing and review/merge. Best-effort: no runs dir → a zero runCost.
-func costForRepo(repo string) runCost {
-	var stages []StageRecord
-	var peers []PeerRecord
-	for _, e := range telemetryEntries(repo) {
-		switch n := e.Name(); {
-		case strings.HasSuffix(n, ".peers.jsonl"):
-			peers = append(peers, ReadPeerRecords(repo, strings.TrimSuffix(n, ".peers.jsonl"))...)
-		case strings.HasSuffix(n, ".jsonl"):
-			stages = append(stages, readStageRecords(repo, strings.TrimSuffix(n, ".jsonl"))...)
+// fork listing and review/merge. It fills what costSummary prints: each model's spend and tokens.
+// Each file's share is kept in costCacheName under its size and modification time, so a listing
+// parses only the files that changed since the last one: a fork keeps every run it ever made.
+// Best-effort: no runs dir → a zero runCost.
+func costForRepo(repo string) (runCost, error) {
+	entries, err := telemetryEntries(repo)
+	if err != nil || len(entries) == 0 {
+		return runCost{}, err
+	}
+	runsRoot, err := openRunsRoot(repo, false)
+	if err != nil {
+		return runCost{}, nil
+	}
+	defer runsRoot.Close()
+	cached := readCostCache(runsRoot)
+	next := make(costCache, len(entries))
+	changed := false
+	models := map[string]stageCost{}
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".jsonl") {
+			continue
+		}
+		// readRunFile refuses anything but a regular file with one link; such a file counts nothing
+		// and is not kept, so the refusal is checked again on every listing.
+		info, err := runsRoot.Lstat(name)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Nlink != 1 {
+			continue
+		}
+		file, ok := cached[name]
+		if !ok || file.Size != info.Size() || file.ModTime != info.ModTime().UnixNano() {
+			file = cachedFileCost{Size: info.Size(), ModTime: info.ModTime().UnixNano(), Models: fileSpend(repo, name)}
+			changed = true
+		}
+		next[name] = file
+		for model, spend := range file.Models {
+			mc := models[model]
+			mc.usd += spend.USD
+			mc.costReported = mc.costReported || spend.Reported
+			mc.inTok += spend.In
+			mc.outTok += spend.Out
+			models[model] = mc
 		}
 	}
-	return costFromRecords(stages, peers)
+	if changed || len(next) != len(cached) {
+		writeCostCache(runsRoot, next)
+	}
+	var rc runCost
+	for _, mc := range models {
+		rc.total.usd += mc.usd
+		rc.total.costReported = rc.total.costReported || mc.costReported
+		rc.total.inTok += mc.inTok
+		rc.total.outTok += mc.outTok
+	}
+	rc.byModel = sortedSpend(models)
+	return rc, nil
+}
+
+// costCacheName is the file in .agent/runs that keeps each run file's spend for costForRepo. It
+// is not a .jsonl file, so no telemetry reader takes it for a run.
+const costCacheName = "cost-cache.json"
+
+// costCache is each telemetry file's spend by model, under the size and modification time it had.
+type costCache map[string]cachedFileCost
+
+type cachedFileCost struct {
+	Size    int64                  `json:"size"`
+	ModTime int64                  `json:"mtime"`
+	Models  map[string]cachedSpend `json:"models,omitempty"`
+}
+
+type cachedSpend struct {
+	USD      float64 `json:"usd,omitempty"`
+	Reported bool    `json:"reported,omitempty"`
+	In       int     `json:"in,omitempty"`
+	Out      int     `json:"out,omitempty"`
+}
+
+// fileSpend is one telemetry file's spend by model. Every stage or peer row that adds to the run's
+// total adds to its model too, so the models sum to the total.
+func fileSpend(repo, name string) map[string]cachedSpend {
+	var rc runCost
+	if run, ok := strings.CutSuffix(name, ".peers.jsonl"); ok {
+		rc = costFromRecords(nil, ReadPeerRecords(repo, run))
+	} else {
+		rc = costFromRecords(readStageRecords(repo, strings.TrimSuffix(name, ".jsonl")), nil)
+	}
+	if len(rc.byModel) == 0 {
+		return nil
+	}
+	out := make(map[string]cachedSpend, len(rc.byModel))
+	for _, m := range rc.byModel {
+		out[m.model] = cachedSpend{USD: m.cost.usd, Reported: m.cost.costReported, In: m.cost.inTok, Out: m.cost.outTok}
+	}
+	return out
+}
+
+// readCostCache reads costCacheName through the same no-follow, bounded boundary as a run file.
+// Anything unreadable is an empty cache: every file is then read again.
+func readCostCache(runsRoot *os.Root) costCache {
+	f, err := runsRoot.OpenFile(costCacheName, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxRunTelemetryBytes {
+		return nil
+	}
+	var cache costCache
+	if json.NewDecoder(io.LimitReader(f, maxRunTelemetryBytes)).Decode(&cache) != nil {
+		return nil
+	}
+	return cache
+}
+
+// writeCostCache replaces costCacheName whole, through a new file renamed over it, so a listing
+// running at the same time reads the old cache or the new one. Best-effort: a failed write only
+// means the next listing reads the files again.
+func writeCostCache(runsRoot *os.Root, cache costCache) {
+	data, err := json.Marshal(cache)
+	if err != nil {
+		return
+	}
+	tmp := fmt.Sprintf("%s.%d.tmp", costCacheName, os.Getpid())
+	f, err := runsRoot.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return
+	}
+	_, err = f.Write(data)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = runsRoot.Rename(tmp, costCacheName)
+	}
+	if err != nil {
+		_ = runsRoot.Remove(tmp)
+	}
 }
 
 const (

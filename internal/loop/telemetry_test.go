@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -315,7 +316,7 @@ func TestRunTelemetryReadersRejectUnsafeFiles(t *testing.T) {
 					if count, _ := read(); count != 1 {
 						t.Fatalf("valid exact-limit telemetry count = %d, want 1", count)
 					}
-					if got := costForRepo(repo); got.total.usd != 99 {
+					if got, _ := costForRepo(repo); got.total.usd != 99 {
 						t.Fatalf("valid exact-limit telemetry cost=%+v", got)
 					}
 					err = os.WriteFile(target, append(body, '\n'), 0o600)
@@ -326,7 +327,7 @@ func TestRunTelemetryReadersRejectUnsafeFiles(t *testing.T) {
 				if count, empty := read(); !empty {
 					t.Fatalf("unsafe %s telemetry parsed: %d records", kind, count)
 				}
-				if got := costForRepo(repo); got.total.usd != 0 {
+				if got, _ := costForRepo(repo); got.total.usd != 0 {
 					t.Fatalf("unsafe %s telemetry affected cost: %+v", kind, got)
 				}
 			})
@@ -349,7 +350,7 @@ func TestCostForRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rc := costForRepo(repo)
+	rc, _ := costForRepo(repo)
 	if rc.total.usd != 5.0 {
 		t.Errorf("total cost = %v, want 5.0 (across both runs)", rc.total.usd)
 	}
@@ -359,8 +360,80 @@ func TestCostForRepo(t *testing.T) {
 	if rc.byModel[0].model != "claude:fable-5" || rc.byModel[0].cost.usd != 5.0 {
 		t.Errorf("byModel[0] = %+v, want claude:fable-5 $5.0", rc.byModel[0])
 	}
-	if rc := costForRepo(t.TempDir()); rc.total.usd != 0 {
+	if rc, _ := costForRepo(t.TempDir()); rc.total.usd != 0 {
 		t.Errorf("a clone with no runs dir = %v, want zero cost", rc.total.usd)
+	}
+}
+
+// A fork keeps every run it made, so its cost is kept per run file: a second listing parses only
+// the files that changed, matches the first, and forgets a removed run.
+func TestCostForRepoReadsOnlyChangedRunFiles(t *testing.T) {
+	repo := t.TempDir()
+	const runs = 300
+	for i := range runs {
+		run := "run" + strconv.Itoa(i)
+		if err := appendStageRecord(repo, run, StageRecord{Stage: "work", Provider: "claude", Model: "fable-5", CostUSD: 0.5, InTok: 10, OutTok: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	peerLine, _ := json.Marshal(PeerRecord{Provider: "codex", Model: "gpt-5.6-terra", In: 1000, Out: 20, Cost: 1})
+	if err := os.WriteFile(filepath.Join(repo, ".agent", "runs", "run0.peers.jsonl"), append(peerLine, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first, err := costForRepo(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.total.usd != runs*0.5+1 || first.total.inTok != runs*10+1000 || len(first.byModel) != 2 {
+		t.Fatalf("first read = %+v, want $151 across both models", first)
+	}
+	_, firstSummary, _ := WorkspaceCost(repo)
+	// An unreadable run file proves the second read takes its share from the cache.
+	runsDir := filepath.Join(repo, ".agent", "runs")
+	for i := range runs {
+		if err := os.Chmod(filepath.Join(runsDir, "run"+strconv.Itoa(i)+".jsonl"), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		for i := range runs {
+			_ = os.Chmod(filepath.Join(runsDir, "run"+strconv.Itoa(i)+".jsonl"), 0o600)
+		}
+	})
+	if _, summary, err := WorkspaceCost(repo); err != nil || summary != firstSummary {
+		t.Fatalf("cached summary = %q, %v; want %q", summary, err, firstSummary)
+	}
+	// A run file that grew is read again; a removed one no longer counts.
+	if err := os.Chmod(filepath.Join(runsDir, "run1.jsonl"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := appendStageRecord(repo, "run1", StageRecord{Stage: "review", Provider: "claude", Model: "fable-5", CostUSD: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(runsDir, "run0.peers.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := costForRepo(repo)
+	if err != nil || got.total.usd != runs*0.5+2 || len(got.byModel) != 1 {
+		t.Fatalf("after a grown and a removed file = %+v, %v; want $152 from one model", got, err)
+	}
+}
+
+// Past maxRunTelemetryFiles the cost is not counted, and the reader says so instead of showing none.
+func TestCostForRepoSaysWhenTheFileCapIsHit(t *testing.T) {
+	repo := t.TempDir()
+	if err := appendStageRecord(repo, "run", StageRecord{Stage: "work", CostUSD: 1}); err != nil {
+		t.Fatal(err)
+	}
+	runsDir := filepath.Join(repo, ".agent", "runs")
+	for i := range maxRunTelemetryFiles {
+		if err := os.WriteFile(filepath.Join(runsDir, "extra"+strconv.Itoa(i)+".jsonl"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	usd, summary, err := WorkspaceCost(repo)
+	if err == nil || err.Error() != "more than 4096 files in .agent/runs, not counted" || usd != 0 || summary != "" {
+		t.Fatalf("WorkspaceCost past the cap = (%v, %q, %v), want the stated cap", usd, summary, err)
 	}
 }
 

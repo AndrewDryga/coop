@@ -362,7 +362,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 		if err != nil {
 			return -1, err
 		}
-		cost, _ := c.host.forkCost(ws)
+		cost, _, _ := c.host.forkCost(ws)
 		out := reviewJSONOut{uncommitted: uncommitted, cost: cost, ref: ref}
 		if !stat {
 			out.diffRepo = reviewRepo
@@ -381,7 +381,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 			"Uncommitted changes are omitted from this review's counts and committed diff. Open the fork, commit intended work, then review again.",
 			[2]string{"Open fork:", "coop fork open " + name}))
 	}
-	if _, s := c.host.forkCost(ws); s != "" {
+	if s := c.host.costLine(ws); s != "" {
 		ui.Note("  Reported cost: %s", s)
 	}
 	finish := func(code int, err error) (int, error) {

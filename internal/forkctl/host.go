@@ -29,8 +29,9 @@ type Host struct {
 
 	// ForkCost reports a workspace's total loop spend and its human summary, from the loop's own
 	// usage telemetry (internal/cli/telemetry.go). Both come from one read, because every caller
-	// that wants one is a display site that already has the workspace.
-	ForkCost func(ws string) (usd float64, summary string)
+	// that wants one is a display site that already has the workspace. An error says why the cost
+	// was not counted.
+	ForkCost func(ws string) (usd float64, summary string, err error)
 
 	// SettleFilteredRuns settles the filtered runs an earlier, killed coop left behind, on the
 	// runtime a filtered gate is about to use. A gate's gateway is a launch like any other, so it
@@ -62,11 +63,20 @@ func (h Host) settleFilteredRuns(rt runtime.Runtime) {
 	}
 }
 
-func (h Host) forkCost(ws string) (float64, string) {
+func (h Host) forkCost(ws string) (float64, string, error) {
 	if h.ForkCost == nil {
-		return 0, ""
+		return 0, "", nil
 	}
 	return h.ForkCost(ws)
+}
+
+// costLine is a review or merge header's cost: the summary, or why the cost was not counted.
+func (h Host) costLine(ws string) string {
+	_, summary, err := h.forkCost(ws)
+	if err != nil {
+		return err.Error()
+	}
+	return summary
 }
 
 // Control is the fork control plane bound to one command's config and container runtime.

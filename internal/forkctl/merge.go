@@ -1257,7 +1257,7 @@ func (c *Control) ForkMerge(args []string) (int, error) {
 	aheadN, _ := strconv.Atoi(ahead)
 	ui.Note("Merge fork %s into %s", name, gitBranch(repo))
 	ui.Note("  %s · +%d −%d", ui.Count(aheadN, "commit"), ins, del)
-	if _, s := c.host.forkCost(ws); s != "" {
+	if s := c.host.costLine(ws); s != "" {
 		ui.Note("  Reported cost: %s", s)
 	}
 	// One blank line ends the header: before the question, or, with --yes, before "Rebasing onto". A

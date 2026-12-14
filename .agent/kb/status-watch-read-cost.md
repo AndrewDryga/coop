@@ -2,8 +2,8 @@
 name: status-watch-read-cost
 description: what one coop status read costs, what the watch stamps, and where the project record lives
 subsystem: cli
-sources: [internal/cli/status.go, internal/cli/status_containers.go, internal/cli/status_git.go, internal/runtime/container_use.go, internal/runtime/docker.go, internal/forkctl/status.go, internal/box/known_projects.go, internal/tasks/dtos.go, internal/tasks/snapshot.go]
-updated: 2026-12-12
+sources: [internal/cli/status.go, internal/cli/status_containers.go, internal/cli/status_git.go, internal/runtime/container_use.go, internal/runtime/docker.go, internal/forkctl/status.go, internal/loop/telemetry.go, internal/box/known_projects.go, internal/tasks/dtos.go, internal/tasks/snapshot.go]
+updated: 2026-12-14
 ---
 
 `statusDocument` reads its parts side by side: the task snapshot on the calling goroutine, and
@@ -34,6 +34,12 @@ context `DOCKER_CONTEXT` names or `docker context show` prints, read with `docke
 at every reading. So a test that fakes the docker CLI sets `DOCKER_HOST` and `DOCKER_CONTEXT` empty
 (`fakeRuntimeScript`), or serves the socket with `dockersock.ServeHandler`.
 
+A fork's reported cost (`loop.WorkspaceCost`) sums every `.agent/runs/*.jsonl` the fork ever
+wrote; nothing deletes them. Each file's spend by model is kept in `.agent/runs/cost-cache.json`
+under the file's size and modification time, so a read parses only the files that changed and
+rewrites the cache only when one did. Past 4,096 files the cost is not counted and the fork gets
+the problem `cost: more than 4096 files in .agent/runs, not counted`.
+
 The closing-commit log is read ahead, beside the task read, and read again at HEAD after the task
 states, so a task committed and marked done during one read still lists its commit; an unchanged
 HEAD makes the second read one `git rev-parse`.
@@ -62,6 +68,7 @@ The watch reads the list again before it reads a project whose stamp moved. With
 removed folder moves its stamps and gets one broken line before it leaves.
 
 ## Changelog
+- 2026-12-14 - a fork's cost is kept per run file in `.agent/runs/cost-cache.json`; past the file cap it is a stated problem (task 2026-12-14-stop-coop-fork-ls-re-reading-every-fork-s-whole)
 - 2026-12-12 - the task snapshot reads the log.md of each task with a decision.md for `blocked_periods` (task 2026-12-12-record-when-a-task-was-blocked-and-when-it-was-a)
 - 2026-12-12 - moved the initial Git lookup off the watch dispatcher and removed the duplicate lookup
 - 2026-12-11 - the socket endpoint follows the docker CLI's order: a set `DOCKER_HOST` wins over `DOCKER_CONTEXT`
