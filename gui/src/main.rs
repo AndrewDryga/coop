@@ -929,6 +929,17 @@ fn main() {
                             }
                             // One of coop's status problems, as the Overview words it.
                             ("problem", text) => shell.shared().update(|w| w.notes.push(live::plain_problem("soak", text))),
+                            // "conflict=<project>/<fork>": that fork's reviewed commits conflict
+                            // with the project branch.
+                            ("conflict", at) => {
+                                let (project, fork) = at.split_once('/').unwrap_or((at, ""));
+                                shell.shared().update(|w| {
+                                    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+                                    if let Some(f) = p.forks.iter_mut().find(|f| f.name == fork) {
+                                        (f.state, f.running, f.detached) = ("conflict".into(), false, false);
+                                    }
+                                });
+                            }
                             // "host=<project>:build|approve|continue": the project's first todo
                             // task waits for the host, with that step still to do.
                             ("host", at) => {
@@ -3862,6 +3873,15 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     check(
         "the setup page lists the setup files that are not committed, and a tool the box lacks",
         uncommitted == Some((5, None)) && missing == Some((0, Some((false, 2)))),
+    );
+    // A fork in conflict is held from merging with words that name the rebase, and an isolated
+    // one, which cannot rebase, keeps the plain words.
+    let conflict = model::Fork { state: "conflict".into(), ..model::Fork::default() };
+    let isolated = model::Fork { isolated: true, ..conflict.clone() };
+    check(
+        "a conflicting fork's hold names the rebase, and an isolated fork's does not",
+        conflict.merge_hold().is_some_and(|why| why.contains("Rebase the fork"))
+            && isolated.merge_hold().is_some_and(|why| !why.contains("Rebase")),
     );
     // The question before a fork starts covers the window, and Escape closes it with no start.
     stage(cx, "ready");

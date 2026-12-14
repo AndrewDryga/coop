@@ -344,7 +344,8 @@ impl Fork {
 
     pub fn merge_hold(&self) -> Option<&'static str> {
         match self.state.as_str() {
-            "conflict" => Some("Resolve the conflict with the project branch before merging."),
+            "conflict" if self.isolated => Some("Resolve the conflict with the project branch before merging."),
+            "conflict" => Some("This fork conflicts with the project branch. Rebase the fork first: the rebased work is reviewed again."),
             "changed" => Some("The fork changed after review. Review the changes again before merging."),
             _ if self.detached => Some("This fork is running. Stop it first."),
             _ if self.in_use() => Some(self.standing()),

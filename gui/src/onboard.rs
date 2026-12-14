@@ -400,7 +400,8 @@ impl Shell {
                 let why = "It already existed, so it lacks Coop's instructions for agents: the task queue and one commit per task. \
                            To see them and add them below your own text, run coop init --add-instructions.";
                 plan.notices.push(("Coop kept your AGENTS.md".into(), why.into()));
-                let section = "<!-- coop:instructions:start sha256:5d41402a -->\n## BOOT\nOn a fresh start, read this file, then .agent/tasks/.\n\n\
+                let section = "<!-- coop:instructions:start sha256:5d41402a -->\n## BOOT\n\
+                               On a fresh start, read this file, then .agent/tasks/.\n\n\
                                ## The contract\nA task is a folder under .agent/tasks/. One implemented task is one commit.\n\
                                <!-- coop:instructions:end -->\n";
                 let own = "# acme-api\n\nRun make test before every commit.\nNever edit the generated files under api/gen/.\n";
