@@ -356,34 +356,46 @@ fn tools_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     Some(row(Mark::Todo, title, detail, vec![add.into_any_element()]))
 }
 
-fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
-    let ready = s.prepared || s.check.as_ref().is_some_and(|c| c.image_built == Some(true));
-    if ready {
-        return row(Mark::Done, "Sandbox", "Built and checked. The first task starts at once.", Vec::new());
+/// Coop's own box image, which this page builds by itself on a Mac that has none. A sign-in runs
+/// in it, so its line is above the sign-in's. `None` when the Mac had the image already.
+fn image_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
+    if !s.base_started {
+        return None;
     }
-    if s.base.is_some() {
+    // Between the image's build and the network's, nothing runs for a moment: still building.
+    if s.base.is_some() || (!s.base_failed && !s.base_network) {
         let step = s.base_progress();
         let detail = match step {
             Some((n, of)) => format!("Step {n} of {of}. The first build downloads several gigabytes and can take 15 minutes or more."),
+            None if s.base_network => "Checking that the network filter works on this Mac.".to_string(),
             None => "Starting. The first build downloads several gigabytes and can take 15 minutes or more.".to_string(),
         };
         let show = button("setup-show-build", "Show the build", false).on_click(cx.listener(|this, _, _, cx| this.setup_show_build(cx)));
-        return row_with(Mark::Busy, "Building the sandbox", detail, Some(progress_bar(step)), vec![show.into_any_element()]);
+        let bar = Some(progress_bar(step));
+        return Some(row_with(Mark::Busy, "Building the sandbox image", detail, bar, vec![show.into_any_element()]));
     }
     if s.base_failed {
-        return row(
+        return Some(row(
             Mark::Problem,
-            "The sandbox was not built",
+            "The sandbox image was not built",
             "The build stopped before it finished. Its output says why. A sign-in or the first task builds it too.",
             vec![
                 button("setup-show-build", "Show the output", false)
                     .on_click(cx.listener(|this, _, _, cx| this.setup_show_build(cx)))
                     .into_any_element(),
                 button("setup-build-again", "Try again", false)
-                    .on_click(cx.listener(|this, _, _, cx| this.setup_build_base(cx)))
+                    .on_click(cx.listener(|this, _, _, cx| this.setup_build_again(cx)))
                     .into_any_element(),
             ],
-        );
+        ));
+    }
+    Some(row(Mark::Done, "Sandbox image", "Built. Sign-ins and agents run in it.", Vec::new()))
+}
+
+fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
+    let ready = s.prepared || s.check.as_ref().is_some_and(|c| c.image_built == Some(true));
+    if ready {
+        return row(Mark::Done, "Project sandbox", "Built and checked. The first task starts at once.", Vec::new());
     }
     if s.prepare.is_some() {
         return row(
@@ -393,7 +405,7 @@ fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
             Vec::new(),
         );
     }
-    let title = if s.prepare_failed { "The sandbox was not prepared" } else { "Sandbox" };
+    let title = if s.prepare_failed { "The sandbox was not prepared" } else { "Project sandbox" };
     let detail = if s.prepare_failed {
         "The panel below says why. You can try again, or continue: the first task prepares it too."
     } else {
@@ -760,6 +772,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .child(git_row(s, cx))
                 .child(divider())
                 .child(runtime_row(s, cx))
+                .children(image_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .child(divider())
                 .child(account_row(s, w, cx))
                 .child(divider())

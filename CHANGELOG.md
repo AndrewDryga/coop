@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- The desktop app's setup page builds everything a sign-in needs before the sign-in: the sandbox image, then the images and checks of filtered networking (`coop net setup`). Before, the first sign-in built the second part itself while the person waited. The build has its own line above the sign-in, its panel has no line to type an answer in, and the last line is named **Project sandbox**.
+- In the desktop app's setup page, closing the tab of a sign-in or a build ends that step, so the buttons come back. Before, the page stayed on `Signing in…` with no way to continue.
 - The desktop app shows the welcome page whenever no project folder on this Mac would be listed. Before, a settings folder synced from another Mac, or a list left by an earlier start, kept the empty window with `Looking for projects…` in place of it.
 - The desktop app's **Accounts** page lists every agent, signed in or not, with **Sign in** beside one that has no account and **Add an account** beside one that has. A sign-in that worked closes its tab and says `Signed in to Codex`.
 - In the desktop app, a conversation shows `This project's box needs a build` once when a thread opens with its first message. Before, it showed the notice twice.

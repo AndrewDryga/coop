@@ -233,6 +233,20 @@ pub fn plan(dir: &str, choices: &Choices) -> Result<Plan, String> {
 }
 
 /// Whether Git, the container runtime and the image are ready.
+/// Whether Docker holds an image of the agents' programs, which a sign-in and a filtered run
+/// start from. `None` when Docker could not be asked.
+pub fn clients_image_built() -> Option<bool> {
+    let out = std::process::Command::new(crate::live::find("docker"))
+        .args(["image", "ls", "-q", "coop-clients"])
+        .env("PATH", crate::live::child_path())
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    Some(!out.stdout.iter().all(u8::is_ascii_whitespace))
+}
+
 pub fn check(dir: &str) -> Result<Check, String> {
     let (v, _) = init_json(dir, &["--check".to_string(), "--json".into()])?;
     parse_check(&v).ok_or_else(|| "coop printed a check this app cannot read. Update the app.".to_string())

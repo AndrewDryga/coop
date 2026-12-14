@@ -175,6 +175,8 @@ pub struct Console {
     /// Only follows output, such as a loop's log: it takes no typing, and closing it stops
     /// the following and nothing else.
     pub follows: bool,
+    /// Its command asks nothing, such as an image build, so there is no line to type an answer in.
+    pub asks_nothing: std::sync::atomic::AtomicBool,
     keys: std::sync::Mutex<Option<std::fs::File>>,
     pid: i32,
     /// The folder the command runs in.
@@ -208,6 +210,7 @@ impl Console {
             title: String::new(),
             text: Arc::new(std::sync::Mutex::new(text)),
             follows: true,
+            asks_nothing: Default::default(),
             keys: std::sync::Mutex::new(None),
             pid: 0,
             dir: String::new(),
@@ -2531,6 +2534,7 @@ impl Shell {
             title,
             text: Default::default(),
             follows,
+            asks_nothing: Default::default(),
             keys: std::sync::Mutex::new(terminal.try_clone().ok()),
             pid: child.id() as i32,
             dir: dir.to_string(),
@@ -2558,6 +2562,7 @@ impl Shell {
             title: if op.kind == OpKind::Sign { "coop sign".into() } else { "coop sign, then git push".into() },
             text: Default::default(),
             follows: true,
+            asks_nothing: Default::default(),
             keys: std::sync::Mutex::new(None),
             pid: 0,
             dir: dir.to_string(),
@@ -2600,7 +2605,7 @@ impl Shell {
 
     /// Opens one of the consoles.
     pub fn show_console(&mut self, console: Arc<Console>, cx: &mut Context<Self>) {
-        self.console_focus.set(!console.follows);
+        self.console_focus.set(!console.follows && !console.asks_nothing.load(Ordering::Relaxed));
         self.switch_agent(None, cx);
         self.console = Some(console);
         self.console_seen.set(usize::MAX);
@@ -3298,7 +3303,7 @@ impl Shell {
                         ),
                 )
                 .child(output)
-                .when(running && !console.follows, |d| {
+                .when(running && !console.follows && !console.asks_nothing.load(Ordering::Relaxed), |d| {
                     d.child(
                         div()
                             .flex_none()

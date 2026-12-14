@@ -43,7 +43,10 @@ pub struct Setup {
     pub base: Option<Arc<Console>>,
     pub base_failed: bool,
     /// The page started that build once: after that it is the person's to start again.
-    base_started: bool,
+    pub base_started: bool,
+    /// What `base` runs now or ran last: the box image's build, then the images and checks a
+    /// sign-in and a filtered run need (`coop net setup`).
+    pub base_network: bool,
     /// The step that build reached, and how many of its lines were read for it.
     base_step: std::cell::Cell<(usize, (u32, u32))>,
     /// The open file's rows, kept for the plan and file they were read from.
@@ -246,6 +249,7 @@ impl Shell {
             base: None,
             base_failed: false,
             base_started: false,
+            base_network: false,
             base_step: Default::default(),
             rows: Default::default(),
             scroll: gpui::UniformListScrollHandle::new(),
@@ -283,6 +287,7 @@ impl Shell {
             base: None,
             base_failed: false,
             base_started: false,
+            base_network: false,
             base_step: Default::default(),
             rows: Default::default(),
             scroll: gpui::UniformListScrollHandle::new(),
@@ -342,6 +347,7 @@ impl Shell {
             if stage == "building" {
                 let lines = ["#5 [stage-1  1/21] FROM docker.io/library/node:26-trixie-slim", "#9 [stage-1  8/21] RUN apt-get install"];
                 s.base = Some(Console::canned("Build the sandbox", &lines));
+                s.base_started = true;
             }
         }
     }
@@ -358,7 +364,10 @@ impl Shell {
                 else {
                     return;
                 };
-                let check = cx.background_executor().spawn(async move { setup::check(&dir) }).await;
+                let (check, clients) = cx
+                    .background_executor()
+                    .spawn(async move { (setup::check(&dir), setup::clients_image_built()) })
+                    .await;
                 let ended = this.update(cx, |this, cx| {
                     let signed_in = {
                         let world = this.live.world.lock().unwrap_or_else(|e| e.into_inner());
@@ -369,7 +378,12 @@ impl Shell {
                         Ok(check) => (s.check, s.check_error) = (Some(check), None),
                         Err(why) => s.check_error = Some(why),
                     }
-                    let exit = |c: &Arc<Console>| c.text.lock().unwrap_or_else(|e| e.into_inner()).exit;
+                    // A tab closed by hand stopped its command: it counts as ended, and failed.
+                    let open: Vec<Arc<Console>> = this.consoles.clone();
+                    let exit = |c: &Arc<Console>| {
+                        let code = c.text.lock().unwrap_or_else(|e| e.into_inner()).exit;
+                        code.or_else(|| (!open.iter().any(|o| Arc::ptr_eq(o, c))).then_some(-1))
+                    };
                     // A finished sign-in: the account list is read again, and the plan with it,
                     // because the agents coop sets up are the ones signed in.
                     let mut replan = false;
@@ -385,24 +399,36 @@ impl Shell {
                         s.prepare = None;
                         (s.prepared, s.prepare_failed) = (code == 0, code != 0);
                     }
+                    let mut network = false;
                     if let Some(code) = s.base.as_ref().and_then(exit) {
                         s.base = None;
                         s.base_failed = code != 0;
+                        // The image is built: next come the images and checks of filtered
+                        // networking, which a sign-in would otherwise build while the person waits.
+                        network = code == 0 && !s.base_network;
+                        // That was the whole preparation of a project with no Dockerfile of its own.
+                        if code == 0 && s.base_network && s.check.as_ref().is_some_and(|c| c.prepare == ["coop", "net", "setup"]) {
+                            s.prepared = true;
+                        }
                     }
                     // Every sign-in and every agent starts from Coop's box image, and a Mac that
                     // never ran Coop takes minutes to build it. So the build starts as soon as it
                     // can, while the person reads the page. It builds Coop's own image only: a
                     // project's Dockerfile is built after the person has seen it.
-                    let build = !s.base_started
+                    let first = !s.base_started
                         && s.login.is_none()
                         && s.prepare.is_none()
                         && s.plan.as_ref().is_some_and(|p| !p.done())
-                        && s.check.as_ref().is_some_and(|c| c.runtime == Runtime::Ready && c.rebuild == Some(true));
+                        && s.check.as_ref().is_some_and(|c| c.runtime == Runtime::Ready);
+                    let build = first && s.check.as_ref().is_some_and(|c| c.rebuild == Some(true));
+                    network |= first && !build && clients == Some(false);
                     if replan {
                         this.setup_replan(cx);
                     }
                     if build {
                         this.setup_build_base(cx);
+                    } else if network {
+                        this.setup_build_network(cx);
                     }
                     cx.notify();
                     false
@@ -571,14 +597,35 @@ impl Shell {
     /// line shows how far it is. It runs from the home folder, where `coop build --egress open`
     /// builds Coop's own image and reads nothing of a project.
     pub fn setup_build_base(&mut self, cx: &mut Context<Self>) {
+        self.setup_build(false, cx);
+    }
+
+    /// Builds the images of filtered networking and checks that the filter works on this Mac.
+    /// A sign-in and a first run do the same when it is missing, while the person waits.
+    pub fn setup_build_network(&mut self, cx: &mut Context<Self>) {
+        self.setup_build(true, cx);
+    }
+
+    /// Starts again the part of the sandbox's build that failed.
+    pub fn setup_build_again(&mut self, cx: &mut Context<Self>) {
+        let network = self.setup.as_ref().is_some_and(|s| s.base_network);
+        self.setup_build(network, cx);
+    }
+
+    fn setup_build(&mut self, network: bool, cx: &mut Context<Self>) {
         if self.mode == Mode::Demo || self.setup.as_ref().is_none_or(|s| s.base.is_some()) {
             return;
         }
         let home = std::env::var("HOME").unwrap_or_default();
-        let argv = ["coop", "build", "--egress", "open"].map(String::from);
+        let words: &[&str] = if network { &["coop", "net", "setup"] } else { &["coop", "build", "--egress", "open"] };
+        let argv: Vec<String> = words.iter().map(|w| w.to_string()).collect();
         let started = self.start_console("Build the sandbox", &home, &argv, false, cx);
+        if let Some(console) = &started {
+            console.asks_nothing.store(true, Ordering::Relaxed);
+        }
         if let Some(s) = self.setup.as_mut() {
             s.base_started = true;
+            s.base_network = network;
             s.base_failed = started.is_none();
             s.base_step.set(Default::default());
             s.base = started;
