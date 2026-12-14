@@ -525,7 +525,10 @@ Each task also has `priority` (`high`, `low`, or empty for a normal task), `labe
 (each with `done` and `text`), `updated_at` (the `updated:` time in its `task.md`, or the time
 `task.md` or `decision.md` last changed when it has none) and, when it is blocked, `decisions`:
 one entry per question in its `decision.md`, in order, with the `question`, `why`, `options` (a
-list of strings, one per option), `recommendation`, whether it is `answered`, and the `answer`. A
+list of strings, one per option, each starting with its letter, as in `A. Local disk: …`),
+`recommendation`, `recommended` (the letter of the option the recommendation starts with, or empty
+when it names none, as in a `decision.md` written by hand without letters), whether it is
+`answered`, and the `answer`. A
 task that was blocked has `blocked_periods`: one entry per time in `50_blocked/`, oldest first,
 with the `question` it waited on first (counting from 1), `since` and, once it was unblocked,
 `until`. They come from the lines co:op adds to the task's `log.md` as it moves the task into and

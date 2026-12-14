@@ -633,9 +633,9 @@ FOR AI AGENTS
   coop tasks block choose-storage \
     --question "Where should uploads be stored?" \
     --why "Uploads outgrew one disk, and moving them later means a migration." \
-    --option "A — Local disk: simplest, tied to one machine." \
-    --option "B — Object storage: shared across machines." \
-    --recommendation "B — production runs on more than one machine."
+    --option "Local disk: simplest, tied to one machine." \
+    --option "Object storage: shared across machines." \
+    --recommendation "B. Production runs on more than one machine."
 
   Get its folder without parsing a listing: coop tasks path <id>
   Before releasing a task, update its state.md with a complete handoff.
@@ -786,12 +786,15 @@ OPTIONS
   --question <text>        ask the question that needs an answer, on one line
   --why <text>             say what happened and why the task cannot go on
   --option <text>          describe a choice and its tradeoff; repeat for
-                           more choices
-  --recommendation <text>  recommend a choice and explain why
+                           more choices, lettered A, B, C in that order
+  --recommendation <text>  start with the letter of the choice you
+                           recommend, then explain why: "B. <why>"
 
   Without these options, creates decision.md for you to fill in.
   If you use any of them, include a question, why, at least one option, and a
   recommendation. Existing answers and decision notes are never overwritten.
+  Write each option without a letter. A recommendation that starts with no
+  option's letter is refused, and the task stays where it is.
   The text cannot hold a Markdown heading line or an HTML comment marker.
   On a blocked task, the question is added to the open ones in decision.md,
   and the task returns to todo only once each has an answer. When every
@@ -802,9 +805,9 @@ FOR AI AGENTS
   coop tasks block choose-storage \
     --question "Where should uploads be stored?" \
     --why "Uploads outgrew one disk, and moving them later means a migration." \
-    --option "A — Local disk: simplest, tied to one machine." \
-    --option "B — Object storage: shared across machines." \
-    --recommendation "B — production runs on more than one machine."
+    --option "Local disk: simplest, tied to one machine." \
+    --option "Object storage: shared across machines." \
+    --recommendation "B. Production runs on more than one machine."
 
 ANSWER A QUESTION
   coop tasks unblock choose-storage "Use object storage."

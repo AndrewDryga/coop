@@ -1120,7 +1120,10 @@ has <code>&#34;version&#34;: 2</code>.</p>
 (each with <code>done</code> and <code>text</code>), <code>updated_at</code> (the <code>updated:</code> time in its <code>task.md</code>, or the time
 <code>task.md</code> or <code>decision.md</code> last changed when it has none) and, when it is blocked, <code>decisions</code>:
 one entry per question in its <code>decision.md</code>, in order, with the <code>question</code>, <code>why</code>, <code>options</code> (a
-list of strings, one per option), <code>recommendation</code>, whether it is <code>answered</code>, and the <code>answer</code>. A
+list of strings, one per option, each starting with its letter, as in <code>A. Local disk: …</code>),
+<code>recommendation</code>, <code>recommended</code> (the letter of the option the recommendation starts with, or empty
+when it names none, as in a <code>decision.md</code> written by hand without letters), whether it is
+<code>answered</code>, and the <code>answer</code>. A
 task that was blocked has <code>blocked_periods</code>: one entry per time in <code>50_blocked/</code>, oldest first,
 with the <code>question</code> it waited on first (counting from 1), <code>since</code> and, once it was unblocked,
 <code>until</code>. They come from the lines co:op adds to the task&#39;s <code>log.md</code> as it moves the task into and

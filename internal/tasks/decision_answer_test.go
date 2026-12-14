@@ -476,16 +476,22 @@ func TestDecisionBrowserPrintsLabelsAsText(t *testing.T) {
 	var plain strings.Builder
 	fprintDecisionBody(&plain, ui.Palette{}, body)
 	want := "\nWhich store?\n\n  Why it is blocked: W **stays** as written\n\n  Options:\n\n" +
-		"  - A — disk\n  - B — object storage: scales\n\n  Recommendation: B — why\n"
+		"  - A. disk\n  - B. object storage: scales\n\n  Recommendation: B — why\n"
 	if plain.String() != want {
 		t.Fatalf("page without color:\n%q\nwant:\n%q", plain.String(), want)
+	}
+	// An option somebody wrote by hand with a bold name prints its label as text too.
+	var hand strings.Builder
+	fprintDecisionBody(&hand, ui.Palette{}, "**Options:**\n\n- **B — object storage:** scales\n")
+	if want := "\n  Options:\n\n  - B — object storage: scales\n"; hand.String() != want {
+		t.Fatalf("hand-written option:\n%q\nwant:\n%q", hand.String(), want)
 	}
 	p := ui.Colored()
 	var colored strings.Builder
 	fprintDecisionBody(&colored, p, body)
 	for _, want := range []string{
 		"  " + p.Bold("Why it is blocked:") + " W **stays** as written\n", "  " + p.Bold("Options:") + "\n",
-		"  - " + p.Bold("B — object storage:") + " scales\n", "  " + p.Bold("Recommendation:") + " B — why\n",
+		"  - " + p.Bold("B.") + " object storage: scales\n", "  " + p.Bold("Recommendation:") + " B — why\n",
 	} {
 		if !strings.Contains(colored.String(), want) {
 			t.Errorf("page with color lacks %q:\n%q", want, colored.String())

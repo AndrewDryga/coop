@@ -5993,8 +5993,8 @@ func TestParkStaleAuditReopenPreservesPriorDecision(t *testing.T) {
 	for _, want := range []string{
 		"HEAD moved under reopened task",
 		// Unblocking alone handles other work landing; restoring is for a rewritten history only.
-		"**A — accept other work:** Run `coop tasks unblock " + id + ` "<answer>"` + "`",
-		"Try A first. If it refuses because this task's history was rewritten",
+		"- **A.** Accept other work: run `coop tasks unblock " + id + ` "<answer>"` + "`",
+		"**Recommendation:** A. Try it first. If it refuses because this task's history was rewritten",
 		"restore the exact pre-attempt baseline",
 		baseline,
 		"git rev-parse HEAD",

@@ -427,7 +427,7 @@ func parkBrokenWait(task QueuedTask, why string) error {
 			"Keep the wait: settle " + on + " first (answer its decision, or add it to the queue), then send this task back.",
 			"Drop the wait: delete the waits_on line in this task's task.md, then send it back to be worked now.",
 		},
-		Recommendation: "Keep the wait when the order still matters, so this task does not land before the work it depends on.",
+		Recommendation: "A. Keep the wait when the order still matters, so this task does not land before the work it depends on.",
 	})
 	if err == nil {
 		err = errors.Join(AppendTaskLogStrict(dir, "blocked: it waits for "+on+", but "+why),

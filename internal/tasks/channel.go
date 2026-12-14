@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -411,14 +412,111 @@ func RenderDecision(id string, d Decision) string {
 
 // renderDecisionSection is one question's section of decision.md, from its "# Decision:" heading to
 // its Resolution line. AddDecision appends one to a file whose questions are still open.
+//
+// Coop letters the options itself, in order, as "- **A.** <text>": the desktop app offers each
+// lettered option as an answer, and agents asked to letter their own options did not. An option
+// that already starts with the letter of its position loses that label, so the file shows one; an
+// option that is nothing but that letter keeps it as its text.
 func renderDecisionSection(id string, d Decision) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s\n\n**Blocks:** this task (%s).\n\n**Why it is blocked:** %s\n\n**Options:**\n\n", decisionHeading, d.Question, id, d.Why)
-	for _, option := range d.Options {
-		fmt.Fprintf(&b, "- %s\n", option)
+	for i, option := range d.Options {
+		letter := optionLetter(i)
+		if own, rest, ok := optionLabel(option); ok && own == letter && rest != "" {
+			option = rest
+		}
+		fmt.Fprintf(&b, "- **%s.** %s\n", letter, option)
 	}
 	fmt.Fprintf(&b, "\n**Recommendation:** %s\n\n---\n\n%s", d.Recommendation, decisionResolutionLine)
 	return b.String()
+}
+
+// optionLetter is the letter of the option at index i: A to Z, then AA, AB and so on, since a
+// decision may list more than 26 options.
+func optionLetter(i int) string {
+	if i < 26 {
+		return string(rune('A' + i))
+	}
+	return optionLetter(i/26-1) + string(rune('A'+i%26))
+}
+
+// A leading label is one or two capital letters, then a separator: a period, a colon, a dash, or the
+// end of the text. After "Option" the letter only has to end there, as in "Option B, since". Plain
+// words must not read as a label, so "A new database" and "Add a cache" carry none.
+var (
+	leadingLetter       = regexp.MustCompile(`^([A-Z]{1,2})(\*\*)?(?:[.:]|\s*[—–]|\s+-\s|\n|$)`)
+	leadingOptionLetter = regexp.MustCompile(`^[Oo]ption\s+([A-Z]{1,2})(\*\*)?(?:[^A-Za-z0-9]|$)`)
+)
+
+// optionLabel reads the label an option or a recommendation starts with: its letter, and the text
+// after the label. The label may be bold, as in "**A.** disk" and "**A — disk:** simplest"; the
+// asterisks that close a bold span the label opened go with it, so rest reads "disk: simplest".
+func optionLabel(text string) (letter, rest string, ok bool) {
+	body, bold := strings.CutPrefix(strings.TrimSpace(text), "**")
+	m := leadingLetter.FindStringSubmatch(body)
+	if m == nil {
+		m = leadingOptionLetter.FindStringSubmatch(body)
+	}
+	if m == nil {
+		return "", "", false
+	}
+	rest = strings.TrimSpace(body[len(m[0]):])
+	if bold && m[2] == "" {
+		rest = strings.TrimSpace(strings.Replace(rest, "**", "", 1))
+	}
+	return m[1], rest, true
+}
+
+// recommendedOption is the letter a recommendation starts with, when one of letters is that letter;
+// otherwise "". A recommendation that names no listed option recommends none of them to a reader
+// that offers the options as answers.
+func recommendedOption(recommendation string, letters []string) string {
+	letter, _, ok := optionLabel(recommendation)
+	if !ok || !slices.Contains(letters, letter) {
+		return ""
+	}
+	return letter
+}
+
+// CheckDecisionRequest is the check for a decision an agent asks through tasks_block or coop tasks
+// block: CheckDecision, and a recommendation that starts with the letter of one of the options. The
+// desktop app offers the recommended option as a one-press answer and takes it from that letter, so
+// a recommendation in free words would leave it nothing to offer. An option labelled with another
+// option's letter is refused too: Coop letters options in order, and the recommendation's letter
+// would then point at a different option than the agent meant. Callers check BEFORE they move a task.
+func CheckDecisionRequest(d Decision) error {
+	if err := CheckDecision(d); err != nil {
+		return err
+	}
+	if len(d.Options) == 0 {
+		return errors.New("a decision needs at least one option")
+	}
+	letters := make([]string, len(d.Options))
+	for i := range d.Options {
+		letters[i] = optionLetter(i)
+	}
+	for i, option := range d.Options {
+		// Only another option's letter is a misplaced label: "CI: run it there" is plain text.
+		if own, _, ok := optionLabel(option); ok && own != letters[i] && slices.Contains(letters, own) {
+			return fmt.Errorf("option %d starts with the label %s, but Coop letters the options in order and this one is %s — drop the label or reorder the options", i+1, own, letters[i])
+		}
+	}
+	if recommendedOption(d.Recommendation, letters) == "" {
+		return fmt.Errorf("the recommendation must start with the letter of the option it chooses (%s), then why, as in %q — Coop letters the options in order", lettersToChooseFrom(letters), letters[0]+". <why>")
+	}
+	return nil
+}
+
+// lettersToChooseFrom lists the option letters for a refusal: each one up to four, else the range.
+func lettersToChooseFrom(letters []string) string {
+	switch n := len(letters); {
+	case n == 1:
+		return letters[0]
+	case n <= 4:
+		return strings.Join(letters[:n-1], ", ") + " or " + letters[n-1]
+	default:
+		return letters[0] + " to " + letters[n-1]
+	}
 }
 
 // CheckDecision refuses text that would forge the human's answer or the file's structure. The

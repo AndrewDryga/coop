@@ -384,7 +384,7 @@ func applyReviewVerdictInRepo(repo string, hosts, subjects []string, output stri
 					"BEGIN UNTRUSTED REVIEW EVIDENCE\n\nFinding: " + encodeUntrustedReviewField(record.Finding) +
 					"\n\nWorker's stated reason: " + encodeUntrustedReviewField(state.DoneSoFar) + "\n\nEND UNTRUSTED REVIEW EVIDENCE"),
 				Options:        []string{"Require the missing evidence or repair before completion.", "Explain why the finding does not apply and identify the evidence that resolves it."},
-				Recommendation: "Require evidence that resolves the finding, then unblock the task with clear instructions.",
+				Recommendation: "A. Require evidence that resolves the finding, then unblock the task with clear instructions.",
 			}
 			move.NewState = tasks.StateBlocked
 			move.MetadataNames = []string{"log.md", "state.md", "decision.md"}

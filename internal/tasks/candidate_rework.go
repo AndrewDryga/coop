@@ -347,7 +347,7 @@ func candidateReworkMove(root string, item Item, task forkCandidateTaskRework) T
 				Why: EscapeDecisionMarkup(task.BlockReason + "\n\nBEGIN UNTRUSTED REVIEW EVIDENCE\n\nFinding: " + quote(task.Finding.Finding) +
 					"\n\nWorker's stated reason: " + quote(state.DoneSoFar) + "\n\nEND UNTRUSTED REVIEW EVIDENCE"),
 				Options:        []string{"Require the missing evidence or repair before completion.", "Explain why the finding does not apply and identify the evidence that resolves it."},
-				Recommendation: "Require evidence that resolves the finding, then unblock the task and resume this fork.",
+				Recommendation: "A. Require evidence that resolves the finding, then unblock the task and resume this fork.",
 			}
 			if err := ReplaceDecision(dir, item.ID, item.Title, decision); err != nil {
 				return err

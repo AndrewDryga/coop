@@ -72,7 +72,10 @@ Build *to* them, then *check the diff against them*.
    `coop tasks rm` (pruning the archive is the human's call). Blocked instead? Fill in
    `decision.md` (question · why it is blocked · options · recommendation), then use `coop tasks block <id>` when
    available or move the folder to the existing `50_blocked/` directory yourself; the box's
-   `tasks_block` takes those four and does both.
+   `tasks_block` takes those four and does both. Letter the options A, B, C in order and start
+   the recommendation with the letter of the one you choose (`A. <why>`); `tasks_block` and
+   `coop tasks block --option` add the letters themselves and refuse a recommendation that names
+   no option.
 8. Spot unrelated work? Use the proposal route supplied by the current run when there is one.
    Otherwise capture ready work in `00_todo/`: use `coop tasks add` when `coop` is on `PATH`, or
    create a self-contained task folder there. Only genuinely large or unscoped work goes to

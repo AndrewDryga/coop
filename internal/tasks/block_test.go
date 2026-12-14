@@ -41,8 +41,7 @@ func TestBlockWithADecisionRequest(t *testing.T) {
 	for _, want := range []string{
 		"# Decision: Where should uploads be stored?\n\n**Blocks:** this task (choose-upload-storage).\n\n" +
 			"**Why it is blocked:** Uploads outgrew one disk, and moving them later means a migration.\n",
-		"- A — Local disk: simplest, tied to one machine.",
-		"- B — Object storage: shared across machines.",
+		"**Options:**\n\n- **A.** Local disk: simplest, tied to one machine.\n- **B.** Object storage: shared across machines.\n\n",
 		"**Recommendation:** B — production runs on more than one machine.",
 	} {
 		if !strings.Contains(body, want) {
@@ -191,7 +190,7 @@ func TestBlockRefusesToOverwriteAnEditedScaffold(t *testing.T) {
 		t.Fatalf("seed scaffold = %d, %v", code, err)
 	}
 	dec := filepath.Join(root, StateBlocked, "picked", "decision.md")
-	edited := strings.Replace(readFile(t, dec), "- **A — <name>:** <consequence>", "- **A — Postgres:** familiar", 1)
+	edited := strings.Replace(readFile(t, dec), "- **A.** <short name>: <consequence>", "- **A.** Postgres: familiar", 1)
 	writeTaskFile(t, dec, edited)
 
 	code, err := tasksFolderBlock(root, []string{
@@ -439,5 +438,39 @@ func TestAnAnsweredBlockedTaskIsShownAsAnswered(t *testing.T) {
 	if list := captureStdout(t, func() { _, _ = tasksFolderList(root, false) }); !strings.Contains(list, "Needs your answer") ||
 		!strings.Contains(list, "Answer blocked tasks") {
 		t.Fatalf("an open question lost its marker or nudge:\n%s", list)
+	}
+}
+
+// A recommendation that names none of the options is refused before anything moves: the desktop app
+// offers the recommended option as an answer, and takes it from the letter the recommendation starts
+// with. The refusal lists the letters, and the task stays where it was with no decision.md.
+func TestBlockRefusesARecommendationThatNamesNoOption(t *testing.T) {
+	root := t.TempDir()
+	writeTaskFile(t, filepath.Join(root, StateInProgress, "picked", "task.md"), "# Picked\n")
+	args := func(recommendation string) []string {
+		return []string{"picked", "--question", "Run the checklist on another Mac?", "--why", "W",
+			"--option", "Run the checklist on another Mac.", "--option", "Close the task without it.",
+			"--recommendation", recommendation}
+	}
+	code, err := tasksFolderBlock(root, args("Run the checklist. The first launch matters."))
+	if code != 2 || err == nil || !strings.Contains(err.Error(), "the recommendation must start with the letter") || !strings.Contains(err.Error(), "(A or B)") {
+		t.Fatalf("block = %d, %v; want a refusal that lists the letters A and B", code, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, StateInProgress, "picked", "task.md")); err != nil {
+		t.Errorf("the refused block moved the task: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, StateInProgress, "picked", "decision.md")); !os.IsNotExist(err) {
+		t.Errorf("the refused block wrote a decision: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, StateBlocked, "picked")); !os.IsNotExist(err) {
+		t.Errorf("the refused block left a blocked folder: %v", err)
+	}
+	// The same request with the letter is taken, and the file letters the options itself.
+	if code, err := tasksFolderBlock(root, args("A. The first launch matters.")); code != 0 || err != nil {
+		t.Fatalf("block = %d, %v", code, err)
+	}
+	body := readFile(t, filepath.Join(root, StateBlocked, "picked", "decision.md"))
+	if want := "- **A.** Run the checklist on another Mac.\n- **B.** Close the task without it.\n\n**Recommendation:** A. The first launch matters.\n"; !strings.Contains(body, want) {
+		t.Errorf("decision.md lacks %q:\n%s", want, body)
 	}
 }

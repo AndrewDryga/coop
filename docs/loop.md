@@ -148,10 +148,10 @@ with a `decision.md`:
 
 **Options:**
 
-- A — Always ask: simplest, one more prompt.
-- B — Refresh first, ask if that fails: fewer prompts.
+- **A.** Always ask: simplest, one more prompt.
+- **B.** Refresh first, ask if that fails: fewer prompts.
 
-**Recommendation:** B — mobile users time out often.
+**Recommendation:** B. Mobile users time out often.
 
 ---
 

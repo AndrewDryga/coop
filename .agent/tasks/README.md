@@ -222,10 +222,10 @@ the first question in an HTML comment: anything else there counts as an open que
     **The decision:** <what needs to be chosen and why you cannot safely proceed>
 
     **Options:**
-    - **A — <name>:** <consequence>
-    - **B — <name>:** <consequence>
+    - **A.** <short name>: <consequence>
+    - **B.** <short name>: <consequence>
 
-    **Recommendation:** <your choice and why>
+    **Recommendation:** <the letter of your choice, as in "A.", then why>
 
     ---
 
@@ -244,10 +244,10 @@ the first question in an HTML comment: anything else there counts as an open que
     config file — persisting changes the on-disk format, which older releases can't read.
 
     **Options:**
-    - **A — env only:** simplest; no format change; set per run.
-    - **B — persist in config:** sticky across restarts, but old releases break on the new key.
+    - **A.** Env only: simplest; no format change; set per run.
+    - **B.** Persist in config: sticky across restarts, but old releases break on the new key.
 
-    **Recommendation:** A — env-only keeps the format stable; revisit if users ask for sticky.
+    **Recommendation:** A. Env-only keeps the format stable; revisit if users ask for sticky.
 
     ---
 

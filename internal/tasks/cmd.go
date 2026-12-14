@@ -3144,9 +3144,10 @@ func tasksFolderBlock(root string, args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	// Before anything moves: text that would forge the human's answer is refused, not parked.
+	// Before anything moves: text that would forge the human's answer, or a recommendation that
+	// names none of the options, is refused, not parked.
 	if req.filled {
-		if err := CheckDecision(req.decision); err != nil {
+		if err := CheckDecisionRequest(req.decision); err != nil {
 			return 2, err
 		}
 	}
@@ -3288,9 +3289,9 @@ func renderDecisionScaffold(id, title string) string {
 		"**Why it is blocked:** <what happened, and why the task cannot go on without an answer>\n\n" +
 		"**The decision:** " + decisionScaffoldMarker + "\n\n" +
 		"**Options:**\n\n" +
-		"- **A — <name>:** <consequence>\n" +
-		"- **B — <name>:** <consequence>\n\n" +
-		"**Recommendation:** <your choice and why>\n\n" +
+		"- **A.** <short name>: <consequence>\n" +
+		"- **B.** <short name>: <consequence>\n\n" +
+		"**Recommendation:** <the letter of your choice, as in \"A.\", then why>\n\n" +
 		"---\n\n" +
 		decisionResolutionLine
 }
@@ -4476,8 +4477,10 @@ func fprintDecisionBody(out io.Writer, p ui.Palette, content string) {
 }
 
 // markdownLabel splits a line that opens with a bold label — "**Why it is blocked:** text", or an
-// option "- **A — disk:** text" — into its bullet, the label without its asterisks, and the rest
-// exactly as written. Only that leading label is markup to drop; the text after it is not touched.
+// option "- **A.** text" or "- **A — disk:** text" — into its bullet, the label without its
+// asterisks, and the rest exactly as written. Only that leading label is markup to drop; the text
+// after it is not touched. A label ends with a colon; the letter Coop writes before an option
+// ("A.") is a label only on a bullet, so bold text that opens a sentence stays as written.
 func markdownLabel(line string) (bullet, label, rest string, ok bool) {
 	if after, cut := strings.CutPrefix(line, "- "); cut {
 		bullet, line = "- ", after
@@ -4487,11 +4490,17 @@ func markdownLabel(line string) (bullet, label, rest string, ok bool) {
 		return "", "", "", false
 	}
 	label, rest, ok = strings.Cut(inner, "**")
-	if !ok || !strings.HasSuffix(label, ":") || strings.TrimSpace(label) == ":" {
+	if !ok || strings.TrimSpace(label) == ":" {
+		return "", "", "", false
+	}
+	if !strings.HasSuffix(label, ":") && (bullet == "" || !optionLetterLabel.MatchString(label)) {
 		return "", "", "", false
 	}
 	return bullet, label, rest, true
 }
+
+// optionLetterLabel is the label Coop writes before each option, inside its asterisks: "A.".
+var optionLetterLabel = regexp.MustCompile(`^[A-Z]{1,2}\.$`)
 
 // stripHTMLComments removes <!-- … --> spans (the per-file header coop seeds and the inline
 // placeholder on the Resolution line), so the browser shows only human-meaningful content.

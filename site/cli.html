@@ -736,9 +736,9 @@ FOR AI AGENTS
   coop tasks block choose-storage \
     --question &#34;Where should uploads be stored?&#34; \
     --why &#34;Uploads outgrew one disk, and moving them later means a migration.&#34; \
-    --option &#34;A — Local disk: simplest, tied to one machine.&#34; \
-    --option &#34;B — Object storage: shared across machines.&#34; \
-    --recommendation &#34;B — production runs on more than one machine.&#34;
+    --option &#34;Local disk: simplest, tied to one machine.&#34; \
+    --option &#34;Object storage: shared across machines.&#34; \
+    --recommendation &#34;B. Production runs on more than one machine.&#34;
 
   Get its folder without parsing a listing: coop tasks path &lt;id&gt;
   Before releasing a task, update its state.md with a complete handoff.
@@ -853,12 +853,15 @@ OPTIONS
   --question &lt;text&gt;        ask the question that needs an answer, on one line
   --why &lt;text&gt;             say what happened and why the task cannot go on
   --option &lt;text&gt;          describe a choice and its tradeoff; repeat for
-                           more choices
-  --recommendation &lt;text&gt;  recommend a choice and explain why
+                           more choices, lettered A, B, C in that order
+  --recommendation &lt;text&gt;  start with the letter of the choice you
+                           recommend, then explain why: &#34;B. &lt;why&gt;&#34;
 
   Without these options, creates decision.md for you to fill in.
   If you use any of them, include a question, why, at least one option, and a
   recommendation. Existing answers and decision notes are never overwritten.
+  Write each option without a letter. A recommendation that starts with no
+  option&#39;s letter is refused, and the task stays where it is.
   The text cannot hold a Markdown heading line or an HTML comment marker.
   On a blocked task, the question is added to the open ones in decision.md,
   and the task returns to todo only once each has an answer. When every
@@ -869,9 +872,9 @@ FOR AI AGENTS
   coop tasks block choose-storage \
     --question &#34;Where should uploads be stored?&#34; \
     --why &#34;Uploads outgrew one disk, and moving them later means a migration.&#34; \
-    --option &#34;A — Local disk: simplest, tied to one machine.&#34; \
-    --option &#34;B — Object storage: shared across machines.&#34; \
-    --recommendation &#34;B — production runs on more than one machine.&#34;
+    --option &#34;Local disk: simplest, tied to one machine.&#34; \
+    --option &#34;Object storage: shared across machines.&#34; \
+    --recommendation &#34;B. Production runs on more than one machine.&#34;
 
 ANSWER A QUESTION
   coop tasks unblock choose-storage &#34;Use object storage.&#34;</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-unblock-record-a-decision-and-return-a-task-to-todo"><h2>coop tasks unblock: record a decision and return a task to todo</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks unblock: record a decision and return a task to todo code example" tabindex="0"><code>Usage: coop tasks unblock &lt;id&gt; [&#34;&lt;answer&gt;&#34;] [--tasks &lt;path&gt;]... [&lt;options&gt;]

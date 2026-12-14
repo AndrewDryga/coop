@@ -4791,14 +4791,14 @@ func writeStaleAuditReopenDecision(taskDir, id, title, baseline string, previous
 			"**The decision:** Current HEAD no longer matches the host authority captured before "+
 			"this audit-rework attempt. Coop cannot safely infer which rejected history to discard.\n\n"+
 			"**Options:**\n"+
-			"- **A — accept other work:** Run `coop tasks unblock %s \"<answer>\"`. It moves the task's "+
+			"- **A.** Accept other work: run `coop tasks unblock %s \"<answer>\"`. It moves the task's "+
 			"audit record past other work that landed, or names what stopped it and changes nothing.\n"+
-			"- **B — restore the audited baseline:** Preserve any wanted work separately, then restore "+
+			"- **B.** Restore the audited baseline: preserve any wanted work separately, then restore "+
 			"the exact pre-attempt baseline `%s` from reflog or backup; verify "+
 			"`git rev-parse HEAD` prints `%s`.\n"+
-			"- **C — stop for manual authority repair:** Use this when the exact baseline is unavailable; "+
+			"- **C.** Stop for manual authority repair: use this when the exact baseline is unavailable; "+
 			"do not manufacture a recovery receipt or merely cycle the task state.\n\n"+
-			"**Recommendation:** Try A first. If it refuses because this task's history was rewritten, "+
+			"**Recommendation:** A. Try it first. If it refuses because this task's history was rewritten, "+
 			"choose B, verify the repository is back at the exact audited baseline, then run "+
 			"`coop tasks unblock %s \"restored audited pre-attempt HEAD\"`. Blocking and "+
 			"unblocking alone cannot repair Git history.\n\n"+

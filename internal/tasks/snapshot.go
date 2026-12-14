@@ -99,12 +99,16 @@ type ClosingCommit struct {
 }
 
 // TaskDecision is one question a task's decision.md asks, and the person's answer to it. Options are
-// the bullets under its Options label, each as one line of plain text.
+// the bullets under its Options label, each as one line of plain text that starts with its letter
+// ("A. Local disk: …") when the file letters it. Recommended is the letter the recommendation starts
+// with when an option carries that letter, and "" otherwise, as in a decision somebody wrote by hand
+// without letters: a reader offers that option as the recommended answer without reading the prose.
 type TaskDecision struct {
 	Question       string   `json:"question"`
 	Why            string   `json:"why"`
 	Options        []string `json:"options"`
 	Recommendation string   `json:"recommendation"`
+	Recommended    string   `json:"recommended"`
 	Answered       bool     `json:"answered"`
 	Answer         string   `json:"answer"`
 }
