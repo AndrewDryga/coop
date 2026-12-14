@@ -50,8 +50,12 @@ func Init(repo, stack string, gateLangs, agentDirs []string, services ...string)
 	// A first init over the project's own AGENTS.md keeps it, so the instructions every agent reads
 	// lack Coop's contract unless the person adds it. Checked before anything is written; a re-init
 	// over the file init wrote, or the person's edit of it, says nothing.
-	_, statErr := os.Lstat(filepath.Join(repo, "AGENTS.md"))
+	agentsInfo, statErr := os.Lstat(filepath.Join(repo, "AGENTS.md"))
 	ownInstructions := statErr == nil && !Initialized(repo)
+	// A linked AGENTS.md is the project's own too, and is kept like a regular one: the link is
+	// never followed, written through or replaced, and ProposeInstructions gives the reason
+	// Coop's instructions cannot be added to it.
+	linkedInstructions := statErr == nil && agentsInfo.Mode()&os.ModeSymlink != 0
 	// A per-agent dir (.claude/.codex/.agents/.grok) is scaffolded only for agents in agentDirs — the ones
 	// you actually use. A repo that drops the others stays clean: a box synthesizes a missing agent's
 	// skills from the repo's shared source on demand (see box.synthSkillsMounts). agentDirs is the
@@ -106,6 +110,9 @@ func Init(repo, stack string, gateLangs, agentDirs []string, services ...string)
 		}
 	}
 	for _, f := range files {
+		if linkedInstructions && f.src == "templates/AGENTS.md" {
+			continue
+		}
 		if err := s.writeIfAbsent(f.dest, f.src, f.perm); err != nil {
 			return s.notices, err
 		}

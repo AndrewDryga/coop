@@ -118,6 +118,7 @@ var planFixtures = []planFixture{
 	{name: "partly set up", agent: "claude", files: map[string]string{"AGENTS.md": "mine\n", ".agent/tasks/00_todo/2026-01-01-a-task/task.md": "# A task\n", ".agent/kb/rules/README.md": "rules\n"}},
 	{name: "skills kept in the Claude folder", agent: "claude", files: map[string]string{".claude/skills/mine/SKILL.md": "mine\n"}},
 	{name: "docker files one level down", agent: "claude", files: map[string]string{"build/Dockerfile": "FROM alpine\n", "infra/main.tf": "\n", "deploy/compose.yaml": "services:\n  db:\n    image: postgres\n"}},
+	{name: "linked instructions kept", agent: "claude", files: map[string]string{"docs/rules.md": "mine\n"}, links: map[string]string{"AGENTS.md": "docs/rules.md"}},
 	// Setup's readers follow a link that stays inside the project, so the preview has to copy
 	// what the link names, however deep it sits.
 	{name: "tool versions linked from a deeper folder", agent: "claude", files: map[string]string{"go.mod": "module x\n", "conf/x/tv": "golang 1.22.0\nnodejs 20.1.0\n"}, links: map[string]string{".tool-versions": "conf/x/tv"}},
@@ -464,14 +465,14 @@ func TestInitPlanUsage(t *testing.T) {
 func TestInitPlanReportsWhatSetupRefuses(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	hermeticGit(t)
-	a, repo := planFixture{agent: "claude", files: map[string]string{"notes/AGENTS.md": "elsewhere\n"}, links: map[string]string{"AGENTS.md": "notes/AGENTS.md"}}.build(t)
+	a, repo := planFixture{agent: "claude", files: map[string]string{"notes/loop.yaml": "elsewhere\n", ".agent/": ""}, links: map[string]string{".agent/loop.yaml": "../notes/loop.yaml"}}.build(t)
 	before := treeText(t, repo)
 	code, err := a.cmdInit([]string{"--plan", "--json"})
 	if code != 1 || err == nil {
-		t.Fatalf("plan over a linked AGENTS.md = (%d, %v), want a refusal", code, err)
+		t.Fatalf("plan over a linked .agent/loop.yaml = (%d, %v), want a refusal", code, err)
 	}
 	text := err.Error()
-	if !strings.Contains(text, "Could not create AGENTS.md") || strings.Contains(text, "coop-init-plan-") || !strings.Contains(text, "No files were changed.") {
+	if !strings.Contains(text, "Could not create .agent/loop.yaml") || strings.Contains(text, "coop-init-plan-") || !strings.Contains(text, "No files were changed.") {
 		t.Errorf("the refusal does not name the project's file: %s", text)
 	}
 	if diff := initTextChange(before, treeText(t, repo)); diff != "" {

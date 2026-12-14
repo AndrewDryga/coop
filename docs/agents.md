@@ -755,8 +755,9 @@ git reflog    # if history changed
 ## Instructions
 
 `coop init` writes one `AGENTS.md`, which Antigravity, Codex and Grok read, and links `CLAUDE.md`
-to it when it sets up Claude. Every agent it sets up gets the same project skills. `coop init` keeps an instruction file that is a regular file and replaces a symlink that
-points elsewhere.
+to it when it sets up Claude. Every agent it sets up gets the same project skills. `coop init` keeps an instruction file that is a regular file and replaces a `CLAUDE.md` symlink
+that points elsewhere. An `AGENTS.md` that is a symlink is kept as it is: co:op doesn't replace
+it and doesn't write to the file it names.
 
 A repo that already had its own `AGENTS.md` keeps it, so the file lacks co:op's instructions for
 agents: where to start, the task queue and one commit per task. To add them, run:

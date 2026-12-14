@@ -59,7 +59,10 @@ whenever the file lacks the section, on a set-up project too. With the option,
 `AGENTS.md` as a `change` with its text before and after, and `Init` sees the section and gives
 no "kept" notice. The addition holds the bytes it was proposed from and refuses any other file
 (`ErrInstructionsChanged`): the digest catches an edit made after the plan, and this catches one
-made between the apply's own plan and its write, which `--apply` reports as stale. A link, a
+made between the apply's own plan and its write, which `--apply` reports as stale. A linked
+`AGENTS.md` is kept like a regular one: `scaffold.Init` skips the template when `Lstat` finds a
+link there, so the plan succeeds and the link is never followed, written through or replaced
+(before, the create-only write refused it and the whole plan failed). A link, a
 file hidden from the box, one over 1 MiB, one that is not UTF-8, one that already has one of the
 section's headings, or one whose delimited section differs from this Coop's gets
 `available: false` with the reason, and is never written. A plain `coop init --add-instructions`
@@ -111,6 +114,8 @@ commit, with a digest that no longer matches, and when Git has no `user.name` an
 Not listed: a `.tool-versions` that `--pin-tools` edited, because it is the project's own file.
 
 ## Changelog
+- 2026-12-14: a linked `AGENTS.md` is kept and reported in `choices.instructions` instead of
+  failing the plan (task 2026-12-14-report-a-linked-agents-md-in-the-setup-plan-inst).
 - 2026-12-14: `--check-tools` and `tool_check` (task
   2026-12-13-check-project-tools-inside-the-sandbox-after-def).
 - 2026-12-14: `git.uncommitted` and `coop init --commit` (task

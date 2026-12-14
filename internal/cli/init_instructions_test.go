@@ -392,6 +392,76 @@ func TestInitPlanExplainsInstructionsItCannotPlace(t *testing.T) {
 	}
 }
 
+// A linked AGENTS.md does not stop the plan. It is the choice Coop cannot take, with the reason,
+// and neither the plan nor applying it follows, replaces or writes through the link.
+func TestInitPlanReportsALinkedInstructionsFile(t *testing.T) {
+	const reason = "AGENTS.md is a link, and Coop edits only a regular file."
+	for name, outside := range map[string]bool{"to a file in the project": false, "to a file outside the project": true} {
+		for _, option := range [][]string{nil, {"--add-instructions"}} {
+			t.Run(name+" "+strings.Join(option, ""), func(t *testing.T) {
+				t.Setenv("XDG_STATE_HOME", t.TempDir())
+				hermeticGit(t)
+				a, repo := planFixture{agent: "claude", files: map[string]string{"docs/rules.md": "# Our rules\n"}}.build(t)
+				target, named := "docs/rules.md", filepath.Join(repo, "docs", "rules.md")
+				if outside {
+					named = filepath.Join(t.TempDir(), "rules.md")
+					target = named
+					if err := os.WriteFile(named, []byte("# Our rules\n"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Symlink(target, filepath.Join(repo, "AGENTS.md")); err != nil {
+					t.Fatal(err)
+				}
+				kept := func(step string) {
+					t.Helper()
+					if got, err := os.Readlink(filepath.Join(repo, "AGENTS.md")); err != nil || got != target {
+						t.Fatalf("%s: AGENTS.md is no longer the project's link: %q, %v", step, got, err)
+					}
+					if data, err := os.ReadFile(named); err != nil || string(data) != "# Our rules\n" {
+						t.Fatalf("%s wrote through the link: %q, %v", step, data, err)
+					}
+				}
+				before := treeText(t, repo)
+				var plan initPlanJSON
+				if code := runInitJSON(t, a, append([]string{"--plan", "--json"}, option...), &plan); code != 0 || !plan.Ready {
+					t.Fatalf("plan = exit %d, ready %v", code, plan.Ready)
+				}
+				want := initInstructionsJSON{Path: "AGENTS.md", Selected: option != nil, Option: "--add-instructions", Reason: reason, Text: scaffold.ProposeInstructions(repo).Text}
+				if got := plan.Choices.Instructions; got == nil || *got != want {
+					t.Fatalf("choice = %+v, want %+v", got, want)
+				}
+				if ch := agentsChange(&plan); ch != nil {
+					t.Fatalf("the plan changes the linked AGENTS.md: %+v", ch)
+				}
+				if len(plan.Changes) == 0 {
+					t.Fatal("the plan sets nothing up")
+				}
+				if diff := initTextChange(before, treeText(t, repo)); diff != "" {
+					t.Fatalf("planning wrote to the project: %s", diff)
+				}
+				kept("the plan")
+
+				var applied initApplyJSON
+				if code := runInitJSON(t, a, append([]string{"--apply", plan.Digest, "--json"}, option...), &applied); code != 0 || !applied.Applied || len(applied.Differences) != 0 {
+					t.Fatalf("apply = exit %d, %+v", code, applied)
+				}
+				kept("the apply")
+				if !pathExists(filepath.Join(repo, ".agent", "tasks")) {
+					t.Error("the apply did not set the project up")
+				}
+				// The set-up project still reports the link.
+				var later initPlanJSON
+				runInitJSON(t, a, []string{"--plan", "--json"}, &later)
+				if got := later.Choices.Instructions; !later.Initialized || got == nil || got.Available || got.Reason != reason {
+					t.Errorf("the set-up project's plan: %+v", got)
+				}
+				kept("a second plan")
+			})
+		}
+	}
+}
+
 func TestInitAddInstructionsUsage(t *testing.T) {
 	a := initAppOnDocker(t.TempDir(), t.TempDir())
 	code, err := a.cmdInit([]string{"--check", "--json", "--add-instructions"})

@@ -250,3 +250,63 @@ func TestAddInstructionsRefusesAFileChangedAfterThePreview(t *testing.T) {
 		})
 	}
 }
+
+// A linked AGENTS.md is the project's own file, so setup keeps it as it keeps a regular one: the
+// link and what it names stay exactly as they were, the rest of the project is set up, and the
+// notice says why Coop's instructions were not added.
+func TestInitKeepsALinkedInstructionsFile(t *testing.T) {
+	for name, target := range map[string]string{
+		"to a file in the project":      "docs/rules.md",
+		"to a file outside the project": "",
+		"to nothing":                    "missing.md",
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := t.TempDir()
+			named := filepath.Join(repo, "docs", "rules.md")
+			if target == "" {
+				named = filepath.Join(t.TempDir(), "rules.md")
+				target = named
+			}
+			if err := os.MkdirAll(filepath.Dir(named), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(named, []byte("mine\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, filepath.Join(repo, "AGENTS.md")); err != nil {
+				t.Fatal(err)
+			}
+			for _, run := range []string{"first", "second"} {
+				notices, err := Init(repo, "", nil, []string{"claude"})
+				if err != nil {
+					t.Fatalf("%s init over a linked AGENTS.md: %v", run, err)
+				}
+				if got, err := os.Readlink(filepath.Join(repo, "AGENTS.md")); err != nil || got != target {
+					t.Fatalf("after the %s init AGENTS.md is no longer the project's link: %q, %v", run, got, err)
+				}
+				if data, err := os.ReadFile(named); err != nil || string(data) != "mine\n" {
+					t.Fatalf("the %s init wrote through the link: %q, %v", run, data, err)
+				}
+				if _, err := os.Lstat(filepath.Join(repo, "missing.md")); err == nil {
+					t.Fatalf("the %s init created the file the link names", run)
+				}
+				if _, err := os.Stat(filepath.Join(repo, ".agent", "tasks", "README.md")); err != nil {
+					t.Fatalf("the %s init did not set the project up: %v", run, err)
+				}
+				var said []string
+				for _, n := range notices {
+					if n.Headline == "Coop kept your AGENTS.md" {
+						said = append(said, n.Reason)
+					}
+				}
+				// Said on the first setup only, like the notice for a regular file.
+				if run == "first" && (len(said) != 1 || !strings.HasSuffix(said[0], "AGENTS.md is a link, and Coop edits only a regular file.")) {
+					t.Errorf("the first init's notices do not give the reason: %q", said)
+				}
+				if run == "second" && len(said) != 0 {
+					t.Errorf("the second init repeats the notice: %q", said)
+				}
+			}
+		})
+	}
+}
