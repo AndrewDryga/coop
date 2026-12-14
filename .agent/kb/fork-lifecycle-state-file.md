@@ -245,7 +245,7 @@ to a process or a container, or prints, it is supervision.
   no file and has not changed for a day, or one where a record names a path whose SHA-256 is the
   folder's name (or that path's `-forks` folder, from a fork's workspace) when neither the path nor
   its forks folder exists while its parent folder does, holds other entries and is on the same
-  device as the folder above it (`projectGone`; no list of mount places: a missing parent may be an
+  device as the folder above it (`ProjectGone`; no list of mount places: a missing parent may be an
   unconnected disk, an empty one a bare mount point, another device a mount root). That keeps 48 of
   the 49 measured /private/tmp folders, whose whole scratch parent was deleted. It needs a terminal
   even with `--yes` (`goneStdinIsTerminal`), lists, asks, and re-checks each folder at removal: an

@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Coop keeps fewer hidden-files records.** A launch that hides no files keeps no hidden-files record, and Coop now removes, once a day, the hidden-files records and service approvals of checkouts that have been gone for 30 days.
 - **Coop removes agent folders of repositories gone for 30 days.** An agent's per-repository folders (native and editor homes, with their conversation history) are removed once the repository's folder has been missing and the folders unused for 30 days. A repository on a disk that is not attached, or one a running box uses, keeps them.
 - **A complete `coop usage` check removes everything in its cache it did not use.** That includes folders with names Coop never writes, such as a sync tool's conflicted copies, and empty folders.
 - **`coop tasks done` removes a `tmp/` folder that came back in other done tasks.** It removes up to 20 per completion in the same queue, skips a task whose folder changed in the last day, and leaves `artifacts/` alone.

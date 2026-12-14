@@ -128,6 +128,9 @@ func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 	_, _ = forkspace.SweepGitViews()
 	// Service-launch locks of repositories that are gone; one held is never touched.
 	_, _ = forkspace.SweepServiceLaunchLocks(serviceLockSweepLimit)
+	// Hidden-files records and service approvals of checkouts gone for a month, and empty records.
+	_, _ = box.SweepGoneHiddenFiles(serviceLockSweepLimit, time.Now())
+	_, _ = box.SweepGoneServiceApprovals(serviceLockSweepLimit, time.Now())
 	// Filesystem helpers whose workspace is gone, which no later launch there would ever look for:
 	// a timed-out host setup check leaves one on its deleted scratch folder.
 	_, _ = recoverFilesystemAdmissions(ctx, rt, "")

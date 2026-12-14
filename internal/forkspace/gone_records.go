@@ -51,7 +51,7 @@ type GoneProject struct {
 // GoneForkRecords reads every project's records folder under Coop's private state and says which
 // may go. A folder counts only when it holds no file at all, or when one of its records names a
 // path whose hash is the folder's name (so the folder is provably that project's) and neither that
-// path nor its forks folder exists while the folder that held them does (projectGone). Any doubt
+// path nor its forks folder exists while the folder that held them does (ProjectGone). Any doubt
 // keeps the records: a temporarily missing project must not lose its generations, rebase requests
 // or land journals.
 func GoneForkRecords(now time.Time) (GoneRecords, error) {
@@ -302,7 +302,7 @@ func goneRecordsFolder(forks *os.Root, key string, now time.Time) (GoneProject, 
 			return project, false, err
 		}
 	}
-	if path == "" || !projectGone(path) {
+	if path == "" || !ProjectGone(path) {
 		return project, false, nil
 	}
 	project.Path = path
@@ -355,13 +355,13 @@ func recordProject(folder *os.Root, file, key string) (string, error) {
 
 func forkRecordsKeyOf(path string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(path))) }
 
-// projectGone says that neither the project at path nor its forks folder exists, while the folder
+// ProjectGone says that neither the project at path nor its forks folder exists, while the folder
 // that held them does: a real folder, not empty, and on the same disk as the folder above it. Every
 // doubtful case keeps the records. A missing parent folder may be a disk that is not connected
 // (/Volumes/<disk>), an empty one a mount point whose disk is gone, and one on another disk than
 // its own parent is itself where a disk is mounted. So a scratch repository whose whole parent
 // folder was deleted keeps its records too, and a moved repository loses them.
-func projectGone(path string) bool {
+func ProjectGone(path string) bool {
 	for _, p := range []string{path, Home(path)} {
 		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
 			return false

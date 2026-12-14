@@ -2,9 +2,9 @@
 name: one-upgrade-for-old-state
 description: an old on-disk format is read for one upgrade step, then refused with the state version that converts it; check a worker with the new build before swapping it
 scope: architecture
-sources: [internal/session/records.go, internal/session/schema.go, internal/session/check.go, internal/session/operation_result.go, internal/workerconnector/journal.go, internal/workerconnector/event_streams.go, internal/workerconnector/create_origins.go, internal/forkspace/generation.go, internal/forkspace/reservation.go, internal/tasks/candidate.go, internal/tasks/candidate_rounds.go, internal/tasks/owner.go, internal/networkstate/authority.go, internal/networkstate/approval_withdrawal.go, internal/networkstate/old_records.go, internal/networkstate/qualification.go, internal/box/sweep.go, internal/box/native_account.go, internal/box/native_home.go, internal/processidentity/identity.go, internal/cli/session_cmd.go, internal/oneupgrade_test.go, docs/session-api.md, CHANGELOG.md, MIGRATING.md, internal/tasks/pending_review.go, internal/forkspace/state.go, internal/forkspace/immutable_primary.go, internal/sessionsvc/primary_snapshot_check.go]
+sources: [internal/session/records.go, internal/session/schema.go, internal/session/check.go, internal/session/operation_result.go, internal/workerconnector/journal.go, internal/workerconnector/event_streams.go, internal/workerconnector/create_origins.go, internal/forkspace/generation.go, internal/forkspace/reservation.go, internal/tasks/candidate.go, internal/tasks/candidate_rounds.go, internal/tasks/owner.go, internal/networkstate/authority.go, internal/networkstate/approval_withdrawal.go, internal/networkstate/old_records.go, internal/networkstate/qualification.go, internal/box/sweep.go, internal/box/native_account.go, internal/box/native_home.go, internal/processidentity/identity.go, internal/cli/session_cmd.go, internal/oneupgrade_test.go, docs/session-api.md, CHANGELOG.md, MIGRATING.md, internal/tasks/pending_review.go, internal/forkspace/state.go, internal/forkspace/immutable_primary.go, internal/sessionsvc/primary_snapshot_check.go, internal/box/hidden_files.go]
 check: "go test ./internal -run TestOneUpgradeWaypoints"
-updated: 2026-11-19
+updated: 2026-12-14
 ---
 
 # Read old on-disk state for one upgrade step, then refuse it by name
@@ -88,6 +88,7 @@ names it.
 | Fork records folder | `~/.local/state/coop/forks/<key>/` | private folder | private folder | `<repo>-forks/.coop/` holding anything but lock files is refused by name and never moved or removed | v12.1.0 (first use of the project) |
 | Execution fallback registry | `~/.local/state/coop/executions/v1/<key>/` | not written | not read | every entry is reported by path and blocks fork mutation; the folder stays fenced from boxes, and the service-launch locks beside it are unaffected | v12.1.0 |
 | Service approval | `~/.local/state/coop/service-approvals/` | 5 | 5 | 4 and below grant nothing and label nothing; the files they covered stay hidden until `coop up` shows the review | `coop up` re-approves |
+| Hidden-files record | `~/.local/state/coop/hidden-files/<sha256 of the repo path>.json` | 2 | 1 | 1 names no checkout: read in place, and rewritten as 2 by the next launch that hides a file; the daily sweep removes an empty one and keeps any other | any version 2 build (the next launch) |
 | Filesystem custody record | `~/.local/state/coop/filesystem/coop-fs-*/record.json` | 1 | 1 | a record with a helper image and no controller (builds of 2026-11-01 and 2026-11-02) is refused by name and left as it is, so its protection holds; the share-check `Probes` field is still read | v12.1.0 (retires it) |
 | Account renewal journal | `~/.config/coop/agents/<provider>/credentials/<account>/renewal.json` | 1 | 1 | a kept answer with no `received_at` (Coop v11.3.0 and earlier) is refused by name and left as it is | v12.1.0, or `coop login` |
 | Linux process start token | pid files, labels, records | `linux-proc-v2:` | `linux-proc-v2:` | `linux-proc-v1:` has no PID namespace and reads as no known shape: Unknown, never a match and never proof of death | none: the record stays |
@@ -116,6 +117,7 @@ a Docker daemon, not a store; v1 retired on 2026-11-04 once Ryker's workers (ima
 `legacyLabelsAreLocal` stays, since network recovery judges a run record naming no host with it.
 
 ## Changelog
+- 2026-12-14 — Hidden-files record row: version 2 adds the checkout's path, so the daily pass can remove a gone checkout's record; version 1 is still read (task 2026-12-14-stop-writing-empty-hidden-files-records-and-reti).
 - 2026-11-19 — Worker create origins row: settled origins now live in `create-origins/settled/`; the journal moves flat ones on open, and an older build cannot see them (task 2026-11-17-keep-the-worker-poll-loop-fast-and-its-per-poll).
 - 2026-11-18 — session schema 27 (indexes on operations(method, state) and events(type), duplicate events_replay dropped) converts 26; the row's Current is 27 and Oldest stays 26 (task 2026-11-17-the-janitor-reclaim-and-storage-report-stop-rere).
 - 2026-11-18 — the session schema ladder became one `currentSchema` that builds new stores; the refusal of an older store also names v12.1.0 and starting fresh with a new `--state` folder (task 2026-10-15-collapse-the-session-database-migrations-into-on).

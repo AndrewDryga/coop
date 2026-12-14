@@ -2,8 +2,8 @@
 name: compose-host-authority
 description: sibling Compose execution uses a validated private snapshot and explicit values rather than ambient host imports
 subsystem: box/services
-sources: [internal/box/fork_service_files.go, internal/box/service_bind_sources.go, internal/cli/fork_cmd.go, internal/box/composecheck.go, internal/box/services.go, internal/box/serviceports.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/runtime/mounts.go, internal/runtime/compose.go, internal/runtime/runtime.go, internal/box/run.go, internal/box/serviceshadow.go, internal/box/serviceapproval.go, internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/serviceimages.go, internal/box/serviceanchor.go, internal/box/sweep.go, internal/forkspace/execution.go, internal/forkspace/service_lock_sweep.go, internal/box/spellings.go, internal/cli/services_cmd.go]
-updated: 2026-12-13
+sources: [internal/box/fork_service_files.go, internal/box/service_bind_sources.go, internal/cli/fork_cmd.go, internal/box/composecheck.go, internal/box/services.go, internal/box/serviceports.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/runtime/mounts.go, internal/runtime/compose.go, internal/runtime/runtime.go, internal/box/run.go, internal/box/serviceshadow.go, internal/box/serviceapproval.go, internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/serviceimages.go, internal/box/serviceanchor.go, internal/box/gone_checkout_sweep.go, internal/box/sweep.go, internal/forkspace/execution.go, internal/forkspace/service_lock_sweep.go, internal/box/spellings.go, internal/cli/services_cmd.go]
+updated: 2026-12-14
 ---
 
 Sibling service definitions are agent-writable but execute on the host daemon. `readValidatedCompose`
@@ -196,6 +196,11 @@ grant — it is committed and agent-writable, so it only labels the prompt (`Rev
 and unrequested/new files sort to the top where a human cannot miss them. `lastApprovalFor` scans
 the same repository anchor and Compose path so "new since your last yes" survives a Compose edit.
 It reads version 5 approvals only; a version 4 approval labels nothing and grants nothing.
+That same scan is why an approval of an older Compose digest stays while its workspace exists. Fork
+rm and merge retire a fork's approvals (`retireForkServiceApprovals`); the daily pass
+(`SweepGoneServiceApprovals`, from `reapTemp`) removes any other approval whose `workspace`
+`forkspace.ProjectGone` calls gone, once nobody approved it for 30 days. The private anchor and
+case-exposure records of such a workspace stay.
 
 External or custom-named volumes are a separate, mandatory capability in the same scoped record:
 the terminal review names actual Docker volume names, aggregate RO/RW access, consumers, selected
@@ -230,6 +235,8 @@ By id alone, one fork's start removed a sibling's just-prepared network (measure
 Compose 5.5, 2026-11-05; `TestRuntimeComposeTwoWorkspacesStartTheirServicesTogether`).
 
 ## Changelog
+- 2026-12-14 — the daily pass removes service approvals of workspaces gone for 30 days (task
+  2026-12-14-stop-writing-empty-hidden-files-records-and-reti).
 - 2026-12-13 — a missing bind source is a typed refusal listing every file, asked before a filtered
   launch touches Docker (task 2026-12-13-surface-missing-service-files-before-the-first-f).
 - 2026-12-11 — names `ComposeStart.Up`, the start `coop up` runs; `UpServicesReviewed`, which only

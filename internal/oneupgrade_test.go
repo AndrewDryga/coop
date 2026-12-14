@@ -44,6 +44,7 @@ var waypointConstants = map[string]struct{ current, oldest string }{
 	"Network setup record":        {"networkstate/qualification.go:qualificationVersion", "networkstate/qualification.go:qualificationVersion"},
 	"Isolated fork generation":    {"forkspace/generation.go:forkGenerationIsolatedVersion", ""},
 	"Service approval":            {"box/serviceapproval.go:serviceApprovalVersion", "box/serviceapproval.go:serviceApprovalVersion"},
+	"Hidden-files record":         {"box/hidden_files.go:hiddenFilesVersion", "box/hidden_files.go:hiddenFilesVersionNoRepo"},
 	"Workspace checkpoint bundle": {"workerproto/checkpoint.go:WorkspaceCheckpointVersion", "workerproto/checkpoint.go:WorkspaceCheckpointLegacyVersion"},
 	"Box supervisor label":        {"", ""},
 	"Filesystem custody record":   {"", ""},

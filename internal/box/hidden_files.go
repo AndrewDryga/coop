@@ -35,8 +35,12 @@ import (
 // proof taken when it was hidden (hiddenFileProof), and a file found under its identity counts as
 // that entry only when the proof still matches.
 
+// hiddenFilesVersion 2 adds the repository path (Repo), so the daily sweep can tell a record whose
+// checkout is gone (SweepGoneHiddenFiles). Version 1 is still read; the next launch that hides
+// anything rewrites it as 2 (.agent/kb/rules/one-upgrade-for-old-state.md).
 const (
-	hiddenFilesVersion = 1
+	hiddenFilesVersion       = 2
+	hiddenFilesVersionNoRepo = 1
 	// maxHiddenFiles bounds the memory well past any real project's hidden files; past it a launch
 	// remembers nothing new rather than grow the record without bound.
 	maxHiddenFiles = 100000
@@ -52,6 +56,8 @@ type hiddenFile struct {
 
 type hiddenFilesRecord struct {
 	Version int `json:"version"`
+	// Repo is the repository path the record's name is the hash of (hiddenFilesKey), from version 2.
+	Repo string `json:"repo,omitempty"`
 	// RootDev is the repository root's device when the record was written. A reboot can renumber
 	// it, so a load re-anchors the files recorded on it to the root's live device; Dev itself is
 	// never trusted across a reboot. A file on another filesystem mounted inside keeps its own Dev.
@@ -131,18 +137,28 @@ func identityOf(info fs.FileInfo) (fileIdentity, bool) {
 
 // hiddenFilesPath is the host-private record of what launches hid in repo, keyed by its real path.
 func hiddenFilesPath(repo string) (string, error) {
+	path, _, err := hiddenFilesKey(repo)
+	return path, err
+}
+
+// hiddenFilesKey is hiddenFilesPath and the repository path its name is the hash of.
+func hiddenFilesKey(repo string) (path, canonical string, err error) {
 	root, err := serviceStateRoot("hidden-files")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	canonical, err := filepath.EvalSymlinks(repo)
+	canonical, err = filepath.EvalSymlinks(repo)
 	if err != nil {
 		if canonical, err = filepath.Abs(repo); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
+	return filepath.Join(root, hiddenFilesName(canonical)), canonical, nil
+}
+
+func hiddenFilesName(canonical string) string {
 	sum := sha256.Sum256([]byte(canonical))
-	return filepath.Join(root, hex.EncodeToString(sum[:])+".json"), nil
+	return hex.EncodeToString(sum[:]) + ".json"
 }
 
 // loadHiddenFiles reads what earlier launches hid in repo. The record is host-private, out of every
@@ -158,7 +174,7 @@ func loadHiddenFiles(repo string) rememberedHidden {
 		return nil
 	}
 	var record hiddenFilesRecord
-	if json.Unmarshal(data, &record) != nil || record.Version != hiddenFilesVersion {
+	if json.Unmarshal(data, &record) != nil || record.Version != hiddenFilesVersion && record.Version != hiddenFilesVersionNoRepo {
 		return nil
 	}
 	live, ok := rootDevice(repo)
@@ -245,7 +261,9 @@ func RememberHiddenFiles(repo, workdir string, mounts []Mount) error {
 
 // Concurrent launches must see each other's remembered identities before deciding which existing
 // aliases hide. The kernel backend captures and persists under this lock; the mount backend decides
-// its mounts first (ComputeMounts) and takes it only to persist them.
+// its mounts first (ComputeMounts) and takes it only to persist them. A launch that leaves no record,
+// because it hid nothing, unlinks the lock while it holds it, so a checkout with nothing hidden keeps
+// no file here.
 func withHiddenFilesLock(ctx context.Context, repo string, apply func() error) error {
 	path, err := hiddenFilesPath(repo)
 	if err != nil {
@@ -254,23 +272,50 @@ func withHiddenFilesLock(ctx context.Context, repo string, apply func() error) e
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	file, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0600)
+	file, err := lockHiddenFiles(ctx, repo, path+".lock")
 	if err != nil {
 		return err
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return errors.Join(errors.New("hidden-file identity lock is not a regular file"), err)
-	}
-	if err := flockWait(ctx, file, unix.LOCK_EX); errors.Is(err, errAccountAuthorityBusy) {
-		// flockWait's busy error speaks of credentials; this lock guards the checkout's hidden files.
-		return fmt.Errorf("another coop launch of %s still holds its hidden-file record — retry", repo)
-	} else if err != nil {
+	defer unix.Flock(int(file.Fd()), unix.LOCK_UN)
+	if err := apply(); err != nil {
 		return err
 	}
-	defer unix.Flock(int(file.Fd()), unix.LOCK_UN)
-	return apply()
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		_ = os.Remove(path + ".lock")
+	}
+	return nil
+}
+
+// lockHiddenFiles opens the record's lock and returns it held. flock binds to an inode, not a name,
+// and a holder may unlink the lock (withHiddenFilesLock, SweepGoneHiddenFiles), so the name must
+// still be the file locked; otherwise a launch that waited on the unlinked file locks the new one.
+func lockHiddenFiles(ctx context.Context, repo, lock string) (*os.File, error) {
+	for range 100 {
+		file, err := os.OpenFile(lock, os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0600)
+		if err != nil {
+			return nil, err
+		}
+		info, err := file.Stat()
+		if err != nil || !info.Mode().IsRegular() {
+			_ = file.Close()
+			return nil, errors.Join(errors.New("hidden-file identity lock is not a regular file"), err)
+		}
+		if err := flockWait(ctx, file, unix.LOCK_EX); errors.Is(err, errAccountAuthorityBusy) {
+			_ = file.Close()
+			// flockWait's busy error speaks of credentials; this lock guards the checkout's hidden files.
+			return nil, fmt.Errorf("another coop launch of %s still holds its hidden-file record — retry", repo)
+		} else if err != nil {
+			_ = file.Close()
+			return nil, err
+		}
+		if linked, err := os.Lstat(lock); err == nil && os.SameFile(info, linked) {
+			return file, nil
+		}
+		_ = unix.Flock(int(file.Fd()), unix.LOCK_UN)
+		_ = file.Close()
+	}
+	return nil, fmt.Errorf("the hidden-file record lock of %s keeps changing — retry", repo)
 }
 
 func rememberHiddenFiles(repo, workdir string, mounts []Mount) error {
@@ -300,9 +345,6 @@ func rememberHiddenFiles(repo, workdir string, mounts []Mount) error {
 			at = earlier
 		}
 		record.Files = append(record.Files, hiddenFile{Dev: id.dev, Ino: id.ino, Path: at, Proof: hiddenFileProof(path, info)})
-	}
-	if len(record.Files) == 0 && len(before) == 0 {
-		return nil
 	}
 	if err := preserveHiddenAliases(repo, before, seen, hiddenDirs(workdir, mounts), &record); err != nil {
 		return err
@@ -405,11 +447,20 @@ func underHiddenDir(rel string, dirs []string) bool {
 	return false
 }
 
+// writeHiddenFiles saves record, or removes the record when it remembers nothing: an empty record
+// means what a missing one does, and most launches hide nothing.
 func writeHiddenFiles(repo string, record hiddenFilesRecord) error {
-	path, err := hiddenFilesPath(repo)
+	path, canonical, err := hiddenFilesKey(repo)
 	if err != nil {
 		return err
 	}
+	if len(record.Files) == 0 {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return errors.Join(errors.New("forget the files earlier launches hid"), err)
+		}
+		return nil
+	}
+	record.Version, record.Repo = hiddenFilesVersion, canonical
 	record.RootDev, _ = rootDevice(repo)
 	data, err := json.Marshal(record)
 	if err != nil {
