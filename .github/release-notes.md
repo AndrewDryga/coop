@@ -14,7 +14,9 @@
 
 **An old network approval file no longer blocks a project.** When `.coop-network-approval` names state this computer no longer has, as after Coop's state folder was removed, a launch asks for approval and `coop approve` replaces the file. Before, every launch stopped until you deleted it by hand.
 
-**Homebrew.** `brew install --cask protectoratehq/tap/co-op` installs the Mac app and links the `coop` it carries.
+**Homebrew.** `brew install --cask protectoratehq/tap/coop-app` installs the Mac app and links the `coop` it carries; the old cask name, `co-op`, still works. `brew install protectoratehq/tap/coop` installs only `coop`. `coop update` leaves a Homebrew-installed `coop` to `brew upgrade coop`.
+
+**After sleep.** When the container runtime is slow to answer, the desktop app says so in a sentence instead of `containers: context deadline exceeded`.
 
 **Session API.** A job can give each Compose service its own memory cap with `runtime.service_memory_bytes`, on a worker that advertises `project-service-memory:1`.
 

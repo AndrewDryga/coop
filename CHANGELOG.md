@@ -1,16 +1,11 @@
 # Changelog
 
-## Unreleased
-
-<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+## 17.1.0
 
 - When the container runtime is slow to list a project's containers, as it can be for a moment after the Mac wakes, the desktop app says so in a sentence. Before, it showed `containers: context deadline exceeded`.
 - The desktop app's Homebrew cask is `coop-app`: `brew install --cask protectoratehq/tap/coop-app`. The old name, `co-op`, still works. `brew install protectoratehq/tap/coop` installs only `coop`, on macOS or Linux, with its man page and Bash and Zsh completions. Install one of the two: both link `coop` into Homebrew's `bin`.
 - `coop update` leaves a `coop` that Homebrew installed as it is, says to run `brew upgrade coop`, and still rebuilds the box image. The daily update notice skips it, as it skips the desktop app's `coop`. `coop update --check` says `Run brew upgrade coop to update Coop.` for it, and `Update the app to update Coop.` for the desktop app's `coop`. Before, it offered `coop update` for the desktop app's `coop`, which `coop update` does not replace.
 - The Zsh completion that releases ship as `completions/_coop` completes on the first Tab when Zsh loads it from `fpath`, as Homebrew installs it. Before, the first Tab completed nothing. Sourcing it from `~/.zshrc` works as before.
-
-## 17.1.0
-
 - A session API job can give each Compose service its own memory cap: with a worker that advertises `project-service-memory:1`, set `runtime.service_memory_bytes`, from 6 MiB through the box limit. The job is then charged the box's memory once plus that cap for each service. Without the field, every container is charged the box limit as before.
 - A new private checkout keeps read access to the service inputs Coop verified when the project's services were approved. Before, a service in such a checkout could fail to read them at startup.
 - The desktop app offers **Suggest a first task** in the Todo column of a queue with no task. Before, the new task form opened by itself, filled in, as soon as a project's setup ended.
@@ -42,7 +37,6 @@
 - The desktop app's **Review** list has **Fetch and rebase**, which runs `git pull --rebase` in each project shown that follows a remote and skips a project whose loop is running.
 - In the desktop app, the 30-day estimate reads `–` when there is none, and the Network tile reads `0 allowed · 0 blocked` when no box is behind the filter.
 - The desktop app starts building the sandbox by itself when it sets up a project on a Mac that has no box image yet, as soon as the container runtime runs. The **Sandbox** line shows a progress bar and the step the build reached, and **Show the build** opens its output. A sign-in waits for the build, because it runs in the sandbox. Before, the first sign-in built the image and showed Docker's output in the sign-in panel.
-- `brew install --cask protectoratehq/tap/co-op` installs the Mac desktop app and links the `coop` it carries.
 
 ## 17.0.0
 
