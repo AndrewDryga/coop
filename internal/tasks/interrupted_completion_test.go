@@ -110,7 +110,7 @@ func (f *acceptedFork) close(t *testing.T, lease *TaskLease, unchanged bool) {
 // resume is the fork's next run taking its assignment again, after coop fork stop or a failed run.
 func (f *acceptedFork) resume(t *testing.T) {
 	t.Helper()
-	if err := PauseForkAssignments(f.repo, f.request.Fork); err != nil {
+	if _, err := PauseForkAssignments(f.repo, f.request.Fork); err != nil {
 		t.Fatal(err)
 	}
 	resumed, err := AssignForkTask([]string{f.root}, f.request)

@@ -100,6 +100,22 @@ func projectTaskTextChanged(base string, project, fork []byte) (changed, onlyPro
 	return true, f == base
 }
 
+// taskTextBaseAfterCoopWrite returns the digest of the text both copies last held (base) once Coop
+// itself has written the same lines into both task.md files, as a feedback round is. The copy that
+// held the text of base before the write holds it with those lines after, so projectTaskTextChanged
+// goes on reporting what a person or the agent changed, and nothing for Coop's own lines. With
+// neither copy at base both had changed already, and base stays.
+func taskTextBaseAfterCoopWrite(base string, projectBefore, forkBefore, projectAfter, forkAfter []byte) string {
+	switch base {
+	case "":
+	case taskTextDigest(projectBefore):
+		return taskTextDigest(projectAfter)
+	case taskTextDigest(forkBefore):
+		return taskTextDigest(forkAfter)
+	}
+	return base
+}
+
 // TaskCopiesDifferError stops a fork from resuming a task whose task.md changed both in the project
 // and in the fork's copy since the two last matched. Both files stay as they are. A hand-back that
 // kept the project's file names the same two files in ProjectionResult.TaskCopiesDiffer, and does

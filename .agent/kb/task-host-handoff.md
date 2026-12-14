@@ -47,11 +47,17 @@ is copied into the projection at the resume (`resumeProjectedTaskFile`, internal
 which keeps the projection's own marker; before that fix the copy never got it and the next
 hand-back replaced the canonical file. Text changed differently in both stops the resume with
 `TaskCopiesDifferError`, both files untouched; the hand-back that found them so already printed the
-same two paths (`printForkTaskCopiesDiffer`, from `ProjectionResult.TaskCopiesDiffer`). An assignment paused before Coop recorded
+same two paths (`forkctl.PrintForkTaskCopiesDiffer`, from `ProjectionResult.TaskCopiesDiffer`), whichever command made
+that hand-back: `coop fork`, `coop fork stop` or `coop fork rework`. A feedback round sent while the
+task waits is no such change: `AddFeedbackToForkTask` moves the recorded digests with the round, so
+the resume still clears an accepted marker and copies a project-only edit. An assignment paused before Coop recorded
 `TaskTextDigest` takes the accepted copy's text as the base. Those writes use the already-open
 projection/task handles, never the path returned by validation.
 
 ## Changelog
+- 2026-12-14 — every command that hands a task back prints the two paths, and a feedback round does
+  not read as an edit at the resume (task 2026-12-14-print-both-task-md-paths-from-fork-stop-rework-a).
+  Verified against projection.go, fork_feedback.go and forkctl/meta.go.
 - 2026-12-14 — a hand-back with both task.md files changed prints both paths (task
   2026-12-14-keep-a-person-s-task-md-edits-and-queue-order-wh). Verified against projection.go and
   fork_cmd.go.

@@ -428,7 +428,8 @@ path of each:</p>
 resumes, text you changed only in the project&#39;s file is
 copied into the fork&#39;s copy, and the fork says so. If the text of both files changed in different
 ways, the fork starts no box and names both files: make them the same, then run it again. The fork
-prints the same two paths when it hands the task back with both files changed. A newer
+prints the same two paths when it hands the task back with both files changed, and so do
+<code>coop fork stop</code> and <code>coop fork rework</code> when they hand it back. A newer
 reason in the fork&#39;s copy stays when you remove only the project&#39;s line by hand. Other files, such as a
 log under <code>artifacts/</code>, go in the fork&#39;s copy of the task folder, next to its <code>task.md</code>.</p>
 <p>The <code>rank</code> line is always the project&#39;s: the order you set with <code>coop tasks edit</code> stays when the fork

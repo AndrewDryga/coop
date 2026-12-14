@@ -271,7 +271,8 @@ Run the host check in the fork's workspace and write the results in either file.
 resumes, text you changed only in the project's file is
 copied into the fork's copy, and the fork says so. If the text of both files changed in different
 ways, the fork starts no box and names both files: make them the same, then run it again. The fork
-prints the same two paths when it hands the task back with both files changed. A newer
+prints the same two paths when it hands the task back with both files changed, and so do
+`coop fork stop` and `coop fork rework` when they hand it back. A newer
 reason in the fork's copy stays when you remove only the project's line by hand. Other files, such as a
 log under `artifacts/`, go in the fork's copy of the task folder, next to its `task.md`.
 

@@ -116,8 +116,16 @@ func forkCandidateReworkCohort(repo string, manifest forkCandidateManifest) (map
 }
 
 // ReworkForkCandidate revokes the exact failed attempt before reopening any projection. The same
-// lifecycle lock used by publication and merge fences the durable intent and every replay.
-func ReworkForkCandidate(repo string, identity forkspace.Identity, candidateID string, findings []ForkCandidateFinding) error {
+// lifecycle lock used by publication and merge fences the durable intent and every replay. It
+// returns the hand-backs of the reopened tasks that kept the project's task.md over a change in the
+// fork's copy, also with an error.
+func ReworkForkCandidate(repo string, identity forkspace.Identity, candidateID string, findings []ForkCandidateFinding) ([]ProjectionResult, error) {
+	var differ []ProjectionResult
+	err := reworkForkCandidate(repo, identity, candidateID, findings, &differ)
+	return differ, err
+}
+
+func reworkForkCandidate(repo string, identity forkspace.Identity, candidateID string, findings []ForkCandidateFinding, differ *[]ProjectionResult) error {
 	unlock, err := forkspace.LockState(repo, identity.Name)
 	if err != nil {
 		return err
@@ -135,7 +143,7 @@ func ReworkForkCandidate(repo string, identity forkspace.Identity, candidateID s
 	}
 	manifest := state.manifest
 	if manifest.Phase == forkCandidateReworking {
-		return replayForkCandidateReworkLocked(repo, manifest)
+		return replayForkCandidateReworkLocked(repo, manifest, differ)
 	}
 	if manifest.Phase != forkCandidateReviewing || len(findings) == 0 {
 		return errors.New("fork candidate has no current failed review")
@@ -200,7 +208,7 @@ func ReworkForkCandidate(repo string, identity forkspace.Identity, candidateID s
 	if err := writeForkCandidateManifest(repo, *manifest); err != nil {
 		return err
 	}
-	return replayForkCandidateReworkLocked(repo, manifest)
+	return replayForkCandidateReworkLocked(repo, manifest, differ)
 }
 
 // RecordableReviewFinding keeps reviewer text journalable: a stray control character or an outsized line
@@ -213,12 +221,17 @@ func RecordableReviewFinding(text string) string {
 	return text
 }
 
-func replayForkCandidateReworkLocked(repo string, manifest *forkCandidateManifest) error {
+// replayForkCandidateReworkLocked reopens the tasks of the journaled rework that are not reopened
+// yet. differ gains each hand-back that kept the project's task.md over a change in the fork's
+// copy, also when the replay stops on an error: a hand-back is made once.
+func replayForkCandidateReworkLocked(repo string, manifest *forkCandidateManifest, differ *[]ProjectionResult) error {
 	if err := requireNoForkLifecycleIntent(repo, manifest.Fork); err != nil {
 		return err
 	}
 	// Finish the exact blocked snapshot before replay can change its metadata digest.
-	if err := recoverForkBlockingAssignmentsLocked(repo, manifest.Fork); err != nil {
+	recovered, err := recoverForkBlockingAssignmentsLocked(repo, manifest.Fork)
+	*differ = append(*differ, recovered...)
+	if err != nil {
 		return err
 	}
 	if manifest.Rework.Person && !slices.ContainsFunc(manifest.Rework.Tasks, func(task forkCandidateTaskRework) bool { return task.Applied }) {
@@ -291,9 +304,11 @@ func replayForkCandidateReworkLocked(repo string, manifest *forkCandidateManifes
 		if err := MoveTrustedTasksFromDoneWith([]TrustedTaskMove{move}); err != nil {
 			return err
 		}
-		if _, err := acceptForkProjectionLocked(repo, assignment.Root, assignment.Item.ID, owner); err != nil {
+		accepted, err := acceptForkProjectionLocked(repo, assignment.Root, assignment.Item.ID, owner)
+		if err != nil {
 			return err
 		}
+		*differ = appendTaskCopiesDiffer(*differ, accepted)
 		task.Applied = true
 		manifest.UpdatedAt = time.Now().UTC()
 		if err := writeForkCandidateManifest(repo, *manifest); err != nil {

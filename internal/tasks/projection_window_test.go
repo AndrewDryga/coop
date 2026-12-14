@@ -58,7 +58,7 @@ func newKilledFork(t *testing.T, root, id string, inWorkStage bool) killedReview
 	if err := window.Abandon(); err != nil {
 		t.Fatal(err)
 	}
-	if err := PauseForkAssignments(repo, identity); err != nil {
+	if _, err := PauseForkAssignments(repo, identity); err != nil {
 		t.Fatal(err)
 	}
 	resumed, err := AssignForkTask([]string{root}, request)

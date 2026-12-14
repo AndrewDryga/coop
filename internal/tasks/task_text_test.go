@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const handoffTaskText = "---\nrank: 1\n---\n# host\n\n**Approach:** download the packages.\n\n## Subtasks\n\n- [ ] write the docs\n"
@@ -508,6 +509,155 @@ func TestFinishedForkTaskKeepsATaskEditMadeWhileTheForkWorked(t *testing.T) {
 	}
 	if landed := h.read(h.projectFile()); !strings.Contains(landed, hostApproach) || !strings.Contains(landed, "- [x] write the docs") {
 		t.Fatalf("landed task.md:\n%s", landed)
+	}
+}
+
+// A person who sends feedback to a stopped fork writes nothing in either task.md: Coop writes the
+// round into both. coop fork stop pauses a task at work without a hand-back, so the fork's copy may
+// hold lines of the agent that the project's file lacks. The round must not make the two files read
+// as changed by a person and by the agent, which would stop the fork's next pass.
+func TestFeedbackToAStoppedForkDoesNotStopItsResume(t *testing.T) {
+	for name, agentEdited := range map[string]bool{"the copy as assigned": false, "the copy the agent edited": true} {
+		t.Run(name, func(t *testing.T) {
+			h := newTaskHandoff(t)
+			if agentEdited {
+				h.edit(h.forkFile(), "download the packages.", "download the packages from the mirror.")
+			}
+			if _, err := PauseForkAssignments(h.repo, h.request.Fork); err != nil {
+				t.Fatal(err)
+			}
+			if sent, err := AddFeedbackToForkTask(h.repo, h.request.Fork, "Use the header.", nil, time.Now()); err != nil || sent.Round != 1 {
+				t.Fatalf("feedback = %+v, %v", sent, err)
+			}
+			for _, path := range []string{h.projectFile(), h.forkFile()} {
+				if !strings.Contains(h.read(path), "> Use the header.") {
+					t.Fatalf("%s lacks the round:\n%s", path, h.read(path))
+				}
+			}
+
+			a, err := AssignForkTask([]string{h.root}, h.request)
+			if err != nil || a.Outcome != ForkAssignmentSelected || a.ProjectTaskCopied {
+				t.Fatalf("resume after the feedback = %+v, %v; want the task, with the fork's copy left as it is", a, err)
+			}
+			if err := a.Lease.Release(); err != nil {
+				t.Fatal(err)
+			}
+			if handed := h.pauseForHost("fetch the npm packages"); handed.TaskCopiesDiffer != nil {
+				t.Fatalf("the hand-back named two changed files: %+v", handed.TaskCopiesDiffer)
+			}
+			project := h.read(h.projectFile())
+			if !strings.Contains(project, "> Use the header.") || agentEdited != strings.Contains(project, "from the mirror") {
+				t.Fatalf("project task.md after the hand-back:\n%s", project)
+			}
+		})
+	}
+}
+
+// What a person did before the feedback still holds after it. The fork's copy takes an edit made in
+// the project's file alone, and loses the needs_host line the person removed there: the round Coop
+// wrote into both files is no change of the fork's.
+func TestFeedbackToAStoppedForkKeepsAProjectOnlyEditAndAClearedHostWait(t *testing.T) {
+	h := newTaskHandoff(t)
+	h.pauseForHost("fetch the npm packages")
+	h.edit(h.projectFile(), "**Approach:** download the packages.", hostApproach)
+	h.clearHostWait(h.projectFile())
+	if _, err := AddFeedbackToForkTask(h.repo, h.request.Fork, "Use the header.", nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if resumed := h.resume(); !resumed.ProjectTaskCopied {
+		t.Fatal("the resume did not copy the project's task.md")
+	}
+	fork := h.read(h.forkFile())
+	if !strings.Contains(fork, hostApproach) || strings.Count(fork, "### Round 1, ") != 1 || strings.Contains(fork, needsHostField) {
+		t.Fatalf("fork copy after the resume:\n%s", fork)
+	}
+}
+
+// With both files changed before the feedback, the resume still stops: the round hides no edit.
+func TestFeedbackToAStoppedForkStillStopsOnTwoChangedFiles(t *testing.T) {
+	h := newTaskHandoff(t)
+	h.edit(h.forkFile(), "download the packages.", "download the packages from the mirror.")
+	h.edit(h.projectFile(), "**Approach:** download the packages.", hostApproach)
+	if _, err := PauseForkAssignments(h.repo, h.request.Fork); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AddFeedbackToForkTask(h.repo, h.request.Fork, "Use the header.", nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var differ *TaskCopiesDifferError
+	if a, err := AssignForkTask([]string{h.root}, h.request); !errors.As(err, &differ) {
+		t.Fatalf("resume = %+v, %v; want a TaskCopiesDifferError", a, err)
+	}
+}
+
+// parkWithBothFilesChanged is a person editing the project's task.md while the fork's agent changes
+// its copy and parks it on a question, with no hand-back yet.
+func (h *taskHandoff) parkWithBothFilesChanged() {
+	h.t.Helper()
+	h.edit(h.projectFile(), "**Approach:** download the packages.", hostApproach)
+	h.edit(h.forkFile(), "- [ ] write the docs", "- [ ] write the docs\n- [ ] publish the docs")
+	projected := mustTask(h.t, h.owner.Projection, "host")
+	if err := WriteDecision(projected.Dir, projected.ID, Decision{
+		Question: "Which mirror?", Why: "Only the owner can choose.", Options: []string{"this", "that"}, Recommendation: "this",
+	}); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := MoveTaskDir(h.owner.Projection, projected, StateBlocked); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// wantBothFilesNamed checks that differ is the one hand-back of the task, naming its two task.md.
+func (h *taskHandoff) wantBothFilesNamed(differ []ProjectionResult, state string) {
+	h.t.Helper()
+	if len(differ) != 1 || differ[0].State != state || differ[0].TaskCopiesDiffer == nil {
+		h.t.Fatalf("hand-backs that name two files = %+v; want one, %s", differ, state)
+	}
+	if d := differ[0].TaskCopiesDiffer; d.ID != "host" || d.Project != h.projectFile() || d.Fork != h.forkFile() {
+		h.t.Fatalf("hand-back named %+v; want the project's %s and the fork's %s", d, h.projectFile(), h.forkFile())
+	}
+	if text := h.read(h.projectFile()); !strings.Contains(text, hostApproach) {
+		h.t.Fatalf("the hand-back dropped the person's edit:\n%s", text)
+	}
+}
+
+// coop fork stop hands back a copy its worker had just parked on a question. With both task.md
+// files changed that hand-back keeps the project's file, and it returned nothing to print.
+func TestForkStopReturnsBothTaskFilesOfAParkedCopy(t *testing.T) {
+	h := newTaskHandoff(t)
+	h.parkWithBothFilesChanged()
+	differ, err := PauseForkAssignments(h.repo, h.request.Fork)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.wantBothFilesNamed(differ, StateBlocked)
+	if differ, err = PauseForkAssignments(h.repo, h.request.Fork); err != nil || len(differ) != 0 {
+		t.Fatalf("a second stop handed back again: %+v, %v", differ, err)
+	}
+}
+
+// A blocked hand-back that stopped after its owner record took the blocking phase is finished by the
+// fork's next pass. The paths are returned from that pass, the only one that makes this hand-back.
+func TestBlockedRecoveryReturnsBothTaskFiles(t *testing.T) {
+	h := newTaskHandoff(t)
+	h.parkWithBothFilesChanged()
+	parked, err := ValidateForkProjection(h.repo, h.root, "host", h.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UpdateForkTaskAssignment(h.root, "host", h.owner, func(next *ForkTaskOwner) error {
+		next.Phase, next.ProjectionDigest = ForkAssignmentBlocking, parked.Digest
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := AssignForkTask([]string{h.root}, h.request)
+	if err != nil || a.Outcome == ForkAssignmentSelected {
+		t.Fatalf("pass after the stopped hand-back = %+v, %v; want no task", a, err)
+	}
+	h.wantBothFilesNamed(a.TaskCopiesDiffer, StateBlocked)
+	if a, err = AssignForkTask([]string{h.root}, h.request); err != nil || len(a.TaskCopiesDiffer) != 0 {
+		t.Fatalf("the next pass handed back again: %+v, %v", a, err)
 	}
 }
 

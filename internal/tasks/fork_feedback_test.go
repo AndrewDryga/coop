@@ -33,7 +33,7 @@ func TestAPersonsReworkReopensTheNewestTaskOfAReadyFork(t *testing.T) {
 	commitCandidateTaskForRework(t, f, "beta")
 	readyCandidate(t, f)
 
-	sent, err := RequestForkCandidateChanges(f.repo, f.identity, "Check the signature header.", nil, time.Now())
+	sent, _, err := RequestForkCandidateChanges(f.repo, f.identity, "Check the signature header.", nil, time.Now())
 	if err != nil || len(sent) != 1 || sent[0].TaskID != "beta" || sent[0].Round != 1 {
 		t.Fatalf("rework = %+v, %v; want beta, round 1", sent, err)
 	}
@@ -85,7 +85,7 @@ func TestAPersonsReworkTakesTheChosenTaskAndRefusesAnOutsideOne(t *testing.T) {
 	commitCandidateTaskForRework(t, f, "beta")
 	readyCandidate(t, f)
 
-	if _, err := RequestForkCandidateChanges(f.repo, f.identity, "Fix it.", []string{"gamma"}, time.Now()); err == nil {
+	if _, _, err := RequestForkCandidateChanges(f.repo, f.identity, "Fix it.", []string{"gamma"}, time.Now()); err == nil {
 		t.Fatal("a task outside the fork's reviewed work took feedback")
 	}
 	if _, ready, err := ReadForkCandidate(f.repo, f.identity); err != nil || !ready {
@@ -94,14 +94,14 @@ func TestAPersonsReworkTakesTheChosenTaskAndRefusesAnOutsideOne(t *testing.T) {
 	if rounds, err := TaskFeedback(f.assignments[1].Owner.Projection, "beta"); err != nil || len(rounds) != 0 {
 		t.Fatalf("a refused rework saved feedback: %+v, %v", rounds, err)
 	}
-	sent, err := RequestForkCandidateChanges(f.repo, f.identity, "Fix it.", []string{"alpha"}, time.Now())
+	sent, _, err := RequestForkCandidateChanges(f.repo, f.identity, "Fix it.", []string{"alpha"}, time.Now())
 	if err != nil || len(sent) != 1 || sent[0].TaskID != "alpha" {
 		t.Fatalf("rework --task alpha = %+v, %v", sent, err)
 	}
 	if projected, _ := mustCurrentTask(t, f.assignments[0].Owner.Projection, "alpha"); projected.State != StateInProgress {
 		t.Fatalf("alpha's copy is %s, want in progress", projected.State)
 	}
-	if _, err := RequestForkCandidateChanges(f.repo, f.identity, "Again.", nil, time.Now()); err == nil {
+	if _, _, err := RequestForkCandidateChanges(f.repo, f.identity, "Again.", nil, time.Now()); err == nil {
 		t.Fatal("a fork already reworking took a second request as if ready")
 	}
 }
@@ -113,7 +113,7 @@ func TestAPersonsReworkReplaysAfterAStop(t *testing.T) {
 	prepareCandidateReworkProjectionState(t, f)
 	commitCandidateTaskForRework(t, f, "alpha")
 	active := readyCandidate(t, f)
-	if _, err := RequestForkCandidateChanges(f.repo, f.identity, "Fix it.", nil, time.Now()); err != nil {
+	if _, _, err := RequestForkCandidateChanges(f.repo, f.identity, "Fix it.", nil, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	state, _, err := readForkCandidateState(f.repo, f.identity)
@@ -206,7 +206,7 @@ func TestAPersonsReworkThatFailedToMoveIsFinishedByTheLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(doing, 0o755) })
-	_, err := RequestForkCandidateChanges(f.repo, f.identity, "Fix it.", nil, time.Now())
+	_, _, err := RequestForkCandidateChanges(f.repo, f.identity, "Fix it.", nil, time.Now())
 	if err == nil {
 		t.Fatal("the rework reported success with an unwritable in-progress folder")
 	}
@@ -236,6 +236,107 @@ func newForkTaskRequest(f candidateRoundFixture) ForkAssignmentRequest {
 	return ForkAssignmentRequest{
 		AuthorityRepo: f.repo, Fork: f.identity, WorkspaceRoot: f.workspace, BaselineHead: head, LeaseOwner: testLeaseOwner(),
 	}
+}
+
+// reworkTaskFiles is the project's task.md of the fixture's task alpha and the fork's copy of it.
+func reworkTaskFiles(t *testing.T, f candidateRoundFixture) (project, fork string) {
+	t.Helper()
+	canonical, _ := mustCurrentTask(t, f.root, "alpha")
+	projected, _ := mustCurrentTask(t, f.assignments[0].Owner.Projection, "alpha")
+	return filepath.Join(canonical.Dir, "task.md"), filepath.Join(projected.Dir, "task.md")
+}
+
+func appendToFile(t *testing.T, path, text string) {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTaskFile(t, path, string(body)+text)
+}
+
+// wantReworkNamesBothFiles checks that differ is the one hand-back of the reopened task alpha, naming
+// its two task.md files, and that the project's file kept the person's note.
+func wantReworkNamesBothFiles(t *testing.T, f candidateRoundFixture, differ []ProjectionResult) {
+	t.Helper()
+	project, fork := reworkTaskFiles(t, f)
+	if len(differ) != 1 || differ[0].State != StateInProgress || differ[0].TaskCopiesDiffer == nil {
+		t.Fatalf("hand-backs that name two files = %+v; want one, in progress", differ)
+	}
+	if d := differ[0].TaskCopiesDiffer; d.ID != "alpha" || d.Project != project || d.Fork != fork {
+		t.Fatalf("hand-back named %+v; want the project's %s and the fork's %s", d, project, fork)
+	}
+	if body, _ := os.ReadFile(project); !strings.Contains(string(body), "Host note: keep the old header.") {
+		t.Fatalf("the rework dropped the person's edit:\n%s", body)
+	}
+}
+
+// A person edits the project's task.md of a fork that is ready to merge, then asks for changes. The
+// reopen writes the round into the fork's copy, so its hand-back keeps the project's file: the
+// request returns both paths, the two the fork's next pass refuses to resume on.
+func TestAPersonsReworkReturnsBothTaskFilesWhenTheProjectFileChanged(t *testing.T) {
+	f := newCandidateRoundFixture(t, "alpha")
+	prepareCandidateReworkProjectionState(t, f)
+	commitCandidateTaskForRework(t, f, "alpha")
+	readyCandidate(t, f)
+	project, _ := reworkTaskFiles(t, f)
+	appendToFile(t, project, "\nHost note: keep the old header.\n")
+
+	sent, differ, err := RequestForkCandidateChanges(f.repo, f.identity, "Check the signature header.", nil, time.Now())
+	if err != nil || len(sent) != 1 {
+		t.Fatalf("rework = %+v, %v", sent, err)
+	}
+	wantReworkNamesBothFiles(t, f, differ)
+	var stopped *TaskCopiesDifferError
+	if _, err := AssignForkTask([]string{f.root}, newForkTaskRequest(f)); !errors.As(err, &stopped) || *stopped != *differ[0].TaskCopiesDiffer {
+		t.Fatalf("the next pass = %v; want it to stop on the same two files", err)
+	}
+}
+
+// With the project's file as the fork left it, the request names no files and the next pass resumes:
+// the reopen's hand-back writes the round into the project's file.
+func TestAPersonsReworkOfAnUneditedTaskNamesNoFilesAndResumes(t *testing.T) {
+	f := newCandidateRoundFixture(t, "alpha")
+	prepareCandidateReworkProjectionState(t, f)
+	commitCandidateTaskForRework(t, f, "alpha")
+	readyCandidate(t, f)
+	if _, differ, err := RequestForkCandidateChanges(f.repo, f.identity, "Check the signature header.", nil, time.Now()); err != nil || len(differ) != 0 {
+		t.Fatalf("rework = %+v, %v; want no differing files", differ, err)
+	}
+	project, fork := reworkTaskFiles(t, f)
+	for _, path := range []string{project, fork} {
+		if body, _ := os.ReadFile(path); !strings.Contains(string(body), "> Check the signature header.") {
+			t.Fatalf("%s lacks the round:\n%s", path, body)
+		}
+	}
+	next, err := AssignForkTask([]string{f.root}, newForkTaskRequest(f))
+	if err != nil || next.Outcome != ForkAssignmentSelected || next.ProjectTaskCopied || len(next.TaskCopiesDiffer) != 0 {
+		t.Fatalf("the next pass = %+v, %v; want alpha resumed with the fork's copy left as it is", next, err)
+	}
+	if err := next.Lease.Release(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A failed review reopens the task too. Its hand-back returns both paths when a person and the
+// fork's agent each changed their task.md before that review.
+func TestAFailedReviewsReworkReturnsBothTaskFiles(t *testing.T) {
+	f := newCandidateRoundFixture(t, "alpha")
+	prepareCandidateReworkProjectionState(t, f)
+	commitCandidateTaskForRework(t, f, "alpha")
+	project, fork := reworkTaskFiles(t, f)
+	appendToFile(t, project, "\nHost note: keep the old header.\n")
+	appendToFile(t, fork, "\nAgent note: the header is checked.\n")
+	prepareCandidateReworkProjectionState(t, f) // the fork hands its finished copy back again
+	review := beginCandidateReworkReview(t, f)
+
+	differ, err := ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, []ForkCandidateFinding{{
+		TaskID: "alpha", Gate: "worker report", Finding: "missing completion evidence",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantReworkNamesBothFiles(t, f, differ)
 }
 
 func TestFeedbackToAForkWithNoTaskMakesOneItOwns(t *testing.T) {

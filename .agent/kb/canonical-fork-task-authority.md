@@ -90,9 +90,20 @@ projection's own `needs_host` line, and refuses with `TaskCopiesDifferError` whe
 differently. A hand-back whose project text changed keeps the project's file
 and takes only the fork's `needs_host` line (`syncProjectionHostWait`), so the next resume copies
 or refuses; when the two files cannot both stand it also returns their paths
-(`ProjectionResult.TaskCopiesDiffer`), which `coop fork` prints (`printForkTaskCopiesDiffer`). Other
-callers of acceptance (`coop fork stop`, rework, blocking recovery) drop that result, and the resume
-or the land still stops. Any other hand-back writes the fork's file with the project's `rank` line
+(`ProjectionResult.TaskCopiesDiffer`), named after the blocked move so the project's path is the
+folder the task now sits in. Every caller of acceptance prints it
+(`forkctl.PrintForkTaskCopiesDiffer`): `coop fork` for its own hand-backs and for the ones
+`AssignForkTask` finishes first (`ForkAssignment.TaskCopiesDiffer`: blocking recovery and a
+replayed rework, set with an error too, because a hand-back is made once), `coop fork stop` for a
+parked copy (`PauseForkAssignments`), and a rework (`ReworkForkCandidate`,
+`RequestForkCandidateChanges`). A feedback round sent to a stopped fork
+(`AddFeedbackToForkTask`) is Coop's own write into both files, so it moves `TaskTextDigest` with
+it (`taskTextBaseAfterCoopWrite`: the copy that held the base text holds it with the round) and
+`ProjectionDigest` when the copy was as its hand-back left it. Without that the resume read the
+round as a person's edit and stopped whenever the agent had changed its copy before
+`coop fork stop`, which pauses a task at work with no hand-back; it also kept a `needs_host` line
+the person had removed. A ready fork's rework writes the round into the projection alone and its
+hand-back copies it. Any other hand-back writes the fork's file with the project's `rank` line
 (`syncProjectionTaskFile`): rank is the project's field, set by `coop tasks edit` and renumbered
 there alone. A finished task is checked against the projection's ticked checklist
 (`snapshotForkProjection`), never the canonical file, and the projection cannot change after its
@@ -258,6 +269,11 @@ send the reader to the loop, not to `coop tasks done`, which a fork-owned task r
 grant the note still names `coop tasks done`.
 
 ## Changelog
+- 2026-12-14 — `coop fork stop`, a rework and blocking recovery print both task.md paths; a
+  blocked hand-back names the project's file in its blocked folder; a feedback round to a stopped
+  fork moves the owner record's digests (task 2026-12-14-print-both-task-md-paths-from-fork-stop-rework-a).
+  Verified against projection.go, assignment.go, candidate_rework.go, fork_feedback.go,
+  task_text.go, forkctl/supervise.go and fork_cmd.go.
 - 2026-12-14 — a hand-back keeps the project's `rank` line and names both task.md files when both
   changed; a finished task and the land keep a canonical edit with the fork's checklist and refuse
   any other (task 2026-12-14-keep-a-person-s-task-md-edits-and-queue-order-wh). Verified against

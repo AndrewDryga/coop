@@ -198,3 +198,87 @@ func TestForkHandBackNamesBothTaskFilesWhenBothChanged(t *testing.T) {
 		}
 	}
 }
+
+// A blocked hand-back that stopped halfway is finished by the fork's next run, before it looks for
+// work. That hand-back kept the project's task.md too and printed nothing; no later run makes it
+// again, so this run names both files, the project's by the blocked folder it was just moved to.
+func TestForkRunNamesBothTaskFilesOfAHandBackItFinishes(t *testing.T) {
+	const id = "2026-12-14-fork-blocked-recovery"
+	repo := initRepo(t)
+	ignoreTheQueue(t, repo)
+	queue := filepath.Join(repo, ".agent", "tasks")
+	seedForkDecisionTask(t, repo, id)
+	ws, identity := setUpForkForDecision(t, repo, "docs")
+	a := forkNetworkPreflightApp(t, repo)
+	passes := 0
+	a.forkLoopRun = func(loop.RunSpec) (int, error) {
+		passes++
+		return 1, nil // the pass stops without finishing the task
+	}
+	if code, out, err := runForkLoopAs(t, a, repo, ws, identity, false); err != nil || code != 1 || passes != 1 {
+		t.Fatalf("pass = (%d, %v), %d passes\n%s", code, err, passes, out)
+	}
+
+	// A person edits the project's file; the agent changes its copy and parks it on a question; and
+	// the hand-back stops after the owner record took the blocking phase.
+	project, fork, err := tasks.ForkTaskFiles(repo, queue, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, line := range map[string]string{project: "\nUse the cached packages.\n", fork: "\n- [ ] Publish the work\n"} {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append(body, line...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record, owned, err := tasks.ReadTaskOwnerRecord(queue, id)
+	if err != nil || !owned || record.Fork == nil {
+		t.Fatalf("owner = %+v, %v, %v", record, owned, err)
+	}
+	owner := *record.Fork
+	projected, ok, err := tasks.CurrentTask(owner.Projection, id)
+	if err != nil || !ok {
+		t.Fatalf("the fork's copy = %v, %v", ok, err)
+	}
+	if err := tasks.WriteDecision(projected.Dir, id, tasks.Decision{
+		Question: "Which packages?", Why: "Only the owner can choose.", Options: []string{"cached", "new"}, Recommendation: "cached",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tasks.MoveTaskDir(owner.Projection, projected, tasks.StateBlocked); err != nil {
+		t.Fatal(err)
+	}
+	parked, err := tasks.ValidateForkProjection(repo, queue, id, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tasks.UpdateForkTaskAssignment(queue, id, owner, func(next *tasks.ForkTaskOwner) error {
+		next.Phase, next.ProjectionDigest = tasks.ForkAssignmentBlocking, parked.Digest
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, out, err := runForkLoopAs(t, a, repo, ws, identity, false)
+	if err != nil || passes != 1 {
+		t.Fatalf("run = %v, %d passes\n%s", err, passes, out)
+	}
+	project, fork, err = tasks.ForkTaskFiles(repo, queue, id)
+	if err != nil || !strings.Contains(project, tasks.StateBlocked) {
+		t.Fatalf("task files after the run = %q, %q, %v; want the project's task blocked", project, fork, err)
+	}
+	for _, want := range []string{
+		"Fork docs handed back " + id + ": task.md changed in the project and in the fork.",
+		"Project task: " + project, "Fork copy:    " + fork, "Make the two files the same.",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("run output lacks %q:\n%s", want, out)
+		}
+	}
+	if body, _ := os.ReadFile(project); !strings.Contains(string(body), "Use the cached packages.") {
+		t.Fatalf("the hand-back dropped the person's edit:\n%s", body)
+	}
+}

@@ -36,53 +36,54 @@ var ErrForkFeedbackNoTask = errors.New("the fork is working on no task")
 // reviewed round stays in history and is no longer landable; the candidate moves from active to
 // reworking with a person's intent, and the chosen tasks reopen in the fork the way a failed
 // candidate review reopens them (replayForkCandidateReworkLocked). Without only, the task whose
-// commit is nearest the fork's HEAD takes the feedback.
-func RequestForkCandidateChanges(repo string, identity forkspace.Identity, feedback string, only []string, now time.Time) ([]ForkFeedback, error) {
+// commit is nearest the fork's HEAD takes the feedback. The second result is the hand-backs of the
+// reopened tasks that kept the project's task.md over a change in the fork's copy.
+func RequestForkCandidateChanges(repo string, identity forkspace.Identity, feedback string, only []string, now time.Time) ([]ForkFeedback, []ProjectionResult, error) {
 	if !ValidFeedback(feedback) {
-		return nil, errors.New("invalid feedback: " + FeedbackRule())
+		return nil, nil, errors.New("invalid feedback: " + FeedbackRule())
 	}
 	unlock, err := forkspace.LockState(repo, identity.Name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer unlock()
 	if err := forkspace.ValidateGenerationWorkspace(repo, identity); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := requireNoForkLifecycleIntent(repo, identity); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	state, exists, err := readForkCandidateState(repo, identity)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !exists || state.manifest.Phase != forkCandidateActive {
-		return nil, errors.New("the fork has no reviewed work ready to merge")
+		return nil, nil, errors.New("the fork has no reviewed work ready to merge")
 	}
 	manifest := *state.manifest
 	active, err := candidateFromManifest(repo, manifest)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	workspace := forkspace.Workspace(repo, identity.Name)
 	head, err := forkspace.GitOutErr(workspace, "rev-parse", "HEAD")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	tree, err := forkspace.GitOutErr(workspace, "rev-parse", "HEAD^{tree}")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	assignments, err := candidateAssignments(repo, identity)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !sameForkCandidateSnapshot(active, head, tree, assignments) {
-		return nil, errors.New("the fork changed after its review")
+		return nil, nil, errors.New("the fork changed after its review")
 	}
 	chosen, err := chooseFeedbackTasks(workspace, head, assignments, only)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	pending := newForkCandidate(identity, head, tree, assignments)
 	rework := &forkCandidateRework{CandidateID: pending.ID, Head: head, Person: true}
@@ -100,11 +101,11 @@ func RequestForkCandidateChanges(repo string, identity forkspace.Identity, feedb
 		id := assignment.Index.Task.Ref.ID
 		audit, prior, err := PrepareReviewReopen(workspace, assignment.Index.Projection, id, "")
 		if err != nil {
-			return nil, undo(fmt.Errorf("reopen task %s in the fork: %w", id, err))
+			return nil, nil, undo(fmt.Errorf("reopen task %s in the fork: %w", id, err))
 		}
 		round, restore, err := addTaskFeedbackRound(assignment.Index.Projection, id, feedback, shortCommitIn(workspace, head), now)
 		if err != nil {
-			return nil, undo(fmt.Errorf("save the feedback for %s: %w", id, err))
+			return nil, nil, undo(fmt.Errorf("save the feedback for %s: %w", id, err))
 		}
 		restores = append(restores, restore)
 		audit.Feedback = round.SHA256
@@ -120,13 +121,14 @@ func RequestForkCandidateChanges(repo string, identity forkspace.Identity, feedb
 	sort.Slice(rework.Tasks, func(i, j int) bool { return rework.Tasks[i].Finding.TaskID < rework.Tasks[j].Finding.TaskID })
 	manifest.Phase, manifest.Pending, manifest.Rework, manifest.UpdatedAt = forkCandidateReworking, &pending, rework, time.Now().UTC()
 	if err := writeForkCandidateManifest(repo, manifest); err != nil {
-		return nil, undo(err)
+		return nil, nil, undo(err)
 	}
 	// From here the journal holds the request: a stop is finished by the fork's next loop start.
-	if err := replayForkCandidateReworkLocked(repo, &manifest); err != nil {
-		return sent, fmt.Errorf("the fork's loop finishes reopening the task when it starts: %w", err)
+	var differ []ProjectionResult
+	if err := replayForkCandidateReworkLocked(repo, &manifest, &differ); err != nil {
+		return sent, differ, fmt.Errorf("the fork's loop finishes reopening the task when it starts: %w", err)
 	}
-	return sent, nil
+	return sent, differ, nil
 }
 
 // chooseFeedbackTasks is the candidate tasks a fork rework sends the feedback to: those only names,
@@ -235,6 +237,13 @@ func AddFeedbackToForkTask(repo string, identity forkspace.Identity, feedback st
 		return ForkFeedback{}, err
 	}
 	defer dest.Close()
+	// The two files before the round, to move the owner record's digests with it below. A project
+	// file that cannot be read matches no digest, and the write below warns about it.
+	forkBefore, err := ReadTaskMetadataFile(dest, "task.md")
+	if err != nil {
+		return ForkFeedback{}, fmt.Errorf("read the fork's copy of %s: %w", id, err)
+	}
+	projectBefore, _ := readTaskFile(assignment.Item.Dir)
 	round, restore, err := addTaskFeedbackRound(owner.Projection, id, feedback, "", now)
 	if err != nil {
 		return ForkFeedback{}, fmt.Errorf("save the feedback for %s: %w", id, err)
@@ -245,6 +254,28 @@ func AddFeedbackToForkTask(repo string, identity forkspace.Identity, feedback st
 	// The fork works from its copy; the project's task.md shows the request to people meanwhile.
 	if err := AddFeedbackToTask(assignment.Item.Dir, round, now); err != nil {
 		ui.Warn("The project's task.md of %s does not show the feedback; the fork's copy does: %v", id, err)
+	}
+	// The round is Coop's write, not an edit by the person or the agent. The owner record's digests
+	// say what the two files held when they last matched, and the resume reads any other text as
+	// such an edit: it would stop on two changed files, or keep a needs_host line the person
+	// removed. So the digests take the round too.
+	forkAfter, err := ReadTaskMetadataFile(dest, "task.md")
+	if err != nil {
+		return ForkFeedback{}, fmt.Errorf("read the fork's copy of %s: %w", id, err)
+	}
+	projectAfter, _ := readTaskFile(assignment.Item.Dir)
+	after, err := validateForkProjectionOpened(assignment.Root, id, owner, projection)
+	if err != nil {
+		return ForkFeedback{}, err
+	}
+	if _, err := UpdateForkTaskAssignment(assignment.Root, id, owner, func(next *ForkTaskOwner) error {
+		next.TaskTextDigest = taskTextBaseAfterCoopWrite(next.TaskTextDigest, projectBefore, forkBefore, projectAfter, forkAfter)
+		if next.ProjectionDigest == result.Digest {
+			next.ProjectionDigest = after.Digest
+		}
+		return nil
+	}); err != nil {
+		return ForkFeedback{}, fmt.Errorf("the feedback is in task.md of %s, but the fork's record of that file was not updated: %w", id, err)
 	}
 	return ForkFeedback{TaskID: id, Title: assignment.Item.Title, Round: round.Round}, nil
 }
@@ -341,18 +372,20 @@ func AssignNewForkTask(hosts []string, request ForkAssignmentRequest, project, f
 	newForkTaskMade(root, id)
 	dir := filepath.Join(root, StateTodo, id)
 	round := FeedbackRound{Round: 1, Text: feedback, At: now.UTC().Truncate(time.Second), SHA256: feedbackDigest(feedback)}
+	var differ []ProjectionResult // hand-backs AssignForkTask finished first; they are not made again
 	undo := func(cause error) (ForkAssignment, ForkFeedback, error) {
 		// The task is this call's own and nothing owns it: remove it with the lock still held.
 		if _, owned, err := ReadTaskOwnerRecord(root, id); err == nil && !owned {
 			cause = errors.Join(cause, os.RemoveAll(dir))
 		}
-		return ForkAssignment{}, ForkFeedback{}, cause
+		return ForkAssignment{TaskCopiesDiffer: differ}, ForkFeedback{}, cause
 	}
 	if err := AddFeedbackToTask(dir, round, now); err != nil {
 		return undo(err)
 	}
 	request.Only, request.held = []string{id}, held
 	assignment, err := AssignForkTask(hosts, request)
+	differ = assignment.TaskCopiesDiffer
 	if err != nil {
 		return undo(err)
 	}

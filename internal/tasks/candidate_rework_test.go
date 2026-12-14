@@ -61,7 +61,7 @@ func TestForkCandidateReworkReopensOnlyFindingAndRequiresFreshReview(t *testing.
 	commitCandidateTaskForRework(t, f, "beta")
 	review := beginCandidateReworkReview(t, f)
 	finding := ForkCandidateFinding{TaskID: "alpha", Gate: "unit tests", Finding: "alpha misses its error path"}
-	if err := ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, []ForkCandidateFinding{finding}); err != nil {
+	if _, err := ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, []ForkCandidateFinding{finding}); err != nil {
 		t.Fatalf("rework alpha: %v", err)
 	}
 
@@ -217,7 +217,7 @@ func TestForkCandidateReworkRefusalsDoNotMutateCandidateOrProjection(t *testing.
 			if candidateID == "" {
 				candidateID = review.Candidate.ID
 			}
-			err = ReworkForkCandidate(f.repo, f.identity, candidateID, []ForkCandidateFinding{{
+			_, err = ReworkForkCandidate(f.repo, f.identity, candidateID, []ForkCandidateFinding{{
 				TaskID: findingID, Gate: "unit tests", Finding: "recorded review finding",
 			}})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -257,7 +257,7 @@ func TestForkCandidateReworkCannotAddUnownedWorkToFrozenCohort(t *testing.T) {
 	if err != nil || !exists {
 		t.Fatalf("candidate before outside finding = %+v, exists=%v, err=%v", statusBefore, exists, err)
 	}
-	err = ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, []ForkCandidateFinding{{
+	_, err = ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, []ForkCandidateFinding{{
 		TaskID: added.ID, Gate: "unit tests", Finding: "new queue item must not join this review",
 	}})
 	if err == nil || !strings.Contains(err.Error(), "not a candidate review subject") {
@@ -324,7 +324,7 @@ func TestForkCandidateReworkReplayAfterInterruptedTransitionPreservesAuthority(t
 	if _, owned, err := ReadTaskOwnerRecord(assignment.Task.Root, "alpha"); err != nil || !owned {
 		t.Fatalf("owner changed before replay: owned=%v, err=%v", owned, err)
 	}
-	if err := ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, nil); err != nil {
+	if _, err := ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, nil); err != nil {
 		t.Fatalf("replay interrupted candidate transition: %v", err)
 	}
 	replayed, exists, err := ReadAuditReopenRecord(assignment.Owner.Projection, "alpha")
@@ -348,7 +348,7 @@ func TestForkCandidateReworkBlocksNoChangeTaskWithoutAuditCommit(t *testing.T) {
 	prepareCandidateReworkProjectionState(t, f)
 	review := beginCandidateReworkReview(t, f)
 	finding := ForkCandidateFinding{TaskID: "alpha", Gate: "required checks", Finding: "no auditable implementation commit exists <!-- hidden -->"}
-	if err := ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, []ForkCandidateFinding{finding}); err != nil {
+	if _, err := ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, []ForkCandidateFinding{finding}); err != nil {
 		t.Fatalf("block no-change review finding: %v", err)
 	}
 	blocked, ok := mustCurrentTask(t, f.assignments[0].Owner.Projection, "alpha")
@@ -382,7 +382,7 @@ func TestForkCandidateReworkNormalizesFindingWhitespace(t *testing.T) {
 	prepareCandidateReworkProjectionState(t, f)
 	commitCandidateTaskForRework(t, f, "alpha")
 	review := beginCandidateReworkReview(t, f)
-	if err := ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, []ForkCandidateFinding{{
+	if _, err := ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, []ForkCandidateFinding{{
 		TaskID: "alpha", Gate: "worker\treport\x1b[31m", Finding: "missing\tcompletion evidence\x07 " + strings.Repeat("x", TaskBlockLimit),
 	}}); err != nil {
 		t.Fatal(err)
@@ -406,7 +406,7 @@ func TestForkCandidateReworkRepeatedFindingNeedsDecision(t *testing.T) {
 			commitCandidateTaskForRework(t, f, "alpha")
 			review := beginCandidateReworkReview(t, f)
 			finding := ForkCandidateFinding{TaskID: "alpha", Gate: "worker report", Finding: "missing completion evidence"}
-			if err := ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, []ForkCandidateFinding{finding}); err != nil {
+			if _, err := ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, []ForkCandidateFinding{finding}); err != nil {
 				t.Fatal(err)
 			}
 			owner, _, err := ReadTaskOwnerRecord(f.root, "alpha")
@@ -426,7 +426,7 @@ func TestForkCandidateReworkRepeatedFindingNeedsDecision(t *testing.T) {
 			if !repeated {
 				finding.Finding, want = "another error path needs repair", StateInProgress
 			}
-			if err := ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, []ForkCandidateFinding{finding}); err != nil {
+			if _, err := ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, []ForkCandidateFinding{finding}); err != nil {
 				t.Fatal(err)
 			}
 			canonical, _ := mustCurrentTask(t, f.root, "alpha")
@@ -441,7 +441,7 @@ func TestForkCandidateReworkReplaysBlockingAcceptance(t *testing.T) {
 	f := newCandidateRoundFixture(t, "alpha")
 	prepareCandidateReworkProjectionState(t, f)
 	review := beginCandidateReworkReview(t, f)
-	if err := ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, []ForkCandidateFinding{{
+	if _, err := ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, []ForkCandidateFinding{{
 		TaskID: "alpha", Gate: "worker report", Finding: "missing completion evidence",
 	}}); err != nil {
 		t.Fatal(err)
@@ -466,7 +466,7 @@ func TestForkCandidateReworkReplaysBlockingAcceptance(t *testing.T) {
 	if err := writeForkCandidateManifest(f.repo, *state.manifest); err != nil {
 		t.Fatal(err)
 	}
-	if err := ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, nil); err != nil {
+	if _, err := ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, nil); err != nil {
 		t.Fatalf("replay blocking acceptance: %v", err)
 	}
 	owner, _, err = ReadTaskOwnerRecord(f.root, "alpha")
@@ -480,7 +480,7 @@ func TestForkCandidateReworkFailureKeepsBlockedProjection(t *testing.T) {
 	prepareCandidateReworkProjectionState(t, f)
 	commitCandidateTaskForRework(t, f, "alpha")
 	review := beginCandidateReworkReview(t, f)
-	if err := ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, []ForkCandidateFinding{{
+	if _, err := ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, []ForkCandidateFinding{{
 		TaskID: "alpha", Gate: "worker report", Finding: "missing completion evidence",
 	}}); err != nil {
 		t.Fatal(err)

@@ -1708,12 +1708,6 @@ func acceptForkProjectionLocked(authorityRepo, root, id string, expected ForkTas
 	if result.State == StateDone {
 		cannotBothStand = keepProjectText && !sameChecklist(projectText, forkText)
 	}
-	if cannotBothStand {
-		// The fork's file by the path the resume names it (resumeProjectedTaskFile).
-		result.TaskCopiesDiffer = &TaskCopiesDifferError{
-			ID: id, Project: filepath.Join(canonical.Dir, "task.md"), Fork: filepath.Join(expected.Projection, result.State, id, "task.md"),
-		}
-	}
 	if err := syncProjectionTree(snapshot, canonical.Dir, filepath.Join(queue, result.State, id), result.State == StateDone, keepProjectText); err != nil {
 		return ProjectionResult{}, err
 	}
@@ -1758,6 +1752,13 @@ func acceptForkProjectionLocked(authorityRepo, root, id string, expected ForkTas
 	record.Fork.UpdatedAt = time.Now().UTC()
 	if err := lock.Write(record); err != nil {
 		return ProjectionResult{}, err
+	}
+	if cannotBothStand {
+		// Named last: a blocked hand-back moved the project's folder above. The fork's file by the
+		// path the resume names it (resumeProjectedTaskFile).
+		result.TaskCopiesDiffer = &TaskCopiesDifferError{
+			ID: id, Project: filepath.Join(canonical.Dir, "task.md"), Fork: filepath.Join(expected.Projection, result.State, id, "task.md"),
+		}
 	}
 	return result, nil
 }

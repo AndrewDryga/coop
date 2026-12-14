@@ -1821,6 +1821,8 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 			StopAfterReview: stopAfterReview,
 			Only:            only,
 		})
+		// A blocked task or a rework that this call handed back first, also when it then failed.
+		printForkTaskCopiesDiffer(name, assignment.TaskCopiesDiffer...)
 		var differ *tasks.TaskCopiesDifferError
 		if errors.As(err, &differ) {
 			ui.Note("Fork %s cannot resume %s: task.md changed in the project and in the fork.", name, ui.SafeInline(differ.ID))
@@ -1936,7 +1938,9 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 				})
 				var findings *loop.CandidateReviewFindings
 				if errors.As(runErr, &findings) {
-					if err := tasks.ReworkForkCandidate(repo, identity, review.Candidate.ID, findings.Tasks); err != nil {
+					reworked, err := tasks.ReworkForkCandidate(repo, identity, review.Candidate.ID, findings.Tasks)
+					printForkTaskCopiesDiffer(name, reworked...)
+					if err != nil {
 						return 1, fmt.Errorf("record candidate rework: %w", err)
 					}
 					ids := make([]string, 0, len(findings.Tasks))
@@ -2055,23 +2059,9 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 	}
 }
 
-// printForkTaskCopiesDiffer names the two task.md files of a task whose hand-back kept the project's
-// file over a change in the fork's copy: the same two paths the refused resume prints, at the moment
-// the two files part, not one pass later. A finished task's copy cannot change after its review, so
-// there the project's file is the one to edit, and the merge refuses until its checklist matches.
-func printForkTaskCopiesDiffer(name string, result tasks.ProjectionResult) {
-	differ := result.TaskCopiesDiffer
-	if differ == nil {
-		return
-	}
-	ui.Note("Fork %s handed back %s: task.md changed in the project and in the fork.", name, ui.SafeInline(differ.ID))
-	ui.Note("  Project task: %s", differ.Project)
-	ui.Note("  Fork copy:    %s", differ.Fork)
-	if result.State == tasks.StateDone {
-		ui.Note("  Make the checklist in the project's file the same as in the fork's copy.")
-		return
-	}
-	ui.Note("  Make the two files the same.")
+// printForkTaskCopiesDiffer is forkctl.PrintForkTaskCopiesDiffer, which coop fork stop prints too.
+func printForkTaskCopiesDiffer(name string, results ...tasks.ProjectionResult) {
+	forkctl.PrintForkTaskCopiesDiffer(name, results...)
 }
 
 // printForkHostWait says a fork's task waits for a host session, and names the two task.md files the
