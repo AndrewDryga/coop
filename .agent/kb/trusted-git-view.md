@@ -2,7 +2,7 @@
 name: trusted-git-view
 description: host git runs under a coop-owned GIT_DIR view with an allowlisted config, so a repository's filter/textconv/merge drivers never execute on the host; what the view carries, what must run on the real git dir, and the recovery consequences
 subsystem: forkspace
-sources: [internal/forkspace/gitcommand.go, internal/forkspace/gitindex.go, internal/cli/init_commit.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go]
+sources: [internal/forkspace/gitcommand.go, internal/forkspace/gitindex.go, internal/cli/init_commit.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go, internal/forkspace/independent_tree.go, internal/forkspace/gitview_headwrite_test.go]
 updated: 2026-12-14
 ---
 
@@ -152,9 +152,15 @@ or aborted rebase re-attaching HEAD wins over the stale real file; a real `symbo
 the view), except while a rebase/merge/cherry-pick is in flight in the view. A real-dir write that
 changes nothing does not count as the later write: `update-ref --no-deref HEAD <commit>` leaves a
 HEAD file that already holds that commit unwritten, so right after a view rebase the view's
-re-attached HEAD would win and the reset would move the branch to the commit. `GitDetach` therefore
-opens the view first, which copies that HEAD to the real file, so its `update-ref` is a real change
-(forkspace TestGitDetachAfterAViewRebaseLeavesTheBranchWhereItWas).
+re-attached HEAD would win and the reset would move the branch to the commit. `GitDetach` and
+`CheckoutIndependent` therefore open the view first (`settleGitViewHead`), which copies that HEAD to
+the real file, so the `update-ref` is a real change
+(forkspace TestGitDetachAfterAViewRebaseLeavesTheBranchWhereItWas). `symbolic-ref` writes the file
+even when the value is the same (git 2.39.5), so `GitSwitchBranch`, the staged checkout and
+`PrepareProjectedForkContext` need no such step.
+TestHeadWritersKeepTheirBranchesWhenTheWriteChangesNothing runs every forkspace HEAD writer in that
+state; a new function that writes a commit into the real HEAD calls `settleGitViewHead` first and
+joins that test.
 
 **Consequences.** `rev-parse --show-toplevel` answers `GIT_WORK_TREE`; `rev-parse --git-path
 rebase-merge` answers the VIEW, which is where coop's own interrupted rebases live and where
@@ -303,6 +309,12 @@ The output says `Hooks:  not run` and `"hooks_run": false`, so nobody takes the 
 as having seen the commit.
 
 ## Changelog
+- 2026-12-14 — checked every forkspace HEAD writer for the unchanged write `GitDetach` had:
+  `CheckoutIndependent` without a branch moved the view's branch the same way and now opens the
+  view first; the `symbolic-ref` writers were right (task
+  2026-12-14-check-every-forkspace-head-write-for-the-unchang). Read the `update-ref --no-deref
+  HEAD` calls in sessionsvc too (companion, submodule, review scratch, review candidate): each runs
+  in a folder made for that call, before any rebase under its view.
 - 2026-12-14 — `GitDetach` right after a view rebase moved the rebased branch to the commit instead
   of detaching, so a gated fork review whose rebase conflicted counted 0 files; it opens the view
   first (task 2026-12-14-show-the-real-file-counts-in-a-gated-fork-review).

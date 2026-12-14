@@ -31,6 +31,10 @@ func CheckoutIndependent(ctx context.Context, repository, commit, branch string)
 	if !ValidObjectID(commit) {
 		return errors.New("invalid independent checkout commit")
 	}
+	// Without a branch this detaches HEAD as GitDetach does, and needs the same step first.
+	if err := settleGitViewHead(ctx, repository); err != nil {
+		return err
+	}
 	args := []string{"update-ref", "--no-deref", "HEAD", commit}
 	if branch != "" {
 		ref := "refs/heads/" + branch

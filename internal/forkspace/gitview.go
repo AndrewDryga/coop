@@ -734,11 +734,7 @@ func GitSwitchBranch(ctx context.Context, dir, branch string) error {
 
 // GitDetach is GitSwitchBranch for a detached HEAD at commit.
 func GitDetach(ctx context.Context, dir, commit string) error {
-	// Opening the view first copies its HEAD to the real one when a view command wrote it last, as
-	// a finished or aborted rebase does when it puts HEAD back on its branch. update-ref leaves a
-	// HEAD file that already holds commit unwritten, so that older file would lose to the view's
-	// when the reset opens the view, and the reset would move that branch to commit.
-	if _, _, err := openGitView(ctx, dir, os.Environ()); err != nil {
+	if err := settleGitViewHead(ctx, dir); err != nil {
 		return err
 	}
 	if err := GitRefCommand(ctx, dir, "update-ref", "--no-deref", "HEAD", commit).Run(); err != nil {
@@ -749,6 +745,16 @@ func GitDetach(ctx context.Context, dir, commit string) error {
 		return err
 	}
 	return cmd.Run()
+}
+
+// settleGitViewHead opens dir's view, which copies the view's HEAD to the real one when a view
+// command wrote it last, as a finished or aborted rebase does when it puts HEAD back on its branch.
+// A function that detaches the real HEAD calls it first: update-ref leaves a HEAD file that already
+// holds the commit unwritten, so that older file would lose to the view's when the reset that
+// follows opens the view, and the reset would move the view's branch to the commit.
+func settleGitViewHead(ctx context.Context, dir string) error {
+	_, _, err := openGitView(ctx, dir, nil)
+	return err
 }
 
 // populate lays out the view once: the two stores that always exist as symlinks, `info/` as a
