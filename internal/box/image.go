@@ -530,7 +530,8 @@ func BuildPlanned(ctx context.Context, rt runtime.Runtime, cfg *config.Config, r
 	repository, _, _ := strings.Cut(plan.Image, ":")
 	mark := derivedImageLabel + "=" + repository
 	previous := ownedImageID(ctx, rt, plan.Image, mark)
-	err = runBuild(ctx, rt, stdin, stdout, os.Stderr, projectBuildArgs(dir, plan.Dockerfile, plan.Image, cfg.BaseImage, plan.usesBase, fresh, mark)...)
+	err = runBuild(ctx, rt, stdin, stdout, os.Stderr, projectBuildArgs(dir, plan.Dockerfile, plan.Image, cfg.BaseImage, plan.usesBase, fresh,
+		mark, LabelImageCheckout+"="+canonicalWorkspace(repo))...)
 	if err == nil {
 		StampImageInputs(cfg, repo, plan.Image) // record inputs so a later run can flag drift
 		removeReplacedImages(ctx, rt, previous)
@@ -562,7 +563,7 @@ func (e *StageError) Unwrap() error { return e.Err }
 
 // The staged context may have been reviewed before a host confirmation. Never reread the
 // checkout here: that would execute instructions the confirmation did not cover.
-func buildStagedProjectOnBase(ctx context.Context, rt runtime.Runtime, dir string, entries []contextEntry, dfRel, tag, base string, automatic bool, lease *os.File, stderr io.Writer) (image string, err error) {
+func buildStagedProjectOnBase(ctx context.Context, rt runtime.Runtime, dir string, entries []contextEntry, dfRel, checkout, tag, base string, automatic bool, lease *os.File, stderr io.Writer) (image string, err error) {
 	if err := validateProjectBuildFiles(dir, entries, dfRel); err != nil {
 		return "", &StageError{Err: err}
 	}
@@ -577,6 +578,9 @@ func buildStagedProjectOnBase(ctx context.Context, rt runtime.Runtime, dir strin
 	var labels []string
 	if project := derivedImageProject(tag); project != "" {
 		labels = append(labels, derivedImageLabel+"="+project)
+	}
+	if checkout != "" {
+		labels = append(labels, LabelImageCheckout+"="+canonicalWorkspace(checkout))
 	}
 	// Built unnamed: the caller tags the image once it has passed its proofs.
 	args := projectBuildArgs(dir, dfRel, "", base, true, false, labels...)

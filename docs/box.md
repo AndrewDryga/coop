@@ -23,7 +23,14 @@ box cannot change the modules another project's box uses. A fork shares its proj
 project's isolated forks share a separate one. Claude's MCP logs in `~/.cache/claude-cli-nodejs`
 are not in the volume: each run starts with an empty log folder.
 
-List these volumes, and remove one when you no longer need the project:
+co:op labels each cache volume with its project's folder. Once a day, co:op checks those folders.
+When one has been missing for 30 days, co:op removes the project's cache volume, its
+[private folder](#private-folders-boxprivate) volumes and the `<project>-filtered` and
+`coop-<folder>` images built from it, unless a container uses them. It never removes the volumes of
+the project's [services](#project-services), which hold its databases: `coop doctor` lists them
+with the `docker volume rm` command that removes them.
+
+A cache volume that an earlier co:op version created has no label, and stays until you remove it:
 
 ```bash
 docker volume ls --filter name=coop-cache-
@@ -66,8 +73,9 @@ These boxes have no private volumes and see the checkout's own folder: boxes sta
 trials. Project services don't get the volumes either. A service that mounts the checkout sees the
 folder on your computer, unless its Compose file mounts a volume of its own over it.
 
-co:op deletes a fork's volumes when it deletes the fork. List the volumes, and remove one you no
-longer need, or one the box can't write to because co:op stopped while creating it:
+co:op deletes a fork's volumes when it deletes the fork, and a project's volumes 30 days after its
+folder is gone. List the volumes, and remove one the box can't write to because co:op stopped while
+creating it:
 
 ```bash
 docker volume ls --filter label=coop=private-folder
@@ -556,8 +564,9 @@ same source files, so an edit is visible in each stack.
 If a loop or `coop run` is killed while its box runs, co:op removes the box and the run's services
 within seconds. An editor session's box is removed when the process that runs it dies. The next
 `coop acp`, loop or `coop down` in that checkout also removes anything else left behind, such as
-the services of a loop killed between tasks. That cleanup never removes the services of a session
-that is still running.
+the services of a loop killed between tasks. Once a day, co:op does the same in every checkout,
+such as a fork removed while its loop ran. That cleanup never removes the services of a session
+that is still running, or a run's services while one of its containers runs.
 
 Services need Docker Engine 26 or later, and a filtered box starts them only on Docker Engine 28
 or later. Docker mounts each project folder that a service binds through a volume bound to the

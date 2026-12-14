@@ -155,7 +155,13 @@ services</a>.</p>
 box cannot change the modules another project&#39;s box uses. A fork shares its project&#39;s cache, and a
 project&#39;s isolated forks share a separate one. Claude&#39;s MCP logs in <code>~/.cache/claude-cli-nodejs</code>
 are not in the volume: each run starts with an empty log folder.</p>
-<p>List these volumes, and remove one when you no longer need the project:</p>
+<p>co:op labels each cache volume with its project&#39;s folder. Once a day, co:op checks those folders.
+When one has been missing for 30 days, co:op removes the project&#39;s cache volume, its
+<a href="#private-folders-boxprivate">private folder</a> volumes and the <code>&lt;project&gt;-filtered</code> and
+<code>coop-&lt;folder&gt;</code> images built from it, unless a container uses them. It never removes the volumes of
+the project&#39;s <a href="#project-services">services</a>, which hold its databases: <code>coop doctor</code> lists them
+with the <code>docker volume rm</code> command that removes them.</p>
+<p>A cache volume that an earlier co:op version created has no label, and stays until you remove it:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="The project&#39;s cache volume code example" tabindex="0"><code class="language-bash">docker volume ls --filter name=coop-cache-
 docker volume rm &lt;volume&gt;
 </code></pre></div>
@@ -189,8 +195,9 @@ keeps your folder&#39;s files out of the box, so remove the folder from <code>.c
 <code>COOP_CACHE=0</code>, the checks <code>coop fork merge</code> runs on a rebased copy of the fork, and <code>coop eval</code>
 trials. Project services don&#39;t get the volumes either. A service that mounts the checkout sees the
 folder on your computer, unless its Compose file mounts a volume of its own over it.</p>
-<p>co:op deletes a fork&#39;s volumes when it deletes the fork. List the volumes, and remove one you no
-longer need, or one the box can&#39;t write to because co:op stopped while creating it:</p>
+<p>co:op deletes a fork&#39;s volumes when it deletes the fork, and a project&#39;s volumes 30 days after its
+folder is gone. List the volumes, and remove one the box can&#39;t write to because co:op stopped while
+creating it:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Private folders: box.private code example" tabindex="0"><code class="language-bash">docker volume ls --filter label=coop=private-folder
 docker volume rm &lt;volume&gt;
 </code></pre></div>
@@ -677,8 +684,9 @@ same source files, so an edit is visible in each stack.</p>
 <p>If a loop or <code>coop run</code> is killed while its box runs, co:op removes the box and the run&#39;s services
 within seconds. An editor session&#39;s box is removed when the process that runs it dies. The next
 <code>coop acp</code>, loop or <code>coop down</code> in that checkout also removes anything else left behind, such as
-the services of a loop killed between tasks. That cleanup never removes the services of a session
-that is still running.</p>
+the services of a loop killed between tasks. Once a day, co:op does the same in every checkout,
+such as a fork removed while its loop ran. That cleanup never removes the services of a session
+that is still running, or a run&#39;s services while one of its containers runs.</p>
 <p>Services need Docker Engine 26 or later, and a filtered box starts them only on Docker Engine 28
 or later. Docker mounts each project folder that a service binds through a volume bound to the
 checkout, and checks the path every time it starts the container, so a folder replaced by a link

@@ -70,7 +70,7 @@ func TestOpenProjectRebuildRemovesOnlyCoopsUnusedReplacedImage(t *testing.T) {
 				t.Fatal(err)
 			}
 			recorded := string(mustReadFile(t, calls))
-			if !strings.Contains(recorded, "--label coop.derived=coop-app -t coop-app ") {
+			if !strings.Contains(recorded, "--label coop.derived=coop-app --label "+LabelImageCheckout+"="+canonicalWorkspace(repo)+" -t coop-app ") {
 				t.Errorf("the build does not mark its image as Coop's:\n%s", recorded)
 			}
 			if got := strings.Contains(recorded, "image rm "+old+"\n"); got != tc.remove {

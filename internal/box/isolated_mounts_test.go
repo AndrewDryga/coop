@@ -293,7 +293,7 @@ func TestIsolatedSelectedSharedCacheTrustIsNotPrivateOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cache, err := projectCacheVolume(spec)
+	cache, _, err := projectCacheVolume(spec)
 	if err != nil {
 		t.Fatal(err)
 	}

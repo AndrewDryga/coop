@@ -171,9 +171,13 @@ func TestTempReapStampsTheDayOnlyOnceItFinishes(t *testing.T) {
 	}
 
 	// One sweep per process, however many boxes it launches.
+	swept, err := os.ReadFile(f.events)
+	if err != nil {
+		t.Fatal(err)
+	}
 	canceledLaunch(t, f.app)
-	if calls, err := os.ReadFile(f.events); err != nil || strings.Count(string(calls), "ps ") != 1 {
-		t.Fatalf("runtime listings = %q (%v), want the one sweep's", calls, err)
+	if calls, err := os.ReadFile(f.events); err != nil || strings.Count(string(calls), "ps ") != strings.Count(string(swept), "ps ") {
+		t.Fatalf("runtime listings = %q (%v), want the one sweep's %q", calls, err, swept)
 	}
 }
 
@@ -332,13 +336,24 @@ func TestTempReapRemovesOnlyTheListedDaemonsRunFolders(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The mount listings the run folders are judged by. The pass's later steps (orphaned
+			// services, gone checkouts, images) ask the ambient daemon, as the launch sweeps do.
+			mountListings := 0
 			for _, line := range strings.Split(strings.TrimSpace(string(listings)), "\n") {
-				if strings.HasPrefix(line, "image ") {
-					continue // the image reclaim and its records ask the ambient daemon, as a build does
+				call := line
+				if _, after, ok := strings.Cut(line, "--host "+endpoint+" "); ok {
+					call = after
 				}
+				if !strings.HasPrefix(call, "ps -q -a --filter label=") && !strings.HasPrefix(call, "inspect --format") {
+					continue
+				}
+				mountListings++
 				if pinned != strings.Contains(line, "--host "+endpoint+" ") {
 					t.Errorf("listing %q went to the pinned daemon: %v, want %v", line, !pinned, pinned)
 				}
+			}
+			if mountListings == 0 {
+				t.Errorf("the pass listed no mounts:\n%s", listings)
 			}
 		})
 	}
@@ -533,5 +548,33 @@ func TestTempReapReadsItsOwnCopyOfTheConfiguration(t *testing.T) {
 	}
 	if !pathExists(stamp) {
 		t.Fatal("the sweep did not finish")
+	}
+}
+
+// Doctor names a removed project's data volumes with the exact command that removes them, says
+// nothing when there are none, and says when it could not look.
+func TestDoctorListsTheDataVolumesOfRemovedProjects(t *testing.T) {
+	render := func(gone []box.GoneCheckoutVolumes, err error) string {
+		return captureStderr(t, func() {
+			report := &doctorReport{}
+			reportGoneCheckoutVolumes(report, "docker", gone, err)
+			report.print()
+		})
+	}
+	out := render([]box.GoneCheckoutVolumes{{Checkout: "/src/old", Volumes: []string{"coop-old-1234abcd_pgdata", "coop-old-1234abcd_redis"}}}, nil)
+	for _, want := range []string{
+		"/src/old has been missing for 30 days",
+		"coop-old-1234abcd_pgdata\n",
+		"docker volume rm coop-old-1234abcd_pgdata coop-old-1234abcd_redis",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("doctor does not say %q:\n%s", want, out)
+		}
+	}
+	if out := render(nil, nil); strings.Contains(out, "removed projects") {
+		t.Errorf("doctor reports with nothing to report:\n%s", out)
+	}
+	if out := render(nil, errors.New("daemon down")); !strings.Contains(out, "Could not check for data volumes of removed projects") {
+		t.Errorf("doctor hides a failed check:\n%s", out)
 	}
 }

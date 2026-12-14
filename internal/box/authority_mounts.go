@@ -55,7 +55,7 @@ func protectRunPrivateState(cfg *config.Config, spec RunSpec, allow authorityMou
 			allow.trustedSharedVolumes = map[string]bool{}
 		}
 		if spec.Cache {
-			volume, err := projectCacheVolume(spec)
+			volume, _, err := projectCacheVolume(spec)
 			if err != nil {
 				return allow, err
 			}

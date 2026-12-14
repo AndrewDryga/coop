@@ -140,11 +140,16 @@ func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 	// Filesystem helpers of every workspace, which a launch only recovers in its own: a timed-out
 	// host setup check's deleted scratch folder, a project nobody opened since a Docker restart.
 	_, _ = recoverFilesystemAdmissions(ctx, rt, "")
-	// The steps below ask the daemon the context names, as a build's reclaim does. None needs the pin:
-	// each removal rests on what that same daemon answers, which refuses to remove an image or volume
-	// a container uses, or on this host's process table, and a dropped image record costs nothing.
+	// The steps below ask the daemon the context names, as a build's reclaim and the launch sweeps do.
+	// None needs the pin: each removal rests on what that same daemon answers, which refuses to remove
+	// an image or volume a container uses, on this host's process table, or on a checkout gone from
+	// this disk, and a dropped image record costs nothing.
 	// Gateway helpers of filtered runs whose records are gone, which record-based recovery never finds.
 	_, _ = box.ReapRecordlessNetworkHelpers(ctx, ambient)
+	// A dead run's own services in a workspace nobody launches in again, such as a removed fork.
+	_, _ = box.ReapDeadRunServices(ctx, ambient)
+	// The cache and private volumes and project images of checkouts gone for 30 days.
+	_, _ = box.ReapGoneCheckouts(ctx, ambient)
 	// After the helpers above, so the images they held can go. A launch builds the filesystem
 	// helper's image with no build step to reclaim after, and a removed image leaves its records.
 	_, _ = box.ReclaimFilesystemImages(ctx, ambient, cfg)

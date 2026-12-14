@@ -322,6 +322,7 @@ type RunSpec struct {
 	// run's empty stand-in for it (cachePrivateDirs); Run creates them.
 	cachePrivate map[string]string
 	cacheVolume  string // the project's ~/.cache volume (projectCacheVolume); Run sets it
+	cacheOwner   string // the checkout the cache volume belongs to, its label's value
 	// privateVolumes are the checkout's box.private volumes this box mounts (privateFolderMounts);
 	// Run sets them before any mount check reads the spec.
 	privateVolumes []string
@@ -1272,7 +1273,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	mounts = withPrivateFolders(mounts, privateMounts)
 	if spec.Cache {
-		if spec.cacheVolume, err = projectCacheVolume(spec); err != nil {
+		if spec.cacheVolume, spec.cacheOwner, err = projectCacheVolume(spec); err != nil {
 			return -1, err
 		}
 		for _, dir := range cachePrivateDirs(cfg, spec) {
@@ -1872,6 +1873,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	if err := ensurePrivateVolumes(stepCtx, rt, spec.Image, spec.Repo, workdir, privateMounts); err != nil {
 		return finish(-1, err)
+	}
+	if spec.Cache {
+		ensureCacheVolume(stepCtx, rt, spec.cacheVolume, spec.cacheOwner)
 	}
 	// The task channel starts once the box's execution is recorded, so its helper can name the box
 	// it serves, and before the box, which must find the socket already listening.
@@ -4058,7 +4062,7 @@ func assembleOptions(cfg *config.Config, initProcess bool, spec RunSpec, mounts 
 // project's box cannot change the modules and downloads another project's box uses. A fork shares
 // its project's, since it already writes the project's .git; isolated forks of a project share one
 // of their own, so none of them can change what the project's ordinary boxes run.
-func projectCacheVolume(spec RunSpec) (string, error) {
+func projectCacheVolume(spec RunSpec) (name, checkout string, err error) {
 	root, suffix := projectPolicyRepo(spec), ""
 	switch {
 	case spec.IsolatedParent != "":
@@ -4066,12 +4070,12 @@ func projectCacheVolume(spec RunSpec) (string, error) {
 	case spec.PolicyRepo == "" && spec.Repo != "":
 		parent, identity, err := forkspace.ResolveProjectBinding(spec.Repo)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		if identity != nil {
 			isolated, err := forkspace.IsolatedGeneration(parent, *identity)
 			if err != nil {
-				return "", err
+				return "", "", err
 			}
 			root = parent
 			if isolated {
@@ -4080,9 +4084,9 @@ func projectCacheVolume(spec RunSpec) (string, error) {
 		}
 	}
 	if root == "" {
-		return "", errors.New("a box with a cache needs a project")
+		return "", "", errors.New("a box with a cache needs a project")
 	}
-	return boxAgentIdentity().volume("coop-cache-" + strings.TrimPrefix(ComposeProject(root), "coop-") + suffix), nil
+	return boxAgentIdentity().volume("coop-cache-" + strings.TrimPrefix(ComposeProject(root), "coop-") + suffix), canonicalWorkspace(root), nil
 }
 
 // cachePrivateDirs lists the ~/.cache subdirectories the run's scoped agents keep per-project data

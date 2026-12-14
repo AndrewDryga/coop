@@ -107,7 +107,7 @@ func TestProjectBuildsShowDockerWarningsWithoutColor(t *testing.T) {
 	defer cleanup()
 	projectBuildEndpoint(t)
 	var filtered bytes.Buffer
-	if _, err := buildStagedProjectOnBase(t.Context(), frozenProjectRuntime(t, script), dir, entries, ".agent/Dockerfile",
+	if _, err := buildStagedProjectOnBase(t.Context(), frozenProjectRuntime(t, script), dir, entries, ".agent/Dockerfile", repo,
 		filteredProjectTag(repo, fixtureLockedImage), "coop-clients:"+strings.Repeat("f", 32), false, nil, &filtered); err != nil {
 		t.Fatal(err)
 	}

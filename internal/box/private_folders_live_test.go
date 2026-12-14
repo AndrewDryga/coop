@@ -83,7 +83,7 @@ func privateFoldersLive(t *testing.T, rt runtime.Runtime, kernel bool) {
 		}
 	}
 	spec := RunSpec{Image: cfg.BaseImage, Repo: repo, Cache: true, Batch: true, Quiet: true}
-	cacheVolume, err := projectCacheVolume(spec)
+	cacheVolume, _, err := projectCacheVolume(spec)
 	if err != nil {
 		t.Fatal(err)
 	}

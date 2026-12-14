@@ -257,7 +257,34 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 	a.doctorReportOrphanBoxes(report, repo, withoutProject)
 	root, leftovers, err := box.LeftoverRunFolders(a.cfg, time.Now())
 	reportLeftoverRunFolders(report, a.rt.Name, root, leftovers, readKeptRunFolders(a.cfg), err)
+	gctx, cancel := context.WithTimeout(context.Background(), orphanSweepTimeout)
+	defer cancel()
+	gone, err := box.GoneCheckoutDataVolumes(gctx, a.rt)
+	reportGoneCheckoutVolumes(report, a.rt.Name, gone, err)
 	return report.print(), nil
+}
+
+// reportGoneCheckoutVolumes adds the Compose data volumes of the projects whose checkout has been
+// missing for 30 days. The daily cleanup removes such a project's caches and images, but never its
+// databases, so doctor names them with the command that removes them. It prints nothing when there
+// are none. rtName is the command that removes a volume by hand.
+func reportGoneCheckoutVolumes(report *doctorReport, rtName string, gone []box.GoneCheckoutVolumes, err error) {
+	if err != nil {
+		report.section("Data volumes of removed projects").add(doctorRow{outcome: doctorNote,
+			label: "Could not check for data volumes of removed projects", reason: sentence(firstLine(err))})
+		return
+	}
+	if len(gone) == 0 {
+		return
+	}
+	section := report.section("Data volumes of removed projects")
+	for _, project := range gone {
+		section.add(doctorRow{outcome: doctorNote,
+			label:   project.Checkout + " has been missing for 30 days",
+			details: project.Volumes,
+			reason:  rtName + " volume rm " + strings.Join(project.Volumes, " "),
+			footer:  "Coop never removes a project's data volumes."})
+	}
 }
 
 // doctorHeader says what is being checked, and on what. Naming the default shared image every
