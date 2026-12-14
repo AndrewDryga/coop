@@ -481,7 +481,8 @@ A hidden file that Git tracks stays denied. In the box, `git status` shows it as
 Git command that reads it, such as `git diff HEAD`, stops with `cannot hash` and exit status 128.
 That exit status is a failed check, not a clean tree. co:op lists these paths in the agent's
 instructions, with `git status` and `git diff` commands that leave them out. Those commands say
-nothing about the hidden paths, so check those on the host.
+nothing about the hidden paths, so check those on the host. `coop-delegate` leaves the same paths
+out of the checks it makes before it tries a fallback agent.
 
 `stat` works on the other hidden files, so `find` and tools that list a folder keep working:
 

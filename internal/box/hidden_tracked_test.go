@@ -310,3 +310,18 @@ func TestRunTellsAgentsWhichTrackedPathsTheBoxHides(t *testing.T) {
 		})
 	}
 }
+
+func TestHiddenTrackedEnvNamesEveryPathOrNone(t *testing.T) {
+	if got := hiddenTrackedEnv([]string{".npmrc", "config/[local].env"}, nil); got != "COOP_HIDDEN_TRACKED=.npmrc\nconfig/[local].env" {
+		t.Fatalf("env = %q, want both paths, one on a line", got)
+	}
+	for name, got := range map[string]string{
+		"no hidden tracked path":    hiddenTrackedEnv(nil, nil),
+		"a list Git could not give": hiddenTrackedEnv([]string{".npmrc"}, errors.New("git failed")),
+		"a path with a line break":  hiddenTrackedEnv([]string{".npmrc", "odd\nname"}, nil),
+	} {
+		if got != "" {
+			t.Errorf("%s: env = %q, want none", name, got)
+		}
+	}
+}

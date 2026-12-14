@@ -1226,6 +1226,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	// Read on the host, where the hidden files are readable. A list Git cannot give is said in the
 	// agents' note (hiddenTrackedNote); it never stops a launch that protection already admitted.
 	hiddenTracked, hiddenTrackedErr := trackedHiddenPaths(spec.Repo, hiddenPaths)
+	if env := hiddenTrackedEnv(hiddenTracked, hiddenTrackedErr); env != "" {
+		spec.ExtraArgs = append(spec.ExtraArgs, "-e", env)
+	}
 	if sections.on {
 		sections.secrets(secretCount, len(hiddenTracked))
 		if mountProtected {

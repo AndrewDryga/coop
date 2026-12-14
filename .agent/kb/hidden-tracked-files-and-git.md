@@ -2,7 +2,7 @@
 name: hidden-tracked-files-and-git
 description: a hidden file that Git tracks breaks worktree Git checks in the box (exit 128 under eBPF protection, an emptied file under mount protection); every launch lists those paths in the agent's instructions with pathspec-scoped commands
 subsystem: box
-sources: [internal/box/hidden_tracked.go, internal/box/run.go, internal/box/filesystem_snapshot.go, internal/loop/prompts.go, docs/secrets.md]
+sources: [internal/box/hidden_tracked.go, internal/preset/wrapper.go, internal/box/run.go, internal/box/filesystem_snapshot.go, internal/loop/prompts.go, docs/secrets.md]
 updated: 2026-12-14
 ---
 
@@ -43,6 +43,16 @@ Traps:
 - A plain `coop run` mounts no agent home, so the note cannot be read in such a box. Check the
   commands in such a box, and the note's text in the unit tests.
 
+**The delegate wrapper.** A launch also sets `COOP_HIDDEN_TRACKED` in the box: the same paths, one
+on a line (`hiddenTrackedEnv`). It is not set when Git could not give the list or a path has a line
+break in it. `coop-delegate` (`internal/preset/wrapper.go`) reads it in two places before a
+fallback: `tree_status` adds a `:(top,exclude,literal)` pathspec per path, and `snapshot_tree`
+adds a tar `--exclude` per path, because under eBPF protection tar cannot read the file (exit 2,
+checked in a filtered box). A name tar would read as a pattern is not excluded, so the snapshot
+fails there and the fallback stops.
+
 ## Changelog
+- 2026-12-14 — `COOP_HIDDEN_TRACKED` and the delegate wrapper's use of it (task
+  2026-12-14-let-coop-delegate-s-fallback-work-in-a-box-that).
 - 2026-12-14 — created with the note; the Git behaviour was checked in a filtered box on Docker
   (OrbStack, eBPF protection) with a tracked `.npmrc`, and on the host with Apple Git 2.39.5

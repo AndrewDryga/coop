@@ -93,6 +93,25 @@ func trackedHiddenPaths(repo string, hidden []string) ([]string, error) {
 	return tracked, nil
 }
 
+// HiddenTrackedEnv names the tracked paths a box hides to the programs in it, one on a line.
+// coop-delegate reads it to leave exactly those paths out of its Git status checks.
+const HiddenTrackedEnv = "COOP_HIDDEN_TRACKED"
+
+// hiddenTrackedEnv is the box's COOP_HIDDEN_TRACKED setting, or "" when there is nothing to name.
+// A list Git could not give, or a path with a line break in it, sets nothing: the reader then
+// sees the hidden files as changes and stops, as it did before the list existed.
+func hiddenTrackedEnv(tracked []string, listErr error) string {
+	if listErr != nil || len(tracked) == 0 {
+		return ""
+	}
+	for _, name := range tracked {
+		if name == "" || strings.ContainsAny(name, "\n\r\x00") {
+			return ""
+		}
+	}
+	return HiddenTrackedEnv + "=" + strings.Join(tracked, "\n")
+}
+
 const (
 	// maxHiddenTrackedNamed bounds the note: each named path appears once in the list and once in
 	// every command.
