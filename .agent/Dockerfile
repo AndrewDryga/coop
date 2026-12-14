@@ -4,7 +4,15 @@
 ARG COOP_BASE_IMAGE=coop-box
 FROM ${COOP_BASE_IMAGE}
 
-# Add an apt-get layer here, as root, if a tool you add to .tool-versions needs system packages.
+# Packages this project's tools need beyond Coop's box: asdf builds Python from source, and without
+# zlib1g-dev its ensurepip step stops the build. The list is the one coop init generates for python.
+# Add build dependencies here when you add tools to .tool-versions.
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      build-essential libbz2-dev libffi-dev liblzma-dev libreadline-dev libsqlite3-dev libssl-dev zlib1g-dev \
+ && apt-get clean && rm -rf /var/lib/apt/lists/*
+USER node
 
 # Coop's filtered client image keeps asdf off PATH, so put the shims back — after the client
 # launchers, which nothing may shadow.
