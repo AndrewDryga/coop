@@ -9552,6 +9552,27 @@ impl Shell {
     }
 
     /// Frees a task whose claim a session left behind (`coop tasks release <id>`).
+    /// Builds the project's box in a console, with the command coop named for it.
+    pub fn build_box(&mut self, project: &str, cx: &mut Context<Self>) {
+        let argv = {
+            let shared = self.shared().clone();
+            let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            world.project(project).and_then(|p| p.box_build.as_ref()).map(|b| b.command.clone()).filter(|argv| !argv.is_empty())
+        };
+        let (Some(argv), Some(dir)) = (argv, self.project_path(project)) else { return self.warn("The box needs no build now.", cx) };
+        self.console(&format!("Build the box · {project}"), &dir, &argv, true, cx);
+    }
+
+    /// Lets a task that waited for the host run again, after the person did the host step.
+    pub fn continue_host_task(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
+        let argv: Vec<String> = ["coop", "tasks", "resume", task_target(id).1].map(String::from).to_vec();
+        if self.mode == Mode::Demo {
+            return self.say(format!("Simulated data. On this Mac it would run  {}", shell_line(&argv)), cx);
+        }
+        let Some(dir) = self.project_path(project) else { return };
+        self.run_quiet(dir, argv, "The task can run again: a loop takes it on its next pass, or start it with Run.".into(), cx);
+    }
+
     pub fn release(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
         if self.mode == Mode::Demo {
             self.demo.update(|w| {

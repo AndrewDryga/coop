@@ -2950,6 +2950,13 @@ fn policy_from(v: &Value) -> Policy {
 
 /// One item for each file a service of the project needs and this Mac lacks, so the person sees
 /// every path to create at once.
+/// `box_build` of `coop status --json`: absent when a box can start without a build.
+fn box_build_from(v: &Value) -> Option<BoxBuild> {
+    let b = v.get("box_build").filter(|b| b.is_object())?;
+    let command = list(b, "command").iter().filter_map(|w| w.as_str().map(String::from)).collect();
+    Some(BoxBuild { reason: text(b, "reason"), command, refused: b["refused"].as_bool().unwrap_or(false) })
+}
+
 pub fn missing_file_needs(project: &str, policy: &Policy) -> Vec<Need> {
     let need = |(service, path): &(String, String)| Need {
         kind: NeedKind::Files,
@@ -3034,6 +3041,7 @@ fn apply_document(live: &Live, path: &str, line: &str, v: Value, persist: bool) 
     });
     let forks = forks_from(list(&v, "forks"));
     let policy = v.get("network").filter(|n| !n.is_null()).map(policy_from);
+    let box_build = box_build_from(&v);
     let branch = v.get("branch").filter(|b| !b.is_null()).map(|b| Branch {
         name: text(b, "name"),
         upstream: text(b, "upstream"),
@@ -3085,6 +3093,7 @@ fn apply_document(live: &Live, path: &str, line: &str, v: Value, persist: bool) 
             if !failed("network") {
                 p.project.policy = policy;
             }
+            p.project.box_build = box_build;
             if !failed("checks") {
                 p.project.checks = checks;
             }
@@ -3734,6 +3743,12 @@ mod tests {
         ]);
         assert!(needs.iter().all(|n| n.kind == super::NeedKind::Files && n.argv.is_empty() && n.project == "atlas"));
         assert!(super::policy_from(&serde_json::json!({"mode": "filtered"})).missing_files.is_empty());
+        // The box build a host wait asks for is read with its command, and absent otherwise.
+        assert_eq!(super::box_build_from(&serde_json::json!({"network": {}})), None);
+        let command = ["coop", "build", "--egress", "filtered"];
+        let build = serde_json::json!({"box_build": {"reason": "The box Dockerfile changed.", "command": command}});
+        let build = super::box_build_from(&build).unwrap();
+        assert_eq!((build.reason.as_str(), build.command.len(), build.refused), ("The box Dockerfile changed.", 4, false));
     }
 
     use super::*;

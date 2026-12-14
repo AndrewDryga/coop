@@ -2999,6 +2999,49 @@ pub fn screenshots(shots: &[String], cx: &mut Context<Shell>) -> Div {
     out
 }
 
+/// The host steps of a task that waits for the host, read from the project's state and not from
+/// the words of the agent's reason: a box to build, a network request to answer, and then the
+/// press that lets the task run again.
+fn host_steps(p: &Project, t: &Task, cx: &mut Context<Shell>) -> Div {
+    let build = p.box_build.as_ref();
+    let pending = p.policy.as_ref().is_some_and(|pol| pol.pending.is_some());
+    let line = |text: String| div().flex_1().min_w_0().text_size(px(12.5)).line_height(relative(1.5)).text_color(theme::body()).child(text);
+    let step = || div().flex().items_center().gap(px(8.));
+    let mut rows: Vec<Div> = Vec::new();
+    if let Some(b) = build {
+        let name = p.name.clone();
+        let press = match b.refused {
+            true => idle_button("host-build", "Build the box", "Coop refused the box's files as they are. Fix what the line says first."),
+            false => button("host-build", "Build the box", false)
+                .tooltip(tip(format!("Runs  {}  in a console.", shell_line(&b.command))))
+                .on_click(cx.listener(move |this, _, _, cx| this.build_box(&name, cx))),
+        };
+        let name = p.name.clone();
+        let show = button("host-dockerfile", "Show the Dockerfile", false)
+            .tooltip(tip("Opens .agent/Dockerfile, which the build runs."))
+            .on_click(cx.listener(move |this, _, _, cx| this.open_in_editor(&name, ".agent/Dockerfile", 1, cx)));
+        rows.push(step().child(line(b.reason.clone())).child(show.flex_none()).child(press.flex_none()));
+    }
+    if pending {
+        let name = p.name.clone();
+        let open = button("host-approve", "Approve network access", false)
+            .tooltip(tip("Opens the request, with what it adds and removes. Nothing is approved by this press."))
+            .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&name, cx)));
+        rows.push(step().child(line("The project asks for network rules you have not approved.".into())).child(open.flex_none()));
+    }
+    let says = "After the host step, let the task run again. A loop takes it on its next pass, or start it with Run.";
+    let resume = if build.is_some() || pending {
+        idle_button("host-resume", "Continue the task", "Available once the steps above are done.")
+    } else {
+        let (name, id) = (p.name.clone(), t.id.clone());
+        button("host-resume", "Continue the task", true)
+            .tooltip(tip("Runs  coop tasks resume  for this task: it removes the host wait and changes nothing else."))
+            .on_click(cx.listener(move |this, _, _, cx| this.continue_host_task(&name, &id, cx)))
+    };
+    rows.push(step().child(line(says.into())).child(resume.flex_none()));
+    div().p(px(10.)).flex().flex_col().gap(px(8.)).rounded(px(8.)).border_1().border_color(theme::rule()).children(rows)
+}
+
 /// What the open task offers to do next, and the facts that explain it: who works on it, why it
 /// is stuck, what it waits on, what it cost.
 fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<Shell>) -> Div {
@@ -3037,6 +3080,7 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
                     }),
             )
         })
+        .children(t.more.needs_host.as_ref().map(|_| host_steps(p, t, cx)))
         .when_some(run, |d, r| {
             d.child(
                 div()

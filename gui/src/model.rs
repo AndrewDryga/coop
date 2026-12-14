@@ -423,6 +423,16 @@ pub struct Policy {
     pub missing_files: Vec<(String, String)>,
 }
 
+/// Why the project's box has to be built before a box starts, and the command that builds it.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct BoxBuild {
+    /// coop's own sentence.
+    pub reason: String,
+    pub command: Vec<String>,
+    /// coop refused these files: the reason says what to fix before building again.
+    pub refused: bool,
+}
+
 /// What a project file asks for that you have not approved: coop's own words, and the change.
 #[derive(Clone, Default)]
 pub struct Pending {
@@ -696,6 +706,8 @@ pub struct Project {
     pub backlog: TaskList,
     /// What the network policy allows a new run here to reach.
     pub policy: Option<Policy>,
+    /// Set while no box with restricted network access starts until the project's box is built.
+    pub box_build: Option<BoxBuild>,
     /// The project defines services in a Compose file.
     pub compose: bool,
     /// The checks coop runs before a fork merges, in order (`checks.list` in `coop status

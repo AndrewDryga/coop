@@ -929,6 +929,25 @@ fn main() {
                             }
                             // One of coop's status problems, as the Overview words it.
                             ("problem", text) => shell.shared().update(|w| w.notes.push(live::plain_problem("soak", text))),
+                            // "host=<project>:build|approve|continue": the project's first todo
+                            // task waits for the host, with that step still to do.
+                            ("host", at) => {
+                                let (project, step) = at.split_once(':').unwrap_or((at, "continue"));
+                                shell.shared().update(|w| {
+                                    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+                                    let reason = "The checks need Go 1.27 and a Postgres rule: build the box and approve the rules";
+                                    if let Some(t) = p.tasks.iter_mut().find(|t| t.state == model::TaskState::Todo) {
+                                        t.more.needs_host = Some(reason.into());
+                                    }
+                                    p.box_build = (step == "build").then(|| model::BoxBuild {
+                                        reason: "The box Dockerfile changed since the box was built.".into(),
+                                        command: ["coop", "build", "--egress", "filtered"].map(String::from).to_vec(),
+                                        refused: false,
+                                    });
+                                    let policy = p.policy.get_or_insert_with(Default::default);
+                                    policy.pending = (step != "continue").then(model::Pending::default);
+                                });
+                            }
                             // The question before a fork starts in a project whose setup files
                             // are not committed.
                             ("ask-fork", project) => shell.stage_fork_ask(project),
