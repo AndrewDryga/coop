@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **`coop tasks ls` shows what just finished.** The five completed tasks it lists are the ones finished most recently, not the newest created.
 - **Faster shell prompt and task listings.** `coop prompt`, `coop tasks ls` and task-ID completion no longer read every finished task's file, so they stay fast as the archive grows.
 - **Long task files open smoothly.** The task panel parses a file's text once, not on every frame, and again when the file changes.
 - **New task handles many projects.** With more than five projects, the New task form picks the project from a list you can filter.

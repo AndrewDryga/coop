@@ -3725,7 +3725,20 @@ func countDone(root string) (int, error) {
 	return n, nil
 }
 
-// doneListCap caps how many of the (oldest-first sorted) done tasks `coop tasks ls` shows — the
+// byCompletion orders done tasks by when they finished, the last one last: when each folder arrived
+// in 99_done/ (folderChanged), then by id. A task created weeks ago and finished today is news. No
+// record keeps a completion time, so a later file added in the folder itself counts as a finish.
+func byCompletion(done []Item) []Item {
+	at := make(map[string]time.Time, len(done))
+	for _, t := range done {
+		at[t.ID] = folderChanged(t.Dir)
+	}
+	done = slices.Clone(done)
+	slices.SortStableFunc(done, func(a, b Item) int { return at[a.ID].Compare(at[b.ID]) })
+	return done
+}
+
+// doneListCap caps how many done tasks `coop tasks ls` shows, the ones finished last — the
 // done archive only grows, and the live todo/in-progress/blocked work shouldn't scroll off below it.
 // The full count stays in the section header + summary; `--all` shows everything.
 const doneListCap = 5
@@ -3789,8 +3802,11 @@ func printTaskTree(root, heading string, items []Item, waits queueIndex, all boo
 		if len(ts) == 0 { // an empty lifecycle section is not an empty heading
 			continue
 		}
-		if state == StateTodo {
+		switch state {
+		case StateTodo:
 			slices.SortStableFunc(ts, byPriority) // the order the loop claims them in
+		case StateDone:
+			ts = byCompletion(ts)
 		}
 		if !printed && heading != "" {
 			fmt.Printf("%s\n", p.Bold(heading))
@@ -3803,7 +3819,7 @@ func printTaskTree(root, heading string, items []Item, waits queueIndex, all boo
 		total := len(ts)
 		capped := state == StateDone && !all && total > doneListCap
 		if capped {
-			ts = ts[total-doneListCap:] // the newest by creation date: ids sort oldest-first
+			ts = ts[total-doneListCap:] // the ones finished last
 		}
 		for _, t := range ts {
 			t, err := ParsedTask(t) // a done task is read only when it is shown

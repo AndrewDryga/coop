@@ -1113,7 +1113,7 @@ OPTIONS
   --all          show the full completed archive
 
   Combine state options to show more than one state.
-  By default, completed tasks are limited to the five newest by creation date.
+  By default, completed tasks are limited to the five finished last.
 
 EXAMPLES
   coop tasks ls --in-progress --blocked

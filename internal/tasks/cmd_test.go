@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -2277,6 +2278,38 @@ func TestTasksFolderListCapsDone(t *testing.T) {
 	all := captureStdout(t, func() { _, _ = tasksFolderList(root, true) })
 	if !strings.Contains(all, "Done task 1") || strings.Contains(all, "Showing") {
 		t.Errorf("--all should show every done with no elision:\n%s", all)
+	}
+}
+
+// The capped done section shows the tasks finished last, not the ones created last: a task created
+// long ago and finished now shows, last, and the oldest finish drops off. Ties keep id order.
+func TestTasksFolderListShowsTheLastFinishedDone(t *testing.T) {
+	root := t.TempDir()
+	for i := 1; i <= 1300; i++ {
+		writeTaskFile(t, filepath.Join(root, StateDone, fmt.Sprintf("2026-06-%04d-done", i), "task.md"), fmt.Sprintf("# Done task %d\n", i))
+	}
+	old := filepath.Join(root, StateInProgress, "2025-01-01-old", "task.md")
+	writeTaskFile(t, old, "---\nupdated: 2025-01-01T00:00:00Z\n---\n# Started long ago\n")
+	time.Sleep(20 * time.Millisecond) // past the file system's time step
+	if err := os.Rename(filepath.Dir(old), filepath.Join(root, StateDone, "2025-01-01-old")); err != nil {
+		t.Fatal(err)
+	}
+	out := captureStdout(t, func() { _, _ = tasksFolderList(root, false) })
+	shown := regexp.MustCompile(`(?m)^  (Started long ago|Done task \d+)$`).FindAllStringSubmatch(out, -1)
+	var titles []string
+	for _, m := range shown {
+		titles = append(titles, m[1])
+	}
+	want := []string{"Done task 1297", "Done task 1298", "Done task 1299", "Done task 1300", "Started long ago"}
+	if !slices.Equal(titles, want) {
+		t.Errorf("done shown = %q, want %q:\n%s", titles, want, out)
+	}
+	if !strings.Contains(out, "Showing 5 of 1301 completed tasks") {
+		t.Errorf("the cap line lost the count:\n%s", out)
+	}
+	// A folder that cannot be looked at sorts first, as the oldest finish, and hides nothing else.
+	if got := byCompletion([]Item{{ID: "b", Dir: filepath.Join(root, "missing")}, {ID: "a", Dir: filepath.Join(root, StateDone, "2025-01-01-old")}}); got[0].ID != "b" {
+		t.Errorf("byCompletion = %v, want the unreadable folder first", got)
 	}
 }
 
