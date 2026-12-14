@@ -3,7 +3,7 @@ name: trusted-git-view
 description: host git runs under a coop-owned GIT_DIR view with an allowlisted config, so a repository's filter/textconv/merge drivers never execute on the host; what the view carries, what must run on the real git dir, and the recovery consequences
 subsystem: forkspace
 sources: [internal/forkspace/gitcommand.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go]
-updated: 2026-12-12
+updated: 2026-12-14
 ---
 
 Every repository coop touches on the host is agent-writable (the box binds `.git` read-write), and
@@ -149,7 +149,12 @@ driver. A branch switch is `GitSwitchBranch` (real `symbolic-ref`, then a view `
 a detach is `GitDetach`; `checkout -b`/`-B`/`switch` under the view would rewrite only the view's
 HEAD. The view reconciles HEAD with the real file by latest write before each command (a finished
 or aborted rebase re-attaching HEAD wins over the stale real file; a real `symbolic-ref` wins over
-the view), except while a rebase/merge/cherry-pick is in flight in the view.
+the view), except while a rebase/merge/cherry-pick is in flight in the view. A real-dir write that
+changes nothing does not count as the later write: `update-ref --no-deref HEAD <commit>` leaves a
+HEAD file that already holds that commit unwritten, so right after a view rebase the view's
+re-attached HEAD would win and the reset would move the branch to the commit. `GitDetach` therefore
+opens the view first, which copies that HEAD to the real file, so its `update-ref` is a real change
+(forkspace TestGitDetachAfterAViewRebaseLeavesTheBranchWhereItWas).
 
 **Consequences.** `rev-parse --show-toplevel` answers `GIT_WORK_TREE`; `rev-parse --git-path
 rebase-merge` answers the VIEW, which is where coop's own interrupted rebases live and where
@@ -284,6 +289,9 @@ person's own git), but `includeIf "gitdir:"`/`"onbranch:"` cannot match without 
 repository config is ever read: trust still starts only at the global file.
 
 ## Changelog
+- 2026-12-14 — `GitDetach` right after a view rebase moved the rebased branch to the commit instead
+  of detaching, so a gated fork review whose rebase conflicted counted 0 files; it opens the view
+  first (task 2026-12-14-show-the-real-file-counts-in-a-gated-fork-review).
 - 2026-12-12 — `COOP_REPO` retired; the override is code-only and takes the disk's spelling (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
 - 2026-12-11 — merge's conflict listing turns `diff.autoRefreshIndex` off too (task
   2026-12-11-keep-the-remaining-fork-git-reads-and-listings-f); it was the last work-tree diff of a

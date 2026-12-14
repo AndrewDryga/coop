@@ -734,6 +734,13 @@ func GitSwitchBranch(ctx context.Context, dir, branch string) error {
 
 // GitDetach is GitSwitchBranch for a detached HEAD at commit.
 func GitDetach(ctx context.Context, dir, commit string) error {
+	// Opening the view first copies its HEAD to the real one when a view command wrote it last, as
+	// a finished or aborted rebase does when it puts HEAD back on its branch. update-ref leaves a
+	// HEAD file that already holds commit unwritten, so that older file would lose to the view's
+	// when the reset opens the view, and the reset would move that branch to commit.
+	if _, _, err := openGitView(ctx, dir, os.Environ()); err != nil {
+		return err
+	}
 	if err := GitRefCommand(ctx, dir, "update-ref", "--no-deref", "HEAD", commit).Run(); err != nil {
 		return err
 	}
