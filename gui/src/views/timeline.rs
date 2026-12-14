@@ -905,13 +905,13 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             let recorded = !segs.is_empty();
             // When it waited for the person before, and since when it waits now.
             let (ended, asked) = waits(t, now);
-            // The commits that carry its trailer, each a mark that opens the commit.
-            let commits: Vec<(f64, &Shipped)> = w
+            // The commits that carry its trailer: when each reached main, if it has, and when it was written.
+            let commits: Vec<(Option<f64>, f64, &Shipped)> = w
                 .shipped
                 .iter()
                 .filter(|c| c.project == p.name && c.task == t.id)
-                .map(|c| (day_frac(c.at), c))
-                .filter(|c| c.0 >= start && c.0 <= end)
+                .map(|c| (c.landed_at().map(day_frac), day_frac(c.authored), c))
+                .filter(|c| c.0.into_iter().chain([c.1]).any(|d| d >= start && d <= end))
                 .collect();
             // The part of the bar an agent is on right now.
             let live = run.filter(|_| it.kind == Kind::Open).and_then(|r| r.started).map(|at| (x(day_frac(at)).clamp(left, right), right));
@@ -1057,27 +1057,39 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                 // A review that sent the work back ends in a mark of its own.
                                 .when(s.sent_back, |d| d.child(div().absolute().top(px(-3.)).right(px(-4.)).size(px(8.)).rounded(px(2.)).bg(theme::amber()).border_1().border_color(theme::rail())))
                         }))
-                        // Each commit of the task, at the time it was made. A press opens it.
-                        .children(commits.into_iter().enumerate().map(|(k, (at, c))| {
-                            let (project, sha) = (p.name.clone(), c.sha.clone());
-                            let middle = x(at).clamp(-12., width + 12.);
-                            shell.timeline_marks.borrow_mut().push((i, middle));
-                            div()
-                                .id(("commit-mark", i * 64 + k))
-                                .absolute()
-                                .top(px(13.))
-                                .left(px(middle - 5.))
-                                .size(px(10.))
-                                .rounded_full()
-                                .bg(theme::success())
-                                .border_2()
-                                .border_color(theme::rail())
-                                .cursor_pointer()
-                                .tooltip(commit_tip(c, shell.commit_card.clone()))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.open_commit(&project, &sha, cx)
-                                }))
+                        // Each commit of the task: a filled mark when it reached main, and a ring when it was
+                        // written, drawn when it is apart from the filled mark or off main. The line between
+                        // is how long it waited to land. A press on either mark opens the commit.
+                        .children(commits.into_iter().enumerate().flat_map(|(k, (landed, written, c))| {
+                            let at = |d: f64| x(d).clamp(-12., width + 12.);
+                            let dot = landed.map(at);
+                            let ring = Some(at(written)).filter(|r| dot.is_none_or(|d| (d - r).abs() > 10.));
+                            shell.timeline_marks.borrow_mut().push((i, dot, ring));
+                            let mark = |id: &'static str, middle: f32| {
+                                let (project, sha) = (p.name.clone(), c.sha.clone());
+                                div()
+                                    .id((id, i * 64 + k))
+                                    .absolute()
+                                    .top(px(13.))
+                                    .left(px(middle - 5.))
+                                    .size(px(10.))
+                                    .rounded_full()
+                                    .border_2()
+                                    .cursor_pointer()
+                                    .tooltip(commit_tip(c, shell.commit_card.clone()))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.open_commit(&project, &sha, cx)
+                                    }))
+                            };
+                            let line = dot.zip(ring).map(|(d, r)| {
+                                let line = div().absolute().top(px(17.25)).h(px(1.5)).left(px(d.min(r))).w(px((d - r).abs()));
+                                line.bg(theme::success()).into_any_element()
+                            });
+                            let (green, rail) = (theme::success(), theme::rail());
+                            let ring = ring.map(|r| mark("commit-ring", r).bg(rail).border_color(green).into_any_element());
+                            let dot = dot.map(|d| mark("commit-mark", d).bg(green).border_color(rail).into_any_element());
+                            [line, ring, dot].into_iter().flatten()
                         }))
                         .when(done && !w.shipped.iter().any(|c| c.project == p.name && c.task == t.id), |d| {
                             d.child(div().absolute().top(px(14.5)).left(px(right - 4.)).size(px(7.)).rounded(px(4.)).bg(theme::success()))

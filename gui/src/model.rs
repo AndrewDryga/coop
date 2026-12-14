@@ -1161,6 +1161,17 @@ pub struct Shipped {
     /// The files with the most changed lines, from `busiest`.
     pub top: Vec<FileChange>,
     pub release: Option<Release>,
+    /// Whether it is on the main branch, and since when. None when the project has no main branch.
+    pub landed: Option<Landed>,
+}
+
+/// Where a commit is against the main branch.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Landed {
+    /// On main since then: when its change reached main at the start of its current stay there.
+    Main(SystemTime),
+    /// Only on this branch, which is empty when HEAD is detached.
+    Off(String),
 }
 
 /// One file a commit changed, by its path after the commit. A binary file has no counts.
@@ -1207,16 +1218,31 @@ impl Shipped {
             (false, true) => Some(self.coauthors.join(", ")),
             (false, false) => Some(format!("{} with {}", self.coauthors.join(", "), self.author)),
         };
-        let shipped: Vec<String> = self
-            .release
-            .iter()
-            .map(|r| match r {
-                Release::In(tag) => format!("In {tag}"),
-                Release::Pushed => "Pushed".into(),
-                Release::NotPushed => "Not pushed".into(),
-            })
-            .collect();
+        let place = self.landed.as_ref().map(|l| match l {
+            Landed::Main(at) if unix(*at).abs_diff(unix(self.authored)) <= 60 => "Committed on main".to_string(),
+            Landed::Main(at) => format!("On main since {}", weekday_time(*at)),
+            Landed::Off(branch) if branch.is_empty() => "Not on main".into(),
+            Landed::Off(branch) => format!("On {branch}, not on main"),
+        });
+        let release = self.release.as_ref().map(|r| match r {
+            Release::In(tag) => format!("in {tag}"),
+            Release::Pushed => "pushed".into(),
+            Release::NotPushed => "not pushed".into(),
+        });
+        // The release part reads on from the place, so it starts a line only when the place is unknown.
+        let release = release.map(|r| if place.is_some() { r } else { r[..1].to_uppercase() + &r[1..] });
+        let shipped = place.into_iter().chain(release).collect();
         CommitCard { written, files, rows, more, who, shipped }
+    }
+
+    /// Where its filled mark goes: when it reached main, or its commit time when the project
+    /// has no main branch. None when it is not on main.
+    pub fn landed_at(&self) -> Option<SystemTime> {
+        match &self.landed {
+            Some(Landed::Main(at)) => Some(*at),
+            Some(Landed::Off(_)) => None,
+            None => Some(self.at),
+        }
     }
 }
 
@@ -3533,6 +3559,7 @@ fn worktrees_share_shipping_totals_but_abbreviations_are_project_local() {
         coauthors: Vec::new(),
         top: Vec::new(),
         release: None,
+        landed: None,
     };
     let world = World {
         days: vec!["today".into()],
@@ -3690,6 +3717,7 @@ mod preset_tests {
             coauthors: vec!["Claude Fable 5.2".into(), "Codex".into()],
             top,
             release: Some(Release::In("v1.2.0".into())),
+            landed: None,
         };
         let card = c.card();
         assert!(card.written.starts_with("0123456 · ") && card.written.ends_with(" · now"), "{}", card.written);
@@ -3706,5 +3734,16 @@ mod preset_tests {
         let noon = std::time::UNIX_EPOCH + std::time::Duration::from_secs((super::days_from_civil(2026, 12, 13) * 86400 + 43200) as u64);
         assert!(super::weekday_time(noon).starts_with("Sun Dec 13, "), "{}", super::weekday_time(noon));
         assert_eq!((card.more, card.who.as_deref(), card.shipped.len()), (None, Some("Pat Doe"), 0));
+        // Where it is against main comes first, and where it went reads on from it.
+        use super::Landed;
+        let hour = std::time::Duration::from_secs(3600);
+        (c.authored, c.landed, c.release) = (noon, Some(Landed::Main(noon + hour)), Some(Release::In("v1.2.0".into())));
+        let card = c.card();
+        assert_eq!(card.shipped, [format!("On main since {}", super::weekday_time(noon + hour)), "in v1.2.0".into()]);
+        (c.landed, c.release) = (Some(Landed::Main(noon + std::time::Duration::from_secs(30))), Some(Release::NotPushed));
+        assert_eq!(c.card().shipped, ["Committed on main", "not pushed"]);
+        assert_eq!(c.landed_at(), Some(noon + std::time::Duration::from_secs(30)));
+        (c.landed, c.release) = (Some(Landed::Off("feature-x".into())), Some(Release::Pushed));
+        assert_eq!((c.card().shipped, c.landed_at()), (vec!["On feature-x, not on main".to_string(), "pushed".into()], None));
     }
 }

@@ -963,9 +963,11 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     let today = local_day(SystemTime::now());
     w.days = (0..14).map(|i| day_label(today - 13 + i)).collect();
     for p in &w.projects {
-        for t in p.tasks.iter().filter(|t| t.state == TaskState::Done) {
+        for (n, t) in p.tasks.iter().filter(|t| t.state == TaskState::Done).enumerate() {
             let Some(at) = t.more.changed else { continue };
-            w.shipped.push(Shipped { task: t.id.clone(), ..shipped(&p.name, &t.title, &sha(rng), at) });
+            // Every third was written hours before it reached main, as a fork's commit waits for review.
+            let authored = if n % 3 == 1 { at - Duration::from_secs(9 * 3600) } else { at };
+            w.shipped.push(Shipped { task: t.id.clone(), authored, ..shipped(&p.name, &t.title, &sha(rng), at) });
         }
     }
     w.shipped.sort_by_key(|c| std::cmp::Reverse(c.at));
@@ -1630,6 +1632,7 @@ fn shipped(project: &str, subject: &str, sha: &str, at: SystemTime) -> Shipped {
             a if a > 6 * 3600 => Release::Pushed,
             _ => Release::NotPushed,
         }),
+        landed: Some(Landed::Main(at)),
     }
 }
 

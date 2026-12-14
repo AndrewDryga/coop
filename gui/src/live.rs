@@ -144,6 +144,7 @@ struct Commit {
     coauthors: Vec<String>,
     changes: Vec<FileChange>,
     release: Option<Release>,
+    landed: Option<Landed>,
 }
 
 /// A box running now, as `coop status --json` lists it, with who works in it.
@@ -1016,6 +1017,7 @@ fn publish(parts: &Parts, w: &mut World) {
                 coauthors: c.coauthors.clone(),
                 top: busiest(&c.changes),
                 release: c.release.clone(),
+                landed: c.landed.clone(),
             })
         })
         .collect();
@@ -1324,6 +1326,7 @@ fn load_commits(git: &Path, path: &str, head: &str) -> Option<Vec<Commit>> {
                 coauthors: f[6].split('\x1d').map(name).filter(|n| !n.is_empty()).collect(),
                 changes: Vec::new(),
                 release: None,
+                landed: None,
             });
         } else if keep {
             let mut cols = line.splitn(3, '\t');
@@ -1380,6 +1383,162 @@ fn release_states(git: &Path, path: &str, head: &str, shas: &[String]) -> HashMa
         }
     }
     states
+}
+
+/// The main branch: the target of origin/HEAD, else the local main, else master.
+fn main_branch(git: &Path, path: &str) -> Option<String> {
+    let wanted = ["refs/remotes/origin/HEAD", "refs/heads/main", "refs/heads/master"];
+    let out = run(git, &[&["-C", path, "for-each-ref", "--format=%(refname) %(symref)"][..], &wanted].concat(), None)?;
+    let refs: Vec<(&str, &str)> = out.lines().map(|l| l.split_once(' ').unwrap_or((l, ""))).collect();
+    let origin = refs.iter().find(|r| r.0 == "refs/remotes/origin/HEAD").and_then(|r| r.1.strip_prefix("refs/remotes/origin/"));
+    let local = ["main", "master"].into_iter().find(|b| refs.iter().any(|r| r.0.strip_prefix("refs/heads/") == Some(b)));
+    origin.or(local).map(String::from)
+}
+
+/// Each commit's patch id, from one `git log -p` piped into `git patch-id --stable`. A commit
+/// with no diff, empty or a merge, has none.
+fn patch_ids(git: &Path, path: &str, shas: &[&str]) -> HashMap<String, String> {
+    let mut ids = HashMap::new();
+    if shas.is_empty() {
+        return ids;
+    }
+    let git_in = |args: &[&str]| {
+        let mut cmd = Command::new(git);
+        cmd.args(["-C", path]).args(args).stderr(Stdio::null()).env("NO_COLOR", "1").env("PATH", child_path());
+        cmd
+    };
+    let mut log = git_in(&["log", "-p", "--no-walk=unsorted", "--no-color", "--no-ext-diff"]);
+    let Ok(mut log) = log.args(shas).arg("--").stdin(Stdio::null()).stdout(Stdio::piped()).spawn() else { return ids };
+    let out = log.stdout.take().and_then(|from| git_in(&["patch-id", "--stable"]).stdin(from).output().ok());
+    let _ = log.wait();
+    // One "<patch id> <commit>" a line.
+    for line in out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default().lines() {
+        if let Some((id, sha)) = line.split_once(' ') {
+            ids.insert(sha.to_string(), id.to_string());
+        }
+    }
+    ids
+}
+
+/// When each change reached the main branch, walked from main's reflog. Git does not record
+/// when a commit joined a branch, and one change reaches main under several shas (a re-sign,
+/// a rebase, a cherry-pick), so a change is followed by its patch id.
+#[derive(Default)]
+struct Landings {
+    /// Found once, and asked again only while there is none.
+    main: Option<String>,
+    /// The newest reflog line read. A reflog entry never changes, so a refresh reads only the
+    /// moves after it.
+    last: Option<String>,
+    /// The patch id of each commit a move touched. A commit with no diff goes by its own sha.
+    pids: HashMap<String, String>,
+    /// When the current stay on main began, in Unix seconds, by patch id. A change main held
+    /// before the first move read has no entry.
+    since: HashMap<String, u64>,
+}
+
+/// How far back the history reader looks: the same 15 days `load_commits` reads.
+const HISTORY_SECS: u64 = 15 * 86_400;
+
+impl Landings {
+    /// Reads the moves of main since the last read, in one reflog call. A move of one new commit
+    /// needs nothing more; each other move needs a `rev-list`, and their commits' patch ids come
+    /// in one batch. Says whether a move was read.
+    fn read(&mut self, git: &Path, path: &str) -> bool {
+        if self.main.is_none() {
+            self.main = main_branch(git, path);
+        }
+        let Some(main) = &self.main else { return false };
+        let reflog = format!("refs/heads/{main}");
+        let args = ["-C", path, "log", "-g", "--date=unix", "--format=%H%x1f%gd%x1f%gs", &reflog, "--"];
+        let Some(out) = run(git, &args, None) else { return false };
+        // The new commit, the move's time from "main@{<seconds>}", and its reason; oldest first.
+        let moves: Vec<(&str, &str, u64, &str)> = out
+            .lines()
+            .rev()
+            .filter_map(|line| {
+                let mut f = line.splitn(3, '\x1f');
+                let (sha, selector, reason) = (f.next()?, f.next()?, f.next()?);
+                let at = selector.rsplit_once("@{")?.1.strip_suffix('}')?.parse().ok()?;
+                Some((line, sha, at, reason))
+            })
+            .collect();
+        let from = match self.last.as_deref().and_then(|last| moves.iter().rposition(|m| m.0 == last)) {
+            Some(k) => k + 1,
+            None => {
+                // The first read, or the reflog was cut: walk the window again. The oldest entry
+                // has no move before it to compare with, so what it holds has no landing time.
+                self.since.clear();
+                let cutoff = (unix(SystemTime::now()).max(0) as u64).saturating_sub(HISTORY_SECS);
+                moves.iter().position(|m| m.2 >= cutoff).unwrap_or(moves.len()).max(1)
+            }
+        };
+        let mut changes: Vec<(u64, Vec<String>, Vec<String>)> = Vec::new();
+        for k in from..moves.len() {
+            let ((_, before, ..), (_, sha, at, reason)) = (moves[k - 1], moves[k]);
+            let one = ["commit:", "commit (initial):", "commit (cherry-pick):", "cherry-pick:"];
+            let (added, removed) = if reason.starts_with("commit (amend):") {
+                (vec![sha.to_string()], vec![before.to_string()])
+            } else if one.iter().any(|r| reason.starts_with(r)) {
+                (vec![sha.to_string()], Vec::new())
+            } else if sha == before {
+                continue;
+            } else {
+                // "<" marks what only the move before had, ">" what only this one has. Commits older
+                // than the window are left out: none of them is on the timeline.
+                let range = format!("{before}...{sha}");
+                let Some(out) = run(git, &["-C", path, "rev-list", "--left-right", "--since=15 days ago", &range, "--"], None) else {
+                    continue;
+                };
+                let side = |mark: char| out.lines().filter_map(|l| l.strip_prefix(mark)).map(String::from).collect::<Vec<_>>();
+                (side('>'), side('<'))
+            };
+            changes.push((at, added, removed));
+        }
+        let mut unknown: Vec<&str> = changes.iter().flat_map(|c| c.1.iter().chain(&c.2)).map(String::as_str).collect();
+        unknown.retain(|sha| !self.pids.contains_key(*sha));
+        unknown.sort_unstable();
+        unknown.dedup();
+        let found = patch_ids(git, path, &unknown);
+        self.pids.extend(found);
+        for (at, added, removed) in &changes {
+            let key = |sha: &String| self.pids.get(sha).unwrap_or(sha).clone();
+            let (added, removed): (HashSet<String>, HashSet<String>) = (added.iter().map(key).collect(), removed.iter().map(key).collect());
+            // A change both taken off and put back, as a rebase or a re-sign does, keeps its time.
+            for gone in removed.difference(&added) {
+                self.since.remove(gone);
+            }
+            for new in added.difference(&removed) {
+                self.since.entry(new.clone()).or_insert(*at);
+            }
+        }
+        self.last = moves.last().map(|m| m.0.to_string());
+        from < moves.len()
+    }
+
+    /// Where each listed commit is. `branch` is HEAD's full ref name, or "HEAD" when detached.
+    /// Off main, one `rev-list` finds the commits main does not have.
+    fn place(&self, git: &Path, path: &str, branch: &str, listed: &[(String, SystemTime)]) -> HashMap<String, Landed> {
+        let Some(main) = &self.main else { return HashMap::new() };
+        let main = format!("refs/heads/{main}");
+        let off: HashSet<String> = if branch == main {
+            HashSet::new()
+        } else {
+            let range = format!("{main}..HEAD");
+            let Some(out) = run(git, &["-C", path, "rev-list", "--since=15 days ago", &range, "--"], None) else { return HashMap::new() };
+            out.lines().map(|l| l.trim().to_string()).collect()
+        };
+        let name = branch.strip_prefix("refs/heads/").unwrap_or("");
+        let place = |sha: &String, at: SystemTime| {
+            if off.contains(sha) {
+                return Landed::Off(name.to_string());
+            }
+            // A change whose stay began before the reflog reaches back has its commit time.
+            let since = self.since.get(self.pids.get(sha).unwrap_or(sha));
+            Landed::Main(since.map_or(at, |s| SystemTime::UNIX_EPOCH + Duration::from_secs(*s)))
+        };
+        listed.iter().map(|(sha, at)| (sha.clone(), place(sha, *at))).collect()
+    }
 }
 
 /// A git worktree's `.git` is a file that points into the main repository's
@@ -3432,11 +3591,15 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
             let mut last: Option<(String, Instant)> = None;
             // Where the commits have gone, kept until HEAD, a tag or a remote branch moves.
             let (mut refs_seen, mut released): (Option<String>, HashMap<String, Release>) = (None, HashMap::new());
+            // When each change reached main, and where each listed commit is.
+            let (mut landings, mut placed) = (Landings::default(), HashMap::new());
             while active.load(Ordering::Acquire) {
-                // HEAD on the first line, then every tag and remote branch: what the release
-                // states depend on, in the one call that reads HEAD.
-                let refs = run(&live.git, &["-C", &path, "rev-parse", "HEAD", "--tags", "--remotes", "--"], None);
+                // HEAD on the first line, then every tag and remote branch, and last the branch HEAD
+                // is on: what the release states and the places depend on, in the one call that reads HEAD.
+                let args = ["-C", &path, "rev-parse", "HEAD", "--tags", "--remotes", "--symbolic-full-name", "HEAD", "--"];
+                let refs = run(&live.git, &args, None);
                 let head = refs.as_deref().and_then(|r| r.lines().next()).map(|h| h.trim().to_string());
+                let branch = refs.as_deref().and_then(|r| r.lines().last()).map(|b| b.trim().to_string());
                 // Diffing two weeks of commits costs seconds on a large repo. Still refresh
                 // periodically for the moving date cutoff and deepened shallow clones.
                 let reload = !last.as_ref().is_some_and(|(sha, at)| Some(sha) == head.as_ref() && at.elapsed() < Duration::from_secs(300));
@@ -3445,25 +3608,30 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
                     break;
                 }
                 let moved = refs.is_some() && refs != refs_seen;
-                if moved && let Some(head) = &head {
-                    let shas: Vec<String> = match &commits {
-                        Some(list) => list.iter().map(|c| c.sha.clone()).collect(),
+                let landed = landings.read(&live.git, &path);
+                if (reload || moved || landed) && let (Some(head), Some(branch)) = (&head, &branch) {
+                    let listed: Vec<(String, SystemTime)> = match &commits {
+                        Some(list) => list.iter().map(|c| (c.sha.clone(), c.at)).collect(),
                         None => {
                             let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
                             let p = parts.projects.iter().find(|p| p.project.path == path);
-                            p.map(|p| p.commits.iter().map(|c| c.sha.clone()).collect()).unwrap_or_default()
+                            p.map(|p| p.commits.iter().map(|c| (c.sha.clone(), c.at)).collect()).unwrap_or_default()
                         }
                     };
-                    released = release_states(&live.git, &path, head, &shas);
-                    // A failed history read asks again next time, for the commits it then lists.
-                    if !reload || commits.is_some() {
-                        refs_seen = refs;
+                    if moved {
+                        let shas: Vec<String> = listed.iter().map(|c| c.0.clone()).collect();
+                        released = release_states(&live.git, &path, head, &shas);
+                        // A failed history read asks again next time, for the commits it then lists.
+                        if !reload || commits.is_some() {
+                            refs_seen = refs.clone();
+                        }
                     }
+                    placed = landings.place(&live.git, &path, branch, &listed);
                 }
                 if reload {
                     last = commits.as_ref().and(head).map(|sha| (sha, Instant::now()));
                 }
-                if reload || moved {
+                if reload || moved || landed {
                     live.update(|parts| {
                         if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) {
                             if reload {
@@ -3474,6 +3642,7 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
                             }
                             for c in &mut p.commits {
                                 c.release = released.get(&c.sha).cloned();
+                                c.landed = placed.get(&c.sha).cloned();
                             }
                         }
                     });
@@ -4235,6 +4404,107 @@ mod tests {
         let s = states(&head);
         assert_eq!((s.get(&shas[1]), s.get(&shas[0])), (Some(&Release::Pushed), Some(&Release::NotPushed)));
         assert_eq!(s.get(&shas[3]), Some(&Release::In("v1.0".into())));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_commit_lands_on_main_when_its_change_first_reached_it_in_its_current_stay() {
+        let (dir, _) = scratch_repo("landed");
+        // git in the repository with its clock at `at`, which both the commit and the reflog entry take.
+        let git = |at: u64, args: &[&str]| {
+            let date = format!("@{at} +0000");
+            let out = Command::new(find("git"))
+                .args(["-c", "user.name=Pat Doe", "-c", "user.email=pat@example.invalid", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .current_dir(&dir)
+                .env("PATH", child_path())
+                .env("GIT_AUTHOR_DATE", &date)
+                .env("GIT_COMMITTER_DATE", &date)
+                .env("GIT_EDITOR", "true")
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        let change = |at: u64, file: &str, text: &str, subject: &str| {
+            std::fs::write(dir.join(file), text).unwrap();
+            git(at, &["add", "-A"]);
+            git(at, &["commit", "-q", "-m", subject]);
+            git(at, &["rev-parse", "HEAD"])
+        };
+        let (path, gitbin) = (dir.to_string_lossy().into_owned(), find("git"));
+        let secs = |s: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
+        // Where each commit on HEAD is, from the Landings given and from a fresh read of the whole reflog.
+        let places = |l: &mut Landings| {
+            l.read(&gitbin, &path);
+            let listed: Vec<(String, SystemTime)> = git(0, &["log", "--format=%H %ct", "HEAD"])
+                .lines()
+                .filter_map(|l| l.split_once(' ').map(|(sha, ct)| (sha.to_string(), secs(ct.parse().unwrap()))))
+                .collect();
+            let branch = git(0, &["rev-parse", "--symbolic-full-name", "HEAD"]);
+            let placed = l.place(&gitbin, &path, &branch, &listed);
+            let mut fresh = Landings::default();
+            fresh.read(&gitbin, &path);
+            assert_eq!(placed, fresh.place(&gitbin, &path, &branch, &listed), "a refresh reads the same as a full read");
+            placed
+        };
+        let on_main = |at: u64| Some(Landed::Main(secs(at)));
+        let t = unix(SystemTime::now()) as u64 - 3 * 86_400;
+        let mut l = Landings::default();
+        let base = change(t, "base.txt", "base\n", "Base");
+        // Committed on main: lands when it was committed.
+        let direct = change(t + 100, "direct.txt", "direct\n", "Direct");
+        assert_eq!(places(&mut l).get(&direct).cloned(), on_main(t + 100));
+        // A fast-forward of a branch written earlier lands each of its commits at the merge.
+        git(t + 200, &["checkout", "-q", "-b", "fork"]);
+        let fork = [change(t + 200, "f1.txt", "1\n", "Fork one"), change(t + 300, "f2.txt", "2\n", "Fork two")];
+        git(t + 400, &["checkout", "-q", "main"]);
+        git(t + 3600, &["merge", "-q", "--ff-only", "fork"]);
+        // A cherry-pick of a commit written an hour before lands at the pick.
+        git(t + 3700, &["checkout", "-q", "-b", "side"]);
+        let side = change(t + 3700, "side.txt", "side\n", "Side");
+        git(t + 3800, &["checkout", "-q", "main"]);
+        git(t + 7300, &["cherry-pick", side.as_str()]);
+        let picked = git(0, &["rev-parse", "HEAD"]);
+        let p = places(&mut l);
+        assert_eq!((p.get(&fork[0]).cloned(), p.get(&fork[1]).cloned()), (on_main(t + 3600), on_main(t + 3600)));
+        assert_eq!(p.get(&picked).cloned(), on_main(t + 7300));
+        // Reset off main and put back: the stay starts again at the return.
+        let gone = change(t + 8000, "gone.txt", "gone\n", "Gone");
+        git(t + 8100, &["reset", "-q", "--hard", "HEAD~1"]);
+        assert_eq!(places(&mut l).get(&gone), None);
+        git(t + 8200, &["reset", "-q", "--hard", gone.as_str()]);
+        assert_eq!(places(&mut l).get(&gone).cloned(), on_main(t + 8200));
+        // An amend that changes the diff is a new change.
+        change(t + 9000, "amended.txt", "one\n", "Amended");
+        std::fs::write(dir.join("amended.txt"), "two\n").unwrap();
+        git(t + 9100, &["commit", "-q", "-a", "--amend", "--no-edit"]);
+        let amended = git(0, &["rev-parse", "HEAD"]);
+        // Rewritten with the same diffs, by an amend of the message and by a rebase of all but the
+        // base: each change keeps when it first landed.
+        git(t + 9500, &["commit", "-q", "--amend", "-m", "Amended again"]);
+        git(t + 10_000, &["rebase", "-q", "--force-rebase", base.as_str()]);
+        let p = places(&mut l);
+        let now: Vec<String> = git(0, &["log", "--format=%H", "-7", "HEAD"]).lines().map(String::from).collect();
+        let lands: Vec<Option<Landed>> = now.iter().map(|sha| p.get(sha).cloned()).collect();
+        assert_eq!(lands, [t + 9100, t + 8200, t + 7300, t + 3600, t + 3600, t + 100, t].map(on_main));
+        assert!(!now.contains(&amended) && !now.contains(&direct), "the rebase gave every change a new sha");
+        // On another branch: what main does not have is off main, and the rest keeps its landing.
+        git(t + 11_000, &["checkout", "-q", "-b", "feature-x"]);
+        let feature = change(t + 11_000, "feature.txt", "feature\n", "Feature");
+        let p = places(&mut l);
+        assert_eq!(p.get(&feature).cloned(), Some(Landed::Off("feature-x".into())));
+        assert_eq!(p.get(&now[2]).cloned(), on_main(t + 7300));
+        // With no reflog entry for it, a commit on main lands at its commit time.
+        git(0, &["reflog", "expire", "--expire=now", "--all"]);
+        let p = places(&mut Landings::default());
+        assert_eq!(p.get(&now[2]).cloned(), Some(Landed::Main(secs(git(0, &["log", "-1", "--format=%ct", &now[2]]).parse().unwrap()))));
+        // The main branch is the one origin/HEAD names, before a local main.
+        assert_eq!(main_branch(&gitbin, &path).as_deref(), Some("main"));
+        git(0, &["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
+        git(0, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"]);
+        assert_eq!(main_branch(&gitbin, &path).as_deref(), Some("trunk"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

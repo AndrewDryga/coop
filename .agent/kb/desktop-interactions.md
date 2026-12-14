@@ -99,7 +99,8 @@ picks the agent in memory, where `pick_run` would write the person's saved choic
 wait, for a first agent that could not start.
 
 A commit mark on the timeline shows `Shipped::card` in its tooltip. The history reader
-in `watch_project` reads HEAD with `git rev-parse HEAD --tags --remotes`. That output is
+in `watch_project` reads HEAD with `git rev-parse HEAD --tags --remotes --symbolic-full-name
+HEAD`; the last line is HEAD's branch. That output is
 the cache key for where each commit went. When it changes, `release_states` runs one
 `git name-rev --tags` and one `git rev-list @{upstream}..HEAD` for all listed commits.
 `name-rev` names the nearest tag that contains a commit, such as `v1.2.0~3`. With
@@ -107,7 +108,19 @@ the cache key for where each commit went. When it changes, `release_states` runs
 can open a tooltip with `hover=<x>x<y>` in `COOP_GUI_TASKS`. The self-test finds a
 mark through `timeline_marks` and reads the shown card back from `commit_card`.
 
+A commit's filled mark sits where it reached main, and a ring where it was written.
+Git does not record when a commit joined a branch, so `Landings` walks main's reflog
+(`git log -g --date=unix`; `%ct` is the commit's time, not the move's, which is in `%gd`).
+A change keeps one landing across new shas: re-signs, rebases and cherry-picks follow its
+`git patch-id --stable`, and a move that takes a patch id off and puts it back keeps its
+time. A commit, cherry-pick or amend move needs no `rev-list`; any other move gets one
+`rev-list --left-right`, and the patch ids of all touched commits come in one batch. Each
+reflog line is read once: `Landings::last` holds the newest. An empty commit has no patch
+id and goes by its sha. A symbolic origin/HEAD whose target ref is missing is not listed by
+`for-each-ref`, so `main_branch` then falls back to the local main.
+
 ## Changelog
+- 2026-12-14 — landing on main: the reflog walk by patch id, and the ring, line and dot.
 - 2026-12-14 — commit tooltips: the cached release reader, the card and the hover check.
 - 2026-12-13 — ran an investigation with a real agent in a disposable project: a queue task, a half-written backlog idea, and a first agent that could not start.
 - 2026-12-12 — traced sticky file headers and the local network history reader.
