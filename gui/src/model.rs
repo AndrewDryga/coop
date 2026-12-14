@@ -1803,18 +1803,19 @@ pub fn setup_task() -> Vec<String> {
     );
     add(
         "--approach",
-        "Work in rounds. Each round ends in a commit, or in a wait for the host: when the box must be rebuilt or network rules approved \
-         before anything more can run, record what is needed as `needs_host` with `tasks_update_state` and stop.",
+        "Work in rounds. When the box must be rebuilt or network rules approved before anything more can run, leave the setup files \
+         uncommitted, record what is needed as `needs_host` with `tasks_update_state`, and stop: the next round continues from them.",
     );
+    add("--approach", "The task binds one commit: make it once, when the checks pass and the screenshot is saved.");
     add("--approach", "Fix what fails in the setup files, not in the project's code.");
     add(
         "--subtask",
         "Read the README, the build files and the CI configuration; write `.tool-versions`, the box Dockerfile, the Compose file, \
-         and `serve:`, `checks:` and `box.egress_rules` in `.agent/project.yaml`; commit them",
+         and `serve:`, `gate:` and `box.egress_rules` in `.agent/project.yaml`",
     );
     add("--subtask", "In the rebuilt box, run the project's install, build, tests and checks until they pass");
     add("--subtask", "Start the app on its `serve:` port, install Chromium with `npx playwright install chromium`, and save a screenshot");
-    add("--subtask", "Write the commands that work into AGENTS.md");
+    add("--subtask", "Write the commands that work into AGENTS.md, then commit the setup files");
     argv
 }
 
