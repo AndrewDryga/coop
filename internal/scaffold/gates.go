@@ -1,6 +1,7 @@
 package scaffold
 
 import (
+	"bytes"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -280,6 +281,11 @@ const (
 func Toolchains(repo string, langs []string) []Toolchain {
 	// An unreadable .tool-versions pins nothing; init refuses it before getting here.
 	pinned, _ := toolVersions(repo)
+	return toolchainsLacking(repo, langs, pinned)
+}
+
+// toolchainsLacking is Toolchains for a .tool-versions that pins the tools in pinned.
+func toolchainsLacking(repo string, langs []string, pinned map[string]bool) []Toolchain {
 	var out []Toolchain
 	for _, st := range knownStacks {
 		if !slices.Contains(langs, st.lang) || slices.ContainsFunc(st.tools, func(t string) bool { return pinned[t] }) {
@@ -345,6 +351,49 @@ func PinTools(repo string, pins []string) error {
 		return err
 	}
 	return file.Close()
+}
+
+// maxSetupPins bounds how many last lines of .tool-versions SetupPinnedTools reads as pins. Setup
+// adds at most two lines for a language.
+const maxSetupPins = 32
+
+// SetupPinnedTools reports whether the project's .tool-versions ends with exactly the lines
+// PinTools adds for the lines before them. It is how a later command knows that setup wrote to a
+// file the project owns, read from the file and never from a record of a run. committed is the
+// file in the last commit, and tracked whether that commit has it: when it does, the lines before
+// the pins must be that file, so an edit a person made is not read as setup's.
+func SetupPinnedTools(repo string, langs []string, committed []byte, tracked bool) bool {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	// PinTools writes through a link, and Git then holds the link, which did not change.
+	if info, err := root.Lstat(".tool-versions"); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	now, err := readRegular(root, ".tool-versions", ".tool-versions")
+	if err != nil || !bytes.HasSuffix(now, []byte("\n")) {
+		return false
+	}
+	lines := strings.SplitAfter(string(now), "\n")
+	lines = lines[:len(lines)-1] // SplitAfter ends with "" after the last line end
+	for added := 1; added <= min(len(lines), maxSetupPins); added++ {
+		before := strings.Join(lines[:len(lines)-added], "")
+		// PinTools ends a last line that has no line end before it adds its own.
+		if tracked && before != string(committed) && before != string(committed)+"\n" {
+			continue
+		}
+		var pins []string
+		for _, tc := range toolchainsLacking(repo, langs, parseToolVersions([]byte(before))) {
+			pins = append(pins, tc.Pins...)
+		}
+		if len(pins) == added && strings.Join(pins, "\n")+"\n" == strings.Join(lines[len(lines)-added:], "") &&
+			!strings.Contains(strings.Join(pins, ""), "<version>") {
+			return true
+		}
+	}
+	return false
 }
 
 // goVersion is the Go release go.mod names, the way asdf installs it, and the line it is from:

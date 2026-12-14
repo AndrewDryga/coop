@@ -2,7 +2,7 @@
 name: init-plan-runs-on-a-mirror
 description: coop init --plan runs the real setup on a mirror of the project and reports the difference; what the mirror holds, why a recording dry run was rejected, what the digest binds, and what --apply checks afterwards
 subsystem: cli
-sources: [internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go]
+sources: [internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go]
 updated: 2026-12-14
 ---
 
@@ -124,9 +124,25 @@ longer.
 "A commit of chosen paths" in `trusted-git-view.md`. It refuses outside a repository, in a folder
 that is not the repository's top, during a rebase, merge, cherry-pick or revert, with nothing to
 commit, with a digest that no longer matches, and when Git has no `user.name` and `user.email`.
-Not listed: a `.tool-versions` that `--pin-tools` edited, because it is the project's own file.
+When the commit is made and the person's index cannot take its entries (another Git command holds
+`index.lock`), the row is `git reset -- <the committed paths>`, each a shell word, never
+`git reset -- .`, which would unstage everything else that was staged.
+
+**A pinned `.tool-versions`.** The file is the project's own, so it is not a setup file, except
+while it holds pins the last commit lacks. `uncommittedAmong` adds it to the list when
+`scaffold.SetupPinnedTools` says so: the file is a regular file, its last lines are exactly the
+lines `PinTools` adds for the lines before them (worked out again from the project with
+`toolchainsLacking`), and, when the last commit has the file, the lines before them are that
+committed file. No run records that it pinned: the answer comes from the file and the last commit
+(`ls-tree`, `cat-file blob`), so the plan, `--apply` and a later `--commit` agree, and once the
+commit is made the file is the project's own again. Three limits. A person who typed the same
+lines setup would add is not told apart from setup. A file the last commit lacks is committed
+whole, the person's earlier lines included. A linked `.tool-versions` is never listed, because
+`PinTools` writes through the link and Git holds the link.
 
 ## Changelog
+- 2026-12-14: a `.tool-versions` setup pinned is listed and committed, and the index advice names
+  the committed paths (task 2026-12-14-fix-two-small-gaps-in-coop-init-commit-a-pinned).
 - 2026-12-14: the section's first line records its hash, and an unedited section from another
   version is offered for replacement (task
   2026-12-14-offer-the-new-text-when-a-project-s-added-coop-i). This supersedes the note below

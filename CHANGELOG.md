@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **`coop init --commit` includes a `.tool-versions` that `coop init --pin-tools` changed.** A first fork then builds its box with the pinned tools. A `.tool-versions` you edited yourself is not included. When the commit is made and the Git index cannot be updated, the printed command now names only the committed files (`git reset -- <files>`), so your other staged changes stay staged.
 - **`coop-delegate` can fall back in a project that tracks a hidden file.** In a box, a tracked file that co:op hides (such as `.npmrc`) reads as modified, so the wrapper took the project for changed and never tried the next agent. It now leaves out exactly the hidden paths, which the box gets in `COOP_HIDDEN_TRACKED`, and still stops on any other change and on a Git command that fails.
 - **The task queue's README and the box's host-wait message name `coop tasks resume`.** They told a person to remove the `needs_host` line by hand. `coop init` writes the new README text in a new project.
 - **The desktop app's Review page can start the rebase of a conflicting fork.** A fork whose reviewed commits conflict with the project branch has **Rebase the fork**, which starts the fork's own agent in the background (`coop fork <name> -d`). The text on the held **Merge** button names it. An isolated fork, which cannot rebase, gets no such button.

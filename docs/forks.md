@@ -14,7 +14,8 @@ skills and the other files setup wrote. Commit them before the first fork:
 coop init --commit  # lists the setup files that aren't committed, then asks
 ```
 
-The commit holds only those files. Other staged changes stay staged, and co:op leaves your other
+The commit holds only those files. Your `.tool-versions` is one of them only while its last lines
+are the ones `--pin-tools` added and your last commit lacks them. Other staged changes stay staged, and co:op leaves your other
 changed, untracked and ignored files as they are. Your Git settings choose the author, and the
 commit is not signed. co:op refuses during a rebase, merge or cherry-pick, and when Git has no
 `user.name` and `user.email`. Without the commit, the fork's agent may write its own `AGENTS.md`,

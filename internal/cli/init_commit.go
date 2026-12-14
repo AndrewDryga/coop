@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
@@ -153,6 +154,9 @@ func uncommittedAmong(repo string, files []string) (uncommittedSetup, error) {
 	// Only a file or a link that is there: a folder at a setup file's path would stand for
 	// everything in it, and Coop wrote none of that.
 	args := []string{"status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--"}
+	if len(files) > 0 && setupPinnedTools(repo) {
+		files = append(slices.Clone(files), toolVersionsFile)
+	}
 	listed := 0
 	for _, p := range files {
 		if info, err := root.Lstat(filepath.FromSlash(p)); err == nil && (info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0) {
@@ -212,6 +216,43 @@ func uncommittedAmong(repo string, files []string) (uncommittedSetup, error) {
 	}
 	out.digest = hex.EncodeToString(sum.Sum(nil))
 	return out, nil
+}
+
+const toolVersionsFile = ".tool-versions"
+
+// setupPinnedTools is whether the project's .tool-versions is a setup file for now: setup's
+// --pin-tools added its last lines, and the last commit does not hold them. The file is the
+// project's own, so it is listed only then, and an edit a person made never is. The answer is read
+// from the file and the last commit, so the plan and a later --commit agree.
+func setupPinnedTools(repo string) bool {
+	if !fileExists(filepath.Join(repo, toolVersionsFile)) {
+		return false
+	}
+	var committed []byte
+	tracked := false
+	if head := forkspace.GitOut(repo, "rev-parse", "--quiet", "--verify", "HEAD^{commit}"); head != "" {
+		// "<mode> <type> <object> <size>\t<path>", or nothing when the commit has no such file.
+		entry, err := forkspace.GitOutput(repo, "ls-tree", "-z", "--long", head, "--", toolVersionsFile)
+		if err != nil {
+			return false
+		}
+		if meta, _, found := strings.Cut(entry, "\t"); found {
+			f := strings.Fields(meta)
+			// A link, a submodule, or a file larger than setup reads is not one setup added to.
+			if len(f) != 4 || f[1] != "blob" || f[0] == "120000" {
+				return false
+			}
+			if size, err := strconv.Atoi(f[3]); err != nil || size > 1<<20 {
+				return false
+			}
+			text, err := forkspace.GitOutput(repo, "cat-file", "blob", f[2])
+			if err != nil {
+				return false
+			}
+			committed, tracked = []byte(text), true
+		}
+	}
+	return scaffold.SetupPinnedTools(repo, scaffold.DetectStacks(repo), committed, tracked)
 }
 
 // gitOperationInProgress names the rebase, merge, cherry-pick or revert the repository is in the
@@ -418,9 +459,10 @@ func commitSetupFiles(repo string, setup uncommittedSetup) (string, error) {
 	record.Stdin = strings.NewReader(staged.String())
 	if text, err := record.CombinedOutput(); err != nil {
 		// The commit is made and holds the right files. Only the person's index still has the
-		// setup files as they were before it.
+		// setup files as they were before it. The advice names those paths: `git reset -- .` would
+		// also unstage everything else the person staged.
 		return "", initFailed("Committed the setup files, and could not update the index", sentence(ui.SafeInline(lastLine(string(text), err))),
-			"Commit: "+shortCommitID(id)+" "+setupCommitMessage, "Update the index: git reset -- .")
+			"Commit: "+shortCommitID(id)+" "+setupCommitMessage, "Update the index: git reset -- "+ui.SafeInline(shellWords(setup.paths)))
 	}
 	return id, nil
 }
