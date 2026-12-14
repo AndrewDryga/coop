@@ -250,6 +250,46 @@ func TestNetworkViewsNameTheOriginatingService(t *testing.T) {
 	}
 }
 
+// A run at the gateway's limits (128 connections, 128 refusals) printed 267 lines. Each group now
+// lists 10 rows, then how many it left out and the command that lists them; a group of exactly 10
+// gets no such row.
+func TestInspectListsTenRowsPerGroupThenTheCount(t *testing.T) {
+	render := func(n int) string {
+		inspection := netTestClean()
+		port := 443
+		for i := range n {
+			inspection.Observed.Connections = append(inspection.Observed.Connections,
+				netTestConnection(fmt.Sprintf("c%d", i), "cdn.example.com", fmt.Sprintf("104.16.0.%d:443", 100+i), 10, 20),
+				networkview.Connection{ID: fmt.Sprintf("u%d", i), State: "closed", Reason: "unattributed_socket", Transport: "tcp",
+					NameSource: "unattributed", Peer: fmt.Sprintf("192.0.2.%d:80", 100+i)})
+			inspection.Observed.Denials = append(inspection.Observed.Denials, networkview.Denial{ID: fmt.Sprintf("d%d", i),
+				Source: "guard", Kind: "tls_denied", Reason: "unapproved_name", Name: fmt.Sprintf("h%d.example.com", 100+i), Port: &port})
+		}
+		return renderNetRun(networkreport.View{ID: netTestRun}, inspection)
+	}
+	more := "+118 more · coop net inspect " + netTestRun + " --json"
+	got := render(128)
+	for _, want := range []string{
+		"      104.16.0.109:443 · 1 connection · 10 B sent · 20 B received\n      " + more + "\n",
+		"    192.0.2.109:80 · TCP · never matched to a connection\n    " + more + "\n",
+		"  h109.example.com:443 · TLS\n  " + more + "\n",
+		"⚠ Traffic to 128 remote addresses was blocked\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "104.16.0.110:") || strings.Contains(got, "192.0.2.110:") || strings.Contains(got, "h110.example.com") {
+		t.Errorf("a row past the tenth was listed:\n%s", got)
+	}
+	if lines := strings.Count(got, "\n"); lines > 50 {
+		t.Errorf("the report is %d lines:\n%s", lines, got)
+	}
+	if got := render(10); strings.Contains(got, "more ·") || !strings.Contains(got, "h109.example.com") {
+		t.Errorf("a group of exactly 10 was cut:\n%s", got)
+	}
+}
+
 // Acceptance: repeated connections to one host and peer aggregate into a count
 // and exact totals; one name behind two peers keeps both; hosts sort
 // deterministically whatever order the evidence arrived in.

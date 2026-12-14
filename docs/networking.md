@@ -863,7 +863,8 @@ Full details: coop net inspect e644f07a --json
 
 The rest of the report lists problems: blocked attempts, alerts, missing evidence, parts of the
 network setup that didn't run normally, and unfinished cleanup. A clean run, like the one above,
-omits these sections.
+omits these sections. Each list shows its first 10 rows, then a `+N more` row for the rest, which
+`--json` lists.
 
 At the end of an interactive filtered run, co:op saves the final network record and prints the same
 report on stderr under `Networking stats:`. Before the report, co:op prints why the box stopped, as

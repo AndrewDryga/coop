@@ -101,17 +101,33 @@ func WriteRun(w io.Writer, p ui.Palette, view View, inspection networkstate.Insp
 			continue
 		}
 		fmt.Fprintf(w, "    %s\n", group.Label())
-		for _, peer := range group.Peers {
+		for _, peer := range group.Peers[:min(len(group.Peers), listedPerGroup)] {
 			fmt.Fprintf(w, "      %s\n", peer.row())
 		}
+		if more := moreRow(p, len(group.Peers), view.ID); more != "" {
+			fmt.Fprintf(w, "      %s\n", more)
+		}
 	}
-	writeOtherEndpoints(w, p, observed)
+	writeOtherEndpoints(w, p, view, observed)
 	writeRawTraffic(w, inspection)
 	writeWarnings(w, p, runExceptions(p, view, inspection))
 	if view.Appendix != nil {
 		view.Appendix(w)
 	}
 	fmt.Fprintf(w, "\n%s\n", p.Dim("Full details: coop net inspect "+view.ID+" --json"))
+}
+
+// listedPerGroup bounds the rows one group lists: the gateway keeps up to 128 connections and 128
+// refusals, and a group listing all of them pushes everything else off the screen.
+const listedPerGroup = 10
+
+// moreRow is the row that follows a group cut to listedPerGroup: how many rows it left out and the
+// command that lists them. A group that fits gets none.
+func moreRow(p ui.Palette, total int, id string) string {
+	if total <= listedPerGroup {
+		return ""
+	}
+	return p.Dim("+" + strconv.Itoa(total-listedPerGroup) + " more · coop net inspect " + id + " --json")
 }
 
 // RunLive reports whether this run is still being observed. A sealed receipt
@@ -302,18 +318,21 @@ func (t total) String() string {
 // anything — in their own block, after Allowed: an address appearing with no
 // explanation is worse than one labeled row, yet nothing here reads as allowed
 // workload traffic.
-func writeOtherEndpoints(w io.Writer, p ui.Palette, observed networkview.Snapshot) {
+func writeOtherEndpoints(w io.Writer, p ui.Palette, view View, observed networkview.Snapshot) {
 	others := otherEndpoints(observed)
 	if len(others) == 0 {
 		return
 	}
 	fmt.Fprintln(w, "\n  Other observed endpoints")
-	for _, other := range others {
+	for _, other := range others[:min(len(others), listedPerGroup)] {
 		row := other.peer + " · " + TransportLabel(other.transport)
 		if other.count > 1 {
 			row += " ×" + strconv.Itoa(other.count)
 		}
 		fmt.Fprintf(w, "    %s · %s\n", row, p.Dim(other.reason))
+	}
+	if more := moreRow(p, len(others), view.ID); more != "" {
+		fmt.Fprintf(w, "    %s\n", more)
 	}
 }
 
@@ -764,7 +783,7 @@ func blockedWarning(p ui.Palette, view View, observed networkview.Snapshot) *war
 		out.headline = tally
 		out.rows = append(out.rows, advice)
 	}
-	for _, destination := range destinations {
+	for _, destination := range destinations[:min(len(destinations), listedPerGroup)] {
 		if same := reasons[destination]; len(same) > 1 {
 			out.rows = append(out.rows, destination)
 			for _, group := range same {
@@ -774,6 +793,9 @@ func blockedWarning(p ui.Palette, view View, observed networkview.Snapshot) *war
 		}
 		group := reasons[destination][0]
 		out.rows = append(out.rows, times(group.Label, group.Count))
+	}
+	if more := moreRow(p, len(destinations), view.ID); more != "" {
+		out.rows = append(out.rows, more)
 	}
 	if len(groups) != 0 && tally != "" {
 		out.rows = append(out.rows, tally)
