@@ -3,7 +3,7 @@ name: task-tmp-lifetime
 description: task-local tmp survives resumable states but is containment-cleaned on done before review; artifacts persist
 subsystem: tasks
 sources: [internal/tasks/cmd.go, internal/tasks/clutter.go, internal/tasks/lease.go, internal/tasks/audit.go, internal/loop/loop.go, internal/forkctl/land.go, internal/forkctl/isolated_land.go, internal/taskmcp/tools.go, internal/taskmcp/evidence_handoff_test.go, internal/scaffold/templates/agent/tasks/README.md]
-updated: 2026-11-17
+updated: 2026-12-14
 ---
 A task's `tmp/` is disposable but resumable: because it sits inside the task folder, ordinary
 todo/in-progress/blocked/reopen moves carry it along. `tasksFolderMoveWith` removes only `tmp/` when a
@@ -15,6 +15,13 @@ folder symlink is refused, a `tmp` symlink is unlinked rather than followed, and
 removed without touching their targets. Cleanup errors fail completion/review loudly and can be
 retried with `coop tasks done <id>`. Anything a reviewer or future maintainer needs belongs in
 `artifacts/`, which survives done.
+
+A `tmp/` can come back after done, when a script kept in `artifacts/` writes `../../tmp/`. Every
+completion (`finishCompletedTask`) therefore also removes `tmp/` from up to 20 other tasks in the
+same `99_done/` (`removeReappearedDoneTmp`), through the same `removeTaskTmp`, best effort: a
+failure there never fails the completion. It skips a done task whose folder changed in the last 24
+hours, because a task a box moved to done still waits for the host's finalization, which can send it
+back to in progress with its `tmp/`.
 
 Nothing else in the folder is ever removed. Every completion path only warns when the folder holds
 an executable ELF/Mach-O file or more than 25 MB, or is too deep or too full to measure
@@ -45,6 +52,7 @@ Task authority does not live in `tmp/`. The host-only registry under
 scratch is never lease evidence and task-folder moves do not relocate authority.
 
 ## Changelog
+- 2026-12-14 — completion also removes a `tmp/` that reappeared in other done tasks of the queue, 20 per pass, skipping folders changed in the last day (task 2026-12-14-remove-a-tmp-folder-that-reappears-in-a-done-tas).
 - 2026-11-17 — named the production tasksFolderMoveWith, not the test helper (audit K6-4; checked internal/tasks/cmd.go).
 - 2026-10-16 — `coop fork merge` warns too, naming each task's folder, after
   `FinalizeForkCandidateTask` has archived every task of the landing, plain or isolated;

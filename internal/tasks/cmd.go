@@ -3010,7 +3010,48 @@ func finishCompletedTask(id, taskDir string) error {
 	if err := taskTmpCleaner(taskDir); err != nil {
 		return fmt.Errorf("task %s reached done, but its tmp cleanup failed: %w", id, err)
 	}
+	removeReappearedDoneTmp(filepath.Dir(taskDir), filepath.Base(taskDir))
 	return nil
+}
+
+const (
+	// doneTmpSweepLimit bounds how many other done tasks lose a tmp/ per completion, so one
+	// completion in a queue of thousands of done tasks stays quick; the next one takes the rest.
+	doneTmpSweepLimit = 20
+	// doneTmpQuietFor skips a done task whose folder changed this recently. A task a box moved to
+	// done waits for the host to finalize it, and a failed finalization returns it to in progress
+	// with its tmp/; moving, normalizing state.md and creating tmp/ all change the folder.
+	doneTmpQuietFor = 24 * time.Hour
+)
+
+// removeReappearedDoneTmp removes tmp/ from up to doneTmpSweepLimit other tasks in doneDir. Done
+// removes a task's tmp/ once, but a script kept in its artifacts/ can write tmp/ again after that,
+// and nothing else ever looks again. Best effort: another task's leftover never fails this
+// completion, and removeTaskTmp keeps each removal inside that task's real folder.
+func removeReappearedDoneTmp(doneDir, except string) {
+	entries, err := os.ReadDir(doneDir)
+	if err != nil {
+		return
+	}
+	removed := 0
+	for _, entry := range entries {
+		if removed == doneTmpSweepLimit {
+			return
+		}
+		if !entry.IsDir() || entry.Name() == except {
+			continue
+		}
+		taskDir := filepath.Join(doneDir, entry.Name())
+		if info, err := os.Lstat(taskDir); err != nil || time.Since(info.ModTime()) < doneTmpQuietFor {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(taskDir, "tmp")); err != nil {
+			continue
+		}
+		if removeTaskTmp(taskDir) == nil {
+			removed++
+		}
+	}
 }
 
 // ErrTaskLeased is the refusal every host mutation shares when another live controller holds the
