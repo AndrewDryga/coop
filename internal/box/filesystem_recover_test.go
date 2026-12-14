@@ -408,6 +408,14 @@ func TestRecoverFilesystemAdmissionsJudgesEveryWorkspaceByItsOwnProof(t *testing
 	consumerOf := func(parent string) runtime.DockerRef { return filesystemRef(parent, "service") }
 	withConsumer := func(r *filesystemRecord) { r.Services, r.Consumers = true, []runtime.DockerRef{consumerOf(r.Parent)} }
 	pendingHelper := func(r *filesystemRecord) { r.Pending = r.Helper.Name }
+	// A dated create is judged by its date, not by the record's last write, which a retried cleanup
+	// moves: these records are written now, or made to look old, against their date.
+	pendingSince := func(ago time.Duration) func(*filesystemRecord) {
+		return func(r *filesystemRecord) {
+			when := time.Now().Add(-ago)
+			r.Pending, r.PendingSince = r.Helper.Name, &when
+		}
+	}
 	otherHosts := func(_ *testing.T, w string) string { return supervisorLabelOn(otherHost, w, os.Getpid()) }
 	for _, tc := range []struct {
 		name         string
@@ -441,6 +449,8 @@ func TestRecoverFilesystemAdmissionsJudgesEveryWorkspaceByItsOwnProof(t *testing
 		{name: "a stopped service whose supervisor lives", workspace: present, edit: withConsumer, consumer: true, supervisor: liveSupervisorLabel},
 		{name: "a create that has not landed yet", workspace: deleted, edit: pendingHelper, noHelper: true, wantErr: true},
 		{name: "a create that never landed", workspace: deleted, edit: pendingHelper, noHelper: true, old: true, retired: true},
+		{name: "a dated create that never landed, in a record written since", workspace: deleted, edit: pendingSince(unfinishedCreateSettle + time.Minute), noHelper: true, retired: true},
+		{name: "a dated create that has not landed yet, in an old record", workspace: deleted, edit: pendingSince(time.Minute), noHelper: true, old: true, wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(ServiceStateRootEnv, t.TempDir())
@@ -634,5 +644,29 @@ func TestFilesystemWorkspaceGoneOnlyWhenTheCheckSaysSo(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
 	if filesystemWorkspaceGone(filepath.Join(locked, "workspace")) {
 		t.Fatal("a workspace the check cannot read counted as gone")
+	}
+}
+
+// A pending create settles unfinishedCreateSettle after its own date; an undated one (a record from
+// before PendingSince) after the record's last write. The refusal names that time.
+func TestPendingCreateSettlesFromItsOwnDate(t *testing.T) {
+	dir := t.TempDir()
+	written := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.WriteFile(filepath.Join(dir, "record.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Join(dir, "record.json"), written, written); err != nil {
+		t.Fatal(err)
+	}
+	since := time.Now().Add(-time.Minute)
+	if got := pendingCreateSettles(dir, &since); !got.Equal(since.Add(unfinishedCreateSettle)) || pendingCreateSettled(dir, &since) {
+		t.Fatalf("dated create settles at %s", got)
+	}
+	if got := pendingCreateSettles(dir, nil); !got.Equal(written.Add(unfinishedCreateSettle)) || !pendingCreateSettled(dir, nil) {
+		t.Fatalf("undated create settles at %s", got)
+	}
+	want := "controller creation outcome remains unknown until " + since.Add(unfinishedCreateSettle).Local().Format("15:04")
+	if err := pendingCreateUnknown("controller", dir, &since); err == nil || err.Error() != want {
+		t.Fatalf("refusal = %v, want %q", err, want)
 	}
 }

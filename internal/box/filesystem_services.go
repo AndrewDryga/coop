@@ -586,7 +586,7 @@ func (s *serviceFilesystemStart) create(ctx context.Context, rt runtime.Runtime,
 		if a.record.Pending != "" {
 			return errors.New("filesystem service creation is already pending")
 		}
-		a.record.Pending = a.record.Parent + "-service"
+		a.record.Pending, a.record.PendingSince = a.record.Parent+"-service", pendingNow()
 		if err := a.persist(); err != nil {
 			return err
 		}
@@ -608,7 +608,7 @@ func (s *serviceFilesystemStart) create(ctx context.Context, rt runtime.Runtime,
 			return errors.Join(errors.New("filesystem service creation is unconfirmed"), err)
 		}
 		ref.ID = value.ID
-		a.record.Pending = ""
+		a.record.Pending, a.record.PendingSince = "", nil
 		if err := a.consumer(ref); err != nil {
 			return err
 		}

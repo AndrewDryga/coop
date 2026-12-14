@@ -354,8 +354,11 @@ stopped consumers, then the helper, then the record, and the controllers follow.
 service whose helper still runs stays: `coop up` reuses it (`reuseLockedServiceFilesystem` needs
 the same running helper). A running consumer keeps everything, and so does a live supervisor of a
 workspace that exists. A `Pending` create proves nothing while Docker may still finish it, so
-removal keeps reporting it until `unfinishedCreateSettle` after the record's last write
-(`pendingCreateSettled`), then treats the absence as a create that never landed. A create Docker
+removal keeps reporting it, with the time it settles, until `unfinishedCreateSettle` after
+`PendingSince` (`pendingCreateSettled`), then treats the absence as a create that never landed.
+`PendingSince` is written with `Pending` and omitted once it clears, so older builds still read a
+record without a pending create. A record from before it is dated by its last write, which every
+retried cleanup moved: that kept `coop down` refusing for as long as someone retried it. A create Docker
 refused (`runtime.DockerCreateLeftNothing`) clears `Pending` at once, so the failed launch removes
 its helper and state folder itself. A record's scope
 check allows a gone workspace, since a path spelled through a link no longer resolves to its scope;
@@ -409,6 +412,8 @@ is its proof; a missing stop line on an offline or open run points here first.
 
 ## Changelog
 
+- 2026-12-14 — a pending create is dated by `PendingSince`, not by `record.json`'s modification
+  time, and the refusal names when it settles.
 - 2026-12-14 — the daily pass judges every workspace's custody, and a service record whose
   consumers are all stopped retires with them once its helper is stopped and its supervisor or
   workspace is gone (task 2026-12-14-clear-filesystem-helpers-stuck-behind-stopped-se); checked

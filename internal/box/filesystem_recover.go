@@ -140,10 +140,33 @@ func filesystemWorkspaceGone(workspace string) bool {
 
 // pendingCreateSettled reports whether a create that a custody record in dir names as pending has
 // had time to land. Docker finishes a create whose client gave up, so its absence proves nothing at
-// first. The record was last written about when its owner stopped waiting, which dates the create.
-func pendingCreateSettled(dir string) bool {
+// first. since dates the create; a record from before it was kept is dated by its last write, which
+// every later cleanup attempt moved, so retrying coop down kept the wait from ever ending.
+func pendingCreateSettled(dir string, since *time.Time) bool {
+	return pendingCreateSettles(dir, since).Before(time.Now())
+}
+
+// pendingCreateSettles is when pendingCreateSettled turns true; far ahead when it cannot be dated.
+func pendingCreateSettles(dir string, since *time.Time) time.Time {
+	if since != nil {
+		return since.Add(unfinishedCreateSettle)
+	}
 	info, err := os.Stat(filepath.Join(dir, "record.json"))
-	return err == nil && time.Since(info.ModTime()) >= unfinishedCreateSettle
+	if err != nil {
+		return time.Now().Add(unfinishedCreateSettle)
+	}
+	return info.ModTime().Add(unfinishedCreateSettle)
+}
+
+// pendingCreateUnknown is the refusal of a cleanup that must wait for a pending create to settle.
+func pendingCreateUnknown(what, dir string, since *time.Time) error {
+	return fmt.Errorf("%s creation outcome remains unknown until %s", what, pendingCreateSettles(dir, since).Local().Format("15:04"))
+}
+
+// pendingNow dates a create a custody record is about to name as pending.
+func pendingNow() *time.Time {
+	now := time.Now().UTC()
+	return &now
 }
 
 // RecoverFilesystemAdmissions retires only this host's provably orphaned

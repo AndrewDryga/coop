@@ -50,6 +50,9 @@ type filesystemRecord struct {
 	// Probes lists share-check folders that earlier Coop versions made in project roots.
 	// Admissions no longer make them; retiring an old record removes any a crash left.
 	Probes []filesystemProbeRecord `json:",omitempty"`
+
+	// PendingSince dates Pending's create; a later write of the record must not move it.
+	PendingSince *time.Time `json:",omitempty"`
 }
 
 type filesystemAdmission struct {
@@ -349,13 +352,13 @@ func (a *filesystemAdmission) create(ctx context.Context, spec runtime.DockerCre
 	if a.record.Pending != "" {
 		return "", errors.New("filesystem resource creation needs reconciliation")
 	}
-	a.record.Pending = spec.Ref.Name
+	a.record.Pending, a.record.PendingSince = spec.Ref.Name, pendingNow()
 	if err := a.persist(); err != nil {
 		return "", err
 	}
 	id, err := a.docker.CreateContainer(ctx, spec)
 	if id != "" || runtime.DockerCreateLeftNothing(err) {
-		a.record.Pending = ""
+		a.record.Pending, a.record.PendingSince = "", nil
 		// Save the immutable ID together with clearing the pending intention.
 		if spec.Ref.Name == a.record.Helper.Name {
 			a.record.Helper.ID = id
@@ -379,17 +382,17 @@ func (a *filesystemAdmission) remove(ctx context.Context, ref runtime.DockerRef)
 		if a.record.Pending != ref.Name {
 			return nil
 		}
-		if !pendingCreateSettled(a.dir) {
-			return errors.New("filesystem resource creation outcome remains unknown")
+		if !pendingCreateSettled(a.dir, a.record.PendingSince) {
+			return pendingCreateUnknown("filesystem resource", a.dir, a.record.PendingSince)
 		}
-		a.record.Pending = ""
+		a.record.Pending, a.record.PendingSince = "", nil
 		return a.persist()
 	}
 	ref.ID = value.ID
 	if a.record.Pending == ref.Name {
 		// Observation resolves creation before removal. A crash after removal
 		// must not turn its now-absent name back into an unknown create.
-		a.record.Pending = ""
+		a.record.Pending, a.record.PendingSince = "", nil
 		if ref.Name == a.record.Helper.Name {
 			a.record.Helper.ID = ref.ID
 		}

@@ -30,6 +30,7 @@ type filesystemControllerRecord struct {
 	Name, Directory, Endpoint, DaemonID, Image string
 	Container                                  runtime.DockerRef
 	Pending                                    string
+	PendingSince                               *time.Time `json:",omitempty"` // as filesystemRecord's
 	StartedAt                                  time.Time
 	Ready                                      *fsfilter.ControllerReady
 	// CgroupDriver is "systemd" when the controller and its admissions are systemd slices,
@@ -286,13 +287,13 @@ func (c *filesystemController) create(ctx context.Context, docker *runtime.Docke
 	if c.record.Pending != "" {
 		return "", errors.New("controller creation needs reconciliation")
 	}
-	c.record.Pending = spec.Ref.Name
+	c.record.Pending, c.record.PendingSince = spec.Ref.Name, pendingNow()
 	if err := c.persist(); err != nil {
 		return "", err
 	}
 	id, err := docker.CreateContainer(ctx, spec)
 	if id != "" || runtime.DockerCreateLeftNothing(err) {
-		c.record.Pending = ""
+		c.record.Pending, c.record.PendingSince = "", nil
 		if spec.Ref.Name == c.record.Container.Name {
 			c.record.Container.ID = id
 		}
@@ -481,15 +482,15 @@ func (c *filesystemController) remove(ctx context.Context, docker *runtime.Docke
 		if c.record.Pending != ref.Name {
 			return nil
 		}
-		if !pendingCreateSettled(c.dir) {
-			return errors.New("controller creation outcome remains unknown")
+		if !pendingCreateSettled(c.dir, c.record.PendingSince) {
+			return pendingCreateUnknown("controller", c.dir, c.record.PendingSince)
 		}
-		c.record.Pending = ""
+		c.record.Pending, c.record.PendingSince = "", nil
 		return c.persist()
 	}
 	ref.ID = value.ID
 	if c.record.Pending == ref.Name {
-		c.record.Pending = ""
+		c.record.Pending, c.record.PendingSince = "", nil
 		if ref.Name == c.record.Container.Name {
 			c.record.Container.ID = ref.ID
 		}
