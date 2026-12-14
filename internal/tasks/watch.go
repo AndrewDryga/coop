@@ -612,10 +612,16 @@ type boardRead struct {
 // a fork starting or a run ending.
 const watchRefresh = 10 * time.Second
 
+// watchSettle is the least time between two reads that a change on disk starts. Twenty tasks whose
+// state.md a fork rewrites every few seconds changed something on every 400 ms tick, and a board
+// that re-read each time used about 30% of a core over 650 done tasks (measured 2026-12-14). One
+// read per watchSettle at most bounds that to a few percent; the board shows a change within it.
+const watchSettle = 2 * time.Second
+
 // boardCache serves a live board's ticks. One full read opens every task's records, done tasks
 // included: about 70 ms for a 650-task queue, so a board that re-read on every 400 ms tick spent a
 // third of a CPU showing nothing new. A tick re-reads only when something the board lists changed
-// on disk, or after watchRefresh. A held lease turns stalled by its heartbeat's age alone, so the
+// on disk, at most once per watchSettle, or after watchRefresh. A held lease turns stalled by its heartbeat's age alone, so the
 // lease of each task in progress that no fork owns is still looked at every tick.
 type boardCache struct {
 	roots  []string
@@ -627,8 +633,9 @@ type boardCache struct {
 
 func (c *boardCache) get(now time.Time) boardRead {
 	stamps := watchFingerprint(c.roots, c.board)
-	if c.at.IsZero() || stamps != c.stamps || now.Sub(c.at) >= watchRefresh {
-		// the stamps are taken before the read, so a change during it is seen next tick
+	if age := now.Sub(c.at); c.at.IsZero() || stamps != c.stamps && age >= watchSettle || age >= watchRefresh {
+		// The stamps are taken before the read, so a change during it is seen next tick. A change
+		// that waits for watchSettle keeps the old stamps, so it is still seen.
 		c.board, c.at, c.stamps = c.read(), now, stamps
 		return c.board
 	}

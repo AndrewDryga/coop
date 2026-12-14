@@ -1683,11 +1683,12 @@ func TestBoardCacheRereadsOnlyWhenTheBoardCouldChange(t *testing.T) {
 	now := time.Now()
 	// the first read finds the tasks the stamps then cover; the next settles on them
 	cache.get(now)
+	now = now.Add(watchSettle)
 	cache.get(now)
 	settled := reads
 	tick := func(what string, want int) {
 		t.Helper()
-		now = now.Add(time.Second)
+		now = now.Add(watchSettle) // a change waits at most this long
 		before := reads
 		cache.get(now)
 		if reads-before != want {
@@ -1718,6 +1719,56 @@ func TestBoardCacheRereadsOnlyWhenTheBoardCouldChange(t *testing.T) {
 	}
 	if settled > 3 {
 		t.Errorf("a new board took %d reads to settle", settled)
+	}
+}
+
+// Twenty forks rewriting their tasks' state.md change something on every tick: a live board then
+// re-reads at most once per watchSettle, and a change it waited on still shows within it.
+func TestBoardCacheRereadsAtMostOncePerSettle(t *testing.T) {
+	t.Setenv(TestLeaseAuthorityRootEnv, t.TempDir())
+	root := t.TempDir()
+	var dirs []string
+	for i := range 20 {
+		dirs = append(dirs, taskForLease(t, root, StateInProgress, fmt.Sprintf("busy-%02d", i)).Dir)
+	}
+	reads := 0
+	cache := &boardCache{roots: []string{root}, read: func() boardRead {
+		reads++
+		var merged []mergedTask
+		for _, item := range mustReadTaskTree(t, root) {
+			merged = append(merged, mergedTask{Item: item})
+		}
+		return boardRead{merged: merged}
+	}}
+	now := time.Now()
+	cache.get(now)
+	now = now.Add(watchSettle)
+	cache.get(now) // settles on the tasks the first read found
+	start, read := now, reads
+	stamp := now.Add(time.Hour)
+	for tick := range 50 { // 20 s of 400 ms ticks, a state.md rewritten on each
+		stamp = stamp.Add(time.Second)
+		state := filepath.Join(dirs[tick%len(dirs)], "state.md")
+		if err := os.WriteFile(state, []byte(fmt.Sprintf("tick %d\n", tick)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(state, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(400 * time.Millisecond)
+		cache.get(now)
+	}
+	if got, most := reads-read, int(now.Sub(start)/watchSettle); got == 0 || got > most {
+		t.Errorf("%d reads in %s of changes, want 1 to %d", got, now.Sub(start), most)
+	}
+	// The last change, made just after a read, shows once watchSettle has passed.
+	if err := os.WriteFile(filepath.Join(dirs[0], "state.md"), []byte("last\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	read = reads
+	cache.get(now.Add(watchSettle))
+	if reads != read+1 {
+		t.Errorf("a change was not read within %s", watchSettle)
 	}
 }
 
