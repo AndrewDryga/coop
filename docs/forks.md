@@ -469,6 +469,11 @@ refused merge, and `coop fork ls` shows the fork as `conflicts with your branch`
 review rebased. After your branch or the fork gets a new commit, `coop fork ls` shows the fork as
 it did before the review, and the next review or merge checks it again.
 
+When that rebase has no conflict, a conflict that an earlier `coop fork merge` recorded for the
+fork's reviewed commits is closed, and `coop fork ls` stops showing it. This happens only while no
+box of the fork runs, and only for the fork commit and the commit of your branch that the review
+rebased.
+
 To review in your editor's source control panel, run `coop fork open <name>`. co:op opens the fork's
 folder with the first of these that is set:
 

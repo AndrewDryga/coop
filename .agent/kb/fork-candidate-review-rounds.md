@@ -175,7 +175,13 @@ line-edit check would still hold, but the land does not use it). The fence admit
 such a request's `onto`. Otherwise the cause is `changed`, so the loop rebases and the result is
 reviewed, and ls says `changed`, never "conflicts". A land that later gets past `landedAsReviewed`
 closes any open request (`CloseForkCandidateRebaseLocked`), so a red merge gate after the person
-fixed the branch leaves an ordinary reviewed round, not a stale refusal. A conflict-caused rebase
+fixed the branch leaves an ordinary reviewed round, not a stale refusal. A gated review whose
+temporary rebase is clean closes an open conflict request too, before its checks run
+(`forkctl.closeReviewedConflict`, `tasks.CloseForkCandidateConflictAfterReview`): under the lifecycle
+lock, only the plain conflict cause, only with the fork on its reviewed commit, which is the tip the
+copy fetched, and the parent's HEAD on the commit the copy cloned, and never while a box of the fork
+is registered, whose loop may be about to rebase by the request. A clean rebase shows nothing about
+a `changed`, `skipped` or `merges` request, so those stay for the merge. A conflict-caused rebase
 (pass or by hand) that skipped a task's commit gets the same refusal from `checkForkRebase`, which
 then marks the request `skipped` (`MarkForkCandidateRebaseSkipped`), so ls, merge and the next loop
 agree without another agent run. Only a skipped commit whose own binding lost a commit counts
@@ -246,6 +252,9 @@ that digest (Coop writes the finding into the log) and the tree, so both read as
 direct predecessor is read: a later round on top of a rebased one shows neither.
 
 ## Changelog
+- 2026-12-14 — a conflict a merge recorded stayed in ls after the branch changed and a gated review
+  rebased the fork cleanly; that review now closes it for the exact pair it checked (task
+  2026-12-14-close-a-stale-merge-recorded-conflict-when-a-gat).
 - 2026-12-14 — after a conflict the review showed the worker's first notes ("no conflict") beside
   the rebased commit with nothing to tell them apart; it now names the reviewed commit and round,
   the rebase and its reported checks, and marks notes the records date before the rebase (task

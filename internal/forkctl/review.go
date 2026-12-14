@@ -190,6 +190,17 @@ func recordReviewConflict(repo, ws, name string, candidate forkReviewCandidate) 
 	return forkNeedsRebase(repo, name)
 }
 
+// closeReviewedConflict is recordReviewConflict's other half: the temporary copy rebased with no
+// conflict, so a conflict an earlier merge recorded for the fork's reviewed commits no longer holds
+// for the fork tip the copy fetched on the parent commit it cloned, and the listing stops showing
+// it. Whether the checks then pass does not matter to that. A request that cannot be closed stays
+// as it was: the next merge or loop decides again.
+func closeReviewedConflict(repo, name string, candidate forkReviewCandidate) {
+	if identity, ok, err := forkspace.ReadGeneration(repo, name); err == nil && ok {
+		_, _ = tasks.CloseForkCandidateConflictAfterReview(repo, identity, candidate.tip, candidate.base)
+	}
+}
+
 func (c *Control) ForkReview(args []string) (int, error) {
 	const usage = "coop fork review <name> [<options>]"
 	stat, tool, open, gate, asJSON := false, false, false, false, false
@@ -281,6 +292,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 			outcome = forkReviewGateConflict
 			loopRebases = recordReviewConflict(repo, ws, name, candidate)
 		} else {
+			closeReviewedConflict(repo, name, candidate)
 			candidateHead, candidateTree, identityErr := sessionsvc.ReviewGitIdentity(candidate.dir, candidate.name)
 			if identityErr != nil {
 				return -1, fmt.Errorf("pin review scratch: %w", identityErr)

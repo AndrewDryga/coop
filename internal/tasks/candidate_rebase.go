@@ -401,6 +401,44 @@ func CloseForkCandidateRebaseLocked(repo string, candidate ForkCandidate) error 
 	return root.Remove(filepath.Base(forkCandidateRebasePath(repo, candidate.Fork)))
 }
 
+// CloseForkCandidateConflictAfterReview removes the active candidate's open conflict request after a
+// review rebased a temporary copy of the fork's commit forkHead onto the parent commit onto with no
+// conflict: the conflict an earlier merge met was with another parent commit, or is gone. It closes
+// only what that copy checked, read again under the fork's lifecycle lock: forkHead is the reviewed
+// commit and the fork is on it, and the parent's HEAD is onto. A request of any other cause stays:
+// a clean rebase does not show that a changed land, a skipped commit or a merge commit is gone, and
+// a review's own conflict already lapses with its commits. A request also stays while a box of the
+// fork is registered: its loop may be about to rebase by it. It reports whether it closed one.
+func CloseForkCandidateConflictAfterReview(repo string, identity forkspace.Identity, forkHead, onto string) (bool, error) {
+	unlock, err := forkspace.LockState(repo, identity.Name)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	state, exists, err := readForkCandidateState(repo, identity)
+	if err != nil || !exists {
+		return false, err
+	}
+	manifest := *state.manifest
+	if manifest.Phase != forkCandidateActive || manifest.Current == nil {
+		return false, nil
+	}
+	candidate, err := candidateFromManifest(repo, manifest)
+	if err != nil || candidate.Head != forkHead {
+		return false, err
+	}
+	if open, err := openForkCandidateRebase(repo, manifest); err != nil || open == nil || open.Cause != RebaseCauseConflict {
+		return false, err
+	}
+	if forkspace.GitOut(forkspace.Workspace(repo, identity.Name), "rev-parse", "HEAD") != forkHead || forkspace.GitOut(repo, "rev-parse", "HEAD") != onto {
+		return false, nil
+	}
+	if forkspace.RequireNoForkExecutionsLocked(repo, identity) != nil {
+		return false, nil
+	}
+	return true, CloseForkCandidateRebaseLocked(repo, candidate)
+}
+
 // MarkForkCandidateRebaseSkipped records that the open request's rebase skipped a task's commit,
 // because the parent already has its change: no rebase keeps that commit, so from now on the loop
 // refuses before any agent runs, and merge and ls say the same.

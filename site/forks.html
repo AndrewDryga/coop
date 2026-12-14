@@ -596,6 +596,10 @@ refused merge, and <code>coop fork ls</code> shows the fork as <code>conflicts w
 <a href="#when-forks-conflict">When forks conflict</a>. co:op knows that conflict only for the commits the
 review rebased. After your branch or the fork gets a new commit, <code>coop fork ls</code> shows the fork as
 it did before the review, and the next review or merge checks it again.</p>
+<p>When that rebase has no conflict, a conflict that an earlier <code>coop fork merge</code> recorded for the
+fork&#39;s reviewed commits is closed, and <code>coop fork ls</code> stops showing it. This happens only while no
+box of the fork runs, and only for the fork commit and the commit of your branch that the review
+rebased.</p>
 <p>To review in your editor&#39;s source control panel, run <code>coop fork open &lt;name&gt;</code>. co:op opens the fork&#39;s
 folder with the first of these that is set:</p>
 <ol>
