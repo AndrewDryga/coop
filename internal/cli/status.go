@@ -52,6 +52,10 @@ type statusJSON struct {
 	Worktree *statusWorktree `json:"worktree,omitempty"`
 	// Network is coop net --json's.
 	Network *netAccessJSON `json:"network,omitempty"`
+	// Unapproved names what else coop approve reviews and nobody approved on this computer: "uses",
+	// the project's dependencies, which coop up refuses to start until then, and "mcp", its MCP
+	// servers, which runs start without until then.
+	Unapproved []string `json:"unapproved,omitempty"`
 	// BoxBuild is set while a box with restricted network access cannot start because the project's
 	// box Dockerfile is not built for the files as they are now. Absent also says Coop could not
 	// look, as with a stopped container runtime, which Problems reports under containers.
@@ -421,8 +425,8 @@ const (
 // answer), the fork records and running-box folders (a fork or box starting or ending), each
 // fork's own Git log (its commits), the branch's Git refs and log (a commit, a sign, a push), the
 // project file (its checks and network rules), the box Dockerfile and the record of its last build
-// (box_build), and the project's network approval records (an approve or a forget, which change no
-// file in the project but its marker). Only a reader starts
+// (box_build), and the project's network approval records and its uses: and mcp: approval (an
+// approve or a forget, which change no file in the project but its marker). Only a reader starts
 // Git, even when the last lookup failed and gitDir is empty.
 func statusStamp(repo string, roots []string, gitDir string) string {
 	var b strings.Builder
@@ -437,7 +441,7 @@ func statusStamp(repo string, roots []string, gitDir string) string {
 	for _, path := range append([]string{state, filepath.Join(state, "executions"), filepath.Join(state, "execution-facts"), forkspace.Home(repo), filepath.Join(repo, ".agent", "project.yaml")}, box.ProjectBuildChangeFiles(repo)...) {
 		stamp(path)
 	}
-	for _, path := range box.NetworkApprovalFiles(repo) {
+	for _, path := range append(box.NetworkApprovalFiles(repo), box.UsesApprovalFile(repo)) {
 		stamp(path)
 	}
 	names, _ := forkspace.Names(repo)
@@ -525,6 +529,10 @@ func (a *app) statusDocument(repo string) statusJSON {
 		network := netAccessDocument(repo, access, services, box.ServiceFilesMissingUnder(a.cfg, repo, access))
 		return statusNetworkPart{&network, nil}
 	})
+	unapproved := statusInBackground(func() statusUnapprovedPart {
+		reviews, err := a.reviewProjectDependencies(context.Background(), repo)
+		return statusUnapprovedPart{reviews.pending(), reviews.usesErr, err}
+	})
 	boxBuild := statusInBackground(func() *statusBoxBuild {
 		if rtErr != nil {
 			return nil
@@ -589,6 +597,14 @@ func (a *app) statusDocument(repo string) statusJSON {
 	} else {
 		doc.Network = read.network
 	}
+	if read := unapproved(); read.err != nil {
+		problem("approvals", read.err)
+	} else {
+		doc.Unapproved = read.names
+		if read.usesErr != nil {
+			problem("uses", read.usesErr) // coop up refuses until it resolves
+		}
+	}
 	doc.BoxBuild = boxBuild()
 	doc.Checks.List = []statusCheckItem{}
 	if checks, err := a.forkctl().MergeChecks(repo); err != nil {
@@ -634,6 +650,11 @@ type (
 	}
 	statusNetworkPart struct {
 		network *netAccessJSON
+		err     error
+	}
+	statusUnapprovedPart struct {
+		names   []string
+		usesErr error // the dependencies did not resolve
 		err     error
 	}
 )

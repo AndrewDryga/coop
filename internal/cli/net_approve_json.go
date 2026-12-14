@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/networkstate"
+	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -35,6 +37,13 @@ type approveReviewJSON struct {
 	// FileAccessDisplay is the same paths as the terminal prints them, hidden characters escaped.
 	FileAccess        []string `json:"file_access,omitempty"`
 	FileAccessDisplay []string `json:"file_access_display,omitempty"`
+	// Uses and MCP are the project's uses: dependencies and mcp: servers a yes approves, each set only
+	// when it differs from what was approved on this computer.
+	Uses []approveUseJSON `json:"uses,omitempty"`
+	MCP  *approveMCPJSON  `json:"mcp,omitempty"`
+	// UsesProblem is why the dependencies could not be read, hidden characters escaped: coop up
+	// refuses until it is fixed. It is no approval, so a yes saves the rest and repeats it.
+	UsesProblem string `json:"uses_problem,omitempty"`
 	// SSHNotApproved is each box.ssh host a yes leaves out of the approval, and why.
 	SSHNotApproved []approveSSHHostJSON `json:"ssh_not_approved,omitempty"`
 	// NeedsTerminal says why only coop approve at a terminal can answer this review: box.ssh
@@ -84,6 +93,49 @@ type approveServiceRuleJSON struct {
 	Rule    string `json:"rule,omitempty"` // in Paste: the rule's text, with <port> for a port nobody stated
 }
 
+// approveUseJSON is one uses: dependency as coop approve shows it and a yes records it.
+type approveUseJSON struct {
+	Name string `json:"name"`
+	Repo string `json:"repo"`
+	// Location is the producer's checkout, or the remote dev server coop uses set named when Remote is
+	// set. It is empty for an optional dependency that is not on this computer. LocationDisplay is the
+	// same as a terminal prints it, hidden characters escaped.
+	Location        string               `json:"location,omitempty"`
+	LocationDisplay string               `json:"location_display,omitempty"`
+	Remote          bool                 `json:"remote,omitempty"`
+	Start           string               `json:"start"`
+	InLoops         string               `json:"in_loops"`
+	Ports           []approveUsePortJSON `json:"ports,omitempty"`
+}
+
+// approveUsePortJSON is a producer's port the box may reach, at its port on this computer.
+type approveUsePortJSON struct {
+	HostPort int `json:"host_port"`
+	Port     int `json:"port"`
+}
+
+// approveMCPJSON is a project's mcp: servers as coop approve shows them.
+type approveMCPJSON struct {
+	Servers []approveMCPServerJSON `json:"servers"`
+	// ReplacesAgentServers is set when the person has no shared MCP servers: these then replace the
+	// servers in each agent's own config in this project's boxes.
+	ReplacesAgentServers bool `json:"replaces_agent_servers,omitempty"`
+}
+
+type approveMCPServerJSON struct {
+	Name    string            `json:"name"`
+	Command string            `json:"command"`
+	Args    []string          `json:"args,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	// CommandLine and EnvDisplay are the command and its variables as a terminal prints them: quoted
+	// where a shell needs it, hidden characters escaped.
+	CommandLine string   `json:"command_line"`
+	EnvDisplay  []string `json:"env_display,omitempty"`
+	// Skipped is set when one of the person's own servers has this name and runs instead: "shared"
+	// for the shared MCP file, "agent" for an agent's own config.
+	Skipped string `json:"skipped,omitempty"`
+}
+
 type approveSSHHostJSON struct {
 	Host   string `json:"host"`
 	Port   int    `json:"port"`
@@ -91,20 +143,21 @@ type approveSSHHostJSON struct {
 	Reason string `json:"reason"`
 }
 
-// approveDocumentVersion is the document's own version. 2 added the service rules offer, which made
-// pending true for a review with no approve and no file_access.
+// approveDocumentVersion is the document's own version. 2 added the service rules offer and the uses:
+// and mcp: reviews, which made pending true for a review with no approve and no file_access.
 const approveDocumentVersion = 2
 
 // approveDigestVersion names the digest's input. Change it whenever that input changes.
 const approveDigestVersion = "coop-approve-review-v1"
 
 // approveReviewDigest is the SHA-256 of approveDigestVersion and the JSON of everything a yes saves:
-// the project, the network approval it replaces and the one it saves, and the file access paths. Both
-// --json and --yes compute it here from the document's own values. encoding/json writes struct fields
-// in order and map keys sorted, and every list is in the canonical order an approval stores it in, so
-// one review always has one digest, and a review that saves anything else has another. The one
-// exception, a path that is not valid UTF-8, sets NeedsTerminal, so --yes never answers it. The service
-// rules offer is left out when there is none, so every other review keeps the digest it had before.
+// the project, the network approval it replaces and the one it saves, the file access paths, and the
+// uses: and mcp: reviews. Both --json and --yes compute it here from the document's own values.
+// encoding/json writes struct fields in order and map keys sorted, and every list is in the canonical
+// order an approval stores it in, so one review always has one digest, and a review that saves
+// anything else has another. The one exception, a value that is not valid UTF-8, sets NeedsTerminal,
+// so --yes never answers it. The uses: and mcp: reviews and the service rules offer are left out when
+// there are none, so every other review keeps the digest it had before.
 func approveReviewDigest(doc approveReviewJSON) string {
 	type offer struct {
 		Add      []approveServiceRuleJSON `json:"add"`
@@ -119,8 +172,10 @@ func approveReviewDigest(doc approveReviewJSON) string {
 		Approved     *approveAccessJSON `json:"approved"`
 		Approve      *approveAccessJSON `json:"approve"`
 		FileAccess   []string           `json:"file_access,omitempty"`
+		Uses         []approveUseJSON   `json:"uses,omitempty"`
+		MCP          *approveMCPJSON    `json:"mcp,omitempty"`
 		ServiceRules *offer             `json:"service_rules,omitempty"`
-	}{doc.Project, doc.Approved, doc.Approve, doc.FileAccess, rules})
+	}{doc.Project, doc.Approved, doc.Approve, doc.FileAccess, doc.Uses, doc.MCP, rules})
 	if err != nil {
 		panic(err) // plain strings, maps and slices: encoding them cannot fail
 	}
@@ -142,7 +197,7 @@ func validApproveDigest(digest string) bool {
 
 // approveReviewDocument is the review as values. review is either the read-only preview or a real
 // review; both are read from the same inputs, so one request gives one document.
-func approveReviewDocument(review *box.ProjectNetworkApproval, cases *box.CaseExposureReview) approveReviewJSON {
+func approveReviewDocument(review *box.ProjectNetworkApproval, cases *box.CaseExposureReview, project approveProjectReviews) approveReviewJSON {
 	doc := approveReviewJSON{Version: approveDocumentVersion, Project: review.Project()}
 	var terminal []string
 	if !review.Unchanged() && review.After() != nil {
@@ -170,7 +225,11 @@ func approveReviewDocument(review *box.ProjectNetworkApproval, cases *box.CaseEx
 			doc.FileAccessDisplay = append(doc.FileAccessDisplay, ui.SafeInline(path))
 		}
 	}
-	doc.Pending = doc.Approve != nil || len(doc.FileAccess) != 0
+	doc.Uses, doc.MCP = project.document()
+	if project.usesErr != nil {
+		doc.UsesProblem = ui.SafeInline(project.usesErr.Error())
+	}
+	doc.Pending = doc.Approve != nil || len(doc.FileAccess) != 0 || doc.Uses != nil || doc.MCP != nil
 	if doc.Pending {
 		sealApproveReview(&doc, terminal)
 	}
@@ -178,14 +237,131 @@ func approveReviewDocument(review *box.ProjectNetworkApproval, cases *box.CaseEx
 }
 
 // sealApproveReview finishes a pending review: why only a terminal can answer it, if anything, and its
-// digest. JSON writes each invalid UTF-8 byte as U+FFFD, so two such paths would share a digest while
+// digest. JSON writes each invalid UTF-8 byte as U+FFFD, so two such values would share a digest while
 // a yes saves the raw bytes.
 func sealApproveReview(doc *approveReviewJSON, terminal []string) {
-	if sentence := notUTF8(append([]string{doc.Project}, doc.FileAccess...)); sentence != "" {
+	values := append([]string{doc.Project}, doc.FileAccess...)
+	for _, use := range doc.Uses {
+		values = append(values, use.Location)
+	}
+	if doc.MCP != nil {
+		for _, server := range doc.MCP.Servers {
+			values = append(append(values, server.Command), server.Args...)
+			values = slices.AppendSeq(values, maps.Values(server.Env))
+		}
+	}
+	if sentence := notUTF8(values); sentence != "" {
 		terminal = append(terminal, sentence)
 	}
 	doc.NeedsTerminal = strings.Join(terminal, "\n")
 	doc.Digest = approveReviewDigest(*doc)
+}
+
+// approveProjectReviews is coop approve's review of a project's uses: dependencies and mcp: servers:
+// each is nil when nothing in it waits for approval.
+type approveProjectReviews struct {
+	uses *box.UsesReview
+	// usesErr is why the dependencies did not resolve. As at a terminal, it holds no other review up.
+	usesErr        error
+	mcp            *box.ProjectMCPReview
+	shared, native []string // the names of the person's own MCP servers
+}
+
+// reviewProjectDependencies reads them. A project.yaml that does not load has none: the network
+// review reports it.
+func (a *app) reviewProjectDependencies(ctx context.Context, repo string) (approveProjectReviews, error) {
+	var reviews approveProjectReviews
+	p, err := project.Load(repo)
+	if err != nil {
+		return reviews, nil
+	}
+	if len(p.Uses) != 0 {
+		uses, err := box.ReviewUses(ctx, repo, p)
+		switch {
+		case err != nil:
+			reviews.usesErr = err
+		case uses.Pending():
+			reviews.uses = &uses
+		}
+	}
+	if len(p.MCP) != 0 {
+		reviews.shared, reviews.native = box.PersonalMCPNames(a.cfg)
+		servers, err := box.ReviewProjectMCP(repo, p, reviews.shared)
+		if err != nil {
+			return reviews, err
+		}
+		if servers.Pending() {
+			reviews.mcp = &servers
+		}
+	}
+	return reviews, nil
+}
+
+// pending names the reviews that wait, as coop status --json's unapproved does.
+func (r approveProjectReviews) pending() []string {
+	var names []string
+	if r.uses != nil {
+		names = append(names, "uses")
+	}
+	if r.mcp != nil {
+		names = append(names, "mcp")
+	}
+	return names
+}
+
+// document is the reviews as coop approve --json shows them, with what writeUsesReview and
+// writeProjectMCPReview print at a terminal.
+func (r approveProjectReviews) document() ([]approveUseJSON, *approveMCPJSON) {
+	var uses []approveUseJSON
+	if r.uses != nil {
+		for _, use := range r.uses.Uses {
+			location := use.Location()
+			entry := approveUseJSON{Name: use.Name, Repo: use.Repo, Location: location, LocationDisplay: ui.SafeInline(location),
+				Remote: use.URL != "", Start: use.Start, InLoops: use.InLoops}
+			for _, port := range use.Ports {
+				entry.Ports = append(entry.Ports, approveUsePortJSON{HostPort: port.HostPort, Port: port.Port})
+			}
+			uses = append(uses, entry)
+		}
+	}
+	if r.mcp == nil {
+		return uses, nil
+	}
+	servers := &approveMCPJSON{Servers: []approveMCPServerJSON{}, ReplacesAgentServers: len(r.shared) == 0}
+	agentSkips := box.ClashingMCPNames(r.mcp.Servers, r.native)
+	for _, name := range slices.Sorted(maps.Keys(r.mcp.Servers)) {
+		server := r.mcp.Servers[name]
+		entry := approveMCPServerJSON{Name: name, Command: server.Command, Args: server.Args, Env: server.Env,
+			CommandLine: ui.SafeInline(shellWords(append([]string{server.Command}, server.Args...)))}
+		for _, variable := range slices.Sorted(maps.Keys(server.Env)) {
+			entry.EnvDisplay = append(entry.EnvDisplay, variable+"="+ui.SafeInline(server.Env[variable]))
+		}
+		switch {
+		case slices.Contains(r.mcp.Skipped, name):
+			entry.Skipped = "shared"
+		case slices.Contains(agentSkips, name):
+			entry.Skipped = "agent"
+		}
+		servers.Servers = append(servers.Servers, entry)
+	}
+	return uses, servers
+}
+
+// approve saves the reviews a yes answered, in a terminal's order, with a terminal's line for each.
+func (r approveProjectReviews) approve() error {
+	if r.uses != nil {
+		if err := r.uses.Approve(); err != nil {
+			return err
+		}
+		ui.OK("%s", usesApproveApproved)
+	}
+	if r.mcp != nil {
+		if err := r.mcp.Approve(); err != nil {
+			return err
+		}
+		ui.OK("%s", mcpApproveApproved)
+	}
+	return nil
 }
 
 // notUTF8 names the paths that are not valid UTF-8, quoted with their bytes written as codes.
@@ -246,7 +422,11 @@ func (a *app) approvePreview(ctx context.Context, repo string, caseExposure bool
 		}
 		cases = &box.CaseExposureReview{Paths: paths, Pending: pending}
 	}
-	doc := approveReviewDocument(review, cases)
+	dependencies, err := a.reviewProjectDependencies(ctx, repo)
+	if err != nil {
+		return approveReviewJSON{}, nil, err
+	}
+	doc := approveReviewDocument(review, cases, dependencies)
 	if doc.Pending {
 		return doc, nil, nil
 	}
@@ -339,7 +519,11 @@ func (a *app) approveWithDigest(ctx context.Context, repo string, caseExposure b
 			return 1, errors.Join(err, review.Close())
 		}
 	}
-	doc := approveReviewDocument(review, cases)
+	dependencies, err := a.reviewProjectDependencies(ctx, repo)
+	if err != nil {
+		return 1, errors.Join(err, review.Close())
+	}
+	doc := approveReviewDocument(review, cases, dependencies)
 	if err := approveAnswerable(doc, digest, caseExposure); err != nil {
 		// A first review's marker goes, as after a no: nothing was approved.
 		return 1, errors.Join(err, review.Discard(context.WithoutCancel(ctx)), review.Close())
@@ -347,17 +531,31 @@ func (a *app) approveWithDigest(ctx context.Context, repo string, caseExposure b
 	if err := ctx.Err(); err != nil {
 		return 1, errors.Join(err, review.Close())
 	}
-	done := netApproveApproved
-	if doc.Approve == nil {
-		done = netCaseExposureApproved
+	// The network approval goes first: the store's digest fences it, so a request that moved since
+	// the check saves nothing at all.
+	code := 0
+	if doc.Approve != nil || len(doc.FileAccess) != 0 {
+		done := netApproveApproved
+		if doc.Approve == nil {
+			done = netCaseExposureApproved
+		}
+		var unsettled []sshUnsettled
+		for _, host := range doc.SSHNotApproved {
+			unsettled = append(unsettled, sshUnsettled{fmt.Sprintf("%s:%d", host.Host, host.Port), sshNeedsKey})
+		}
+		if code, err = reportApproval(errors.Join(commitProjectApproval(ctx, review, cases), review.Close()), done, approvedExcept(unsettled)); err != nil {
+			return code, err
+		}
+	} else if err := review.Close(); err != nil {
+		return 1, err
 	}
-	var unsettled []sshUnsettled
-	for _, host := range doc.SSHNotApproved {
-		unsettled = append(unsettled, sshUnsettled{fmt.Sprintf("%s:%d", host.Host, host.Port), sshNeedsKey})
+	// Each records the review it read, which the digest just named, so an edit since is asked again.
+	if err := dependencies.approve(); err != nil {
+		return 1, err
 	}
-	code, err := reportApproval(errors.Join(commitProjectApproval(ctx, review, cases), review.Close()), done, approvedExcept(unsettled))
-	if err != nil {
-		return code, err
+	// A terminal reports a dependency that does not resolve after its questions too.
+	if dependencies.usesErr != nil {
+		ui.Warn("%s", ui.SafeInline(dependencies.usesErr.Error()))
 	}
 	services, err = box.ProjectServicesRefusal(ctx, a.cfg, repo)
 	if err != nil || services == nil {

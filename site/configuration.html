@@ -1121,7 +1121,10 @@ dashboard: one read instead of one per command. It has <code>queues</code> and <
 <code>coop tasks watch --json</code>; a task with pictures in its <code>screenshots/</code> folder lists them in
 <code>screenshots</code>, as <code>&lt;view&gt;/&lt;file&gt;</code> for a view&#39;s folder), <code>backlog</code> (each idea&#39;s <code>queue</code>, <code>id</code>,
 <code>title</code>, <code>labels</code> and <code>updated_at</code>), <code>forks</code> (the <code>workspaces</code> of
-<code>coop fork ls --json</code>, without Compose service URLs), <code>runs</code>, <code>branch</code>, <code>network</code> (the <code>coop net --json</code> document), <code>checks</code>
+<code>coop fork ls --json</code>, without Compose service URLs), <code>runs</code>, <code>branch</code>, <code>network</code> (the <code>coop net --json</code> document),
+<code>unapproved</code> (what else <code>coop approve</code> reviews and you haven&#39;t approved: <code>uses</code> for the project&#39;s
+dependencies, which <code>coop up</code> won&#39;t start until then, and <code>mcp</code> for its MCP servers, which runs
+start without until then), <code>checks</code>
 (<code>configured</code>, and <code>list</code>: the <code>name</code> and <code>command</code> of each check a merge runs, in run order) and
 <code>accounts</code> (the <code>coop credentials --json</code> document). A part that could not be read is left out and
 named in <code>problems</code>. Account usage is not in it, because reading it takes seconds. The document
@@ -1195,7 +1198,7 @@ reads to answer it: it hashes the files a build would read and asks the runtime 
 <p>With <code>--watch</code>, each line is a whole document, printed when anything in it changed. Every two
 seconds it checks the times of the task queue folders, each open task&#39;s <code>task.md</code>, <code>decision.md</code>
 and <code>screenshots/</code>, each backlog idea&#39;s <code>task.md</code>, the fork and running-box records, each fork&#39;s and the branch&#39;s Git log and refs,
-<code>.agent/project.yaml</code>, the box Dockerfile and the record of its last build, and the project&#39;s network approval, and reads the project again when one moved. For changes no file time
+<code>.agent/project.yaml</code>, the box Dockerfile and the record of its last build, and the project&#39;s network, <code>uses:</code> and <code>mcp:</code> approvals, and reads the project again when one moved. For changes no file time
 shows, it also reads the project every 30 seconds while a box runs there, and every five minutes
 otherwise.</p>
 <p>With <code>--all-projects</code>, the document is <code>version</code>, <code>generated_at</code> and <code>projects</code>: the status

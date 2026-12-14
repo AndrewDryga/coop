@@ -519,7 +519,10 @@ dashboard: one read instead of one per command. It has `queues` and `tasks` (as 
 `coop tasks watch --json`; a task with pictures in its `screenshots/` folder lists them in
 `screenshots`, as `<view>/<file>` for a view's folder), `backlog` (each idea's `queue`, `id`,
 `title`, `labels` and `updated_at`), `forks` (the `workspaces` of
-`coop fork ls --json`, without Compose service URLs), `runs`, `branch`, `network` (the `coop net --json` document), `checks`
+`coop fork ls --json`, without Compose service URLs), `runs`, `branch`, `network` (the `coop net --json` document),
+`unapproved` (what else `coop approve` reviews and you haven't approved: `uses` for the project's
+dependencies, which `coop up` won't start until then, and `mcp` for its MCP servers, which runs
+start without until then), `checks`
 (`configured`, and `list`: the `name` and `command` of each check a merge runs, in run order) and
 `accounts` (the `coop credentials --json` document). A part that could not be read is left out and
 named in `problems`. Account usage is not in it, because reading it takes seconds. The document
@@ -603,7 +606,7 @@ reads to answer it: it hashes the files a build would read and asks the runtime 
 With `--watch`, each line is a whole document, printed when anything in it changed. Every two
 seconds it checks the times of the task queue folders, each open task's `task.md`, `decision.md`
 and `screenshots/`, each backlog idea's `task.md`, the fork and running-box records, each fork's and the branch's Git log and refs,
-`.agent/project.yaml`, the box Dockerfile and the record of its last build, and the project's network approval, and reads the project again when one moved. For changes no file time
+`.agent/project.yaml`, the box Dockerfile and the record of its last build, and the project's network, `uses:` and `mcp:` approvals, and reads the project again when one moved. For changes no file time
 shows, it also reads the project every 30 seconds while a box runs there, and every five minutes
 otherwise.
 

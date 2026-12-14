@@ -186,27 +186,15 @@ func (a *app) approveWithoutTerminal(caseExposure bool) (int, error) {
 			return 1, err
 		}
 	}
-	if needed || len(pending) != 0 {
+	dependencies, err := a.reviewProjectDependencies(context.Background(), repo)
+	if err != nil {
+		return 1, err
+	}
+	if needed || len(pending) != 0 || len(dependencies.pending()) != 0 {
 		return 1, refused
 	}
-	if p, err := project.Load(repo); err == nil && len(p.Uses) != 0 {
-		uses, err := box.ReviewUses(context.Background(), repo, p)
-		if err != nil {
-			return 1, err
-		}
-		if uses.Pending() {
-			return 1, netTerminalOnly("coop approve") // --json does not cover uses: yet
-		}
-	}
-	if p, err := project.Load(repo); err == nil && len(p.MCP) != 0 {
-		shared, _ := box.PersonalMCPNames(a.cfg)
-		servers, err := box.ReviewProjectMCP(repo, p, shared)
-		if err != nil {
-			return 1, err
-		}
-		if servers.Pending() {
-			return 1, netTerminalOnly("coop approve") // --json does not cover mcp: either
-		}
+	if dependencies.usesErr != nil {
+		return 1, dependencies.usesErr
 	}
 	services, err := box.ProjectServicesRefusal(context.Background(), a.cfg, repo)
 	if err != nil {

@@ -696,7 +696,7 @@ func fileAccessReview(t *testing.T, paths ...string) approveReviewJSON {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return approveReviewDocument(review, &box.CaseExposureReview{Paths: paths, Pending: paths})
+	return approveReviewDocument(review, &box.CaseExposureReview{Paths: paths, Pending: paths}, approveProjectReviews{})
 }
 
 // file_access is the paths as a yes saves them; file_access_display is what the terminal prints, with

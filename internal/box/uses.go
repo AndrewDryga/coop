@@ -132,6 +132,13 @@ func usesStateFile(consumer string) (string, error) {
 	return filepath.Join(state, "coop", "uses", hex.EncodeToString(sum[:])+".json"), nil
 }
 
+// UsesApprovalFile is the file that records what a person approved for consumer's uses: and mcp:,
+// "" when Coop has no state folder.
+func UsesApprovalFile(consumer string) string {
+	file, _ := usesStateFile(consumer)
+	return file
+}
+
 func loadUsesState(consumer string) (usesState, error) {
 	file, err := usesStateFile(consumer)
 	if err != nil {

@@ -581,7 +581,12 @@ fn project_needs(parts: &Parts) -> Vec<Need> {
             });
         }
         needs.extend(p.project.forks.iter().filter_map(|fork| fork.review_need(&p.project.name)));
-        if let Some(policy) = p.project.policy.as_ref().filter(|pol| !pol.attention.is_empty()) {
+        // The panel opens on the MCP servers and dependencies before the offer of service rules,
+        // so their row stands for both.
+        let offer_first = p.project.unapproved.is_empty();
+        if let Some(policy) =
+            p.project.policy.as_ref().filter(|pol| !pol.attention.is_empty()).filter(|pol| pol.pending.is_some() || offer_first)
+        {
             needs.push(Need {
                 kind: NeedKind::Approval,
                 title: policy.attention.split(". ").next().unwrap_or("New runs need your approval").to_string(),
@@ -593,6 +598,19 @@ fn project_needs(parts: &Parts) -> Vec<Need> {
                     .unwrap_or_else(|| "Access settings are not approved yet".into()),
                 since: None,
                 action: if policy.services_need_rules { "Add rules" } else { "Review" },
+                argv: words("coop approve"),
+                task: None,
+                fork: None,
+            });
+        } else if let Some((title, detail)) = p.project.unapproved_words() {
+            // The panel shows these with the access review when one waits too, so that row covers them.
+            needs.push(Need {
+                kind: NeedKind::Approval,
+                title,
+                project: p.project.name.clone(),
+                detail,
+                since: None,
+                action: "Review",
                 argv: words("coop approve"),
                 task: None,
                 fork: None,
@@ -2089,7 +2107,7 @@ fn projects_loop(live: Arc<Live>) {
                 .projects
                 .iter()
                 .filter(|p| {
-                    open.as_deref() == Some(p.project.name.as_str()) || p.project.policy.as_ref().is_some_and(|n| n.pending.is_some())
+                    open.as_deref() == Some(p.project.name.as_str()) || p.project.waits_for_approval()
                 })
                 .map(|p| p.project.path.clone())
                 .collect();
@@ -3755,6 +3773,7 @@ fn apply_document(live: &Live, path: &str, line: &str, v: Value, persist: bool) 
     let forks = forks_from(list(&v, "forks"));
     let policy = v.get("network").filter(|n| !n.is_null()).map(policy_from);
     let box_build = box_build_from(&v);
+    let unapproved: Vec<String> = list(&v, "unapproved").iter().filter_map(|n| n.as_str().map(str::to_string)).collect();
     let branch = v.get("branch").filter(|b| !b.is_null()).map(|b| Branch {
         name: text(b, "name"),
         upstream: text(b, "upstream"),
@@ -3807,6 +3826,9 @@ fn apply_document(live: &Live, path: &str, line: &str, v: Value, persist: bool) 
                 p.project.policy = policy;
             }
             p.project.box_build = box_build;
+            if !failed("approvals") {
+                p.project.unapproved = unapproved;
+            }
             if !failed("checks") {
                 p.project.checks = checks;
             }
@@ -5521,6 +5543,64 @@ mod tests {
         assert_eq!(plain_notes(&notes), (true, vec!["Usage unavailable.".to_string()]));
         assert_eq!(plain_notes(&notes[..1]), (false, vec!["Usage unavailable.".to_string()]));
         assert_eq!(plain_notes(&[("stats", "y".to_string())]), (false, vec!["y".to_string()]));
+    }
+
+    #[test]
+    fn unapproved_mcp_servers_and_dependencies_wait_in_needs_you() {
+        let path = "/missing/coop-gui-unapproved";
+        let part = ProjectPart {
+            project: Project { path: path.into(), name: "web".into(), ..Default::default() },
+            unsigned: false,
+            commits: vec![],
+            unlanded: vec![],
+            running: vec![],
+            history_stale: false,
+            log: vec![],
+            log_head: String::new(),
+            log_more: false,
+        };
+        let live = Live {
+            shared: Arc::new(Shared::default()),
+            parts: Mutex::new(Parts { projects: vec![part], ..Default::default() }),
+            coop: PathBuf::new(),
+            git: PathBuf::new(),
+            docker: PathBuf::new(),
+            watching: Mutex::new(HashSet::new()),
+            snapshots: Mutex::default(),
+        };
+        let mut status = json!({"project": path, "version": 2, "queues": [{"counts": {"todo": 0}}], "unapproved": ["uses", "mcp"]});
+        assert!(apply_status(&live, path, &status.to_string(), false));
+        let snapshot = || live.parts.lock().unwrap().projects[0].project.clone();
+        assert_eq!(snapshot().unapproved, ["uses", "mcp"]);
+        assert!(snapshot().waits_for_approval());
+        // A read that could not look keeps what the last one saw.
+        status["unapproved"] = Value::Null;
+        status["problems"] = json!(["approvals: unreadable"]);
+        assert!(apply_status(&live, path, &status.to_string(), false));
+        assert_eq!(snapshot().unapproved, ["uses", "mcp"]);
+        let approval = |live: &Live| {
+            let mut w = World::default();
+            let mut parts = live.parts.lock().unwrap();
+            // The test changes a project in place, not through the reads that mark it changed.
+            parts.built = None;
+            publish(&mut parts, &mut w);
+            w.needs.into_iter().filter(|n| n.kind == NeedKind::Approval).map(|n| (n.title, n.action)).collect::<Vec<_>>()
+        };
+        assert_eq!(approval(&live), [("Dependencies and MCP servers are not approved".to_string(), "Review")]);
+        // With access waiting too, its row covers them: the panel shows every part.
+        live.parts.lock().unwrap().projects[0].project.policy = Some(Policy {
+            attention: "Network rules changed since your last approval. New runs wait".into(),
+            pending: Some(Pending::default()),
+            ..Default::default()
+        });
+        assert_eq!(approval(&live), [("Network rules changed since your last approval".to_string(), "Review")]);
+        // The offer of service rules comes after them in the panel, so their row stands for both.
+        live.parts.lock().unwrap().projects[0].project.policy = Some(Policy {
+            attention: "Services need network rules. No box starts".into(),
+            services_need_rules: true,
+            ..Default::default()
+        });
+        assert_eq!(approval(&live), [("Dependencies and MCP servers are not approved".to_string(), "Review")]);
     }
 
     #[test]

@@ -2652,6 +2652,30 @@ pub fn run_task(w: &mut World, project: &str, id: &str, target: &str) {
 /// What `coop approve --json` would print for a project's waiting request, or for its offer to
 /// add the rules its services lack.
 pub fn approval_json(w: &World, project: &str) -> Option<serde_json::Value> {
+    let mut doc = network_approval_json(w, project);
+    let unapproved = &w.project(project)?.unapproved;
+    if unapproved.is_empty() || doc.as_ref().is_some_and(|d| d.get("service_rules").is_some()) {
+        return doc;
+    }
+    let doc = doc.get_or_insert_with(|| serde_json::json!({"version": 2, "project": project, "pending": true, "digest": "b83e5a0c71d4"}));
+    if unapproved.iter().any(|n| n == "uses") {
+        doc["uses"] = serde_json::json!([{
+            "name": "api", "repo": "github.com/acme/atlas-api", "location": "~/src/atlas-api", "location_display": "~/src/atlas-api",
+            "start": "auto", "in_loops": "shared", "ports": [{"host_port": 41873, "port": 8080}],
+        }]);
+    }
+    if unapproved.iter().any(|n| n == "mcp") {
+        doc["mcp"] = serde_json::json!({"servers": [
+            {"name": "playwright", "command": "npx", "args": ["--no-install", "@playwright/mcp", "--headless"],
+             "env": {"PLAYWRIGHT_BROWSERS_PATH": "/ms-playwright"}, "command_line": "npx --no-install @playwright/mcp --headless",
+             "env_display": ["PLAYWRIGHT_BROWSERS_PATH=/ms-playwright"]},
+            {"name": "postgres", "command": "postgres-mcp", "args": ["--read-only"], "command_line": "postgres-mcp --read-only", "skipped": "shared"},
+        ]});
+    }
+    Some(doc.clone())
+}
+
+fn network_approval_json(w: &World, project: &str) -> Option<serde_json::Value> {
     use serde_json::json;
     let policy = w.project(project).and_then(|p| p.policy.as_ref())?;
     if policy.pending.is_none() && policy.services_need_rules {
@@ -2690,7 +2714,12 @@ pub fn approval_json(w: &World, project: &str) -> Option<serde_json::Value> {
 
 /// The request is approved: what it asked for is now the project's access.
 pub fn approve(w: &mut World, project: &str) {
-    let Some(policy) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.policy.as_mut()) else { return };
+    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+    let offer = p.policy.as_ref().is_some_and(|policy| policy.pending.is_none() && policy.services_need_rules);
+    if !offer {
+        p.unapproved.clear();
+    }
+    let Some(policy) = p.policy.as_mut() else { return };
     if let Some(pending) = policy.pending.take() {
         policy.rules.retain(|r| !pending.remove.iter().any(|x| x.host == r.host));
         policy.rules.iter_mut().for_each(|r| r.pending = false);
@@ -2701,6 +2730,12 @@ pub fn approve(w: &mut World, project: &str) {
         let rule = |host: &str, port| Rule { host: host.into(), port, proto: "TCP".into(), agent: String::new(), pending: false };
         policy.rules.extend([rule("service episode-db", 5432), rule("service search", 9200)]);
     }
+}
+
+/// The project's MCP servers and dependencies change, so they wait for approval again.
+pub fn unapproved(w: &mut World, project: &str) {
+    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+    p.unapproved = vec!["uses".into(), "mcp".into()];
 }
 
 /// The project's services lose their rules, so new runs wait for coop's offer to add them.

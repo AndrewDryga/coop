@@ -821,6 +821,9 @@ pub struct Project {
     pub backlog: TaskList,
     /// What the network policy allows a new run here to reach.
     pub policy: Option<Policy>,
+    /// What else `coop approve` reviews and you have not approved (`unapproved` in `coop status
+    /// --json`): "uses", the project's dependencies, and "mcp", its MCP servers.
+    pub unapproved: Vec<String>,
     /// Set while no box with restricted network access starts until the project's box is built.
     pub box_build: Option<BoxBuild>,
     /// The project defines services in a Compose file.
@@ -3276,6 +3279,30 @@ impl Task {
 }
 
 impl Project {
+    /// A review waits for `coop approve`: the access a project file asks for, or its MCP servers or
+    /// dependencies.
+    pub fn waits_for_approval(&self) -> bool {
+        self.policy.as_ref().is_some_and(|p| p.pending.is_some()) || !self.unapproved.is_empty()
+    }
+
+    /// What waits when only the MCP servers or dependencies do: a headline and what it holds up.
+    pub fn unapproved_words(&self) -> Option<(String, String)> {
+        let (uses, mcp) = (self.unapproved.iter().any(|n| n == "uses"), self.unapproved.iter().any(|n| n == "mcp"));
+        Some(match (uses, mcp) {
+            (true, true) => (
+                "Dependencies and MCP servers are not approved".into(),
+                "Services do not start, and runs start without the MCP servers, until you approve them".into(),
+            ),
+            (true, false) => {
+                ("Dependencies are not approved".into(), "Services do not start until you approve them".into())
+            }
+            (false, true) => {
+                ("MCP servers are not approved".into(), "Runs start without them until you approve them".into())
+            }
+            (false, false) => return None,
+        })
+    }
+
     /// No background loop has run here, as far as `coop status` says: the next start builds the
     /// project's images before it detaches, which the app shows in a panel. Unknown is not first.
     pub fn first_loop(&self) -> bool {

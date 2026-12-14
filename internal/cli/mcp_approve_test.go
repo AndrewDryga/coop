@@ -97,7 +97,7 @@ func TestApproveWithoutTerminalRefusesPendingProjectMCP(t *testing.T) {
 	repo := projectMCPRepo(t, projectMCPYAML)
 	a := &app{cfg: &config.Config{RepoOverride: repo}}
 	code, err := a.approveWithoutTerminal(false)
-	if code != 1 || err == nil || !strings.Contains(err.Error(), "needs your confirmation in a terminal") {
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "needs your confirmation in a terminal") || !strings.Contains(err.Error(), "coop approve --json") {
 		t.Fatalf("pending mcp = %d, %v", code, err)
 	}
 }

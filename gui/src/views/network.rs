@@ -765,18 +765,31 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
 /// Their new runs do not start until someone approves, and the rail's Approve leads here, so the
 /// page names each one.
 fn waiting_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
-    let asks: Vec<(&str, &Pending)> = w
+    // Each with whether it is network access, which holds new runs.
+    let asks: Vec<(&str, Pending, bool)> = w
         .projects
         .iter()
         .filter(|p| shell.scope.has_project(&p.name))
         // The request open beside the page is already shown there.
         .filter(|p| !(approval_open(shell, w) && shell.approval.as_deref() == Some(p.name.as_str())))
-        .filter_map(|p| Some((p.name.as_str(), p.policy.as_ref()?.pending.as_ref()?)))
+        .filter_map(|p| match p.policy.as_ref().and_then(|policy| policy.pending.as_ref()) {
+            Some(pending) => Some((p.name.as_str(), pending.clone(), true)),
+            // Only MCP servers or dependencies wait: the same row, in the app's words.
+            None => p.unapproved_words().map(|(headline, detail)| {
+                (p.name.as_str(), Pending { reason: format!("{headline}. {detail}"), headline, ..Default::default() }, false)
+            }),
+        })
         .collect();
     // coop's headline when every request shares it; a request coop refuses says why in red.
     let first = asks.first()?.1.headline.clone();
-    let headline = if asks.iter().all(|(_, p)| p.headline == first) { first } else { "New runs need your approval".into() };
-    let rows = asks.into_iter().enumerate().map(|(i, (name, pending))| {
+    let headline = if asks.iter().all(|(_, p, _)| p.headline == first) {
+        first
+    } else if asks.iter().all(|(_, _, network)| *network) {
+        "New runs need your approval".into()
+    } else {
+        "Waiting for your approval".into()
+    };
+    let rows = asks.into_iter().enumerate().map(|(i, (name, pending, _))| {
         let project = name.to_string();
         div()
             .h(px(46.))
@@ -837,7 +850,7 @@ fn waiting_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
 fn approval_open(shell: &Shell, w: &World) -> bool {
     shell.approval.as_ref().is_some_and(|name| {
         shell.scope.project.as_ref() == Some(name)
-            && w.project(name).and_then(|p| p.policy.as_ref()).is_some_and(|p| p.pending.is_some() || p.services_need_rules)
+            && w.project(name).is_some_and(|p| p.waits_for_approval() || p.policy.as_ref().is_some_and(|p| p.services_need_rules))
     })
 }
 
@@ -912,7 +925,7 @@ pub fn has_side_panel(shell: &Shell, w: &World) -> bool {
     if shell.activity.open {
         return false;
     }
-    (approval_open(shell, w) && shell.approval.as_ref().and_then(|name| w.project(name)).is_some_and(|p| p.policy.is_some()))
+    (approval_open(shell, w) && shell.approval.as_ref().is_some_and(|name| w.project(name).is_some()))
         || shell.blocked.as_ref().is_some_and(|(project, _)| shell.scope.project.as_ref() == Some(project))
         || shell.record.is_some()
 }
@@ -922,9 +935,12 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         return None;
     }
     let name = shell.approval.clone()?;
-    let policy = w.project(&name)?.policy.as_ref()?;
+    let project = w.project(&name)?;
+    // No policy when coop net could not be read: MCP servers or dependencies can still wait.
+    let policy = project.policy.as_ref();
+    let pending = policy.and_then(|p| p.pending.as_ref());
     let mut review = shell.approve.as_ref().filter(|s| s.project == name).map(|s| s.review()).unwrap_or_default();
-    if let Some(pending) = policy.pending.as_ref().filter(|_| review.parts.is_empty()) {
+    if let Some((policy, pending)) = policy.zip(pending).filter(|_| review.parts.is_empty()) {
         // coop approve has not printed yet. Draw what coop net already reported in the layout
         // coop approve uses, so the panel does not change shape when the full review arrives.
         use crate::approve::{Part, Row};
@@ -949,8 +965,11 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             review.parts.push(Part { title: "Network rules".into(), legend: String::new(), rows });
         }
     }
-    let headline = policy.pending.as_ref().map(|p| p.headline.clone()).unwrap_or_else(|| "Services need network rules".into());
-    let (label, color) = match (review.done, policy.pending.as_ref().is_some_and(|p| p.refused)) {
+    let headline = pending
+        .map(|p| p.headline.clone())
+        .or_else(|| project.unapproved_words().map(|(headline, _)| headline))
+        .unwrap_or_else(|| "Services need network rules".into());
+    let (label, color) = match (review.done, pending.is_some_and(|p| p.refused)) {
         (Some(true), _) => ("Approved", theme::success()),
         (_, true) => ("Cannot start", theme::danger()),
         _ => ("Needs approval", theme::warning()),
@@ -992,12 +1011,16 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
     let foot =
         div().flex_none().min_h(px(60.)).px(px(20.)).py(px(14.)).flex().flex_col().gap(px(12.)).border_t_1().border_color(theme::rule());
     let said = |text: String, color: gpui::Hsla| div().text_size(px(13.)).line_height(px(19.)).text_color(color).child(text);
-    // What this panel already saved, when that left another review to answer.
+    // What this panel already saved, when that left another review to answer: a ⚠ is what the save
+    // left out, such as an SSH host with no key.
     let foot = foot.children(review.earlier.iter().map(|line| {
-        div().flex().items_center().gap(px(8.)).child(icon("check", 15., theme::success())).child(said(
-            line.trim_start_matches('✓').trim().to_string(),
-            theme::success(),
-        ))
+        let (mark, color) = if line.starts_with('⚠') { ("alert", theme::warning()) } else { ("check", theme::success()) };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(icon(mark, 15., color))
+            .child(said(line.trim_start_matches(['✓', '⚠']).trim().to_string(), color))
     }));
     let foot = match (&review.question, review.done) {
         // No rule coop can add: the person edits the project's file, or turns the services off.

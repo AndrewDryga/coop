@@ -1395,7 +1395,7 @@ coop approve --digest &lt;digest&gt; --yes    # save that review
 <tbody>
 <tr>
 <td><code>version</code></td>
-<td><code>2</code>. Version 1 had no <code>service_<wbr/>rules</code>, so a pending review always had <code>approve</code> or <code>file_<wbr/>access</code></td>
+<td><code>2</code>. Version 1 had no <code>service_<wbr/>rules</code>, <code>uses</code> or <code>mcp</code>, so a pending review always had <code>approve</code> or <code>file_<wbr/>access</code></td>
 </tr>
 <tr>
 <td><code>pending</code></td>
@@ -1420,6 +1420,18 @@ coop approve --digest &lt;digest&gt; --yes    # save that review
 <tr>
 <td><code>file_<wbr/>access_<wbr/>display</code></td>
 <td>the same paths as the terminal prints them, with characters that hide or reorder text written as codes such as <code>\u200B</code>; show these</td>
+</tr>
+<tr>
+<td><code>uses</code></td>
+<td>the project&#39;s <code>uses:</code> dependencies a yes approves, when they changed since your last approval: each with its <code>name</code>, <code>repo</code>, <code>location</code> (its checkout, or with <code>remote</code> the dev server <code>coop uses set</code> named; absent when an optional one isn&#39;t on this computer), <code>location_<wbr/>display</code>, <code>start</code>, <code>in_<wbr/>loops</code> and the <code>ports</code> the box may reach, each as <code>host_<wbr/>port</code> and the producer&#39;s <code>port</code></td>
+</tr>
+<tr>
+<td><code>mcp</code></td>
+<td>the project&#39;s <code>mcp:</code> servers a yes approves, when they changed since your last approval: <code>servers</code>, each with its <code>name</code>, <code>command</code>, <code>args</code>, <code>env</code>, <code>command_<wbr/>line</code> and <code>env_<wbr/>display</code> as the terminal prints them, and <code>skipped</code> (<code>shared</code> or <code>agent</code>) when one of your own servers has the name and runs instead; <code>replaces_<wbr/>agent_<wbr/>servers</code> when you have no shared MCP servers, so these replace each agent&#39;s own in the project&#39;s boxes</td>
+</tr>
+<tr>
+<td><code>uses_<wbr/>problem</code></td>
+<td>why the project&#39;s <code>uses:</code> dependencies could not be read, such as a dependency with no checkout on this computer. It isn&#39;t an approval: <code>coop up</code> refuses until it&#39;s fixed, and a yes saves the rest of the review and repeats it as a warning</td>
 </tr>
 <tr>
 <td><code>ssh_<wbr/>not_<wbr/>approved</code></td>
@@ -1448,8 +1460,9 @@ coop approve --digest &lt;digest&gt; --yes    # save that review
 </tbody>
 </table></div></div>
 <p><code>coop approve --digest &lt;digest&gt; --yes</code> saves the review only if its digest is still <code>&lt;digest&gt;</code>. If
-nothing is pending any more, or the project&#39;s request, the saved approval or the file access
-changed since, it saves nothing and exits <code>1</code>. Run <code>coop approve --json</code> again to see the new
+nothing is pending any more, or the project&#39;s request, the saved approval, the file access, the
+dependencies or the MCP servers changed since, it saves nothing and exits <code>1</code>. One yes saves every
+part of the review. A terminal asks about each part on its own. Run <code>coop approve --json</code> again to see the new
 review. Pass <code>--case-exposure</code> to both commands or to neither.</p>
 <p>For the service rules offer, the second command writes the rules in <code>add</code> to <code>.agent/project.yaml</code>
 and approves them, as a yes in a terminal does. If anything else in <code>.agent/project.yaml</code> changed by

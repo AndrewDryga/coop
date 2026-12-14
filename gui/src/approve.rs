@@ -88,9 +88,13 @@ pub struct Review {
     pub done: Option<bool>,
 }
 
-/// The questions the two buttons answer. coop asks them in these words at a terminal.
+/// The questions the two buttons answer. coop asks them in these words at a terminal, one for each
+/// part of the review; the panel asks once when several wait.
 const QUESTION: &str = "Approve this access for new runs and running editor sessions?";
 const RULES_QUESTION: &str = "Add these rules and approve them for new runs and running editor sessions?";
+const USES_QUESTION: &str = "Approve these dependencies for coop up and new runs?";
+const MCP_QUESTION: &str = "Run these MCP servers in this project's boxes?";
+const ALL_QUESTION: &str = "Approve all of the above for this project?";
 
 impl Session {
     /// Reads the project's review with `coop approve --json` in `dir`, in the background.
@@ -151,8 +155,20 @@ impl Session {
             }
             let digest = state.doc.as_ref().and_then(|d| d.get("digest")).and_then(Value::as_str).unwrap_or("").to_string();
             if self.dir.is_empty() {
-                let rules = state.doc.as_ref().is_some_and(offers_rules);
-                state.after = vec![if rules { "Rules added and approved for new runs and running editor sessions" } else { "Approved for new runs and running editor sessions" }.into()];
+                let doc = state.doc.clone().unwrap_or_default();
+                state.after = if offers_rules(&doc) {
+                    vec!["Rules added and approved for new runs and running editor sessions".into()]
+                } else {
+                    asked(&doc)
+                        .iter()
+                        .map(|part| match *part {
+                            USES_QUESTION => "Dependencies approved",
+                            MCP_QUESTION => "MCP servers approved",
+                            _ => "Approved for new runs and running editor sessions",
+                        })
+                        .map(String::from)
+                        .collect()
+                };
                 state.done = Some(true);
                 return;
             }
@@ -175,6 +191,9 @@ impl Session {
                     .filter(|l| !l.is_empty())
                     .collect::<Vec<_>>()
             };
+            // A line for each part the yes saved, a ✓ or a ⚠ for hosts it left out. A blank line then
+            // comes before what coop says about the next review.
+            let saved = |text: &str| lines(text.trim_start_matches('\n').split("\n\n").next().unwrap_or(""));
             let mut state = shared.lock();
             state.saving = false;
             match out {
@@ -185,7 +204,11 @@ impl Session {
                     }
                     match next {
                         Some(doc) => {
-                            state.earlier.push(after.swap_remove(0));
+                            let done = saved(&stderr);
+                            if done.is_empty() {
+                                state.earlier.push(after.swap_remove(0));
+                            }
+                            state.earlier.extend(done);
                             state.doc = Some(doc);
                         }
                         None => {
@@ -251,7 +274,10 @@ impl Session {
             review.yes = "Add and approve";
             RULES_QUESTION
         } else {
-            QUESTION
+            match asked(doc).as_slice() {
+                [one] => *one,
+                _ => ALL_QUESTION,
+            }
         };
         if state.saving || state.done.is_some() {
             review.answered.push((question.into(), !state.declined));
@@ -268,6 +294,22 @@ pub const PROJECT_FILE: &str = ".agent/project.yaml";
 /// Whether a yes on this review saves anything.
 fn pending(doc: &Value) -> bool {
     doc.get("pending").and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// The terminal's question for each part of the review a yes saves, in the order coop saves them.
+fn asked(doc: &Value) -> Vec<&'static str> {
+    let has = |k: &str| doc.get(k).is_some_and(|v| !v.is_null() && v.as_array().is_none_or(|a| !a.is_empty()));
+    let mut parts = Vec::new();
+    if has("approve") || has("file_access") {
+        parts.push(QUESTION);
+    }
+    if has("uses") {
+        parts.push(USES_QUESTION);
+    }
+    if has("mcp") {
+        parts.push(MCP_QUESTION);
+    }
+    parts
 }
 
 /// Whether this review is coop's offer to add service rules, rather than access a file asks for.
@@ -406,6 +448,64 @@ fn parts(doc: &Value) -> Vec<Part> {
         .map(|p| Row { mark: '+', depth: 0, text: p.to_string() })
         .collect();
     parts.push(Part { title: "File access".into(), legend: "+ new".into(), rows: files });
+    // Dependencies and MCP servers as a terminal lists them, with coop's display text for anything a
+    // project file or a path could hide characters in.
+    let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let mut rows = Vec::new();
+    // Dependencies that do not resolve: no approval, but coop up refuses until they do.
+    let problem = s(doc, "uses_problem");
+    if !problem.is_empty() {
+        rows.push(Row { mark: ' ', depth: 0, text: problem });
+    }
+    for use_ in list(doc, "uses") {
+        rows.push(Row { mark: ' ', depth: 0, text: format!("{} · {}", s(&use_, "name"), s(&use_, "repo")) });
+        let at = s(&use_, "location_display");
+        rows.push(Row {
+            mark: ' ',
+            depth: 1,
+            text: match () {
+                _ if at.is_empty() => "not on this computer".into(),
+                _ if use_.get("remote").and_then(Value::as_bool).unwrap_or(false) => {
+                    format!("at {at} (outbound access to a remote dev server)")
+                }
+                _ => format!("at {at}"),
+            },
+        });
+        rows.push(Row { mark: ' ', depth: 1, text: format!("start {}, in loops {}", s(&use_, "start"), s(&use_, "in_loops")) });
+        let ports: Vec<String> = list(&use_, "ports")
+            .iter()
+            .map(|p| {
+                let n = |k: &str| p.get(k).and_then(Value::as_i64).unwrap_or(0);
+                format!("localhost:{} (port {})", n("host_port"), n("port"))
+            })
+            .collect();
+        if !ports.is_empty() {
+            rows.push(Row { mark: ' ', depth: 1, text: format!("ports {}", ports.join(", ")) });
+        }
+    }
+    parts.push(Part { title: "Dependencies".into(), legend: "uses:".into(), rows });
+    let mcp = doc.get("mcp").cloned().unwrap_or(Value::Null);
+    let mut rows = Vec::new();
+    for server in list(&mcp, "servers") {
+        rows.push(Row { mark: ' ', depth: 0, text: format!("{} · {}", s(&server, "name"), s(&server, "command_line")) });
+        rows.extend(list(&server, "env_display").iter().filter_map(Value::as_str).map(|e| Row { mark: ' ', depth: 1, text: format!("env {e}") }));
+        let instead = match s(&server, "skipped").as_str() {
+            "shared" => "Skipped: your mcp.json has a server with this name, which runs instead.",
+            "agent" => "Skipped: your Codex, Grok or Antigravity config has a server with this name, which runs instead.",
+            _ => "",
+        };
+        if !instead.is_empty() {
+            rows.push(Row { mark: ' ', depth: 1, text: instead.into() });
+        }
+    }
+    if mcp.get("replaces_agent_servers").and_then(Value::as_bool).unwrap_or(false) {
+        rows.push(Row {
+            mark: ' ',
+            depth: 0,
+            text: "The MCP servers in your Codex, Grok and Antigravity config are not used in this project's boxes.".into(),
+        });
+    }
+    parts.push(Part { title: "MCP servers".into(), legend: "mcp:".into(), rows });
     if let Some(offer) = doc.get("service_rules") {
         let ports = |r: &Value| -> Vec<String> {
             r.get("ports").and_then(Value::as_array).map(|p| p.iter().filter_map(Value::as_i64).map(|p| p.to_string()).collect()).unwrap_or_default()
@@ -524,6 +624,11 @@ mod tests {
     /// A fake coop that saves an access review, then offers the service rules, and is slow to read
     /// the second review: the window the panel's buttons must stay away in.
     fn fake_coop(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        fake_coop_saying(name, r"✓ Approved for new runs and running editor sessions\n✓ MCP servers approved\n\n⚠ Services need network rules\n")
+    }
+
+    /// The same, where the save prints `said` (printf's format) on stderr.
+    fn fake_coop_saying(name: &str, said: &str) -> (std::path::PathBuf, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("coop-gui-approve-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -535,12 +640,12 @@ mod tests {
 d=$(dirname "$0")
 case "$*" in
   "approve --json") if [ -f "$d/saved" ]; then sleep 1; cat "$d/offer.json"; else cat "$d/access.json"; fi ;;
-  "approve --digest d1 --yes") touch "$d/saved"; echo "✓ Approved for new runs and running editor sessions" >&2 ;;
+  "approve --digest d1 --yes") touch "$d/saved"; printf 'SAID' >&2 ;;
   *) echo "unexpected: $*" >&2; exit 2 ;;
 esac
 "#;
         let program = dir.join("coop");
-        std::fs::write(&program, script).unwrap();
+        std::fs::write(&program, script.replace("SAID", said)).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         (dir, program)
     }
@@ -570,8 +675,81 @@ esac
         });
         assert_eq!(next.question.as_deref(), Some(RULES_QUESTION));
         assert_eq!(next.yes, "Add and approve");
-        assert_eq!(next.earlier, ["Approved for new runs and running editor sessions"]);
+        assert_eq!(next.earlier, ["Approved for new runs and running editor sessions", "MCP servers approved"]);
+        assert!(next.parts.iter().any(|p| p.title.starts_with("Rules to add")), "the next review is the offer");
         assert!(next.after.is_empty() && next.answered.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn dependencies(network: bool) -> Value {
+        let mut doc = json!({"version": 2, "project": "/p", "pending": true, "digest": "ab",
+            "uses": [{"name": "api", "repo": "github.com/acme/api", "location": "/src/\u{202e}ipa", "location_display": "/src/\\u202Eipa",
+                "start": "never", "in_loops": "shared", "ports": [{"host_port": 41000, "port": 5173}]}],
+            "mcp": {"servers": [{"name": "db", "command": "db-mcp", "args": ["a b"], "command_line": "db-mcp 'a b'",
+                "env_display": ["TOKEN_FILE=/run/t"], "skipped": "shared"}], "replaces_agent_servers": true}});
+        if network {
+            doc["approve"] = json!({"mode": "filtered", "rules": []});
+        }
+        doc
+    }
+
+    #[test]
+    fn mcp_servers_and_dependencies_show_as_a_terminal_lists_them_and_one_yes_saves_both() {
+        let review = Session::simulated("p", Some(dependencies(false))).review();
+        assert_eq!((review.question.as_deref(), review.yes), (Some(ALL_QUESTION), "Approve"));
+        let rows = |title: &str| -> Vec<(usize, String)> {
+            review.parts.iter().find(|p| p.title == title).unwrap().rows.iter().map(|r| (r.depth, r.text.clone())).collect()
+        };
+        // coop's display text, never the raw location with its hidden character.
+        let want: Vec<(usize, String)> = vec![
+            (0, "api · github.com/acme/api".into()),
+            (1, "at /src/\\u202Eipa".into()),
+            (1, "start never, in loops shared".into()),
+            (1, "ports localhost:41000 (port 5173)".into()),
+        ];
+        assert_eq!(rows("Dependencies"), want);
+        let want: Vec<(usize, String)> = vec![
+            (0, "db · db-mcp 'a b'".into()),
+            (1, "env TOKEN_FILE=/run/t".into()),
+            (1, "Skipped: your mcp.json has a server with this name, which runs instead.".into()),
+            (0, "The MCP servers in your Codex, Grok and Antigravity config are not used in this project's boxes.".into()),
+        ];
+        assert_eq!(rows("MCP servers"), want);
+        let session = Session::simulated("p", Some(dependencies(true)));
+        session.answer(true);
+        assert_eq!(session.review().after, ["Approved for new runs and running editor sessions", "Dependencies approved", "MCP servers approved"]);
+    }
+
+    #[test]
+    fn a_dependency_that_does_not_resolve_is_shown_with_the_review() {
+        let mut doc = dependencies(true);
+        doc.as_object_mut().unwrap().remove("uses");
+        doc["uses_problem"] = "uses.api: no checkout of github.com/acme/api on this computer".into();
+        let review = Session::simulated("p", Some(doc)).review();
+        let rows: Vec<&str> = review.parts.iter().find(|p| p.title == "Dependencies").unwrap().rows.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(rows, ["uses.api: no checkout of github.com/acme/api on this computer"]);
+        assert_eq!(review.question.as_deref(), Some(ALL_QUESTION));
+    }
+
+    #[test]
+    fn a_review_of_one_part_asks_the_terminal_s_question() {
+        let mut doc = dependencies(false);
+        doc.as_object_mut().unwrap().remove("uses");
+        assert_eq!(Session::simulated("p", Some(doc.clone())).review().question.as_deref(), Some(MCP_QUESTION));
+        doc.as_object_mut().unwrap().remove("mcp");
+        doc["uses"] = dependencies(false)["uses"].clone();
+        assert_eq!(Session::simulated("p", Some(doc)).review().question.as_deref(), Some(USES_QUESTION));
+    }
+
+    #[test]
+    fn a_save_that_left_a_host_out_says_so_above_the_next_review() {
+        let said = r"⚠ Approved, except SSH to git.example.com:22, which needs a key\n✓ MCP servers approved\n\n⚠ Services need network rules\n";
+        let (dir, program) = fake_coop_saying("left-out", said);
+        let session = Session::start_with("p", dir.to_str().unwrap(), program);
+        wait_for(&session, |r| r.question.as_deref() == Some(QUESTION));
+        session.answer(true);
+        let next = wait_for(&session, |r| r.question.is_some() && r.question.as_deref() != Some(QUESTION));
+        assert_eq!(next.earlier, ["⚠ Approved, except SSH to git.example.com:22, which needs a key", "MCP servers approved"]);
         let _ = std::fs::remove_dir_all(dir);
     }
 

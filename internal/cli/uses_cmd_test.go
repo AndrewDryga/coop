@@ -15,13 +15,12 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-// Without a terminal, pending dependencies fail coop approve, and the refusal offers no program
-// path, since coop approve --json does not review them.
+// Without a terminal, pending dependencies fail coop approve, and the refusal names the program path.
 func TestApproveWithoutTerminalRefusesPendingUses(t *testing.T) {
 	consumer, _ := usesPair(t, webUsesAPI)
 	a := &app{cfg: &config.Config{RepoOverride: consumer}}
 	code, err := a.approveWithoutTerminal(false)
-	if code != 1 || err == nil || !strings.Contains(err.Error(), "needs your confirmation in a terminal") || strings.Contains(err.Error(), "--json") {
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "needs your confirmation in a terminal") || !strings.Contains(err.Error(), "coop approve --json") {
 		t.Fatalf("pending uses = %d, %v", code, err)
 	}
 }

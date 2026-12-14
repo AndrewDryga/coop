@@ -10712,14 +10712,10 @@ impl Shell {
             let (parts, number, wants): (Vec<(u32, Hsla)>, u32, bool) = match page {
                 Page::Overview => (Vec::new(), 0, false),
                 Page::Network => {
-                    // Network access a project asks for and nobody has approved yet: its agents
-                    // do not start until someone does, so the page that approves it says so.
-                    let asks = w
-                        .projects
-                        .iter()
-                        .filter(|p| self.scope.has_project(&p.name))
-                        .filter(|p| p.policy.as_ref().is_some_and(|policy| policy.pending.is_some()))
-                        .count();
+                    // Settings nobody has approved yet: the network access holds new runs, the
+                    // MCP servers and dependencies hold what they serve. The page that approves them
+                    // says so.
+                    let asks = w.projects.iter().filter(|p| self.scope.has_project(&p.name)).filter(|p| p.waits_for_approval()).count();
                     if asks > 0 {
                         figure = "Approve".into();
                     }
