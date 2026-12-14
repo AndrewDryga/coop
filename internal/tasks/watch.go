@@ -713,7 +713,7 @@ func tasksWatchFrame(board boardRead, spin, width, height int) []string {
 	var tail []string
 	var shown []int
 	for limit := tailLimit; ; limit = 1 {
-		tail = boardTail(board, width, limit)
+		tail = boardTail(p, board, width, limit)
 		budget := -1 // a pipe has no height to fill
 		if height > 0 {
 			budget = max(height-len(out)-len(tail), 0)
@@ -732,10 +732,27 @@ func tasksWatchFrame(board boardRead, spin, width, height int) []string {
 	out = append(out, tail...)
 	if height > 0 && len(out) > height {
 		// Even the header and the forks and problems under the sections do not fit: cut the bottom
-		// rather than scroll the header away.
-		out = out[:height]
+		// rather than scroll the header away, and count what the cut left out.
+		if height == 1 {
+			return out[:1]
+		}
+		cut := len(out) - height + 1
+		out = append(out[:height-1], moreLine(p, cut, "lines", "coop tasks watch | less", width))
 	}
 	return out
+}
+
+// moreLine stands for n items a list leaves out and names the command that lists them all:
+// "  + 12 more · coop tasks ls --todo". On a terminal too narrow for the whole line, what the items
+// share goes first, then the command; the count stays.
+func moreLine(p ui.Palette, n int, what, command string, width int) string {
+	line := fmt.Sprintf("  + %d more", n)
+	for _, full := range []string{strings.TrimRight(line+" "+what, " ") + " · " + command, line + " · " + command} {
+		if len([]rune(full)) <= width-1 {
+			return p.Dim(full)
+		}
+	}
+	return p.Dim(line)
 }
 
 // liveFrame is the live board for a terminal of termHeight rows: the board, then a blank line and
@@ -756,7 +773,7 @@ const tailLimit = 4
 // boardTail is what follows the sections: a fork with no row on the board (cleaning up, or between
 // tasks) gets a line of its own, and so does each problem the snapshot found. Each list takes at
 // most limit lines, the last of them counting the rest.
-func boardTail(board boardRead, width, limit int) []string {
+func boardTail(p ui.Palette, board boardRead, width, limit int) []string {
 	onBoard := map[string]bool{}
 	for _, m := range board.merged {
 		if m.fork != "" && m.State != StateTodo && m.State != StateDone {
@@ -796,7 +813,7 @@ func boardTail(board boardRead, width, limit int) []string {
 		out = append(out, "  "+fork.Name+" · "+state)
 	}
 	if more := len(visibleForks) - forksShown; more > 0 {
-		out = append(out, fmt.Sprintf("  + %d more forks", more))
+		out = append(out, moreLine(p, more, "forks", "coop fork ls", width))
 	}
 	if problems := board.snapshot.Problems; len(problems) > 0 {
 		out = append(out, "", "problems")
@@ -805,7 +822,7 @@ func boardTail(board boardRead, width, limit int) []string {
 			out = append(out, "  "+truncate(oneLineTitle(problem), width-3))
 		}
 		if more := len(problems) - n; more > 0 {
-			out = append(out, fmt.Sprintf("  + %d more problems", more))
+			out = append(out, moreLine(p, more, "problems", "coop tasks watch --json", width))
 		}
 	}
 	return out
@@ -1345,15 +1362,16 @@ func sectionShown(sections []watchSection, budget int) []int {
 	return shown
 }
 
-// listSection is a section whose rows show in order, then how many more there are.
-func listSection(p ui.Palette, kind boardSection, header string, rows [][]string) watchSection {
+// listSection is a section whose rows show in order, then how many more there are and the command
+// that lists them.
+func listSection(p ui.Palette, kind boardSection, header string, rows [][]string, command string, width int) watchSection {
 	return watchSection{kind: kind, total: len(rows), render: func(shown int) []string {
 		out := []string{header}
 		for _, row := range rows[:shown] {
 			out = append(out, row...)
 		}
 		if more := len(rows) - shown; more > 0 {
-			out = append(out, p.Dim(fmt.Sprintf("  + %d more", more)))
+			out = append(out, moreLine(p, more, "", command, width))
 		}
 		return out
 	}}
@@ -1379,10 +1397,13 @@ func fixPhrase(verb string, n int) string {
 	return "to " + verb + ", run:"
 }
 
+// stoppedCommand lists every stopped task: they are all in progress.
+const stoppedCommand = "coop tasks ls --in-progress"
+
 // stoppedSection groups stopped tasks by the commands that move them on. Every group shows at least
 // one row while there is room for one each, the first groups then fill first; a group's rows that
 // do not fit read as "+ N more" and what they share. Groups are set apart by one blank line.
-func stoppedSection(p ui.Palette, groups []*stopGroup) watchSection {
+func stoppedSection(p ui.Palette, groups []*stopGroup, width int) watchSection {
 	total := 0
 	for _, g := range groups {
 		total += len(g.rows)
@@ -1415,7 +1436,7 @@ func stoppedSection(p ui.Palette, groups []*stopGroup) watchSection {
 				out = append(out, row...)
 			}
 			if more := len(g.rows) - take[i]; more > 0 {
-				out = append(out, p.Dim(strings.TrimRight(fmt.Sprintf("  + %d more %s", more, g.others), " ")))
+				out = append(out, moreLine(p, more, g.others, stoppedCommand, width))
 			}
 			out = append(out, g.failure...)
 			out = append(out, g.fix(len(g.rows))...)
@@ -1424,7 +1445,7 @@ func stoppedSection(p ui.Palette, groups []*stopGroup) watchSection {
 			if len(out) > 1 { // set apart from the groups shown above it
 				out = append(out, "")
 			}
-			out = append(out, p.Dim(fmt.Sprintf("  + %d more", hidden)))
+			out = append(out, moreLine(p, hidden, "", stoppedCommand, width))
 		}
 		return out
 	}}
@@ -1678,10 +1699,10 @@ func boardSections(p ui.Palette, merged []mergedTask, merges []forkMerge, spin, 
 
 	var sections []watchSection
 	if len(now) > 0 {
-		sections = append(sections, listSection(p, sectionNow, fmt.Sprintf("Now (%d)", len(now)), now))
+		sections = append(sections, listSection(p, sectionNow, fmt.Sprintf("Now (%d)", len(now)), now, "coop tasks ls --in-progress", width))
 	}
 	if len(stopped) > 0 {
-		sections = append(sections, stoppedSection(p, stopped))
+		sections = append(sections, stoppedSection(p, stopped, width))
 	}
 	if len(needsYou) > 0 {
 		// Newest first, as the ages read; a row whose age is unknown goes last.
@@ -1697,10 +1718,10 @@ func boardSections(p ui.Palette, merged []mergedTask, merges []forkMerge, spin, 
 		for i, row := range needsYou {
 			rows[i] = row.lines
 		}
-		sections = append(sections, listSection(p, sectionNeedsYou, header, rows))
+		sections = append(sections, listSection(p, sectionNeedsYou, header, rows, "coop tasks ls --blocked", width))
 	}
 	if len(upNext) > 0 {
-		sections = append(sections, listSection(p, sectionUpNext, fmt.Sprintf("Up next (%d)", len(upNext)), upNext))
+		sections = append(sections, listSection(p, sectionUpNext, fmt.Sprintf("Up next (%d)", len(upNext)), upNext, "coop tasks ls --todo", width))
 	}
 	return sections
 }

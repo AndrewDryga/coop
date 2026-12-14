@@ -152,7 +152,7 @@ func TestTaskWatchBoardMatchesTheApprovedLayout(t *testing.T) {
 		"  ○ Keep template placeholders out of a completed task's state.md and log.md",
 		"  ○ Keep the loop running when a review subject left the archive",
 		"  ○ Later work",
-		"  + 29 more",
+		"  + 29 more · coop tasks ls --todo",
 	}
 	got := tasksWatchFrame(boardRead{sources: []watchSource{{label: ".agent/tasks"}}, merged: merged}, 1, 120, 0)
 	if !reflect.DeepEqual(got, want) {
@@ -431,7 +431,7 @@ func TestTaskWatchCapsTheListsNeverTheWork(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"Ask 2\n    decision pending\n  + 3 more\n", "Todo 2\n  + 3 more"} {
+	for _, want := range []string{"Ask 2\n    decision pending\n  + 3 more · coop tasks ls --blocked\n", "Todo 2\n  + 3 more · coop tasks ls --todo"} {
 		if !strings.Contains(board, want) {
 			t.Errorf("board is missing %q:\n%s", want, board)
 		}
@@ -1429,7 +1429,7 @@ func TestTaskWatchGroupsStoppedTasksByTheirFix(t *testing.T) {
 		"    3/3 · worker gone 4d ago",
 		"  ✕ Verify interrupted log sends across packaged app restart",
 		"    3/3 · worker gone 4d ago",
-		"  + 8 more with no worker",
+		"  + 8 more with no worker · coop tasks ls --in-progress",
 		"    to resume them, run: coop loop",
 		"",
 		"  ✕ Build subscriptions and competitive bot features",
@@ -1484,7 +1484,7 @@ func TestTaskWatchLiveFrameFitsTheTerminal(t *testing.T) {
 		if !strings.HasPrefix(frame[0], "6 todo · 1 working · 11 stopped") || frame[len(frame)-1] != watchExitFooter || !strings.Contains(board, "Now (1)\n  ") || !strings.Contains(board, " Busy\n") {
 			t.Errorf("height %d lost the header, Now or the footer:\n%s", height, board)
 		}
-		if height == 24 && (!strings.Contains(board, "more with no worker\n    to resume them, run: coop loop") || strings.Contains(board, "Stopped (11)\n\n")) {
+		if height == 24 && (!strings.Contains(board, "more with no worker · coop tasks ls --in-progress\n    to resume them, run: coop loop") || strings.Contains(board, "Stopped (11)\n\n")) {
 			t.Errorf("height %d: stopped group =\n%s", height, board)
 		}
 	}
@@ -1529,29 +1529,29 @@ func TestTaskWatchFitsSmallTerminals(t *testing.T) {
 			"    0/1 · qa3 · claim held by a session that has ended",
 			"    to free it, run: coop tasks release 2026-11-06-gone-one",
 			"",
-			"  + 2 more",
+			"  + 2 more · coop tasks ls --in-progress",
 			"",
 			"Needs you (4) · answer them: coop tasks decisions -i",
 			"  ⚑ Ask four",
 			"    decision pending for 1h",
-			"  + 3 more",
+			"  + 3 more · coop tasks ls --blocked",
 			"",
 			"Up next (7)",
 			"  ○ Up alpha",
 			"  ○ Up bravo",
-			"  + 5 more",
+			"  + 5 more · coop tasks ls --todo",
 		}},
 		{16, []string{
-			"  + 3 more",
+			"  + 3 more · coop tasks ls --in-progress",
 			"",
 			"Needs you (4) · answer them: coop tasks decisions -i",
-			"  + 4 more",
+			"  + 4 more · coop tasks ls --blocked",
 			"",
 			"Up next (7)",
-			"  + 7 more",
+			"  + 7 more · coop tasks ls --todo",
 		}},
 		{12, []string{
-			"  + 3 more",
+			"  + 3 more · coop tasks ls --in-progress",
 		}},
 	} {
 		frame, final := liveFrame(boardRead{merged: merged}, 1, 80, tc.rows)
@@ -1803,8 +1803,8 @@ func TestTaskWatchCapsTheForksAndProblemsUnderTheSections(t *testing.T) {
 	for _, want := range []string{
 		"Needs you (4) · answer them: coop tasks decisions -i\n  ⚑ Ask",
 		"Up next (4)\n",
-		"forks\n  fork-00 · detached loop running\n  fork-01 · detached loop running\n  fork-02 · detached loop running\n  + 27 more forks",
-		"problems\n  problem 0\n  problem 1\n  problem 2\n  + 3 more problems",
+		"forks\n  fork-00 · detached loop running\n  fork-01 · detached loop running\n  fork-02 · detached loop running\n  + 27 more forks · coop fork ls",
+		"problems\n  problem 0\n  problem 1\n  problem 2\n  + 3 more problems · coop tasks watch --json",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("40 rows: board is missing %q:\n%s", want, joined)
@@ -1822,5 +1822,38 @@ func TestTaskWatchCapsTheForksAndProblemsUnderTheSections(t *testing.T) {
 	joined = strings.Join(tasksWatchFrame(board, 0, 80, 0), "\n")
 	if !strings.Contains(joined, "  fork-03 · detached loop running\n\nproblems\n  problem 0") || strings.Contains(joined, "more forks") {
 		t.Errorf("a few forks should all show:\n%s", joined)
+	}
+}
+
+// Every line that stands for rows a list leaves out names the command that lists them all, and
+// still fits the terminal: what the rows share goes first, then the command, never the count. A
+// board cut at the bottom of the terminal says how many lines the cut left out.
+func TestTaskWatchMoreLinesNameTheCommandThatListsTheRest(t *testing.T) {
+	for _, tc := range []struct {
+		width int
+		want  string
+	}{
+		{120, "  + 8 more with no worker · coop tasks ls --in-progress"},
+		{50, "  + 8 more · coop tasks ls --in-progress"},
+		{30, "  + 8 more"},
+	} {
+		got := moreLine(ui.Palette{}, 8, "with no worker", "coop tasks ls --in-progress", tc.width)
+		if got != tc.want || len([]rune(got)) > tc.width-1 {
+			t.Errorf("width %d: %q, want %q", tc.width, got, tc.want)
+		}
+	}
+
+	var sources []watchSource
+	for i := range 12 {
+		sources = append(sources, watchSource{label: fmt.Sprintf("queue-%02d", i)})
+	}
+	board := boardRead{sources: sources, merged: []mergedTask{{Item: Item{ID: "ask", Title: "Ask", State: StateBlocked}}}}
+	frame := tasksWatchFrame(board, 0, 80, 8)
+	if len(frame) != 8 || frame[6] != sourceLine(ui.Palette{}, "queue-05", 8, TaskCounts{}) ||
+		frame[7] != "  + 6 more lines · coop tasks watch | less" {
+		t.Errorf("a board cut at 8 rows =\n%s\nwant seven lines, then the count of the rest", strings.Join(frame, "\n"))
+	}
+	if frame := tasksWatchFrame(board, 0, 80, 1); len(frame) != 1 {
+		t.Errorf("a one-row board = %q, want the header alone", frame)
 	}
 }
