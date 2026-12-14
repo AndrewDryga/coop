@@ -1584,17 +1584,34 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         "a comma in the label field adds the label, in the form a header holds",
         labels_of(cx, "Store API keys hashed").contains(&"needs-design".to_string()),
     );
+    let held = |cx: &mut gpui::AsyncApp, words: &str| {
+        window.update(cx, |shell, _, cx| shell.doc_reader_texts(cx).iter().any(|text| text.contains(words))).unwrap_or(false)
+    };
+    // An invisible window draws only when asked, and a frame is what makes the fields.
+    let draw = |cx: &mut gpui::AsyncApp| {
+        let _ = cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx));
+    };
+    draw(cx);
+    check("an open decision's text is held by fields it can be selected and copied from", held(cx, "A hashed key cannot be shown again"));
     let _ = window.update(cx, |shell, _, cx| {
         shell.label_input.update(cx, |i, cx| i.set_text("half", cx));
         shell.open_task_titled("Lock a closed", cx);
     });
     let left = window.update(cx, |shell, _, cx| shell.label_input.read(cx).text()).unwrap_or_default();
     check("opening another task empties the label field", left.is_empty());
+    cx.background_executor().timer(Duration::from_millis(200)).await;
+    draw(cx);
+    check(
+        "a task's description is held by such fields, and the task shown before has none left",
+        held(cx, "does not do this today") && !held(cx, "A hashed key cannot be shown again"),
+    );
     let _ = window.update(cx, |shell, _, cx| {
         shell.put_label("billing".into(), cx);
         shell.remove_label("billing", cx);
         shell.close_task(cx);
     });
+    let kept = window.update(cx, |shell, _, cx| shell.doc_reader_texts(cx).len()).unwrap_or(1);
+    check("closing the task drops the fields that held its text", kept == 0);
     check("a label taken off a task is gone", !labels_of(cx, "Lock a closed").contains(&"billing".to_string()));
     key(cx, "cmd-1");
     click(cx, 100.0, 424.0);

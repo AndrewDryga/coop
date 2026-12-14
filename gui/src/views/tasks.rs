@@ -142,13 +142,53 @@ fn task_facts(text: &str) -> Option<Div> {
     any.then_some(row)
 }
 
-fn prose(text: &str) -> Div {
-    prose_under(text, false)
+/// One document of a task as it is drawn: each run of its text sits in a field of its own, so it
+/// can be selected and copied as an agent's message can. `slot` tells the document from every
+/// other one, and `next` counts the runs, so a run keeps its field from one frame to the next.
+struct Doc<'a> {
+    shell: &'a Shell,
+    kind: usize,
+    slot: usize,
+    next: std::cell::Cell<usize>,
+}
+
+impl<'a> Doc<'a> {
+    /// A document of the open task: `part` is which one, such as its description.
+    fn of_task(shell: &'a Shell, project: &str, id: &str, part: &str) -> Self {
+        shell.keep_doc_readers(project, id);
+        Doc { shell, kind: crate::ui::DOC_READERS, slot: Self::slot(&(project, id, part)), next: Default::default() }
+    }
+
+    /// A note in a conversation, which stays as long as the conversation's own messages do.
+    fn of_note(shell: &'a Shell, thread: usize, ix: usize) -> Self {
+        Doc { shell, kind: crate::ui::NOTE_READERS, slot: Self::slot(&(thread, ix)), next: Default::default() }
+    }
+
+    fn slot(of: &impl std::hash::Hash) -> usize {
+        use std::hash::Hasher;
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        of.hash(&mut hash);
+        hash.finish() as usize
+    }
+
+    fn read(&self, rich: &crate::markdown::Rich, cx: &mut Context<Shell>) -> gpui::Entity<crate::input::TextInput> {
+        let at = self.next.replace(self.next.get() + 1);
+        self.shell.reader((self.kind, self.slot, at), rich, cx)
+    }
+
+    /// A line of a task file with its marks taken out and what they marked set apart.
+    fn marked(&self, s: &str, cx: &mut Context<Shell>) -> gpui::Entity<crate::input::TextInput> {
+        self.read(&crate::markdown::line(s), cx)
+    }
+}
+
+fn prose(text: &str, doc: &Doc, cx: &mut Context<Shell>) -> Div {
+    prose_under(text, false, doc, cx)
 }
 
 /// `prose` for a task.md, whose "# Title" line repeats the title the panel already shows.
-fn task_prose(text: &str) -> Div {
-    prose_under(text, true)
+fn task_prose(text: &str, doc: &Doc, cx: &mut Context<Shell>) -> Div {
+    prose_under(text, true, doc, cx)
 }
 
 /// Whether a line starts something of its own, so it cannot carry on the line before it.
@@ -183,17 +223,17 @@ fn stacks(key: &str, value: &str) -> bool {
     key.chars().count() > 12 || value.chars().count() > 60
 }
 
-fn prose_under(text: &str, skip_title: bool) -> Div {
+fn prose_under(text: &str, skip_title: bool, doc: &Doc, cx: &mut Context<Shell>) -> Div {
     let text = &readable(text);
     let mut first_heading = true;
     let mut out = div().flex().flex_col();
     let mut para = String::new();
-    let flush = |out: Div, para: &mut String| {
+    let flush = |out: Div, para: &mut String, cx: &mut Context<Shell>| {
         if para.is_empty() {
             return out;
         }
         let p = std::mem::take(para);
-        out.child(div().mt(px(8.)).text_color(theme::body()).line_height(relative(1.6)).child(marked(&p)))
+        out.child(div().mt(px(8.)).text_color(theme::body()).line_height(relative(1.6)).child(doc.marked(&p, cx)))
     };
     let mut code = false;
     let all: Vec<&str> = text.lines().collect();
@@ -215,7 +255,7 @@ fn prose_under(text: &str, skip_title: bool) -> Div {
         let line = all[i].trim_end();
         i += 1;
         if line.trim_start().starts_with("```") {
-            out = flush(out, &mut para);
+            out = flush(out, &mut para, cx);
             code = !code;
             continue;
         }
@@ -228,14 +268,14 @@ fn prose_under(text: &str, skip_title: bool) -> Div {
                     .font_family(MONO)
                     .text_size(px(12.))
                     .text_color(theme::body())
-                    .child(line.to_string()),
+                    .child(doc.read(&crate::markdown::Rich::plain(line), cx)),
             );
             continue;
         }
         let trimmed = line.trim_start();
         // A table and a quote are drawn as an agent's reply draws them.
         if trimmed.contains('|') && all.get(i).is_some_and(|next| crate::markdown::is_table_rule(next)) {
-            out = flush(out, &mut para);
+            out = flush(out, &mut para, cx);
             let from = i - 1;
             while i < all.len() && all[i].contains('|') {
                 i += 1;
@@ -248,7 +288,7 @@ fn prose_under(text: &str, skip_title: bool) -> Div {
             continue;
         }
         if let Some(first) = trimmed.strip_prefix('>') {
-            out = flush(out, &mut para);
+            out = flush(out, &mut para, cx);
             let mut quote = first.trim().to_string();
             while i < all.len() && all[i].trim_start().starts_with('>') {
                 quote.push(' ');
@@ -261,52 +301,52 @@ fn prose_under(text: &str, skip_title: bool) -> Div {
                     .flex()
                     .gap(px(11.))
                     .child(div().w(px(3.)).flex_none().rounded(px(2.)).bg(theme::white(0.16)))
-                    .child(div().flex_1().min_w_0().line_height(relative(1.6)).text_color(theme::muted()).child(marked(&quote))),
+                    .child(div().flex_1().min_w_0().line_height(relative(1.6)).text_color(theme::muted()).child(doc.marked(&quote, cx))),
             );
             continue;
         }
         if trimmed.is_empty() {
-            out = flush(out, &mut para);
+            out = flush(out, &mut para, cx);
         } else if let Some(h) = trimmed.strip_prefix("# ") {
-            out = flush(out, &mut para);
+            out = flush(out, &mut para, cx);
             // The file's first heading is the task's title, which the panel shows above already.
             if skip_title && std::mem::take(&mut first_heading) {
                 continue;
             }
-            out = out
-                .child(div().mt(px(6.)).text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(marked(h)));
+            let h = doc.marked(h, cx);
+            out = out.child(div().mt(px(6.)).text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(h));
         } else if let Some(h) = trimmed.strip_prefix("## ").or_else(|| trimmed.strip_prefix("### ")) {
-            out = flush(out, &mut para);
-            out = out
-                .child(div().mt(px(18.)).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(marked(h)));
+            out = flush(out, &mut para, cx);
+            let h = doc.marked(h, cx);
+            out = out.child(div().mt(px(18.)).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(h));
         } else if let Some(rest) = trimmed.strip_prefix("- [x] ").or_else(|| trimmed.strip_prefix("- [X] ")) {
-            out = flush(out, &mut para);
-            out = out.child(check(true, &carried(rest, &all, &mut i)));
+            out = flush(out, &mut para, cx);
+            out = out.child(check(true, &carried(rest, &all, &mut i), doc, cx));
         } else if let Some(rest) = trimmed.strip_prefix("- [ ] ") {
-            out = flush(out, &mut para);
-            out = out.child(check(false, &carried(rest, &all, &mut i)));
+            out = flush(out, &mut para, cx);
+            out = out.child(check(false, &carried(rest, &all, &mut i), doc, cx));
         } else if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
-            out = flush(out, &mut para);
-            out = out.child(bullet(&carried(rest, &all, &mut i)));
+            out = flush(out, &mut para, cx);
+            out = out.child(bullet(&carried(rest, &all, &mut i), doc, cx));
         } else if let Some(heading) = trimmed.strip_suffix(':').filter(|h| h.len() < 40 && !h.contains(": ")) {
             // A line that is only "Options:" heads what follows.
-            out = flush(out, &mut para);
+            out = flush(out, &mut para, cx);
             out = out.child(
                 div()
                     .mt(px(14.))
                     .text_size(px(12.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::muted())
-                    .child(marked(heading.trim_matches('*'))),
+                    .child(doc.marked(heading.trim_matches('*'), cx)),
             );
         } else if let Some((key, value, bold)) = field_of(trimmed) {
             if !bold && !para.is_empty() {
                 // "Comment: …" on the line after its sentence: its own line of text, not a label.
-                out = flush(out, &mut para);
+                out = flush(out, &mut para, cx);
                 para.push_str(trimmed);
                 continue;
             }
-            out = flush(out, &mut para);
+            out = flush(out, &mut para, cx);
             // A short fact sits beside its key. Anything longer goes under it, at full width, so
             // "Context", "Acceptance criteria" and "Approach" read the same way.
             let value = carried(&value, &all, &mut i);
@@ -319,10 +359,13 @@ fn prose_under(text: &str, skip_title: bool) -> Div {
             let stacked = stacked || item.is_some();
             let label = div().flex_none().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(key.to_string());
             out = if stacked {
-                out.child(label.mt(px(14.))).when(!value.is_empty(), |d| {
-                    d.child(div().mt(px(4.)).text_color(theme::body()).line_height(relative(1.6)).child(marked(&value)))
-                })
-                .when_some(item, |d, item| d.child(bullet(&item)))
+                let value = (!value.is_empty()).then(|| doc.marked(&value, cx));
+                let item = item.map(|item| bullet(&item, doc, cx));
+                out.child(label.mt(px(14.)))
+                    .when_some(value, |d, value| {
+                        d.child(div().mt(px(4.)).text_color(theme::body()).line_height(relative(1.6)).child(value))
+                    })
+                    .when_some(item, |d, item| d.child(item))
             } else {
                 out.child(
                     div()
@@ -331,7 +374,7 @@ fn prose_under(text: &str, skip_title: bool) -> Div {
                         .items_baseline()
                         .gap(px(10.))
                         .child(label.w(px(96.)))
-                        .child(div().flex_1().min_w_0().text_color(theme::body()).line_height(relative(1.5)).child(marked(&value))),
+                        .child(div().flex_1().min_w_0().text_color(theme::body()).line_height(relative(1.5)).child(doc.marked(&value, cx))),
                 )
             };
         } else {
@@ -341,28 +384,24 @@ fn prose_under(text: &str, skip_title: bool) -> Div {
             para.push_str(trimmed);
         }
     }
-    flush(out, &mut para)
+    flush(out, &mut para, cx)
 }
 
-/// A line of a task file with its marks taken out and what they marked set apart.
-fn marked(s: &str) -> gpui::StyledText {
-    styled(&crate::markdown::line(s))
-}
 
-fn bullet(text: &str) -> Div {
+fn bullet(text: &str, doc: &Doc, cx: &mut Context<Shell>) -> Div {
     div()
         .mt(px(6.))
         .flex()
         .gap(px(9.))
         .child(div().mt(px(8.)).size(px(4.)).flex_none().rounded(px(2.)).bg(theme::white(0.35)))
-        .child(div().flex_1().min_w_0().text_color(theme::body()).line_height(relative(1.6)).child(marked(text)))
+        .child(div().flex_1().min_w_0().text_color(theme::body()).line_height(relative(1.6)).child(doc.marked(text, cx)))
 }
 
 fn clean(s: &str) -> String {
     s.replace("**", "").replace('`', "")
 }
 
-fn check(done: bool, text: &str) -> Div {
+fn check(done: bool, text: &str, doc: &Doc, cx: &mut Context<Shell>) -> Div {
     div()
         .mt(px(7.))
         .flex()
@@ -385,7 +424,7 @@ fn check(done: bool, text: &str) -> Div {
                 .min_w_0()
                 .line_height(relative(1.5))
                 .text_color(if done { theme::muted() } else { theme::body() })
-                .child(marked(text)),
+                .child(doc.marked(text, cx)),
         )
 }
 
@@ -815,7 +854,8 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                                 (_, d) => d.map(OpenDecision::label).unwrap_or_else(|| "Needs your answer".into()),
                                             }),
                                     )
-                                    .child(div().mt(px(4.)).child(prose(&{
+                                    .child(div().mt(px(4.)).child(prose(
+                                        &{
                                         // The answer goes under "Resolution": while it is empty the field below stands for it.
                                         let text = readable(&docs.decision);
                                         let kept: Vec<&str> = text.trim_end().lines().collect();
@@ -826,7 +866,10 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                             })
                                             .unwrap_or_default();
                                         if last == "Resolution" { kept[..kept.len() - 1].join("\n") } else { text }
-                                    })))
+                                        },
+                                        &Doc::of_task(shell, &project.name, &t.id, "decision"),
+                                        cx,
+                                    )))
                                     .child(
                                         div()
                                             .mt(px(12.))
@@ -883,11 +926,14 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                     )
                     .child(label_field(shell, w, &t.more.labels, false, window, cx).mt(px(10.)))
                     .children(task_facts(&docs.task).map(|f| f.mt(px(10.))))
-                    .when(!task_text.trim().is_empty(), |d| d.child(task_prose(&task_text).mt(px(16.))))
+                    .when(!task_text.trim().is_empty(), |d| {
+                        d.child(task_prose(&task_text, &Doc::of_task(shell, &project.name, &t.id, "task"), cx).mt(px(16.)))
+                    })
                     .into_any_element(),
             ));
             if !subtasks.is_empty() {
-                parts.push(("Subtasks", "check", prose(&subtasks).into_any_element()));
+                let doc = Doc::of_task(shell, &project.name, &t.id, "subtasks");
+                parts.push(("Subtasks", "check", prose(&subtasks, &doc, cx).into_any_element()));
             }
             if !docs.shots.is_empty() && t.state != TaskState::Done {
                 parts.push(("Screenshots", "image", screenshots(&docs.shots, cx).into_any_element()));
@@ -896,10 +942,12 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 parts.push(("Artifacts", "paperclip", artifacts(shell, &docs.files, cx).into_any_element()));
             }
             if !docs.decision.trim().is_empty() && t.state != TaskState::Blocked {
-                parts.push(("Decision, answered", "question", prose(&docs.decision).into_any_element()));
+                let doc = Doc::of_task(shell, &project.name, &t.id, "answered");
+                parts.push(("Decision, answered", "question", prose(&docs.decision, &doc, cx).into_any_element()));
             }
             if says_something(&docs.state) {
-                parts.push(("Where it stands", "gauge", prose(&docs.state).into_any_element()));
+                let doc = Doc::of_task(shell, &project.name, &t.id, "state");
+                parts.push(("Where it stands", "gauge", prose(&docs.state, &doc, cx).into_any_element()));
             }
             parts.push((
                 "Activity",
@@ -5037,8 +5085,9 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                 // What coop asks to be run on this Mac gets a button that runs it, while it is the
                 // newest thing said: an older one may be settled already.
                 let fix = thread_command(w, &thread.spec, text).filter(|_| ix + 2 >= items.len());
-                let mut card =
-                    div().px(px(10.)).pb(px(8.)).flex().flex_col().gap(px(8.)).rounded(px(8.)).bg(theme::white(0.03)).child(prose(text));
+                let note = Doc::of_note(shell, std::sync::Arc::as_ptr(thread) as usize, ix);
+                let said = prose(text, &note, cx);
+                let mut card = div().px(px(10.)).pb(px(8.)).flex().flex_col().gap(px(8.)).rounded(px(8.)).bg(theme::white(0.03)).child(said);
                 if let Some((checkout, argv)) = fix {
                     let origin = thread.spec.dir.clone();
                     let dir = checkout.to_string();

@@ -287,6 +287,12 @@ type AgentQuestion = ((usize, usize, usize), String, Vec<String>);
 type Drafts = HashMap<String, (String, Vec<(String, String)>)>;
 type MentionTargets = HashMap<String, Rc<Vec<(String, String, bool)>>>;
 type Readers = HashMap<(usize, usize, usize), (gpui::Entity<crate::input::TextInput>, usize)>;
+
+/// The first part of a reader's key for the documents of the open task. A conversation's
+/// readers start with the address of their thread, which is never this high.
+pub const DOC_READERS: usize = usize::MAX - 1;
+/// And for a note in a conversation that is drawn as a task document is.
+pub const NOTE_READERS: usize = usize::MAX - 2;
 type ParsedMessages = HashMap<(usize, usize), (usize, Rc<Vec<crate::markdown::Block>>)>;
 type Snippet = (Vec<(u32, String, bool)>, Option<usize>);
 type Mentions = HashMap<(usize, usize), (u64, Rc<crate::markdown::Rich>)>;
@@ -677,6 +683,8 @@ pub struct Shell {
     /// A field that shows each agent message as text to select and copy, by conversation and
     /// place in it, with a hash of the last text, formatting and link targets.
     readers: RefCell<Readers>,
+    /// The task whose documents the readers under DOC_READERS hold.
+    doc_readers_of: RefCell<(String, String)>,
     parsed: RefCell<ParsedMessages>,
     said: RefCell<Mentions>,
     /// Where each of the person's messages in the open task's conversation was drawn last, down
@@ -1122,6 +1130,7 @@ impl Shell {
             delete_armed: None,
             steps_open: RefCell::new(std::collections::HashSet::new()),
             readers: RefCell::new(HashMap::new()),
+            doc_readers_of: RefCell::default(),
             shot_input,
             project_threads: HashMap::new(),
             agent_open: None,
@@ -5321,6 +5330,20 @@ impl Shell {
             field.update(cx, |f, cx| f.show_styled(&rich.text, rich.spans.clone(), rich.links.clone(), cx));
         }
         field.clone()
+    }
+
+    /// Says which task's documents are drawn, and drops the fields that held another task's.
+    pub fn keep_doc_readers(&self, project: &str, id: &str) {
+        let mut of = self.doc_readers_of.borrow_mut();
+        if of.0 != project || of.1 != id {
+            *of = (project.to_string(), id.to_string());
+            self.readers.borrow_mut().retain(|key, _| key.0 != DOC_READERS);
+        }
+    }
+
+    /// The text of every field that holds a run of the open task's documents.
+    pub fn doc_reader_texts(&self, cx: &App) -> Vec<String> {
+        self.readers.borrow().iter().filter(|(key, _)| key.0 == DOC_READERS).map(|(_, (field, _))| field.read(cx).text()).collect()
     }
 
     /// A person's message as it is read, with the files it names as tags. Kept per message.
@@ -10006,6 +10029,7 @@ impl Shell {
         self.label_input.update(cx, |i, cx| i.set_text("", cx));
         self.task = None;
         self.docs = None;
+        self.keep_doc_readers("", "");
         cx.notify();
     }
 
