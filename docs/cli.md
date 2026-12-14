@@ -1056,17 +1056,23 @@ coop tasks rm: permanently delete task folders
 
 Usage: coop tasks rm <id> [--tasks <path>]... [--yes]
        coop tasks rm --all-done [--tasks <path>]... [--yes]
+       coop tasks rm --old-locks [--yes]
 
 OPTIONS
-  --all-done  delete every completed task in the selected queues
-  -y, --yes   skip confirmation
+  --all-done   delete every completed task in the selected queues
+  --old-locks  delete empty task lock files that name no task
+  -y, --yes    skip confirmation
 
   Deletes task instructions, progress and saved evidence. Git commits remain.
   To archive finished work, use coop tasks done instead.
 
+  --old-locks lists the files before it asks. It skips a lock in use.
+  Lock files are in ~/.local/state/coop/task-leases.
+
 EXAMPLES
   coop tasks rm abandoned-task
   coop tasks rm --all-done
+  coop tasks rm --old-locks
 
 ==============================================================================
 
