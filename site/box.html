@@ -264,6 +264,11 @@ coop build
 <p><code>coop init --stack asdf</code> writes an <code>.agent/Dockerfile</code> that installs the pinned versions, unless
 the file exists. Plain <code>coop init</code> does the same in a repo that has a <code>.tool-versions</code>. co:op reads
 only the <code>.tool-versions</code> at the repository root.</p>
+<p>Beside it, <code>coop init</code> writes <code>.agent/Dockerfile.dockerignore</code>, which limits the build to
+<code>.tool-versions</code>, the one file that Dockerfile copies. An edit to any other file, such as a test,
+asks for no new build. When you add a <code>COPY</code> to the Dockerfile, add a <code>!path</code> line for that file.
+<code>coop init</code> leaves an ignore file that exists as it is, and writes none beside a Dockerfile you
+wrote or changed.</p>
 <p>In a project without an <code>.agent/Dockerfile</code>, <code>coop init</code> prints these commands for each of those
 languages it finds unpinned, such as Go from a <code>go.mod</code>. Until the box has the language, the
 commit check skips its format check and prints a warning.</p>

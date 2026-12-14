@@ -142,6 +142,12 @@ coop build
 the file exists. Plain `coop init` does the same in a repo that has a `.tool-versions`. co:op reads
 only the `.tool-versions` at the repository root.
 
+Beside it, `coop init` writes `.agent/Dockerfile.dockerignore`, which limits the build to
+`.tool-versions`, the one file that Dockerfile copies. An edit to any other file, such as a test,
+asks for no new build. When you add a `COPY` to the Dockerfile, add a `!path` line for that file.
+`coop init` leaves an ignore file that exists as it is, and writes none beside a Dockerfile you
+wrote or changed.
+
 In a project without an `.agent/Dockerfile`, `coop init` prints these commands for each of those
 languages it finds unpinned, such as Go from a `go.mod`. Until the box has the language, the
 commit check skips its format check and prints a warning.

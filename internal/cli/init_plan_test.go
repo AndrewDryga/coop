@@ -664,6 +664,9 @@ func TestInitPlanPinsTheToolsTheBoxLacks(t *testing.T) {
 		}
 	}
 	_, dockerfile := planned[".agent/Dockerfile"]
+	if planned[".agent/Dockerfile.dockerignore"] != scaffold.ToolchainDockerignore {
+		t.Fatalf("the plan does not show the build context of the Dockerfile it writes: %q", planned[".agent/Dockerfile.dockerignore"])
+	}
 	if planned[".tool-versions"] != "nodejs 26.0.0\ngolang 1.26.5\n" || !dockerfile || len(pinned.Questions) != 0 {
 		t.Fatalf("pinned plan: .tool-versions %q, Dockerfile planned %v, questions %+v", planned[".tool-versions"], dockerfile, pinned.Questions)
 	}

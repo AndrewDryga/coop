@@ -167,8 +167,19 @@ func Init(repo, stack string, gateLangs, agentDirs []string, services ...string)
 	}
 
 	if dockerfile != "" {
-		if err := s.writeContentIfAbsent(filepath.Join(repo, filepath.FromSlash(project.DefaultDockerfile)), dockerfile, 0o644); err != nil {
+		dest := filepath.Join(repo, filepath.FromSlash(project.DefaultDockerfile))
+		created, err := writeNewRepoFile(repo, dest, []byte(dockerfile), 0o644, writeAndSync)
+		if err != nil {
 			return s.notices, err
+		}
+		// The image copies one file, so its build context is that file. Without this, every
+		// file of the project is a build input and an edited test asks for another build. A
+		// Dockerfile a person wrote or changed copies what they chose, and gets no such file.
+		// A linked .tool-versions keeps the whole context, which holds the link's target.
+		if (created || Stock(repo, project.DefaultDockerfile)) && regularFile(repo, ".tool-versions") {
+			if err := s.writeContentIfAbsent(dest+".dockerignore", ToolchainDockerignore, 0o644); err != nil {
+				return s.notices, err
+			}
 		}
 	}
 

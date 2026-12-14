@@ -861,7 +861,8 @@ requiring a rebuild, list the files this image doesn&#39;t build from in
 <code>.agent/Dockerfile.dockerignore</code>, or in <code>&lt;path&gt;.dockerignore</code> for a Dockerfile you set with
 <code>box.dockerfile</code>. This file&#39;s rules take precedence over the root <code>.dockerignore</code>.</p>
 <p>For a toolchain-only image, exclude everything with <code>**</code> and add <code>!path/to/input</code> for each file
-the Dockerfile copies. This one is for a Dockerfile that copies only <code>.tool-versions</code>:</p>
+the Dockerfile copies. This one is for a Dockerfile that copies only <code>.tool-versions</code>, and
+<code>coop init</code> writes it beside the Dockerfile it generates:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Your project&#39;s image code example" tabindex="0"><code class="language-text"># .agent/Dockerfile.dockerignore
 **
 !.tool-versions

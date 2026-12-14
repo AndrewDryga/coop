@@ -1597,6 +1597,12 @@ func TestInitToolVersionsAsdf(t *testing.T) {
 		}
 	}
 
+	// The image copies only .tool-versions, so the build context is narrowed to it.
+	ignore, err := os.ReadFile(filepath.Join(repo, ".agent/Dockerfile.dockerignore"))
+	if err != nil || string(ignore) != ToolchainDockerignore {
+		t.Fatalf(".agent/Dockerfile.dockerignore = %q, %v, want the generated context", ignore, err)
+	}
+
 	// No --stack and no .tool-versions → no Dockerfile is scaffolded.
 	repo2 := t.TempDir()
 	if _, err := Init(repo2, "", nil, []string{"claude", "codex", "antigravity"}); err != nil {
@@ -1731,4 +1737,74 @@ func TestInitAgentDirsGating(t *testing.T) {
 		}
 	}
 	assertClaudeHookFallbacks(t, sharedSettings)
+}
+
+// The context file belongs to the Dockerfile init generates. A Dockerfile a person wrote copies
+// what they chose, and an ignore file they wrote says what they meant: init changes neither.
+func TestInitKeepsAPersonsDockerfileAndBuildContext(t *testing.T) {
+	agents := []string{"claude"}
+	pin := []byte("python 3.12.12\n")
+	ignorePath := func(repo string) string { return filepath.Join(repo, ".agent/Dockerfile.dockerignore") }
+
+	t.Run("own Dockerfile", func(t *testing.T) {
+		repo := t.TempDir()
+		os.WriteFile(filepath.Join(repo, ".tool-versions"), pin, 0o644)
+		os.MkdirAll(filepath.Join(repo, ".agent"), 0o755)
+		os.WriteFile(filepath.Join(repo, ".agent/Dockerfile"), []byte("FROM coop\nCOPY . /src\n"), 0o644)
+		if _, err := Init(repo, "", nil, agents); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(ignorePath(repo)); !os.IsNotExist(err) {
+			t.Fatalf("init narrowed the context of a Dockerfile it did not write: %v", err)
+		}
+	})
+	t.Run("own ignore file", func(t *testing.T) {
+		repo := t.TempDir()
+		os.WriteFile(filepath.Join(repo, ".tool-versions"), pin, 0o644)
+		os.MkdirAll(filepath.Join(repo, ".agent"), 0o755)
+		os.WriteFile(ignorePath(repo), []byte("node_modules\n"), 0o644)
+		if _, err := Init(repo, "", nil, agents); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(ignorePath(repo)); string(got) != "node_modules\n" {
+			t.Fatalf("init rewrote a person's ignore file: %q", got)
+		}
+	})
+	t.Run("a project set up before the context file existed", func(t *testing.T) {
+		repo := t.TempDir()
+		os.WriteFile(filepath.Join(repo, ".tool-versions"), pin, 0o644)
+		if _, err := Init(repo, "", nil, agents); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(ignorePath(repo)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Init(repo, "", nil, agents); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(ignorePath(repo)); string(got) != ToolchainDockerignore {
+			t.Fatalf("a second init did not add the context file to its own Dockerfile: %q", got)
+		}
+		// A person's later edit to it stays.
+		os.WriteFile(ignorePath(repo), []byte("**\n!.tool-versions\n!requirements.txt\n"), 0o644)
+		if _, err := Init(repo, "", nil, agents); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(ignorePath(repo)); !strings.Contains(string(got), "requirements.txt") {
+			t.Fatalf("init rewrote an edited context file: %q", got)
+		}
+	})
+	t.Run("a linked pin file", func(t *testing.T) {
+		repo := t.TempDir()
+		os.WriteFile(filepath.Join(repo, "pins"), pin, 0o644)
+		if err := os.Symlink("pins", filepath.Join(repo, ".tool-versions")); err != nil {
+			t.Skip(err)
+		}
+		if _, err := Init(repo, "", nil, agents); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(ignorePath(repo)); !os.IsNotExist(err) {
+			t.Fatalf("the context would leave out the file the link points at: %v", err)
+		}
+	})
 }

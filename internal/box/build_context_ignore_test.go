@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/AndrewDryga/coop/internal/scaffold"
 )
 
 func TestBuildContextHonorsDockerignore(t *testing.T) {
@@ -143,5 +145,48 @@ func TestBuildContextRejectsInvalidDockerignore(t *testing.T) {
 				t.Fatal("invalid active Dockerignore was accepted")
 			}
 		})
+	}
+}
+
+// The Dockerfile coop init generates copies one file, and the context file init writes beside it
+// names that file: an edited test asks for no build, a changed pin does.
+func TestGeneratedToolchainContextIsThePinFile(t *testing.T) {
+	pinHome(t)
+	dockerfile, err := scaffold.ToolchainDockerfile([]byte("python 3.12.12\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, write := gitProject(t, dockerfile)
+	write(".agent/Dockerfile.dockerignore", scaffold.ToolchainDockerignore)
+	write(".tool-versions", "python 3.12.12\n")
+	write("tests/test_version.py", "# before\n")
+	entries, err := buildContextSelection(context.Background(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, entry := range entries {
+		got = append(got, entry.rel)
+	}
+	if want := []string{".agent", ".agent/Dockerfile", ".agent/Dockerfile.dockerignore", ".tool-versions"}; !slices.Equal(got, want) {
+		t.Fatalf("build context = %v, want %v", got, want)
+	}
+	digest := projectContextDigest(t, repo)
+	write("tests/test_version.py", "# after\n")
+	write("tests/qa_input_probe.py", "# a new test\n")
+	if projectContextDigest(t, repo) != digest {
+		t.Fatal("a test edit changed the build inputs of an image that copies only the pin file")
+	}
+	write(".tool-versions", "python 3.12.13\n")
+	if projectContextDigest(t, repo) == digest {
+		t.Fatal("a changed pin left the build inputs unchanged")
+	}
+	write(".tool-versions", "python 3.12.12\n")
+	if projectContextDigest(t, repo) != digest {
+		t.Fatal("the restored pin did not restore the build inputs")
+	}
+	write(".agent/Dockerfile", dockerfile+"RUN true\n")
+	if projectContextDigest(t, repo) == digest {
+		t.Fatal("a changed Dockerfile left the build inputs unchanged")
 	}
 }

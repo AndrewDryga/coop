@@ -698,7 +698,8 @@ requiring a rebuild, list the files this image doesn't build from in
 `box.dockerfile`. This file's rules take precedence over the root `.dockerignore`.
 
 For a toolchain-only image, exclude everything with `**` and add `!path/to/input` for each file
-the Dockerfile copies. This one is for a Dockerfile that copies only `.tool-versions`:
+the Dockerfile copies. This one is for a Dockerfile that copies only `.tool-versions`, and
+`coop init` writes it beside the Dockerfile it generates:
 
 ```text
 # .agent/Dockerfile.dockerignore
