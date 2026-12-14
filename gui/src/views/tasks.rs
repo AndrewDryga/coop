@@ -1843,6 +1843,9 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
     let one_project = projects.len() == 1;
     // Side panels can leave less space than a single card per column.
     let scroll_board = !by_state || (total > 0. && total < 160. * columns.len() as f32);
+    // A queue that never held a task offers a small first one, where the first task would be.
+    let first = by_state && !filtering && !shell.creating && drafts.is_empty() && columns.iter().all(|c| c.count == 0);
+    let todo = format!("s{}", TaskState::Todo.index());
     let board = columns.into_iter().enumerate().map(|(ci, col)| {
         let zone = match col.key.as_str() {
             "backlog" => Some(true),
@@ -1937,6 +1940,16 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                     }))
                     .when(col.tasks.is_empty() && col_drafts.is_empty() && !col.form, |d| {
                         d.child(div().h(px(64.)).flex_none().flex().items_center().justify_center().rounded(px(10.)).border_1().border_dashed().border_color(theme::white(0.10)).text_size(px(12.5)).text_color(theme::muted()).child(if filtering { "Nothing matches" } else { col.empty }))
+                    })
+                    .when(first && col.key == todo, |d| {
+                        let what = "Opens the new task form with a small task filled in: \
+                                    describe in AGENTS.md how this project is built, tested and run.";
+                        d.child(
+                            button("suggest-first-task", "Suggest a first task", false)
+                                .flex_none()
+                                .tooltip(tip(what))
+                                .on_click(cx.listener(|this, _, window, cx| this.suggest_first_task(window, cx))),
+                        )
                     })
                     .scrolled(&shell.scroll(&format!("column-{}",col.key))),
             )

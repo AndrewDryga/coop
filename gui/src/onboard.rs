@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use gpui::{AppContext, ClipboardItem, Context, Window};
+use gpui::{ClipboardItem, Context, Window};
 
 use crate::live;
 use crate::model::World;
@@ -744,8 +744,8 @@ impl Shell {
         }
     }
 
-    /// The project joins the list and opens on its tasks, with a first one suggested.
-    pub fn setup_finish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The project joins the list and opens on its tasks. An empty queue offers a first one.
+    pub fn setup_finish(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.setup.take() else { return };
         // The builds this page ran are done with: a tab of one that worked closes with the page.
         // One that failed stays, with what it printed.
@@ -764,28 +764,6 @@ impl Shell {
         self.live.poke.store(true, Ordering::Relaxed);
         self.set_scope(Some(s.name.clone()), None, cx);
         self.go(Page::Tasks, cx);
-        // The new task form needs the project's queue, which is known once coop has listed the
-        // project. That takes a moment after it is added, so the form opens when it arrives.
-        let (name, handle) = (s.name.clone(), window.window_handle());
-        cx.spawn(async move |this, cx| {
-            for _ in 0..120 {
-                let listed = this.update(cx, |this, _| this.live.world.lock().unwrap_or_else(|e| e.into_inner()).project(&name).is_some());
-                match listed {
-                    Ok(true) => break,
-                    Ok(false) => cx.background_executor().timer(Duration::from_millis(250)).await,
-                    Err(_) => return,
-                }
-            }
-            let _ = cx.update_window(handle, |_, window, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    // Only where the person still is: on this project's tasks, with no form open.
-                    if this.setup.is_none() && this.page == Page::Tasks && this.scope.project.as_deref() == Some(name.as_str()) {
-                        this.suggest_first_task(window, cx);
-                    }
-                });
-            });
-        })
-        .detach();
     }
 
     /// Leaves the setup page. Files already written stay; nothing else was changed.

@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- The desktop app offers **Suggest a first task** in the Todo column of a queue with no task. Before, the new task form opened by itself, filled in, as soon as a project's setup ended.
 - The desktop app's sidebar marks **Network** with **Approve** while a project's network access waits for approval.
 - The desktop app's setup page builds a project's sandbox by itself as soon as the project's files are there and Coop's own image is built, also for a project with its own Dockerfile. Before, such a project waited for **Prepare now** unless the page had written its files.
 - The desktop app's setup page no longer shows the **Super agent** tab of another project beside its build and sign-in tabs.
