@@ -752,21 +752,28 @@ PROJECTS
   With subprojects, coop tasks add uses the subproject you run it in.
   Elsewhere, choose one with --project &lt;name&gt;.
 
-Command options: coop help tasks &lt;command&gt;</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-ls-list-tasks-and-their-progress"><h2>coop tasks ls: list tasks and their progress</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks ls: list tasks and their progress code example" tabindex="0"><code>Usage: coop tasks ls [--tasks &lt;path&gt;]... [&lt;options&gt;]
+Command options: coop help tasks &lt;command&gt;</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-ls-list-tasks-and-their-progress"><h2>coop tasks ls: list tasks and their progress</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks ls: list tasks and their progress code example" tabindex="0"><code>Usage: coop tasks ls [--tasks &lt;path&gt;]... [&lt;text&gt;] [&lt;options&gt;]
 
 OPTIONS
-  --todo         show tasks ready to start
-  --in-progress  show tasks being worked on
-  --blocked      show tasks waiting for a decision
-  --done         show completed tasks
-  --all          show the full completed archive
+  --todo            show tasks ready to start
+  --in-progress     show tasks being worked on
+  --blocked         show tasks waiting for a decision
+  --done            show completed tasks
+  --all             show every todo task and the full completed archive
+  --label &lt;label&gt;   show tasks with this label
+  --project &lt;name&gt;  show root or one subproject, as listed in project.yaml
+                    or by its last folder name
 
+  &lt;text&gt; shows tasks whose title or ID contains it, in any letter case.
   Combine state options to show more than one state.
-  By default, completed tasks are limited to the five newest by creation date.
+  By default, todo tasks are limited to the next ten to start,
+  and completed tasks to the five finished last.
+  A label or text filter shows every match.
 
 EXAMPLES
   coop tasks ls --in-progress --blocked
-  coop tasks ls --done --all
+  coop tasks ls login --done
+  coop tasks ls --label cli --project web
   coop tasks ls --tasks web/.agent/tasks</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-add-create-a-task-for-you-or-an-agent"><h2>coop tasks add: create a task for you or an agent</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks add: create a task for you or an agent code example" tabindex="0"><code>Usage: coop tasks add &#34;&lt;title&gt;&#34; [&lt;options&gt;]
 
 OPTIONS
@@ -1101,12 +1108,19 @@ EXAMPLES
   coop backlog add &#34;Redesign account permissions&#34;
   coop backlog promote account-permissions
 
-Command options: coop help backlog &lt;command&gt;</code></pre></div></section><section class="doc-section reference-section" id="coop-backlog-ls-list-saved-ideas"><h2>coop backlog ls: list saved ideas</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop backlog ls: list saved ideas code example" tabindex="0"><code>Usage: coop backlog ls [--tasks &lt;path&gt;]...
+Command options: coop help backlog &lt;command&gt;</code></pre></div></section><section class="doc-section reference-section" id="coop-backlog-ls-list-saved-ideas"><h2>coop backlog ls: list saved ideas</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop backlog ls: list saved ideas code example" tabindex="0"><code>Usage: coop backlog ls [--tasks &lt;path&gt;]... [&lt;text&gt;] [&lt;options&gt;]
 
+OPTIONS
+  --project &lt;name&gt;  show root or one subproject, as listed in project.yaml
+                    or by its last folder name
+
+  &lt;text&gt; shows ideas whose title or ID contains it, in any letter case.
   By default, includes every configured project queue.
   Repeat --tasks to select several queues.
 
 EXAMPLES
+  coop backlog ls permissions
+  coop backlog ls --project web
   coop backlog ls --tasks web/.agent/tasks</code></pre></div></section><section class="doc-section reference-section" id="coop-backlog-add-save-an-idea-for-later"><h2>coop backlog add: save an idea for later</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop backlog add: save an idea for later code example" tabindex="0"><code>Usage: coop backlog add &#34;&lt;title&gt;&#34; [&lt;options&gt;]
 
 OPTIONS

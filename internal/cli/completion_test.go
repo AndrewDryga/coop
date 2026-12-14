@@ -682,7 +682,7 @@ func TestCompletionTaskIDs(t *testing.T) {
 	repo := t.TempDir()
 	writeTaskFile(t, filepath.Join(repo, tasksRoot, stateTodo, "2026-01-01-wire-auth", "task.md"), "# x\n")
 	a := &app{cfg: &config.Config{RepoOverride: repo, TasksFiles: []string{tasksRoot}}}
-	for _, verb := range []string{"claim", "lease", "park"} {
+	for _, verb := range []string{"claim", "block", "park"} {
 		if ids := a.completionCandidates([]string{"tasks", verb}); !hasCand(ids, "2026-01-01-wire-auth") {
 			t.Errorf("tasks %s completion should offer task ids, got %v", verb, ids)
 		}
@@ -772,6 +772,53 @@ func TestCompletionReadsNoArchivedTask(t *testing.T) {
 	a := &app{cfg: &config.Config{RepoOverride: repo, TasksFiles: []string{tasksRoot}}}
 	if got := a.completionCandidates([]string{"tasks", "path"}); !slices.Equal(got, []string{"2026-01-01-ready", "2026-01-02-shipped"}) {
 		t.Errorf("tasks path completion = %v, want both ids", got)
+	}
+}
+
+// Each task command completes the tasks it can act on, so `coop tasks unblock <TAB>` over a
+// 1,300-task archive offers the one blocked task; any part of an id completes when no id starts
+// with it, and a word in no id completes nothing.
+func TestCompletionTaskIDsByStateAndPart(t *testing.T) {
+	repo := t.TempDir()
+	ids := map[string]string{stateTodo: "2026-01-01-ready", stateInProgress: "2026-01-02-resume", stateBlocked: "2026-01-03-waiting", stateDone: "2026-01-04-shipped"}
+	for state, id := range ids {
+		writeTaskFile(t, filepath.Join(repo, tasksRoot, state, id, "task.md"), "# x\n")
+	}
+	for i := range 1300 {
+		writeTaskFile(t, filepath.Join(repo, tasksRoot, stateDone, fmt.Sprintf("2025-01-01-old-%04d", i), "task.md"), "# x\n")
+	}
+	a := &app{cfg: &config.Config{RepoOverride: repo, TasksFiles: []string{tasksRoot}}}
+	for verb, want := range map[string][]string{
+		"unblock": {ids[stateBlocked]},
+		"release": {ids[stateTodo], ids[stateInProgress]},
+		"lease":   {ids[stateInProgress]},
+		"park":    {ids[stateTodo], ids[stateBlocked]},
+	} {
+		if got := a.completionCandidates([]string{"tasks", verb}); !slices.Equal(got, want) {
+			t.Errorf("tasks %s completion = %v, want %v", verb, got, want)
+		}
+	}
+	// done also closes a todo task and finishes a stopped close, but needs a blocked task answered;
+	// block and rm take a task in any state.
+	for verb, n := range map[string]int{"done": 1303, "block": 1304, "rm": 1304} {
+		got := a.completionCandidates([]string{"tasks", verb})
+		if len(got) != n || (verb == "done" && hasCand(got, ids[stateBlocked])) {
+			t.Errorf("tasks %s completion offers %d ids, want %d", verb, len(got), n)
+		}
+	}
+	for cur, want := range map[string]string{
+		"WAIT":       ids[stateBlocked] + "\n", // any part, in any letter case
+		"2026-01-03": ids[stateBlocked] + "\n", // a prefix as before
+		"nothing":    "",
+	} {
+		out := captureStdout(t, func() { _, _ = a.cmdComplete([]string{"tasks", "unblock", cur}) })
+		if out != want {
+			t.Errorf("coop __complete tasks unblock %s = %q, want %q", cur, out, want)
+		}
+	}
+	// A word that starts some candidates never pulls in the ones that only hold it.
+	if got := completionMatches([]string{"ab", "xab", "abc"}, "ab"); !slices.Equal(got, []string{"ab", "abc"}) {
+		t.Errorf("completionMatches = %v, want the prefixed ones only", got)
 	}
 }
 

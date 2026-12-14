@@ -96,8 +96,10 @@ func cmdCompletion(args []string) (int, error) {
 
 // cmdComplete is the hidden `coop __complete <words...>` the shell scripts call: words are the tokens
 // after `coop` up to and including the (possibly empty) word being completed. It prints the candidates
-// whose prefix matches that last word, one per line. Best-effort — any lookup error just yields fewer
-// candidates (exit 0), so a broken completion never blocks the shell.
+// whose prefix matches that last word, one per line, or when none does, the ones that hold it in any
+// letter case: a task id starts with its date, and the task commands take any part of it.
+// Best-effort — any lookup error just yields fewer candidates (exit 0), so a broken completion never
+// blocks the shell.
 func (a *app) cmdComplete(words []string) (int, error) {
 	cur := ""
 	prev := words
@@ -105,13 +107,20 @@ func (a *app) cmdComplete(words []string) (int, error) {
 		cur = words[len(words)-1]
 		prev = words[:len(words)-1]
 	}
-	cands := a.completionCandidatesFor(prev, cur)
-	for _, c := range cands {
-		if strings.HasPrefix(c, cur) {
-			fmt.Println(c)
-		}
+	for _, c := range completionMatches(a.completionCandidatesFor(prev, cur), cur) {
+		fmt.Println(c)
 	}
 	return 0, nil
+}
+
+// completionMatches are the candidates that start with cur, else the ones that hold it.
+func completionMatches(cands []string, cur string) []string {
+	prefixed := slices.DeleteFunc(slices.Clone(cands), func(c string) bool { return !strings.HasPrefix(c, cur) })
+	if len(prefixed) > 0 || cur == "" {
+		return prefixed
+	}
+	part := strings.ToLower(cur)
+	return slices.DeleteFunc(cands, func(c string) bool { return !strings.Contains(strings.ToLower(c), part) })
 }
 
 // completionCandidatesFor returns candidates for prev (the already-complete words after `coop`)
@@ -196,14 +205,8 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 		if len(prev) == 1 {
 			return tasks.TasksVerbs
 		}
-		if len(prev) == 2 && (prev[1] == "claim" || prev[1] == "resume") { // both refuse blocked and done tasks
-			return a.taskIDs(tasks.StateTodo, tasks.StateInProgress)
-		}
-		if len(prev) == 2 && prev[1] == "reopen" { // reopen takes only a done task
-			return a.taskIDs(tasks.StateDone)
-		}
-		if len(prev) == 2 && taskIDVerb(prev[1]) {
-			return a.taskIDs()
+		if states, ok := taskIDStates[prev[1]]; ok && len(prev) == 2 {
+			return a.taskIDs(states...)
 		}
 	case "backlog":
 		if len(prev) == 1 {
@@ -515,13 +518,23 @@ func forkVerbList2(v string) bool {
 	return false
 }
 
-// taskIDVerb reports whether a tasks subcommand takes a task id (so `coop tasks <verb> <TAB>` offers ids).
-func taskIDVerb(v string) bool {
-	switch v {
-	case "claim", "lease", "release", "park", "block", "unblock", "done", "edit", "path", "rm":
-		return true
-	}
-	return false
+// taskIDStates are the tasks subcommands that take a task id, each with the states it takes a task
+// in, so `coop tasks <verb> <TAB>` offers only the tasks it can act on; none means every task. done
+// closes a todo task nobody wrote and finishes a close that stopped partway; a blocked task needs
+// its answer first. block moves a done task back and asks a blocked one a new question.
+var taskIDStates = map[string][]string{
+	"claim":   {tasks.StateTodo, tasks.StateInProgress},
+	"resume":  {tasks.StateTodo, tasks.StateInProgress},
+	"release": {tasks.StateTodo, tasks.StateInProgress},
+	"park":    {tasks.StateTodo, tasks.StateBlocked},
+	"lease":   {tasks.StateInProgress},
+	"done":    {tasks.StateTodo, tasks.StateInProgress, tasks.StateDone},
+	"block":   nil,
+	"unblock": {tasks.StateBlocked},
+	"reopen":  {tasks.StateDone},
+	"edit":    nil,
+	"path":    nil,
+	"rm":      nil,
 }
 
 // netRunIDs completes a run id from this project's recorded runs, newest first.
