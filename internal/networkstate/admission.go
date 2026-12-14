@@ -219,10 +219,7 @@ func PreviewAdmission(path, project string, exposed []string, input Admission) (
 	}
 	store, err := openFiles(path, exposed, false)
 	if errors.Is(err, os.ErrNotExist) {
-		if err := refuseOrphanedProjectMarker(project); err != nil {
-			return AdmissionPreview{}, err
-		}
-		return input.preview(nil, false)
+		return input.previewWithoutStore(project)
 	}
 	if err != nil {
 		return AdmissionPreview{}, err
@@ -232,25 +229,42 @@ func PreviewAdmission(path, project string, exposed []string, input Admission) (
 		return AdmissionPreview{}, err
 	}
 	if store.key == nil {
-		if err := refuseOrphanedProjectMarker(project); err != nil {
-			return AdmissionPreview{}, err
-		}
-		return input.preview(nil, false)
+		return input.previewWithoutStore(project)
 	}
 	return store.admissionPreview(project, input)
 }
 
-func refuseOrphanedProjectMarker(project string) error {
+// previewWithoutStore is the preview of a project on a computer whose store holds no owner key, so
+// it holds no approval either. A marker Coop made for an earlier store is a re-enrollment, as it is
+// for a store with a key (checkDirectory): the launch waits for `coop approve` in every mode.
+func (a Admission) previewWithoutStore(project string) (AdmissionPreview, error) {
+	stale, err := orphanedProjectMarker(project)
+	if err != nil {
+		return AdmissionPreview{}, err
+	}
+	preview, err := a.preview(nil, false)
+	if err == nil && stale && preview.Pending == nil {
+		preview.Pending = markerWithoutApproval()
+	}
+	return preview, err
+}
+
+// orphanedProjectMarker says whether the project holds a marker that outlived the store it names, as
+// after ~/.local/state/coop was deleted: true for one that grants nothing and that `coop approve`
+// replaces (staleOwnMarker), false for a project with no marker. Anything else in the marker's place
+// is not known to be Coop's own leftover, and a person looks at it first. Nothing is written here.
+func orphanedProjectMarker(project string) (bool, error) {
 	_, err := os.Lstat(filepath.Join(project, ProjectApprovalMarker))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return fmt.Errorf("inspect project network approval marker: %w", err)
+		return false, fmt.Errorf("inspect project network approval marker: %w", err)
 	}
-	// The marker outlived the store it names, as after ~/.local/state/coop was deleted. Coop cannot
-	// tell that from a replaced checkout, so the person removes it, once they have looked.
-	return errors.New("this project has a network approval marker but Coop's private authority store is missing, as after its state folder was deleted; " + markerRecovery)
+	if staleOwnMarker(project) {
+		return true, nil
+	}
+	return false, errors.New("this project has a network approval marker but Coop's private authority store is missing, as after its state folder was deleted; " + markerRecovery)
 }
 
 // admissionPreview is preparation only: it lets the host resolve posture before

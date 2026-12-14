@@ -209,8 +209,8 @@ rm -rf ~/.local/state/coop \
   "${XDG_STATE_HOME:-$HOME/.local/state}/coop"
 ```
 
-In each project you approved, delete the hidden approval file. Without the records above, a later
-install refuses to run there until it is gone:
+In each project you approved, you can delete the hidden approval file. Without the records above it
+grants nothing, and a later install asks you to approve the project again and replaces it:
 
 ```bash
 rm -f .coop-network-approval

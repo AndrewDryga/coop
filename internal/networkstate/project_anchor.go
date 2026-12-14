@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 
 	"github.com/AndrewDryga/coop/internal/fsidentity"
 	"github.com/AndrewDryga/coop/internal/randid"
@@ -41,6 +43,29 @@ func (s *Store) projectAnchorBinding(project, projectID, anchor string) fsidenti
 // markerRecovery is the guarded way out of a checkout marker coop cannot use: look before removing.
 const markerRecovery = "inspect it with 'ls -l -- ./.coop-network-approval', remove it with 'rm -- ./.coop-network-approval' only if it is safe to do so, then run 'coop approve' again"
 
+// staleOwnMarker is whether the project's marker is a file exactly as Coop writes one that nothing
+// else links to. A marker in use shares its file with the private anchor of the store that made it,
+// so one link means that anchor is gone, with its store, or was never on this computer. Any doubt
+// counts as not stale.
+func staleOwnMarker(project string) bool {
+	body, err := fsidentity.ReadMarker(project, ProjectApprovalMarker)
+	if err != nil || !IsProjectMarkerBody(string(body)) {
+		return false
+	}
+	info, err := os.Lstat(filepath.Join(project, ProjectApprovalMarker))
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && stat.Nlink == 1
+}
+
+// anchorGone is whether this store holds no anchor of that name. Any doubt counts as held.
+func (s *Store) anchorGone(projectID, anchor string) bool {
+	_, err := s.root.Lstat(projectAnchorName(projectID, anchor))
+	return errors.Is(err, os.ErrNotExist)
+}
+
 // ensureProjectAnchor creates no network grant. It prepares (or reuses after an interrupted or
 // cancelled review) the unforgeable directory binding whose random name is included in the review
 // digest. Only publishing an Approval turns that binding into authority.
@@ -68,7 +93,20 @@ func (s *Store) ensureProjectAnchor(project, projectID string, allowTransition b
 		if parseErr != nil {
 			return "", errors.New("this folder's network approval marker is not in Coop's format; " + markerRecovery)
 		}
-		if boundProject != projectID {
+		if prior == nil && s.anchorGone(boundProject, anchor) && staleOwnMarker(project) {
+			// The marker names an anchor this store does not hold, and the store holds no approval
+			// for this folder: Coop's state folder was removed, or the checkout came from another
+			// computer. Nothing here can be granted or retired through it, so an explicit approval
+			// replaces it as it would create one for a fresh checkout. A marker whose anchor this
+			// store does hold is a copy of another checkout's, and one with a second link belongs to
+			// another store that still holds its anchor: both still stop below.
+			if !allowTransition {
+				return "", errProjectAnchorTransition
+			}
+			if err := os.Remove(filepath.Join(project, ProjectApprovalMarker)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return "", fmt.Errorf("remove this folder's unused network approval marker: %w; "+markerRecovery, err)
+			}
+		} else if boundProject != projectID {
 			if !allowTransition {
 				return "", errProjectAnchorTransition
 			}

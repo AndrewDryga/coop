@@ -173,9 +173,10 @@ func TestApprovalReviewExplainsHowToRecoverAMalformedReservedMarker(t *testing.T
 	}
 }
 
-// A marker naming this project's own pair whose private anchor is gone cannot be completed: the
-// refusal names the same guarded recovery, and following it lets the project be approved.
-func TestApprovalReviewExplainsHowToRecoverAMarkerWithoutItsAnchor(t *testing.T) {
+// A marker naming this project's own pair whose private anchor is gone names nothing this store
+// holds, and no approval exists for the folder. The next review replaces it with a new pair, and the
+// project can be approved without a step by hand.
+func TestApprovalReviewReplacesAMarkerWhoseAnchorIsGone(t *testing.T) {
 	s, project := openStore(t), t.TempDir()
 	requests := []egress.Rule{rule("docs.example.com")}
 	review, err := s.ReviewApproval(project, egress.Filtered, requests, nil, nil, nil, nil)
@@ -185,20 +186,15 @@ func TestApprovalReviewExplainsHowToRecoverAMarkerWithoutItsAnchor(t *testing.T)
 	if err := os.Remove(filepath.Join(s.Path(), projectAnchorName(review.After.ProjectID, review.After.ProjectAnchor))); err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.ReviewApproval(project, egress.Filtered, requests, nil, nil, nil, nil)
-	if err == nil {
-		t.Fatal("a marker without its private anchor was accepted")
+	again, err := s.ReviewApproval(project, egress.Filtered, requests, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("review with a marker whose anchor is gone: %v", err)
 	}
-	for _, want := range []string{"ls -l -- ./.coop-network-approval", "rm -- ./.coop-network-approval", "coop approve"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("recovery error lacks %q: %v", want, err)
-		}
-	}
-	if err := os.Remove(filepath.Join(project, ProjectApprovalMarker)); err != nil {
-		t.Fatal(err)
+	if again.After.ProjectAnchor == review.After.ProjectAnchor {
+		t.Fatal("the review kept the pair whose private half is gone")
 	}
 	if err := approve(s, project, egress.Filtered, requests, nil); err != nil {
-		t.Fatalf("approving after removing the marker as the refusal says: %v", err)
+		t.Fatalf("approving after the review replaced the marker: %v", err)
 	}
 }
 
@@ -353,6 +349,86 @@ func TestApproveRefusesAMarkerItCannotUseInPlainWords(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A marker that names state this store never held, as after Coop's state folder was removed or the
+// checkout came from another computer, grants nothing. A launch asks about the project as a new one,
+// and coop approve replaces the marker with one of its own.
+func TestApproveReplacesAMarkerThatNamesStateThisStoreNeverHeld(t *testing.T) {
+	requests := []egress.Rule{rule("docs.example.com")}
+	// The marker another store made for a checkout at this same path.
+	other, project := openStore(t), filepath.Join(t.TempDir(), "repo")
+	if err := os.Mkdir(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := approve(other, project, egress.Filtered, requests, nil); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := os.ReadFile(filepath.Join(project, ProjectApprovalMarker))
+	if err != nil || !IsProjectMarkerBody(string(stale)) {
+		t.Fatal("setup: no marker in Coop's format", err)
+	}
+	s := openStore(t)
+	// While the other store still holds the marker's private half, the marker is in use there:
+	// this store leaves it alone and says how to look at it.
+	if _, err := s.ReviewApproval(project, egress.Filtered, requests, nil, nil, nil, nil); err == nil ||
+		!strings.Contains(err.Error(), "rm -- ./.coop-network-approval") {
+		t.Fatalf("review of a marker another store still uses = %v, want the guarded refusal", err)
+	}
+	if now, _ := os.ReadFile(filepath.Join(project, ProjectApprovalMarker)); string(now) != string(stale) {
+		t.Fatal("this store changed a marker another store still uses")
+	}
+	// The other store is removed, as with its state folder: the marker's file has one name left.
+	if err := os.RemoveAll(other.Path()); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := s.admissionPreview(project, Admission{Requests: requests})
+	if err != nil || preview.Pending == nil {
+		t.Fatalf("launch with a stale marker = %+v, %v, want a pending approval and no grant", preview, err)
+	}
+	if now, _ := os.ReadFile(filepath.Join(project, ProjectApprovalMarker)); string(now) != string(stale) {
+		t.Fatal("a launch that only looks changed the marker")
+	}
+	if err := approve(s, project, egress.Filtered, requests, nil); err != nil {
+		t.Fatalf("approve with a stale marker: %v", err)
+	}
+	fresh, err := os.ReadFile(filepath.Join(project, ProjectApprovalMarker))
+	if err != nil || !IsProjectMarkerBody(string(fresh)) || string(fresh) == string(stale) {
+		t.Fatalf("approve kept the stale marker or left none: %q, %v", fresh, err)
+	}
+	if preview, err := s.admissionPreview(project, Admission{Requests: requests}); err != nil || preview.Pending != nil {
+		t.Fatalf("after the approval = %+v, %v, want an admitted project", preview, err)
+	}
+}
+
+// A folder this store approved is not a new project. A marker there that names state the store never
+// held is still refused: the folder may have been replaced since the approval.
+func TestApproveStillRefusesAnUnknownMarkerInAnApprovedFolder(t *testing.T) {
+	s, project := openStore(t), filepath.Join(t.TempDir(), "repo")
+	requests := []egress.Rule{rule("docs.example.com")}
+	if err := os.Mkdir(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := approve(s, project, egress.Filtered, requests, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(project, project+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	unknown := projectAnchorBody(strings.Repeat("a", 64), strings.Repeat("b", 32))
+	if err := os.WriteFile(filepath.Join(project, ProjectApprovalMarker), unknown, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReviewApproval(project, egress.Filtered, requests, nil, nil, nil, nil); err == nil ||
+		!strings.Contains(err.Error(), "rm -- ./.coop-network-approval") {
+		t.Fatalf("review = %v, want the guarded refusal", err)
+	}
+	if now, _ := os.ReadFile(filepath.Join(project, ProjectApprovalMarker)); string(now) != string(unknown) {
+		t.Fatal("the refused review changed the marker")
 	}
 }
 

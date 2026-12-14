@@ -303,8 +303,8 @@ Use your <code>COOP_BIN_DIR</code> if you installed elsewhere, or <code>command 
 rm -rf ~/.local/state/coop \
   &#34;${XDG_STATE_HOME:-$HOME/.local/state}/coop&#34;
 </code></pre></div>
-<p>In each project you approved, delete the hidden approval file. Without the records above, a later
-install refuses to run there until it is gone:</p>
+<p>In each project you approved, you can delete the hidden approval file. Without the records above it
+grants nothing, and a later install asks you to approve the project again and replaces it:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Uninstall code example" tabindex="0"><code class="language-bash">rm -f .coop-network-approval
 </code></pre></div>
 <p>The last step deletes your settings and every account you signed in to with <code>coop login</code>, along

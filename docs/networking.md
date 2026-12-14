@@ -1215,6 +1215,10 @@ command verifies the marker against co:op's private hard link, removes the old m
 link, then asks you to approve the checkout's new path. A copied marker can't inherit the original
 checkout's access or cancel its approval.
 
+A marker that names private state this computer no longer has, as after co:op's state folder was
+removed or the checkout came from another computer, grants nothing. co:op treats the project as
+one it has not seen, and `coop approve` replaces the marker.
+
 If a marker is malformed, inspect it inside that checkout. Only after confirming it's stale, remove
 it and run `coop approve` again:
 

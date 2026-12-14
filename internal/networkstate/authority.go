@@ -443,8 +443,7 @@ func (s *Store) checkDirectory(a *Approval, canonical string) *PendingApproval {
 		// resolve to the fresh default and silently forget the old sticky posture. A marker with no
 		// approval for this path is an explicit re-enrollment, not a first-use project.
 		if _, err := fsidentity.ReadMarker(canonical, ProjectApprovalMarker); err == nil {
-			return &PendingApproval{Reason: "this checkout has a network approval marker but no approval for its current location",
-				Cause: "This checkout has a network approval marker but no approval for its current location."}
+			return markerWithoutApproval()
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return &PendingApproval{Reason: "Coop could not read this checkout's network approval marker",
 				Cause: "Coop could not read this checkout's network approval marker."}
@@ -455,6 +454,11 @@ func (s *Store) checkDirectory(a *Approval, canonical string) *PendingApproval {
 		return s.markerDrift(canonical, a)
 	}
 	return nil
+}
+
+func markerWithoutApproval() *PendingApproval {
+	return &PendingApproval{Reason: "this checkout has a network approval marker but no approval for its current location",
+		Cause: "This checkout has a network approval marker but no approval for its current location."}
 }
 
 // markerDrift says in plain words why the marker no longer proves the approved folder, each a pending

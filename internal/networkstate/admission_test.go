@@ -425,6 +425,54 @@ func TestPreviewFailsClosedWhenProjectMarkerOutlivesAuthorityStore(t *testing.T)
 	}
 }
 
+// A marker exactly as Coop writes it names an anchor in a store that is gone, so it grants nothing
+// and the project waits for an approval. The preview writes nothing: the marker stays.
+func TestPreviewAsksForApprovalWhenCoopsOwnMarkerOutlivedItsStore(t *testing.T) {
+	project := t.TempDir()
+	marker := filepath.Join(project, ProjectApprovalMarker)
+	body := projectAnchorBody(strings.Repeat("a", 64), strings.Repeat("b", 32))
+	if err := os.WriteFile(marker, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, root := range map[string]string{
+		"missing store": filepath.Join(t.TempDir(), "network"),
+		"keyless store": filepath.Join(t.TempDir(), "network"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if name == "keyless store" {
+				if err := os.Mkdir(root, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// It waits for an approval in every mode, as it does where the store has a key.
+			open := egress.Open
+			for _, input := range []Admission{{}, {InvocationMode: &open}} {
+				preview, err := PreviewAdmission(root, project, nil, input)
+				if err != nil || preview.Pending == nil {
+					t.Fatalf("PreviewAdmission(%+v) = %+v, %v, want a pending approval", input, preview, err)
+				}
+			}
+			if now, err := os.ReadFile(marker); err != nil || string(now) != string(body) {
+				t.Fatalf("the preview changed the marker: %q, %v", now, err)
+			}
+		})
+	}
+	// A link in the marker's place is not Coop's file, whatever it points at.
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.WriteFile(target, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, marker); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PreviewAdmission(filepath.Join(t.TempDir(), "network"), project, nil, Admission{}); err == nil {
+		t.Fatal("a linked marker was accepted")
+	}
+}
+
 func TestAdmitNoneHasNoProviderExceptionAndPersistenceFailureReturnsNoCapture(t *testing.T) {
 	s, project := openStore(t), t.TempDir()
 	bundle := egress.Bundle{Provider: "model", Client: egress.ClientCLI, Version: "1", Backend: "direct", AuthMode: "key", Core: []egress.Rule{rule("example.com")}}
