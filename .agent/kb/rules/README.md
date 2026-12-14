@@ -208,3 +208,4 @@ updated: <YYYY-MM-DD>                # last edit
 - [every-list-stays-reachable](every-list-stays-reachable.md) — every list in the desktop app and the CLI reaches every item, and its work grows with what is shown, not with project size
 - [gui-problems-use-the-notice](gui-problems-use-the-notice.md) — in the desktop app a caution or an error uses the notice component, never a bare sentence between other elements
 - [gui-reuse-existing-surfaces](gui-reuse-existing-surfaces.md) — reuse desktop controls and give detailed investigations a navigable page
+- [desktop-approvals-are-native](desktop-approvals-are-native.md) — the desktop app answers every approval in its own panel from coop's JSON review and digest, never in its console

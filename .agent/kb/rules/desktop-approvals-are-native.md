@@ -1,0 +1,48 @@
+---
+name: desktop-approvals-are-native
+description: the desktop app answers every approval in its own panel from coop's JSON review and digest, never by running coop in its console for a person to type y
+scope: architecture
+sources: [gui/src/approve.rs, gui/src/views/network.rs, gui/src/ui.rs, internal/cli/net_approve_json.go, internal/cli/net_approve.go]
+check: make desktop-test
+updated: 2026-12-14
+---
+
+# Answer approvals in the desktop app's own panel, not in a terminal
+
+Every approval the desktop app (`gui/`) offers is drawn by the app and answered with its own
+buttons. coop gives the app what a terminal would ask as values (`coop approve --json`: the review,
+and a digest of everything a yes saves), and the app's yes runs the command that saves exactly that
+review (`coop approve --digest <digest> --yes`). Never open the console so the person types `y` at
+coop's `[y/N]`.
+
+When an approval has no program form yet, add one to coop in the same shape (a JSON review whose
+digest covers what a yes saves, and a `--digest … --yes` save that refuses a changed review), then
+draw it in the panel. The console stays only for a review coop names in `needs_terminal`
+that JSON cannot carry, such as a path that is not valid UTF-8.
+
+**Why:** the owner, 2026-12-14, with a screenshot of the app's console waiting on coop approve's
+"Add these rules and approve them for new runs and running editor sessions? [y/N]": "all approvals
+should have our own custom ui not terminal". It follows their 2026-12-10 rule for the app: "what is
+the point of showing command if everything should be done in UI (except some extreme edge cases)".
+
+**How to apply:** a new approval in coop gets its `--json` field and its digest coverage in the same
+change, and the app's panel (`approve.rs` parts and question, `views/network.rs` foot) shows it. A
+button labelled Review, Approve or Add rules opens the panel (`open_approval`), never `console`.
+Keep coop's words for the question, and show only what a yes saves plus what the person must do
+by hand. A save that leaves another review waiting shows that review next in the same panel. Check
+in the self-test (`--selftest`) that the button opens the panel and a yes settles the request.
+
+## Changelog
+- 2026-12-14 — written with the service rules offer: `coop approve --json` carries `service_rules`
+  with a digest, `--digest … --yes` adds and approves them, and the app's Add rules opens the panel
+  (2026-12-14-add-a-project-s-missing-service-rules-from-the-d). Swept `gui/src` for console and
+  terminal runs of coop that ask: four remain, each queued. A fork's access review runs in the
+  console (2026-12-14-review-a-fork-s-access-request-in-the-desktop-ap). Start services runs
+  `coop up` there for its Docker-volume, secret-file and `uses:` restart questions
+  (2026-12-14-approve-coop-up-s-docker-volumes-and-secret-file). `box.ssh` host keys and client key
+  go there through `needs_terminal` (2026-12-14-trust-box-ssh-host-keys-and-the-ssh-client-key-i).
+  `mcp:` and `uses:` reviews have no JSON at all
+  (2026-12-14-approve-a-project-s-mcp-servers-and-uses-depende). Sign-in, `git push`, builds and
+  log views also use the console. They ask for no approval and are out of scope. Gated by
+  `make desktop-test`: its self-test opens each approval from its button and settles it in the
+  panel, so a button sent back to the console fails.

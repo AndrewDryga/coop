@@ -6,9 +6,14 @@
 //! that changed after it was shown is refused instead of approved. Nothing here answers on its
 //! own: the second command runs only when the person presses Approve.
 //!
+//! A project whose services have no network rules gets coop's offer to add them (`service_rules`):
+//! a yes writes them to `.agent/project.yaml` and approves them. A save can leave another review
+//! waiting, as a terminal asks the access first and the rules after, so the session reads the next one.
+//!
 //! A review coop can answer only at a terminal (`needs_terminal`: SSH host keys read after the
 //! yes, a new client key, a path JSON cannot carry) goes to `coop approve` in the window's console.
 
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -21,6 +26,8 @@ pub struct Session {
     pub project: String,
     /// The project's folder; empty for the simulated data, which runs no command.
     dir: String,
+    /// The coop it runs.
+    program: PathBuf,
     state: Mutex<State>,
     /// The window has shown this session's end.
     pub told: AtomicBool,
@@ -39,6 +46,8 @@ struct State {
     done: Option<bool>,
     /// The person declined.
     declined: bool,
+    /// What coop said after each review saved before the one shown, in order.
+    earlier: Vec<String>,
 }
 
 /// One line of the review.
@@ -68,42 +77,45 @@ pub struct Review {
     pub question: Option<String>,
     /// Why only `coop approve` at a terminal can answer this review.
     pub needs_terminal: Option<String>,
+    /// What only a person can do, in the project's file, when coop has no rule to offer.
+    pub by_hand: Vec<String>,
+    /// The yes button's words.
+    pub yes: &'static str,
+    /// What coop said after each review this session saved before this one.
+    pub earlier: Vec<String>,
     /// What coop said after the answer: its result, or its reason for refusing.
     pub after: Vec<String>,
     pub done: Option<bool>,
 }
 
-/// The question the two buttons answer. coop asks it in these words at a terminal.
+/// The questions the two buttons answer. coop asks them in these words at a terminal.
 const QUESTION: &str = "Approve this access for new runs and running editor sessions?";
+const RULES_QUESTION: &str = "Add these rules and approve them for new runs and running editor sessions?";
 
 impl Session {
     /// Reads the project's review with `coop approve --json` in `dir`, in the background.
     pub fn start(project: &str, dir: &str) -> Arc<Session> {
+        Session::start_with(project, dir, live::find("coop"))
+    }
+
+    fn start_with(project: &str, dir: &str, program: PathBuf) -> Arc<Session> {
         let session = Arc::new(Session {
             project: project.to_string(),
             dir: dir.to_string(),
+            program,
             state: Mutex::new(State::default()),
             told: AtomicBool::new(false),
         });
         let shared = session.clone();
         std::thread::spawn(move || {
-            let out = coop(&shared.dir, &["approve", "--json"]);
+            let read = shared.read_review();
             let mut state = shared.lock();
-            match out {
-                Ok((true, stdout, _)) => match serde_json::from_str::<Value>(&stdout) {
-                    Ok(doc) => state.doc = Some(doc),
-                    Err(_) => state.failed = Some("coop approve --json printed no review.".into()),
-                },
-                Ok((false, stdout, stderr)) => {
-                    state.failed = Some(
-                        crate::model::command_failure(stdout.as_bytes(), stderr.as_bytes())
-                            .unwrap_or_else(|| "coop approve --json failed.".into()),
-                    )
+            match read {
+                Ok(doc) => state.doc = Some(doc),
+                Err(why) => {
+                    state.failed = Some(why);
+                    state.done = Some(false);
                 }
-                Err(err) => state.failed = Some(format!("Could not run coop: {err}")),
-            }
-            if state.failed.is_some() {
-                state.done = Some(false);
             }
         });
         session
@@ -114,6 +126,7 @@ impl Session {
         Arc::new(Session {
             project: project.to_string(),
             dir: String::new(),
+            program: PathBuf::new(),
             state: Mutex::new(State { doc, ..Default::default() }),
             told: AtomicBool::new(false),
         })
@@ -138,7 +151,8 @@ impl Session {
             }
             let digest = state.doc.as_ref().and_then(|d| d.get("digest")).and_then(Value::as_str).unwrap_or("").to_string();
             if self.dir.is_empty() {
-                state.after = vec!["Approved for new runs and running editor sessions".into()];
+                let rules = state.doc.as_ref().is_some_and(offers_rules);
+                state.after = vec![if rules { "Rules added and approved for new runs and running editor sessions" } else { "Approved for new runs and running editor sessions" }.into()];
                 state.done = Some(true);
                 return;
             }
@@ -147,22 +161,38 @@ impl Session {
         };
         let shared = self.clone();
         std::thread::spawn(move || {
-            let out = coop(&shared.dir, &["approve", "--digest", &digest, "--yes"]);
-            let mut state = shared.lock();
-            state.saving = false;
+            let out = shared.coop(&["approve", "--digest", &digest, "--yes"]);
+            // A terminal would ask its next question now, such as the rules after the access. It is
+            // read while the panel still shows the save, so the buttons of the review just saved
+            // never come back in between.
+            let next = match &out {
+                Ok((true, _, _)) => shared.read_review().ok().filter(pending),
+                _ => None,
+            };
             let lines = |text: &str| {
                 text.lines()
                     .map(|l| crate::model::plain_line(l).trim().trim_start_matches(['✓', '✗']).trim().to_string())
                     .filter(|l| !l.is_empty())
                     .collect::<Vec<_>>()
             };
+            let mut state = shared.lock();
+            state.saving = false;
             match out {
                 Ok((ok, stdout, stderr)) => {
-                    state.after = if ok { lines(&format!("{stdout}\n{stderr}")) } else { lines(&stderr) };
-                    if state.after.is_empty() {
-                        state.after = vec![if ok { "Approved".into() } else { "coop saved nothing.".into() }];
+                    let mut after = if ok { lines(&format!("{stdout}\n{stderr}")) } else { lines(&stderr) };
+                    if after.is_empty() {
+                        after = vec![if ok { "Approved".into() } else { "coop saved nothing.".into() }];
                     }
-                    state.done = Some(ok);
+                    match next {
+                        Some(doc) => {
+                            state.earlier.push(after.swap_remove(0));
+                            state.doc = Some(doc);
+                        }
+                        None => {
+                            state.after = after;
+                            state.done = Some(ok);
+                        }
+                    }
                 }
                 Err(err) => {
                     state.after = vec![format!("Could not run coop: {err}")];
@@ -183,22 +213,33 @@ impl Session {
 
     pub fn review(&self) -> Review {
         let state = self.lock();
-        let mut review = Review { done: state.done, after: state.after.clone(), ..Default::default() };
+        let mut review =
+            Review { done: state.done, after: state.after.clone(), earlier: state.earlier.clone(), yes: "Approve", ..Default::default() };
         if let Some(why) = &state.failed {
             review.after = vec![why.clone()];
             return review;
         }
         let Some(doc) = &state.doc else { return review };
         review.parts = parts(doc);
-        let pending = doc.get("pending").and_then(Value::as_bool).unwrap_or(false);
         let terminal = doc.get("needs_terminal").and_then(Value::as_str).unwrap_or("").trim().to_string();
-        if !pending {
-            let services = doc.get("services_need_rules").and_then(Value::as_str).unwrap_or("").to_string();
-            if services.is_empty() {
-                review.after = vec!["Nothing waits for approval any more.".into()];
-                review.done = Some(false);
-            } else {
-                review.needs_terminal = Some(services);
+        if !pending(doc) {
+            match doc.get("service_rules").filter(|o| o.is_object()) {
+                // Rules coop cannot write: the person adds them, or starts without the services.
+                Some(offer) if state.done.is_none() => {
+                    let paste = offer.get("paste").and_then(Value::as_array).cloned().unwrap_or_default();
+                    let rule = |r: &Value| r.get("rule").and_then(Value::as_str).unwrap_or("").to_string();
+                    if paste.iter().any(|r| rule(r).contains("<port>")) {
+                        review.by_hand.push(format!("Add these rules to {PROJECT_FILE} yourself, with the port each service listens on."));
+                    } else if !paste.is_empty() {
+                        review.by_hand.push(format!("Add these rules to {PROJECT_FILE} yourself."));
+                    }
+                    review.by_hand.extend(offer.get("turn_off").and_then(Value::as_str).map(str::to_string));
+                }
+                Some(_) => {}
+                None => {
+                    review.after = vec!["Nothing waits for approval any more.".into()];
+                    review.done = Some(false);
+                }
             }
             return review;
         }
@@ -206,25 +247,59 @@ impl Session {
             review.needs_terminal = Some(terminal);
             return review;
         }
-        if state.saving || state.done.is_some() {
-            review.answered.push((QUESTION.into(), !state.declined));
+        let question = if offers_rules(doc) {
+            review.yes = "Add and approve";
+            RULES_QUESTION
         } else {
-            review.question = Some(QUESTION.into());
+            QUESTION
+        };
+        if state.saving || state.done.is_some() {
+            review.answered.push((question.into(), !state.declined));
+        } else {
+            review.question = Some(question.into());
         }
         review
     }
 }
 
-/// Runs coop in `dir` with no terminal: (success, stdout, stderr).
-fn coop(dir: &str, args: &[&str]) -> std::io::Result<(bool, String, String)> {
-    let out = Command::new(live::find("coop"))
-        .args(args)
-        .current_dir(dir)
-        .env("PATH", live::child_path())
-        .env("NO_COLOR", "1")
-        .stdin(Stdio::null())
-        .output()?;
-    Ok((out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned()))
+/// Where coop writes the rules it adds, relative to the project.
+pub const PROJECT_FILE: &str = ".agent/project.yaml";
+
+/// Whether a yes on this review saves anything.
+fn pending(doc: &Value) -> bool {
+    doc.get("pending").and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Whether this review is coop's offer to add service rules, rather than access a file asks for.
+fn offers_rules(doc: &Value) -> bool {
+    doc.get("approve").is_none_or(Value::is_null)
+        && doc.get("service_rules").and_then(|o| o.get("add")).and_then(Value::as_array).is_some_and(|a| !a.is_empty())
+}
+
+impl Session {
+    /// `coop approve --json` in the project's folder: the review, or why there is none.
+    fn read_review(&self) -> Result<Value, String> {
+        match self.coop(&["approve", "--json"]) {
+            Ok((true, stdout, _)) => {
+                serde_json::from_str::<Value>(&stdout).map_err(|_| "coop approve --json printed no review.".to_string())
+            }
+            Ok((false, stdout, stderr)) => Err(crate::model::command_failure(stdout.as_bytes(), stderr.as_bytes())
+                .unwrap_or_else(|| "coop approve --json failed.".into())),
+            Err(err) => Err(format!("Could not run coop: {err}")),
+        }
+    }
+
+    /// Runs coop in the project's folder with no terminal: (success, stdout, stderr).
+    fn coop(&self, args: &[&str]) -> std::io::Result<(bool, String, String)> {
+        let out = Command::new(&self.program)
+            .args(args)
+            .current_dir(&self.dir)
+            .env("PATH", live::child_path())
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::null())
+            .output()?;
+        Ok((out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned()))
+    }
 }
 
 /// A rule as one line: its destination, ports and protocol, "api.stripe.com:443 · tcp".
@@ -331,6 +406,30 @@ fn parts(doc: &Value) -> Vec<Part> {
         .map(|p| Row { mark: '+', depth: 0, text: p.to_string() })
         .collect();
     parts.push(Part { title: "File access".into(), legend: "+ new".into(), rows: files });
+    if let Some(offer) = doc.get("service_rules") {
+        let ports = |r: &Value| -> Vec<String> {
+            r.get("ports").and_then(Value::as_array).map(|p| p.iter().filter_map(Value::as_i64).map(|p| p.to_string()).collect()).unwrap_or_default()
+        };
+        let rows = list(offer, "add")
+            .iter()
+            .map(|r| Row {
+                mark: '+',
+                depth: 0,
+                text: format!("service {}:{} · tcp", r.get("service").and_then(Value::as_str).unwrap_or(""), ports(r).join(",")),
+            })
+            .collect();
+        parts.push(Part { title: format!("Rules to add to {PROJECT_FILE}"), legend: "+ new".into(), rows });
+        // A rule only a person can finish, as the lines to paste under box.egress_rules.
+        let rows = list(offer, "paste")
+            .iter()
+            .flat_map(|r| {
+                let rule = r.get("rule").and_then(Value::as_str).unwrap_or("");
+                // coop indents the rule to sit under box.egress_rules; the section title says where.
+                rule.lines().map(|l| Row { mark: ' ', depth: 1, text: l.strip_prefix("    ").unwrap_or(l).to_string() }).collect::<Vec<_>>()
+            })
+            .collect();
+        parts.push(Part { title: "Rules to add yourself, under box.egress_rules".into(), legend: String::new(), rows });
+    }
     parts
 }
 
@@ -381,4 +480,105 @@ pub fn probe(dir: &str, answer: &str) -> i32 {
         show(&session.review());
     }
     if session.done() == Some(true) { 0 } else { 1 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn offer(add: Value, pending: bool) -> Value {
+        json!({"version": 2, "project": "/p", "pending": pending,
+            "services_need_rules": "This project's box cannot start because filtered boxes reach project services only through approved network rules",
+            "service_rules": {"add": add, "paste": [{"service": "worker", "rule": "    - to: {service: \"worker\"}\n      protocol: tcp\n      ports: [<port>]"}],
+                "turn_off": "To start without project services, set box.network: false."},
+            "digest": if pending { "ab" } else { "" }})
+    }
+
+    #[test]
+    fn the_service_rules_offer_is_a_question_the_panel_answers() {
+        let review = Session::simulated("p", Some(offer(json!([{"service": "db", "ports": [5432]}]), true))).review();
+        assert_eq!(review.question.as_deref(), Some(RULES_QUESTION));
+        assert_eq!(review.yes, "Add and approve");
+        assert!(review.needs_terminal.is_none() && review.by_hand.is_empty());
+        let added = review.parts.iter().find(|p| p.title == format!("Rules to add to {PROJECT_FILE}")).unwrap();
+        assert_eq!(added.rows.iter().map(|r| (r.mark, r.text.as_str())).collect::<Vec<_>>(), [('+', "service db:5432 · tcp")]);
+        let paste = review.parts.iter().find(|p| p.title.starts_with("Rules to add yourself")).unwrap();
+        assert_eq!(paste.rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["- to: {service: \"worker\"}", "  protocol: tcp", "  ports: [<port>]"]);
+        // A simulated yes settles it with coop's words for added rules.
+        let session = Session::simulated("p", Some(offer(json!([{"service": "db", "ports": [5432]}]), true)));
+        session.answer(true);
+        assert_eq!(session.review().after, ["Rules added and approved for new runs and running editor sessions"]);
+    }
+
+    #[test]
+    fn rules_coop_cannot_add_are_left_to_the_person_not_a_terminal() {
+        let review = Session::simulated("p", Some(offer(json!([]), false))).review();
+        assert!(review.question.is_none() && review.needs_terminal.is_none() && review.done.is_none());
+        assert_eq!(review.by_hand.len(), 2);
+        assert!(review.by_hand[1].contains("box.network: false"));
+        let review = Session::simulated("p", Some(json!({"version": 2, "project": "/p", "pending": false}))).review();
+        assert_eq!((review.done, review.after.as_slice()), (Some(false), ["Nothing waits for approval any more.".to_string()].as_slice()));
+    }
+
+    /// A fake coop that saves an access review, then offers the service rules, and is slow to read
+    /// the second review: the window the panel's buttons must stay away in.
+    fn fake_coop(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("coop-gui-approve-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let access = json!({"version": 2, "project": "/p", "pending": true, "approve": {"mode": "filtered", "rules": []}, "digest": "d1"});
+        std::fs::write(dir.join("access.json"), access.to_string()).unwrap();
+        std::fs::write(dir.join("offer.json"), offer(json!([{"service": "db", "ports": [5432]}]), true).to_string()).unwrap();
+        let script = r#"#!/bin/sh
+d=$(dirname "$0")
+case "$*" in
+  "approve --json") if [ -f "$d/saved" ]; then sleep 1; cat "$d/offer.json"; else cat "$d/access.json"; fi ;;
+  "approve --digest d1 --yes") touch "$d/saved"; echo "✓ Approved for new runs and running editor sessions" >&2 ;;
+  *) echo "unexpected: $*" >&2; exit 2 ;;
+esac
+"#;
+        let program = dir.join("coop");
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (dir, program)
+    }
+
+    fn wait_for(session: &Session, until: impl Fn(&Review) -> bool) -> Review {
+        for _ in 0..300 {
+            let review = session.review();
+            if until(&review) {
+                return review;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the panel never got there");
+    }
+
+    #[test]
+    fn a_save_that_leaves_the_offer_waiting_shows_it_next_and_never_the_old_buttons() {
+        let (dir, program) = fake_coop("chain");
+        let session = Session::start_with("p", dir.to_str().unwrap(), program);
+        wait_for(&session, |r| r.question.as_deref() == Some(QUESTION));
+        session.answer(true);
+        // Until the offer arrives, no question shows: the old one would save a stale digest.
+        let next = wait_for(&session, |r| {
+            assert_ne!(r.question.as_deref(), Some(QUESTION), "the saved review's buttons came back");
+            assert!(r.done.is_none(), "the session ended before the next review: {:?}", r.after);
+            r.question.is_some()
+        });
+        assert_eq!(next.question.as_deref(), Some(RULES_QUESTION));
+        assert_eq!(next.yes, "Add and approve");
+        assert_eq!(next.earlier, ["Approved for new runs and running editor sessions"]);
+        assert!(next.after.is_empty() && next.answered.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_access_review_keeps_its_question() {
+        let doc = json!({"version": 2, "project": "/p", "pending": true, "approve": {"mode": "filtered", "rules": []}, "digest": "ab"});
+        let review = Session::simulated("p", Some(doc)).review();
+        assert_eq!((review.question.as_deref(), review.yes), (Some(QUESTION), "Approve"));
+    }
 }

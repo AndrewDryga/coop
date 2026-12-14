@@ -671,7 +671,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             "What each session reaches",
             match (policy.and_then(|p| p.pending.as_ref()), shell.scope.project.clone()) {
                 // A waiting request is not here: the panel under the counters names it.
-                // Services with no rules: the button runs coop approve, which drafts and adds them.
+                // Services with no rules: the button opens coop's offer to add them.
                 (None, Some(project)) if policy.is_some_and(|p| p.services_need_rules) => action("add-service-rules")
                     .h(px(26.))
                     .px(px(10.))
@@ -690,7 +690,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     .child(icon("lock", 13., theme::warning()))
                     .child("Services need network rules")
                     .child(icon("right", 13., theme::warning()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.add_service_rules(&project, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&project, cx)))
                     .into_any_element(),
                 _ => div()
                     .min_w_0()
@@ -836,7 +836,8 @@ fn waiting_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
 /// Whether a project's waiting request is open beside the page.
 fn approval_open(shell: &Shell, w: &World) -> bool {
     shell.approval.as_ref().is_some_and(|name| {
-        shell.scope.project.as_ref() == Some(name) && w.project(name).and_then(|p| p.policy.as_ref()).is_some_and(|p| p.pending.is_some())
+        shell.scope.project.as_ref() == Some(name)
+            && w.project(name).and_then(|p| p.policy.as_ref()).is_some_and(|p| p.pending.is_some() || p.services_need_rules)
     })
 }
 
@@ -922,9 +923,8 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
     }
     let name = shell.approval.clone()?;
     let policy = w.project(&name)?.policy.as_ref()?;
-    let pending = policy.pending.as_ref()?;
     let mut review = shell.approve.as_ref().filter(|s| s.project == name).map(|s| s.review()).unwrap_or_default();
-    if review.parts.is_empty() {
+    if let Some(pending) = policy.pending.as_ref().filter(|_| review.parts.is_empty()) {
         // coop approve has not printed yet. Draw what coop net already reported in the layout
         // coop approve uses, so the panel does not change shape when the full review arrives.
         use crate::approve::{Part, Row};
@@ -949,7 +949,8 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             review.parts.push(Part { title: "Network rules".into(), legend: String::new(), rows });
         }
     }
-    let (label, color) = match (review.done, pending.refused) {
+    let headline = policy.pending.as_ref().map(|p| p.headline.clone()).unwrap_or_else(|| "Services need network rules".into());
+    let (label, color) = match (review.done, policy.pending.as_ref().is_some_and(|p| p.refused)) {
         (Some(true), _) => ("Approved", theme::success()),
         (_, true) => ("Cannot start", theme::danger()),
         _ => ("Needs approval", theme::warning()),
@@ -991,7 +992,38 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
     let foot =
         div().flex_none().min_h(px(60.)).px(px(20.)).py(px(14.)).flex().flex_col().gap(px(12.)).border_t_1().border_color(theme::rule());
     let said = |text: String, color: gpui::Hsla| div().text_size(px(13.)).line_height(px(19.)).text_color(color).child(text);
+    // What this panel already saved, when that left another review to answer.
+    let foot = foot.children(review.earlier.iter().map(|line| {
+        div().flex().items_center().gap(px(8.)).child(icon("check", 15., theme::success())).child(said(
+            line.trim_start_matches('✓').trim().to_string(),
+            theme::success(),
+        ))
+    }));
     let foot = match (&review.question, review.done) {
+        // No rule coop can add: the person edits the project's file, or turns the services off.
+        (None, None) if !review.by_hand.is_empty() => {
+            let project = name.clone();
+            foot.children(review.by_hand.iter().map(|l| said(l.clone(), theme::body()))).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().flex_1())
+                    .child(
+                        button("approval-again", "Review again", false)
+                            .h(px(32.))
+                            .px(px(16.))
+                            .on_click(cx.listener(|this, _, _, cx| this.review_approval(cx))),
+                    )
+                    .child(
+                        button("approval-edit", "Open project.yaml", true)
+                            .h(px(32.))
+                            .px(px(16.))
+                            .tooltip(tip(format!("Opens {} in {}.", crate::approve::PROJECT_FILE, crate::live::editor_name())))
+                            .on_click(cx.listener(move |this, _, _, cx| this.edit_project_file(&project, cx))),
+                    ),
+            )
+        }
         // Only a terminal can answer this review: coop's reason, and coop approve in the console.
         (None, None) if review.needs_terminal.is_some() => {
             let project = name.clone();
@@ -1001,7 +1033,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                         .h(px(32.))
                         .px(px(16.))
                         .tooltip(tip("Runs coop approve in the console below, where it asks its questions."))
-                        .on_click(cx.listener(move |this, _, _, cx| this.add_service_rules(&project, cx))),
+                        .on_click(cx.listener(move |this, _, _, cx| this.approve_in_console(&project, cx))),
                 ),
             )
         }
@@ -1021,7 +1053,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                             .on_click(cx.listener(|this, _, _, cx| this.answer_approval(false, cx))),
                     )
                     .child(
-                        button("approval-yes", if first { "Approve" } else { "Yes" }, true)
+                        button("approval-yes", if first { review.yes } else { "Yes" }, true)
                             .h(px(32.))
                             .px(px(16.))
                             .on_click(cx.listener(|this, _, _, cx| this.answer_approval(true, cx))),
@@ -1124,7 +1156,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                             .line_height(px(25.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
-                            .child(pending.headline.clone()),
+                            .child(headline),
                     ),
             )
             .child(body)

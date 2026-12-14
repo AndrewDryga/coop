@@ -40,9 +40,13 @@ type approveReviewJSON struct {
 	// NeedsTerminal says why only coop approve at a terminal can answer this review: box.ssh
 	// questions that come after the yes, or a path JSON cannot carry exactly. --yes refuses it.
 	NeedsTerminal string `json:"needs_terminal,omitempty"`
-	// ServicesNeedRules is set when nothing is pending but the project's services have no network
-	// rules, which refuses every filtered launch; coop approve at a terminal offers to add them.
+	// ServicesNeedRules is set when no access review is pending but the project's services have no
+	// network rules, which refuses every filtered launch.
 	ServicesNeedRules string `json:"services_need_rules,omitempty"`
+	// ServiceRules is the rules coop approve offers to add for those services, set with
+	// ServicesNeedRules. When it adds any, they are this review: Pending is true, and a yes writes them
+	// to project.yaml and approves them.
+	ServiceRules *approveServiceRulesJSON `json:"service_rules,omitempty"`
 	// ServicesMissingFiles is coop net's field of that name, set when nothing is pending.
 	ServicesMissingFiles []netMissingServiceFileJSON `json:"services_missing_files,omitempty"`
 	Digest               string                      `json:"digest,omitempty"`
@@ -60,12 +64,36 @@ type approveAccessJSON struct {
 	SSH      []networkstate.SSHGrant `json:"ssh,omitempty"`
 }
 
+// approveServiceRulesJSON is coop approve's offer to add the rules a project's services lack.
+type approveServiceRulesJSON struct {
+	// Add is each service a yes writes a rule for, with the TCP ports its Compose definition states.
+	Add []approveServiceRuleJSON `json:"add"`
+	// Services is the digest of each Compose service definition the added rules pin, as the approval
+	// saves it, so a definition that changes after the review changes the digest.
+	Services map[string]string `json:"services,omitempty"`
+	// Paste is each service a yes adds nothing for, because Coop cannot tell its port or pin its
+	// definition, with the rule a person adds under box.egress_rules.
+	Paste []approveServiceRuleJSON `json:"paste,omitempty"`
+	// TurnOff says how to start the box without the project's services instead.
+	TurnOff string `json:"turn_off"`
+}
+
+type approveServiceRuleJSON struct {
+	Service string `json:"service"`
+	Ports   []int  `json:"ports,omitempty"`
+	Rule    string `json:"rule,omitempty"` // in Paste: the rule's text, with <port> for a port nobody stated
+}
+
 type approveSSHHostJSON struct {
 	Host   string `json:"host"`
 	Port   int    `json:"port"`
 	User   string `json:"user,omitempty"` // empty is any user
 	Reason string `json:"reason"`
 }
+
+// approveDocumentVersion is the document's own version. 2 added the service rules offer, which made
+// pending true for a review with no approve and no file_access.
+const approveDocumentVersion = 2
 
 // approveDigestVersion names the digest's input. Change it whenever that input changes.
 const approveDigestVersion = "coop-approve-review-v1"
@@ -75,14 +103,24 @@ const approveDigestVersion = "coop-approve-review-v1"
 // --json and --yes compute it here from the document's own values. encoding/json writes struct fields
 // in order and map keys sorted, and every list is in the canonical order an approval stores it in, so
 // one review always has one digest, and a review that saves anything else has another. The one
-// exception, a path that is not valid UTF-8, sets NeedsTerminal, so --yes never answers it.
+// exception, a path that is not valid UTF-8, sets NeedsTerminal, so --yes never answers it. The service
+// rules offer is left out when there is none, so every other review keeps the digest it had before.
 func approveReviewDigest(doc approveReviewJSON) string {
+	type offer struct {
+		Add      []approveServiceRuleJSON `json:"add"`
+		Services map[string]string        `json:"services"`
+	}
+	var rules *offer
+	if doc.ServiceRules != nil && len(doc.ServiceRules.Add) != 0 {
+		rules = &offer{doc.ServiceRules.Add, doc.ServiceRules.Services}
+	}
 	data, err := json.Marshal(struct {
-		Project    string             `json:"project"`
-		Approved   *approveAccessJSON `json:"approved"`
-		Approve    *approveAccessJSON `json:"approve"`
-		FileAccess []string           `json:"file_access,omitempty"`
-	}{doc.Project, doc.Approved, doc.Approve, doc.FileAccess})
+		Project      string             `json:"project"`
+		Approved     *approveAccessJSON `json:"approved"`
+		Approve      *approveAccessJSON `json:"approve"`
+		FileAccess   []string           `json:"file_access,omitempty"`
+		ServiceRules *offer             `json:"service_rules,omitempty"`
+	}{doc.Project, doc.Approved, doc.Approve, doc.FileAccess, rules})
 	if err != nil {
 		panic(err) // plain strings, maps and slices: encoding them cannot fail
 	}
@@ -105,7 +143,7 @@ func validApproveDigest(digest string) bool {
 // approveReviewDocument is the review as values. review is either the read-only preview or a real
 // review; both are read from the same inputs, so one request gives one document.
 func approveReviewDocument(review *box.ProjectNetworkApproval, cases *box.CaseExposureReview) approveReviewJSON {
-	doc := approveReviewJSON{Version: 1, Project: review.Project()}
+	doc := approveReviewJSON{Version: approveDocumentVersion, Project: review.Project()}
 	var terminal []string
 	if !review.Unchanged() && review.After() != nil {
 		doc.Why = review.Pending().Sentence()
@@ -134,15 +172,20 @@ func approveReviewDocument(review *box.ProjectNetworkApproval, cases *box.CaseEx
 	}
 	doc.Pending = doc.Approve != nil || len(doc.FileAccess) != 0
 	if doc.Pending {
-		// JSON writes each invalid UTF-8 byte as U+FFFD, so two such paths would share a digest while a
-		// yes saves the raw bytes.
-		if sentence := notUTF8(append([]string{doc.Project}, doc.FileAccess...)); sentence != "" {
-			terminal = append(terminal, sentence)
-		}
-		doc.NeedsTerminal = strings.Join(terminal, "\n")
-		doc.Digest = approveReviewDigest(doc)
+		sealApproveReview(&doc, terminal)
 	}
 	return doc
+}
+
+// sealApproveReview finishes a pending review: why only a terminal can answer it, if anything, and its
+// digest. JSON writes each invalid UTF-8 byte as U+FFFD, so two such paths would share a digest while
+// a yes saves the raw bytes.
+func sealApproveReview(doc *approveReviewJSON, terminal []string) {
+	if sentence := notUTF8(append([]string{doc.Project}, doc.FileAccess...)); sentence != "" {
+		terminal = append(terminal, sentence)
+	}
+	doc.NeedsTerminal = strings.Join(terminal, "\n")
+	doc.Digest = approveReviewDigest(*doc)
 }
 
 // notUTF8 names the paths that are not valid UTF-8, quoted with their bytes written as codes.
@@ -188,38 +231,69 @@ func sshAfterTheYes(hostKeys, keys []string) []string {
 }
 
 // approvePreview is the review coop approve would show now, read without creating, locking or
-// writing anything.
-func (a *app) approvePreview(repo string, caseExposure bool) (approveReviewJSON, error) {
+// writing anything. With no access review pending, it is the service rules offer, as at a terminal,
+// and the refusal that offer comes from is returned with it.
+func (a *app) approvePreview(ctx context.Context, repo string, caseExposure bool) (approveReviewJSON, *box.ServicesNeedRules, error) {
 	review, err := box.PreviewProjectNetwork(a.cfg, repo)
 	if err != nil {
-		return approveReviewJSON{}, err
+		return approveReviewJSON{}, nil, err
 	}
 	var cases *box.CaseExposureReview
 	if caseExposure {
 		paths, pending, err := box.CaseExposures(a.cfg, repo)
 		if err != nil {
-			return approveReviewJSON{}, err
+			return approveReviewJSON{}, nil, err
 		}
 		cases = &box.CaseExposureReview{Paths: paths, Pending: pending}
 	}
-	return approveReviewDocument(review, cases), nil
+	doc := approveReviewDocument(review, cases)
+	if doc.Pending {
+		return doc, nil, nil
+	}
+	services, err := box.ProjectServicesRefusal(ctx, a.cfg, repo)
+	if err != nil || services == nil {
+		return doc, nil, err
+	}
+	// A yes adds the rules to the approval saved now, so the digest covers that approval too.
+	access, err := box.ProjectNetworkAccess(ctx, a.cfg, repo)
+	if err != nil {
+		return doc, nil, err
+	}
+	offerServiceRulesDocument(&doc, services, access.Approval)
+	return doc, services, nil
+}
+
+// offerServiceRulesDocument puts the service rules coop approve offers into doc, with the approval
+// a yes adds them to. An offer that adds a rule is the review, with its digest; one that adds none only
+// says what a person can do by hand.
+func offerServiceRulesDocument(doc *approveReviewJSON, services *box.ServicesNeedRules, approved *networkstate.Approval) {
+	doc.ServicesNeedRules = services.Headline()
+	offer := services.Offer()
+	rules := &approveServiceRulesJSON{Add: []approveServiceRuleJSON{}, TurnOff: services.TurnOff}
+	doc.ServiceRules = rules
+	for _, draft := range offer {
+		rules.Add = append(rules.Add, approveServiceRuleJSON{Service: draft.Name, Ports: draft.Ports})
+	}
+	for _, draft := range services.Services {
+		if !slices.ContainsFunc(offer, func(o box.ServiceDraft) bool { return o.Name == draft.Name }) {
+			rules.Paste = append(rules.Paste, approveServiceRuleJSON{Service: draft.Name, Ports: draft.Ports, Rule: draft.RuleText()})
+		}
+	}
+	if len(rules.Add) != 0 {
+		rules.Services = services.OfferedDefinitions()
+		doc.Approved = approveAccess(approved)
+		doc.Pending = true
+		sealApproveReview(doc, nil)
+	}
 }
 
 // approveJSON is coop approve --json. It saves nothing and asks nothing, so it needs no terminal.
 func (a *app) approveJSON(repo string, caseExposure bool) (int, error) {
-	doc, err := a.approvePreview(repo, caseExposure)
+	doc, _, err := a.approvePreview(context.Background(), repo, caseExposure)
 	if err != nil {
 		return 1, err
 	}
-	if !doc.Pending {
-		// As at a terminal, a box stuck on service rules is the one thing to say when nothing is pending.
-		services, err := box.ProjectServicesRefusal(context.Background(), a.cfg, repo)
-		if err != nil {
-			return 1, err
-		}
-		if services != nil {
-			doc.ServicesNeedRules = services.Headline()
-		}
+	if doc.Approve == nil && len(doc.FileAccess) == 0 {
 		if access, err := box.ProjectNetworkAccess(context.Background(), a.cfg, repo); err == nil {
 			doc.ServicesMissingFiles = netMissingServiceFiles(box.ServiceFilesMissingUnder(a.cfg, repo, access))
 		}
@@ -241,7 +315,7 @@ var afterApprovePreview func()
 // creates nothing; the real review is then checked again, since it reads the project a second time,
 // and the store's own digest fences its commit.
 func (a *app) approveWithDigest(ctx context.Context, repo string, caseExposure bool, digest string) (int, error) {
-	shown, err := a.approvePreview(repo, caseExposure)
+	shown, services, err := a.approvePreview(ctx, repo, caseExposure)
 	if err != nil {
 		return 1, err
 	}
@@ -250,6 +324,10 @@ func (a *app) approveWithDigest(ctx context.Context, repo string, caseExposure b
 	}
 	if afterApprovePreview != nil {
 		afterApprovePreview()
+	}
+	if services != nil {
+		// The digest named this offer, and addServiceRules saves only what the offer showed.
+		return a.addServiceRules(ctx, repo, services)
 	}
 	review, err := box.ReviewProjectNetworkContext(ctx, a.cfg, repo)
 	if err != nil {
@@ -281,11 +359,11 @@ func (a *app) approveWithDigest(ctx context.Context, repo string, caseExposure b
 	if err != nil {
 		return code, err
 	}
-	services, err := box.ProjectServicesRefusal(ctx, a.cfg, repo)
+	services, err = box.ProjectServicesRefusal(ctx, a.cfg, repo)
 	if err != nil || services == nil {
 		return code, err
 	}
-	// --yes never writes project.yaml, so the rules offer stays at the terminal.
+	// The offer to add them is the next review, as a terminal asks it next.
 	ui.Note("")
 	ui.Warning(services.Headline(), "", services.TerminalRemedy())
 	return code, nil

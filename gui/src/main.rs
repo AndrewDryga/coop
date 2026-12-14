@@ -1234,6 +1234,11 @@ fn main() {
                                 shell.open_approval(project, cx);
                                 shell.approve = Some(approve::Session::simulated(project, None));
                             }
+                            // coop's offer to add the rules a project's services lack.
+                            ("approval-rules", project) => {
+                                shell.demo.update(|w| demo::services_need_rules(w, project));
+                                shell.open_approval(project, cx);
+                            }
                             // A review coop answers only at a terminal.
                             ("approval-terminal", project) => {
                                 shell.open_approval(project, cx);
@@ -1979,6 +1984,39 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     let _ = window.update(cx, |shell, _, cx| shell.answer_approval(true, cx));
     cx.background_executor().timer(Duration::from_millis(300)).await;
     check("approving in the panel settles the request", !waiting(cx));
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_approval(cx);
+        shell.scope = Default::default();
+    });
+
+    // Services with no rules: coop's offer to add them is answered in the panel, not a terminal.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.demo.update(|w| demo::services_need_rules(w, "orbit-web"));
+        shell.open_approval("orbit-web", cx);
+    });
+    cx.background_executor().timer(Duration::from_millis(200)).await;
+    let offer = window
+        .update(cx, |shell, _, _| {
+            shell.approve.as_ref().map(|s| s.review()).map(|r| (r.question.unwrap_or_default(), r.yes, r.parts.iter().any(|p| p.rows.len() == 2)))
+        })
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    check(
+        "missing service rules open coop's offer in the panel",
+        offer.0.starts_with("Add these rules") && offer.1 == "Add and approve" && offer.2,
+    );
+    let stuck = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |shell, _, _| {
+                let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                world.project("orbit-web").and_then(|p| p.policy.as_ref()).is_some_and(|p| p.services_need_rules)
+            })
+            .unwrap_or(false)
+    };
+    let _ = window.update(cx, |shell, _, cx| shell.answer_approval(true, cx));
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    check("adding the offered rules unblocks the services", !stuck(cx));
     let _ = window.update(cx, |shell, _, cx| {
         shell.close_approval(cx);
         shell.scope = Default::default();

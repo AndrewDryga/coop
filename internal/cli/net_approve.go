@@ -247,9 +247,8 @@ func netCaseExposureSettled(paths []string) string {
 
 // offerServiceRules settles a box stuck on missing service rules in one question. Coop knows the names
 // and ports, so typing them decides nothing: the decision is this review, and yes both writes the rules
-// and approves them. Only the terminal path reaches this: --yes saves only what its digest covers, and
-// this writes project.yaml. A service with no stated port never gets a guessed one, so its rule stays
-// the person's.
+// and approves them. coop approve --json carries the same offer, with a digest that --yes takes back. A
+// service with no stated port never gets a guessed one, so its rule stays the person's.
 func (a *app) offerServiceRules(ctx context.Context, repo string, services *box.ServicesNeedRules, confirm func(string) bool) (int, error) {
 	offer := services.Offer()
 	if len(offer) == 0 {
@@ -267,6 +266,13 @@ func (a *app) offerServiceRules(ctx context.Context, repo string, services *box.
 		ui.Note("%s", services.TurnOff)
 		return 0, nil
 	}
+	return a.addServiceRules(ctx, repo, services)
+}
+
+// addServiceRules writes the rules services offers to project.yaml and approves them, after a person
+// said yes to that offer: at a terminal, or by its digest from coop approve --json.
+func (a *app) addServiceRules(ctx context.Context, repo string, services *box.ServicesNeedRules) (int, error) {
+	offer := services.Offer()
 	rules := make([]scaffold.ServiceRule, 0, len(offer))
 	for _, draft := range offer {
 		rules = append(rules, scaffold.ServiceRule{Service: draft.Name, Ports: draft.Ports})

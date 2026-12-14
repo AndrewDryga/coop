@@ -1144,15 +1144,17 @@ coop approve --digest <digest> --yes    # save that review
 
 | Field | Value |
 | --- | --- |
+| `version` | `2`. Version 1 had no `service_rules`, so a pending review always had `approve` or `file_access` |
 | `pending` | `false` when nothing needs approval; the document then has no `digest` |
 | `why` | the reason the terminal prints under `Why approval is needed:` |
-| `approved` | the network approval a yes replaces, if there is one |
+| `approved` | the network approval a yes replaces, if there is one; for the service rules offer, the approval a yes adds the rules to |
 | `approve` | the network approval a yes saves: `mode`, `rules`, the digest of each Compose service definition in `services`, `secrets` and `ssh` |
 | `file_access` | with `--case-exposure`, the paths a yes approves, exactly as saved |
 | `file_access_display` | the same paths as the terminal prints them, with characters that hide or reorder text written as codes such as `\u200B`; show these |
 | `ssh_not_approved` | each `box.ssh` host a yes leaves out, and why |
 | `needs_terminal` | why only `coop approve` in a terminal can answer this review; `--yes` refuses it |
-| `services_need_rules` | with nothing pending, why a filtered box can't start because its services have no rules |
+| `services_need_rules` | with no access review pending, why a filtered box can't start because its services have no rules |
+| `service_rules` | the rules co:op offers to add for those services: `add`, each service a yes writes a rule for with its TCP `ports`; `services`, the digest of each Compose service definition those rules pin; `paste`, each service co:op adds no rule for, such as one whose port it can't tell, with the `rule` to add by hand; `turn_off`, how to start without the services instead. When `add` isn't empty, the offer is the review: `pending` is `true` and the document has a `digest` |
 | `services_missing_files` | the files the approved services need and the host does not have, each with its `service` and its `path` in the repository; a filtered start is refused until they exist |
 | `digest` | a SHA-256 of everything a yes saves |
 
@@ -1161,10 +1163,14 @@ nothing is pending any more, or the project's request, the saved approval or the
 changed since, it saves nothing and exits `1`. Run `coop approve --json` again to see the new
 review. Pass `--case-exposure` to both commands or to neither.
 
+For the service rules offer, the second command writes the rules in `add` to `.agent/project.yaml`
+and approves them, as a yes in a terminal does. If anything else in `.agent/project.yaml` changed by
+then, it saves no approval and names what changed; the added rules stay in the file for the next
+review.
+
 The second command saves only what the digest covers, so these stay with `coop approve` in a
 terminal:
 
-- adding rules for project services that have none, which writes `.agent/project.yaml`
 - `box.ssh` hosts whose host keys co:op reads from the server after the yes, or that need a new
   client key
 - a project or file path that is not valid UTF-8, which JSON can't carry exactly

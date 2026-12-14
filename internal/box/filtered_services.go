@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -170,6 +171,15 @@ func (e *ServicesNeedRules) Offer() []ServiceDraft {
 		return nil
 	}
 	return slices.DeleteFunc(slices.Clone(e.Services), func(draft ServiceDraft) bool { return len(draft.Ports) == 0 })
+}
+
+// OfferedDefinitions is the digest of each Compose service definition Offer pins, as an approval of
+// the offered rules saves it; nil when there is no offer.
+func (e *ServicesNeedRules) OfferedDefinitions() map[string]string {
+	if len(e.Offer()) == 0 {
+		return nil
+	}
+	return maps.Clone(e.digests)
 }
 
 // NoPort is the services Offer leaves out, whose rules only a person can finish.

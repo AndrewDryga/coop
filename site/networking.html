@@ -1394,6 +1394,10 @@ coop approve --digest &lt;digest&gt; --yes    # save that review
 </thead>
 <tbody>
 <tr>
+<td><code>version</code></td>
+<td><code>2</code>. Version 1 had no <code>service_<wbr/>rules</code>, so a pending review always had <code>approve</code> or <code>file_<wbr/>access</code></td>
+</tr>
+<tr>
 <td><code>pending</code></td>
 <td><code>false</code> when nothing needs approval; the document then has no <code>digest</code></td>
 </tr>
@@ -1403,7 +1407,7 @@ coop approve --digest &lt;digest&gt; --yes    # save that review
 </tr>
 <tr>
 <td><code>approved</code></td>
-<td>the network approval a yes replaces, if there is one</td>
+<td>the network approval a yes replaces, if there is one; for the service rules offer, the approval a yes adds the rules to</td>
 </tr>
 <tr>
 <td><code>approve</code></td>
@@ -1427,7 +1431,11 @@ coop approve --digest &lt;digest&gt; --yes    # save that review
 </tr>
 <tr>
 <td><code>services_<wbr/>need_<wbr/>rules</code></td>
-<td>with nothing pending, why a filtered box can&#39;t start because its services have no rules</td>
+<td>with no access review pending, why a filtered box can&#39;t start because its services have no rules</td>
+</tr>
+<tr>
+<td><code>service_<wbr/>rules</code></td>
+<td>the rules co:op offers to add for those services: <code>add</code>, each service a yes writes a rule for with its TCP <code>ports</code>; <code>services</code>, the digest of each Compose service definition those rules pin; <code>paste</code>, each service co:op adds no rule for, such as one whose port it can&#39;t tell, with the <code>rule</code> to add by hand; <code>turn_<wbr/>off</code>, how to start without the services instead. When <code>add</code> isn&#39;t empty, the offer is the review: <code>pending</code> is <code>true</code> and the document has a <code>digest</code></td>
 </tr>
 <tr>
 <td><code>services_<wbr/>missing_<wbr/>files</code></td>
@@ -1443,10 +1451,13 @@ coop approve --digest &lt;digest&gt; --yes    # save that review
 nothing is pending any more, or the project&#39;s request, the saved approval or the file access
 changed since, it saves nothing and exits <code>1</code>. Run <code>coop approve --json</code> again to see the new
 review. Pass <code>--case-exposure</code> to both commands or to neither.</p>
+<p>For the service rules offer, the second command writes the rules in <code>add</code> to <code>.agent/project.yaml</code>
+and approves them, as a yes in a terminal does. If anything else in <code>.agent/project.yaml</code> changed by
+then, it saves no approval and names what changed; the added rules stay in the file for the next
+review.</p>
 <p>The second command saves only what the digest covers, so these stay with <code>coop approve</code> in a
 terminal:</p>
 <ul>
-<li>adding rules for project services that have none, which writes <code>.agent/project.yaml</code></li>
 <li><code>box.ssh</code> hosts whose host keys co:op reads from the server after the yes, or that need a new
 client key</li>
 <li>a project or file path that is not valid UTF-8, which JSON can&#39;t carry exactly</li>

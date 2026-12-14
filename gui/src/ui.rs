@@ -8847,15 +8847,25 @@ impl Shell {
         cx.notify();
     }
 
-    /// Opens a project's waiting access request beside its Network page.
-    /// Runs `coop approve` in the console, for what only a terminal can answer: services with no
-    /// network rules (it drafts them from the Compose file and asks before it adds them), SSH host
-    /// keys read after the yes, a new client key, a path JSON cannot carry.
-    pub fn add_service_rules(&mut self, project: &str, cx: &mut Context<Self>) {
+    /// Runs `coop approve` in the console, for the one review only a terminal can answer
+    /// (`needs_terminal`): SSH host keys read after the yes, a new client key, a path JSON cannot
+    /// carry. Every other approval is answered in the panel.
+    pub fn approve_in_console(&mut self, project: &str, cx: &mut Context<Self>) {
         let Some(dir) = self.project_path(project) else { return };
         self.console(&format!("Network rules · {project}"), &dir, &words("coop approve"), false, cx);
     }
 
+    /// Opens the project's `.agent/project.yaml` in the editor, for a rule only the person can write.
+    pub fn edit_project_file(&mut self, project: &str, cx: &mut Context<Self>) {
+        let Some(dir) = self.project_path(project) else { return };
+        if self.mode == Mode::Live && !std::path::Path::new(&dir).join(crate::approve::PROJECT_FILE).is_file() {
+            // A project can have services before it has this file: show where it goes.
+            return self.reveal(&format!("{dir}/.agent"), cx);
+        }
+        self.open_file(&dir, crate::approve::PROJECT_FILE, 1, cx)
+    }
+
+    /// Opens a project's waiting access request beside its Network page.
     pub fn open_approval(&mut self, project: &str, cx: &mut Context<Self>) {
         self.activity.open = false;
         self.page = Page::Network;
@@ -12429,9 +12439,7 @@ pub fn need_row(ix: usize, n: &Need, wide: bool, cx: &mut Context<Shell>) -> Sta
         (_, Some(_), _) => "Opens the fork on the Review page.".to_string(),
         (_, _, NeedKind::Unsigned) => "Opens the branch on the Review page, where you sign and push.".to_string(),
         (_, _, NeedKind::Files) => "Shows the project's folder in Finder. Coop does not create the file.".to_string(),
-        (_, _, NeedKind::Approval) if n.action == "Add rules" => {
-            "Runs coop approve in the console. It drafts a rule for each service and asks before it adds them.".to_string()
-        }
+        (_, _, NeedKind::Approval) if n.action == "Add rules" => "Opens the rules Coop adds for the services, to approve.".to_string(),
         (_, _, NeedKind::Approval) => "Opens the request, with what it adds and removes.".to_string(),
         (_, _, NeedKind::Blocked) => "Opens why it was blocked, and the rule that allows it.".to_string(),
         (_, _, NeedKind::SignIn) if n.argv.is_empty() => "Opens the Accounts page, where you choose the agent to sign in to.".to_string(),
@@ -12439,7 +12447,6 @@ pub fn need_row(ix: usize, n: &Need, wide: bool, cx: &mut Context<Shell>) -> Sta
     };
     let action = {
         let (project, task, argv, fork, kind) = (n.project.clone(), n.task.clone(), n.argv.clone(), n.fork.clone(), n.kind);
-        let adds_rules = n.action == "Add rules";
         Rc::new(move |this: &mut Shell, cx: &mut Context<Shell>| match (&task, &fork, kind) {
             (Some(id), _, NeedKind::Reply) => {
                 this.open_task(&project, id, cx);
@@ -12457,7 +12464,6 @@ pub fn need_row(ix: usize, n: &Need, wide: bool, cx: &mut Context<Shell>) -> Sta
                 Some(path) => this.reveal(&path, cx),
                 None => this.warn("Coop does not know this project's folder", cx),
             },
-            (_, _, NeedKind::Approval) if adds_rules => this.add_service_rules(&project, cx),
             (_, _, NeedKind::Approval) => this.open_approval(&project, cx),
             (_, _, NeedKind::SignIn) if argv.is_empty() => this.go(Page::Accounts, cx),
             _ => this.run_in_terminal(&project, &argv, cx),

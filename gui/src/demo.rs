@@ -2649,10 +2649,26 @@ pub fn run_task(w: &mut World, project: &str, id: &str, target: &str) {
     p.recount();
 }
 
-/// What `coop approve --json` would print for a project's waiting request.
+/// What `coop approve --json` would print for a project's waiting request, or for its offer to
+/// add the rules its services lack.
 pub fn approval_json(w: &World, project: &str) -> Option<serde_json::Value> {
     use serde_json::json;
     let policy = w.project(project).and_then(|p| p.policy.as_ref())?;
+    if policy.pending.is_none() && policy.services_need_rules {
+        return Some(json!({
+            "version": 2,
+            "project": project,
+            "pending": true,
+            "services_need_rules": "This project's box cannot start because filtered boxes reach project services only through approved network rules",
+            "service_rules": {
+                "add": [{"service": "episode-db", "ports": [5432]}, {"service": "search", "ports": [9200, 9300]}],
+                "services": {"episode-db": "1f0c", "search": "77a2"},
+                "paste": [{"service": "worker", "rule": "    - to: {service: \"worker\"}\n      protocol: tcp\n      ports: [<port>]"}],
+                "turn_off": "To start without project services, set box.network: false.",
+            },
+            "digest": "9c41e07b2d55",
+        }));
+    }
     let pending = policy.pending.as_ref()?;
     let rule = |r: &Rule| json!({"to": {"domain": r.host}, "protocol": r.proto, "ports": [r.port]});
     let gone = |r: &Rule| pending.remove.iter().any(|x| x.host == r.host);
@@ -2662,7 +2678,7 @@ pub fn approval_json(w: &World, project: &str) -> Option<serde_json::Value> {
     approve.extend(pending.add.iter().map(rule));
     let ssh = json!([{"host": "bastion.ledger.example", "port": 22, "user": "deploy", "use_key": "SHA256:u1Yq", "host_keys": ["ssh-ed25519 AAAA"]}]);
     Some(json!({
-        "version": 1,
+        "version": 2,
         "project": project,
         "pending": true,
         "why": pending.reason,
@@ -2679,7 +2695,21 @@ pub fn approve(w: &mut World, project: &str) {
         policy.rules.retain(|r| !pending.remove.iter().any(|x| x.host == r.host));
         policy.rules.iter_mut().for_each(|r| r.pending = false);
         policy.attention.clear();
+    } else if policy.services_need_rules {
+        policy.services_need_rules = false;
+        policy.attention.clear();
+        let rule = |host: &str, port| Rule { host: host.into(), port, proto: "TCP".into(), agent: String::new(), pending: false };
+        policy.rules.extend([rule("service episode-db", 5432), rule("service search", 9200)]);
     }
+}
+
+/// The project's services lose their rules, so new runs wait for coop's offer to add them.
+pub fn services_need_rules(w: &mut World, project: &str) {
+    let Some(policy) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.policy.as_mut()) else { return };
+    policy.pending = None;
+    policy.rules.retain(|r| !r.pending);
+    policy.services_need_rules = true;
+    policy.attention = "Services need network rules. No box starts until each service it uses has a rule you approved".into();
 }
 
 /// A todo or blocked task set aside: it leaves the queue for the backlog.

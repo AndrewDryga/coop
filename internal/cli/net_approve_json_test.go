@@ -83,7 +83,7 @@ func TestApproveJSONPrintsTheReviewAndSavesNothing(t *testing.T) {
 	}
 	want := &approveAccessJSON{Mode: egress.Filtered, Rules: []egress.Rule{
 		{To: egress.Destination{Domain: "docs.example.com"}, Protocol: "tls", Ports: []int{443}}}}
-	if doc.Version != 1 || doc.Project != repo || !doc.Pending || doc.Why == "" || doc.Approved != nil ||
+	if doc.Version != approveDocumentVersion || doc.Project != repo || !doc.Pending || doc.Why == "" || doc.Approved != nil ||
 		!reflect.DeepEqual(doc.Approve, want) || !validApproveDigest(doc.Digest) {
 		t.Fatalf("document %+v, approve %+v", doc, doc.Approve)
 	}
@@ -205,7 +205,7 @@ func TestApproveJSONWithNothingPending(t *testing.T) {
 	a, repo := servicesProject(t, "box:\n  egress: filtered\n", "")
 	before := directoryListing(t, networkRoot(t), repo)
 	doc, fields := approveJSONRun(t, a)
-	if len(fields) != 3 || doc.Version != 1 || doc.Project != repo || doc.Pending || doc.Digest != "" {
+	if len(fields) != 3 || doc.Version != approveDocumentVersion || doc.Project != repo || doc.Pending || doc.Digest != "" {
 		t.Fatalf("nothing pending printed %v", fields)
 	}
 	code, _, err := approveYes(t, a, strings.Repeat("0", 64))
@@ -215,10 +215,196 @@ func TestApproveJSONWithNothingPending(t *testing.T) {
 	if after := directoryListing(t, networkRoot(t), repo); after != before {
 		t.Fatalf("it wrote something:\n%s\nwas\n%s", after, before)
 	}
-	// A box stuck on service rules is said, as at a terminal; --yes never offers to write them.
-	a, _ = servicesProject(t, "", approveCompose)
-	if doc, _ := approveJSONRun(t, a); doc.Pending || !strings.Contains(doc.ServicesNeedRules, "cannot start because filtered boxes reach project services") {
-		t.Fatalf("services stuck: %+v", doc)
+	// A network no filtered box joins has no rule to offer: what to change instead, and nothing pending.
+	a, _ = servicesProject(t, "", "")
+	a.cfg.ServicesNet = "shared"
+	if doc, _ := approveJSONRun(t, a); doc.Pending || doc.Digest != "" || doc.ServiceRules == nil || len(doc.ServiceRules.Add) != 0 ||
+		len(doc.ServiceRules.Paste) != 0 || doc.ServiceRules.TurnOff != "Unset COOP_SERVICES_NET, or set box.network: false in .agent/project.yaml" ||
+		!strings.Contains(doc.ServicesNeedRules, "does not join the network COOP_SERVICES_NET names") {
+		t.Fatalf("services network: %+v", doc)
+	}
+}
+
+// With no access review pending, the rules coop approve offers for services that have none are the
+// review: --json lists them with the definitions they pin and a digest, and writes nothing.
+func TestApproveJSONOffersTheServiceRules(t *testing.T) {
+	a, repo := servicesProject(t, "", "services:\n  db:\n    image: postgres:18\n    expose: [\"5432\"]\n  api:\n    image: example/api:1\n    expose: [\"3000\", \"9229\"]\n")
+	before := directoryListing(t, networkRoot(t), repo)
+	doc, fields := approveJSONRun(t, a)
+	want := []approveServiceRuleJSON{{Service: "api", Ports: []int{3000, 9229}}, {Service: "db", Ports: []int{5432}}}
+	if !doc.Pending || doc.Approve != nil || doc.ServiceRules == nil || !reflect.DeepEqual(doc.ServiceRules.Add, want) ||
+		len(doc.ServiceRules.Paste) != 0 || !validApproveDigest(doc.Digest) ||
+		doc.ServiceRules.TurnOff != "To start without project services, set box.network: false." ||
+		!strings.Contains(doc.ServicesNeedRules, "cannot start because filtered boxes reach project services") {
+		t.Fatalf("printed %v", fields)
+	}
+	if got := slices.Sorted(maps.Keys(doc.ServiceRules.Services)); !slices.Equal(got, []string{"api", "db"}) {
+		t.Fatalf("pinned definitions %v, want api and db", got)
+	}
+	if after := directoryListing(t, networkRoot(t), repo); after != before {
+		t.Fatalf("--json wrote something:\n%s\nwas\n%s", after, before)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".agent", "project.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("--json wrote project.yaml: %v", err)
+	}
+	// The digest covers what a yes adds and the definitions it pins, and nothing a yes leaves alone.
+	for name, change := range map[string]func(*approveReviewJSON){
+		"port":       func(d *approveReviewJSON) { d.ServiceRules.Add[1].Ports = []int{5433} },
+		"service":    func(d *approveReviewJSON) { d.ServiceRules.Add = d.ServiceRules.Add[:1] },
+		"definition": func(d *approveReviewJSON) { d.ServiceRules.Services["db"] = strings.Repeat("3", 64) },
+	} {
+		again, _ := approveJSONRun(t, a)
+		change(&again)
+		if approveReviewDigest(again) == doc.Digest {
+			t.Errorf("%s: the digest did not change", name)
+		}
+	}
+	again, _ := approveJSONRun(t, a)
+	again.ServiceRules.Paste = []approveServiceRuleJSON{{Service: "worker", Rule: "x"}}
+	again.ServicesNeedRules, again.ServiceRules.TurnOff = "something else", "something else"
+	if approveReviewDigest(again) != doc.Digest {
+		t.Error("the digest moved, though a yes adds nothing for a service to paste")
+	}
+}
+
+// --yes with the offer's digest does what yes at a terminal does: writes the offered rules and
+// approves them, so the box starts, and nothing is left to review.
+func TestApproveYesAddsTheOfferedServiceRules(t *testing.T) {
+	a, repo := servicesProject(t, approveWithHistory, approveCompose)
+	doc, _ := approveJSONRun(t, a)
+	if doc.ServiceRules != nil {
+		t.Fatalf("a pending rule is reviewed first, before any offer: %+v", doc.ServiceRules)
+	}
+	if code, _, err := approveYes(t, a, doc.Digest); code != 0 || err != nil {
+		t.Fatalf("approving the pending rule: code=%d err=%v", code, err)
+	}
+	doc, _ = approveJSONRun(t, a)
+	if doc.ServiceRules == nil || !doc.Pending {
+		t.Fatalf("the offer is the next review: %+v", doc)
+	}
+	code, out, err := approveYes(t, a, doc.Digest)
+	if code != 0 || err != nil || out != "✓ "+serviceRulesApproved+"\n" {
+		t.Fatalf("code=%d err=%v printed\n%s", code, err, out)
+	}
+	const want = "# Why this project looks like this.\nbox:\n  # Reach the docs.\n  egress_rules:\n    - to: {domain: docs.example.com} # for the guide\n      protocol: tls\n      ports: [443]\n" +
+		"    - to: {service: \"db\"}\n      protocol: tcp\n      ports: [5432]\n\n  # Limits.\n  memory: 4g\n"
+	if got, _ := os.ReadFile(filepath.Join(repo, ".agent", "project.yaml")); string(got) != want {
+		t.Errorf("project.yaml =\n%s\nwant\n%s", got, want)
+	}
+	if refusal, err := box.ProjectServicesRefusal(t.Context(), a.cfg, repo); err != nil || refusal != nil {
+		t.Fatalf("the box is still refused: %v, %v", refusal, err)
+	}
+	if doc, fields := approveJSONRun(t, a); doc.Pending || doc.Digest != "" {
+		t.Fatalf("something is still pending: %v", fields)
+	}
+}
+
+// An offer that changed after --json, here a definition, refuses the old digest and writes nothing.
+func TestApproveYesRefusesAChangedServiceRulesOffer(t *testing.T) {
+	a, repo := servicesProject(t, "", approveCompose)
+	doc, _ := approveJSONRun(t, a)
+	if err := os.WriteFile(filepath.Join(repo, ".agent", "compose.yml"), []byte("services:\n  db:\n    image: postgres:19\n    expose: [\"5432\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := directoryListing(t, networkRoot(t), repo)
+	code, _, err := approveYes(t, a, doc.Digest)
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "another digest") {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".agent", "project.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("a refused yes wrote project.yaml: %v", err)
+	}
+	if after := directoryListing(t, networkRoot(t), repo); after != before {
+		t.Fatalf("a refused yes saved something:\n%s\nwas\n%s", after, before)
+	}
+}
+
+// A project.yaml edit made after the digest was checked is never approved with the offered rules: the
+// yes refuses, as at a terminal, and the added rules wait for their own review.
+func TestApproveYesNeverSavesAnEditBeyondTheOffer(t *testing.T) {
+	a, repo := servicesProject(t, "box:\n  egress: filtered\n", approveCompose)
+	doc, _ := approveJSONRun(t, a)
+	afterApprovePreview = func() {
+		writeProjectFile(t, repo, "box:\n  egress: filtered\n  secrets:\n    GH_TOKEN:\n      - GET https://api.github.com/user\n")
+	}
+	t.Cleanup(func() { afterApprovePreview = nil })
+	code, _, err := approveYes(t, a, doc.Digest)
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "box.secrets changed after that question, so nothing was approved") {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+	if access, err := box.ProjectNetworkAccess(t.Context(), a.cfg, repo); err != nil || access.Approval != nil {
+		t.Fatalf("approval = %+v, %v; want none", access.Approval, err)
+	}
+}
+
+// A Compose edit after the digest was checked, here a new port, is never approved with the offer: the
+// definition the yes would save is not the one the offer pinned.
+func TestApproveYesNeverSavesAComposeEditBeyondTheOffer(t *testing.T) {
+	a, repo := servicesProject(t, "box:\n  egress: filtered\n", approveCompose)
+	doc, _ := approveJSONRun(t, a)
+	afterApprovePreview = func() {
+		if err := os.WriteFile(filepath.Join(repo, ".agent", "compose.yml"), []byte("services:\n  db:\n    image: postgres:18\n    expose: [\"5432\", \"6432\"]\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { afterApprovePreview = nil })
+	code, _, err := approveYes(t, a, doc.Digest)
+	if code != 1 || err == nil || !strings.Contains(err.Error(), `Compose service "db" changed after that question, so nothing was approved`) {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+	if access, err := box.ProjectNetworkAccess(t.Context(), a.cfg, repo); err != nil || access.Approval != nil {
+		t.Fatalf("approval = %+v, %v; want none", access.Approval, err)
+	}
+}
+
+// The offer carries the approval its yes adds the rules to, so the digest covers it, and it works the
+// same with --case-exposure when no file access is pending.
+func TestApproveOfferCoversTheApprovalItExtends(t *testing.T) {
+	a, _ := servicesProject(t, approveOtherRule, approveCompose)
+	doc, _ := approveJSONRun(t, a)
+	if code, _, err := approveYes(t, a, doc.Digest); code != 0 || err != nil {
+		t.Fatalf("approving the domain rule: code=%d err=%v", code, err)
+	}
+	doc, _ = approveJSONRun(t, a, "--case-exposure")
+	if doc.ServiceRules == nil || doc.Approved == nil || len(doc.Approved.Rules) != 1 || doc.Approved.Rules[0].To.Domain != "docs.example.com" {
+		t.Fatalf("the offer does not name the approval it extends: %+v", doc.Approved)
+	}
+	changed := doc
+	changed.Approved = &approveAccessJSON{Mode: egress.Filtered, Rules: []egress.Rule{}}
+	if approveReviewDigest(changed) == doc.Digest {
+		t.Fatal("the digest does not cover the approval the rules are added to")
+	}
+	if code, out, err := approveYes(t, a, doc.Digest, "--case-exposure"); code != 0 || err != nil || out != "✓ "+serviceRulesApproved+"\n" {
+		t.Fatalf("--case-exposure: code=%d err=%v printed\n%s", code, err, out)
+	}
+}
+
+// A project path JSON cannot carry exactly makes the offer a terminal's, as it does an access review.
+func TestApproveOfferForAProjectPathThatIsNotUTF8NeedsATerminal(t *testing.T) {
+	a, repo := servicesProject(t, "", approveCompose)
+	services, err := box.ProjectServicesRefusal(t.Context(), a.cfg, repo)
+	if err != nil || services == nil {
+		t.Fatalf("no offer: %v, %v", services, err)
+	}
+	doc := approveReviewJSON{Version: approveDocumentVersion, Project: "/src/\xffshop"}
+	offerServiceRulesDocument(&doc, services, nil)
+	if !doc.Pending || !strings.Contains(doc.NeedsTerminal, "is not valid UTF-8") || approveAnswerable(doc, doc.Digest, false) == nil {
+		t.Fatalf("pending=%v needs_terminal=%q", doc.Pending, doc.NeedsTerminal)
+	}
+}
+
+// A service whose port Coop cannot tell gets no rule: the offer names it with the rule to paste, and
+// with nothing to add there is no review to answer.
+func TestApproveJSONLeavesAServiceWithNoPortToAPerson(t *testing.T) {
+	a, _ := servicesProject(t, "", "services:\n  worker:\n    image: example/worker:1\n")
+	doc, fields := approveJSONRun(t, a)
+	if doc.Pending || doc.Digest != "" || doc.ServiceRules == nil || len(doc.ServiceRules.Add) != 0 || doc.ServiceRules.Services != nil ||
+		len(doc.ServiceRules.Paste) != 1 || doc.ServiceRules.Paste[0].Service != "worker" ||
+		doc.ServiceRules.Paste[0].Rule != "    - to: {service: \"worker\"}\n      protocol: tcp\n      ports: [<port>]" {
+		t.Fatalf("printed %v", fields)
+	}
+	if code, _, err := approveYes(t, a, strings.Repeat("0", 64)); code != 1 || err == nil || !strings.Contains(err.Error(), approveNothingPending) {
+		t.Fatalf("--yes with only a rule to paste: code=%d err=%v", code, err)
 	}
 }
 
@@ -314,6 +500,24 @@ func TestApproveDigestCoversEverythingAYesSaves(t *testing.T) {
 		if approveReviewDigest(doc) != digest {
 			t.Errorf("%s: the digest moved, though a yes saves nothing of it", name)
 		}
+	}
+}
+
+// A review's digest is the value it had before the service rules offer was added to the document: a
+// program holding a digest from an earlier coop still saves the same review. The value was computed
+// with the code at 8b16de5c0.
+func TestApproveDigestOfAnAccessReviewIsUnchanged(t *testing.T) {
+	doc := approveReviewJSON{Version: approveDocumentVersion, Project: "/src/shop", Pending: true,
+		Approved: &approveAccessJSON{Mode: egress.Filtered, Rules: []egress.Rule{}},
+		Approve: &approveAccessJSON{Mode: egress.Filtered,
+			Rules:    []egress.Rule{{To: egress.Destination{Service: "db"}, Protocol: "tcp", Ports: []int{5432}}},
+			Services: map[string]string{"db": strings.Repeat("1", 64)},
+			Secrets:  map[string][]string{"NPM": {"GET https://registry.npmjs.org/**"}},
+			SSH: []networkstate.SSHGrant{{Host: "github.com", Port: 22, User: "git", UseKey: "SHA256:abc",
+				HostKeys: []string{"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGolden"}}}},
+		FileAccess: []string{"credentials.json"}}
+	if got := approveReviewDigest(doc); got != "0e7f015b6f679e0d95058d6ed9e5271c62c0dc1c2a9a4c3be3ea301b40a920c7" {
+		t.Fatalf("digest %s; an access review's digest changed value", got)
 	}
 }
 
@@ -534,9 +738,9 @@ func TestApproveYesRefusesAPathThatIsNotUTF8(t *testing.T) {
 	}
 }
 
-// --yes saves the access it reviewed and never writes project.yaml, so a box still stuck on service
-// rules gets the terminal's warning, which names coop approve's offer to add them.
-func TestApproveYesLeavesTheServiceRulesOfferToTheTerminal(t *testing.T) {
+// --yes saves only the access it reviewed, so a box still stuck on service rules gets the terminal's
+// warning; the offer to add them is a review of its own (TestApproveYesAddsTheOfferedServiceRules).
+func TestApproveYesSavesOnlyTheReviewBeforeTheServiceRulesOffer(t *testing.T) {
 	a, repo := servicesProject(t, approveOtherRule, approveCompose)
 	doc, _ := approveJSONRun(t, a)
 	code, out, err := approveYes(t, a, doc.Digest)
