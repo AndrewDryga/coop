@@ -51,9 +51,9 @@ var taskArgSpecs = map[string]taskArgSpec{
 	"resume": {[]string{"--json"}, 1, resumeUsage},
 }
 
-// lsFlags are the flags `coop tasks ls` accepts: --all (uncap the done archive) plus a per-state
-// filter. The filter flags name the lifecycle states (todo/in-progress/blocked/done); pass several
-// to union them. Shared by the single-queue validator (taskArgSpecs) and the umbrella roll-up
+// lsFlags are the flags `coop tasks ls` accepts: --all (uncap the todo list and the done archive)
+// plus a per-state filter. The filter flags name the lifecycle states (todo/in-progress/blocked/
+// done); pass several to union them. Shared by the single-queue validator (taskArgSpecs) and the umbrella roll-up
 // (tasksListAll) so both accept the same set.
 var lsFlags = []string{"--all", "--todo", "--in-progress", "--blocked", "--done"}
 
@@ -3743,6 +3743,27 @@ func byCompletion(done []Item) []Item {
 // The full count stays in the section header + summary; `--all` shows everything.
 const doneListCap = 5
 
+// todoListCap caps the todo tasks a bare `coop tasks ls` shows, the next ones the loop claims, so
+// the work in progress above them and the blocked tasks below stay on one screen when hundreds
+// wait. --todo and --all show every one.
+const todoListCap = 10
+
+// inClaimOrder is one queue's todo tasks in the order the loop claims them (claimOrder): a task that
+// waits for another or for its time comes after the ready ones, so the capped section starts with
+// the task the loop takes next.
+func inClaimOrder(todo []Item, waits queueIndex) []Item {
+	queued := make([]QueuedTask, len(todo))
+	for i, t := range todo {
+		queued[i] = QueuedTask{Root: queueOfItem(t), Item: t}
+	}
+	claimOrder(queued, waits)
+	ordered := make([]Item, len(queued))
+	for i, q := range queued {
+		ordered[i] = q.Item
+	}
+	return ordered
+}
+
 // listStateOrder is the order the listing shows its sections: the way work moves through the queue
 // as a person reads it — what is being worked on, what is ready next, what is parked on a decision,
 // then the archive. (TaskStates is the LIFECYCLE order, which the counters and the loop use.)
@@ -3804,7 +3825,7 @@ func printTaskTree(root, heading string, items []Item, waits queueIndex, all boo
 		}
 		switch state {
 		case StateTodo:
-			slices.SortStableFunc(ts, byPriority) // the order the loop claims them in
+			ts = inClaimOrder(ts, waits)
 		case StateDone:
 			ts = byCompletion(ts)
 		}
@@ -3817,9 +3838,14 @@ func printTaskTree(root, heading string, items []Item, waits queueIndex, all boo
 		heading := strings.ToUpper(strings.ReplaceAll(StateLabel(state), "_", " "))
 		fmt.Printf("\n%s%s\n", p.Bold(paintState(p, state, heading)), p.Dim(fmt.Sprintf(" · %d", len(ts))))
 		total := len(ts)
-		capped := state == StateDone && !all && total > doneListCap
-		if capped {
+		more := ""
+		switch {
+		case state == StateDone && !all && total > doneListCap:
 			ts = ts[total-doneListCap:] // the ones finished last
+			more = fmt.Sprintf("Showing %d of %d completed tasks. See all: coop tasks ls --done --all", doneListCap, total)
+		case state == StateTodo && !all && len(show) == 0 && total > todoListCap:
+			ts = ts[:todoListCap] // the next ones the loop claims
+			more = fmt.Sprintf("Showing %d of %d todo tasks. See all: coop tasks ls --todo", todoListCap, total)
 		}
 		for _, t := range ts {
 			t, err := ParsedTask(t) // a done task is read only when it is shown
@@ -3837,8 +3863,8 @@ func printTaskTree(root, heading string, items []Item, waits queueIndex, all boo
 			}
 			fmt.Printf("    %s\n", p.Link(fileURI(t.Dir), p.Faint(ui.SafeInline(t.ID))))
 		}
-		if capped {
-			fmt.Printf("  %s\n", p.Dim(fmt.Sprintf("Showing %d of %d completed tasks. See all: coop tasks ls --done --all", doneListCap, total)))
+		if more != "" {
+			fmt.Printf("  %s\n", p.Dim(more))
 		}
 	}
 	if !printed {

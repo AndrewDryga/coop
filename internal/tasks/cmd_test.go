@@ -2313,6 +2313,68 @@ func TestTasksFolderListShowsTheLastFinishedDone(t *testing.T) {
 	}
 }
 
+// A bare listing shows the next todo tasks in claim order and says how to see the rest, so the work
+// in progress above and the blocked tasks below stay on screen; --todo and --all show every one,
+// and a short todo list has no cap line.
+func TestTasksFolderListCapsTodo(t *testing.T) {
+	root := t.TempDir()
+	for i := 1; i <= 300; i++ {
+		writeTaskFile(t, filepath.Join(root, StateTodo, fmt.Sprintf("2026-01-01-todo%03d", i), "task.md"), fmt.Sprintf("# Todo task %d\n", i))
+	}
+	writeTaskFile(t, filepath.Join(root, StateTodo, "2026-09-09-urgent", "task.md"), "---\npriority: high\n---\n# Urgent work\n")
+	writeTaskFile(t, filepath.Join(root, StateInProgress, "2026-01-02-doing", "task.md"), "# Doing now\n")
+	writeTaskFile(t, filepath.Join(root, StateBlocked, "2026-01-03-stuck", "task.md"), "# Stuck on a question\n")
+	todoTitle := regexp.MustCompile(`(?m)^  (Urgent work|Todo task \d+)$`)
+	titles := func(out string) []string {
+		var got []string
+		for _, m := range todoTitle.FindAllStringSubmatch(out, -1) {
+			got = append(got, m[1])
+		}
+		return got
+	}
+
+	bare := captureStdout(t, func() { _, _ = tasksFolderList(root, false) })
+	want := []string{"Urgent work"}
+	for i := 1; i <= 9; i++ {
+		want = append(want, fmt.Sprintf("Todo task %d", i))
+	}
+	if got := titles(bare); !slices.Equal(got, want) {
+		t.Errorf("bare ls todo = %q, want the next ten in claim order %q", got, want)
+	}
+	for _, line := range []string{"TODO · 301", "Showing 10 of 301 todo tasks. See all: coop tasks ls --todo", "Doing now", "Stuck on a question"} {
+		if !strings.Contains(bare, line) {
+			t.Errorf("bare ls lacks %q:\n%s", line, bare)
+		}
+	}
+	for name, out := range map[string]string{
+		"--todo": captureStdout(t, func() { _, _ = tasksFolderList(root, false, StateTodo) }),
+		"--all":  captureStdout(t, func() { _, _ = tasksFolderList(root, true) }),
+	} {
+		if got := len(titles(out)); got != 301 || strings.Contains(out, "Showing") {
+			t.Errorf("ls %s shows %d todo tasks, want all 301 and no cap line", name, got)
+		}
+	}
+	// Tasks that wait come after the ready ones, as the loop claims them: twelve high-priority tasks
+	// waiting for one in progress do not hide the normal one the loop takes next.
+	waiting := t.TempDir()
+	writeTaskFile(t, filepath.Join(waiting, StateInProgress, "2026-01-01-blocker", "task.md"), "# Blocker\n")
+	for i := 1; i <= 12; i++ {
+		writeTaskFile(t, filepath.Join(waiting, StateTodo, fmt.Sprintf("2026-01-01-wait%02d", i), "task.md"),
+			fmt.Sprintf("---\npriority: high\nwaits_on: 2026-01-01-blocker\n---\n# Todo task %d\n", i))
+	}
+	writeTaskFile(t, filepath.Join(waiting, StateTodo, "2026-01-02-ready", "task.md"), "# Urgent work\n")
+	if got := titles(captureStdout(t, func() { _, _ = tasksFolderList(waiting, false) })); len(got) != todoListCap || got[0] != "Urgent work" {
+		t.Errorf("bare ls todo = %q, want the ready task first", got)
+	}
+	short := t.TempDir()
+	for i := 1; i <= todoListCap; i++ {
+		writeTaskFile(t, filepath.Join(short, StateTodo, fmt.Sprintf("2026-01-01-todo%03d", i), "task.md"), fmt.Sprintf("# Todo task %d\n", i))
+	}
+	if out := captureStdout(t, func() { _, _ = tasksFolderList(short, false) }); len(titles(out)) != todoListCap || strings.Contains(out, "Showing") {
+		t.Errorf("a todo list at the cap shows every task and no cap line:\n%s", out)
+	}
+}
+
 func TestFileURI(t *testing.T) {
 	// Absolute path → file:// URL with unsafe characters percent-encoded (a space here).
 	if got, want := fileURI("/Users/x/a b"), "file:///Users/x/a%20b"; got != want {

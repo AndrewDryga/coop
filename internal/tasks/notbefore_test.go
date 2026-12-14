@@ -248,7 +248,7 @@ func TestClaimsRefuseATaskBeforeItsTime(t *testing.T) {
 }
 
 // coop tasks and the board mark a task that waits for its time with when it can start, and a task
-// with both waits with both. The board lists them last, as the loop skips them. After the time the
+// with both waits with both. Both list them last, as the loop skips them. After the time the
 // marker is gone, and so is its place at the end.
 func TestTheListingAndTheBoardSayWhenATaskCanStart(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "shop")
@@ -269,8 +269,8 @@ func TestTheListingAndTheBoardSayWhenATaskCanStart(t *testing.T) {
 
 	clockAt(t, notBeforeAt.Add(-48*time.Hour))
 	want := "Tasks\n\nTODO · 3\n" +
-		"  Alpha\n    Waits until " + notBeforeWords + "\n    2026-01-01-alpha\n" +
 		"  Bravo\n    2026-01-02-bravo\n" +
+		"  Alpha\n    Waits until " + notBeforeWords + "\n    2026-01-01-alpha\n" +
 		"  Charlie\n    Waits for 2026-01-02-bravo · Waits until " + notBeforeWords + "\n    2026-01-03-charlie\n"
 	if got := listing(); got != want {
 		t.Errorf("listing before the time:\n%s\nwant:\n%s", got, want)

@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Long todo lists no longer push work off screen.** `coop tasks` and `coop tasks ls` show the next ten todo tasks in the order the loop takes them, then the command to see the rest; `--todo` or `--all` lists every one.
 - **`coop tasks ls` shows what just finished.** The five completed tasks it lists are the ones finished most recently, not the newest created.
 - **Faster shell prompt and task listings.** `coop prompt`, `coop tasks ls` and task-ID completion no longer read every finished task's file, so they stay fast as the archive grows.
 - **Long task files open smoothly.** The task panel parses a file's text once, not on every frame, and again when the file changes.
