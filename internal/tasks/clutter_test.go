@@ -534,7 +534,7 @@ func TestListWarnsAboutQueueRootStrays(t *testing.T) {
 	}
 	stderr = captureStderr(t, func() {
 		_ = captureStdout(t, func() {
-			if code, err := tasksListAll(empty, []string{".agent/tasks", "missing/.agent/tasks"}, nil); code != 0 || err != nil {
+			if code, err := tasksListAll(empty, []string{".agent/tasks", "missing/.agent/tasks"}, nil, ""); code != 0 || err != nil {
 				t.Fatalf("ls across queues = (%d, %v)", code, err)
 			}
 		})

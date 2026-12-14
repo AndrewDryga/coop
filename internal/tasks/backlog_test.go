@@ -260,6 +260,41 @@ func TestCmdBacklogMonorepo(t *testing.T) {
 	}
 }
 
+// coop backlog takes the text filter and --project of coop tasks ls, in one queue and across an
+// umbrella project's queues, and reads each drawer once.
+func TestBacklogListFilters(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".agent", "project.yaml"), []byte("subprojects:\n  - svc-a\n  - svc-b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for rel, title := range map[string]string{"svc-a": "Redesign account permissions", "svc-b": "Cache warmup"} {
+		if code, err := tasksFolderAdd(filepath.Join(repo, rel, TasksRoot), []string{title}, StateBacklog, "backlog add"); code != 0 || err != nil {
+			t.Fatalf("seed %s: %d, %v", rel, code, err)
+		}
+	}
+	cfg := &config.Config{RepoOverride: repo}
+	list := func(args ...string) (string, error) {
+		var err error
+		out := captureStdout(t, func() { _, err = CmdBacklog(cfg, args) })
+		return out, err
+	}
+	if out, err := list("ls", "ACCOUNT"); err != nil || !strings.Contains(out, "Redesign account permissions") || strings.Contains(out, "Cache warmup") ||
+		!strings.Contains(out, `No saved ideas matching "ACCOUNT".`) || !strings.Contains(out, `1 idea matching "ACCOUNT"`) {
+		t.Errorf("backlog ls ACCOUNT = %v:\n%s", err, out)
+	}
+	if out, err := list("--project", "svc-b"); err != nil || !strings.Contains(out, "Cache warmup") || strings.Contains(out, "svc-a") || strings.Contains(out, "Redesign") {
+		t.Errorf("backlog --project svc-b = %v:\n%s", err, out)
+	}
+	for _, args := range [][]string{{"ls", "a", "b"}, {"ls", "--project", "nope"}, {"ls", "--label", "x"}} {
+		if out, err := list(args...); err == nil || out != "" {
+			t.Errorf("backlog %q = %v, printed %q; want a refusal", args, err, out)
+		}
+	}
+}
+
 // A bare leading flag on `coop backlog` must route to the default listing with that flag — `coop
 // backlog -x` means `coop backlog ls -x`, not an unknown subcommand. Both one queue and an umbrella
 // must reach ls's own validator: routing a flag to a listing does not make that flag supported.

@@ -119,7 +119,9 @@ func TestOpenTaskTreeReadsNoArchivedTask(t *testing.T) {
 	}
 	repo := filepath.Dir(filepath.Dir(root)) // the roll-up reads each queue once, the same way
 	var code int
-	out := captureStdout(t, func() { code, err = tasksListAll(repo, []string{TasksRoot, "other/.agent/tasks"}, []string{"--todo"}) })
+	out := captureStdout(t, func() {
+		code, err = tasksListAll(repo, []string{TasksRoot, "other/.agent/tasks"}, []string{"--todo"}, "")
+	})
 	if code != 0 || err != nil || !strings.Contains(out, "todo-4") {
 		t.Errorf("roll-up ls --todo = %d, %v:\n%s", code, err, out)
 	}

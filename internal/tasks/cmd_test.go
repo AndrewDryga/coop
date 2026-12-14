@@ -2430,14 +2430,14 @@ func TestTasksListAllStateFilter(t *testing.T) {
 	writeTaskFile(t, filepath.Join(repo, "b", ".agent", "tasks", StateBlocked, "2026-01-03-bblk", "task.md"), "# B blocked\n")
 	rels := []string{filepath.Join("a", ".agent", "tasks"), filepath.Join("b", ".agent", "tasks")}
 
-	out := captureStdout(t, func() { _, _ = tasksListAll(repo, rels, []string{"--blocked"}) })
+	out := captureStdout(t, func() { _, _ = tasksListAll(repo, rels, []string{"--blocked"}, "") })
 	if !strings.Contains(out, "A blocked") || !strings.Contains(out, "B blocked") {
 		t.Errorf("umbrella --blocked should show blocked work in every queue:\n%s", out)
 	}
 	if strings.Contains(out, "A todo") {
 		t.Errorf("umbrella --blocked must hide todo work:\n%s", out)
 	}
-	if code, err := tasksListAll(repo, rels, []string{"--blockd"}); code != 2 || err == nil {
+	if code, err := tasksListAll(repo, rels, []string{"--blockd"}, ""); code != 2 || err == nil {
 		t.Errorf("umbrella ls with a bad flag: got (%d, %v), want (2, err)", code, err)
 	}
 }

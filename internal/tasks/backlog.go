@@ -26,8 +26,8 @@ var BacklogVerbs = []string{"ls", "add", "rm", "promote"}
 
 // backlogArgSpecs validates the structured backlog subcommands (like taskArgSpecs for tasks); add takes
 // a free-form title, so it's intentionally absent and validates its own args in tasksFolderAdd.
+// ls takes a text to match (parseBacklogListArgs), and CmdBacklog takes its --project first.
 var backlogArgSpecs = map[string]taskArgSpec{
-	"ls":      {nil, 0, "coop backlog ls"},
 	"rm":      {[]string{"--yes", "-y"}, 1, "coop backlog rm <task-id> [--yes]"},
 	"promote": {nil, 1, "coop backlog promote <task-id>"},
 }
@@ -59,13 +59,28 @@ func CmdBacklog(cfg *config.Config, args []string) (int, error) {
 	} else if project == "" {
 		return 1, noProject(repo)
 	}
+	sub := ""
+	if len(rest) > 0 {
+		sub = rest[0]
+	}
+	projectName := ""
+	if sub == "ls" {
+		var args []string
+		if projectName, args, err = extractProjectFlag(rest[1:], "coop backlog ls"); err != nil {
+			return 2, err
+		}
+		rest = append([]string{"ls"}, args...)
+	}
 	rels, err := TaskQueues(cfg, repo, flags)
 	if err != nil {
 		return 2, err
 	}
-	sub := ""
-	if len(rest) > 0 {
-		sub = rest[0]
+	if projectName != "" {
+		ch, err := projectQueue(cfg, repo, flags, "coop backlog ls", projectName)
+		if err != nil {
+			return 2, err
+		}
+		rels = []string{ch.Rel}
 	}
 	if spec, ok := backlogArgSpecs[sub]; ok {
 		if err := validateArgs("backlog "+sub, rest[1:], spec); err != nil {
@@ -78,7 +93,11 @@ func CmdBacklog(cfg *config.Config, args []string) (int, error) {
 		// queue holds it; only add — which CREATES into a queue — needs one unambiguous target.
 		switch sub {
 		case "", "ls":
-			return backlogListAll(repo, rels)
+			text, err := parseBacklogListArgs(rest[min(1, len(rest)):])
+			if err != nil {
+				return 2, err
+			}
+			return backlogListAll(repo, rels, text)
 		case "rm", "promote":
 			return backlogAcrossQueues(repo, rels, rest)
 		case "add":
@@ -124,7 +143,11 @@ func cmdBacklogFolder(project, root string, rest []string) (int, error) {
 	}
 	switch sub {
 	case "", "ls":
-		return backlogFolderList(root)
+		text, err := parseBacklogListArgs(args)
+		if err != nil {
+			return 2, err
+		}
+		return backlogFolderList(root, text)
 	case "add":
 		return tasksFolderAddWithProject(root, args, StateBacklog, "backlog add", project)
 	case "rm":
@@ -139,7 +162,7 @@ func cmdBacklogFolder(project, root string, rest []string) (int, error) {
 // backlogFolderList prints one queue's backlog drawer: title-first, id faint below — the task list's
 // shape, but without state grouping (everything here is one state) and without the subtask/blocked
 // markers (a parked idea's placeholder subtask is noise, and nothing here is blocked). Empty is a note.
-func backlogFolderList(root string) (int, error) {
+func backlogFolderList(root, text string) (int, error) {
 	items, err := ReadBacklog(root)
 	if err != nil {
 		return -1, err
@@ -150,8 +173,40 @@ func backlogFolderList(root string) (int, error) {
 		ui.Note(`  Save one: coop backlog add "Describe the idea"`)
 		return 0, nil
 	}
+	printBacklog(items, text)
+	return 0, nil
+}
+
+// parseBacklogListArgs reads `coop backlog ls` arguments after --project: at most one text to match.
+func parseBacklogListArgs(args []string) (string, error) {
+	const command, usage = "coop backlog ls", "coop backlog ls [<text>] [<options>]"
+	text := ""
+	for i, a := range args {
+		switch {
+		case strings.HasPrefix(a, "-") && a != "-":
+			return "", unknownOptionErr(a, command, []string{"--project"})
+		case i > 0:
+			return "", ui.UnexpectedArgument(a, command, usage)
+		}
+		text = a
+	}
+	return text, nil
+}
+
+// printBacklog prints a queue's ideas whose title or id holds text, in any letter case.
+func printBacklog(items []Item, text string) {
 	p := ui.For(os.Stdout)
-	fmt.Printf("%s · %s\n", p.Bold("Backlog"), ui.Count(len(items), "idea"))
+	match := listRequest{text: text}
+	items = slices.DeleteFunc(slices.Clone(items), func(t Item) bool { return !match.matches(t) })
+	if len(items) == 0 {
+		fmt.Printf("No saved ideas matching %q.\n", text)
+		return
+	}
+	heading := ui.Count(len(items), "idea")
+	if text != "" {
+		heading += fmt.Sprintf(" matching %q", text)
+	}
+	fmt.Printf("%s · %s\n", p.Bold("Backlog"), heading)
 	for _, t := range items {
 		fmt.Println() // one blank line between items
 		for _, tl := range ui.WrapLines(t.Title, titleWrapWidth()) {
@@ -161,7 +216,6 @@ func backlogFolderList(root string) (int, error) {
 	}
 	fmt.Print("\n")
 	fmt.Println("Ready to start: coop backlog promote <id>")
-	return 0, nil
 }
 
 // backlogFolderRemove deletes a backlog item (a discarded idea). Reuses the ui.DestroyGate confirmation, so
@@ -238,7 +292,7 @@ func backlogFolderPromote(root string, args []string) (int, error) {
 
 // backlogListAll rolls up `coop backlog` across the configured queues (a monorepo), each under its
 // rel-path banner — the backlog analog of tasksListAll.
-func backlogListAll(repo string, rels []string) (int, error) {
+func backlogListAll(repo string, rels []string, text string) (int, error) {
 	p := ui.For(os.Stdout)
 	for i, rel := range rels {
 		if i > 0 {
@@ -254,9 +308,7 @@ func backlogListAll(repo string, rels []string) (int, error) {
 			fmt.Println(p.Gray("  No saved ideas yet."))
 			continue
 		}
-		if _, err := backlogFolderList(root); err != nil {
-			return -1, err
-		}
+		printBacklog(items, text)
 	}
 	return 0, nil
 }

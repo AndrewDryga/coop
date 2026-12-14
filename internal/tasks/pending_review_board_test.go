@@ -236,7 +236,7 @@ func TestMultiQueueListingNamesThePendingReviewUnderItsQueue(t *testing.T) {
 	web := filepath.Join("web", ".agent", "tasks")
 	taskForLease(t, filepath.Join(repo, web), StateDone, "shipped")
 	out := captureStdout(t, func() {
-		if code, err := tasksListAll(repo, []string{TasksRoot, web}, nil); code != 0 || err != nil {
+		if code, err := tasksListAll(repo, []string{TasksRoot, web}, nil, ""); code != 0 || err != nil {
 			t.Errorf("coop tasks ls = (%d, %v)", code, err)
 		}
 	})

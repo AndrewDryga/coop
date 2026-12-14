@@ -42,20 +42,92 @@ type taskArgSpec struct {
 // argument fails loudly instead of being silently ignored or mistaken for an id. add takes a
 // free-form title that may start with "-"; block, claim, decisions, lease, park, rm and unblock
 // parse their own grammar (free text, valued flags, sub-verbs or exclusive modes), so those
-// commands are intentionally absent.
+// commands are intentionally absent, and so is ls (parseListArgs).
 var taskArgSpecs = map[string]taskArgSpec{
-	"ls":      {lsFlags, 0, "coop tasks ls [<options>...]"},
 	"lint":    {nil, 0, "coop tasks lint"},
 	"release": {nil, 1, "coop tasks release <task-id>"}, "path": {nil, 1, "coop tasks path <task-id>"},
 	"done":   {[]string{"--force", "--from-fork"}, 1, "coop tasks done <task-id>"},
 	"resume": {[]string{"--json"}, 1, resumeUsage},
 }
 
-// lsFlags are the flags `coop tasks ls` accepts: --all (uncap the todo list and the done archive)
-// plus a per-state filter. The filter flags name the lifecycle states (todo/in-progress/blocked/
-// done); pass several to union them. Shared by the single-queue validator (taskArgSpecs) and the umbrella roll-up
-// (tasksListAll) so both accept the same set.
-var lsFlags = []string{"--all", "--todo", "--in-progress", "--blocked", "--done"}
+// lsFlags are the flags `coop tasks ls` accepts besides --project, which CmdTasks takes first:
+// --all (uncap the todo list and the done archive), a per-state filter and --label <label>. The
+// filter flags name the lifecycle states (todo/in-progress/blocked/done); pass several to union
+// them.
+var lsFlags = []string{"--all", "--todo", "--in-progress", "--blocked", "--done", "--label"}
+
+const lsUsage = "coop tasks ls [<text>] [<options>]"
+
+// listRequest is what `coop tasks ls` was asked to show.
+type listRequest struct {
+	all   bool
+	only  []string // the states to show, in lifecycle order; empty shows every state
+	label string   // only tasks with this label, in any letter case
+	text  string   // only tasks whose title or id holds this text, in any letter case
+	scope string   // the --tasks or --project options that chose the queues, for the commands it prints
+}
+
+// parseListArgs reads `coop tasks ls` arguments: its flags and at most one text to match. The
+// single-queue listing and the umbrella roll-up both parse with it, so both accept the same set.
+func parseListArgs(args []string) (listRequest, error) {
+	const command = "coop tasks ls"
+	var r listRequest
+	var states []string
+	for i := 0; i < len(args); i++ {
+		if v, n, ok, err := flagValue(args, i, "--label"); ok {
+			if err != nil {
+				return r, ui.MissingOptionValue("--label", command, command+" --label cli")
+			}
+			if r.label != "" {
+				return r, ui.RepeatedOption("--label", command)
+			}
+			r.label, i = v, i+n-1
+			continue
+		}
+		switch a := args[i]; {
+		case a == "--all":
+			r.all = true
+		case lsStateFlags[a] != "":
+			states = append(states, a)
+		case strings.HasPrefix(a, "-") && a != "-":
+			return r, unknownOptionErr(a, command, lsFlags)
+		case r.text != "":
+			return r, ui.UnexpectedArgument(a, command, lsUsage)
+		default:
+			r.text = a
+		}
+	}
+	r.only = taskStateFilter(states)
+	return r, nil
+}
+
+// filtered reports a label or text filter, which shows every match uncapped.
+func (r listRequest) filtered() bool { return r.label != "" || r.text != "" }
+
+// matches reports whether t passes the label and text filters. Tasks and backlog ideas share it.
+func (r listRequest) matches(t Item) bool {
+	if r.label != "" && !slices.ContainsFunc(t.Labels, func(l string) bool { return strings.EqualFold(l, r.label) }) {
+		return false
+	}
+	text := strings.ToLower(r.text)
+	return strings.Contains(strings.ToLower(t.Title), text) || strings.Contains(strings.ToLower(t.ID), text)
+}
+
+// noMatch is the note for a listing that shows nothing: "No blocked tasks labeled cli matching "auth"."
+func (r listRequest) noMatch() string {
+	note := "No"
+	if len(r.only) > 0 {
+		note += " " + filterLabel(r.only)
+	}
+	note += " tasks"
+	if r.label != "" {
+		note += " labeled " + ui.SafeInline(r.label)
+	}
+	if r.text != "" {
+		note += fmt.Sprintf(" matching %q", r.text)
+	}
+	return note + "."
+}
 
 // lsStateFlags maps each ls filter flag to the lifecycle state it selects.
 var lsStateFlags = map[string]string{
@@ -170,7 +242,11 @@ func cmdTasksFolder(repo, root string, rest []string) (int, error) {
 	case "":
 		return tasksFolderList(root, false) // bare `coop tasks` lists the queue (a useful default view; see rule)
 	case "ls":
-		return tasksFolderList(root, slices.Contains(args, "--all"), taskStateFilter(args)...)
+		r, err := parseListArgs(args)
+		if err != nil {
+			return 2, err
+		}
+		return listTasks(root, r)
 	case "lint":
 		return tasksFolderLint(root)
 	case "add":
@@ -3772,11 +3848,16 @@ var listStateOrder = []string{StateInProgress, StateTodo, StateBlocked, StateDon
 // tasksFolderList prints the queue, then warns about anything left at the queue root that is not
 // part of it (see warnQueueRootStrays).
 func tasksFolderList(root string, all bool, only ...string) (int, error) {
+	return listTasks(root, listRequest{all: all, only: only})
+}
+
+// listTasks is tasksFolderList for the whole request, its label and text filters included.
+func listTasks(root string, r listRequest) (int, error) {
 	items, err := ReadOpenTaskTree(root)
 	if err != nil {
 		return -1, err
 	}
-	code, err := printTaskTree(root, "Tasks", items, indexOf(items), all, only...)
+	code, err := printTaskTree(root, "Tasks", items, indexOf(items), r)
 	if err == nil {
 		warnQueueRootStrays(root)
 	}
@@ -3785,11 +3866,13 @@ func tasksFolderList(root string, all bool, only ...string) (int, error) {
 
 // printTaskTree prints the queue's items grouped by state, under heading ("" when the caller already
 // named the queue). waits holds every task a wait may name, which says whether a task still waits.
-// only narrows it to the given states (a --blocked/--todo/… filter); empty shows every state. Each
-// task is three lines at most — its title, the facts that are exceptional about it, and its id as
-// an OSC 8 hyperlink to its folder, so it opens on click in a supporting terminal and stays plain
-// text in a pipe. There is no count footer: the section headings already carry the counts.
-func printTaskTree(root, heading string, items []Item, waits queueIndex, all bool, only ...string) (int, error) {
+// r.only narrows it to the given states (a --blocked/--todo/… filter), empty showing every state, and
+// a label or text filter to the tasks that match, every one of them. Each task is three lines at
+// most — its title, the facts that are exceptional about it, and its id as an OSC 8 hyperlink to
+// its folder, so it opens on click in a supporting terminal and stays plain text in a pipe. There
+// is no count footer: the section headings already carry the counts.
+func printTaskTree(root, heading string, items []Item, waits queueIndex, r listRequest) (int, error) {
+	all, only := r.all || r.filtered(), r.only
 	p := ui.For(os.Stdout)
 	if len(items) == 0 {
 		// Saved ideas are not tasks, but "no tasks" alone would hide them. The count is best-effort:
@@ -3809,6 +3892,23 @@ func printTaskTree(root, heading string, items []Item, waits queueIndex, all boo
 	show := map[string]bool{}
 	for _, s := range only {
 		show[s] = true
+	}
+	if r.filtered() {
+		// A done task's title and labels are read only to match it, and only when done is shown.
+		var matched []Item
+		for _, t := range items {
+			if len(show) > 0 && !show[t.State] {
+				continue
+			}
+			t, err := ParsedTask(t)
+			if err != nil {
+				return -1, err
+			}
+			if r.matches(t) {
+				matched = append(matched, t)
+			}
+		}
+		items = matched
 	}
 	byState := map[string][]Item{}
 	for _, t := range items {
@@ -3842,10 +3942,10 @@ func printTaskTree(root, heading string, items []Item, waits queueIndex, all boo
 		switch {
 		case state == StateDone && !all && total > doneListCap:
 			ts = ts[total-doneListCap:] // the ones finished last
-			more = fmt.Sprintf("Showing %d of %d completed tasks. See all: coop tasks ls --done --all", doneListCap, total)
+			more = fmt.Sprintf("Showing %d of %d completed tasks. See all: coop tasks ls%s --done --all", doneListCap, total, r.scope)
 		case state == StateTodo && !all && len(show) == 0 && total > todoListCap:
 			ts = ts[:todoListCap] // the next ones the loop claims
-			more = fmt.Sprintf("Showing %d of %d todo tasks. See all: coop tasks ls --todo", todoListCap, total)
+			more = fmt.Sprintf("Showing %d of %d todo tasks. See all: coop tasks ls%s --todo", todoListCap, total, r.scope)
 		}
 		for _, t := range ts {
 			t, err := ParsedTask(t) // a done task is read only when it is shown
@@ -3869,7 +3969,7 @@ func printTaskTree(root, heading string, items []Item, waits queueIndex, all boo
 	}
 	if !printed {
 		// A filter that matched nothing — say so plainly rather than an empty block.
-		fmt.Printf("No %s tasks.\n", filterLabel(only))
+		fmt.Println(r.noMatch())
 		return 0, nil
 	}
 	// The actions the listing can offer. A blocked task is waiting on a human; an answered one waits

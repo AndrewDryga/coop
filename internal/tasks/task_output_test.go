@@ -178,7 +178,7 @@ func TestMultiQueueListingSeparatesQueuesWithOneBlankLine(t *testing.T) {
 	want := "a/.agent/tasks\n\nTODO · 1\n  A todo\n    2026-01-01-a\n\n" +
 		"b/.agent/tasks\n\nBLOCKED · 1\n  B blocked\n    Needs your answer\n    2026-01-02-b\n\nAnswer blocked tasks: coop tasks decisions -i\n\n" +
 		"c/.agent/tasks\n  (no task queue here yet)\n"
-	if out := captureStdout(t, func() { _, _ = tasksListAll(repo, rels, nil) }); out != want {
+	if out := captureStdout(t, func() { _, _ = tasksListAll(repo, rels, nil, "") }); out != want {
 		t.Fatalf("multi-queue listing =\n%q\nwant\n%q", out, want)
 	}
 }

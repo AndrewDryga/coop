@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,91 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
+
+// coop tasks ls filters by label, by text in the title or id, and by project, in every queue of an
+// umbrella project and together with the state flags and --all. A filter shows every match, the
+// archived tasks included, and a filter that matches nothing says what it looked for.
+func TestTasksListFilters(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".agent", "project.yaml"), []byte("subprojects:\n  - apps/web\n  - api\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	web, api := filepath.Join(repo, "apps", "web", TasksRoot), filepath.Join(repo, "api", TasksRoot)
+	writeTaskFile(t, filepath.Join(web, StateTodo, "2026-01-01-login-retries", "task.md"), "---\nlabels: [cli, auth]\n---\n# Fix login retries\n")
+	writeTaskFile(t, filepath.Join(web, StateTodo, "2026-01-02-dark-mode", "task.md"), "---\nlabels: [ui]\n---\n# Add dark mode\n")
+	writeTaskFile(t, filepath.Join(api, StateBlocked, "2026-01-03-token-auth", "task.md"), "---\nlabels: [CLI]\n---\n# Rotate tokens\n")
+	for i := range 30 { // an archive past the done cap: a filter still finds its oldest task
+		writeTaskFile(t, filepath.Join(api, StateDone, fmt.Sprintf("2025-01-%02d-old", i+1), "task.md"), fmt.Sprintf("# Archived %d\n", i+1))
+	}
+	writeTaskFile(t, filepath.Join(api, StateDone, "2025-01-01-old", "task.md"), "---\nlabels: [auth]\n---\n# Old login work\n")
+	cfg := &config.Config{RepoOverride: repo}
+	ls := func(args ...string) (string, int, error) {
+		var code int
+		var err error
+		out := captureStdout(t, func() { code, err = CmdTasks(Host{}, cfg, append([]string{"ls"}, args...)) })
+		return out, code, err
+	}
+	for _, tc := range []struct {
+		args       []string
+		want, skip []string
+	}{
+		{[]string{"--label", "cli"}, []string{"Fix login retries", "Rotate tokens"}, []string{"Add dark mode", "Old login work"}},
+		{[]string{"LOGIN"}, []string{"Fix login retries", "Old login work"}, []string{"Rotate tokens", "Archived 2"}},
+		{[]string{"token-auth"}, []string{"Rotate tokens"}, []string{"Fix login retries"}}, // a part of the id
+		{[]string{"login", "--label=auth", "--done"}, []string{"Old login work"}, []string{"Fix login retries"}},
+		{[]string{"--project", "web", "login"}, []string{"Fix login retries"}, []string{"Old login work", "api/.agent/tasks"}},
+		{[]string{"--project=api", "--all"}, []string{"Rotate tokens", "Archived 2"}, []string{"Fix login retries"}},
+	} {
+		out, code, err := ls(tc.args...)
+		if code != 0 || err != nil {
+			t.Errorf("ls %q = %d, %v", tc.args, code, err)
+			continue
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("ls %q lacks %q:\n%s", tc.args, w, out)
+			}
+		}
+		for _, s := range tc.skip {
+			if strings.Contains(out, s) {
+				t.Errorf("ls %q shows %q:\n%s", tc.args, s, out)
+			}
+		}
+	}
+	// The command that shows the rest keeps the option that chose the queue.
+	for _, tc := range []struct{ args []string }{{[]string{"--project", "api"}}, {[]string{"--tasks", "api/.agent/tasks"}}} {
+		want := "See all: coop tasks ls " + strings.Join(tc.args, " ") + " --done --all"
+		if out, _, _ := ls(tc.args...); !strings.Contains(out, want) {
+			t.Errorf("ls %q lacks %q:\n%s", tc.args, want, out)
+		}
+	}
+	if out, _, _ := ls("--blocked", "--label", "ui", "dark"); !strings.Contains(out, `No blocked tasks labeled ui matching "dark".`) {
+		t.Errorf("a filter matching nothing should say what it looked for:\n%s", out)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--label"}, `"--label"`},
+		{[]string{"--label", "a", "--label", "b"}, `"--label"`},
+		{[]string{"one", "two"}, `"two"`},
+		{[]string{"--project", "nope"}, `Unknown project "nope" for "coop tasks ls"`},
+		{[]string{"--project", "web", "--tasks", "api/.agent/tasks"}, `"--project"`},
+	} {
+		if out, code, err := ls(tc.args...); code != 2 || err == nil || !strings.Contains(err.Error(), tc.want) || out != "" {
+			t.Errorf("ls %q = %d, %v, printed %q; want a refusal naming %s", tc.args, code, err, out, tc.want)
+		}
+	}
+	// A project with no subprojects has no --project to choose.
+	single := t.TempDir()
+	writeTaskFile(t, filepath.Join(single, TasksRoot, StateTodo, "2026-01-01-x", "task.md"), "# X\n")
+	if _, err := CmdTasks(Host{}, &config.Config{RepoOverride: single}, []string{"ls", "--project", "web"}); err == nil || !strings.Contains(err.Error(), `No subprojects for "--project" in "coop tasks ls"`) {
+		t.Errorf("--project without subprojects = %v", err)
+	}
+}
 
 func TestAggregateReleasePreservesSandboxOwner(t *testing.T) {
 	t.Setenv(TestLeaseAuthorityRootEnv, t.TempDir())
@@ -230,7 +316,7 @@ func TestFindTaskProjectChoiceShorthand(t *testing.T) {
 	if got, ok := findTaskProjectChoice(ambiguous, "web"); ok {
 		t.Errorf("ambiguous shorthand resolved to %q, want a refusal", got.Name)
 	}
-	err := taskProjectAddError("web", ambiguous)
+	err := taskProjectError("coop tasks add", "web", ambiguous)
 	var refusal *ui.UsageError
 	if !errors.As(err, &refusal) || refusal.Headline != `Project "web" matches 2 projects in "coop tasks add"` ||
 		refusal.Cause != "It could be apps/web or site/web. Use the full path." {

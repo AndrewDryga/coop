@@ -40,17 +40,18 @@ func ExtractTasksFlags(command string, args []string) (tasks []string, rest []st
 	return tasks, rest, nil
 }
 
-// extractProjectFlag pulls the add-only `--project <name>` (or `--project=<name>`) out of args.
-// It is intentionally separate from ExtractTasksFlags: --tasks targets a raw queue path for every
-// tasks command, while --project is the friendly umbrella-project selector for creation only.
-func extractProjectFlag(args []string) (projectName string, rest []string, err error) {
+// extractProjectFlag pulls `--project <name>` (or `--project=<name>`) out of the args of command:
+// coop tasks add, coop tasks ls or coop backlog ls. It is intentionally separate from
+// ExtractTasksFlags: --tasks targets a raw queue path for every tasks command, while --project is
+// the friendly umbrella-project selector for the commands that create or list.
+func extractProjectFlag(args []string, command string) (projectName string, rest []string, err error) {
 	for i := 0; i < len(args); i++ {
 		if v, n, ok, e := flagValue(args, i, "--project"); ok {
 			if e != nil {
-				return "", nil, ui.MissingOptionValue("--project", "coop tasks add", `coop tasks add --project web "Fix login retries"`)
+				return "", nil, ui.MissingOptionValue("--project", command, command+" --project web"+projectExampleTail(command))
 			}
 			if projectName != "" {
-				return "", nil, ui.RepeatedOption("--project", "coop tasks add")
+				return "", nil, ui.RepeatedOption("--project", command)
 			}
 			projectName = v
 			i += n - 1
@@ -59,6 +60,46 @@ func extractProjectFlag(args []string) (projectName string, rest []string, err e
 		rest = append(rest, args[i])
 	}
 	return projectName, rest, nil
+}
+
+// projectExampleTail is what follows --project <name> in an example of command: add needs a title.
+func projectExampleTail(command string) string {
+	if strings.HasSuffix(command, " add") {
+		return ` "Fix login retries"`
+	}
+	return ""
+}
+
+// projectQueue resolves `--project <name>` for command to the root or subproject queue it names.
+// --tasks and COOP_TASKS choose queues too, so either refuses it, as does a project with no
+// subprojects or a name that matches no single queue.
+func projectQueue(cfg *config.Config, repo string, flags []string, command, name string) (taskProjectChoice, error) {
+	if len(flags) > 0 {
+		return taskProjectChoice{}, ui.ConflictingOptions("--project", "--tasks", command)
+	}
+	if len(cfg.TasksFiles) > 0 {
+		return taskProjectChoice{}, &ui.UsageError{
+			Headline: `Cannot use "--project" while COOP_TASKS is set`,
+			Cause:    "COOP_TASKS already chooses the task queue. Unset it, or leave out --project.",
+			Rows:     [][2]string{{"Help:", ui.HelpCommand(command)}},
+		}
+	}
+	choices, umbrella, err := taskProjectChoices(repo)
+	if err != nil {
+		return taskProjectChoice{}, err
+	}
+	if !umbrella {
+		return taskProjectChoice{}, &ui.UsageError{
+			Headline: fmt.Sprintf("No subprojects for %q in %q", "--project", command),
+			Cause:    ".agent/project.yaml lists no subprojects, so this repository has one task queue.\nLeave out --project.",
+			Rows:     [][2]string{{"Help:", ui.HelpCommand(command)}},
+		}
+	}
+	ch, ok := findTaskProjectChoice(choices, name)
+	if !ok {
+		return taskProjectChoice{}, taskProjectError(command, name, choices)
+	}
+	return ch, nil
 }
 
 type taskProjectChoice struct {
@@ -155,12 +196,11 @@ func ambiguousTaskProjects(choices []taskProjectChoice, name string) []string {
 	return matches
 }
 
-// taskProjectAddError refuses `coop tasks add` in an umbrella project when it cannot tell which
-// queue the task belongs to: no --project at the repository root, or a --project that names no
-// single queue. The queues are the answer, so the block lists them. Names and paths come from
+// taskProjectError refuses command in an umbrella project when it cannot tell which queue is meant:
+// coop tasks add with no --project at the repository root, or a --project that names no single
+// queue. The queues are the answer, so the block lists them. Names and paths come from
 // .agent/project.yaml, which a box can write, so they are escaped.
-func taskProjectAddError(name string, choices []taskProjectChoice) error {
-	const command = "coop tasks add"
+func taskProjectError(command, name string, choices []taskProjectChoice) error {
 	example := "root"
 	names, rels := make([]string, len(choices)), make([]string, len(choices))
 	nameWidth, relWidth := 0, 0
@@ -195,9 +235,13 @@ func taskProjectAddError(name string, choices []taskProjectChoice) error {
 		}
 		refusal.Choices = append(refusal.Choices, row)
 	}
+	usage := command + " --project <project> [<options>]"
+	if projectExampleTail(command) != "" {
+		usage = command + ` --project <project> "<title>" [<options>]`
+	}
 	refusal.Rows = [][2]string{
-		{"Usage:", command + ` --project <project> "<title>" [<options>]`},
-		{"Example:", command + " --project " + example + ` "Fix login retries"`},
+		{"Usage:", usage},
+		{"Example:", command + " --project " + example + projectExampleTail(command)},
 		{"Help:", ui.HelpCommand(command)},
 	}
 	return refusal
@@ -310,55 +354,52 @@ func CmdTasks(host Host, cfg *config.Config, args []string) (int, error) {
 		return 1, noProject(repo)
 	}
 	projectName := ""
-	if len(rest) > 0 && rest[0] == "add" {
-		addArgs := rest[1:]
-		projectName, addArgs, err = extractProjectFlag(addArgs)
+	if len(rest) > 0 && (rest[0] == "add" || rest[0] == "ls") {
+		var args []string
+		projectName, args, err = extractProjectFlag(rest[1:], "coop tasks "+rest[0])
 		if err != nil {
 			return 2, err
 		}
-		rest = append([]string{"add"}, addArgs...)
+		rest = append([]string{rest[0]}, args...)
 	}
 	explicitQueues := len(flags) > 0 || len(cfg.TasksFiles) > 0
-	if projectName != "" && len(flags) > 0 {
-		return 2, ui.ConflictingOptions("--project", "--tasks", "coop tasks add")
-	}
-	if projectName != "" && explicitQueues {
-		return 2, &ui.UsageError{
-			Headline: `Cannot use "--project" while COOP_TASKS is set`,
-			Cause:    "COOP_TASKS already chooses the task queue. Unset it, or leave out --project.",
-			Rows:     [][2]string{{"Help:", ui.HelpCommand("coop tasks add")}},
+	projectRel := ""
+	if projectName != "" {
+		ch, err := projectQueue(cfg, repo, flags, "coop tasks "+rest[0], projectName)
+		if err != nil {
+			return 2, err
 		}
-	}
-	if len(rest) > 0 && rest[0] == "add" && !explicitQueues {
+		if rest[0] == "add" {
+			return tasksAddInQueue(repo, project, ch.Rel, rest[1:])
+		}
+		projectRel = ch.Rel
+	} else if len(rest) > 0 && rest[0] == "add" && !explicitQueues {
 		choices, umbrella, err := taskProjectChoices(repo)
 		if err != nil {
 			return 2, err
 		}
 		if umbrella {
-			if projectName == "" {
-				// Inside a subproject's folder, the work belongs to it, as `coop context` scopes it.
-				if ch, ok := workingSubproject(repo, choices); ok {
-					return tasksAddInQueue(repo, project, ch.Rel, rest[1:])
-				}
-				return 2, taskProjectAddError("", choices)
+			// Inside a subproject's folder, the work belongs to it, as `coop context` scopes it.
+			if ch, ok := workingSubproject(repo, choices); ok {
+				return tasksAddInQueue(repo, project, ch.Rel, rest[1:])
 			}
-			ch, ok := findTaskProjectChoice(choices, projectName)
-			if !ok {
-				return 2, taskProjectAddError(projectName, choices)
-			}
-			return tasksAddInQueue(repo, project, ch.Rel, rest[1:])
-		}
-	}
-	if projectName != "" {
-		return 2, &ui.UsageError{
-			Headline: `No subprojects for "--project" in "coop tasks add"`,
-			Cause:    ".agent/project.yaml lists no subprojects, so this repository has one task queue.\nLeave out --project.",
-			Rows:     [][2]string{{"Help:", ui.HelpCommand("coop tasks add")}},
+			return 2, taskProjectError("coop tasks add", "", choices)
 		}
 	}
 	rels, err := TaskQueues(cfg, repo, flags)
 	if err != nil {
 		return 2, err
+	}
+	if projectRel != "" {
+		rels = []string{projectRel}
+	}
+	// A listing's "See all" command keeps the options that chose its queues.
+	scope := ""
+	for _, f := range flags {
+		scope += " --tasks " + ui.SafeInline(f)
+	}
+	if projectName != "" {
+		scope += " --project " + ui.SafeInline(projectName)
 	}
 	sub := ""
 	if len(rest) > 0 {
@@ -374,6 +415,11 @@ func CmdTasks(host Host, cfg *config.Config, args []string) (int, error) {
 	// Reject malformed structured arguments before either path (and before taking a done lock).
 	if spec, ok := taskArgSpecs[sub]; ok {
 		if err := validateArgs("tasks "+sub, rest[1:], spec); err != nil {
+			return 2, err
+		}
+	}
+	if sub == "ls" {
+		if _, err := parseListArgs(rest[1:]); err != nil {
 			return 2, err
 		}
 	}
@@ -454,7 +500,7 @@ func CmdTasks(host Host, cfg *config.Config, args []string) (int, error) {
 		// CREATE into a queue (add) needs one unambiguous target.
 		switch sub {
 		case "ls":
-			return tasksListAll(repo, rels, rest[1:])
+			return tasksListAll(repo, rels, rest[1:], scope)
 		case "lint":
 			return tasksLintAll(repo, rels)
 		case "decisions":
@@ -462,7 +508,7 @@ func CmdTasks(host Host, cfg *config.Config, args []string) (int, error) {
 		case "claim", "release", "lease", "block", "unblock", "park", "done", "reopen", "resume", "edit", "path", "rm":
 			return tasksAcrossQueues(repo, rels, sub, rest)
 		case "":
-			return tasksListAll(repo, rels, nil)
+			return tasksListAll(repo, rels, nil, scope)
 		default:
 			return 2, &ui.UsageError{
 				Headline: fmt.Sprintf("%q works one queue at a time", "coop tasks "+sub),
@@ -477,12 +523,12 @@ func CmdTasks(host Host, cfg *config.Config, args []string) (int, error) {
 	if len(rels) == 0 {
 		return 2, noQueueConfigured("coop tasks")
 	}
-	return tasksInQueue(repo, rels[0], rest, flags, explicitQueues)
+	return tasksInQueue(repo, rels[0], rest, flags, explicitQueues, scope)
 }
 
 // tasksInQueue runs a command on the one queue at rel. explicit says the queue was named (--tasks or
 // COOP_TASKS) rather than found in the project.
-func tasksInQueue(repo, rel string, rest, flags []string, explicit bool) (int, error) {
+func tasksInQueue(repo, rel string, rest, flags []string, explicit bool, scope string) (int, error) {
 	sub := ""
 	if len(rest) > 0 {
 		sub = rest[0]
@@ -519,6 +565,14 @@ func tasksInQueue(repo, rel string, rest, flags []string, explicit bool) (int, e
 			return 1, ui.CommandFailed("No task queue at "+rel, "", [2]string{"Add the first task:", start})
 		}
 	}
+	if sub == "" || sub == "ls" {
+		r, err := parseListArgs(rest[min(1, len(rest)):])
+		if err != nil {
+			return 2, err
+		}
+		r.scope = scope
+		return listTasks(root, r)
+	}
 	return CmdTasksFolder(repo, root, rest)
 }
 
@@ -551,14 +605,14 @@ func noProject(dir string) error {
 // tasksListAll rolls up `coop tasks ls` across several configured queues (a monorepo with a
 // per-project .agent/tasks each), printing every queue under its rel-path header. A queue that
 // doesn't exist yet is noted, not fatal — the mutating commands still require a single target.
-func tasksListAll(repo string, rels []string, args []string) (int, error) {
+func tasksListAll(repo string, rels []string, args []string, scope string) (int, error) {
 	// Validate ls flags here too — the umbrella roll-up doesn't route through CmdTasksFolder, so
 	// without this an unknown flag (or a typo like --blockd) would be silently ignored.
-	if err := validateArgs("tasks ls", args, taskArgSpecs["ls"]); err != nil {
+	r, err := parseListArgs(args)
+	if err != nil {
 		return 2, err
 	}
-	all := slices.Contains(args, "--all")
-	only := taskStateFilter(args)
+	r.scope = scope
 	// A task may wait for one in another queue, as the loop and the board read it, so one index
 	// spans them all.
 	roots := make([]string, len(rels))
@@ -601,7 +655,7 @@ func tasksListAll(repo string, rels []string, args []string) (int, error) {
 			continue
 		}
 		// The banner already names the queue, so its listing carries no "Tasks" heading of its own.
-		if _, err := printTaskTree(root, "", items, waits, all, only...); err != nil {
+		if _, err := printTaskTree(root, "", items, waits, r); err != nil {
 			return -1, err
 		}
 		warnQueueRootStrays(root)

@@ -245,7 +245,7 @@ func TestTaskRollUpReadsAWaitAcrossQueues(t *testing.T) {
 	writeTaskFile(t, filepath.Join(repo, "api", StateTodo, "tested", "task.md"), "# Tested\n")
 	var code int
 	var err error
-	out := captureStdout(t, func() { code, err = tasksListAll(repo, []string{"web", "api"}, []string{"--todo"}) })
+	out := captureStdout(t, func() { code, err = tasksListAll(repo, []string{"web", "api"}, []string{"--todo"}, "") })
 	if code != 0 || err != nil {
 		t.Fatalf("roll-up = %d, %v", code, err)
 	}

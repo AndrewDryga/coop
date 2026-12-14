@@ -653,22 +653,28 @@ Command options: coop help tasks <command>
 
 coop tasks ls: list tasks and their progress
 
-Usage: coop tasks ls [--tasks <path>]... [<options>]
+Usage: coop tasks ls [--tasks <path>]... [<text>] [<options>]
 
 OPTIONS
-  --todo         show tasks ready to start
-  --in-progress  show tasks being worked on
-  --blocked      show tasks waiting for a decision
-  --done         show completed tasks
-  --all          show every todo task and the full completed archive
+  --todo            show tasks ready to start
+  --in-progress     show tasks being worked on
+  --blocked         show tasks waiting for a decision
+  --done            show completed tasks
+  --all             show every todo task and the full completed archive
+  --label <label>   show tasks with this label
+  --project <name>  show root or one subproject, as listed in project.yaml
+                    or by its last folder name
 
+  <text> shows tasks whose title or ID contains it, in any letter case.
   Combine state options to show more than one state.
   By default, todo tasks are limited to the next ten to start,
   and completed tasks to the five finished last.
+  A label or text filter shows every match.
 
 EXAMPLES
   coop tasks ls --in-progress --blocked
-  coop tasks ls --done --all
+  coop tasks ls login --done
+  coop tasks ls --label cli --project web
   coop tasks ls --tasks web/.agent/tasks
 
 ==============================================================================
@@ -1117,12 +1123,19 @@ Command options: coop help backlog <command>
 
 coop backlog ls: list saved ideas
 
-Usage: coop backlog ls [--tasks <path>]...
+Usage: coop backlog ls [--tasks <path>]... [<text>] [<options>]
 
+OPTIONS
+  --project <name>  show root or one subproject, as listed in project.yaml
+                    or by its last folder name
+
+  <text> shows ideas whose title or ID contains it, in any letter case.
   By default, includes every configured project queue.
   Repeat --tasks to select several queues.
 
 EXAMPLES
+  coop backlog ls permissions
+  coop backlog ls --project web
   coop backlog ls --tasks web/.agent/tasks
 
 ==============================================================================

@@ -19,7 +19,10 @@ func TestQueueArgumentValidationAcrossQueues(t *testing.T) {
 	}{
 		{"backlog", []string{"ls", "--json"}},
 		{"backlog", []string{"--json"}},
-		{"backlog", []string{"ls", "unexpected"}},
+		{"backlog", []string{"ls", "text", "unexpected"}},
+		{"backlog", []string{"ls", "--project", "web"}},
+		{"tasks", []string{"ls", "text", "unexpected"}},
+		{"tasks", []string{"ls", "--label"}},
 		{"backlog", []string{"promote", "absent", "--bogus"}},
 		{"backlog", []string{"promote", "absent", "extra"}},
 		{"backlog", []string{"rm", "absent", "--bogus"}},
