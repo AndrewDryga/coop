@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **The project MCP Playwright example starts.** Its `command:` now names `playwright-mcp`, the program `@playwright/mcp` installs, and the example pins `@playwright/mcp@0.0.87`, the version it was checked with.
 - **Coop removes the Docker volumes and images of projects gone for 30 days.** Coop now labels each project's cache volume and images with its folder. Once a project's folder has been gone for 30 days, the daily cleanup removes its cache and box.private volumes and its images, and removes leftover per-run services of any checkout whose Coop process is gone. Database volumes are never removed automatically: `coop doctor` lists them with the command that removes them. Cache volumes made by earlier versions carry no label and are not removed.
 - **Coop reclaims more of its image and helper leftovers.** It reclaims old coop-filesystem images, removes the image an open-mode rebuild replaced, removes leftover network helpers of runs whose Coop process is gone, and drops its records of images that no longer exist.
 - **The daily cleanup removes filesystem helpers of any workspace whose Coop process is gone.** That includes service containers, and stopped services that kept a helper waiting.

@@ -745,18 +745,20 @@ FROM ${COOP_BASE_IMAGE}
 USER root
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 WORKDIR /opt/playwright-mcp
-RUN npm install @playwright/mcp \
+RUN npm install @playwright/mcp@0.0.87 \
  &amp;&amp; node_modules/.bin/playwright install chromium \
  &amp;&amp; chmod -R a+rX /ms-playwright
 WORKDIR /
 USER node
 </code></pre></div>
 <p>The browser comes from the Playwright version that <code>@playwright/mcp</code> installs, so the two match.
+The example pins the version it was checked with; a new version can rename its program, so check
+the <code>command:</code> path below when you change the pin.
 Then declare the server:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Project MCP servers code example" tabindex="0" data-copy-source=""><code class="language-yaml"># .agent/project.yaml
 mcp:
   playwright:
-    command: /opt/playwright-mcp/node_modules/.bin/mcp-server-playwright
+    command: /opt/playwright-mcp/node_modules/.bin/playwright-mcp
     args: [--headless, --no-sandbox, --browser, chromium]
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
