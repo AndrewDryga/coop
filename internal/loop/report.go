@@ -31,6 +31,7 @@ import (
 type taskLine struct {
 	id, title, scope, state string
 	needsHost               string
+	taskFile                string // the task.md a person edits to end a host wait; "" in a fork's run
 	doneSubtasks, subtasks  int
 	reopened                bool
 }
@@ -463,7 +464,7 @@ func (n notYetDue) line(now time.Time) string {
 // progress) and the tasks parked on a human decision, each with the title and scope a report
 // names it by. Both lists come from the queue itself, never from a commit range. A task early
 // holds back is not actionable: the report counts it apart.
-func queueTaskLines(hosts []string, scopes map[string]string, early notYetDue) (actionable, blocked []taskLine, err error) {
+func queueTaskLines(hosts []string, scopes map[string]string, early notYetDue, inFork bool) (actionable, blocked []taskLine, err error) {
 	for _, host := range hosts {
 		items, readErr := tasks.ReadTaskTree(host)
 		if readErr != nil {
@@ -471,6 +472,9 @@ func queueTaskLines(hosts []string, scopes map[string]string, early notYetDue) (
 		}
 		for _, item := range items {
 			line := taskLine{id: item.ID, title: item.Title, scope: scopes[host], state: stateWords(item.State), needsHost: item.NeedsHost}
+			if item.NeedsHost != "" && !inFork {
+				line.taskFile = filepath.Join(item.Dir, "task.md")
+			}
 			switch item.State {
 			case tasks.StateTodo, tasks.StateInProgress:
 				if slices.Contains(early.dirs, item.Dir) {

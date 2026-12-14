@@ -405,11 +405,23 @@ and leaves unrelated edits in the checkout unchanged</li>
 task</li>
 </ol>
 <p>Continue the task in a host session. Only the host removes <code>needs_host</code> from <code>task.md</code>, once the
-task can run in a box again. A fork keeps its assignment and its prepared changes: run the host
-check in the fork&#39;s workspace, record the results in the fork&#39;s copy of the task folder, then
-remove <code>needs_host</code> from both the project&#39;s <code>task.md</code> and the fork&#39;s copy. Notes added only to the
-project&#39;s copy don&#39;t reach the fork&#39;s. A newer reason in the fork&#39;s copy stays when you remove only
-the project&#39;s line.</p>
+task can run in a box again.</p>
+<p>A fork keeps its assignment and its prepared changes, and its task has two <code>task.md</code> files: the
+project&#39;s, and the copy the fork&#39;s agent reads. While the task waits, <code>coop fork &lt;name&gt;</code> prints the
+path of each:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Tasks that wait code example" tabindex="0"><code class="language-text">Fork docs needs a host session before it can resume 2026-12-01-describe-the-build.
+  Fetch the npm packages
+  Project task: /work/app/.agent/tasks/10_in_progress/2026-12-01-describe-the-build/task.md
+  Fork copy:    /work/app-forks/docs/.coop/task-executions/9b57…/9a78…/tasks/10_in_progress/2026-12-01-describe-the-build/task.md
+  Write the host results in either file, then remove needs_host from both.
+  Continue:  coop fork docs claude --loop
+</code></pre></div>
+<p>Run the host check in the fork&#39;s workspace, write the results in either file, then remove
+<code>needs_host</code> from both. When the fork resumes, text you changed only in the project&#39;s file is
+copied into the fork&#39;s copy, and the fork says so. If the text of both files changed in different
+ways, the fork starts no box and names both files: make them the same, then run it again. A newer
+reason in the fork&#39;s copy stays when you remove only the project&#39;s line. Other files, such as a
+log under <code>artifacts/</code>, go in the fork&#39;s copy of the task folder, next to its <code>task.md</code>.</p>
 </section><section class="doc-section reference-section" id="exit-codes"><h2>Exit codes</h2>
 <p>A cron job or CI can act on the loop&#39;s exit code without parsing its output:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Exit codes table"><table class="ref">

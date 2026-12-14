@@ -53,7 +53,7 @@ func printFinalVerdict(cf tasks.TaskCounts, actionable, blocked []taskLine, earl
 	switch left := early.unfinished(cf); {
 	case left > 0:
 		if hostOnly(actionable) {
-			ui.Alert("Waiting for a host session", actionableCause(actionable), [2]string{"Resume:", hostResumeInstruction})
+			ui.Alert("Waiting for a host session", actionableCause(actionable), hostResumeRows(actionable)...)
 			printCannotStartYet(early)
 			if len(blocked) > 0 {
 				ui.Note("Other tasks still need a human decision:")
@@ -114,7 +114,7 @@ func printReviewOnlyVerdict(unfinished, parked []taskLine, waiting int, verifica
 	switch {
 	case len(unfinished) > 0:
 		if hostOnly(unfinished) {
-			ui.Alert("Waiting for a host session", actionableCause(unfinished), [2]string{"Resume:", hostResumeInstruction})
+			ui.Alert("Waiting for a host session", actionableCause(unfinished), hostResumeRows(unfinished)...)
 			return 1
 		}
 		ui.Alert(fmt.Sprintf("Final review left %s to finish", ui.Count(len(unfinished), "task")),
@@ -218,7 +218,19 @@ func hostOnly(items []taskLine) bool {
 	return true
 }
 
-const hostResumeInstruction = "Continue in a host session; remove needs_host from task.md when the task can resume in a box"
+const hostResumeInstruction = "Continue in a host session, then remove needs_host from the task's task.md"
+
+// hostResumeRows are the rows under a host wait: what to do, then the task.md of each waiting task.
+// A fork's run names no file here: its task has two, and coop fork names both after the run.
+func hostResumeRows(items []taskLine) [][2]string {
+	rows := [][2]string{{"Resume:", hostResumeInstruction}}
+	for _, item := range items {
+		if item.taskFile != "" && len(rows) <= maxReportedTasks {
+			rows = append(rows, [2]string{"Task file:", item.taskFile})
+		}
+	}
+	return rows
+}
 
 // printTaskList is the closing report's task block: a title a person recognizes, with its full id
 // (and scope) under it, so the task can be found in the queue without guessing.
@@ -347,7 +359,10 @@ func printTaskLimitReached(limit loopTaskLimit, continueCmd string) {
 
 func printHostHandoff(task taskLine) {
 	ui.Note("%s needs a host session: %s.", cleanDiagnosticLine(task.title), cleanDiagnosticLine(task.needsHost))
-	ui.Note("  Resume it in a host session; remove needs_host from task.md when it can run in a box again.")
+	ui.Note("  Resume it in a host session, then remove needs_host from its task.md.")
+	if task.taskFile != "" {
+		ui.Note("  Task file: %s", task.taskFile)
+	}
 }
 
 func taskNoun(n int) string {

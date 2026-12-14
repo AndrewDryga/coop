@@ -184,7 +184,7 @@ func TestTheCloseCountsOnlyTasksTheirTimeHoldsBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	actionable, _, err := queueTaskLines(hosts, nil, early)
+	actionable, _, err := queueTaskLines(hosts, nil, early, false)
 	if err != nil {
 		t.Fatal(err)
 	}

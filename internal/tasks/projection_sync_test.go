@@ -63,7 +63,7 @@ func TestSyncProjectionTreeRefusesBeforeWriting(t *testing.T) {
 		}
 	}
 	shown := filepath.Join("/fork", "tasks", StateInProgress, "task")
-	err := syncProjectionTree(src, dst, shown, false)
+	err := syncProjectionTree(src, dst, shown, false, false)
 	if err == nil || !strings.Contains(err.Error(), filepath.Join(shown, "gate.log")) ||
 		!strings.Contains(err.Error(), "move it into artifacts/ or delete it") {
 		t.Fatalf("syncProjectionTree = %v, want gate.log refused by its full path with the fix", err)
@@ -92,7 +92,7 @@ func TestSyncProjectionTreeRefusesASymbolicLinkWithTheWayOn(t *testing.T) {
 			if err := os.Symlink("/usr/bin/python3", path); err != nil {
 				t.Fatal(err)
 			}
-			err := syncProjectionTree(src, dst, shown, false)
+			err := syncProjectionTree(src, dst, shown, false, false)
 			if err == nil || !strings.Contains(err.Error(), "contains symlink") || !strings.Contains(err.Error(), filepath.Base(link)) ||
 				!strings.Contains(err.Error(), wayOn) {
 				t.Fatalf("syncProjectionTree = %v, want the link refused by name with the way on", err)
@@ -432,7 +432,7 @@ func TestSyncProjectionTreeKeepsTheProjectsOwnLogLines(t *testing.T) {
 			}
 			// Twice: a fork hands the same task back after every pass, and once more when it lands.
 			for round := range 2 {
-				if err := syncProjectionTree(src, dst, filepath.Join("/fork", "tasks", StateInProgress, "task"), false); err != nil {
+				if err := syncProjectionTree(src, dst, filepath.Join("/fork", "tasks", StateInProgress, "task"), false, false); err != nil {
 					t.Fatal(err)
 				}
 				got, err := os.ReadFile(filepath.Join(dst, "log.md"))

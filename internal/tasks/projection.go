@@ -452,60 +452,117 @@ func writeProjectionManifestRoot(root *os.Root, assignment ForkAssignment) error
 // canonical task. Canonical siblings are never exposed. Existing exact projections are retained for
 // crash resume and validated before reuse.
 func MaterializeForkProjection(assignment ForkAssignment) error {
+	_, err := materializeForkProjection(assignment)
+	return err
+}
+
+// resumeProjectedTaskFile brings a retained fork copy's task.md up to date with the project's before
+// the fork works on it again, and returns the text digest the owner record should hold. A person
+// continues a paused task on the host and edits the project's task.md, which the fork's box never
+// sees; the next hand-back would replace that file with the fork's copy. So text only the project
+// changed is copied into the fork's copy, and text both changed stops the resume with both files
+// as they are. The copy is written through its opened folder, never by the path validation returned.
+func resumeProjectedTaskFile(assignment ForkAssignment, existing *os.Root, projected ProjectionResult) (digest string, copied bool, err error) {
+	owner, id := assignment.Owner, assignment.Task.Item.ID
+	taskRoot, err := openProjectedTask(existing, projected.State, id)
+	if err != nil {
+		return "", false, err
+	}
+	defer taskRoot.Close()
+	fork, err := ReadTaskMetadataFile(taskRoot, "task.md")
+	if err != nil {
+		return "", false, err
+	}
+	// The hand-back that paused the assignment made both files the same, and the copy's digest says
+	// nothing in it changed since.
+	accepted := owner.Phase == ForkAssignmentPaused && owner.ProjectionDigest == projected.Digest
+	base := owner.TaskTextDigest
+	if base == "" && accepted {
+		base = taskTextDigest(fork) // paused by a Coop that did not record the text yet
+	}
+	// Only clear the accepted handoff. A newer projected reason after a crash still needs the host.
+	if accepted && assignment.Task.Item.NeedsHost == "" && projected.Item.NeedsHost != "" {
+		fork = []byte(withFrontmatterField(string(fork), needsHostField, ""))
+		if err := AtomicWriteTaskFile(taskRoot, "task.md", fork); err != nil {
+			return "", false, fmt.Errorf("clear the resumed host handoff from the paused fork copy: %w", err)
+		}
+	}
+	project, err := readTaskFile(assignment.Task.Item.Dir)
+	if err != nil {
+		return "", false, err
+	}
+	changed, onlyProject := projectTaskTextChanged(base, project, fork)
+	switch {
+	case changed && !onlyProject:
+		return "", false, &TaskCopiesDifferError{
+			ID: id, Project: filepath.Join(assignment.Task.Item.Dir, "task.md"), Fork: filepath.Join(projected.Item.Dir, "task.md"),
+		}
+	case changed:
+		// The copy keeps its own needs_host line: a reason it gained after the hand-back still holds.
+		if err := AtomicWriteTaskFile(taskRoot, "task.md", []byte(withNeedsHostOf(string(project), string(fork)))); err != nil {
+			return "", false, fmt.Errorf("copy the project's task.md into the fork's copy: %w", err)
+		}
+		return taskTextDigest(project), true, nil
+	case taskTextDigest(project) == taskTextDigest(fork):
+		return taskTextDigest(project), false, nil // the same edit in both files is the text they now share
+	}
+	return base, false, nil
+}
+
+// materializeForkProjection is MaterializeForkProjection, and reports whether it copied the
+// project's task.md into a fork copy that was already there.
+func materializeForkProjection(assignment ForkAssignment) (copied bool, err error) {
 	if assignment.Outcome != ForkAssignmentSelected || assignment.Lease == nil {
-		return errors.New("cannot materialize an unselected fork assignment")
+		return false, errors.New("cannot materialize an unselected fork assignment")
 	}
 	if existing, err := openAssignedProjection(assignment.AuthorityRepo, assignment.Owner); err == nil {
 		defer existing.Close()
 		projected, err := validateForkProjectionOpened(assignment.Task.Root, assignment.Task.Item.ID, assignment.Owner, existing)
 		if err != nil {
-			return err
+			return false, err
 		}
-		// Only clear the accepted handoff. A newer projected reason after a crash still needs the host.
-		if assignment.Owner.Phase == ForkAssignmentPaused && assignment.Owner.ProjectionDigest == projected.Digest &&
-			assignment.Task.Item.NeedsHost == "" && projected.Item.NeedsHost != "" {
-			taskRoot, err := openProjectedTask(existing, projected.State, assignment.Task.Item.ID)
-			if err != nil {
-				return err
-			}
-			defer taskRoot.Close()
-			if err := setTaskNeedsHostRoot(taskRoot, ""); err != nil {
-				return fmt.Errorf("clear the resumed host handoff from the paused fork copy: %w", err)
-			}
+		digest, copied, err := resumeProjectedTaskFile(assignment, existing, projected)
+		if err != nil {
+			return false, err
 		}
 		if err := ensureForkProposalOutbox(assignment.AuthorityRepo, assignment.Owner); err != nil {
-			return err
+			return false, err
 		}
-		if assignment.Owner.Phase == ForkAssignmentPreparing {
+		// The copy is written before the record: a stop between the two leaves both files with the
+		// same text, which the next resume records.
+		if assignment.Owner.Phase == ForkAssignmentPreparing || digest != assignment.Owner.TaskTextDigest {
 			_, err := UpdateForkTaskAssignment(assignment.Task.Root, assignment.Task.Item.ID, assignment.Owner, func(owner *ForkTaskOwner) error {
-				owner.Phase = ForkAssignmentWorking
+				if owner.Phase == ForkAssignmentPreparing {
+					owner.Phase = ForkAssignmentWorking
+				}
+				owner.TaskTextDigest = digest
 				return nil
 			})
-			return err
+			return copied, err
 		}
-		return nil
+		return copied, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+		return false, err
 	}
 	canonicalEntries, err := os.ReadDir(assignment.Task.Item.Dir)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := checkProjectionTopLevel(canonicalEntries, assignment.Task.Item.Dir, false); err != nil {
-		return err
+		return false, err
 	}
 	rel, err := forkProjectionRel(assignment.AuthorityRepo, assignment.Owner)
 	if err != nil {
-		return err
+		return false, err
 	}
 	workspace, err := forkspace.OpenGenerationWorkspaceRoot(assignment.AuthorityRepo, assignment.Owner.Fork)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer workspace.Close()
 	parent, err := ensureRealSubroot(workspace, filepath.Dir(rel), 0o755)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer parent.Close()
 	tmpName := ""
@@ -515,25 +572,25 @@ func MaterializeForkProjection(assignment ForkAssignment) error {
 		if err := parent.Mkdir(tmpName, 0o700); errors.Is(err, os.ErrExist) {
 			continue
 		} else if err != nil {
-			return err
+			return false, err
 		}
 		info, err := parent.Lstat(tmpName)
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return errors.Join(err, errors.New("temporary task projection is not a real directory"))
+			return false, errors.Join(err, errors.New("temporary task projection is not a real directory"))
 		}
 		tmpRoot, err = openSubrootNoWait(parent, tmpName)
 		if err != nil {
-			return err
+			return false, err
 		}
 		opened, statErr := tmpRoot.Stat(".")
 		if statErr != nil || !os.SameFile(info, opened) {
 			_ = tmpRoot.Close()
-			return errors.Join(statErr, errors.New("temporary task projection changed while opening"))
+			return false, errors.Join(statErr, errors.New("temporary task projection changed while opening"))
 		}
 		break
 	}
 	if tmpRoot == nil {
-		return errors.New("could not allocate a temporary task projection")
+		return false, errors.New("could not allocate a temporary task projection")
 	}
 	cleanup := true
 	defer func() {
@@ -546,12 +603,12 @@ func MaterializeForkProjection(assignment ForkAssignment) error {
 	}()
 	for _, state := range TaskStates {
 		if err := tmpRoot.Mkdir(state, 0o755); err != nil {
-			return err
+			return false, err
 		}
 	}
 	canonicalQueue, _, err := openProjectionRoot(assignment.Task.Root)
 	if err != nil {
-		return err
+		return false, err
 	}
 	queueInfo, err := projectionRootRegular(canonicalQueue, QueueIdentityFile)
 	if err == nil {
@@ -559,45 +616,50 @@ func MaterializeForkProjection(assignment ForkAssignment) error {
 	}
 	err = errors.Join(err, canonicalQueue.Close())
 	if err != nil {
-		return err
+		return false, err
 	}
 	inProgress, err := openRealSubroot(tmpRoot, StateInProgress)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := inProgress.Mkdir(assignment.Task.Item.ID, 0o755); err != nil {
 		_ = inProgress.Close()
-		return err
+		return false, err
 	}
 	taskRoot, err := openRealSubroot(inProgress, assignment.Task.Item.ID)
 	if err != nil {
 		_ = inProgress.Close()
-		return err
+		return false, err
 	}
 	err = copyPathTreeToOpened(assignment.Task.Item.Dir, taskRoot)
+	textDigest := ""
+	if text, readErr := ReadTaskMetadataFile(taskRoot, "task.md"); readErr == nil {
+		textDigest = taskTextDigest(text) // of the bytes the copy holds; a copy without task.md fails validation
+	}
 	err = errors.Join(err, taskRoot.Close(), inProgress.Close())
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := writeProjectionManifestRoot(tmpRoot, assignment); err != nil {
-		return err
+		return false, err
 	}
 	if err := tmpRoot.Close(); err != nil {
-		return err
+		return false, err
 	}
 	tmpRoot = nil
 	if err := parent.Rename(tmpName, filepath.Base(rel)); err != nil {
-		return err
+		return false, err
 	}
 	cleanup = false
 	if err := ensureForkProposalOutbox(assignment.AuthorityRepo, assignment.Owner); err != nil {
-		return err
+		return false, err
 	}
 	_, err = UpdateForkTaskAssignment(assignment.Task.Root, assignment.Task.Item.ID, assignment.Owner, func(owner *ForkTaskOwner) error {
 		owner.Phase = ForkAssignmentWorking
+		owner.TaskTextDigest = textDigest
 		return nil
 	})
-	return err
+	return false, err
 }
 
 func readProjectionManifest(root *os.Root) (projectionManifest, error) {
@@ -1089,8 +1151,9 @@ func checkProjectionTopLevel(entries []os.DirEntry, shown string, completed bool
 }
 
 // syncProjectionTree copies the captured fork copy src into the project's task folder dst. shown is
-// the fork's own task folder that src was captured from.
-func syncProjectionTree(src, dst, shown string, completed bool) error {
+// the fork's own task folder that src was captured from. keepProjectText leaves the project's
+// task.md as it is but for its needs_host line, which becomes the fork's.
+func syncProjectionTree(src, dst, shown string, completed, keepProjectText bool) error {
 	entries, err := os.ReadDir(src)
 	if err != nil {
 		return err
@@ -1135,6 +1198,12 @@ func syncProjectionTree(src, dst, shown string, completed bool) error {
 			err = syncProjectionDecision(src, dst)
 		case "log.md":
 			err = syncProjectionLog(src, dst)
+		case "task.md":
+			if keepProjectText {
+				err = syncProjectionHostWait(src, dst)
+			} else {
+				err = replaceProjectionFile(from, to)
+			}
 		default:
 			err = replaceProjectionFile(from, to)
 		}
@@ -1159,6 +1228,34 @@ func syncProjectionTree(src, dst, shown string, completed bool) error {
 		}
 	}
 	return nil
+}
+
+// syncProjectionHostWait gives the project's task.md in dst the needs_host line of the fork's copy
+// in src, or removes the line when the copy has none, and keeps every other line of the project's file.
+func syncProjectionHostWait(src, dst string) error {
+	copied, _, err := openProjectionRoot(src)
+	if err != nil {
+		return err
+	}
+	defer copied.Close()
+	fork, err := ReadTaskMetadataFile(copied, "task.md")
+	if err != nil {
+		return err
+	}
+	project, err := OpenTaskMetadataRoot(dst)
+	if err != nil {
+		return err
+	}
+	defer project.Close()
+	current, err := ReadTaskMetadataFile(project, "task.md")
+	if err != nil {
+		return err
+	}
+	updated := withNeedsHostOf(string(current), string(fork))
+	if updated == string(current) {
+		return nil
+	}
+	return AtomicWriteTaskFile(project, "task.md", []byte(updated))
 }
 
 // syncProjectionDecision copies the fork's decision.md into the project's task folder dst, but never
@@ -1551,8 +1648,26 @@ func acceptForkProjectionLocked(authorityRepo, root, id string, expected ForkTas
 	if err != nil {
 		return ProjectionResult{}, err
 	}
-	if err := syncProjectionTree(snapshot, canonical.Dir, filepath.Join(queue, result.State, id), result.State == StateDone); err != nil {
+	// A person may have edited the project's task.md while the fork held the task. A finished task's
+	// file is the record of its ticked checklist and is replaced; otherwise text the fork's copy lacks
+	// stays in the project's file, and the fork's next resume copies it or stops on it.
+	forkText, err := readTaskFile(snapshot)
+	if err != nil {
 		return ProjectionResult{}, err
+	}
+	keepProjectText := false
+	if result.State != StateDone {
+		projectText, err := readTaskFile(canonical.Dir)
+		if err != nil {
+			return ProjectionResult{}, err
+		}
+		keepProjectText, _ = projectTaskTextChanged(record.Fork.TaskTextDigest, projectText, forkText)
+	}
+	if err := syncProjectionTree(snapshot, canonical.Dir, filepath.Join(queue, result.State, id), result.State == StateDone, keepProjectText); err != nil {
+		return ProjectionResult{}, err
+	}
+	if !keepProjectText {
+		record.Fork.TaskTextDigest = taskTextDigest(forkText)
 	}
 	switch result.State {
 	case StateDone:

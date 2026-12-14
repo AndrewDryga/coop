@@ -241,11 +241,27 @@ session. A worker in a box that reaches this point:
    task
 
 Continue the task in a host session. Only the host removes `needs_host` from `task.md`, once the
-task can run in a box again. A fork keeps its assignment and its prepared changes: run the host
-check in the fork's workspace, record the results in the fork's copy of the task folder, then
-remove `needs_host` from both the project's `task.md` and the fork's copy. Notes added only to the
-project's copy don't reach the fork's. A newer reason in the fork's copy stays when you remove only
-the project's line.
+task can run in a box again.
+
+A fork keeps its assignment and its prepared changes, and its task has two `task.md` files: the
+project's, and the copy the fork's agent reads. While the task waits, `coop fork <name>` prints the
+path of each:
+
+```text
+Fork docs needs a host session before it can resume 2026-12-01-describe-the-build.
+  Fetch the npm packages
+  Project task: /work/app/.agent/tasks/10_in_progress/2026-12-01-describe-the-build/task.md
+  Fork copy:    /work/app-forks/docs/.coop/task-executions/9b57…/9a78…/tasks/10_in_progress/2026-12-01-describe-the-build/task.md
+  Write the host results in either file, then remove needs_host from both.
+  Continue:  coop fork docs claude --loop
+```
+
+Run the host check in the fork's workspace, write the results in either file, then remove
+`needs_host` from both. When the fork resumes, text you changed only in the project's file is
+copied into the fork's copy, and the fork says so. If the text of both files changed in different
+ways, the fork starts no box and names both files: make them the same, then run it again. A newer
+reason in the fork's copy stays when you remove only the project's line. Other files, such as a
+log under `artifacts/`, go in the fork's copy of the task folder, next to its `task.md`.
 
 ## Exit codes
 

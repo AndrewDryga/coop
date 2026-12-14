@@ -744,7 +744,7 @@ func FinalizeForkCandidateTask(authorityRepo string, candidate ForkCandidate, as
 		return err
 	}
 	wrote = true
-	if err := syncProjectionTree(snapshot, current.Dir, filepath.Join(queue, StateDone, id), true); err != nil {
+	if err := syncProjectionTree(snapshot, current.Dir, filepath.Join(queue, StateDone, id), true, false); err != nil {
 		return err
 	}
 	if err := clearLeaseCompletionReceipt(authority); err != nil {

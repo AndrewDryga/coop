@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -93,9 +94,10 @@ func forkNoWork(ws string, identity forkspace.Identity, queues []string, detache
 				break
 			}
 			ui.Note("  %s: %s", ui.SafeInline(task.Title), ui.SafeInline(task.NeedsHost))
+			ui.Note("    %s", filepath.Join(task.Dir, "task.md"))
 		}
 		if len(hostTasks) > 0 {
-			ui.Note("  Resume in a host session, then remove needs_host from task.md when the task can run in a box again.")
+			ui.Note("  Resume in a host session, then remove needs_host from the task's task.md.")
 		}
 		// Host waits and future-only waits are disjoint. Only the remaining tasks can be
 		// attributed to other agents or unfinished dependencies.

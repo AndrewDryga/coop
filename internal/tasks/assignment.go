@@ -44,6 +44,8 @@ type ForkAssignment struct {
 	Owner         ForkTaskOwner
 	Lease         *TaskLease
 	Outcome       ForkAssignmentOutcome
+	// ProjectTaskCopied says the resume copied the project's edited task.md into the fork's copy.
+	ProjectTaskCopied bool
 }
 
 func projectionPath(workspace string, fork forkspace.Identity, assignmentID string) string {
@@ -367,9 +369,11 @@ func AssignForkTask(hosts []string, request ForkAssignmentRequest) (ForkAssignme
 				}
 				selected := ForkAssignment{AuthorityRepo: request.AuthorityRepo, Task: QueuedTask{Root: candidate.Root, Item: current},
 					Owner: owner, Lease: lease, Outcome: ForkAssignmentSelected}
-				if err := MaterializeForkProjection(selected); err != nil {
+				copied, err := materializeForkProjection(selected)
+				if err != nil {
 					return ForkAssignment{}, errors.Join(err, lease.Release())
 				}
+				selected.ProjectTaskCopied = copied
 				return selected, nil
 			}
 

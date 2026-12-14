@@ -2,7 +2,7 @@
 name: canonical-fork-task-authority
 description: the project owns one Markdown task; a fork owns only an exact-generation execution projection and reviewed candidate
 subsystem: tasks
-sources: [internal/tasks/identity.go, internal/tasks/landed_fork.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/registry_file.go, internal/tasks/proposal_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/snapshot.go, internal/tasks/channel.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/watch.go, internal/tasks/discard.go, internal/tasks/proposal.go, internal/tasks/audit.go, internal/tasks/lease.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkctl/land.go, internal/forkctl/merge.go, internal/cli/fork_cmd.go, internal/loop/prompts.go, internal/tasks/fork_feedback.go, internal/tasks/interrupted_completion.go]
+sources: [internal/tasks/identity.go, internal/tasks/landed_fork.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/registry_file.go, internal/tasks/proposal_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/snapshot.go, internal/tasks/channel.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/watch.go, internal/tasks/discard.go, internal/tasks/proposal.go, internal/tasks/audit.go, internal/tasks/lease.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkctl/land.go, internal/forkctl/merge.go, internal/cli/fork_cmd.go, internal/loop/prompts.go, internal/tasks/fork_feedback.go, internal/tasks/interrupted_completion.go, internal/tasks/task_text.go]
 updated: 2026-12-13
 ---
 
@@ -80,7 +80,17 @@ log holds such a note. A rewrite in turn quotes only lines the log does not quot
 lines whatever Status and Next action its caller sets, so the old text is quoted once. Any other
 note of Coop's over several lines keeps only its first line at a hand-back. A hand edit
 to the canonical log.md of a task a fork holds is replaced like the task's other files, a Coop note
-the fork's agent removed comes back, and a canonical log.md stays when the projection has none. The
+the fork's agent removed comes back, and a canonical log.md stays when the projection has none.
+task.md is the one file a person's edit survives in: the owner record's `TaskTextDigest` is the
+digest (`taskTextDigest`, internal/tasks/task_text.go; without the `needs_host` and `rank` lines,
+which Coop rewrites on one copy alone) of the text both copies last held, set when the projection is
+made, at each hand-back that copies the fork's file, and at a resume. A resume
+(`resumeProjectedTaskFile`) copies text only the project changed into the projection, keeping the
+projection's own `needs_host` line, and refuses with `TaskCopiesDifferError` when both changed
+differently. A hand-back of an unfinished task whose project text changed keeps the project's file
+and takes only the fork's `needs_host` line (`syncProjectionHostWait`), so the next resume copies
+or refuses; a finished task's task.md, and landing, always take the fork's file, whose ticked
+checklist the completion was checked against. See [[task-host-handoff]]. The
 resumed restore repeats the
 unblock's copy for an unblock that stopped
 before it, but only over a copy that lacks the answer to its own question: a worker that died after
@@ -225,6 +235,9 @@ changed during a review (`restoreChangedReviewArchive`) grants nothing: the rece
 invalidated there, and its note sends a person to `coop tasks done`, which a fork-owned task refuses.
 
 ## Changelog
+- 2026-12-13 — a person's edit to the project's task.md of a fork-held task is copied into the
+  projection at the next resume, or stops it when both copies changed; recorded as `TaskTextDigest`
+  (task 2026-12-13-preserve-host-edits-and-name-both-task-copies-wh).
 - 2026-12-13 — a restored done projection whose accepted commit is HEAD gets single-use re-close
   authority from the receipt and pending-review record; symlink refusals name the way on (task
   2026-12-13-recover-task-completion-after-a-rejected-project).

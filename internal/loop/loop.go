@@ -445,7 +445,7 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 			return loopExitCode(cf, early), nil
 		}
 		if noReview && !candidatePass && early.unfinished(cf) > 0 {
-			actionable, blocked, reportErr := queueTaskLines(hosts, scopes, early)
+			actionable, blocked, reportErr := queueTaskLines(hosts, scopes, early, c.forkOwner != "")
 			if reportErr != nil {
 				return 1, reportErr
 			}
@@ -1049,7 +1049,7 @@ reviewAgain:
 				}
 				// The queue is not drained, but this run still owes its completed work a review.
 				// From here only review reopens are eligible, even if a foreign reservation ends.
-				remaining, _, err := queueTaskLines(hosts, scopes, notYetDue{})
+				remaining, _, err := queueTaskLines(hosts, scopes, notYetDue{}, c.forkOwner != "")
 				if err != nil {
 					return 1, err
 				}
@@ -2008,7 +2008,11 @@ reviewAgain:
 					return 1, fmt.Errorf("read task %s after its host handoff: %w", assigned.Item.ID, currentErr)
 				}
 				if exists && current.NeedsHost != "" && (current.State == tasks.StateTodo || current.State == tasks.StateInProgress) {
-					printHostHandoff(taskLine{id: current.ID, title: current.Title, needsHost: current.NeedsHost})
+					handoff := taskLine{id: current.ID, title: current.Title, needsHost: current.NeedsHost}
+					if c.forkOwner == "" {
+						handoff.taskFile = filepath.Join(current.Dir, "task.md")
+					}
+					printHostHandoff(handoff)
 					counts, _, progressErr := tasks.QueueProgress(hosts)
 					if progressErr != nil {
 						return 1, &progressReadError{what: "the task queue", err: progressErr}
@@ -2121,7 +2125,7 @@ reviewAgain:
 				if err != nil {
 					return 1, err
 				}
-				actionable, blocked, err := queueTaskLines(hosts, scopes, early)
+				actionable, blocked, err := queueTaskLines(hosts, scopes, early, c.forkOwner != "")
 				if err != nil {
 					return 1, err
 				}
@@ -2694,7 +2698,7 @@ reviewAgain:
 		own := func(id string) bool { return completedThisRun[id] || health.wasReopened(id) }
 		return c.closeReviewOnly(hosts, scopes, owed, own, verificationFailed, reviewRan, continueCmd)
 	}
-	actionable, blocked, err := queueTaskLines(hosts, scopes, early)
+	actionable, blocked, err := queueTaskLines(hosts, scopes, early, c.forkOwner != "")
 	if err != nil {
 		return 1, err
 	}
@@ -2771,7 +2775,7 @@ func (c *Control) closeWith(report func()) {
 // record in owed still names, parked ones included. An untouched todo task is not counted against
 // it, where the loop's own verdict would call that task left to finish and exit 1.
 func (c *Control) closeReviewOnly(hosts []string, scopes map[string]string, owed tasks.PendingReviewCohort, own func(id string) bool, verificationFailed, reviewed bool, continueCmd string) (int, error) {
-	actionable, blocked, err := queueTaskLines(hosts, scopes, notYetDue{})
+	actionable, blocked, err := queueTaskLines(hosts, scopes, notYetDue{}, c.forkOwner != "")
 	if err != nil {
 		return 1, err
 	}

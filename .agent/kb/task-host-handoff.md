@@ -2,8 +2,8 @@
 name: task-host-handoff
 description: host-required tasks keep their lifecycle and evidence while box scheduling leaves them for a host session
 subsystem: tasks
-sources: [internal/cli/fork_loop_report.go, internal/cli/fork_loop_report_test.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/channel.go, internal/tasks/assignment.go, internal/tasks/projection.go, internal/tasks/watch.go, internal/taskmcp/tools.go, internal/loop/loop.go, internal/loop/banners.go, internal/tasks/needs_host_test.go, internal/taskmcp/needs_host_test.go, internal/loop/needs_host_test.go]
-updated: 2026-11-30
+sources: [internal/cli/fork_cmd.go, internal/tasks/task_text.go, internal/loop/report.go, internal/cli/fork_loop_report.go, internal/cli/fork_loop_report_test.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/channel.go, internal/tasks/assignment.go, internal/tasks/projection.go, internal/tasks/watch.go, internal/taskmcp/tools.go, internal/loop/loop.go, internal/loop/banners.go, internal/tasks/needs_host_test.go, internal/taskmcp/needs_host_test.go, internal/loop/needs_host_test.go]
+updated: 2026-12-13
 ---
 
 `needs_host: <reason>` in task.md keeps Todo and InProgress tasks out of box assignment.
@@ -29,13 +29,26 @@ before selection. Its report must read canonical host markers, preserve their re
 output and the host-wait headline in the saved loop note, and exit 1. Subtract host tasks before
 explaining other waits. `TasksNotYetDue` already excludes tasks with a host marker.
 
-A fork retains its paused assignment and candidate. Record host results in the retained fork's
-projected task, then clear the marker in both canonical and projected task.md. Clearing only the
-canonical marker clears the projected copy only when it matches the last accepted digest; a
-newer unaccepted handoff survives. That write uses the already-open projection/task handles,
-never the path returned by validation.
+A fork retains its paused assignment and candidate, so its task has two task.md files. `coop fork`
+prints both paths (`printForkHostWait`, internal/cli/fork_cmd.go, from `tasks.ForkTaskFiles`, which
+names the copy only after the resume's own validation): when the scheduler finds the wait, and
+after a pass whose agent just asked for the host. The loop inside the fork names no file, because
+it knows only the copy (`queueTaskLines` leaves `taskFile` empty when `forkOwner` is set); a plain
+loop names the one task.md. The person writes results in either file and clears the marker in both.
+Clearing only the canonical marker clears the projected copy only when it matches the last accepted
+digest; a newer unaccepted handoff survives. Text the person changed only in the canonical task.md
+is copied into the projection at the resume (`resumeProjectedTaskFile`, internal/tasks/projection.go),
+which keeps the projection's own marker; before that fix the copy never got it and the next
+hand-back replaced the canonical file. Text changed differently in both stops the resume with
+`TaskCopiesDifferError`, both files untouched. An assignment paused before Coop recorded
+`TaskTextDigest` takes the accepted copy's text as the base. Those writes use the already-open
+projection/task handles, never the path returned by validation.
 
 ## Changelog
+- 2026-12-13 — the wait names both task.md files; a resume copies project-only task text into the
+  fork's copy or stops when both changed (task
+  2026-12-13-preserve-host-edits-and-name-both-task-copies-wh). Verified against projection.go,
+  task_text.go, fork_cmd.go and banners.go.
 - 2026-11-30 — after leasing, a task whose needs_host was just cleared has its waits_on and
   not_before checked again (3e548a05).
 - 2026-11-29 — fresh-fork no-work reporting now includes unassigned host waits and preserves

@@ -73,19 +73,32 @@ func TestHostHandoffContinuesOtherWork(t *testing.T) {
 	}
 }
 
+// The closing report names the task.md a person edits to end the wait. A fork's run names none: its
+// task has a second copy, and coop fork prints both files after the run.
 func TestHostWaitOnlyQueueDoesNotLaunchBox(t *testing.T) {
-	repo, _, queue, c := waitLoopFixture(t)
-	for _, id := range []string{"alpha-docs", "zeta-bridge"} {
-		writeTaskFile(t, filepath.Join(queue, stateTodo, id, "task.md"), "---\nneeds_host: check the live editor\n---\n# "+id+"\n- [ ] host check\n")
-	}
-	c.boxRun = func(box.RunSpec) (int, error) { t.Fatal("host-only queue launched box"); return 1, nil }
-	var code int
-	var err error
-	output := captureStderr(t, func() {
-		code, err = c.Run(RunSpec{Repo: repo, Agent: "claude", Queues: []string{tasksRoot}, Sink: io.Discard, Rotation: ladder.NewRotation([]agents.Target{target("claude", "test")})})
-	})
-	if err != nil || code != 1 || !strings.Contains(output, "check the live editor") || strings.Contains(output, "All tasks") {
-		t.Fatalf("loop %d %v\n%s", code, err, output)
+	for _, forkOwner := range []string{"", "fork-owner"} {
+		t.Run(map[bool]string{true: "checkout", false: "fork"}[forkOwner == ""], func(t *testing.T) {
+			repo, _, queue, c := waitLoopFixture(t)
+			for _, id := range []string{"alpha-docs", "zeta-bridge"} {
+				writeTaskFile(t, filepath.Join(queue, stateTodo, id, "task.md"), "---\nneeds_host: check the live editor\n---\n# "+id+"\n- [ ] host check\n")
+			}
+			c.boxRun = func(box.RunSpec) (int, error) { t.Fatal("host-only queue launched box"); return 1, nil }
+			var code int
+			var err error
+			output := captureStderr(t, func() {
+				code, err = c.Run(RunSpec{Repo: repo, Agent: "claude", ForkOwner: forkOwner, Queues: []string{tasksRoot}, Sink: io.Discard, Rotation: ladder.NewRotation([]agents.Target{target("claude", "test")})})
+			})
+			if err != nil || code != 1 || !strings.Contains(output, "check the live editor") || strings.Contains(output, "All tasks") ||
+				!strings.Contains(output, "remove needs_host from the task's task.md") {
+				t.Fatalf("loop %d %v\n%s", code, err, output)
+			}
+			for _, id := range []string{"alpha-docs", "zeta-bridge"} {
+				file := "Task file: " + filepath.Join(queue, stateTodo, id, "task.md")
+				if named := strings.Contains(output, file); named != (forkOwner == "") {
+					t.Fatalf("names %q = %v\n%s", file, named, output)
+				}
+			}
+		})
 	}
 }
 
@@ -109,6 +122,11 @@ func TestHostHandoffTaskLimitReportsUnfinishedWork(t *testing.T) {
 	})
 	if err != nil || code != 1 || calls != 1 || !strings.Contains(output, "Waiting for a host session") || strings.Contains(output, "No tasks ready") {
 		t.Fatalf("loop %d %v\n%s", code, err, output)
+	}
+	// The task the worker handed over moved to in progress: the file named is where it is now.
+	handed, ok, err := tasks.CurrentTask(queue, "alpha-docs")
+	if err != nil || !ok || !strings.Contains(output, "Task file: "+filepath.Join(handed.Dir, "task.md")) {
+		t.Fatalf("handed-over task %+v %v is not named\n%s", handed, err, output)
 	}
 }
 

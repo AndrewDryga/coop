@@ -1821,15 +1821,25 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 			StopAfterReview: stopAfterReview,
 			Only:            only,
 		})
+		var differ *tasks.TaskCopiesDifferError
+		if errors.As(err, &differ) {
+			ui.Note("Fork %s cannot resume %s: task.md changed in the project and in the fork.", name, ui.SafeInline(differ.ID))
+			ui.Note("  Project task: %s", differ.Project)
+			ui.Note("  Fork copy:    %s", differ.Fork)
+			ui.Note("  Make the two files the same.")
+			ui.Note("  Continue:  %s", continueCmd)
+			return 1, nil
+		}
 		if err != nil {
 			return 1, err
+		}
+		if assignment.ProjectTaskCopied {
+			ui.Note("Fork %s took the project's task.md for %s.", name, ui.SafeInline(assignment.Task.Item.ID))
 		}
 		switch assignment.Outcome {
 		case tasks.ForkAssignmentUnavailable:
 			if assignment.Task.Item.NeedsHost != "" {
-				ui.Note("Fork %s needs a host session before it can resume %s.", name, assignment.Task.Item.ID)
-				ui.Note("  %s", assignment.Task.Item.NeedsHost)
-				ui.Note("  Record host results in the retained fork task copy, then remove needs_host from both canonical and projected task.md when the task can resume.")
+				printForkHostWait(repo, name, assignment.Task, continueCmd)
 				return 1, nil
 			}
 			ui.Note("No task is available for fork %s.", name)
@@ -2007,6 +2017,13 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 			if prepareErr == nil {
 				_, acceptErr = tasks.AcceptForkProjection(repo, assignment.Task.Root, assignment.Task.Item.ID, assignment.Owner)
 			}
+			// The pass may have stopped because its agent asked for a host session. The loop's own
+			// report knows one task.md; the task has two.
+			if runErr == nil && prepareErr == nil && acceptErr == nil {
+				if current, ok, err := tasks.CurrentTask(assignment.Task.Root, assignment.Task.Item.ID); err == nil && ok && current.NeedsHost != "" {
+					printForkHostWait(repo, name, tasks.QueuedTask{Root: assignment.Task.Root, Item: current}, continueCmd)
+				}
+			}
 			return code, errors.Join(runErr, prepareErr, acceptErr)
 		}
 		// A parked task is accepted as it is: a blocked projection has no completion to restore, and
@@ -2033,6 +2050,26 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 			return 0, nil
 		}
 	}
+}
+
+// printForkHostWait says a fork's task waits for a host session, and names the two task.md files the
+// person edits to end the wait: the project's, and the copy the fork's agent reads. The copy is named
+// from the task's checked assignment, never from a folder that happens to be in the fork.
+func printForkHostWait(repo, name string, task tasks.QueuedTask, continueCmd string) {
+	ui.Note("Fork %s needs a host session before it can resume %s.", name, ui.SafeInline(task.Item.ID))
+	ui.Note("  %s", ui.SafeInline(task.Item.NeedsHost))
+	project, fork, err := tasks.ForkTaskFiles(repo, task.Root, task.Item.ID)
+	if project == "" {
+		project = filepath.Join(task.Item.Dir, "task.md")
+	}
+	ui.Note("  Project task: %s", project)
+	if err != nil {
+		ui.Note("  Fork copy:    not readable: %s", ui.SafeInline(err.Error()))
+	} else {
+		ui.Note("  Fork copy:    %s", fork)
+	}
+	ui.Note("  Write the host results in either file, then remove needs_host from both.")
+	ui.Note("  Continue:  %s", continueCmd)
 }
 
 // loopDecisionExit is coop loop's documented exit status for a run that stopped with its work
