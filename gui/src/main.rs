@@ -771,11 +771,18 @@ fn main() {
                 let _ = window.update(cx, |shell, _, cx| shell.open_first_blocked(cx));
                 cx.background_executor().timer(Duration::from_millis(400)).await;
             }
-            // COOP_GUI_SETUP shows one stage of a first launch: welcome, first, stopped, connect, review, prepare, ready or add.
+            // COOP_GUI_SETUP shows one stage of a first launch: welcome, first, stopped, connect, review, look, prepare, ready or add.
             #[cfg(feature = "shots")]
             if let Ok(stage) = std::env::var("COOP_GUI_SETUP") {
-                let _ = window.update(cx, |shell, _, cx| shell.stage_setup(&stage, cx));
+                // "look" is the review stage reached by pressing Look at the files.
+                let _ = window.update(cx, |shell, _, cx| shell.stage_setup(if stage == "look" { "review" } else { &stage }, cx));
                 cx.background_executor().timer(Duration::from_millis(400)).await;
+                if stage == "look" {
+                    for _ in 0..2 {
+                        let _ = window.update(cx, |shell, _, cx| shell.setup_review(cx));
+                        cx.background_executor().timer(Duration::from_millis(100)).await;
+                    }
+                }
             }
             // COOP_GUI_TASKS sets up the Tasks page for a shot: "group=project,backlog,new,open=<title part>".
             if let Ok(spec) = std::env::var("COOP_GUI_TASKS") {
@@ -3794,6 +3801,24 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         println!("setup review: stage {review:?}, shown {shown:?}, hidden {hidden:?}");
     }
     check("the files setup writes are shown with their content before they are written", review.2 == Some(onboard::Step::Write) && shown == Some((true, true)) && hidden == Some(false));
+    // Pressed, not staged: the page moves down to the files, which open below the bottom edge.
+    let _ = window.update(cx, |s, _, cx| s.setup_review(cx));
+    // This window draws only when asked, and the page moves once the files are laid out.
+    send(cx, vec![]);
+    cx.background_executor().timer(Duration::from_millis(400)).await;
+    send(cx, vec![]);
+    let moved = window.update(cx, |s, _, cx| {
+        let handle = s.scroll("setup-page").handle;
+        let at = (f32::from(handle.offset().y), f32::from(handle.max_offset().y), s.setup.as_ref().map(|s| s.reviewing));
+        handle.set_offset(Default::default());
+        s.setup_review(cx);
+        at
+    }).ok();
+    if !moved.is_some_and(|(y, max, open)| open == Some(true) && max > 0.0 && y < 0.0) { println!("      {moved:?}"); }
+    check(
+        "Look at the files brings the file list into view",
+        moved.is_some_and(|(y, max, open)| open == Some(true) && max > 0.0 && y < 0.0),
+    );
     let prepare = stage(cx, "prepare");
     let ready = stage(cx, "ready");
     send(cx, vec![]);

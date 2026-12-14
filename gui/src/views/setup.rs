@@ -753,12 +753,20 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .on_click(cx.listener(|this, _, _, cx| this.copy_setup_prompt(cx))),
         ))
         .child(div().flex_1())
+        // The page's title scrolls away under the files. What they are written to stays in view.
+        .when(s.reviewing && matches!(step, Step::Write), |d| {
+            let to = format!("To {}", s.name);
+            d.child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_size(px(12.5)).text_color(theme::muted()).child(to))
+        })
         // Once the files are there the project works; preparing the sandbox can wait for the first task.
         .when(matches!(step, Step::Prepare), |d| {
             d.child(big("setup-skip", "Open the project", false).on_click(cx.listener(|this, _, window, cx| this.setup_finish(window, cx))))
         })
         .child(primary)
 }
+
+/// Where the open file list is among the children of the setup page.
+pub const FILES_ITEM: usize = 1;
 
 fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
     let home = std::env::var("HOME").unwrap_or_default();
@@ -826,9 +834,10 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .child(divider())
                 .child(sandbox_row(s, w, cx)),
         )
-        .children(s.apply_error.clone().map(|(title, why)| notice(Tone::Fail, title, why)))
-        .children(review(shell, s, cx));
+        .children(s.apply_error.clone().map(|(title, why)| notice(Tone::Fail, title, why)));
     let width = if wide { 1040. } else { 760. };
+    // Its own child of the page, so the page can scroll to it.
+    let files = review(shell, s, cx).map(|r| div().w_full().max_w(px(width)).pt(px(16.)).flex().flex_col().gap(px(16.)).child(r));
     let scrolling = div()
         .id("setup-page")
         .size_full()
@@ -841,6 +850,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         .flex_col()
         .items_center()
         .child(body)
+        .children(files)
         .scrolled(&shell.scroll("setup-page"));
     // The button that does the next thing stays in view however long the page is.
     div().flex_1().min_h_0().flex().flex_col().child(div().flex_1().min_h_0().child(scrolling)).child(
