@@ -245,37 +245,21 @@ fn runtime_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
     }
 }
 
+/// Every agent has its button on this line at every moment, so a wrong press is one more press to
+/// undo: the agent whose sign-in is running shows its panel again, and another one stops that
+/// sign-in and starts its own.
 fn account_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
     let signed_in = s.signed_in(w);
-    if let Some((agent, _)) = &s.login {
-        return row(
-            Mark::Busy,
-            format!("Signing in to {}", setup::agent_name(agent)),
-            "Follow the steps in the panel below. It opens your browser.",
-            Vec::new(),
-        );
-    }
-    if !signed_in.is_empty() {
-        let names: Vec<String> = signed_in.iter().map(|a| setup::agent_name(a)).collect();
-        return row(
-            Mark::Done,
-            "AI account",
-            format!("{} {} signed in.", setup::list(&names), if names.len() == 1 { "is" } else { "are" }),
-            Vec::new(),
-        );
-    }
+    let running = s.login.as_ref().map(|(agent, _)| agent.clone());
+    let waits = s.sign_in_waits();
     let agents: Vec<String> = s.plan.as_ref().map(|p| p.agents_available.clone()).unwrap_or_default();
-    if s.sign_in_waits() {
-        let wait = idle_button("setup-connect-wait", "Sign in", "The sign-in runs in the sandbox, which is being built.");
-        let detail = "Ready once the sandbox is built: the sign-in runs in it.";
-        return row(Mark::Todo, "Sign in to an AI account", detail, vec![wait.into_any_element()]);
-    }
     let buttons = agents
         .into_iter()
         .enumerate()
         .map(|(i, agent)| {
             let name = setup::agent_name(&agent);
-            action(("setup-connect", i))
+            let (done, on) = (signed_in.contains(&agent), running.as_deref() == Some(agent.as_str()));
+            let frame = action(("setup-connect", i))
                 .h(px(28.))
                 .px(px(10.))
                 .flex()
@@ -283,19 +267,57 @@ fn account_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .items_center()
                 .gap(px(6.))
                 .rounded(px(8.))
-                .bg(theme::white(0.06))
                 .border_1()
-                .border_color(theme::white(0.10))
                 .text_size(px(12.5))
                 .font_weight(FontWeight::SEMIBOLD)
+                .tooltip_show_delay(std::time::Duration::from_millis(120));
+            if done {
+                return frame
+                    .border_color(theme::white(0.08))
+                    .text_color(theme::body())
+                    .tooltip(tip(format!("{name} is signed in.")))
+                    .child(icon("check-circle", 13., theme::success()))
+                    .child(name)
+                    .into_any_element();
+            }
+            if waits {
+                return frame
+                    .border_color(theme::white(0.08))
+                    .text_color(theme::white(0.36))
+                    .tooltip(tip("The sign-in runs in the sandbox, which is being built."))
+                    .child(agent_icon(&agent, RunKind::Run, 13., theme::white(0.36)))
+                    .child(name)
+                    .into_any_element();
+            }
+            let why = match &running {
+                Some(_) if on => "Shows this sign-in again.".to_string(),
+                Some(other) => format!("Stops the sign-in to {} and starts this one.", setup::agent_name(other)),
+                None => format!("Signs in to {name} in a panel below."),
+            };
+            frame
+                .bg(if on { alpha(theme::cyan(), 0.14) } else { theme::white(0.06) })
+                .border_color(if on { alpha(theme::cyan(), 0.55) } else { theme::white(0.10) })
                 .text_color(theme::text())
                 .hover(|s| s.bg(theme::white(0.10)))
-                .child(agent_icon(&agent, RunKind::Run, 13., theme::text()))
+                .tooltip(tip(why))
+                .child(agent_icon(&agent, RunKind::Run, 13., if on { theme::cyan() } else { theme::text() }))
                 .child(name)
                 .on_click(cx.listener(move |this, _, _, cx| this.setup_connect(&agent, cx)))
                 .into_any_element()
         })
         .collect();
+    if let Some(agent) = &running {
+        let detail = "Follow the steps in the panel below. Pressing another account stops this sign-in and starts that one.";
+        return row(Mark::Busy, format!("Signing in to {}", setup::agent_name(agent)), detail, buttons);
+    }
+    if !signed_in.is_empty() {
+        let names: Vec<String> = signed_in.iter().map(|a| setup::agent_name(a)).collect();
+        let detail = format!("{} {} signed in.", setup::list(&names), if names.len() == 1 { "is" } else { "are" });
+        return row(Mark::Done, "AI account", detail, buttons);
+    }
+    if waits {
+        return row(Mark::Todo, "Sign in to an AI account", "Ready once the sandbox is built: the sign-in runs in it.", buttons);
+    }
     row(Mark::Todo, "Sign in to an AI account", "Use a subscription you already have. Coop keeps the sign-in on this Mac.", buttons)
 }
 
@@ -657,8 +679,12 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .into_any_element()
         }
         Step::Connect => match &s.login {
-            Some(_) => {
-                idle_button("setup-next", "Signing in…", "Finish the sign-in in the panel below.").h(px(38.)).px(px(18.)).into_any_element()
+            Some((agent, _)) => {
+                let agent = agent.clone();
+                big("setup-next", "Show the sign-in", false)
+                    .tooltip(tip("Opens the panel of the sign-in that is running."))
+                    .on_click(cx.listener(move |this, _, _, cx| this.setup_connect(&agent, cx)))
+                    .into_any_element()
             }
             None => {
                 let first = s
@@ -799,7 +825,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         .size_full()
         .overflow_y_scroll()
         // Clear of the window's own buttons, which sit over the top left corner.
-        .pt(px(if shell.bare(w) { 56. } else { 28. }))
+        .pt(px(56.))
         .pb(px(20.))
         .px(px(28.))
         .flex()

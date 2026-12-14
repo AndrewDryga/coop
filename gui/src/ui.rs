@@ -10338,6 +10338,34 @@ impl Shell {
                     })
                     .scrolled(&self.scroll("projects")),
             )
+            // The sample project was opened from the welcome page: this is the way back, under
+            // the sample's projects and in the color that marks everything simulated.
+            .when(self.visiting_demo, |d| {
+                d.child(
+                    action("leave-demo")
+                        .flex_none()
+                        .mx(px(10.))
+                        .mt(px(8.))
+                        .mb(px(12.))
+                        .h(px(36.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(7.))
+                        .rounded(px(9.))
+                        .bg(alpha(theme::amber(), 0.16))
+                        .border_1()
+                        .border_color(alpha(theme::amber(), 0.55))
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::amber())
+                        .hover(|s| s.bg(alpha(theme::amber(), 0.26)))
+                        .tooltip(tip("Close the sample project and return to this Mac's own projects."))
+                        .on_click(cx.listener(|this, _, window, cx| this.leave_demo(window, cx)))
+                        .child(icon("left", 13., theme::amber()))
+                        .child("Leave the demo"),
+                )
+            })
     }
 
     /// `side` is the width of an open side panel, which lies over the header's right end.
@@ -10420,14 +10448,6 @@ impl Shell {
                         d.child(div().ml(px(8.)).text_size(px(12.)).text_color(theme::amber()).child("Simulated"))
                     }),
             )
-            // The sample project was opened from the welcome page: this is the way back.
-            .when(self.visiting_demo, |d| {
-                d.child(
-                    button("leave-demo", "Leave the demo", false)
-                        .tooltip(tip("Close the sample project and return to this Mac's own projects."))
-                        .on_click(cx.listener(|this, _, window, cx| this.leave_demo(window, cx))),
-                )
-            })
     }
 }
 

@@ -171,9 +171,10 @@ impl Shell {
         self.setup.is_none() && (self.staged_bare || (self.mode == Mode::Live && w.projects.is_empty() && w.fresh && !self.opened_project))
     }
 
-    /// The window shows a page of its own with no rail: the welcome, or a first project's setup.
+    /// The window shows a page of its own with no rail: the welcome, or a project's setup. The
+    /// rail's pages have nothing of a project that is not set up yet, and Back leaves the page.
     pub fn bare(&self, w: &World) -> bool {
-        self.welcome(w) || (self.setup.is_some() && (w.projects.is_empty() || self.staged_bare))
+        self.welcome(w) || self.setup.is_some()
     }
 
     /// `bare`, for a caller that does not hold the world.
@@ -315,7 +316,7 @@ impl Shell {
 
     /// Puts the window in one stage of a first launch, from a plan saved from a real project:
     /// welcome, first (no runtime, no account), stopped, building, connect, tools, review, prepare, ready, or add
-    /// (a second project, beside the others).
+    /// (a second project, on a Mac that lists others).
     #[cfg(feature = "shots")]
     pub fn stage_setup(&mut self, stage: &str, cx: &mut Context<Self>) {
         let Some(mut plan) = serde_json::from_str(include_str!("../fixtures/setup-plan.json")).ok().and_then(|v| setup::parse_plan(&v))
@@ -593,12 +594,26 @@ impl Shell {
         cx.notify();
     }
 
-    /// Signs in to an agent in the console, where its questions and its code can be read.
+    /// Signs in to an agent in the console, where its questions and its code can be read. The
+    /// agent whose sign-in is running gets its panel shown again. Another agent's sign-in is
+    /// stopped first, so a wrong press costs nothing.
     pub fn setup_connect(&mut self, agent: &str, cx: &mut Context<Self>) {
-        let Some(dir) = self.setup.as_ref().map(|s| s.dir.clone()) else { return };
+        let Some(s) = self.setup.as_ref() else { return };
         // A sign-in runs in the box, so it waits for the build of the box's image.
-        if self.setup.as_ref().is_some_and(|s| s.login.is_some() || s.sign_in_waits()) {
+        if s.sign_in_waits() {
             return;
+        }
+        let dir = s.dir.clone();
+        if let Some((running, console)) = s.login.clone() {
+            // A tab closed by hand stopped its sign-in, so there is nothing to show again.
+            let open = self.consoles.iter().any(|c| Arc::ptr_eq(c, &console));
+            if running == agent && open {
+                return self.show_console(console, cx);
+            }
+            self.remove_console(&console);
+            if let Some(s) = self.setup.as_mut() {
+                s.login = None;
+            }
         }
         if let (Some(console), Some(s)) = (self.sign_in_console(agent, &dir, cx), self.setup.as_mut()) {
             s.login = Some((agent.to_string(), console));
@@ -644,6 +659,16 @@ impl Shell {
     fn setup_build(&mut self, network: bool, cx: &mut Context<Self>) {
         if self.mode == Mode::Demo || self.setup.as_ref().is_none_or(|s| s.base.is_some()) {
             return;
+        }
+        // The step before this one worked, so its tab has nothing left to say.
+        let finished: Vec<Arc<Console>> = self
+            .consoles
+            .iter()
+            .filter(|c| c.label == "Build the sandbox" && c.text.lock().unwrap_or_else(|e| e.into_inner()).exit == Some(0))
+            .cloned()
+            .collect();
+        for console in &finished {
+            self.remove_console(console);
         }
         let home = std::env::var("HOME").unwrap_or_default();
         let words: &[&str] = if network { &["coop", "net", "setup"] } else { &["coop", "build", "--egress", "open"] };

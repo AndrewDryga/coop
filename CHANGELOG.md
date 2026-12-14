@@ -4,6 +4,9 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- The desktop app's setup page keeps every account's sign-in button on its line. Pressing the account whose sign-in is running shows its panel again, and pressing another stops that sign-in and starts the new one. Before, the buttons were gone once a sign-in started, so a wrong press had no way back.
+- A project's setup page in the desktop app has the window to itself, also when other projects are listed. Before, the sidebar stayed beside it with pages that had nothing of the new project.
+- **Leave the demo** in the desktop app is under the list of projects, in the color that marks simulated data.
 - A project whose `.coop-network-approval` names state this computer no longer has, as after `~/.local/state/coop` was removed or the checkout came from another computer, is now treated as a project Coop has not seen: a launch asks for approval, and `coop approve` replaces the marker. Before, every launch stopped with `Coop's private authority store is missing` or `is not the file Coop made for it` until you removed the file by hand. A marker copied from another checkout on this computer, one in the place of an approved checkout, and one not in Coop's format are refused as before.
 - The desktop app keeps a project's setup page open when the project of the last window is listed. Before, the app narrowed to that project a few seconds after the start and closed the setup page in the middle of a build.
 - When a project's network approval can no longer be checked, as after Coop's state folder was removed, an agent's conversation in the desktop app says so with **Remove the old approval and review again**. Before, it showed coop's error with the commands to type.

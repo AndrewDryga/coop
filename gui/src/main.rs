@@ -705,6 +705,11 @@ fn main() {
                         }
                     }
                     ("autoreview", _) => shell.first_read(cx),
+                    // The sample project as the welcome page opens it, with its way back.
+                    ("visit", _) => {
+                        shell.visiting_demo = true;
+                        cx.notify();
+                    }
                     _ => {}
                 });
             }
@@ -3652,12 +3657,12 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     send(cx, vec![]);
     snap(cx, "setup-ready");
     check("written files leave the sandbox to prepare, and then the project opens", prepare.2 == Some(onboard::Step::Prepare) && ready.2 == Some(onboard::Step::Open));
-    // A second project is set up beside the others, and Back leaves the page.
+    // A second project's setup has the window to itself too, and Back leaves the page.
     let add = stage(cx, "add");
     let _ = window.update(cx, |s, _, cx| s.setup_close(cx));
     send(cx, vec![]);
     let closed = window.update(cx, |s, _, _| s.setup.is_none()).unwrap_or(false);
-    check("another project's setup keeps the rail, and Back closes it", add == (false, false, Some(onboard::Step::Write)) && closed);
+    check("another project's setup hides the rail, and Back closes it", add == (false, true, Some(onboard::Step::Write)) && closed);
     // A stopped runtime is one line with a way to start it, beside whatever else was not read.
     let _ = window.update(cx, |s, _, cx| {
         {
