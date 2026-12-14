@@ -2668,6 +2668,16 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                         })),
                     ))
                 })
+                .when(!r.reviewed.is_empty(), |d| {
+                    d.child(block(
+                        "Reviewed commit",
+                        None,
+                        div().flex().flex_col().gap(px(5.)).children(r.reviewed.iter().map(|line| match line.strip_prefix("- ") {
+                            Some(check) => mono(check.to_string()).pl(px(13.)).text_color(theme::muted()),
+                            None => div().text_color(theme::body()).child(line.clone()),
+                        })),
+                    ))
+                })
                 .when(!r.notes.is_empty(), |d| {
                     d.child(block(
                         "What coop and the agent say",

@@ -1821,9 +1821,18 @@ pub fn review_text(w: &World, project: &str, name: &str) -> String {
     for (i, subject) in subjects.iter().enumerate().rev() {
         out.push_str(&format!("  {} {subject}\n", fork_sha(name, i, false)));
     }
+    // The quota fork conflicted at its first merge: its loop rebased it and the review passed again.
+    let rebased = name == "quota";
+    if rebased {
+        let head = fork_sha(name, subjects.len().saturating_sub(1), false);
+        out.push_str(&format!(
+            "\nReviewed commit\n  {head} passed review round 2\n  Round 2 is round 1 rebased onto main at 4c1d9e2\n  \
+             Rebase checks the agent reported for {head}:\n    REBASE CHECK — go test ./internal/quota/... — exit 0\n"
+        ));
+    }
     // The agent's own account of its newest finished task.
     if let Some(t) = f.tasks.iter().rev().find(|t| t.state == TaskState::Done).or(f.tasks.first()) {
-        out.push_str(&format!("\n{}\n", t.title));
+        out.push_str(&format!("\n{}{}\n", t.title, if rebased { " (written for round 1, before the rebase)" } else { "" }));
         for (_, step) in t.subtasks.iter().filter(|s| s.0) {
             out.push_str(&format!("  - {step}.\n"));
         }

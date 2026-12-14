@@ -482,6 +482,9 @@ pub struct ForkReview {
     pub files: Vec<String>,
     /// A warning's title and the text under it.
     pub warnings: Vec<(String, String)>,
+    /// Which commit and round passed review, and whether that round is a rebase: one fact a
+    /// line, with "- " in front of each check the agent reported.
+    pub reviewed: Vec<String>,
     /// Everything else coop printed: the agent's notes, checks, cost.
     pub notes: Vec<String>,
     pub diff: Diff,
@@ -510,6 +513,9 @@ pub fn parse_review(text: &str) -> ForkReview {
         } else if !indented {
             section = match t {
                 "Commits" => "commits",
+                "Reviewed commit" => "reviewed",
+                // The heading of the notes that follow; each note's own title says whose it is.
+                "Agent's notes" => "notes",
                 "Files" => "files",
                 _ if t.starts_with("Changes in fork") => "head",
                 _ => {
@@ -529,6 +535,9 @@ pub fn parse_review(text: &str) -> ForkReview {
                     r.commits.push((sha.to_string(), subject.to_string()));
                 }
                 "files" => r.files.push(line.trim_end().to_string()),
+                // A check the agent reported sits one step deeper than the facts.
+                "reviewed" if line.starts_with("    ") => r.reviewed.push(format!("- {t}")),
+                "reviewed" => r.reviewed.push(t.to_string()),
                 "warning" => {
                     if let Some(w) = r.warnings.last_mut() {
                         if !w.1.is_empty() {
@@ -2766,8 +2775,42 @@ pub fn parse_review_json(text: &str) -> ForkReview {
     if v.get("uncommitted").and_then(Value::as_bool).unwrap_or(false) {
         r.warnings.push(("Uncommitted fork changes".into(), "This review does not count them, and a merge leaves them behind.".into()));
     }
+    // The same sentences `coop fork review` prints under "Reviewed commit".
+    let short = |sha: String| sha.chars().take(7).collect::<String>();
+    let reviewed = v.get("reviewed").filter(|r| r.is_object()).cloned().unwrap_or(Value::Null);
+    let rebase = reviewed.get("rebase").filter(|r| r.is_object()).cloned();
+    if reviewed.is_object() {
+        let (round, commit) = (n(&reviewed, "round"), short(s(&reviewed, "commit")));
+        r.reviewed.push(format!("{commit} passed review round {round}"));
+        if let Some(rebase) = &rebase {
+            r.reviewed.push(format!(
+                "Round {round} is round {} rebased onto {} at {}",
+                n(rebase, "from_round"),
+                s(rebase, "branch"),
+                short(s(rebase, "onto"))
+            ));
+            let checks = s(rebase, "reported_checks");
+            let lines: Vec<&str> = checks.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+            if lines.is_empty() {
+                r.reviewed.push(format!("Rebase checks the agent reported for {commit}: none"));
+            } else {
+                r.reviewed.push(format!("Rebase checks the agent reported for {commit}:"));
+                r.reviewed.extend(lines.iter().map(|l| format!("- {l}")));
+            }
+        }
+        let fork = s(&reviewed, "unreviewed_fork_commit");
+        if !fork.is_empty() {
+            r.reviewed.push(format!("Fork commit {} is not reviewed", short(fork)));
+        }
+    }
     for note in items(&v, "notes") {
-        r.notes.push(s(&note, "title"));
+        let earlier = note.get("before_rebase").and_then(Value::as_bool).unwrap_or(false);
+        match rebase.as_ref().filter(|_| earlier) {
+            Some(rebase) => {
+                r.notes.push(format!("{} (written for round {}, before the rebase)", s(&note, "title"), n(rebase, "from_round")))
+            }
+            None => r.notes.push(s(&note, "title")),
+        }
         for line in s(&note, "notes").lines().map(str::trim).filter(|l| !l.is_empty()) {
             r.notes.push(if line.starts_with("- ") { line.to_string() } else { format!("- {line}") });
         }
@@ -3384,6 +3427,47 @@ fn worktrees_share_shipping_totals_but_abbreviations_are_project_local() {
 
 #[cfg(test)]
 mod preset_tests {
+    /// A rebased round is told apart from the notes written before it, from JSON and from text.
+    #[test]
+    fn a_review_says_which_round_passed_and_marks_earlier_notes() {
+        let json = r#"{"into":"main","commits":[{"id":"d8ef4c3aa","subject":"Do b"}],
+            "reviewed":{"round":2,"commit":"d8ef4c3aa11","unreviewed_fork_commit":"0a1b2c3d4e5",
+              "rebase":{"from_round":1,"onto":"e64cb00ffee","branch":"main",
+                "reported_checks":"REBASE CHECK — git diff --check — exit 0\n"}},
+            "notes":[{"title":"Task b","notes":"Put my name on the line.","before_rebase":true},{"title":"Task c","notes":"Later."}]}"#;
+        let r = super::parse_review_json(json);
+        assert_eq!(
+            r.reviewed,
+            [
+                "d8ef4c3 passed review round 2",
+                "Round 2 is round 1 rebased onto main at e64cb00",
+                "Rebase checks the agent reported for d8ef4c3:",
+                "- REBASE CHECK — git diff --check — exit 0",
+                "Fork commit 0a1b2c3 is not reviewed",
+            ]
+        );
+        assert_eq!(r.notes[..4], ["Task b (written for round 1, before the rebase)", "- Put my name on the line.", "Task c", "- Later."]);
+        // A round that is no rebase, and a review from a coop that sends no round at all.
+        let plain = super::parse_review_json(
+            r#"{"reviewed":{"round":1,"commit":"d8ef4c3aa11"},
+                "notes":[{"title":"T","notes":"n","before_rebase":true}]}"#,
+        );
+        assert_eq!((plain.reviewed, plain.notes[0].as_str()), (vec!["d8ef4c3 passed review round 1".to_string()], "T"));
+        assert!(super::parse_review_json(r#"{"notes":[]}"#).reviewed.is_empty());
+        let none = super::parse_review_json(
+            r#"{"reviewed":{"round":2,"commit":"d8ef4c3",
+                "rebase":{"from_round":1,"onto":"e64cb00","branch":"main","reported_checks":""}}}"#,
+        );
+        assert_eq!(none.reviewed[2], "Rebase checks the agent reported for d8ef4c3: none");
+        let text = "Changes in fork b\n  Into: main\n  1 commit · 1 file · +1 −0\n\nCommits\n  d8ef4c3 Do b\n\nReviewed commit\n  \
+                    d8ef4c3 passed review round 2\n  Rebase checks the agent reported for d8ef4c3:\n    REBASE CHECK — exit 0\n\n\
+                    Agent's notes\n  Task b (written for round 1, before the rebase):\n    Put my name.\n";
+        let r = super::parse_review(text);
+        let facts = ["d8ef4c3 passed review round 2", "Rebase checks the agent reported for d8ef4c3:", "- REBASE CHECK — exit 0"];
+        assert_eq!(r.reviewed, facts);
+        assert_eq!(r.notes, ["Task b (written for round 1, before the rebase):", "Put my name."]);
+    }
+
     /// `coop tasks add` refuses text options unless context, acceptance and approach are all there,
     /// and takes each as one flag followed by one line of text.
     #[test]

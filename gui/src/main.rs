@@ -1238,6 +1238,18 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         println!("     markdown: {}", wrong.join(", "));
     }
     check("markdown is cut into the right blocks", wrong.is_empty());
+
+    // A fork whose reviewed round is a rebase says so on its Review page, and its earlier notes are
+    // marked; a fork that was never rebased shows no such lines.
+    let rounds = window
+        .update(cx, |s, _, _| {
+            let world = s.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            let read = |fork: &str| model::parse_review(&demo::review_text(&world, "atlas-api", fork));
+            let (rebased, plain) = (read("quota"), read("search"));
+            (rebased.reviewed.len(), rebased.notes.iter().filter(|n| n.contains("before the rebase")).count(), plain.reviewed.len())
+        })
+        .unwrap_or((0, 0, 9));
+    check("a rebased fork's review names the round that passed and marks the notes written before it", rounds == (4, 1, 0));
     // The timeline's history is read from coop's own record of each loop stage.
     for (what, passed) in history::selfcheck() {
         check(what, passed);
