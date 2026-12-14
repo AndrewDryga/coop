@@ -33,6 +33,9 @@ func ConfigExposureRoots(cfg *config.Config) []string {
 	add(cfg.NativeAuthorityConfig().ConfigDir)
 	add(cfg.BoxHome)
 	add(cfg.RunfilesHome())
+	if filepath.IsAbs(cfg.LocalDir) {
+		add(filepath.Join(cfg.LocalDir, "apple-cache"))
+	}
 	return roots
 }
 

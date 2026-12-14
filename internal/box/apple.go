@@ -1,0 +1,366 @@
+package box
+
+import (
+	"context"
+	"crypto/sha256"
+	_ "embed"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/fsidentity"
+	"github.com/AndrewDryga/coop/internal/networkgateway"
+	"github.com/AndrewDryga/coop/internal/networkstate"
+	"github.com/AndrewDryga/coop/internal/randid"
+	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/taskchannel"
+)
+
+// An Apple volume is a disk that only one VM can attach. Bind just the
+// selected project's cache so concurrent editor and agent boxes can share it.
+// Leave private credential subdirectories on their usual per-run mounts.
+func appleCacheRoot(cfg *config.Config, options []string) (string, error) {
+	if !filepath.IsAbs(cfg.LocalDir) {
+		return "", errors.New("using Apple Container requires a local Coop state directory")
+	}
+	root := filepath.Join(cfg.LocalDir, "apple-cache")
+	for _, dir := range []string{cfg.LocalDir, root} {
+		if err := config.EnsurePrivateDir(dir); err != nil {
+			return "", err
+		}
+	}
+	plan, err := parseAuthorityMountPlan(options)
+	if err != nil {
+		return "", err
+	}
+	// Another box can change a link in its cache after source resolution.
+	for _, bind := range plan.binds {
+		inside, err := fsidentity.AliasesAncestor(root, filepath.Dir(filepath.Clean(bind.source)))
+		if err != nil {
+			return "", err
+		}
+		if inside {
+			return "", errors.New("extra mounts cannot use Coop's private Apple caches")
+		}
+	}
+	return root, nil
+}
+
+func appleCacheDir(cfg *config.Config, volume string) (string, error) {
+	if !filepath.IsAbs(cfg.LocalDir) || filepath.Base(volume) != volume || !strings.HasPrefix(volume, "coop-cache-") {
+		return "", errors.New("invalid Apple cache path")
+	}
+	dir := filepath.Join(cfg.LocalDir, "apple-cache", volume)
+	return dir, config.EnsurePrivateDir(dir)
+}
+
+func applePrivateName(checkout string) string {
+	return fmt.Sprintf("private-%x", sha256.Sum256([]byte(canonicalWorkspace(checkout))))
+}
+
+// Private folders belong to a single checkout, unlike the download cache
+// which can be shared with a fork. No guest sees the parent directory.
+func applePrivateFolders(local, checkout string, mounts []Mount) error {
+	if len(mounts) == 0 {
+		return nil
+	}
+	root := filepath.Join(local, "apple-cache", applePrivateName(checkout))
+	if err := config.EnsurePrivateDir(root); err != nil {
+		return err
+	}
+	for i, m := range mounts {
+		if !strings.HasPrefix(m.Source, "coop-private-") || filepath.Base(m.Source) != m.Source {
+			return errors.New("invalid Apple private folder")
+		}
+		dir := filepath.Join(root, m.Source)
+		if err := config.EnsurePrivateDir(dir); err != nil {
+			return err
+		}
+		mounts[i].Source = dir
+	}
+	return nil
+}
+
+func removeApplePrivateFolders(local, checkout string) (int, error) {
+	if !filepath.IsAbs(local) || !filepath.IsAbs(checkout) {
+		return 0, errors.New("missing Apple private folder location")
+	}
+	cache := filepath.Join(local, "apple-cache")
+	dir := filepath.Join(cache, applePrivateName(checkout))
+	for _, path := range []string{local, cache, dir} {
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, nil
+		}
+		if err != nil {
+			return 0, err
+		}
+		if !info.IsDir() {
+			return 0, errors.New("invalid Apple private folder directory")
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, err
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return 0, err
+	}
+	return len(entries), nil
+}
+
+const appleLaunchLabel = "coop.apple.launch"
+
+func newAppleLaunchID() string { return randid.Hex(16) }
+
+//go:embed apple_bridge.js
+var appleBridgeScript string
+
+// Apple publishes a guest listener to the host. Dial it in reverse: the
+// guest selects one of this launch's capabilities for each connection.
+// It never selects a host address, a file, an account or a task scope.
+type appleBridge struct {
+	ctx        context.Context
+	cancel     context.CancelFunc
+	addr       *net.UnixAddr
+	proxy      bool
+	tasks      TaskToolServer
+	slots      chan struct{}
+	proxySlots chan struct{}
+	workers    sync.WaitGroup
+}
+
+func (b *appleBridge) Addr() net.Addr { return b.addr }
+func (b *appleBridge) Close() error   { b.cancel(); return nil }
+
+// Account for streams before net/http reads even the first header. Hijacked
+// CONNECT streams remain charged until their actual connection closes.
+type appleProxyConn struct {
+	net.Conn
+	release func()
+}
+
+func (c *appleProxyConn) Close() error {
+	err := c.Conn.Close()
+	c.release()
+	return err
+}
+
+func (b *appleBridge) Accept() (net.Conn, error) {
+	for {
+		if b.ctx.Err() != nil {
+			return nil, net.ErrClosed
+		}
+		conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(b.ctx, "unix", b.addr.Name)
+		if err == nil {
+			stop := context.AfterFunc(b.ctx, func() { _ = conn.Close() })
+			var kind [1]byte
+			_, err = io.ReadFull(conn, kind[:])
+			stop()
+			if err == nil && b.ctx.Err() == nil {
+				switch kind[0] {
+				case 'P':
+					if b.proxy {
+						select {
+						case b.proxySlots <- struct{}{}:
+							return &appleProxyConn{conn, sync.OnceFunc(func() { <-b.proxySlots })}, nil
+						default:
+						}
+					}
+				case 'T':
+					if b.tasks != nil {
+						select {
+						case b.slots <- struct{}{}:
+							b.workers.Go(func() {
+								defer func() { <-b.slots }()
+								defer conn.Close()
+								stop := context.AfterFunc(b.ctx, func() { _ = conn.Close() })
+								defer stop()
+								_ = b.tasks.Serve(b.ctx, conn)
+							})
+							continue
+						default:
+						}
+					}
+				}
+			}
+			_ = conn.Close()
+		}
+		// The API creates the host socket before the guest starts listening.
+		select {
+		case <-b.ctx.Done():
+			return nil, net.ErrClosed
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// Use a shell only for startup. The agent keeps stdin, stdout, signal
+// handling and exit status. The bridge lives until the VM stops.
+const appleStart = `set -eu
+ready=$(mktemp -d)/ready
+/usr/local/bin/node -e "$1" /tmp/coop-bridge.sock "$2" "$3" "$ready" </dev/null >&2 &
+bridge=$!
+shift 3
+i=0
+while [ ! -f "$ready" ]; do
+ kill -0 "$bridge" && [ "$i" -lt 600 ] || { echo "Coop socket bridge did not start" >&2; exit 1; }
+ i=$((i+1))
+ sleep .05
+done
+exec "$@"`
+
+func startAppleBridge(ctx context.Context, spec *RunSpec, policy *egress.Snapshot) (string, func(), error) {
+	// macOS Unix socket names have a 104-byte limit. The usual per-user
+	// temporary directory plus the launch ID is already longer than that.
+	dir, err := os.MkdirTemp("/private/tmp", "coop-socket-")
+	if err != nil {
+		return "", nil, err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	socket := filepath.Join(dir, "run.sock")
+	b := &appleBridge{ctx: ctx, cancel: cancel, addr: &net.UnixAddr{Name: socket, Net: "unix"}, tasks: spec.TaskTools, slots: make(chan struct{}, 32), proxySlots: make(chan struct{}, 128)}
+	var private, usage, task, port string
+	if spec.native != nil {
+		private, usage = spec.native.dir, spec.native.usageDir
+	}
+	if spec.native != nil || policy != nil {
+		b.proxy = true
+		_, port, _ = net.SplitHostPort(networkgateway.NativeProxyAddress)
+	}
+	if b.tasks != nil {
+		task = taskchannel.BoxSocketPath
+		spec.taskVolume = ""
+		spec.ExtraArgs = append(spec.ExtraArgs, "--tmpfs", taskchannel.BoxSocketDir)
+	}
+	spec.ExtraArgs = append(spec.ExtraArgs, "--publish-socket", socket+":/tmp/coop-bridge.sock")
+	spec.Cmd = append([]string{"sh", "-c", appleStart, "coop-bridge", appleBridgeScript, task, port}, spec.Cmd...)
+	ready := make(chan struct{})
+	done := make(chan struct{})
+	var serveErr error
+	go func() {
+		defer close(done)
+		serveErr = networkgateway.ServeAppleProxy(ctx, b, private, usage, policy, func() { close(ready) })
+	}()
+	cleanup := func() {
+		cancel()
+		<-done
+		b.workers.Wait()
+		_ = os.RemoveAll(dir)
+	}
+	select {
+	case <-ready:
+		return dir, cleanup, nil
+	case <-done:
+		cleanup()
+		return "", nil, fmt.Errorf("start Apple Container bridge: %w", errors.Join(serveErr, ctx.Err()))
+	}
+}
+
+// Apple Container has a private kernel per workload. Give that VM no
+// network interface, and forward only approved TLS connections through
+// the per-run listener. The host decides from the authenticated snapshot.
+func applePolicy(cfg *config.Config, capture *CapturedEgress, spec RunSpec) (*egress.Snapshot, error) {
+	if capture == nil || capture.Store == nil || capture.HoldsOnly() && !spec.HandshakeOnly {
+		return nil, errors.New("this Apple Container launch needs an admitted policy")
+	}
+	if cfg.Egress != "open" && cfg.Egress != "filtered" {
+		return nil, errors.New("networking is offline, cannot apply a filtered policy")
+	}
+	project, err := canonicalProjectDir(projectPolicyRepo(spec))
+	if err != nil || project != capture.Project && !capturedSessionWorkspace(capture, spec, project) {
+		return nil, errors.New("these rules were approved for a different project directory")
+	}
+	if spec.ControllerJob != (capture.JobDigest != "") {
+		return nil, errors.New("controller job and network capture do not match")
+	}
+	policy, err := capture.Policy()
+	if err != nil {
+		return nil, err
+	}
+	if err := checkApplePolicy(policy); err != nil {
+		return nil, err
+	}
+	exposed := append([]string{spec.Repo, project}, ConfigExposureRoots(cfg)...)
+	for _, companion := range spec.CompanionRepositories {
+		exposed = append(exposed, companion.HostPath)
+	}
+	for _, m := range mountedWritables(cfg, spec) {
+		exposed = append(exposed, m.Host)
+	}
+	if err := capture.Store.CheckExposure(exposed); err != nil {
+		return nil, err
+	}
+	return &policy, nil
+}
+
+func checkApplePolicy(p egress.Snapshot) error {
+	if p.Mode != egress.Filtered {
+		return errors.New("the Apple Container proxy requires a filtered policy")
+	}
+	if err := p.RequireSupported(); err != nil {
+		return err
+	}
+	for _, grant := range p.Grants {
+		if grant.Rule.To.Domain == "" || grant.Rule.Protocol != "tls" {
+			return fmt.Errorf("only TLS domain rules are supported on Apple Container, grant %s needs Docker", grant.ID)
+		}
+	}
+	return nil
+}
+
+const appleSmokeScript = `set -eu
+test "$COOP_BOX" = 1
+test "$(ls /sys/class/net)" = lo
+curl -q -fsS --max-time 20 https://` + SmokeDomain + ` -o /tmp/allowed.html || exit 31
+test -s /tmp/allowed.html || exit 32
+test "$(curl -q -s -w '%{http_connect}' --max-time 5 https://example.org -o /dev/null || true)" = 403 || exit 33
+if curl -q --noproxy '*' -sk --max-time 5 https://1.1.1.1 -o /dev/null; then exit 34; fi
+if curl -q --noproxy '*' -s --max-time 3 http://169.254.169.254/ -o /dev/null; then exit 35; fi
+if getent hosts example.org >/dev/null 2>&1; then exit 36; fi
+`
+
+func setupAppleNetwork(ctx context.Context, cfg *config.Config, rt runtime.Runtime, store *networkstate.Store, project string, out io.Writer) error {
+	clean := &config.Config{ConfigDir: cfg.ConfigDir, BoxHome: cfg.BoxHome, LocalDir: cfg.LocalDir, HomeInBox: "/home/node",
+		BaseImage: ManagedBaseRepository, Egress: string(egress.Filtered), Memory: cfg.Memory, CPUs: cfg.CPUs, Pids: cfg.Pids, NoNewPrivileges: true}
+	ResolveBaseImage(clean)
+	if appleStockID(ctx, rt, store) == "" {
+		if err := BuildManagedBase(ctx, rt, clean, "", out); err != nil {
+			return err
+		}
+	}
+	baseID := appleStockID(ctx, rt, store)
+	if baseID == "" {
+		return errors.New("cannot verify Coop's managed image in Apple Container")
+	}
+	policy, err := admitSetupSmoke(store, project)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "Checking Apple Container with a private HTTPS proxy and loopback only")
+	run, cancel := context.WithTimeout(ctx, smokeTimeout)
+	defer cancel()
+	code, err := Run(clean, rt, RunSpec{
+		Repo: project, Workdir: "/workspace", Image: clean.BaseImage, Batch: true, Quiet: true, Ctx: run, Stdout: out, Stderr: out,
+		Cmd:            []string{"sh", "-c", appleSmokeScript},
+		CapturedEgress: &CapturedEgress{Store: store, Project: project, Fingerprint: policy.Fingerprint, appleSmoke: true, QualificationID: appleQualification + baseID},
+	})
+	if stopped := setupStopped(ctx, code, err); stopped != nil {
+		return stopped
+	}
+	if code == 31 && err == nil {
+		err = errors.New("the approved HTTPS request through the Apple proxy failed")
+	}
+	if code == 0 && err == nil {
+		err = store.ApproveProjectBuild("apple-smoke-"+appleBase(), baseDefHash(), baseID)
+	}
+	return writeSetupChecks(out, setupPalette(out), code, err)
+}

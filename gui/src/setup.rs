@@ -182,9 +182,8 @@ pub fn parse_check(v: &Value) -> Option<Check> {
     Some(Check {
         git_installed: v["git"]["installed"].as_bool().unwrap_or(false),
         runtime: match state {
-            // Apple's container runs commands and cannot run an agent: the broker that keeps an
-            // account's credentials outside the box needs Docker.
-            "ready" if v["runtime"]["name"].as_str() == Some("container") => Runtime::Missing,
+            // Older CLIs can run commands on Apple Container without an agent broker.
+            "ready" if v["runtime"]["name"].as_str() == Some("container") && v["runtime"]["filters"] != true => Runtime::Missing,
             "ready" => Runtime::Ready,
             "stopped" => Runtime::Stopped,
             _ => Runtime::Missing,
@@ -239,9 +238,11 @@ pub fn plan(dir: &str, choices: &Choices) -> Result<Plan, String> {
 }
 
 /// Whether Git, the container runtime and the image are ready.
-/// Whether Docker holds an image of the agents' programs, which a sign-in and a filtered run
-/// start from. `None` when Docker could not be asked.
-pub fn clients_image_built() -> Option<bool> {
+/// Apple ships the clients in the base image checked by the CLI.
+pub fn clients_image_built(check: &Check) -> Option<bool> {
+    if check.runtime_name == "container" {
+        return check.rebuild.map(|needed| !needed);
+    }
     let out = std::process::Command::new(crate::live::find("docker"))
         .args(["image", "ls", "-q", "coop-clients"])
         .env("PATH", crate::live::child_path())
@@ -547,9 +548,15 @@ mod tests {
         assert_eq!((check.runtime, check.git_installed, check.image_built), (Runtime::Stopped, true, None));
         assert_eq!(check.prepare, ["coop", "net", "setup"]);
         assert!(parse_check(&json!({"error": {}})).is_none());
-        // Apple's container is running, and an agent still cannot run there.
-        let apple = parse_check(&json!({"git": {"installed": true}, "runtime": {"name": "container", "state": "ready"}, "image": {}})).unwrap();
+        // Require an explicit agent-capable CLI on Apple Container.
+        let apple =
+            parse_check(&json!({"git": {"installed": true}, "runtime": {"name": "container", "state": "ready"}, "image": {}})).unwrap();
         assert_eq!(apple.runtime, Runtime::Missing);
+        let current =
+            parse_check(&json!({"runtime": {"name": "container", "state": "ready", "filters": true}, "image": {"rebuild": false}}))
+                .unwrap();
+        assert_eq!(current.runtime, Runtime::Ready);
+        assert_eq!(clients_image_built(&current), Some(true));
         let ready = parse_check(&json!({"runtime": {"name": "docker", "state": "ready"}, "image": {"rebuild": true}})).unwrap();
         assert_eq!((ready.rebuild, check.rebuild), (Some(true), None));
     }

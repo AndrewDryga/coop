@@ -225,7 +225,7 @@ rejects any other value.</p>
 <tr>
 <td><code>COOP_<wbr/>CACHE</code></td>
 <td><code>1</code></td>
-<td>Mounts the project&#39;s cache volume at <code>~/.cache</code> in the box, and the checkout&#39;s <a href="box.html#private-folders-boxprivate">private folders</a>.</td>
+<td>Mounts the project&#39;s cache at <code>~/.cache</code> in the box, and the checkout&#39;s <a href="box.html#private-folders-boxprivate">private folders</a>.</td>
 </tr>
 <tr>
 <td><code>COOP_<wbr/>AUTO_<wbr/>UP</code></td>
@@ -242,7 +242,7 @@ rejects any other value.</p>
 <p><code>COOP_EGRESS</code> takes one of these values:</p>
 <ul>
 <li><code>filtered</code>, the default, lets the box reach only its AI provider and the destinations you approve.
-Filtered mode needs Docker.</li>
+See <a href="networking.html#apple-container">Apple Container</a> for its HTTPS proxy and the supported rules.</li>
 <li><code>open</code> allows all outbound traffic.</li>
 <li><code>offline</code> starts the box without a network (<code>--network none</code>). The box can&#39;t send the repo,
 secrets or credentials over the network, and installs and model API calls fail too.</li>

@@ -398,6 +398,10 @@ func (b *PreparedProjectBuild) Build(ctx context.Context, rt runtime.Runtime, cf
 	if b.settings != projectBuildSettings() {
 		return errors.New("project build settings changed while awaiting confirmation — run it again")
 	}
+	if rt.AppleReady() {
+		_, err := b.buildApple(ctx, rt, cfg, "", errOut)
+		return err
+	}
 	_, err := buildFilteredProjectWith(ctx, rt, cfg, b.repo, out, errOut, func(rt runtime.Runtime, docker filteredDocker, store *networkstate.Store, repo string, candidate networkstate.CandidateSpec) (ImageChange, error) {
 		if b.repo != repo {
 			return ImageChange{}, errors.New("the reviewed build belongs to a different project")
@@ -427,6 +431,19 @@ func EditorBoxReadiness(ctx context.Context, cfg *config.Config, rt runtime.Runt
 		return capture.Pending
 	case capture.BrokenFile:
 		return ErrProjectNotAdmitted
+	}
+	if rt.AppleReady() {
+		if _, err := FilteredImageIdentity(ctx, rt, capture); err != nil {
+			return withBuildCommand(cfg, spec, err)
+		}
+		policy, err := capture.Policy()
+		if err != nil {
+			return err
+		}
+		if err := checkApplePolicy(policy); err != nil {
+			return err
+		}
+		return editorServicesReadiness(cfg, spec, p, policy)
 	}
 	q, err := capture.Store.HoldQualification(ctx, capture.QualificationID)
 	if err != nil {
@@ -484,6 +501,10 @@ func CheckProjectBuild(cfg *config.Config, rt runtime.Runtime, spec RunSpec, opt
 	}
 	defer store.Close()
 	ctx := networkAdmissionContext(spec)
+	if rt.AppleReady() {
+		_, _, err := appleProjectID(ctx, rt, store, projectPolicyRepo(spec), appleStockID(ctx, rt, store))
+		return err
+	}
 	docker, err := runtime.InspectDocker(ctx, rt)
 	if err != nil {
 		return err

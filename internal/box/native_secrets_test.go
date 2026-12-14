@@ -93,7 +93,7 @@ func TestAttachProjectSecretsUsesTheApprovedLinesAndAStableDecoy(t *testing.T) {
 	if got := run.secretOrigins(); !slices.Equal(got, []string{"api.github.com"}) {
 		t.Fatalf("origins = %q", got)
 	}
-	args, err := run.agentArgs(compositionArtifactOps{})
+	args, err := run.agentArgs(compositionArtifactOps{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

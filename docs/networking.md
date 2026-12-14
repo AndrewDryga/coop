@@ -122,14 +122,25 @@ Where you set the mode decides which runs it applies to:
   After you approve a project, a changed `box.egress` needs your approval again, with or without
   `COOP_EGRESS`.
 
-Filtered networking needs Docker. On another runtime, such as Apple's `container`, co:op refuses a
-run with no mode set. To start it, do one of these:
+## Apple Container
 
-- run it with `--egress open` or `--egress offline`
-- set `COOP_EGRESS`
-- switch to Docker with `COOP_RUNTIME=docker`
+On [supported Macs](install.md#container-runtimes), `coop net setup` builds the managed image
+and runs a real filtered command. The VM has only loopback. A private socket connects its local
+HTTPS proxy to Coop on the Mac. The host checks the approved domain and TLS server name,
+resolves the exact name and rejects local, private and metadata addresses. The guest cannot
+make direct connections or resolve arbitrary names. Programs must honor `HTTPS_PROXY`.
+Try `coop run --allow-domain example.com -- curl -fsS https://example.com`.
 
-co:op never switches a run to open networking unless you choose it.
+The Apple backend supports TLS domain rules. Projects that require service or IP rules,
+SSH forwarding, direct secret listeners, remote model relays or MCP servers with secrets need
+Docker. Ordinary provider credentials stay on the host. The Apple backend uses mount-based
+secret protection and per-user process limits. Files created after launch can remain visible.
+Use `coop doctor` to check protections on your Mac.
+
+A project Dockerfile needs an explicit `coop build`. Review the build context first. Builds
+have network access. Coop checks the resulting layers and refuses changes to the locked client
+paths. Changed build inputs require a new build. The Docker gateway and its traffic records
+described below apply to Docker runs.
 
 ## Setting up a host
 

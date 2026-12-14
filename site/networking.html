@@ -111,6 +111,7 @@
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
 <li><a href="#allow-one-website">Allow one website</a></li>
 <li><a href="#network-modes">Network modes</a></li>
+<li><a href="#apple-container">Apple Container</a></li>
 <li><a href="#setting-up-a-host">Setting up a host</a></li>
 <li class="reference-subsection"><a href="#fleet-workers-and-docker-in-docker">Fleet workers and Docker-in-Docker</a></li>
 <li><a href="#supported-today">Supported today</a></li>
@@ -263,14 +264,22 @@ more than the project asks for. A project&#39;s request for <code>open</code> ne
 After you approve a project, a changed <code>box.egress</code> needs your approval again, with or without
 <code>COOP_EGRESS</code>.</li>
 </ul>
-<p>Filtered networking needs Docker. On another runtime, such as Apple&#39;s <code>container</code>, co:op refuses a
-run with no mode set. To start it, do one of these:</p>
-<ul>
-<li>run it with <code>--egress open</code> or <code>--egress offline</code></li>
-<li>set <code>COOP_EGRESS</code></li>
-<li>switch to Docker with <code>COOP_RUNTIME=docker</code></li>
-</ul>
-<p>co:op never switches a run to open networking unless you choose it.</p>
+</section><section class="doc-section reference-section" id="apple-container"><h2>Apple Container</h2>
+<p>On <a href="install.html#container-runtimes">supported Macs</a>, <code>coop net setup</code> builds the managed image
+and runs a real filtered command. The VM has only loopback. A private socket connects its local
+HTTPS proxy to Coop on the Mac. The host checks the approved domain and TLS server name,
+resolves the exact name and rejects local, private and metadata addresses. The guest cannot
+make direct connections or resolve arbitrary names. Programs must honor <code>HTTPS_PROXY</code>.
+Try <code>coop run --allow-domain example.com -- curl -fsS https://example.com</code>.</p>
+<p>The Apple backend supports TLS domain rules. Projects that require service or IP rules,
+SSH forwarding, direct secret listeners, remote model relays or MCP servers with secrets need
+Docker. Ordinary provider credentials stay on the host. The Apple backend uses mount-based
+secret protection and per-user process limits. Files created after launch can remain visible.
+Use <code>coop doctor</code> to check protections on your Mac.</p>
+<p>A project Dockerfile needs an explicit <code>coop build</code>. Review the build context first. Builds
+have network access. Coop checks the resulting layers and refuses changes to the locked client
+paths. Changed build inputs require a new build. The Docker gateway and its traffic records
+described below apply to Docker runs.</p>
 </section><section class="doc-section reference-section" id="setting-up-a-host"><h2>Setting up a host</h2>
 <p>Before your first filtered run, co:op runs five checks that Docker can enforce the network rules,
 and starts the run only if Docker is running and all five pass. Later runs skip the checks while

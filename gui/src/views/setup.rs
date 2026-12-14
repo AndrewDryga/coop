@@ -212,10 +212,17 @@ fn runtime_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
             let name = match (check.runtime_name.as_str(), app) {
                 ("docker", Some((name, _))) => name,
                 ("docker", None) => "Docker",
+                ("container", _) => "Apple Container",
                 _ => "The runtime",
             };
             row(Mark::Done, "Container runtime", format!("{name} is running."), Vec::new())
         }
+        Runtime::Stopped if check.runtime_name == "container" => row(
+            Mark::Problem,
+            "Apple Container is stopped",
+            "Run container system start in Terminal. This page continues when it starts.",
+            Vec::new(),
+        ),
         Runtime::Stopped => match app {
             Some((name, _)) => row(
                 Mark::Problem,
@@ -229,11 +236,20 @@ fn runtime_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
             ),
             None => row(Mark::Problem, "Docker is not running", "Start Docker. This page continues by itself once it is up.", Vec::new()),
         },
+        Runtime::Missing if check.runtime_name == "container" => row(
+            Mark::Problem,
+            "Apple Container needs an update",
+            "Use Apple Container 1.7.1 or later in the 1.x series, then run container system start.",
+            Vec::new(),
+        ),
         Runtime::Missing => row(
             Mark::Todo,
-            "Docker is needed",
-            "Agents run in Docker containers. Install OrbStack or Docker Desktop and open it. This page continues by itself.",
+            "A container runtime is needed",
+            "Install Apple Container on macOS 26 or later, or open OrbStack or Docker Desktop. This page continues by itself.",
             vec![
+                button("setup-get-apple", "Get Apple Container", false)
+                    .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://github.com/apple/container/releases")))
+                    .into_any_element(),
                 button("setup-get-orbstack", "Get OrbStack", false)
                     .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://orbstack.dev/download")))
                     .into_any_element(),
@@ -661,6 +677,11 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         Step::CreateRepository => big("setup-next", "Create a repository", true)
             .on_click(cx.listener(|this, _, _, cx| this.setup_create_repository(cx)))
             .into_any_element(),
+        Step::GetRuntime | Step::StartRuntime if s.check.as_ref().is_some_and(|check| check.runtime_name == "container") => {
+            big("setup-next", "Apple Container setup", true)
+                .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://github.com/apple/container")))
+                .into_any_element()
+        }
         Step::GetRuntime => big("setup-next", "Get OrbStack", true)
             .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://orbstack.dev/download")))
             .into_any_element(),
@@ -668,7 +689,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
             Some(_) => big("setup-next", "Start the runtime", true)
                 .on_click(cx.listener(|this, _, _, cx| this.setup_start_runtime(cx)))
                 .into_any_element(),
-            None => idle_button("setup-next", "Waiting for Docker", "Start Docker, and this page continues by itself.")
+            None => idle_button("setup-next", "Waiting for a runtime", "Start the runtime, and this page continues by itself.")
                 .h(px(38.))
                 .px(px(18.))
                 .into_any_element(),

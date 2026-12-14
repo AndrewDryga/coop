@@ -39,14 +39,14 @@ rejects any other value.
 | `COOP_HOMES` | `1` | Mounts each selected agent's provider folder for this repo into the box: its settings, memory and history. Agents sign in through these folders, so with `0` an agent runs only offline, and co:op refuses presets, peers and fork sessions. |
 | `COOP_EGRESS` | `filtered` | The box's network mode: `filtered`, `open` or `offline`. See the list below and [networking](networking.md). |
 | `COOP_NETWORK` | `1` | Lets an open box join the project services' network. A filtered box never joins it and reaches only the services its approved rules list. Without such rules, it refuses to start in a project with services unless this is `0`. |
-| `COOP_CACHE` | `1` | Mounts the project's cache volume at `~/.cache` in the box, and the checkout's [private folders](box.md#private-folders-boxprivate). |
+| `COOP_CACHE` | `1` | Mounts the project's cache at `~/.cache` in the box, and the checkout's [private folders](box.md#private-folders-boxprivate). |
 | `COOP_AUTO_UP` | `1` | Starts the project services in `.agent/compose.yml` for working boxes: all of them for an open box, and the ones its approved network rules list for a filtered box. Set `0` to manage them yourself with `coop up` and `coop down`. A filtered box whose approved rules list services then won't start, because it reaches only the services co:op starts for it. |
 | `COOP_SERVICES_NET` | auto | The network an open box joins to reach services, so parallel forks can share one database. A filtered box with this set and no approved `service:` rule refuses to start. |
 
 `COOP_EGRESS` takes one of these values:
 
 - `filtered`, the default, lets the box reach only its AI provider and the destinations you approve.
-  Filtered mode needs Docker.
+  See [Apple Container](networking.md#apple-container) for its HTTPS proxy and the supported rules.
 - `open` allows all outbound traffic.
 - `offline` starts the box without a network (`--network none`). The box can't send the repo,
   secrets or credentials over the network, and installs and model API calls fail too.

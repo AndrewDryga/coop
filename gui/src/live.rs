@@ -2205,7 +2205,44 @@ fn host_ports(column: &str) -> Vec<String> {
     ports
 }
 
+// Apple's list and stats commands return arrays. Keep the label map intact:
+// commas in a label value must not turn into additional labels.
+fn apple_rows(cli: &Path, stats: bool) -> Option<Vec<Value>> {
+    let args: &[&str] = if stats { &["stats", "--no-stream", "--format", "json"] } else { &["list", "--format", "json"] };
+    serde_json::from_str(&run(cli, args, None)?).ok()
+}
+
+fn docker_rows(cli: &Path, stats: bool) -> Option<Vec<Value>> {
+    let args: &[&str] =
+        if stats { &["stats", "--no-stream", "--format", "{{json .}}"] } else { &["ps", "--no-trunc", "--format", "{{json .}}"] };
+    Some(run(cli, args, None)?.lines().filter_map(|s| serde_json::from_str(s).ok()).collect())
+}
+
+fn box_identity(v: &Value, apple: bool) -> (String, String, HashMap<String, String>) {
+    if apple {
+        let config = &v["configuration"];
+        return (text(v, "id"), text(&config["image"], "reference"), serde_json::from_value(config["labels"].clone()).unwrap_or_default());
+    }
+    let labels = text(v, "Labels").split(',').filter_map(|kv| kv.split_once('=').map(|(k, v)| (k.to_owned(), v.to_owned()))).collect();
+    (text(v, "Names"), text(v, "Image"), labels)
+}
+
+fn box_metrics(v: &Value, apple: bool) -> ((f64, f64), (f64, f64), f32) {
+    if apple {
+        return (
+            (number(v, "memoryUsageBytes") as f64, number(v, "memoryLimitBytes") as f64),
+            (number(v, "networkRxBytes") as f64, number(v, "networkTxBytes") as f64),
+            v["cpuUtilization"].as_f64().unwrap_or_default() as f32 * 100.0,
+        );
+    }
+    (pair(&text(v, "MemUsage")), pair(&text(v, "NetIO")), text(v, "CPUPerc").trim_end_matches('%').parse().unwrap_or(0.0))
+}
+
 fn docker_loop(live: Arc<Live>) {
+    let selected = std::env::var("COOP_RUNTIME").unwrap_or_default();
+    let force_apple = Path::new(&selected).file_name().is_some_and(|name| name == "container");
+    let cli = if force_apple { find(&selected) } else { find("container") };
+    let mut apple = force_apple;
     let mut known: HashMap<String, Seen> = HashMap::new();
     let mut listed_at: Option<Instant> = None;
     let mut last: HashMap<String, (Instant, f64, f64)> = HashMap::new();
@@ -2217,17 +2254,16 @@ fn docker_loop(live: Arc<Live>) {
         }
         if listed_at.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) {
             listed_at = Some(Instant::now());
-            match run(&live.docker, &["ps", "--no-trunc", "--format", "{{json .}}"], None) {
+            let docker = if force_apple { None } else { docker_rows(&live.docker, false) };
+            apple = force_apple || selected.is_empty() && docker.is_none() && cli.is_file();
+            match if apple { apple_rows(&cli, false) } else { docker } {
                 Some(out) => {
                     known.clear();
                     let mut net_box: HashMap<String, String> = HashMap::new();
-                    for line in out.lines() {
-                        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
-                        let (name, image, labels) = (text(&v, "Names"), text(&v, "Image"), text(&v, "Labels"));
-                        let label = |key: &str| {
-                            labels.split(',').find_map(|kv| kv.strip_prefix(key).and_then(|r| r.strip_prefix('='))).map(String::from)
-                        };
-                        let ours = name.starts_with("coop-") || image.starts_with("coop") || labels.contains("coop.");
+                    for v in out {
+                        let (name, image, labels) = box_identity(&v, apple);
+                        let label = |key: &str| labels.get(key).cloned();
+                        let ours = name.starts_with("coop-") || image.starts_with("coop") || labels.keys().any(|k| k.starts_with("coop."));
                         if !ours {
                             continue;
                         }
@@ -2330,7 +2366,9 @@ fn docker_loop(live: Arc<Live>) {
                     });
                 }
                 None => {
-                    live.update(|parts| parts.note("docker", Some("Docker did not answer. Container figures may be stale.".into())));
+                    live.update(|parts| {
+                        parts.note("docker", Some("The container runtime did not answer. Container figures may be stale.".into()))
+                    });
                     listed_at = None;
                     live.shared.pause(Duration::from_secs(4));
                     continue;
@@ -2338,8 +2376,14 @@ fn docker_loop(live: Arc<Live>) {
             }
         }
         let started = Instant::now();
-        let stats = if known.is_empty() { None } else { run(&live.docker, &["stats", "--no-stream", "--format", "{{json .}}"], None) };
-        if !known.is_empty() && stats.as_ref().is_none_or(|s| s.trim().is_empty()) {
+        let stats = if known.is_empty() {
+            None
+        } else if apple {
+            apple_rows(&cli, true)
+        } else {
+            docker_rows(&live.docker, true)
+        };
+        if !known.is_empty() && stats.as_ref().is_none_or(Vec::is_empty) {
             live.update(|parts| parts.note("stats", Some("Container statistics unavailable. Showing the last successful read.".into())));
             listed_at = None;
             live.shared.pause(Duration::from_secs(2));
@@ -2348,12 +2392,10 @@ fn docker_loop(live: Arc<Live>) {
         let t = now();
         let mut boxes = Vec::new();
         let mut cpu_total = 0.0f32;
-        for line in stats.as_deref().unwrap_or("").lines() {
-            let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
-            let name = text(&v, "Name");
+        for v in stats.unwrap_or_default() {
+            let name = text(&v, if apple { "id" } else { "Name" });
             let Some(seen) = known.get(&name) else { continue };
-            let (mem, mem_limit) = pair(&text(&v, "MemUsage"));
-            let (rx, tx) = pair(&text(&v, "NetIO"));
+            let ((mem, mem_limit), (rx, tx), cpu) = box_metrics(&v, apple);
             let (rx_rate, tx_rate) = match last.get(&name) {
                 Some((at, prx, ptx)) => {
                     let dt = at.elapsed().as_secs_f64().max(0.5);
@@ -2362,7 +2404,7 @@ fn docker_loop(live: Arc<Live>) {
                 None => (0.0, 0.0),
             };
             last.insert(name.clone(), (Instant::now(), rx, tx));
-            let cpu: f32 = text(&v, "CPUPerc").trim_end_matches('%').parse().unwrap_or(0.0);
+
             let h = hist.entry(name.clone()).or_default();
             h.0.push(t, cpu);
             h.1.push(t, rx_rate);
@@ -2384,7 +2426,7 @@ fn docker_loop(live: Arc<Live>) {
                 mem_limit: mem_limit as u64,
                 rx_rate,
                 tx_rate,
-                pids: text(&v, "PIDs").parse().unwrap_or(0),
+                pids: number(&v, if apple { "numProcesses" } else { "PIDs" }) as _,
                 uptime: seen.uptime.clone(),
                 cpu_hist: h.0.clone(),
                 rx_hist: h.1.clone(),
@@ -3962,6 +4004,17 @@ mod tests {
         assert!(record.totals.incomplete);
         assert_eq!(record.totals.connections_label(), "≥18");
         assert_eq!(record.totals.bytes_label(), "—");
+    }
+
+    #[test]
+    fn apple_reports_keep_execution_and_resource_identity() {
+        let v = serde_json::json!({"id":"apple-run", "configuration":{"image":{"reference":"coop-box"},"labels":{"coop.execution":"one","comment":"hi,coop.execution=two"}}});
+        let (id, _, labels) = box_identity(&v, true);
+        assert_eq!(id, "apple-run");
+        assert_eq!(labels["coop.execution"], "one");
+        let stats =
+            serde_json::json!({"memoryUsageBytes":12,"memoryLimitBytes":14,"networkRxBytes":5,"networkTxBytes":2,"cpuUtilization":0.5});
+        assert_eq!(box_metrics(&stats, true), ((12., 14.), (5., 2.), 50.0));
     }
 
     #[test]

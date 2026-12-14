@@ -1,6 +1,6 @@
 # Install
 
-co:op runs on macOS and Linux, on amd64 or arm64 machines. You need Git and Docker. The installer
+co:op runs on macOS and Linux, on amd64 or arm64 machines. You need Git and a container runtime. The installer
 downloads one static binary:
 
 ```bash copy-install
@@ -8,8 +8,8 @@ curl -fsSL https://coop.dryga.com/install.sh | sh
 ```
 
 The script puts `coop` in `~/.local/bin`. It needs `curl`, `tar`, and `sha256sum` or `shasum`. If
-it finds Docker, it also builds the box image and runs `coop doctor` to test the box. If you
-install Docker later, run those two steps yourself:
+it finds Docker or Apple Container, it also builds the box image and runs `coop doctor` to test the box. If you
+install the runtime later, run those two steps yourself:
 
 ```bash copy
 coop build --egress open && coop doctor
@@ -46,11 +46,27 @@ Zsh loads this completion on the first Tab after `coop`. With `setopt correct_al
 
 ## Container runtimes
 
-Running an agent needs Docker. The broker that keeps provider credentials outside the box works
-only there. Apple [container](https://github.com/apple/container) on macOS 26+ can run commands
-with open networking and no credentials, so it cannot run an agent. If both are installed, co:op
-uses Docker while Docker is running and Apple container otherwise. Set `COOP_RUNTIME=docker` to
-always use Docker.
+On Apple silicon with macOS 26 or later, you can run agents with
+[Apple Container](https://github.com/apple/container) alone. Use a 1.x release from 1.7.1
+onwards. Install the CLI and kernel following Apple's instructions. From a project, run
+
+```bash
+container system start
+export COOP_RUNTIME=container
+coop net setup
+coop doctor
+coop codex
+```
+
+The first setup builds Coop's Linux image and checks filtered HTTPS access. Sign in to your
+agent as usual. Each run gets a private VM. The Mac keeps the credentials and handles task
+requests. Concurrent boxes share a project cache. Each checkout has its own
+private folders. Apple stores both under `apple-cache` in Coop's local state folder.
+See [Apple networking](networking.md#apple-container) for the supported rules.
+
+Docker works on both macOS and Linux. If both engines are present, Coop prefers a running
+Docker daemon. Set `COOP_RUNTIME=container` to select Apple explicitly. Projects using Compose,
+SSH forwarding, or the Docker filesystem filter need Docker.
 
 On a Linux host with SELinux, such as Fedora or RHEL, co:op starts its containers with SELinux
 labels turned off (`label=disable`), so a box can read your project without relabeling your files.
@@ -72,7 +88,7 @@ image and test it, as above.
 
 The desktop app shows what every agent is doing, sets a project up from a window and carries its
 own `coop`, so it needs no command-line install. It runs on macOS 13 or later on Apple silicon and
-needs Docker, from [OrbStack](https://orbstack.dev) or Docker Desktop.
+uses either Docker or Apple Container on a supported Mac.
 
 Download `co-op-<version>-macos-arm64.dmg` from the
 [latest release](https://github.com/AndrewDryga/coop/releases/latest), open it and drag the app

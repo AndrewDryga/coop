@@ -323,6 +323,17 @@ func FilteredImageIdentity(ctx context.Context, rt runtime.Runtime, capture *Cap
 	if capture == nil || capture.Store == nil {
 		return "", errors.New("filtered image identity requires a host capture")
 	}
+	if rt.AppleReady() {
+		base := appleStockID(ctx, rt, capture.Store)
+		if base == "" || capture.QualificationID != appleQualification+base || !appleQualified(capture.Store, capture.QualificationID) {
+			return "", errors.New("the Apple Container setup changed")
+		}
+		if filteredProjectDockerfile(capture.Project) != "" {
+			_, id, err := appleProjectID(ctx, rt, capture.Store, capture.Project, base)
+			return id, err
+		}
+		return base, nil
+	}
 	q, err := capture.Store.HoldQualification(ctx, capture.QualificationID)
 	if err != nil {
 		return "", err

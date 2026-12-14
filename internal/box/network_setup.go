@@ -124,6 +124,11 @@ func SetupNetwork(ctx context.Context, cfg *config.Config, rt runtime.Runtime, o
 	defer store.Close()
 	var record networkstate.Qualification
 	err = store.LockSetup(ctx, func() error {
+		if rt.AppleReady() {
+			// The VM has no network device. Prove this CLI's socket proxy with the
+			// stock image, without minting a Docker gateway qualification.
+			return setupAppleNetwork(ctx, cfg, rt, store, project, out)
+		}
 		var err error
 		if record, err = qualifyNetworkHost(ctx, cfg, rt, store, project, out, errOut); err != nil {
 			return err

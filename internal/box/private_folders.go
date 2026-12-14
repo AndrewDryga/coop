@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
@@ -224,5 +225,20 @@ func ensurePrivateVolumes(ctx context.Context, rt runtime.Runtime, image, checko
 // gave them, and reports how many. A box that still mounts one keeps it, and that refusal is
 // returned.
 func RemovePrivateVolumes(ctx context.Context, rt runtime.Runtime, checkout string) (int, error) {
+	if rt.IsApple() {
+		// Fork teardown holds the lifecycle lock. Check the engine too in
+		// case a killed launcher left its VM using the private folders.
+		users, err := rt.ContainerLabels(ctx, LabelPrivateCheckout, applePrivateName(checkout))
+		if err != nil {
+			return 0, err
+		}
+		if len(users) > 0 {
+			return 0, errors.New("a box still uses this checkout's private folders")
+		}
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		return removeApplePrivateFolders(config.LocalRoot(), checkout)
+	}
 	return rt.RemoveVolumesByLabel(ctx, LabelPrivateCheckout, canonicalWorkspace(checkout))
 }

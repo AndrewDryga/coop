@@ -90,10 +90,14 @@ func TestOpenRunPlansAHelperOnlyForTheSecretsItCanKeepOut(t *testing.T) {
 		servers["tickets"].HeaderKey != "X-Api-Key" || servers["tickets"].Prefix != "key " {
 		t.Fatalf("brokered servers = %+v", servers)
 	}
-	// A run whose box could not reach a helper keeps every secret where it is today, by name.
+	// An Apple workload must never fall through to handing the box a token.
+	if broker, kept, err := planOpenBroker(cfg, runtime.Runtime{Name: "container"}, spec, []byte(openBrokerSnapshot)); broker != nil || len(kept) != 0 || err == nil || !strings.Contains(err.Error(), "MCP servers with secrets") {
+		t.Fatalf("Apple secrets must fail closed: %v %v %v", broker, kept, err)
+	}
+	// Other runtimes keep the existing explicit warning by name.
 	for name, unreachable := range map[string]func() (*openBroker, []string, error){
 		"another runtime": func() (*openBroker, []string, error) {
-			return planOpenBroker(cfg, runtime.Runtime{Name: "container"}, spec, []byte(openBrokerSnapshot))
+			return planOpenBroker(cfg, runtime.Runtime{Name: "wrapper"}, spec, []byte(openBrokerSnapshot))
 		},
 		"a box on no network": func() (*openBroker, []string, error) {
 			without := spec

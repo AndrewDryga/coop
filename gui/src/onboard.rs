@@ -397,7 +397,11 @@ impl Shell {
                 };
                 let (check, clients) = cx
                     .background_executor()
-                    .spawn(async move { (setup::check(&dir), setup::clients_image_built()) })
+                    .spawn(async move {
+                        let check = setup::check(&dir);
+                        let clients = check.as_ref().ok().and_then(setup::clients_image_built);
+                        (check, clients)
+                    })
                     .await;
                 let ended = this.update(cx, |this, cx| {
                     let signed_in = {

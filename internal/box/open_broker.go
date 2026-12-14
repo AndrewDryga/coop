@@ -68,6 +68,9 @@ func planOpenBroker(cfg *config.Config, rt runtime.Runtime, spec RunSpec, snapsh
 	if err != nil {
 		return nil, nil, err
 	}
+	if rt.IsApple() && (len(servers) != 0 || len(unbrokerable) != 0) {
+		return nil, nil, errors.New("MCP servers with secrets need the Docker credential helper")
+	}
 	stay := map[string]bool{} // variables a kept server still reads in the box
 	for _, server := range unbrokerable {
 		kept = append(kept, server.Reason)
@@ -129,7 +132,7 @@ func planOpenBroker(cfg *config.Config, rt runtime.Runtime, spec RunSpec, snapsh
 // helper is a Docker container, and a box sharing another container's network, or with none, has no
 // route to a sibling. The runtime arguments are the operator's own; Coop leaves them as they are.
 func openBrokerUnreachable(rt runtime.Runtime, argSets ...[]string) string {
-	if !rt.SupportsFilteredNetwork() {
+	if !rt.IsDocker() {
 		return "Coop's credential broker runs on Docker, not " + filepath.Base(rt.Name)
 	}
 	if network := boxNetworkArg(argSets...); network == "none" || strings.HasPrefix(network, "container:") {

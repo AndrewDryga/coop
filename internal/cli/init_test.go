@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -382,9 +383,8 @@ func TestInitWarnsWhenTheRuntimeCannotFilter(t *testing.T) {
 	}
 }
 
-// With no runtime chosen, init detects this machine's (reportUnfilteredRuntime). One runtime alone
-// is chosen from PATH without running it: Apple's container gets the warning, Docker none, and no
-// runtime at all is left to the install steps and coop doctor.
+// Only Apple on macOS needs an API version probe to decide whether to warn.
+// An absent or stopped API must never be taken as evidence of filtered support.
 func TestInitDetectsTheRuntimeWhenNoneIsChosen(t *testing.T) {
 	for _, tc := range []struct {
 		name, installed string
@@ -415,8 +415,8 @@ func TestInitDetectsTheRuntimeWhenNoneIsChosen(t *testing.T) {
 					t.Errorf("init output has %q = %t, want %t:\n%s", line, !tc.warns, tc.warns, out)
 				}
 			}
-			if pathExists(ran) {
-				t.Errorf("detection ran %s, which PATH alone should have chosen", tc.installed)
+			if want := tc.installed == "container" && goruntime.GOOS == "darwin"; pathExists(ran) != want {
+				t.Errorf("runtime %s status probe = %t, want %t", tc.installed, !want, want)
 			}
 		})
 	}

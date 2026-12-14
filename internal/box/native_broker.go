@@ -565,11 +565,18 @@ func mergeNativeSeed(destination, seed map[string]any) {
 	}
 }
 
-func (r *nativeRun) agentArgs(artifacts compositionArtifactOps) ([]string, error) {
+func (r *nativeRun) agentArgs(artifacts compositionArtifactOps, apple bool) ([]string, error) {
 	if r == nil {
 		return nil, nil
 	}
-	args := []string{"--mount", networkMount("bind", r.publicCA, networkgateway.NativePublicCA, true)}
+	// Apple accepts file binds through -v. Its --mount requires a directory.
+	publicBind := func(source, target string) []string {
+		if apple {
+			return []string{"-v", source + ":" + target + ":ro"}
+		}
+		return []string{"--mount", networkMount("bind", source, target, true)}
+	}
+	args := publicBind(r.publicCA, networkgateway.NativePublicCA)
 	for _, value := range []string{"HTTPS_PROXY=http://" + networkgateway.NativeProxyAddress, "HTTP_PROXY=http://" + networkgateway.NativeProxyAddress,
 		"https_proxy=http://" + networkgateway.NativeProxyAddress, "http_proxy=http://" + networkgateway.NativeProxyAddress,
 		"NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1", "NODE_EXTRA_CA_CERTS=" + networkgateway.NativePublicCA,
@@ -601,7 +608,8 @@ func (r *nativeRun) agentArgs(artifacts compositionArtifactOps) ([]string, error
 			}
 			r.publicFiles = append(r.publicFiles, helper)
 			target := "/run/coop-native-" + account.agent.Name()
-			args = append(args, "--mount", networkMount("bind", helper, target, true), "-e", "GROK_AUTH_PROVIDER_COMMAND="+target)
+			args = append(args, publicBind(helper, target)...)
+			args = append(args, "-e", "GROK_AUTH_PROVIDER_COMMAND="+target)
 		}
 	}
 	for _, secret := range r.secrets {

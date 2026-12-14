@@ -54,7 +54,9 @@ func protectRunPrivateState(cfg *config.Config, spec RunSpec, allow authorityMou
 		if allow.trustedSharedVolumes == nil {
 			allow.trustedSharedVolumes = map[string]bool{}
 		}
-		if spec.Cache {
+		if spec.Cache && filepath.IsAbs(spec.cacheVolume) {
+			allow.sources[spec.cacheVolume] = true
+		} else if spec.Cache {
 			volume, err := projectCacheVolume(spec)
 			if err != nil {
 				return allow, err
@@ -63,7 +65,11 @@ func protectRunPrivateState(cfg *config.Config, spec RunSpec, allow authorityMou
 		}
 		// Coop made these as it makes the cache, plain local volumes of this checkout's own.
 		for _, volume := range spec.privateVolumes {
-			allow.trustedSharedVolumes[volume] = true
+			if filepath.IsAbs(volume) {
+				allow.sources[volume] = true
+			} else {
+				allow.trustedSharedVolumes[volume] = true
+			}
 		}
 		for _, root := range ConfigExposureRoots(cfg) {
 			allow.privateRoots = appendUniqueAuthorityPath(allow.privateRoots, root)
