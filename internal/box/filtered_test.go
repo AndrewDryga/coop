@@ -71,6 +71,7 @@ type filteredDaemonFixture struct {
 	connected                              []string
 	onStart                                func(string)
 	failStart                              string
+	failStartErr                           error           // what failStart's role fails with; nil is a plain fixture error
 	beforeCall                             func(op string) // runs before the daemon lock, so a test can hold calls in flight together
 	images                                 map[string]fixtureImage
 	layerReads, fileReads, treeReads       map[string]int
@@ -527,6 +528,9 @@ func (d *filteredDaemonFixture) StartContainer(_ context.Context, ref runtime.Do
 		d.onStart(role)
 	}
 	if faultSelects(d.failStart, role) {
+		if d.failStartErr != nil {
+			return d.failStartErr
+		}
 		return errors.New("fixture start refused")
 	}
 	v := d.containers[ref.Name]
@@ -1832,6 +1836,64 @@ func TestFilteredMountsExemptTheOwnedTaskChannelVolume(t *testing.T) {
 	}
 	if !slices.Contains(d.log, "volume-exposure") {
 		t.Fatal("an unowned named volume skipped the exposure inspection")
+	}
+}
+
+// A gateway controller Docker would not start says which container, why when coop knows, and what
+// to run next, in coop's own words; the port is the one coop planned, never one Docker named. The
+// launch stops there and cleanup leaves no helper behind.
+func TestFilteredLaunchNamesAControllerStartFailure(t *testing.T) {
+	daemonText := errors.New("Bind for 127.0.0.1:9 failed: private-daemon-error")
+	for _, test := range []struct {
+		name  string
+		plan  []servePublication
+		cause error
+		want  string
+	}{
+		{"its one host port is taken", []servePublication{{Port: 4000, Host: 25452, Published: true}, {Port: 9091, Host: 33966}},
+			errors.Join(runtime.ErrDockerStartRefused, runtime.ErrDockerPortTaken),
+			"Docker refused to start the network controller.\nHost port 25452 is already in use. Nothing started.\n" +
+				"See what uses it: lsof -iTCP:25452 -sTCP:LISTEN\nThen run the command again."},
+		{"one of its host ports is taken", []servePublication{{Port: 4000, Host: 25452, Published: true}, {Port: 9091, Host: 33966, Bind: 41000, Published: true}},
+			errors.Join(runtime.ErrDockerStartRefused, runtime.ErrDockerPortTaken),
+			"Docker refused to start the network controller.\nOne of host ports 25452 and 41000 is already in use. Nothing started.\n" +
+				"See what uses it: lsof -iTCP:25452 -iTCP:41000 -sTCP:LISTEN\nThen run the command again."},
+		{"Docker refused for another reason", nil, runtime.ErrDockerStartRefused,
+			"Docker refused to start the network controller. Nothing started.\nRun the command again."},
+		{"Docker never confirmed it", nil, errors.Join(runtime.ErrDockerOutcomeUnknown, daemonText),
+			"Docker did not confirm the start of the network controller.\nSee what is running: coop net runs\nRemove what it left: coop net recover"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f, d := filteredFixture(t)
+			f.servePlan = test.plan
+			d.failStart, d.failStartErr = "controller", test.cause
+			_, err := f.launch(context.Background(), RunSpec{}, nil, nil, io.Discard, io.Discard)
+			if err == nil || err.Error() != test.want {
+				t.Fatalf("launch error:\n%v\nwant:\n%s", err, test.want)
+			}
+			if !errors.Is(err, test.cause) {
+				t.Fatal("the cause is no longer reachable from the launch error")
+			}
+			if slices.Contains(d.log, "start:guard") || slices.Contains(d.log, "create:agent") || strings.Count(strings.Join(d.log, " "), "start:controller") != 1 {
+				t.Fatalf("the launch went on past the failed start, or sent it again: %v", d.log)
+			}
+			if gone, err := f.cleanup("launch_failed"); err != nil || !gone {
+				t.Fatal("cleanup after a failed controller start", gone, err)
+			}
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if len(d.containers) != 0 || len(d.volumes) != 0 {
+				t.Fatalf("cleanup left %v and %v", slices.Collect(maps.Keys(d.containers)), slices.Collect(maps.Keys(d.volumes)))
+			}
+		})
+	}
+	// A stop by the person stays a stop, and a failure from before Docker was asked keeps its own
+	// words behind the helper's name.
+	if stopped := refusedHelperStart("the network guard", nil, context.Canceled); stopped != context.Canceled {
+		t.Fatalf("a cancelled start was rewritten: %v", stopped)
+	}
+	if early := refusedHelperStart("the network guard", nil, errors.New("Docker start requires an exact never-started container")); early.Error() != "start the network guard: Docker start requires an exact never-started container" {
+		t.Fatalf("an early failure reads %q", early)
 	}
 }
 

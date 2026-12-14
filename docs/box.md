@@ -801,7 +801,8 @@ Available on this host
 - Publishing needs networking: `filtered` (the default), which publishes the port on the run's
   gateway, or `open`. See [filtered networking](networking.md).
 - co:op skips a host port that is already in use. `COOP_SERVE_URL_<port>` still holds the
-  workspace's assigned URL.
+  workspace's assigned URL. When two boxes start in one workspace at the same moment, one gets the
+  host ports and the other starts without them.
 - An editor session takes a port only while a server in its box listens on it, so a server on
   your host can use the same port the rest of the time. If the port is in use when the box server
   starts, the thread says so and posts no link, and the session takes the port when it frees.

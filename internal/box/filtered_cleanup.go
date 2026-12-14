@@ -38,6 +38,9 @@ func (f *filteredExecution) cleanup(workload string) (bool, error) {
 }
 
 func (f *filteredExecution) cleanupWithFilesystem(workload string, retire func() error) (agentGone bool, result error) {
+	if f.releasePublish != nil {
+		defer f.releasePublish() // after the controller, which holds the host ports, is gone
+	}
 	defer f.uses.release() // last, once the controller has left the uses: networks
 	if closeFilesystem := retire; closeFilesystem != nil {
 		retire = func() error { return keptFileProtection(closeFilesystem()) }

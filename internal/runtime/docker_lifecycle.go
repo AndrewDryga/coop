@@ -178,16 +178,41 @@ func (d *Docker) beforeStart(ctx context.Context, ref DockerRef) error {
 	return nil
 }
 
+// ErrDockerStartRefused is a start Docker answered with an error while the container is observed
+// never to have run: nothing started. Docker's reason stays out, since a daemon error can hold
+// secrets. ErrDockerPortTaken is joined to it when that reason was a published host port already in
+// use, the one cause a person can act on.
+var (
+	ErrDockerStartRefused = errors.New("Docker refused to start the container")
+	ErrDockerPortTaken    = errors.New("a host port the container publishes is already in use")
+)
+
+// StartContainer starts a never-started container. Its failures are of three kinds: an error from
+// before the request (nothing was asked of Docker), ErrDockerStartRefused (Docker answered no and
+// the container never ran), or ErrDockerOutcomeUnknown (the container may be running). It never
+// sends the start a second time.
 func (d *Docker) StartContainer(ctx context.Context, ref DockerRef) error {
 	if err := d.beforeStart(ctx, ref); err != nil {
 		return err
 	}
 	if err := d.containerMutation(ctx, http.MethodPost, ref.ID, "/start"); err != nil {
-		return err
+		var unknown *dockerMutationUnknown
+		if !errors.As(err, &unknown) || !unknown.rejected {
+			return err
+		}
+		// An error reply alone does not say the container stayed down. Its state does.
+		value, present, inspectErr := d.InspectContainer(ctx, ref)
+		if inspectErr != nil || !present || value.State.Status != "created" || value.State.Running || !value.State.StartedAt.IsZero() || value.RestartCount != 0 {
+			return err
+		}
+		if unknown.portTaken {
+			return errors.Join(ErrDockerStartRefused, ErrDockerPortTaken)
+		}
+		return ErrDockerStartRefused
 	}
 	value, present, err := d.InspectContainer(ctx, ref)
 	if err != nil || !present || value.State.StartedAt.IsZero() || value.RestartCount != 0 {
-		return errors.Join(errors.New("Docker startup observation unavailable"), err)
+		return errors.Join(&dockerMutationUnknown{text: "Docker startup observation unavailable"}, err)
 	}
 	return nil
 }

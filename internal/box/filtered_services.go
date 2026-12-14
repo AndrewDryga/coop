@@ -910,6 +910,41 @@ func writeFilteredServiceOverride(workspace string, data []byte, exposedRoots ..
 	return path, cleanup, nil
 }
 
+// claimedPortFree is the free-port probe of a box that publishes on its workspace's stable host
+// ports, and the release of what the probe took. The first port it is asked about takes the
+// workspace's publish claim (forkspace.ClaimServePublish), which the box keeps until its cleanup.
+// While another box of the workspace holds the claim no port is free: that box found them free, and
+// Docker binds them only when its gateway starts. So of two boxes started together one publishes
+// and the other runs without the host link, as it would have had it started a minute later. A port
+// probed free is not yet a port Docker bound, which is why the probe alone cannot decide this. An
+// editor session's boxes bind private ports the session gave each of them, so they claim nothing.
+// A claim that cannot be asked for (no state folder) leaves the plain probe. release is safe to
+// call more than once.
+func claimedPortFree(spec RunSpec, free func(int) bool, claim func(repo string) (func(), bool, error)) (probe func(int) bool, release func()) {
+	if spec.ServeBinds != nil {
+		return free, func() {}
+	}
+	var held func()
+	asked, taken := false, false
+	probe = func(port int) bool {
+		if !asked {
+			asked = true
+			var claimed bool
+			var err error
+			held, claimed, err = claim(spec.Repo)
+			taken = err == nil && !claimed
+		}
+		return !taken && free(port)
+	}
+	release = func() {
+		if held != nil {
+			held()
+			held = nil
+		}
+	}
+	return probe, release
+}
+
 // filteredPublish is the `-p` set for the CONTROLLER container: it owns the
 // network namespace the agent runs in, so a published port has to be published
 // there. Same host-port allocation and same best-effort skip as an open run —

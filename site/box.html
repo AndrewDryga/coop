@@ -899,7 +899,8 @@ on), because a server on the container&#39;s localhost isn&#39;t reachable throu
 <li>Publishing needs networking: <code>filtered</code> (the default), which publishes the port on the run&#39;s
 gateway, or <code>open</code>. See <a href="networking.html">filtered networking</a>.</li>
 <li>co:op skips a host port that is already in use. <code>COOP_SERVE_URL_&lt;port&gt;</code> still holds the
-workspace&#39;s assigned URL.</li>
+workspace&#39;s assigned URL. When two boxes start in one workspace at the same moment, one gets the
+host ports and the other starts without them.</li>
 <li>An editor session takes a port only while a server in its box listens on it, so a server on
 your host can use the same port the rest of the time. If the port is in use when the box server
 starts, the thread says so and posts no link, and the session takes the port when it frees.</li>

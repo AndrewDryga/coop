@@ -119,6 +119,7 @@ type filteredExecution struct {
 	serveEnv            []string           // COOP_SERVE_URL_* the agent container still gets
 	serviceEnv          []string           // COOP_SERVICE_<NAME>_URL for the approved services (filteredServiceEnv)
 	servePlan           []servePublication // each serve port's outcome behind publish, for the agent's note
+	releasePublish      func()             // gives up the workspace's publish claim (claimedPortFree); nil when none was asked for
 	servicesNet         string             // the Compose network the controller joins, if any
 	services            []networkgateway.ServiceBinding
 	serviceProxyClients []networkgateway.ServiceProxyClient
@@ -371,7 +372,14 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 	if err := f.selectImage(ctx, rt, cfg, spec, candidate, smoke == nil); err != nil {
 		return f, err
 	}
-	f.publish, f.servePlan, f.serveEnv = filteredPublish(cfg, spec, hostPortFree)
+	// The claim outlives the probe: the ports are bound only when the controller starts, well after
+	// this, and a second box started in between would find them free too. Cleanup gives it up.
+	var free func(int) bool
+	free, f.releasePublish = claimedPortFree(spec, hostPortFree, forkspace.ClaimServePublish)
+	f.publish, f.servePlan, f.serveEnv = filteredPublish(cfg, spec, free)
+	if len(f.publish) == 0 {
+		f.releasePublish() // this box binds no host port, so it keeps none from the next one
+	}
 	servePorts = publishedServePorts(f.servePlan)
 	if len(approvedServices) != 0 {
 		privateRoots := append(ConfigExposureRoots(cfg), project)

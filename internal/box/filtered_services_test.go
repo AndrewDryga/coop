@@ -138,6 +138,68 @@ func TestFilteredPublishTargetsTheGatewayAndKeepsTheURL(t *testing.T) {
 	}
 }
 
+// Two boxes started together in one workspace both find its host ports free, and Docker binds them
+// only later, when a gateway starts. The first to ask takes the workspace's claim and publishes; the
+// other publishes nothing and still starts. The claim is given up once, and the next box is judged
+// by the port alone. No host port is bound here: the probe and the claim are both injected.
+func TestFilteredPublishGivesAWorkspacesPortsToOneBoxAtATime(t *testing.T) {
+	spec := RunSpec{Repo: t.TempDir(), Serve: true, servePorts: []int{3000, 4000}}
+	holder, claims, releases := "", 0, 0
+	claim := func(box string) func(string) (func(), bool, error) {
+		return func(repo string) (func(), bool, error) {
+			if claims++; repo != spec.Repo {
+				t.Fatalf("claimed %q, want the workspace", repo)
+			}
+			if holder != "" {
+				return nil, false, nil
+			}
+			holder = box
+			return func() { holder, releases = "", releases+1 }, true, nil
+		}
+	}
+	always := func(int) bool { return true }
+	firstFree, firstRelease := claimedPortFree(spec, always, claim("first"))
+	options, plan, _ := filteredPublish(&config.Config{}, spec, firstFree)
+	if len(options) != 4 || len(publishedServePorts(plan)) != 2 || holder != "first" || claims != 1 {
+		t.Fatalf("the first box published %v with %d claims held by %q", options, claims, holder)
+	}
+	secondFree, secondRelease := claimedPortFree(spec, always, claim("second"))
+	options, plan, env := filteredPublish(&config.Config{}, spec, secondFree)
+	if len(options) != 0 || len(publishedServePorts(plan)) != 0 || len(plan) != 2 || len(env) != 4 {
+		t.Fatalf("a box started beside the first published %v (plan %+v, env %v)", options, plan, env)
+	}
+	secondRelease()
+	if holder != "first" || releases != 0 {
+		t.Fatal("the box that lost the claim released the winner's")
+	}
+	firstRelease()
+	firstRelease()
+	if holder != "" || releases != 1 {
+		t.Fatalf("the claim was released %d times, holder %q", releases, holder)
+	}
+	// Later the claim is free again, and a port the first box's gateway still holds is simply taken.
+	thirdFree, thirdRelease := claimedPortFree(spec, func(port int) bool { return port != project.HostPort(spec.Repo, 3000) }, claim("third"))
+	defer thirdRelease()
+	if _, plan, _ = filteredPublish(&config.Config{}, spec, thirdFree); !slices.Equal(publishedServePorts(plan), []int{4000}) {
+		t.Fatalf("a later box published %v, want only the port that is free", publishedServePorts(plan))
+	}
+	// An editor session gave each of its boxes private ports, so they claim nothing.
+	private := spec
+	private.ServeBinds = map[int]int{3000: 41000, 4000: 41001}
+	sessionFree, _ := claimedPortFree(private, always, func(string) (func(), bool, error) {
+		t.Fatal("an editor session's box asked for the workspace's claim")
+		return nil, false, nil
+	})
+	if _, plan, _ = filteredPublish(&config.Config{}, private, sessionFree); len(publishedServePorts(plan)) != 2 {
+		t.Fatalf("an editor session's box published %v", publishedServePorts(plan))
+	}
+	// A claim that cannot be asked for leaves the probe to decide, as before.
+	brokenFree, _ := claimedPortFree(spec, always, func(string) (func(), bool, error) { return nil, false, errors.New("no state folder") })
+	if !brokenFree(1) {
+		t.Fatal("a claim that failed took the port away")
+	}
+}
+
 // A service grant needs this project's Compose file; without one the launch
 // says which services it could not resolve rather than dropping the grant.
 func TestServiceGrantsWithoutAComposeFileRefuseTheLaunch(t *testing.T) {
