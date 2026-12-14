@@ -1727,6 +1727,21 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     key(cx, "escape");
     check("escape closes the screenshot viewer", window.update(cx, |shell, _, _| shell.lightbox.is_none()).unwrap_or(false));
 
+    // The Network page names each project whose request waits, under the counters, and its Review
+    // opens that request. Rows: ledger, orbit-web, dispatch.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.scope = Default::default();
+        shell.go(Page::Network, cx);
+    });
+    send(cx, vec![]);
+    click(cx, 1356., 274.);
+    let opened = window.update(cx, |shell, _, _| (shell.approval.clone(), shell.scope.project.clone())).unwrap_or_default();
+    check("Review on a waiting project's row opens its request", opened == (Some("orbit-web".into()), Some("orbit-web".into())));
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_approval(cx);
+        shell.scope = Default::default();
+    });
+
     // The approval panel: it shows coop's review and waits; a yes clears the request.
     let _ = window.update(cx, |shell, _, cx| shell.open_approval("ledger", cx));
     cx.background_executor().timer(Duration::from_millis(200)).await;

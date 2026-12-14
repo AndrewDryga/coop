@@ -26,7 +26,7 @@ struct Reached {
     from: Vec<(usize, f32)>,
     /// Allowed by the policy and not used by any box in scope.
     unused: bool,
-    /// The project file asks for it and it waits for your approval.
+    /// A rule of a waiting request: allowed once you approve it.
     pending: bool,
 }
 
@@ -636,8 +636,12 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     let (map, map_h) = diagram(shell, w, &sources, &hosts, cx);
     // For one project, coop's own sentence about what a new run can reach.
     let policy = shell.scope.project.as_ref().and_then(|name| w.project(name)).and_then(|p| p.policy.as_ref());
+    // A waiting request has its own panel; any other line that needs the person shows in amber here.
+    let attention = policy.is_some_and(|p| !p.attention.is_empty() && p.pending.is_none());
     let about = match policy {
-        Some(p) if !p.attention.is_empty() => p.attention.clone(),
+        // coop's summary would describe the access that waits, which no run has yet.
+        Some(p) if p.pending.is_some() => String::new(),
+        Some(p) if attention => p.attention.clone(),
         _ if !w.net.note.is_empty() && live == 0 => w.net.note.clone(),
         Some(p) => p.summary.clone(),
         _ => String::new(),
@@ -666,27 +670,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .child(panel_head(
             "What each session reaches",
             match (policy.and_then(|p| p.pending.as_ref()), shell.scope.project.clone()) {
-                // A waiting request is a button: it opens the panel that says what the request changes.
-                (Some(pending), Some(project)) => action("open-approval")
-                    .h(px(26.))
-                    .px(px(10.))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(7.))
-                    .rounded(px(13.))
-                    .bg(alpha(theme::warning(), 0.12))
-                    .border_1()
-                    .border_color(alpha(theme::warning(), 0.35))
-                    .hover(|s| s.bg(alpha(theme::warning(), 0.2)))
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme::warning())
-                    .child(icon("lock", 13., theme::warning()))
-                    .child(pending.headline.clone())
-                    .child(icon("right", 13., theme::warning()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&project, cx)))
-                    .into_any_element(),
+                // A waiting request is not here: the panel under the counters names it.
                 // Services with no rules: the button runs coop approve, which drafts and adds them.
                 (None, Some(project)) if policy.is_some_and(|p| p.services_need_rules) => action("add-service-rules")
                     .h(px(26.))
@@ -712,7 +696,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     .min_w_0()
                     .truncate()
                     .text_size(px(12.5))
-                    .text_color(if policy.is_some_and(|p| !p.attention.is_empty()) { theme::warning() } else { theme::muted() })
+                    .text_color(if attention { theme::warning() } else { theme::muted() })
                     .child(about)
                     .into_any_element(),
             },
@@ -735,6 +719,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .flex_col()
         .gap(px(16.))
         .child(strip)
+        .children(waiting_panel(shell, w, cx))
         .child(
             div()
                 .flex()
@@ -774,6 +759,78 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         )
         .children(super::overview::notes(w, cx))
         .scrolled(&shell.scroll("network"))
+}
+
+/// The projects in scope whose settings changed since the last approval, or were never approved.
+/// Their new runs do not start until someone approves, and the rail's Approve leads here, so the
+/// page names each one.
+fn waiting_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
+    let asks: Vec<(&str, &Pending)> = w
+        .projects
+        .iter()
+        .filter(|p| shell.scope.has_project(&p.name))
+        // The request open beside the page is already shown there.
+        .filter(|p| !(approval_open(shell, w) && shell.approval.as_deref() == Some(p.name.as_str())))
+        .filter_map(|p| Some((p.name.as_str(), p.policy.as_ref()?.pending.as_ref()?)))
+        .collect();
+    // coop's headline when every request shares it; a request coop refuses says why in red.
+    let first = asks.first()?.1.headline.clone();
+    let headline = if asks.iter().all(|(_, p)| p.headline == first) { first } else { "New runs need your approval".into() };
+    let rows = asks.into_iter().enumerate().map(|(i, (name, pending))| {
+        let project = name.to_string();
+        div()
+            .h(px(46.))
+            .px(px(16.))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .when(i > 0, |d| d.border_t_1().border_color(theme::white(0.06)))
+            .child(
+                div()
+                    .w(px(170.))
+                    .flex_none()
+                    .truncate()
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::text())
+                    .child(project.clone()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.5))
+                    .text_color(if pending.refused { theme::danger() } else { theme::muted() })
+                    .child(pending.reason.trim_end_matches('.').to_string()),
+            )
+            .child(
+                button(SharedString::from(format!("review-approval-{project}")), "Review", true)
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&project, cx))),
+            )
+    });
+    Some(
+        panel()
+            .border_color(alpha(theme::warning(), 0.4))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .h(px(42.))
+                    .px(px(16.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .border_b_1()
+                    .border_color(theme::white(0.06))
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::warning())
+                    .child(icon("lock", 14., theme::warning()))
+                    .child(headline),
+            )
+            .children(rows),
+    )
 }
 
 /// Whether a project's waiting request is open beside the page.

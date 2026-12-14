@@ -209,8 +209,9 @@ project selected and no box running, the map is that project's whole allowlist: 
 may reach.
 
 - A project's rules are the ones `coop net` lists, and the sentence above the map is coop's own.
-  When `coop net` says new runs need your approval, the sentence says so and Needs you gets an
-  item that opens the approval panel. The panel shows the review `coop approve --json` prints:
+  When `coop net` says new runs need your approval, a panel under the counters names each waiting
+  project with coop's reason and a Review button, and Needs you gets an item; both open the
+  approval panel. The panel shows the review `coop approve --json` prints:
   the network mode, the rules, secrets and SSH hosts added or removed, and the file access in
   coop's own display form. Approve runs `coop approve --digest <digest> --yes` with the digest of
   the review shown, so a project changed since then is refused and the panel shows coop's reason.

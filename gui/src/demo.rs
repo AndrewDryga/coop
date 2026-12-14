@@ -769,17 +769,34 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     if let Some(policy) = w.projects.get_mut(1).and_then(|p| p.policy.as_mut()) {
         let rule = |host: &str, port, pending| Rule { host: host.into(), port, proto: "TLS".into(), agent: String::new(), pending };
         let add = vec![rule("api.stripe.com", 443, true), rule("files.stripe.com", 443, true)];
-        policy.attention = "New runs need your approval. .agent/project.yaml requests changes to network access.".into();
+        policy.attention = "New runs need your approval. Network rules changed since your last approval.".into();
         policy.rules.extend(add.clone());
         policy.pending = Some(Pending {
             headline: "New runs need your approval".into(),
-            reason: ".agent/project.yaml requests changes to network access.".into(),
+            reason: "Network rules changed since your last approval.".into(),
             refused: false,
             mode: "filtered".into(),
             requested_mode: "filtered".into(),
             add,
             remove: vec![rule("docs.stripe.com", 443, false)],
         });
+    }
+    // Two more, as a person with many projects sees them: one set to the open internet, one whose
+    // API secret use changed.
+    for (i, reason, requested) in [
+        (2, "Unrestricted internet access is not approved yet.", "open"),
+        (3, "API secret use changed since your last approval.", "filtered"),
+    ] {
+        if let Some(policy) = w.projects.get_mut(i).and_then(|p| p.policy.as_mut()) {
+            policy.attention = format!("New runs need your approval. {reason}");
+            policy.pending = Some(Pending {
+                headline: "New runs need your approval".into(),
+                reason: reason.into(),
+                mode: "filtered".into(),
+                requested_mode: requested.into(),
+                ..Default::default()
+            });
+        }
     }
     // (box, destination, steady bytes/s, burst bytes/s). Boxes are in the
     // order of `w.runs`: atlas-api loop, ledger loop, fork search, fork leases, editor.
