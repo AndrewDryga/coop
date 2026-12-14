@@ -57,7 +57,8 @@ Read the plan's `changes` (path, `create` or `change`, and the text before and
 after), its `effects` (changes outside the project's files, such as Git's hooks
 path) and its `notices`. Summarize them for the operator and wait for a clear
 yes. Then pass the plan's `digest` to `--apply`, with the same `--agents`,
-`--services` and `--stack` options the plan had. If the folder or the options
+`--services`, `--stack`, `--pin-tools` and `--add-instructions` options the
+plan had. If the folder or the options
 changed, `--apply` writes nothing, exits 1 and prints a new plan under
 `"stale": true`: show that plan and ask again. A plan with `"ready": false`
 carries a question, such as whether to create a Git repository. Put the
@@ -65,7 +66,12 @@ question to the operator and add `--git-init` only on their yes. A ready plan
 can carry the `tools` question: the box cannot build the project's language.
 On the operator's yes, plan again with `--pin-tools`, which adds the pin to
 `.tool-versions` and the box Dockerfile to the changes; `--check` then names
-the `coop build` command a run waits for. After a
+the `coop build` command a run waits for. When the project has its own
+`AGENTS.md`, `choices.instructions` holds the `text` Coop can add after it.
+Show that text, and on the operator's yes plan again with `--add-instructions`:
+the `AGENTS.md` change then holds the file before and after. With
+`"available": false`, Coop will not edit the file: give the operator the
+`reason` and the `text` to add by hand. After a
 successful apply, check that `differences` is empty. The desktop app shows the
 same preview on its setup page, so a project set up there needs none of this.
 

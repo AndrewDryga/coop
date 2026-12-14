@@ -147,6 +147,9 @@ func (a *app) cmdInit(args []string) (int, error) {
 		case "--pin-tools":
 			preview.pinTools = true
 			continue
+		case "--add-instructions":
+			preview.addInstructions = true
+			continue
 		}
 		if v, n, ok, e := flagValue(args, i, "--apply"); ok {
 			if e != nil {
@@ -215,12 +218,12 @@ func (a *app) cmdInit(args []string) (int, error) {
 		if !agentsSet {
 			agentDirs = scaffoldAgentSet(a.cfg)
 		}
-		return a.initPreview(repo, preview, initChoices{stack: stack, agentDirs: agentDirs, services: services, gitInit: preview.gitInit, pinTools: preview.pinTools})
+		return a.initPreview(repo, preview, initChoices{stack: stack, agentDirs: agentDirs, services: services, gitInit: preview.gitInit, pinTools: preview.pinTools, addInstructions: preview.addInstructions})
 	}
 	// `coop init --services` on its own is a request to ADD services to a project that already
 	// exists. It writes nothing else, asks nothing else, and starts nothing.
 	addToProject := servicesSet && scaffold.Initialized(repo)
-	if addToProject && stack == "" && !agentsSet {
+	if addToProject && stack == "" && !agentsSet && !preview.addInstructions {
 		return a.addServices(repo, services, servicesChooser)
 	}
 	// With --stack or --agents as well, the re-init below honors those, but every write it makes
@@ -269,6 +272,22 @@ func (a *app) cmdInit(args []string) (int, error) {
 	if servicesChooser && !atTerminal {
 		return 2, servicesNeedATerminal()
 	}
+	// --add-instructions is the one edit init makes to a file the project wrote, so the person
+	// sees the exact text and says yes first. A file Coop will not edit stops the run before it
+	// writes anything, with the reason and the text to add by hand.
+	var instructions scaffold.InstructionsProposal
+	if preview.addInstructions {
+		instructions = scaffold.ProposeInstructions(repo)
+		if instructions.Reason != "" {
+			return 1, instructionsRefused(instructions)
+		}
+		if instructions.Add && !atTerminal {
+			return 2, &ui.UsageError{
+				Headline: "Adding instructions to AGENTS.md requires a terminal",
+				Rows:     [][2]string{{"Preview:", "coop init --plan --json --add-instructions"}, {"Help:", ui.HelpCommand("coop init")}},
+			}
+		}
+	}
 	// Outside Git nothing Coop sets up can be used: the loop, forks and commit checks all need a
 	// repository. A terminal is asked whether to create one; without a terminal nobody can answer,
 	// so init stops before it writes anything instead of reporting a project nothing can run.
@@ -301,13 +320,22 @@ func (a *app) cmdInit(args []string) (int, error) {
 			services = promptServices(ask)
 		}
 	}
+	offeredInstructions := instructions.Add
+	addedInstructions := offeredInstructions && confirmInstructions(ask, instructions)
+	if !addedInstructions {
+		instructions = scaffold.InstructionsProposal{}
+	}
 	// Without an explicit --agents list, scaffold dirs for the signed-in agents. Others aren't
 	// clutter you delete later — a box synthesizes a missing agent's skills from the repo's shared
 	// source on demand.
 	if !agentsSet {
 		agentDirs = scaffoldAgentSet(a.cfg)
 	}
-	done, err := a.scaffoldProject(repo, initChoices{stack: stack, langs: langs, agentDirs: agentDirs, services: services})
+	done, err := a.scaffoldProject(repo, initChoices{stack: stack, langs: langs, agentDirs: agentDirs, services: services, instructions: instructions})
+	if errors.Is(err, scaffold.ErrInstructionsChanged) {
+		return 1, initFailed("Could not add Coop's instructions to AGENTS.md", "AGENTS.md changed after the preview.",
+			"Run coop init --add-instructions again to preview the file as it is now.", "AGENTS.md was not changed.")
+	}
 	if err != nil {
 		return 1, setupFailure(repo, err)
 	}
@@ -329,6 +357,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 			// terminal is shown escaped.
 			ui.Note("  Task queues registered: %s", ui.SafeInline(strings.Join(registered, ", ")))
 		}
+		reportInstructions(preview.addInstructions, offeredInstructions, addedInstructions)
 	} else {
 		// One blank line between the questions (or the header, when nobody was asked) and the
 		// result, so a first run reads as two paragraphs rather than one wall.
@@ -345,6 +374,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 		if len(services) > 0 {
 			ui.Note("  Services for agents to use: %s", strings.Join(services, ", "))
 		}
+		reportInstructions(preview.addInstructions, offeredInstructions, addedInstructions)
 		// Say once what a filtered box can reach, in the terms a newcomer arrives with: their
 		// agents keep working, everything else waits for them. New project files select filtered.
 		ui.Note("")
@@ -382,6 +412,44 @@ func (a *app) cmdInit(args []string) (int, error) {
 		return a.addServices(repo, requestedServices, servicesChooser)
 	}
 	return 0, nil
+}
+
+// confirmInstructions prints the section --add-instructions would append to AGENTS.md, every line
+// of it, and adds it only on an explicit yes. Enter, any other answer and a closed stdin all
+// decline, and a declined file is not touched.
+func confirmInstructions(ask *bufio.Scanner, p scaffold.InstructionsProposal) bool {
+	lines := strings.Split(strings.TrimRight(p.Text, "\n"), "\n")
+	ui.Note("")
+	ui.Note("%s", ui.Bold("Coop's instructions for AGENTS.md"))
+	ui.Note("  Placement: after the last line of AGENTS.md")
+	ui.Note("  Your text: unchanged")
+	ui.Note("")
+	for _, line := range lines {
+		ui.Note("  %s", line)
+	}
+	answer, ok := askOneOK(ask, fmt.Sprintf("\nAdd these %d lines to AGENTS.md? [y/N]: ", len(lines)))
+	return ok && ui.ConfirmationResponse(answer, false)
+}
+
+// reportInstructions is the result row of --add-instructions, under the result headline.
+func reportInstructions(asked, offered, added bool) {
+	switch {
+	case added:
+		ui.Note("  AGENTS.md: Coop's instructions added after your text")
+	case offered:
+		ui.Note("  AGENTS.md: not changed")
+	case asked:
+		ui.Note("  AGENTS.md: Coop's instructions already present")
+	}
+}
+
+// instructionsRefused stops coop init --add-instructions on an AGENTS.md Coop will not edit, before
+// anything is written: why, then the whole section for the person to review and add by hand.
+func instructionsRefused(p scaffold.InstructionsProposal) error {
+	actions := []string{"No files were changed.", "", "Text to review and add to AGENTS.md yourself:", ""}
+	actions = append(actions, strings.Split(strings.TrimRight(p.Text, "\n"), "\n")...)
+	// A reason can name a path .coopignore hides, which a box can choose.
+	return initFailed("Could not add Coop's instructions to AGENTS.md", ui.SafeInline(p.Reason), actions...)
 }
 
 // reportUnfilteredRuntime says up front when this machine's runtime cannot run the project's

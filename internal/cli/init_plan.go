@@ -47,6 +47,10 @@ type initChoices struct {
 	// .tool-versions, worked out from the project and never from the mirror.
 	pinTools bool
 	pins     []string
+	// instructions is the section --add-instructions appends to the project's own AGENTS.md,
+	// worked out from the project and shown to the person before anything is written.
+	instructions    scaffold.InstructionsProposal
+	addInstructions bool
 }
 
 // initDone is what setup wrote that its report names.
@@ -58,6 +62,10 @@ type initDone struct {
 // scaffoldProject makes every change `coop init` makes inside the project folder.
 func (a *app) scaffoldProject(repo string, c initChoices) (initDone, error) {
 	var done initDone
+	// First, so a file that changed since the person saw the addition stops setup before it writes.
+	if err := scaffold.AddInstructions(repo, c.instructions); err != nil {
+		return done, err
+	}
 	if len(c.pins) > 0 {
 		if err := scaffold.PinTools(repo, c.pins); err != nil {
 			return done, err
@@ -114,6 +122,8 @@ type initPreview struct {
 	json      bool
 	gitInit   bool
 	pinTools  bool
+	// addInstructions is --add-instructions, which a plain coop init takes too.
+	addInstructions bool
 }
 
 func (p initPreview) active() bool { return p.plan || p.readiness || p.apply != "" }
@@ -131,6 +141,8 @@ func (p initPreview) check(servicesChooser bool) error {
 		return usage("--plan, --apply and --check cannot be used together", "Use one of them.")
 	case p.readiness && (p.gitInit || p.pinTools):
 		return usage("--git-init and --pin-tools work only with --plan or --apply", "Remove the option.")
+	case p.readiness && p.addInstructions:
+		return usage("--add-instructions cannot be used with --check", "Remove the option.")
 	case !p.json:
 		return usage("--plan, --apply and --check print JSON", "Add --json.")
 	case servicesChooser:
@@ -142,9 +154,11 @@ func (p initPreview) check(servicesChooser bool) error {
 // initPlanJSON is coop init --plan --json.
 type initPlanJSON struct {
 	// pins are the .tool-versions lines applying adds, set when --pin-tools said yes.
-	pins    []string
-	Version int    `json:"version"`
-	Root    string `json:"root"`
+	pins []string
+	// instructions is the addition to AGENTS.md applying makes, set when --add-instructions said yes.
+	instructions scaffold.InstructionsProposal
+	Version      int    `json:"version"`
+	Root         string `json:"root"`
 	// Initialized is a project Coop already set up: the changes add only what is missing.
 	Initialized bool `json:"initialized"`
 	// Ready is false while a question is open; then there are no changes to apply.
@@ -201,6 +215,25 @@ type initChoicesJSON struct {
 	Agents   initChoiceJSON `json:"agents"`
 	Services initChoiceJSON `json:"services"`
 	Stack    string         `json:"stack,omitempty"`
+	// Instructions is present when the project's own AGENTS.md lacks Coop's instructions.
+	Instructions *initInstructionsJSON `json:"instructions,omitempty"`
+}
+
+// initInstructionsJSON is the choice to add Coop's instructions to the project's own AGENTS.md.
+// Nothing is added unless Option is passed. Then the AGENTS.md entry in changes holds the file
+// before and after, and the digest covers both.
+type initInstructionsJSON struct {
+	Path string `json:"path"`
+	// Available is true when Coop can add Text to the end of the file. When it is false, Reason
+	// says why Coop will not edit the file, and Text is for the person to add by hand.
+	Available bool `json:"available"`
+	// Selected is true when Option was passed.
+	Selected bool `json:"selected"`
+	// Option is what to add to the command to choose the addition.
+	Option string `json:"option"`
+	Reason string `json:"reason,omitempty"`
+	// Text is the delimited section, exactly as it is appended after the project's own text.
+	Text string `json:"text"`
 }
 
 type initChoiceJSON struct {
@@ -422,8 +455,20 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 	if err != nil {
 		return 1, setupFailure(repo, err)
 	}
-	c.langs, c.pins = plan.Detected.Stacks, plan.pins
+	c.langs, c.pins, c.instructions = plan.Detected.Stacks, plan.pins, plan.instructions
 	done, err := a.scaffoldProject(repo, c)
+	if errors.Is(err, scaffold.ErrInstructionsChanged) {
+		// AGENTS.md changed between the plan worked out above and the write: nothing was written
+		// to it, and the plan of the file as it is now is the one to show.
+		if out.Plan, err = a.initPlan(repo, c); err != nil {
+			return 1, err
+		}
+		out.Stale = true
+		if err := printInitJSON(out); err != nil {
+			return 1, err
+		}
+		return 1, nil
+	}
 	if err != nil {
 		return 1, setupFailure(repo, err)
 	}
@@ -521,6 +566,14 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 		return plan, nil
 	}
 	plan.Ready = true
+	if p := scaffold.ProposeInstructions(repo); p.Add || p.Reason != "" {
+		plan.Choices.Instructions = &initInstructionsJSON{
+			Path: "AGENTS.md", Available: p.Add, Selected: c.addInstructions, Option: "--add-instructions", Reason: p.Reason, Text: p.Text,
+		}
+		if p.Add && c.addInstructions {
+			c.instructions, plan.instructions = p, p
+		}
+	}
 	unpinned := a.planToolchains(repo, plan, &c)
 	if err := a.planChanges(repo, plan, c); err != nil {
 		return nil, err

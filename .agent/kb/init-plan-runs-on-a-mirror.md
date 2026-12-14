@@ -2,8 +2,8 @@
 name: init-plan-runs-on-a-mirror
 description: coop init --plan runs the real setup on a mirror of the project and reports the difference; what the mirror holds, why a recording dry run was rejected, what the digest binds, and what --apply checks afterwards
 subsystem: cli
-sources: [internal/cli/init_plan.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/cli/init_plan_test.go]
-updated: 2026-12-13
+sources: [internal/cli/init_plan.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go]
+updated: 2026-12-14
 ---
 
 `coop init --plan --json` shows what setup would change, for a program that shows it to a person
@@ -50,10 +50,30 @@ held before and after and adds every changed path the plan did not show. A diffe
 with the paths listed.
 Every write is create-only, so an apply stopped halfway is finished by planning and applying again.
 
+**A project's own AGENTS.md.** Setup never edits it unless `--add-instructions` is passed.
+`scaffold.ProposeInstructions` reads the project's file (never the mirror's) and returns the
+delimited section, cut from the template's BOOT, contract, working-state and skills sections.
+The plan puts it in `choices.instructions` (`available`, `selected`, `option`, `reason`, `text`)
+whenever the file lacks the section, on a set-up project too. With the option,
+`scaffoldProject` appends the section first (`scaffold.AddInstructions`), so the mirror run shows
+`AGENTS.md` as a `change` with its text before and after, and `Init` sees the section and gives
+no "kept" notice. The addition holds the bytes it was proposed from and refuses any other file
+(`ErrInstructionsChanged`): the digest catches an edit made after the plan, and this catches one
+made between the apply's own plan and its write, which `--apply` reports as stale. A link, a
+file hidden from the box, one over 1 MiB, one that is not UTF-8, one that already has one of the
+section's headings, or one whose delimited section differs from this Coop's gets
+`available: false` with the reason, and is never written. A plain `coop init --add-instructions`
+prints the section and asks `[y/N]` at a terminal; without a terminal it exits 2, and a file it
+will not edit exits 1 before any write with the section to add by hand.
+
 **Not a Git repository.** The plan returns `ready: false` with one question and no changes.
 Only `--git-init` answers it, and then `git init` runs at apply time, never during the plan. `--apply` on a
 plan that is not ready writes nothing and returns the plan with `stale: false`.
 
 ## Changelog
+- 2026-12-14: `--add-instructions` and `choices.instructions` (task
+  2026-12-13-preview-adding-coop-instructions-to-an-existing). Changing a heading in
+  `templates/AGENTS.md` changes the section, so a project that added the earlier text is then
+  reported as edited; `TestInstructionsTextHoldsEverySection` fails if a section's heading is renamed.
 - 2026-12-13: written with the feature.
 - 2026-12-13: after review: `.git` skipped, link targets copied, limits split, unplanned changes reported.

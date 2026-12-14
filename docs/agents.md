@@ -758,16 +758,25 @@ git reflog    # if history changed
 to it when it sets up Claude. Every agent it sets up gets the same project skills. `coop init` keeps an instruction file that is a regular file and replaces a symlink that
 points elsewhere.
 
-A repo that already had its own `AGENTS.md` keeps it, so the file lacks co:op's agent contract:
-the task queue, the gate and one commit per task. To add the contract, move your `AGENTS.md`
-aside and run `coop init` again:
+A repo that already had its own `AGENTS.md` keeps it, so the file lacks co:op's instructions for
+agents: where to start, the task queue and one commit per task. To add them, run:
 
 ```bash
-mv AGENTS.md AGENTS.old.md
-coop init
+coop init --add-instructions
 ```
 
-Then copy your instructions from `AGENTS.old.md` into the new `AGENTS.md`.
+co:op prints the section it would add and asks before it writes. The default answer is no, and a
+no leaves the file as it is. On a yes it appends the section after the last line of your file,
+between `<!-- coop:instructions:start -->` and `<!-- coop:instructions:end -->`. Your own text
+keeps every byte, and `CLAUDE.md` and your Compose files are not touched. Running the command
+again adds nothing. The desktop app offers the same choice on its setup page and shows the file
+before and after.
+
+co:op does not edit the file when it cannot tell that the addition is safe: `AGENTS.md` is a link,
+`.coopignore` hides it, it is larger than 1 MiB, it already has one of the section's headings, or
+it has a co:op section whose text was edited. The command then changes nothing, says which of
+these it found, and prints the section for you to add yourself. If you save `AGENTS.md` between
+the preview and your yes, co:op also changes nothing; run the command again to see the new preview.
 
 ### Instructions that follow you
 

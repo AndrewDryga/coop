@@ -109,12 +109,24 @@ func Init(repo, stack string, gateLangs, agentDirs []string, services ...string)
 			return s.notices, err
 		}
 	}
-	if ownInstructions && !Stock(repo, "AGENTS.md") {
-		s.notices = append(s.notices, Notice{
-			Headline: "Coop kept your AGENTS.md",
-			Reason:   "It already existed, so it lacks Coop's agent contract: the task queue, the gate and one commit per task.",
-			Action:   "To add it, move your AGENTS.md aside, run coop init again, then copy your own instructions into the new file.",
-		})
+	if ownInstructions {
+		// Said once, on the first init, and only while the file lacks the sections: an addition
+		// made in this run, or the file init wrote, says nothing.
+		lacks := "It already existed, so it lacks Coop's instructions for agents: the task queue and one commit per task."
+		switch p := ProposeInstructions(repo); {
+		case p.Add:
+			s.notices = append(s.notices, Notice{
+				Headline: "Coop kept your AGENTS.md",
+				Reason:   lacks,
+				Action:   "To see them and add them below your own text, run coop init --add-instructions.",
+			})
+		case p.Reason != "":
+			s.notices = append(s.notices, Notice{
+				Headline: "Coop kept your AGENTS.md",
+				Reason:   lacks + " " + p.Reason,
+				Action:   "To see the text to add yourself, run coop init --add-instructions.",
+			})
+		}
 	}
 
 	// One brain, every agent: AGENTS.md is canonical and CLAUDE.md symlinks to it.

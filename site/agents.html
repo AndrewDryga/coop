@@ -968,13 +968,21 @@ git reflog    # if history changed
 <p><code>coop init</code> writes one <code>AGENTS.md</code>, which Antigravity, Codex and Grok read, and links <code>CLAUDE.md</code>
 to it when it sets up Claude. Every agent it sets up gets the same project skills. <code>coop init</code> keeps an instruction file that is a regular file and replaces a symlink that
 points elsewhere.</p>
-<p>A repo that already had its own <code>AGENTS.md</code> keeps it, so the file lacks co:op&#39;s agent contract:
-the task queue, the gate and one commit per task. To add the contract, move your <code>AGENTS.md</code>
-aside and run <code>coop init</code> again:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Instructions code example" tabindex="0"><code class="language-bash">mv AGENTS.md AGENTS.old.md
-coop init
+<p>A repo that already had its own <code>AGENTS.md</code> keeps it, so the file lacks co:op&#39;s instructions for
+agents: where to start, the task queue and one commit per task. To add them, run:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Instructions code example" tabindex="0"><code class="language-bash">coop init --add-instructions
 </code></pre></div>
-<p>Then copy your instructions from <code>AGENTS.old.md</code> into the new <code>AGENTS.md</code>.</p>
+<p>co:op prints the section it would add and asks before it writes. The default answer is no, and a
+no leaves the file as it is. On a yes it appends the section after the last line of your file,
+between <code>&lt;!-- coop:instructions:start --&gt;</code> and <code>&lt;!-- coop:instructions:end --&gt;</code>. Your own text
+keeps every byte, and <code>CLAUDE.md</code> and your Compose files are not touched. Running the command
+again adds nothing. The desktop app offers the same choice on its setup page and shows the file
+before and after.</p>
+<p>co:op does not edit the file when it cannot tell that the addition is safe: <code>AGENTS.md</code> is a link,
+<code>.coopignore</code> hides it, it is larger than 1 MiB, it already has one of the section&#39;s headings, or
+it has a co:op section whose text was edited. The command then changes nothing, says which of
+these it found, and prints the section for you to add yourself. If you save <code>AGENTS.md</code> between
+the preview and your yes, co:op also changes nothing; run the command again to see the new preview.</p>
 <h3 id="instructions-that-follow-you">Instructions that follow you</h3>
 <p>Put instructions for all your repositories in <code>~/.config/coop/agents/INSTRUCTIONS.md</code>, and
 project-specific rules in that repo&#39;s <code>AGENTS.md</code>. For example, <code>INSTRUCTIONS.md</code> can hold your own

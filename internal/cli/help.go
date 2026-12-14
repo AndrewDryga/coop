@@ -2136,6 +2136,9 @@ OPTIONS
 
   --stack asdf          install tools from .tool-versions in the Coop box
 
+  --add-instructions    show Coop's instructions for agents, then ask before
+                        adding them after your own text in AGENTS.md
+
   Without options, Coop detects what it can and asks before initializing Git,
   adding formatting checks, or adding Postgres or Redis.
 
@@ -2145,11 +2148,13 @@ PREVIEW, FOR ANOTHER PROGRAM
   --git-init               with --plan or --apply: create the Git repository
   --pin-tools              with --plan or --apply: add the project's languages
                            to .tool-versions, for the box coop build builds
+  --add-instructions       with --plan or --apply: add Coop's instructions to
+                           AGENTS.md; the plan lists the change
   --check --json           print whether Git, the container runtime and the
                            box image are ready; changes nothing
 
-  Pass the same --agents, --services, --stack, --git-init and --pin-tools to
-  --apply as to --plan.
+  Pass the same --agents, --services, --stack, --git-init, --pin-tools and
+  --add-instructions to --apply as to --plan.
   If the project or the options changed since the plan, --apply writes
   nothing and prints the new plan.`,
 
