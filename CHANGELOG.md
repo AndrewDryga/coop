@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+
 ## 17.1.0
 
 - When the container runtime is slow to list a project's containers, as it can be for a moment after the Mac wakes, the desktop app says so in a sentence. Before, it showed `containers: context deadline exceeded`.
