@@ -205,7 +205,7 @@ A rule has a destination under `to:`, a `protocol:`, and its `ports:` or, for IC
 | `to: {ip: "10.42.8.12"}` / `to: {cidr: "10.42.9.0/24"}` · `protocol: tcp\|udp` · `ports: [...]` | raw TCP or UDP to those IPv4 addresses on those ports | an nftables rule allows the traffic and keeps its own packet and byte counts |
 | `to: {ip: ...}` / `to: {cidr: ...}` · `protocol: icmp` · `types: [echo-request]` | IPv4 ping to those addresses | an nftables rule allows echo requests, and conntrack allows the replies |
 | `to: {service: "db"}` · `protocol: tcp` · `ports: [5432]` | one of this project's Compose services | co:op reads the service container's exact IP address from the runtime at launch |
-| `serve: {ports: [3000]}` in `.agent/project.yaml` | the host browser reaches the box's dev server | Docker publishes the port on the gateway, and the box shares the gateway's network namespace |
+| `serve: {ports: [3000]}` in `.agent/project.yaml` | the host browser, and the project's other filtered boxes, reach the box's dev server | Docker publishes the port on the gateway, and the box shares the gateway's network namespace; the other boxes connect over [a private network](#the-projects-own-dev-server) |
 
 In a filtered run, `COOP_RUN_ARGS` and extra runtime arguments accept only:
 
@@ -611,6 +611,21 @@ running producer's box stays on that consumer's network and accepts its connecti
 restarts. The producer's box joins the network of every consumer approved on this computer,
 whether or not one is running, so a consumer that starts later reaches it without a restart. Each
 network holds a subnet from Docker's address pool until `coop down` removes it.
+
+## The project's own dev server
+
+The project's other boxes reach [its own dev server](box.md#the-dev-server-in-the-projects-other-boxes)
+the same way, with no rule and no approval: the project's own `serve.ports` are the grant. co:op
+makes an internal network for each checkout and network mode. The checkout's boxes join it, and so
+does the box that holds the checkout's stable serve ports, at the fixed address. No other
+project's box, and no fork's, is on it. A filtered box allows the same two things as above: its
+connections to the serve box on the serve ports, and, in the serve box, connections from the other
+boxes on those ports.
+
+A filtered box joins only the network for filtered boxes, and only a filtered serve box joins that
+one. An open dev server runs code the agent can change with no network limits, so a filtered agent
+that could call it could reach whatever that code reaches. A filtered serve box also joins the
+network for open boxes, which gains them nothing they didn't have.
 
 ## TLS ports and localhost
 

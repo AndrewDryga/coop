@@ -920,6 +920,32 @@ Your dev server reloads application code itself; `--watch` doesn't watch the sou
 Under `--watch`, the command gets no terminal input, so Ctrl-C reaches co:op. co:op stops the box
 as `coop stop` does and exits with status 130. The services keep running.
 
+### The dev server in the project's other boxes
+
+While `coop up --serve` runs, the project's other boxes, such as `coop claude`, `coop run`, a
+loop's or an editor session's, reach its dev server at the URL your browser uses, such as
+`http://localhost:42076`. An agent opens the page you see, with the same API calls, and checks its
+changes as the dev server reloads them, instead of starting a second dev server. Each of these
+boxes gets `COOP_SERVE_URL_<port>`, and its instructions say whether the dev server was running
+when the box started. The project needs no `uses:` entry and no approval: co:op forwards only the
+project's own `serve.ports`, and only to the box that holds their host ports, over the kind of
+private network [another project's dev server](#using-another-projects-dev-server) uses.
+
+- The box that holds any of the host ports is the one the others reach. Usually that is the box
+  `coop up --serve` runs, but a box that starts first takes the ports, as
+  [dev servers in your browser](#dev-servers-in-your-browser) says.
+- In another box, `localhost:<box port>`, such as `localhost:3000`, stays that box's own, so a test
+  server there still works. Use the URL in `COOP_SERVE_URL_<port>`.
+- A dev server that starts after the box answers at its URL without a box restart. The box's
+  instructions still say that it wasn't running.
+- A fork's boxes reach the dev server that `coop up --serve` runs in the fork's folder, at the
+  fork's own host ports, never the main checkout's.
+- A filtered box reaches the dev server only when it runs filtered too. A dev server with open
+  networking runs code the agent can change without network limits, so calling it would take a
+  filtered agent past its rules. A box with open networking reaches either.
+- It needs Docker Engine 28 or later. Otherwise the box's instructions say that it can't reach the
+  dev server. A dev server that an older co:op started reaches the other boxes after one restart.
+
 ### Using another project's dev server
 
 One project can use another's dev server, such as a web app that calls an API kept in its own

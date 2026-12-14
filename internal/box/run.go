@@ -2110,18 +2110,22 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	defer releaseServePublish() // after the box is gone, and with it the host ports it bound
 	// uses: variables, and a forwarder per producer port over the pair networks (uses_network.go), so
 	// the box reaches another project's dev server at the localhost URL the host browser uses. The box
-	// joins them below, where each kind of open launch can.
+	// joins them below, where each kind of open launch can. The same networks reach this project's
+	// own dev server in the box that holds its serve ports (own_serve.go).
 	var uses usesLinks
 	var usesBinding *runtime.Docker
+	if cfg.Egress == "open" && !spec.HandshakeOnly && !spec.ControllerJob {
+		uses.own = ownServeFor(spec.Repo, spec.servePorts, stableServePorts(spec.servePlan), false, spec.Serve)
+	}
 	if cfg.Egress == "open" && rt.IsDocker() && !spec.HandshakeOnly && !spec.ControllerJob &&
-		(len(usesEnv.Reach) > 0 || len(stableServePorts(spec.servePlan)) > 0) {
+		(len(usesEnv.Reach) > 0 || len(stableServePorts(spec.servePlan)) > 0 || len(uses.own.reach) > 0) {
 		planCtx, stopPlan := context.WithTimeout(serviceCtx, time.Minute)
 		endpoint, daemon := rt.ComposeBinding()
 		if usesBinding, err = runtime.BindDockerForSetup(planCtx, rt, endpoint, daemon); err != nil {
 			ui.Warn("uses: this box can't reach other projects' dev servers, or serve the projects that use it: %s", ui.SafeInline(firstErrorLine(err)))
 		} else {
 			defer usesBinding.Close()
-			uses = planUsesLinks(planCtx, usesBinding, usesEnv, spec.Repo, stableServePorts(spec.servePlan))
+			uses = planUsesLinks(planCtx, usesBinding, usesEnv, spec.Repo, stableServePorts(spec.servePlan), uses.own)
 			defer uses.release() // once the box has ended, so coop down can remove the networks
 		}
 		stopPlan()

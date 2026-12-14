@@ -129,6 +129,7 @@
 <li class="reference-subsection"><a href="#what-a-compose-file-may-do">What a Compose file may do</a></li>
 <li><a href="#dev-servers-in-your-browser">Dev servers in your browser</a></li>
 <li class="reference-subsection"><a href="#running-the-dev-server-yourself">Running the dev server yourself</a></li>
+<li class="reference-subsection"><a href="#the-dev-server-in-the-projects-other-boxes">The dev server in the project&#39;s other boxes</a></li>
 <li class="reference-subsection"><a href="#using-another-projects-dev-server">Using another project&#39;s dev server</a></li>
 <li><a href="#keeping-the-box-current">Keeping the box current</a></li>
 <li class="reference-subsection"><a href="#a-newer-coop-repairs-its-own-box">A newer co:op repairs its own box</a></li>
@@ -1017,6 +1018,31 @@ with status 0, or that a signal stopped, such as <code>coop stop</code>, starts 
 Your dev server reloads application code itself; <code>--watch</code> doesn&#39;t watch the source.</p>
 <p>Under <code>--watch</code>, the command gets no terminal input, so Ctrl-C reaches co:op. co:op stops the box
 as <code>coop stop</code> does and exits with status 130. The services keep running.</p>
+<h3 id="the-dev-server-in-the-projects-other-boxes">The dev server in the project&#39;s other boxes</h3>
+<p>While <code>coop up --serve</code> runs, the project&#39;s other boxes, such as <code>coop claude</code>, <code>coop run</code>, a
+loop&#39;s or an editor session&#39;s, reach its dev server at the URL your browser uses, such as
+<code>http://localhost:42076</code>. An agent opens the page you see, with the same API calls, and checks its
+changes as the dev server reloads them, instead of starting a second dev server. Each of these
+boxes gets <code>COOP_SERVE_URL_&lt;port&gt;</code>, and its instructions say whether the dev server was running
+when the box started. The project needs no <code>uses:</code> entry and no approval: co:op forwards only the
+project&#39;s own <code>serve.ports</code>, and only to the box that holds their host ports, over the kind of
+private network <a href="#using-another-projects-dev-server">another project&#39;s dev server</a> uses.</p>
+<ul>
+<li>The box that holds any of the host ports is the one the others reach. Usually that is the box
+<code>coop up --serve</code> runs, but a box that starts first takes the ports, as
+<a href="#dev-servers-in-your-browser">dev servers in your browser</a> says.</li>
+<li>In another box, <code>localhost:&lt;box port&gt;</code>, such as <code>localhost:3000</code>, stays that box&#39;s own, so a test
+server there still works. Use the URL in <code>COOP_SERVE_URL_&lt;port&gt;</code>.</li>
+<li>A dev server that starts after the box answers at its URL without a box restart. The box&#39;s
+instructions still say that it wasn&#39;t running.</li>
+<li>A fork&#39;s boxes reach the dev server that <code>coop up --serve</code> runs in the fork&#39;s folder, at the
+fork&#39;s own host ports, never the main checkout&#39;s.</li>
+<li>A filtered box reaches the dev server only when it runs filtered too. A dev server with open
+networking runs code the agent can change without network limits, so calling it would take a
+filtered agent past its rules. A box with open networking reaches either.</li>
+<li>It needs Docker Engine 28 or later. Otherwise the box&#39;s instructions say that it can&#39;t reach the
+dev server. A dev server that an older co:op started reaches the other boxes after one restart.</li>
+</ul>
 <h3 id="using-another-projects-dev-server">Using another project&#39;s dev server</h3>
 <p>One project can use another&#39;s dev server, such as a web app that calls an API kept in its own
 repository. The API project, the producer, names its ports. The web project, the consumer, lists

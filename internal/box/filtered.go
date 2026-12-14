@@ -401,7 +401,8 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 	// The uses: networks exist before the envelope below is read, so their subnets are protected and
 	// the gateway's uses: routes are the only way across them.
 	if !spec.HandshakeOnly && !spec.ControllerJob {
-		f.uses = planUsesLinks(ctx, docker, spec.usesEnv, spec.Repo, stableServePorts(f.servePlan))
+		served := stableServePorts(f.servePlan)
+		f.uses = planUsesLinks(ctx, docker, spec.usesEnv, spec.Repo, served, ownServeFor(spec.Repo, spec.servePorts, served, true, spec.Serve))
 		var forwards []string
 		f.usesEnv, forwards = usesRunArgs(spec.usesEnv, f.uses)
 		if len(forwards) > 0 {

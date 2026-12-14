@@ -1,8 +1,8 @@
 ---
 name: uses
-description: how uses: resolves another project's dev server on the host, where its per-machine state lives, and what coop approve records for it
+description: how uses: resolves another project's dev server on the host, where its per-machine state lives, what coop approve records for it, and how a project's other boxes reach its own serve box
 subsystem: box/services
-sources: [internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go, internal/box/uses_network.go, internal/networkgateway/uses_routes.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/filesystem_execution.go, internal/box/project_mcp.go, internal/box/fork_approvals.go]
+sources: [internal/box/own_serve.go, internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go, internal/box/uses_network.go, internal/networkgateway/uses_routes.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/filesystem_execution.go, internal/box/project_mcp.go, internal/box/fork_approvals.go]
 updated: 2026-12-14
 ---
 `uses:` (consumer) and named `serve.ports` / `provides:` (producer) are parsed in
@@ -106,6 +106,30 @@ A producer already running when the consumer was approved is not on the network;
 warns to restart it. Withdrawal works the same way: a running producer keeps its networks and
 accepts until it restarts. The producer joins every approved consumer's network, running or not.
 
+Own dev server (`internal/box/own_serve.go`, task 2026-12-14-let-a-project-s-other-boxes-reach-its-own-runnin):
+the box holding any of the checkout's stable serve ports is an implicit producer for the same
+checkout's other boxes, with no `uses:` entry or approval. `ownServeFor(spec.Repo, spec.servePorts,
+stableServePorts(plan), filtered, spec.Serve)` gives a box that holds none of them `reach` = every
+declared serve port at `project.HostPort(spec.Repo, port)` (the workspace, not policyRepo, so a fork
+reaches its own serve box, as the publish side hashes). It rides `planUsesLinks` as a nameless
+`usesConsumerLink` (planned first, so `MaxUsesRoutes` counts it), so routes, forwards, joins and
+`verifyJoined` are the uses: ones; `usesJoin.serve`, not an empty dependency, marks the serving
+join. The network's consumer key is `ownServeConsumer(repo, filtered)` = repo + NUL +
+`serve-open`/`serve-filtered`: no path, so no approval names it, and `coop down` still finds it by
+the producer label. `running` = the fixed address is a member at plan time; the note
+(`ownServe.note`) is static, and a later serve box joins at the fixed address so the URL answers
+without a box restart. `COOP_SERVE_URL_<port>` is added only for `!spec.Serve` boxes (a serve plan
+already sets it). A plan failure warns nothing on the consumer side (Docker < 28 would warn at every
+launch); the note says it can't reach. `localhost:<box port>` is deliberately NOT forwarded: it
+would take the port from a test server the agent starts and needs a second "does this box serve it"
+rule. Abuse case considered: a filtered agent edits code that an OPEN serve box (`coop up --serve
+--egress open`) runs and calls it, so its own code runs with no network limits. Hence one network
+per mode: a filtered box joins only `serve-filtered`, which only a filtered serve box joins
+(`ownServeModes`); a filtered serve box also joins `serve-open`. Other cases: another project's box
+is never on the network (keyed by this checkout's path), only the declared serve ports are routed
+(the filtered gateway's `validUsesRoutes` still bounds both lists), and no `-p` or host address is
+added.
+
 Loops and sessions: `ResolveUsesEnvironment` takes the run's `ExecutionKind`; anything but "",
 interactive and fork-interactive is a loop, review or editor session (`loopOrSession`). Box runs
 never start producers, so `in_loops: shared` needs nothing more than the down note. `private` is
@@ -115,6 +139,8 @@ under `uses` on every workspace (forkctl `usesValues`), only when `services` is 
 runs git on each producer.
 
 ## Changelog
+- 2026-12-14 — a project's other boxes reach its own serve box over a per-checkout, per-mode network
+  (own_serve.go); the abuse case and why localhost:<box port> stays local.
 - 2026-12-14 — a new fork copies the parent's uses state record (overrides, grants,
   ports_approved, mcp digest; not started) at creation; fork removal deletes it
   (2026-12-14-give-a-new-fork-the-parent-s-uses-and-mcp-approv).

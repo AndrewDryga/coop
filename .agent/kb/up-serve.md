@@ -14,7 +14,9 @@ which turns off the host URLs `coop up` prints, and an offline box starts none. 
 a Compose file is no refusal for `--serve` (`upServices(..., serving=true)` returns 0). When a
 consumer's `coop up` started this one for `uses:`, `COOP_USES_LAUNCHED` names a file that
 `runInBoxMode` creates at the box's launch (`usesReportLaunch` on `OnRuntimeLaunch`): the consumer's
-ready timeout starts there (uses card).
+ready timeout starts there (uses card). The box holding the stable serve ports also joins this
+checkout's own serve network(s), so the project's other boxes reach it at the host URL; nothing in
+`up_serve.go` does that, it comes from `planUsesLinks` in every launch (uses card, own dev server).
 
 `--watch` supervises child processes of the same binary, as `cmdACPSupervise` does for `coop acp`:
 `coop run -- <argv>` and, in an open project after a build-input change, `coop build --egress
@@ -35,5 +37,6 @@ the next change; anything else is a crash, restarted after 1 s doubling to 30 s,
 `serveStableRun`. A gateway liveness end exits 1, so it is restarted like a crash.
 
 ## Changelog
+- 2026-12-14 — the serve box serves the project's other boxes over its own serve network(s).
 - 2026-12-14 — the launch file a uses: consumer's ready timeout starts from.
 - 2026-12-12 — created with the coop up --serve and --watch commits; verified against the sources.

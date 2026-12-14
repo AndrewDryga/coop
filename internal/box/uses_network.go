@@ -204,10 +204,11 @@ type usesLinks struct {
 	consumes []usesConsumerLink
 	serves   []usesServedLink
 	locks    []*os.File
+	own      ownServe // this project's own dev server (own_serve.go)
 }
 
 type usesConsumerLink struct {
-	name    string
+	name    string // the dependency; none for this project's own dev server
 	network usesNetwork
 	ports   []UsePort
 }
@@ -229,10 +230,12 @@ func (l usesLinks) release() {
 // planUsesLinks makes the networks this box joins: one to each producer env reaches, and, when
 // this box serves ports on their stable host ports itself (served), so it is the dev server the
 // host browser reaches, one to each consumer whose approval maps them. producer is this box's own
-// checkout. A network it cannot make is a warning: the box starts without that reach, as it does
-// when uses: cannot resolve. The caller releases the links once the box has ended.
-func planUsesLinks(ctx context.Context, d usesDocker, env UsesEnvironment, producer string, served []int) usesLinks {
-	var links usesLinks
+// checkout. own is its side of its project's own dev server: the network to the serve box it
+// reaches, or, in the serve box, the networks of the project's other boxes. A network it cannot
+// make is a warning: the box starts without that reach, as it does when uses: cannot resolve. The
+// caller releases the links once the box has ended.
+func planUsesLinks(ctx context.Context, d usesDocker, env UsesEnvironment, producer string, served []int, own ownServe) usesLinks {
+	links := usesLinks{own: own}
 	ensure := func(consumer, producer string) (usesNetwork, error) {
 		lock, err := usesLock(ctx, usesNetworkName(consumer, producer), false, true)
 		if err != nil {
@@ -245,6 +248,17 @@ func planUsesLinks(ctx context.Context, d usesDocker, env UsesEnvironment, produ
 		}
 		links.locks = append(links.locks, lock)
 		return network, nil
+	}
+	// The project's own dev server comes first, so the uses: limit below counts it. Only the agent's
+	// note says when it can't be reached: a warning would repeat at every launch of a project with
+	// serve ports on a Docker older than 28.
+	if len(own.reach) > 0 {
+		if network, err := ensure(ownServeConsumer(producer, own.filtered), producer); err == nil {
+			links.consumes = append(links.consumes, usesConsumerLink{network: network, ports: own.reach})
+			links.own.reached = true
+			members, err := d.NetworkMembers(ctx, network.name)
+			links.own.running = err == nil && slices.Contains(slices.Collect(maps.Values(members)), network.producer())
+		}
 	}
 	for _, reach := range env.Reach {
 		if len(links.consumes) == networkgateway.MaxUsesRoutes {
@@ -266,6 +280,14 @@ func planUsesLinks(ctx context.Context, d usesDocker, env UsesEnvironment, produ
 	}
 	if len(served) == 0 {
 		return links
+	}
+	for _, filtered := range ownServeModes(own.filtered) {
+		network, err := ensure(ownServeConsumer(producer, filtered), producer)
+		if err != nil {
+			ui.Warn("serve: this project's other boxes can't reach this box: %s", ui.SafeInline(firstErrorLine(err)))
+			break
+		}
+		links.serves = append(links.serves, usesServedLink{network: network, ports: served})
 	}
 	consumers, err := usesConsumersOf(producer)
 	if err != nil {
@@ -302,21 +324,29 @@ func planUsesLinks(ctx context.Context, d usesDocker, env UsesEnvironment, produ
 func (l usesLinks) attach(connect func(network string, address netip.Addr, aliases ...string) error) []error {
 	var failed []error
 	for _, join := range l.joins() {
-		if join.dependency == "" {
+		switch {
+		case join.serve:
 			if err := connect(join.network.name, join.network.producer(), usesProducerAlias); err != nil {
-				failed = append(failed, fmt.Errorf("uses: a project that uses this one can't reach this box: network %s: %w", join.network.name, err))
+				failed = append(failed, fmt.Errorf("uses: a project that uses this one, or this project's other boxes, can't reach this box: network %s: %w", join.network.name, err))
 			}
-		} else if err := connect(join.network.name, netip.Addr{}); err != nil {
-			failed = append(failed, fmt.Errorf("uses.%s: this box can't reach its dev server: network %s: %w", join.dependency, join.network.name, err))
+		case join.dependency == "":
+			if err := connect(join.network.name, netip.Addr{}); err != nil {
+				failed = append(failed, fmt.Errorf("serve: this box can't reach this project's dev server: network %s: %w", join.network.name, err))
+			}
+		default:
+			if err := connect(join.network.name, netip.Addr{}); err != nil {
+				failed = append(failed, fmt.Errorf("uses.%s: this box can't reach its dev server: network %s: %w", join.dependency, join.network.name, err))
+			}
 		}
 	}
 	return failed
 }
 
-// usesJoin is one network a box joins: to reach the dependency it names, or, with none, to serve
-// the consumer at the producer's fixed address.
+// usesJoin is one network a box joins: to serve its consumers at the producer's fixed address, or
+// to reach the dependency it names (none: this project's own dev server).
 type usesJoin struct {
 	network    usesNetwork
+	serve      bool
 	dependency string
 }
 
@@ -328,7 +358,7 @@ func (l usesLinks) joins() []usesJoin {
 	for _, link := range l.serves {
 		if !seen[link.network.name] {
 			seen[link.network.name] = true
-			out = append(out, usesJoin{network: link.network})
+			out = append(out, usesJoin{network: link.network, serve: true})
 		}
 	}
 	for _, link := range l.consumes {
@@ -379,7 +409,7 @@ func (l usesLinks) verifyJoined(ctx context.Context, d usesJoined, id string) er
 			return err
 		}
 		address, joined := members[id]
-		if !joined || !join.network.subnet.Contains(address) || join.dependency == "" && address != join.network.producer() {
+		if !joined || !join.network.subnet.Contains(address) || join.serve && address != join.network.producer() {
 			return fmt.Errorf("this box is not on network %s at an address it planned", join.network.name)
 		}
 	}
@@ -500,7 +530,9 @@ func (l usesLinks) forwards() []string {
 func (l usesLinks) reached() []string {
 	var names []string
 	for _, link := range l.consumes {
-		names = append(names, link.name)
+		if link.name != "" {
+			names = append(names, link.name)
+		}
 	}
 	return names
 }

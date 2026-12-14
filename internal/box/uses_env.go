@@ -103,19 +103,22 @@ func firstErrorLine(err error) string {
 	return line
 }
 
-// usesRunArgs are the docker run arguments for a box: each variable. forwards are the COOP_FORWARD
-// entries for the producers it reaches, which the caller joins with the services' own, so
-// localhost:<port> in the box reaches the producer at the URL the host browser uses.
+// usesRunArgs are the docker run arguments for a box: each variable, and the URLs of its project's
+// own dev server. forwards are the COOP_FORWARD entries for the producers it reaches, which the
+// caller joins with the services' own, so localhost:<port> in the box reaches the producer at the
+// URL the host browser uses.
 func usesRunArgs(env UsesEnvironment, links usesLinks) (args, forwards []string) {
 	for _, name := range slices.Sorted(maps.Keys(env.Env)) {
 		args = append(args, "-e", name+"="+env.Env[name])
 	}
-	return args, links.forwards()
+	return append(args, links.own.env()...), links.forwards()
 }
 
-// usesNote tells the agent which dependencies are down, and which ones this box can't reach.
+// usesNote tells the agent whether its project's own dev server runs, which dependencies are down,
+// and which ones this box can't reach.
 func usesNote(env UsesEnvironment, links usesLinks) string {
 	var b strings.Builder
+	b.WriteString(links.own.note())
 	if len(env.Down) > 0 {
 		fmt.Fprintf(&b, "\nThese projects' dev servers, from uses: in .agent/project.yaml, are not running: %s. "+
 			"Their variables are set, but their URLs will not answer until someone starts them on the host.\n", strings.Join(env.Down, ", "))
