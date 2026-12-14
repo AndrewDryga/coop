@@ -1,0 +1,209 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/tasks"
+)
+
+const workerNote = "Put my name on the line of shared.txt, with no conflict."
+
+func reviewForkForTest(t *testing.T, a *app, args ...string) (int, string, error) {
+	t.Helper()
+	var code int
+	var err error
+	var stdout string
+	captureStderr(t, func() {
+		stdout = captureStdout(t, func() { code, err = a.forkctl().ForkReview(args) })
+	})
+	return code, stdout, err
+}
+
+// reviewedJSON is the part of coop fork review --json that says what was reviewed.
+type reviewedJSON struct {
+	Notes []struct {
+		Notes        string
+		BeforeRebase bool `json:"before_rebase"`
+	}
+	Reviewed *struct {
+		Round      uint64
+		Commit     string
+		ForkCommit string `json:"unreviewed_fork_commit"`
+		Rebase     *struct {
+			FromRound uint64 `json:"from_round"`
+			Onto      string
+			Branch    string
+			Checks    string `json:"reported_checks"`
+		}
+	}
+	Checks struct{ State string }
+}
+
+func reviewJSONForTest(t *testing.T, a *app, args ...string) reviewedJSON {
+	t.Helper()
+	code, out, err := reviewForkForTest(t, a, append(args, "--json")...)
+	var doc reviewedJSON
+	if err != nil || code != 0 || json.Unmarshal([]byte(out), &doc) != nil {
+		t.Fatalf("coop fork review %v --json = (%d, %v)\n%s", args, code, err, out)
+	}
+	return doc
+}
+
+// betaLog is the log.md of beta's one reviewed task, in the fork's copy of the queue.
+func betaLog(t *testing.T, repo string) string {
+	t.Helper()
+	reviewed, err := tasks.ForkReviewedTasks(repo, "beta")
+	if err != nil || len(reviewed) != 1 {
+		t.Fatalf("beta's reviewed tasks = %+v, %v; want one", reviewed, err)
+	}
+	log, err := os.ReadFile(filepath.Join(reviewed[0].Item.Dir, "log.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(log)
+}
+
+// A worker's notes say what it did for its task. After a conflict the reviewed commit is a rebase of
+// that work, which the notes know nothing of: they said "no conflict" beside a commit that resolved
+// one. The review names the commit and round that passed, says the round is a rebase and what the
+// rebase pass reported checking, and marks the notes as written for the round before it. Before the
+// rebased commit is reviewed it says that commit is not reviewed. The notes themselves never change.
+func TestForkReviewTellsTheWorkersNotesFromTheRebasedRound(t *testing.T) {
+	f := setUpConflictingForksWith(t, sharedFilePasses{note: workerNote, reportChecks: true})
+	repo, a := f.repo, f.a
+	log := betaLog(t, repo)
+	short := func(id string) string { return id[:7] }
+	const rebaseLabel = "before the rebase"
+
+	// The merge conflicted and nothing is rebased yet: round one is the reviewed commit.
+	code, out, err := reviewForkForTest(t, a, "beta", "--stat")
+	if err != nil || code != 0 {
+		t.Fatalf("review of the conflicting fork = (%d, %v)\n%s", code, err, out)
+	}
+	for _, want := range []string{"Reviewed commit\n  " + short(f.reviewed.Head) + " passed review round 1\n", "Agent's notes\n", workerNote} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the review before the rebase does not say %q:\n%s", want, out)
+		}
+	}
+	for _, not := range []string{"rebased onto", rebaseLabel, "is not reviewed", "Rebase checks"} {
+		if strings.Contains(out, not) {
+			t.Errorf("the review before any rebase says %q:\n%s", not, out)
+		}
+	}
+	if doc := reviewJSONForTest(t, a, "beta", "--stat"); doc.Reviewed == nil || doc.Reviewed.Round != 1 || doc.Reviewed.Commit != f.reviewed.Head ||
+		doc.Reviewed.Rebase != nil || doc.Reviewed.ForkCommit != "" || len(doc.Notes) != 1 || doc.Notes[0].BeforeRebase {
+		t.Errorf("review --json before the rebase = %+v", doc)
+	}
+
+	// The rebase is made and its box dies: the rebased commit waits for its review.
+	f.passes.attempts = []rebaseAttempt{rebaseThenCrash}
+	if code, out, err := f.loop(t); code == 0 {
+		t.Fatalf("loop whose rebase pass died = (%d, %v)\n%s", code, err, out)
+	}
+	pending := forkspace.GitOut(f.ws, "rev-parse", "HEAD")
+	code, out, err = reviewForkForTest(t, a, "beta", "--stat")
+	if err != nil || code != 0 {
+		t.Fatalf("review of the unreviewed rebase = (%d, %v)\n%s", code, err, out)
+	}
+	for _, want := range []string{short(f.reviewed.Head) + " passed review round 1\n", "  Fork commit " + short(pending) + " is not reviewed\n", workerNote} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the review of an unreviewed rebase does not say %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "Round 2") || strings.Contains(out, rebaseLabel) {
+		t.Errorf("the review calls a rebase no review passed a round:\n%s", out)
+	}
+	if doc := reviewJSONForTest(t, a, "beta", "--stat"); doc.Reviewed == nil || doc.Reviewed.ForkCommit != pending || doc.Reviewed.Rebase != nil {
+		t.Errorf("review --json of the unreviewed rebase = %+v", doc)
+	}
+
+	// The loop reviews the rebased commit as round two.
+	if code, out, err := f.loop(t); code != 0 || err != nil {
+		t.Fatalf("loop on the rebased fork = (%d, %v)\n%s", code, err, out)
+	}
+	rebased := forkspace.GitOut(f.ws, "rev-parse", "HEAD")
+	for _, args := range [][]string{{"beta", "--stat"}, {"beta", "--stat", "--gate"}, {"beta"}} {
+		code, out, err := reviewForkForTest(t, a, args...)
+		if err != nil || code != 0 {
+			t.Fatalf("coop fork review %v = (%d, %v)\n%s", args, code, err, out)
+		}
+		for _, want := range []string{
+			"Reviewed commit\n  " + short(rebased) + " passed review round 2\n",
+			"  Round 2 is round 1 rebased onto main at " + short(f.parent) + "\n",
+			"  Rebase checks the agent reported for " + short(rebased) + ":\n    " + rebaseCheckReport + "\n",
+			"(written for round 1, before the rebase):\n    " + workerNote + "\n",
+			"No project checks are configured",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("coop fork review %v does not say %q:\n%s", args, want, out)
+			}
+		}
+		if strings.Contains(out, "is not reviewed") || strings.Contains(out, "Project checks passed") {
+			t.Errorf("coop fork review %v of the reviewed rebase:\n%s", args, out)
+		}
+	}
+	doc := reviewJSONForTest(t, a, "beta", "--stat", "--gate")
+	if r := doc.Reviewed; r == nil || r.Round != 2 || r.Commit != rebased || r.ForkCommit != "" || r.Rebase == nil ||
+		r.Rebase.FromRound != 1 || r.Rebase.Onto != f.parent || r.Rebase.Branch != "main" || r.Rebase.Checks != rebaseCheckReport {
+		t.Errorf("review --json of the reviewed rebase: reviewed = %+v", r)
+	}
+	if len(doc.Notes) != 1 || !doc.Notes[0].BeforeRebase || doc.Notes[0].Notes != workerNote || doc.Checks.State != "not_configured" {
+		t.Errorf("review --json of the reviewed rebase: notes %+v, checks %q", doc.Notes, doc.Checks.State)
+	}
+	if got := betaLog(t, repo); got != log {
+		t.Errorf("the task's log.md changed:\n%s\nwas:\n%s", got, log)
+	}
+}
+
+// What the records do not hold is said, never filled in. A rebase pass that reported no checks reads
+// as none. A round repaired after its rebase has a new commit no rebase pass checked, and its task's
+// record was written to since, so its notes are no longer marked as older than the rebase.
+func TestForkReviewSaysWhatTheRebaseRecordsDoNotHold(t *testing.T) {
+	t.Run("no reported checks", func(t *testing.T) {
+		f := setUpConflictingForksWith(t, sharedFilePasses{note: workerNote})
+		f.passes.attempts = []rebaseAttempt{rebaseAndResolve}
+		if code, out, err := f.loop(t); code != 0 || err != nil {
+			t.Fatalf("loop = (%d, %v)\n%s", code, err, out)
+		}
+		rebased := forkspace.GitOut(f.ws, "rev-parse", "HEAD")
+		code, out, err := reviewForkForTest(t, f.a, "beta", "--stat")
+		if err != nil || code != 0 || !strings.Contains(out, "  Rebase checks the agent reported for "+rebased[:7]+": none\n") ||
+			!strings.Contains(out, "(written for round 1, before the rebase):") {
+			t.Fatalf("review = (%d, %v)\n%s", code, err, out)
+		}
+		if doc := reviewJSONForTest(t, f.a, "beta", "--stat"); doc.Reviewed == nil || doc.Reviewed.Rebase == nil || doc.Reviewed.Rebase.Checks != "" {
+			t.Errorf("review --json = %+v; want a rebase with no reported checks", doc.Reviewed)
+		}
+	})
+	t.Run("repaired after the rebase", func(t *testing.T) {
+		f := setUpConflictingForksWith(t, sharedFilePasses{note: workerNote, reportChecks: true})
+		f.passes.attempts = []rebaseAttempt{rebaseAndResolve}
+		f.passes.findings = [][]tasks.ForkCandidateFinding{{{TaskID: f.second, Gate: "review", Finding: "the resolution needs a test"}}}
+		for range 3 {
+			if code, _, err := f.loop(t); code == 0 && err == nil {
+				break
+			}
+		}
+		repaired := forkspace.GitOut(f.ws, "rev-parse", "HEAD")
+		code, out, err := reviewForkForTest(t, f.a, "beta", "--stat")
+		if err != nil || code != 0 {
+			t.Fatalf("review = (%d, %v)\n%s", code, err, out)
+		}
+		for _, want := range []string{
+			repaired[:7] + " passed review round 2\n", "  Round 2 is round 1 rebased onto main at " + f.parent[:7] + "\n",
+			"  Rebase checks the agent reported for " + repaired[:7] + ": none\n",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("the review of the repaired round does not say %q:\n%s", want, out)
+			}
+		}
+		if strings.Contains(out, "before the rebase") || strings.Contains(out, rebaseCheckReport) {
+			t.Errorf("the review dates a record written after the rebase before it, or shows another commit's checks:\n%s", out)
+		}
+	})
+}

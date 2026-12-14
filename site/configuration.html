@@ -1054,7 +1054,11 @@ its own state folder, outside the fork, and removes it with the fork.</p>
 </tr>
 <tr>
 <td><code>notes</code></td>
-<td>The agent&#39;s notes for each task: <code>task_<wbr/>id</code>, <code>title</code>, <code>notes</code>. The agent wrote them.</td>
+<td>The agent&#39;s notes for each task: <code>task_<wbr/>id</code>, <code>title</code>, <code>notes</code>. The agent wrote them. <code>before_<wbr/>rebase</code> is true when the task&#39;s record is unchanged since the round before the rebase in <code>reviewed</code>.</td>
+</tr>
+<tr>
+<td><code>reviewed</code></td>
+<td>The round that last passed review: <code>round</code> and <code>commit</code>. <code>unreviewed_<wbr/>fork_<wbr/>commit</code> is the fork&#39;s commit when it is another one. <code>rebase</code> is present when that round is the round before it rebased onto your branch: <code>from_<wbr/>round</code>, <code>onto</code> (the commit of your branch), <code>branch</code> and <code>reported_<wbr/>checks</code>, what the agent reported checking on <code>commit</code>, empty when it reported nothing. co:op did not run those checks. Absent when no round passed review.</td>
 </tr>
 <tr>
 <td><code>tasks</code></td>

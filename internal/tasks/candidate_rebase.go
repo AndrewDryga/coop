@@ -113,7 +113,20 @@ func openForkCandidateRebase(repo string, manifest forkCandidateManifest) (*fork
 	if manifest.Current == nil || manifest.Phase == forkCandidateLanded || manifest.Phase == forkCandidateDiscarded {
 		return nil, nil
 	}
-	data, exists, err := readForkControlFile(forkspace.ByPath{}, forkCandidateRebasePath(repo, manifest.Fork), "fork candidate rebase request", forkCandidateLimit)
+	rebase, err := readForkCandidateRebaseFile(repo, manifest.Fork)
+	if err != nil || rebase == nil || rebase.CandidateID != manifest.Current.ID {
+		return nil, err
+	}
+	if rebase.Cause == RebaseCauseReviewConflict && !reviewConflictHolds(repo, manifest, *rebase) {
+		return nil, nil
+	}
+	return rebase, nil
+}
+
+// readForkCandidateRebaseFile returns the fork's last rebase request, open or closed, or nil when it
+// has none. A malformed request refuses rather than reading as none.
+func readForkCandidateRebaseFile(repo string, identity forkspace.Identity) (*forkCandidateRebase, error) {
+	data, exists, err := readForkControlFile(forkspace.ByPath{}, forkCandidateRebasePath(repo, identity), "fork candidate rebase request", forkCandidateLimit)
 	if err != nil || !exists {
 		return nil, err
 	}
@@ -121,16 +134,76 @@ func openForkCandidateRebase(repo string, manifest forkCandidateManifest) (*fork
 	if err := decodeStrictTaskJSON(bytes.NewReader(data), &rebase, "fork candidate rebase request"); err != nil {
 		return nil, err
 	}
-	if !validRebaseRequest(rebase, manifest.Fork) {
+	if !validRebaseRequest(rebase, identity) {
 		return nil, errors.New("invalid fork candidate rebase request")
 	}
-	if rebase.CandidateID != manifest.Current.ID {
-		return nil, nil
-	}
-	if rebase.Cause == RebaseCauseReviewConflict && !reviewConflictHolds(repo, manifest, rebase) {
-		return nil, nil
-	}
 	return &rebase, nil
+}
+
+// ForkReviewedRound is the round of a fork that last passed its review, as Coop's records name it.
+type ForkReviewedRound struct {
+	Round uint64
+	Head  string
+	// Rebase is set when this round is the round before it rebased onto the parent.
+	Rebase *ForkRoundRebase
+}
+
+// ForkRoundRebase is what the records hold of the rebase that made a reviewed round.
+type ForkRoundRebase struct {
+	FromRound    uint64 // the round that was rebased
+	Onto, Branch string // the parent commit it was rebased onto, and the parent's branch
+	// Checks is what the loop's rebase or check pass reported checking on exactly this round's tree,
+	// "" when no pass reported for it. The agent claims them; Coop did not run them.
+	Checks string
+	// Unchanged holds the tasks whose record in the fork, its log.md included, is byte for byte what
+	// the round before the rebase reviewed: nothing in it was written during or after the rebase.
+	Unchanged map[string]bool
+}
+
+// ReadForkReviewedRound returns the fork's current reviewed round, and its rebase when the records
+// show the round is one: the fork's last rebase request names the round it superseded, and its
+// commits build on the request's parent commit and no longer on that round's. It reads the manifest,
+// the round and its direct predecessor only. A landed or discarded fork has none.
+func ReadForkReviewedRound(repo string, identity forkspace.Identity) (ForkReviewedRound, bool, error) {
+	state, exists, err := readForkCandidateState(repo, identity)
+	if err != nil || !exists || state.manifest.Current == nil || !forkCandidateManifestActive(*state.manifest) {
+		return ForkReviewedRound{}, false, err
+	}
+	record, err := readForkCandidateRound(repo, identity, *state.manifest.Current)
+	if err != nil {
+		return ForkReviewedRound{}, false, err
+	}
+	round := ForkReviewedRound{Round: record.Round, Head: record.Candidate.Head}
+	request, err := readForkCandidateRebaseFile(repo, identity)
+	if err != nil || request == nil || record.Round < 2 || request.CandidateID != record.Supersedes || IsolatedRebaseCause(request.Cause) {
+		return round, err == nil, err
+	}
+	before, err := readForkCandidateRound(repo, identity, forkCandidateRef{Round: record.Round - 1, ID: record.Supersedes})
+	if err != nil {
+		return ForkReviewedRound{}, false, err
+	}
+	workspace := forkspace.Workspace(repo, identity.Name)
+	if _, err := forkspace.GitOutErr(workspace, "merge-base", "--is-ancestor", request.Onto, round.Head); err != nil {
+		return round, true, nil
+	}
+	if _, err := forkspace.GitOutErr(workspace, "merge-base", "--is-ancestor", before.Candidate.Head, round.Head); err == nil {
+		return round, true, nil // new commits on top of the reviewed ones, not a rebase of them
+	}
+	rebase := ForkRoundRebase{FromRound: before.Round, Onto: request.Onto, Branch: request.Branch, Unchanged: map[string]bool{}}
+	if request.VerifiedTree == record.Candidate.Tree {
+		rebase.Checks = request.Verification // checks of any other tree are not this round's
+	}
+	was := make(map[string]string, len(before.Candidate.Assignments))
+	for _, assignment := range before.Candidate.Assignments {
+		was[assignment.Index.AssignmentID] = assignment.ProjectionDigest
+	}
+	for _, assignment := range record.Candidate.Assignments {
+		if was[assignment.Index.AssignmentID] == assignment.ProjectionDigest {
+			rebase.Unchanged[assignment.Index.Task.Ref.ID] = true
+		}
+	}
+	round.Rebase = &rebase
+	return round, true, nil
 }
 
 // reviewConflictHolds reports whether a review's conflict is still about the commits it was found

@@ -235,7 +235,21 @@ rebase is in progress (mid-rebase HEAD is detached, so a reset would leave the b
 `GoBackLabel` then warns on the row that the abort drops uncommitted conflict resolutions, which no
 reflog keeps.
 
+`coop fork review` reads the same records to say what was reviewed (`tasks.ReadForkReviewedRound`,
+the dossier's "Reviewed commit" rows and `reviewed` in --json): the current round's commit and
+number, and the fork's commit when it is another one. The round is shown as a rebase only when the
+closed request file names the round it superseded and its commits build on the request's `onto` and
+no longer on that round's head; the request's checks are shown only for the round's exact tree. A
+task's notes are marked as older than the rebase only when its projection digest is the one the
+round before reviewed, never from the log's text or a file time. A rework after the rebase changes
+that digest (Coop writes the finding into the log) and the tree, so both read as not known. Only the
+direct predecessor is read: a later round on top of a rebased one shows neither.
+
 ## Changelog
+- 2026-12-14 — after a conflict the review showed the worker's first notes ("no conflict") beside
+  the rebased commit with nothing to tell them apart; it now names the reviewed commit and round,
+  the rebase and its reported checks, and marks notes the records date before the rebase (task
+  2026-12-13-distinguish-earlier-agent-notes-from-the-reviewe).
 - 2026-12-14 — a gated review that found a conflict told nobody: only a refused merge wrote the
   rebase request, so ls and the loop still said "ready to merge". The review now writes it with the
   `review-conflict` cause, valid only for the exact fork and parent commits it rebased.

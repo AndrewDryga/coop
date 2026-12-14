@@ -535,8 +535,15 @@ Project checks will run when you merge.
 <p>The summary has:</p>
 <ul>
 <li>the commits</li>
+<li>the reviewed commit, for a fork whose loop reviewed its tasks: the commit that passed review and
+its round. A fork commit that is not that one is listed as not reviewed. After a
+<a href="#when-forks-conflict">conflict</a>, the round is a rebase of the one before it: the summary names
+the commit of your branch it was rebased onto and the checks the agent reported for the rebased
+commit, or <code>none</code>. co:op did not run those checks.</li>
 <li>the agent&#39;s notes, labeled as the agent&#39;s own account of its work: the last 12 lines of each
-task&#39;s <code>log.md</code>, under the task&#39;s title. A task with no notes is left out.</li>
+task&#39;s <code>log.md</code>, under the task&#39;s title. A task with no notes is left out. Notes of a task whose
+record is unchanged since the round before a rebase are marked
+<code>written for round 1, before the rebase</code>: they do not describe how the conflict was resolved.</li>
 <li>what the merge policy flags, from the same scan that <code>coop fork merge</code> runs</li>
 <li>the changed files: config and instructions first, then code ordered by the number of changed
 lines, then tests and docs</li>

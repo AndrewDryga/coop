@@ -476,7 +476,8 @@ its own state folder, outside the fork, and removes it with the fork.
 | `commits` | The fork's own commits, each with `id` and `subject`. |
 | `insertions`, `deletions` | The size of the change. |
 | `files` | Each changed file: `status` (`A`, `M`, `D`, `R`…), `path`, `group` (`config`, `code`, `tests` or `docs`), and `insertions` and `deletions` unless it is binary. |
-| `notes` | The agent's notes for each task: `task_id`, `title`, `notes`. The agent wrote them. |
+| `notes` | The agent's notes for each task: `task_id`, `title`, `notes`. The agent wrote them. `before_rebase` is true when the task's record is unchanged since the round before the rebase in `reviewed`. |
+| `reviewed` | The round that last passed review: `round` and `commit`. `unreviewed_fork_commit` is the fork's commit when it is another one. `rebase` is present when that round is the round before it rebased onto your branch: `from_round`, `onto` (the commit of your branch), `branch` and `reported_checks`, what the agent reported checking on `commit`, empty when it reported nothing. co:op did not run those checks. Absent when no round passed review. |
 | `tasks` | Each done task of the work: `task_id`, `title`, `dir` (its folder in the fork's copy of the queue), `screenshots` (relative to `dir/screenshots`) and `artifacts` (relative to `dir/artifacts`). |
 | `attention` | `merge_blocked`: what the merge policy refuses. `review`: files to read before running commands that use them, with `path` and `reason`. |
 | `uncommitted` | The fork has work its commits leave out. |

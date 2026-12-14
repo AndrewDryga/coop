@@ -539,6 +539,10 @@ type forkBrief struct {
 	commits    []briefCommit
 	ins, del   int
 	notes      []tasks.ForkTaskNote
+	// round is the round that last passed review, nil when the fork has none; unreviewed is the
+	// fork's commit when it is not that round's.
+	round      *tasks.ForkReviewedRound
+	unreviewed string
 	tasks      []tasks.ForkReviewedTask
 	blocked    []string // findings of the merge policy, which blocks the merge
 	review     []briefFinding
@@ -578,6 +582,20 @@ func readForkBrief(repo, authority, into, commits, name, ref string, gate forkRe
 	if b.tasks, err = tasks.ForkReviewedTasks(authority, name); err != nil {
 		return b, err
 	}
+	if identity, ok, err := forkspace.ReadGeneration(authority, name); err != nil {
+		return b, err
+	} else if ok {
+		round, reviewed, err := tasks.ReadForkReviewedRound(authority, identity)
+		if err != nil {
+			return b, err
+		}
+		if reviewed {
+			b.round = &round
+			if head := forkspace.GitOut(forkspace.Workspace(authority, name), "rev-parse", "HEAD"); head != round.Head {
+				b.unreviewed = head
+			}
+		}
+	}
 	b.hasChanges = len(changes) != 0
 	if b.hasChanges { // the sections below are diff-derived; an empty diff has nothing to map
 		// The SAME scan `coop fork merge` enforces — surfaced here so findings appear at review,
@@ -594,6 +612,20 @@ func readForkBrief(repo, authority, into, commits, name, ref string, gate forkRe
 		b.sections = classifyChanged(changes, counts)
 	}
 	return b, nil
+}
+
+// notesBeforeRebase reports whether the records show a task's notes predate the rebase that made
+// the reviewed round: its record in the fork is what the round before the rebase reviewed.
+func (b forkBrief) notesBeforeRebase(note tasks.ForkTaskNote) bool {
+	return b.round != nil && b.round.Rebase != nil && b.round.Rebase.Unchanged[note.ID]
+}
+
+// shortCommit is a commit id cut to the shortest length the dossier's commit list uses.
+func shortCommit(id string) string {
+	if len(id) > 7 {
+		return id[:7]
+	}
+	return id
 }
 
 // print writes the review dossier.
@@ -615,13 +647,36 @@ func (b forkBrief) print() {
 			say("  %s %s", commit.short, commit.subject)
 		}
 	}
+	// What the review records say of the commit, so a reader can tell it from what the notes below
+	// describe: after a conflict the notes are the task's, written before the rebase resolved it.
+	if round := b.round; round != nil {
+		say("")
+		say("Reviewed commit")
+		say("  %s passed review round %d", shortCommit(round.Head), round.Round)
+		if rebase := round.Rebase; rebase != nil {
+			say("  Round %d is round %d rebased onto %s at %s", round.Round, rebase.FromRound, ui.SafeInline(rebase.Branch), shortCommit(rebase.Onto))
+			if rebase.Checks == "" {
+				say("  Rebase checks the agent reported for %s: none", shortCommit(round.Head))
+			} else {
+				say("  Rebase checks the agent reported for %s:", shortCommit(round.Head))
+				say("%s", indent(indent(safeLines(rebase.Checks))))
+			}
+		}
+		if b.unreviewed != "" {
+			say("  Fork commit %s is not reviewed", shortCommit(b.unreviewed))
+		}
+	}
 	// A task without notes is omitted: an empty section is not evidence, and the commits above
 	// already say what landed. The agent wrote the notes, so they are escaped like its file names.
 	if len(b.notes) != 0 {
 		say("")
 		say("Agent's notes")
 		for _, note := range b.notes {
-			say("%s", indent(ui.SafeInline(note.Title)+":"))
+			scope := ""
+			if b.notesBeforeRebase(note) {
+				scope = fmt.Sprintf(" (written for round %d, before the rebase)", b.round.Rebase.FromRound)
+			}
+			say("%s", indent(ui.SafeInline(note.Title)+scope+":"))
 			say("%s", indent(indent(safeLines(note.Notes))))
 		}
 	}
