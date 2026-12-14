@@ -1,0 +1,96 @@
+package forkctl
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/ui"
+)
+
+// RebaseOnHost rebases the fork's branch name onto the commit onto in the fork's own clone ws, on
+// the host, for a fork whose box cannot: Git there sees a tracked file the box hides as modified
+// and refuses to start. It runs under Coop's trusted Git view, like the merge's own rebase, so the
+// fork's hooks and the filter, merge and diff drivers its config names never run, and it signs
+// nothing: the merge signs what lands. The fork's loop holds the fork, so nothing else rebases it.
+//
+// A rebase that stops on a conflict is aborted, and conflicts names the paths Git could not merge,
+// with the branch back on the commit it was on. err is a rebase that could not start or finish for
+// another reason. A fork off its own branch, with uncommitted changes to tracked files or with a
+// rebase in progress in its own git dir, a person's, is refused and left as it is; continueCmd is
+// the command that runs its loop again.
+func RebaseOnHost(ws, name, onto, continueCmd string) (conflicts []string, err error) {
+	if dir := untrustedRebaseState(ws); dir != "" {
+		return nil, fmt.Errorf("%s: a rebase is in progress in the fork's own git dir (%s); finish or abort it by hand (%s && git status)", name, filepath.Base(dir), shellLine([]string{"cd", ws}))
+	}
+	// Only Coop's trusted view holds this state, and only a host rebase of this kind or a merge's left
+	// it: neither can still be running while the fork's loop holds the fork.
+	if leftoverRebaseState(ws) != "" {
+		if _, err := forkspace.GitOutErr(ws, "rebase", "--abort"); err != nil {
+			return nil, fmt.Errorf("%s: abort the unfinished rebase Coop left in the fork: %w", name, err)
+		}
+	}
+	before := forkspace.GitOut(ws, "rev-parse", "--verify", "--quiet", "refs/heads/"+name)
+	if before == "" {
+		return nil, ui.CommandFailed("Fork "+name+" has no branch "+name,
+			"Coop rebases only the fork's own branch. Nothing was rebased, reviewed or merged.",
+			[2]string{"Or discard its work:", "coop fork rm " + name + " --force"})
+	}
+	// Coop moves nothing else in the fork, so the person's answer to a conflict finds it as it was.
+	if current := forkspace.GitOut(ws, "symbolic-ref", "--quiet", "--short", "HEAD"); current != name {
+		on := "a detached HEAD"
+		if current != "" {
+			on = "the branch " + ui.SafeInline(current)
+		}
+		return nil, ui.CommandFailed("Fork "+name+" is not on its branch "+name,
+			"It has "+on+" checked out. Coop rebases only the fork's own branch. Nothing was rebased, reviewed or merged.",
+			[2]string{"Check out its branch:", GoBackCommand(ws, "checkout", name)},
+			[2]string{"Then run its loop again:", continueCmd})
+	}
+	if err := requireTrackedClean(ws, name); err != nil {
+		var tracked *forkTrackedChangesError
+		if !errors.As(err, &tracked) {
+			return nil, err
+		}
+		return nil, ui.CommandFailed("Fork "+name+" has uncommitted changes to tracked files",
+			"Coop rebases this fork on the host, and Git refuses to rebase over them. Nothing was rebased, reviewed or merged.",
+			[2]string{"Commit or discard them in the fork:", shellLine([]string{"cd", ws}) + " && git status"},
+			[2]string{"Then run its loop again:", continueCmd})
+	}
+	_, rebaseErr := forkspace.GitOutErr(ws, "rebase", onto, name)
+	if rebaseErr == nil {
+		return nil, nil
+	}
+	// A rebase Git refused before it started, such as one that would overwrite an untracked file,
+	// leaves no state to abort, and its own error says why.
+	if leftoverRebaseState(ws) == "" {
+		return nil, fmt.Errorf("%s: rebase onto %s: %w", name, onto, rebaseErr)
+	}
+	conflicts = unmergedPaths(ws)
+	if _, err := forkspace.GitOutErr(ws, "rebase", "--abort"); err != nil {
+		return conflicts, fmt.Errorf("%s: the rebase onto %s stopped (%v), and aborting it failed: %w", name, onto, rebaseErr, err)
+	}
+	if after := forkspace.GitOut(ws, "rev-parse", "--verify", "--quiet", "refs/heads/"+name); after != before {
+		return conflicts, fmt.Errorf("%s: the aborted rebase left the branch on %s, not %s", name, after, before)
+	}
+	if len(conflicts) == 0 {
+		return nil, fmt.Errorf("%s: rebase onto %s: %w", name, onto, rebaseErr)
+	}
+	return conflicts, nil
+}
+
+// HostRebaseConflictError is the person's part after RebaseOnHost stopped on conflicts: the fork is
+// unchanged, and they rebase it by hand, then run its loop again, which checks and reviews the
+// result. branch is the parent branch in words.
+func HostRebaseConflictError(ws, name, branch, onto string, conflicts []string, continueCmd string) error {
+	named := make([]string, len(conflicts))
+	for i, path := range conflicts {
+		named[i] = ui.SafeInline(path)
+	}
+	return ui.CommandFailed("Fork "+name+"'s commits conflict with "+branch,
+		"Its box hides files Git tracks, so Git in the box cannot rebase, and no agent ran. Coop's rebase onto "+onto[:12]+" on the host stopped on conflicts in "+ui.List(named, "and")+" and was aborted: the fork is unchanged. Nothing was reviewed or merged.",
+		[2]string{"Rebase it by hand and resolve the conflicts:", shellLine([]string{"cd", ws}) + " && " + shellLine([]string{"git", "rebase", onto, name})},
+		[2]string{"Then check and review it:", continueCmd},
+		[2]string{"Or discard its work:", "coop fork rm " + name + " --force"})
+}

@@ -763,6 +763,14 @@ commits and changes nothing, and the reviewer gets what the agent reports. If th
 fork, co:op stops before the review. A `gate:` command that writes to tracked files does that every
 time, so have it write its output only to Git-ignored paths.
 
+If your project tracks a file that co:op hides from boxes, such as a committed `.npmrc`, Git in the
+box sees that file as modified and refuses to rebase. The loop then rebases the fork on your machine
+instead, and no agent runs. Hooks and the filter, merge and diff drivers named in the fork's Git
+config do not run during that rebase, and the box still cannot read the hidden file. When the rebase
+applies cleanly, the loop runs the check-only pass and the full review on the result, as after your
+own rebase. When it conflicts, co:op aborts it, leaves the fork unchanged, names the conflicting
+files and prints the `git rebase` command for you to run and resolve. Run the loop again after that.
+
 If the loop stops before the review, run `coop fork <name> --loop` again. A finished rebase goes
 straight to review. An unfinished rebase, even one stopped halfway, is redone, so never reset the
 fork yourself. Pressing Ctrl-C once during the rebase pass, the check-only pass or a review lets

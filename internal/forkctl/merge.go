@@ -983,6 +983,10 @@ func (c *Control) rebaseForkOntoParent(repo, ws, name string) error {
 		if gitDirty(ws) {
 			return fmt.Errorf("%s: the fork has %q checked out with uncommitted changes — commit or discard them, then re-run", name, current)
 		}
+		// A switch to a missing branch would leave HEAD on an empty one.
+		if forkspace.GitOut(ws, "rev-parse", "--verify", "--quiet", "refs/heads/"+name) == "" {
+			return fmt.Errorf("%s: the fork has no branch %s — nothing was merged", name, name)
+		}
 		if err := forkspace.GitSwitchBranch(context.Background(), ws, name); err != nil {
 			return fmt.Errorf("%s: switching the fork to its own branch: %w", name, err)
 		}

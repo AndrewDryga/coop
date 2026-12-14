@@ -2,7 +2,7 @@
 name: hidden-tracked-files-and-git
 description: a hidden file that Git tracks breaks worktree Git checks in the box (exit 128 under eBPF protection, an emptied file under mount protection); every launch lists those paths in the agent's instructions with pathspec-scoped commands
 subsystem: box
-sources: [internal/box/hidden_tracked.go, internal/preset/wrapper.go, internal/box/run.go, internal/box/filesystem_snapshot.go, internal/loop/prompts.go, docs/secrets.md]
+sources: [internal/box/hidden_tracked.go, internal/forkctl/host_rebase.go, internal/cli/fork_cmd.go, internal/preset/wrapper.go, internal/box/run.go, internal/box/filesystem_snapshot.go, internal/loop/prompts.go, docs/secrets.md]
 updated: 2026-12-14
 ---
 
@@ -26,9 +26,15 @@ through the trusted view, which neither refreshes nor writes the index) and appe
 The note says those commands say nothing about the excluded paths. A name that is not safe on one
 line, a name over 200 bytes, and the names past the first 20 are counted, not named. A listing Git
 cannot give is said in the note and never stops the launch. `git rebase` refuses to start in such a
-box ("You have unstaged changes", measured 2026-12-14 under eBPF), so a fork's rebase pass cannot run
-there; the note tells the agent to report that the rebase needs a host session. The loop's work and rebase prompts
-point at the note's heading; keep the heading text and those prompts in step.
+box ("You have unstaged changes", measured 2026-12-14 under eBPF), so the note tells an agent to
+report that a rebase needs a host session. A fork's loop never sends such a fork to an agent rebase
+pass: `box.TracksHiddenPath` (the launch's `NewShadowDecider` over the fork's index and the `onto`
+commit's tree; a path it cannot judge counts as hidden) sends it to `forkctl.RebaseOnHost`, a plain
+`git rebase onto name` under the trusted view (no hooks, no repository filter/merge drivers, no
+signing), which aborts on a conflict and leaves the fork as it was for the person. The host writes
+nothing the box can read beyond the fork's own checkout and object store, which it already reads;
+eBPF protection keeps a hidden path hidden across the rebase's atomic replacement. The loop's work
+and rebase prompts point at the note's heading; keep the heading text and those prompts in step.
 
 Traps:
 
@@ -52,6 +58,8 @@ checked in a filtered box). A name tar would read as a pattern is not excluded, 
 fails there and the fallback stops.
 
 ## Changelog
+- 2026-12-14 — a fork's loop rebases such a fork on the host and sends a conflict to the person
+  (task 2026-12-14-let-a-fork-s-rebase-pass-work-in-a-project-that).
 - 2026-12-14 — `COOP_HIDDEN_TRACKED` and the delegate wrapper's use of it (task
   2026-12-14-let-coop-delegate-s-fallback-work-in-a-box-that).
 - 2026-12-14 — created with the note; the Git behaviour was checked in a filtered box on Docker

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
@@ -68,6 +69,39 @@ func TestTrackedHiddenPathsOutsideAndInABrokenRepository(t *testing.T) {
 	writeRepoFile(t, filepath.Join(plain, ".git"), "not a repository\n")
 	if got, err := trackedHiddenPaths(plain, []string{".npmrc"}); err == nil {
 		t.Errorf("a repository Git cannot read = %q, want an error", got)
+	}
+}
+
+// TracksHiddenPath judges every tracked path by the rules a launch hides by: a secret name, a
+// .coopignore rule that hides a folder, and a hidden file that only the commit onto has.
+func TestTracksHiddenPathJudgesTheIndexAndTheCommitOnto(t *testing.T) {
+	repo, git := gitrepo.New(t)
+	writeRepoFile(t, filepath.Join(repo, "plain.txt"), "x\n")
+	git("add", "plain.txt")
+	git("commit", "-qm", "plain")
+	plain := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	if hides, err := TracksHiddenPath(repo, plain); err != nil || hides {
+		t.Fatalf("a repository with no hidden path = %v, %v; want false", hides, err)
+	}
+	// Only the commit onto tracks .npmrc; the index does not.
+	writeRepoFile(t, filepath.Join(repo, ".npmrc"), "token\n")
+	git("add", ".npmrc")
+	git("commit", "-qm", "npmrc")
+	onto := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	git("reset", "-q", "--hard", plain)
+	if hides, err := TracksHiddenPath(repo, ""); err != nil || hides {
+		t.Fatalf("the index alone = %v, %v; want false", hides, err)
+	}
+	if hides, err := TracksHiddenPath(repo, onto); err != nil || !hides {
+		t.Fatalf("a hidden file in the commit onto = %v, %v; want true", hides, err)
+	}
+	// A folder .coopignore hides hides the tracked file inside it.
+	writeRepoFile(t, filepath.Join(repo, "private", "notes.txt"), "x\n")
+	writeRepoFile(t, filepath.Join(repo, ".coopignore"), "private/\n")
+	git("add", "private")
+	git("commit", "-qm", "private")
+	if hides, err := TracksHiddenPath(repo, ""); err != nil || !hides {
+		t.Fatalf("a tracked file in a hidden folder = %v, %v; want true", hides, err)
 	}
 }
 

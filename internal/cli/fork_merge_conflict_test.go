@@ -314,12 +314,16 @@ func setUpConflictingForks(t *testing.T) conflictingForks {
 	return setUpConflictingForksWith(t, sharedFilePasses{})
 }
 
-// setUpConflictingForksWith is setUpConflictingForks with the forks' passes set up as passes.
-func setUpConflictingForksWith(t *testing.T, passes sharedFilePasses) conflictingForks {
+// setUpConflictingForksWith is setUpConflictingForks with the forks' passes set up as passes, and
+// each seed run on the project before the forks are made.
+func setUpConflictingForksWith(t *testing.T, passes sharedFilePasses, seeds ...func(repo string)) conflictingForks {
 	t.Helper()
 	repo := initRepo(t)
 	ignoreTheQueue(t, repo)
 	commitOnMain(t, repo, "shared.txt", "base\n")
+	for _, seed := range seeds {
+		seed(repo)
+	}
 	f := conflictingForks{repo: repo, first: "2026-11-19-fork-conflict-a", second: "2026-11-19-fork-conflict-b"}
 	seedForkDecisionTask(t, repo, f.first)
 	seedForkDecisionTask(t, repo, f.second)

@@ -93,6 +93,49 @@ func trackedHiddenPaths(repo string, hidden []string) ([]string, error) {
 	return tracked, nil
 }
 
+// TracksHiddenPath reports whether Git in repo tracks a path that a box launched there hides
+// (NewShadowDecider), in its index or, when onto is not "", in that commit's tree: Git in such a box
+// sees the path as modified, so "git rebase" refuses to start there. A path the decider cannot judge,
+// such as one under an unreadable .coopignore, counts as hidden. It reads on the host and writes
+// nothing.
+func TracksHiddenPath(repo, onto string) (bool, error) {
+	listings := [][]string{{"ls-files", "-z"}}
+	if onto != "" {
+		listings = append(listings, []string{"ls-tree", "-r", "-z", "--name-only", onto})
+	}
+	hidden := NewShadowDecider(repo)
+	judged := map[string]bool{}
+	hides := func(rel string) bool {
+		if verdict, ok := judged[rel]; ok {
+			return verdict
+		}
+		verdict, err := hidden(rel)
+		judged[rel] = verdict || err != nil
+		return judged[rel]
+	}
+	for _, args := range listings {
+		out, err := forkspace.GitOutput(repo, args...)
+		if err != nil {
+			return false, err
+		}
+		for _, file := range strings.Split(out, "\x00") {
+			// The file itself and every folder above it: a hidden folder hides what it holds.
+			for end := 0; file != "" && end < len(file); end++ {
+				next := strings.IndexByte(file[end:], '/')
+				if next < 0 {
+					end = len(file)
+				} else {
+					end += next
+				}
+				if hides(file[:end]) {
+					return true, nil
+				}
+			}
+		}
+	}
+	return false, nil
+}
+
 // HiddenTrackedEnv names the tracked paths a box hides to the programs in it, one on a line.
 // coop-delegate reads it to leave exactly those paths out of its Git status checks.
 const HiddenTrackedEnv = "COOP_HIDDEN_TRACKED"

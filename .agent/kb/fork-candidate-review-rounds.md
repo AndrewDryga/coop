@@ -2,7 +2,7 @@
 name: fork-candidate-review-rounds
 description: immutable reviewed fork snapshots, the replayable current manifest, fresh candidate-wide signoff, and zero-ahead merge bookkeeping
 subsystem: fork
-sources: [internal/forkctl/candidate_drift.go, internal/tasks/candidate.go, internal/tasks/fork_feedback.go, internal/tasks/candidate_rounds.go, internal/tasks/candidate_rework.go, internal/tasks/projection.go, internal/cli/fork_cmd.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/loop/prompts.go, internal/loop/rebase.go, internal/tasks/candidate_rebase.go, internal/tasks/candidate_merges.go, internal/forkctl/candidate_merges.go, internal/forkctl/land_check.go, internal/loop/headcause.go, internal/forkctl/status.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_commands.go, internal/cli/fork_loop_report.go, internal/forkspace/gitcommand.go, internal/forkctl/review.go]
+sources: [internal/forkctl/candidate_drift.go, internal/tasks/candidate.go, internal/tasks/fork_feedback.go, internal/tasks/candidate_rounds.go, internal/tasks/candidate_rework.go, internal/tasks/projection.go, internal/cli/fork_cmd.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/loop/prompts.go, internal/loop/rebase.go, internal/tasks/candidate_rebase.go, internal/tasks/candidate_merges.go, internal/forkctl/candidate_merges.go, internal/forkctl/land_check.go, internal/loop/headcause.go, internal/forkctl/status.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_commands.go, internal/cli/fork_loop_report.go, internal/forkspace/gitcommand.go, internal/forkctl/review.go, internal/forkctl/host_rebase.go]
 updated: 2026-12-14
 ---
 
@@ -75,7 +75,12 @@ fork's branch. The loop, seeing the request and a rebase not finished
 (`forkctl.CheckRebase`: own branch, clean, no rebase state, builds on `onto` with commits of its
 own), first moves `onto` to where that branch is now (`RefreshForkCandidateRebase`, under the
 lifecycle lock), fetches it into the fork and runs one task-less write pass (`loop.RunSpec.Rebase`,
-`forkRebasePrompt`, with the work iteration's rotation and retries, `runRebasePass`). The host then
+`forkRebasePrompt`, with the work iteration's rotation and retries, `runRebasePass`). A fork whose
+index or `onto` tracks a path its box hides (`box.TracksHiddenPath`) gets no pass, since Git in the
+box refuses to rebase there: the host rebases it under the trusted view (`forkctl.RebaseOnHost`,
+`rebaseForkOnHost`) and the next turn treats the result like a hand rebase (host checks, check-only
+pass, review); a conflict is aborted, the fork stays on its reviewed commit with the request open,
+and `HostRebaseConflictError` hands the person the `git rebase` to run. The host then
 refuses an empty rebase (HEAD is `onto`; `droppedReviewedWork` tells "the branch already has the
 work", which needs a person to close the tasks, from "the rebase dropped it", which a rebase from
 the reviewed commit redoes; loop, merge and ls all say it through `emptyRebaseError`/`driftEmpty`)
@@ -276,6 +281,8 @@ converts them. The field is optional at version 1, but a Coop build older than i
 that carries it (strict decoding).
 
 ## Changelog
+- 2026-12-14 — a fork that tracks a path its box hides is rebased on the host, a conflict goes to
+  the person (task 2026-12-14-let-a-fork-s-rebase-pass-work-in-a-project-that).
 - 2026-12-14 — the review read a rebase from the one-per-fork request file, so a later request (a
   gated review's conflict, or a merge's) hid the rebase rows and the notes mark; a round now keeps
   its request's facts in its own record, which the review reads instead (task
