@@ -52,3 +52,23 @@ func TestApprovalMarksAnOptionalSecret(t *testing.T) {
 		t.Fatalf("got:\n%s", got)
 	}
 }
+
+// A flag flip alone leaves every line unchanged, so the name says what approval is asked for.
+func TestApprovalMarksAnOptionalFlip(t *testing.T) {
+	lines := map[string][]string{"OPENAI_API_KEY": {"POST https://api.openai.com/v1/**"}}
+	for _, c := range []struct {
+		before, after []string
+		want          string
+	}{
+		{nil, []string{"OPENAI_API_KEY"}, "  OPENAI_API_KEY (now optional) may be used for:\n"},
+		{[]string{"OPENAI_API_KEY"}, nil, "  OPENAI_API_KEY (now required) may be used for:\n"},
+		{[]string{"OPENAI_API_KEY"}, []string{"OPENAI_API_KEY"}, "  OPENAI_API_KEY (optional) may be used for:\n"},
+	} {
+		var b strings.Builder
+		before := &networkstate.Approval{Secrets: lines, OptionalSecrets: c.before}
+		writeSecretsChange(&b, ui.Palette{}, before, &networkstate.Approval{Secrets: lines, OptionalSecrets: c.after}, egress.Open)
+		if !strings.Contains(b.String(), c.want) {
+			t.Errorf("%v → %v: got:\n%s", c.before, c.after, b.String())
+		}
+	}
+}

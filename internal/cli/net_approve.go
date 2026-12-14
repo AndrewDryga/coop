@@ -495,8 +495,9 @@ func writeNetAccessChange(w io.Writer, p ui.Palette, before *networkstate.Approv
 // its removed lines, so a narrowing reads as one too.
 func writeSecretsChange(w io.Writer, p ui.Palette, before, after *networkstate.Approval, mode egress.Mode) {
 	var approved map[string][]string
+	var approvedOptional []string
 	if before != nil {
-		approved = before.Secrets
+		approved, approvedOptional = before.Secrets, before.OptionalSecrets
 	}
 	requested := after.Secrets
 	names, sections := secretChangeRows(approved, requested, netRuleLabels{})
@@ -504,7 +505,7 @@ func writeSecretsChange(w io.Writer, p ui.Palette, before, after *networkstate.A
 		return
 	}
 	fmt.Fprintf(w, "\n%s%s\n", p.Bold(p.Cyan("SECRETS")), netRuleLegend(p, slices.Concat(sections...)))
-	writeSecretSections(w, p, names, sections, requested, after.OptionalSecrets, 2)
+	writeSecretSections(w, p, names, sections, secretFlags{approved, requested, approvedOptional, after.OptionalSecrets}, 2)
 	if mode == egress.Filtered && len(requested) != 0 {
 		if len(after.OptionalSecrets) != 0 {
 			// An optional secret that is not saved adds no lines, so its requests stay blocked.
@@ -544,16 +545,29 @@ func secretChangeRows(approved, requested map[string][]string, labels netRuleLab
 	return names, sections
 }
 
+// secretFlags are the approved and requested secrets and which of each are optional.
+type secretFlags struct {
+	approved, requested                 map[string][]string
+	approvedOptional, requestedOptional []string
+}
+
 // writeSecretSections prints each secret's name over its rows, indent spaces in. An optional secret
-// says so, since a box starts without it.
-func writeSecretSections(w io.Writer, p ui.Palette, names []string, sections [][]netRuleRow, requested map[string][]string, optional []string, indent int) {
+// says so, since a box starts without it, and a secret approved before whose flag changed says that
+// too: its lines may be unchanged, and the flip alone is what approval is asked for.
+func writeSecretSections(w io.Writer, p ui.Palette, names []string, sections [][]netRuleRow, flags secretFlags, indent int) {
 	pad := strings.Repeat(" ", indent)
 	for i, name := range names {
 		verb := "may be used for"
+		_, wasApproved := flags.approved[name]
+		optional, wasOptional := slices.Contains(flags.requestedOptional, name), slices.Contains(flags.approvedOptional, name)
 		switch {
-		case len(requested[name]) == 0:
+		case len(flags.requested[name]) == 0:
 			verb = "will no longer be used for"
-		case slices.Contains(optional, name):
+		case wasApproved && optional && !wasOptional:
+			verb = "(now optional) " + verb
+		case wasApproved && !optional && wasOptional:
+			verb = "(now required) " + verb
+		case optional:
 			verb = "(optional) " + verb
 		}
 		fmt.Fprintf(w, "%s%s %s:\n", pad, ui.SafeInline(name), verb)

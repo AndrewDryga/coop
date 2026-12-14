@@ -46,9 +46,9 @@ type NetworkAccess struct {
 	Remove        []egress.Rule
 	// Secrets is box.secrets in canonical lines, and ApprovedSecrets the lines of the approval a
 	// review starts from, so a pending change to them is shown as the rules' is. OptionalSecrets
-	// names the requested secrets a box starts without.
-	Secrets, ApprovedSecrets map[string][]string
-	OptionalSecrets          []string
+	// names the requested secrets a box starts without, and ApprovedOptional the approved ones.
+	Secrets, ApprovedSecrets          map[string][]string
+	OptionalSecrets, ApprovedOptional []string
 	// Pending is why a launch would refuse right now — a request that is not
 	// what was approved. Describing that is the point of this view, so it is
 	// reported here rather than raised as an error nobody can act on. It is the
@@ -103,7 +103,7 @@ func ProjectNetworkAccess(ctx context.Context, cfg *config.Config, repo string) 
 	out.Source, out.RequestedMode = postureSource(input, out.Approval), approvalMode(input, prior)
 	out.Add, out.Remove = NetworkRuleDiff(approvedEnvelope(prior), out.Requested)
 	if prior != nil {
-		out.ApprovedSecrets = prior.Secrets
+		out.ApprovedSecrets, out.ApprovedOptional = prior.Secrets, prior.OptionalSecrets
 	}
 	return out.withRefusal(p), nil
 }
