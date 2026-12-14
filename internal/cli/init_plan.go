@@ -166,6 +166,9 @@ func (p initPreview) check(servicesChooser, choices bool) error {
 type initPlanJSON struct {
 	// pins are the .tool-versions lines applying adds, set when --pin-tools said yes.
 	pins []string
+	// boxCopiesToolVersions is whether the box Dockerfile, as setup leaves it, copies
+	// .tool-versions into the image.
+	boxCopiesToolVersions bool
 	// setupFiles are the paths setup can write in this project, worked out from the plan's
 	// mirror when the project can have setup files that are not committed.
 	setupFiles []string
@@ -619,12 +622,18 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 	if err := a.planChanges(repo, plan, c); err != nil {
 		return nil, err
 	}
-	if unpinned != nil {
-		plan.Notices = append(plan.Notices, *unpinned)
-	}
 	setup, err := uncommittedAmong(repo, plan.setupFiles)
 	if err != nil {
 		return nil, initFailed("Could not list the setup files that are not committed", sentence(ui.SafeInline(firstLine(err))), "No files were changed.")
+	}
+	// A .tool-versions listed above is committed by coop init --commit, and needs no notice.
+	if plan.boxCopiesToolVersions && !slices.Contains(setup.paths, toolVersionsFile) {
+		if notice := toolVersionsNeverCommitted(repo); notice != nil {
+			plan.Notices = append(plan.Notices, *notice)
+		}
+	}
+	if unpinned != nil {
+		plan.Notices = append(plan.Notices, *unpinned)
 	}
 	plan.Git.Uncommitted, plan.Git.UncommittedDigest = orEmpty(setup.paths), setup.digest
 	plan.Digest = plan.digest(c)
@@ -663,6 +672,14 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 			Headline: "Agents cannot build " + ui.List(names, "or") + " in this project's box",
 			Reason:   "The box has no " + ui.List(names, "or") + " toolchain, and the project does not name the exact version to install." + declared,
 			Action:   "Add " + lines + " to .tool-versions with the versions you use, then set the project up again.",
+		}
+	case scaffold.ToolVersionsLinked(repo):
+		// Setup adds lines only to a regular file, with or without --pin-tools: a write through
+		// the link would change a file the project did not name.
+		return &initNoticeJSON{
+			Headline: "Agents cannot build " + ui.List(names, "or") + " in this project's box",
+			Reason:   "The box has no " + ui.List(names, "or") + " toolchain, and .tool-versions is a link, which Coop does not write through.",
+			Action:   "Add " + lines + " to the file .tool-versions links to, then set the project up again.",
 		}
 	case c.pinTools:
 		c.pins, plan.pins = pins, pins
@@ -780,6 +797,7 @@ func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error 
 		return err
 	}
 	plan.Notices = noticesJSON(done.notices)
+	plan.boxCopiesToolVersions = scaffold.BoxCopiesToolVersions(mirror)
 	paths := make([]string, 0, len(after))
 	for p := range after {
 		paths = append(paths, p)

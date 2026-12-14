@@ -888,7 +888,10 @@ func TestInitPlanShowsTheJavaVersionTheBuildFilesDeclare(t *testing.T) {
 		}
 	}
 	// The project's own java line is kept: nothing is said about the build files.
-	a, _ := planFixture{agent: "claude", files: map[string]string{"pom.xml": pom17, "mvnw": "", ".tool-versions": "java temurin-21.0.5+11.0.LTS\n"}}.build(t)
+	// The file is committed: one the last commit lacks gets a notice of its own.
+	a, pinnedRepo := planFixture{agent: "claude", files: map[string]string{"pom.xml": pom17, "mvnw": "", ".tool-versions": "java temurin-21.0.5+11.0.LTS\n"}}.build(t)
+	projectGit(t, pinnedRepo, "add", ".tool-versions")
+	projectGit(t, pinnedRepo, "commit", "-qm", "Start")
 	var pinned initPlanJSON
 	if code := runInitJSON(t, a, []string{"--plan", "--json"}, &pinned); code != 0 {
 		t.Fatalf("pinned plan exit = %d", code)

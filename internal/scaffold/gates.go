@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/AndrewDryga/coop/internal/project"
 )
 
 // GateLangs is the ordered set of stacks coop can scaffold a commit format gate for. It's
@@ -327,13 +329,18 @@ func toolchainsLacking(repo string, langs []string, pinned map[string]bool) []To
 }
 
 // PinTools adds pins, lines such as "golang 1.26.5", to the project's .tool-versions, creating
-// the file when there is none. The write stays inside repo.
+// the file when there is none. The write stays inside repo. A linked .tool-versions is refused:
+// the write would change the link's target, a file the project did not name, and Git holds the
+// link, so no commit of .tool-versions would carry the pins.
 func PinTools(repo string, pins []string) error {
 	root, err := os.OpenRoot(repo)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
+	if linked(root, ".tool-versions") {
+		return linkedFile{".tool-versions"}
+	}
 	old, err := readRegular(root, ".tool-versions", ".tool-versions")
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -346,11 +353,68 @@ func PinTools(repo string, pins []string) error {
 	if err != nil {
 		return err
 	}
+	// os.Root follows a link that stays inside it, so a link put there since the check above is
+	// found by comparing the opened file with the named entry, before anything is written.
+	info, err := file.Stat()
+	if named, statErr := root.Lstat(".tool-versions"); err != nil || statErr != nil || !os.SameFile(info, named) {
+		file.Close()
+		return linkedFile{".tool-versions"}
+	}
 	if _, err := file.WriteString(text); err != nil {
 		file.Close()
 		return err
 	}
 	return file.Close()
+}
+
+// ToolVersionsLinked reports whether the project's .tool-versions is a link, which PinTools
+// refuses to write through.
+func ToolVersionsLinked(repo string) bool {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	return linked(root, ".tool-versions")
+}
+
+func linked(root *os.Root, name string) bool {
+	info, err := root.Lstat(name)
+	return err == nil && info.Mode()&os.ModeSymlink != 0
+}
+
+// linkedFile refuses a link where coop would add to a project's file. It answers
+// errors.Is(err, ErrNotRegular), so coop init gives the remedy it gives any entry in the way.
+type linkedFile struct{ file string }
+
+func (e linkedFile) Error() string        { return e.file + " is a link, and Coop edits only a regular file" }
+func (e linkedFile) Is(target error) bool { return target == ErrNotRegular }
+
+// BoxCopiesToolVersions reports whether the project's box Dockerfile has a COPY or ADD line that
+// names .tool-versions as a source, as the Dockerfile setup writes does. A build of that image
+// fails in a checkout that lacks the file.
+func BoxCopiesToolVersions(repo string) bool {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	rel := project.DockerfilePath(repo)
+	data, err := readRegular(root, filepath.FromSlash(rel), rel)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 3 || (!strings.EqualFold(f[0], "COPY") && !strings.EqualFold(f[0], "ADD")) {
+			continue
+		}
+		// The last field is where the file goes in the image.
+		if sources := f[1 : len(f)-1]; slices.Contains(sources, ".tool-versions") || slices.Contains(sources, "./.tool-versions") {
+			return true
+		}
+	}
+	return false
 }
 
 // maxSetupPins bounds how many last lines of .tool-versions SetupPinnedTools reads as pins. Setup
@@ -368,7 +432,7 @@ func SetupPinnedTools(repo string, langs []string, committed []byte, tracked boo
 		return false
 	}
 	defer root.Close()
-	// PinTools writes through a link, and Git then holds the link, which did not change.
+	// PinTools refuses a link, and Git holds the link, never the file it names.
 	if info, err := root.Lstat(".tool-versions"); err != nil || !info.Mode().IsRegular() {
 		return false
 	}

@@ -147,7 +147,10 @@ skills and the other files setup wrote. Commit them before the first fork:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Overview code example" tabindex="0"><code class="language-bash">coop init --commit  # lists the setup files that aren&#39;t committed, then asks
 </code></pre></div>
 <p>The commit holds only those files. Your <code>.tool-versions</code> is one of them only while its last lines
-are the ones <code>--pin-tools</code> added and your last commit lacks them. Other staged changes stay staged, and co:op leaves your other
+are the ones <code>--pin-tools</code> added and your last commit lacks them. A <code>.tool-versions</code> you wrote and
+never committed is not: commit it yourself, because the box Dockerfile copies it and a fork&#39;s box
+cannot be built without it. <code>coop init --plan --json</code> has a notice with the command while that is
+so. Other staged changes stay staged, and co:op leaves your other
 changed, untracked and ignored files as they are. Your Git settings choose the author, and the
 commit is not signed. co:op refuses during a rebase, merge or cherry-pick, and when Git has no
 <code>user.name</code> and <code>user.email</code>. Without the commit, the fork&#39;s agent may write its own <code>AGENTS.md</code>,

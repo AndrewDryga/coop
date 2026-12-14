@@ -255,6 +255,41 @@ func setupPinnedTools(repo string) bool {
 	return scaffold.SetupPinnedTools(repo, scaffold.DetectStacks(repo), committed, tracked)
 }
 
+// toolVersionsNeverCommitted is the notice for a project whose box Dockerfile copies
+// .tool-versions while the last commit has no such file. A fork starts from that commit, so its
+// box cannot be built. The file is the person's own and setup did not write it, so
+// coop init --commit leaves it out, and the notice carries the command that commits that one
+// path and nothing else that is staged. It is nil when the folder is not the top of a
+// repository, the file is missing, or the last commit has it.
+func toolVersionsNeverCommitted(repo string) *initNoticeJSON {
+	if !repositoryTop(repo) {
+		return nil
+	}
+	if _, err := os.Lstat(filepath.Join(repo, toolVersionsFile)); err != nil {
+		return nil
+	}
+	if head := forkspace.GitOut(repo, "rev-parse", "--quiet", "--verify", "HEAD^{commit}"); head != "" {
+		entry, err := forkspace.GitOutput(repo, "ls-tree", "-z", head, "--", toolVersionsFile)
+		if err != nil || entry != "" {
+			return nil
+		}
+	}
+	status, err := forkspace.GitOutput(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--no-renames", "--", ":(literal)"+toolVersionsFile)
+	if err != nil {
+		return nil
+	}
+	// Git adds a path the project ignores only when forced.
+	add := "git add "
+	if strings.HasPrefix(status, "!! ") {
+		add += "-f "
+	}
+	return &initNoticeJSON{
+		Headline: "A fork's box cannot be built until .tool-versions is committed",
+		Reason:   "The box Dockerfile copies .tool-versions, and a fork starts from the last commit, which does not have the file.",
+		Action:   "Commit it: " + add + toolVersionsFile + " && git commit -m \"Add .tool-versions\" -- " + toolVersionsFile,
+	}
+}
+
 // gitOperationInProgress names the rebase, merge, cherry-pick or revert the repository is in the
 // middle of, or "". Git keeps that state in the repository's own git dir.
 func gitOperationInProgress(repo string) string {

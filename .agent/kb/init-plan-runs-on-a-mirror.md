@@ -138,9 +138,29 @@ committed file. No run records that it pinned: the answer comes from the file an
 commit is made the file is the project's own again. Three limits. A person who typed the same
 lines setup would add is not told apart from setup. A file the last commit lacks is committed
 whole, the person's earlier lines included. A linked `.tool-versions` is never listed, because
-`PinTools` writes through the link and Git holds the link.
+`PinTools` refuses a link and Git holds the link, never the file it names.
+
+**A `.tool-versions` the last commit lacks.** The box Dockerfile setup writes copies the file, so
+a fork's box cannot be built without it, and a file the person wrote is not committed by
+`--commit`. The plan adds a notice (`toolVersionsNeverCommitted` in `init_commit.go`) when all of
+these hold: the box Dockerfile in the mirror after setup ran has a `COPY` or `ADD` line with
+`.tool-versions` as a source (`scaffold.BoxCopiesToolVersions`, so a Dockerfile the plan would
+create counts), the folder is the top of a repository, the file exists, the last commit has no
+such path, and `git.uncommitted` does not list it. The action is a command for the person:
+`git add .tool-versions && git commit -m "Add .tool-versions" -- .tool-versions`, with
+`git add -f` when Git ignores the file. Naming the path in `git commit` leaves other staged
+changes staged. A committed file that was edited gets no notice: the fork's box still builds.
+Only the plan carries the notice. `--apply` and a plain `coop init` do not.
+
+**A linked `.tool-versions`.** `PinTools` refuses it (`ErrNotRegular`, "is a link, and Coop edits
+only a regular file") and checks again after the open, since `os.Root` follows a link that stays
+inside the project. The plan does not get that far: `planToolchains` sees the link
+(`scaffold.ToolVersionsLinked`), asks no `tools` question, pins nothing even with `--pin-tools`,
+and returns a notice with the lines to add to the link's target.
 
 ## Changelog
+- 2026-12-14: a notice for a `.tool-versions` the last commit lacks, and no write through a linked
+  one (task 2026-12-14-give-a-first-fork-the-tool-versions-a-person-wro).
 - 2026-12-14: a `.tool-versions` setup pinned is listed and committed, and the index advice names
   the committed paths (task 2026-12-14-fix-two-small-gaps-in-coop-init-commit-a-pinned).
 - 2026-12-14: the section's first line records its hash, and an unedited section from another
