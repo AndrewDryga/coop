@@ -619,6 +619,9 @@ pub struct Shell {
     pub models: HashMap<String, Vec<String>>,
     /// Each project's presets, as coop presets --json last listed them.
     pub preset_cache: HashMap<String, Vec<String>>,
+    /// The agents each preset of the open menu runs, and the same per project folder.
+    pub run_preset_agents: HashMap<String, Vec<String>>,
+    pub preset_agents_cache: HashMap<String, HashMap<String, Vec<String>>>,
     pub sending: bool,
     /// Comments on a commit that closed a task go out as a new task, not as that task reopened.
     pub review_as_new: bool,
@@ -1200,6 +1203,8 @@ impl Shell {
             run_menu_shut: ("", 0.0),
             run_presets: Vec::new(),
             preset_cache: HashMap::new(),
+            run_preset_agents: HashMap::new(),
+            preset_agents_cache: HashMap::new(),
             blocked: None,
             blocked_info: None,
             models: HashMap::new(),
@@ -2625,7 +2630,7 @@ impl Shell {
     }
 
     /// Takes a console off the tabs. One still running is stopped, with what it started.
-    fn remove_console(&mut self, console: &Arc<Console>) {
+    pub fn remove_console(&mut self, console: &Arc<Console>) {
         // A console that only shows a Sign or a Push has no command of its own to stop.
         if console.pid > 0 && console.text.lock().unwrap_or_else(|e| e.into_inner()).exit.is_none() {
             // SAFETY: the command leads a session of its own, so its negated id names its group.
@@ -9587,6 +9592,11 @@ impl Shell {
         if menu == "agent" {
             self.run_presets =
                 if self.mode == Mode::Demo { vec!["frontier".into()] } else { self.preset_cache.get(dir).cloned().unwrap_or_default() };
+            self.run_preset_agents = if self.mode == Mode::Demo {
+                HashMap::from([("frontier".to_string(), vec!["codex".to_string(), "claude".to_string()])])
+            } else {
+                self.preset_agents_cache.get(dir).cloned().unwrap_or_default()
+            };
             self.load_presets(dir, cx);
         }
         if self.mode == Mode::Demo && self.models.is_empty() {
@@ -9621,14 +9631,17 @@ impl Shell {
                 })
                 .await;
             let names = parse_presets_json(&text);
+            let agents = parse_preset_agents(&text);
             let _ = this.update(cx, |this, cx| {
                 if this.run_menu == Some("agent")
                     && this.pick_scope == format!("{}\t{dir}", this.picker_at.get())
-                    && this.preset_cache.get(&dir) != Some(&names)
+                    && (this.preset_cache.get(&dir) != Some(&names) || this.preset_agents_cache.get(&dir) != Some(&agents))
                 {
                     this.run_presets = names.clone();
+                    this.run_preset_agents = agents.clone();
                     cx.notify();
                 }
+                this.preset_agents_cache.insert(dir.clone(), agents);
                 this.preset_cache.insert(dir, names);
             });
         })

@@ -3138,6 +3138,32 @@ pub fn parse_presets_json(text: &str) -> Vec<String> {
     names
 }
 
+/// The agents each preset runs, from `coop presets --json`: its lead's, then its roles', each
+/// once. A preset needs an account of every one of them.
+pub fn parse_preset_agents(text: &str) -> std::collections::HashMap<String, Vec<String>> {
+    let v: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    let agent = |target: &serde_json::Value| {
+        let target = target.as_str()?;
+        let name = target.split([':', '/', '@']).next().unwrap_or_default().trim().to_lowercase();
+        (!name.is_empty()).then_some(name)
+    };
+    let mut out = std::collections::HashMap::new();
+    for p in v.get("presets").and_then(|p| p.as_array()).into_iter().flatten().filter(|p| p.get("error").is_none()) {
+        let Some(name) = p.get("name").and_then(|n| n.as_str()) else { continue };
+        let lead = p.get("lead").and_then(|l| l.as_array()).into_iter().flatten();
+        let roles = p.get("roles").and_then(|r| r.as_array()).into_iter().flatten();
+        let targets = roles.flat_map(|r| r.get("targets").and_then(|t| t.as_array()).into_iter().flatten());
+        let mut agents: Vec<String> = Vec::new();
+        for a in lead.chain(targets).filter_map(agent) {
+            if !agents.contains(&a) {
+                agents.push(a);
+            }
+        }
+        out.insert(name.to_string(), agents);
+    }
+    out
+}
+
 /// A run's target as coop reads it: agent[:model][/effort][@account].
 pub fn run_spec(agent: &str, model: Option<&str>, effort: Option<&str>, account: Option<&str>) -> String {
     let mut out = agent.to_string();
@@ -3282,4 +3308,20 @@ fn worktrees_share_shipping_totals_but_abbreviations_are_project_local() {
     assert_eq!(world.shipped_in(&Scope { project: Some("other".into()), ..Default::default() }), [2]);
     assert_eq!(world.commit_id("main", "aabbccd"), Some("aabbccdde"));
     assert_eq!(world.commit_id("other", "aabbccd"), None);
+}
+
+#[cfg(test)]
+mod preset_tests {
+    #[test]
+    fn a_preset_names_each_agent_it_runs_once() {
+        let text = r#"{"presets":[
+            {"name":"frontier","lead":["codex:gpt/high","claude:opus@work"],
+             "roles":[{"name":"thinker","targets":["claude:fable/xhigh"]},{"name":"fast","targets":["grok"]}]},
+            {"name":"broken","error":"bad yaml"}]}"#;
+        let agents = super::parse_preset_agents(text);
+        let want = ["codex".to_string(), "claude".to_string(), "grok".to_string()];
+        assert_eq!(agents.get("frontier").map(Vec::as_slice), Some(&want[..]));
+        assert!(!agents.contains_key("broken"));
+        assert!(super::parse_preset_agents("not json").is_empty());
+    }
 }

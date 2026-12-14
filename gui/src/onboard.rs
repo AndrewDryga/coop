@@ -39,6 +39,10 @@ pub struct Setup {
     pub prepare: Option<Arc<Console>>,
     pub prepared: bool,
     pub prepare_failed: bool,
+    /// The page started the preparation by itself once: after that it is the person's to start.
+    pub prepare_started: bool,
+    /// The project's files were written from this page, after the person saw them.
+    pub wrote: bool,
     /// The build of the box image every agent starts from, which the page starts by itself.
     pub base: Option<Arc<Console>>,
     pub base_failed: bool,
@@ -249,6 +253,8 @@ impl Shell {
             prepare: None,
             prepared: false,
             prepare_failed: false,
+            prepare_started: false,
+            wrote: false,
             base: None,
             base_failed: false,
             base_started: false,
@@ -287,6 +293,8 @@ impl Shell {
             prepare: None,
             prepared: false,
             prepare_failed: false,
+            prepare_started: false,
+            wrote: false,
             base: None,
             base_failed: false,
             base_started: false,
@@ -418,11 +426,26 @@ impl Shell {
                     // never ran Coop takes minutes to build it. So the build starts as soon as it
                     // can, while the person reads the page. It builds Coop's own image only: a
                     // project's Dockerfile is built after the person has seen it.
-                    let first = !s.base_started
-                        && s.login.is_none()
+                    let ready = s.check.as_ref().is_some_and(|c| c.runtime == Runtime::Ready);
+                    let first = !s.base_started && s.login.is_none() && s.prepare.is_none() && s.plan.is_some() && ready;
+                    let net_only = s.check.as_ref().is_some_and(|c| c.prepare == ["coop", "net", "setup"]);
+                    // Nothing to build: the images are there, and a run checks the rest itself.
+                    if net_only && clients == Some(true) && s.check.as_ref().is_some_and(|c| c.rebuild == Some(false)) {
+                        s.prepared = true;
+                    }
+                    // The project's own images are built as soon as its files are there. A
+                    // Dockerfile is run by that build, so it starts by itself only for files
+                    // this page wrote, which the person saw first. Another project's Dockerfile
+                    // waits for Prepare now.
+                    let prepare = !s.prepare_started
+                        && !s.prepared
+                        && !net_only
+                        && s.wrote
                         && s.prepare.is_none()
-                        && s.plan.as_ref().is_some_and(|p| !p.done())
-                        && s.check.as_ref().is_some_and(|c| c.runtime == Runtime::Ready);
+                        && s.base.is_none()
+                        && ready
+                        && s.plan.as_ref().is_some_and(|p| p.set_up())
+                        && s.check.as_ref().is_some_and(|c| c.image_built != Some(true) && !c.prepare.is_empty());
                     let build = first && s.check.as_ref().is_some_and(|c| c.rebuild == Some(true));
                     network |= first && !build && clients == Some(false);
                     if replan {
@@ -432,6 +455,8 @@ impl Shell {
                         this.setup_build_base(cx);
                     } else if network {
                         this.setup_build_network(cx);
+                    } else if prepare {
+                        this.setup_prepare_with(false, cx);
                     }
                     cx.notify();
                     false
@@ -539,6 +564,7 @@ impl Shell {
                 match done {
                     Ok(Applied::Done) => {
                         s.reviewing = false;
+                        s.wrote = true;
                         // The repository exists now, so the choice is spent.
                         s.choices.git_init = false;
                         s.choices.pin_tools = false;
@@ -647,20 +673,51 @@ impl Shell {
 
     /// Builds what the first run needs, in the console, so that run starts at once.
     pub fn setup_prepare(&mut self, cx: &mut Context<Self>) {
+        self.setup_prepare_with(true, cx);
+    }
+
+    /// `show` opens the build's panel, as a press does. A build the page starts stays in its tab.
+    fn setup_prepare_with(&mut self, show: bool, cx: &mut Context<Self>) {
         let Some(s) = self.setup.as_ref() else { return };
         let Some(argv) = s.check.as_ref().map(|c| c.prepare.clone()).filter(|a| !a.is_empty() && s.prepare.is_none()) else { return };
+        if self.mode == Mode::Demo {
+            return self.say(format!("Simulated data. On this Mac it would run  {}", crate::model::shell_line(&argv)), cx);
+        }
         let dir = s.dir.clone();
-        let before = self.consoles.len();
-        self.console("Prepare the sandbox", &dir, &argv, false, cx);
-        if let (Some(s), Some(console)) = (self.setup.as_mut(), self.consoles.get(before)) {
-            s.prepare = Some(console.clone());
-            s.prepare_failed = false;
+        let started = self.start_console("Prepare the sandbox", &dir, &argv, false, cx);
+        if let (true, Some(console)) = (show, &started) {
+            self.show_console(console.clone(), cx);
+        }
+        if let Some(s) = self.setup.as_mut() {
+            s.prepare_started = true;
+            s.prepare_failed = started.is_none();
+            s.prepare = started;
+        }
+        cx.notify();
+    }
+
+    /// Opens the output of the project's sandbox build.
+    pub fn setup_show_prepare(&mut self, cx: &mut Context<Self>) {
+        if let Some(console) = self.setup.as_ref().and_then(|s| s.prepare.clone()) {
+            self.show_console(console, cx);
         }
     }
 
     /// The project joins the list and opens on its tasks, with a first one suggested.
     pub fn setup_finish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.setup.take() else { return };
+        // The builds this page ran are done with: a tab of one that worked closes with the page.
+        // One that failed stays, with what it printed.
+        let finished: Vec<Arc<Console>> = self
+            .consoles
+            .iter()
+            .filter(|c| matches!(c.label.as_str(), "Build the sandbox" | "Prepare the sandbox"))
+            .filter(|c| c.text.lock().unwrap_or_else(|e| e.into_inner()).exit == Some(0))
+            .cloned()
+            .collect();
+        for console in &finished {
+            self.remove_console(console);
+        }
         live::add_project(&s.dir);
         self.opened_project = true;
         self.live.poke.store(true, Ordering::Relaxed);

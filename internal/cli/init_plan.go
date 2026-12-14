@@ -278,8 +278,10 @@ type initCheckImgJSON struct {
 	Prepare []string `json:"prepare"`
 	Name    string   `json:"name,omitempty"`
 	// Built is whether the runtime holds the image an open or offline project's boxes start
-	// from. It is absent for a filtered project, whose images Coop checks when a run starts,
-	// and while the runtime is not ready, because nothing can be asked.
+	// from. For a filtered project with a box Dockerfile it is whether a run would start without
+	// `coop build`: the image is built, or a person approved those files and the run rebuilds
+	// them. It is absent for a filtered project with no Dockerfile, whose images Coop checks
+	// when a run starts, when that could not be asked, and while the runtime is not ready.
 	Built *bool `json:"built,omitempty"`
 	// Rebuild is whether the next run builds the project's box image before it starts: the
 	// runtime lacks it, or it was built from an earlier box definition. That build can take many
@@ -336,6 +338,14 @@ func (a *app) initCheck(repo string) (int, error) {
 	if out.Image.Network == string(egress.Filtered) && fileExists(filepath.Join(repo, project.DockerfilePath(repo))) {
 		// A run refuses a box Dockerfile nobody built: the build is a reviewed step of its own.
 		out.Image.Prepare = []string{"coop", "build", "--egress", "filtered"}
+		if out.Runtime.State == "ready" {
+			// It only reads. Another error is a failure to look, which says nothing either way.
+			err := box.CheckProjectBuild(a.cfg.Clone(), rt, box.RunSpec{Repo: repo, Ctx: ctx}, a.network.admission())
+			var required *box.ProjectBuildRequired
+			if built := err == nil; built || errors.As(err, &required) {
+				out.Image.Built = &built
+			}
+		}
 	}
 	if out.Runtime.State == "ready" {
 		img := box.ImageForRepo(repo, a.cfg.BaseImage, a.cfg.ImageOverride)

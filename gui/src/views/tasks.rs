@@ -3153,6 +3153,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
     // The agents a run can start with: the ones that have an account signed in here.
     let mut agents: Vec<String> =
         w.providers.iter().filter(|pr| pr.accounts.iter().any(|a| a.ok)).map(|pr| pr.name.to_lowercase()).collect();
+    let signed_in = agents.clone();
     // Before the accounts are read the two common ones stand in. With none signed in the menu
     // offers no agent: it leads to the page where one is signed in.
     if agents.is_empty() && !w.signed_out() {
@@ -3216,14 +3217,36 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                         .when(!shell.run_presets.is_empty(), |d| {
                             d.child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule())).child(menu_head("Preset")).children(
                                 shell.run_presets.iter().enumerate().map(|(i, name)| {
-                                    menu_row(
+                                    // A preset runs every agent it names, so it needs an account
+                                    // of each. The marks say which, and which is not signed in.
+                                    let needs = shell.run_preset_agents.get(name).cloned().unwrap_or_default();
+                                    let missing: Vec<String> = if w.usage_loaded {
+                                        needs.iter().filter(|a| !signed_in.contains(a)).map(|a| crate::setup::agent_name(a)).collect()
+                                    } else {
+                                        Vec::new()
+                                    };
+                                    let marks = div().flex().flex_none().items_center().gap(px(5.)).children(needs.iter().map(|a| {
+                                        let out = w.usage_loaded && !signed_in.contains(a);
+                                        agent_icon(a, RunKind::Run, 13., if out { theme::warning() } else { theme::muted() })
+                                    }));
+                                    let usable = missing.is_empty();
+                                    let row = menu_row(
                                         ("preset", i),
-                                        Some(icon("layers", 14., theme::amber()).into_any_element()),
+                                        Some(icon("layers", 14., if usable { theme::amber() } else { theme::muted() }).into_any_element()),
                                         name.clone(),
                                         None,
                                         *name == target,
                                     )
-                                    .on_click({
+                                    .child(marks);
+                                    if !usable {
+                                        let who = crate::setup::list(&missing);
+                                        let why = format!("Sign in to {who} to use this preset. Press to open Accounts.");
+                                        return row.text_color(theme::muted()).tooltip(tip(why)).on_click(cx.listener(|this, _, _, cx| {
+                                            this.run_menu = None;
+                                            this.go(Page::Accounts, cx);
+                                        }));
+                                    }
+                                    row.on_click({
                                         let value: Option<String> = Some(name.clone());
                                         cx.listener(move |this, _, _, cx| this.pick_run("agent", value.clone(), cx))
                                     })

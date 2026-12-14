@@ -326,14 +326,9 @@ fn files_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
             .on_click(cx.listener(|this, _, _, cx| this.setup_review(cx)))
             .into_any_element()
     };
-    // A project Coop set up before is done here. What a newer Coop would add is an offer.
+    // A project Coop set up before is done here: it works as it is.
     if plan.set_up() {
-        let detail = match new + changed {
-            0 => "Coop is set up in this project.".to_string(),
-            1 => "Coop is set up in this project. Setup would add 1 more file, if you want it.".to_string(),
-            n => format!("Coop is set up in this project. Setup would add {n} more files, if you want them."),
-        };
-        return row(Mark::Done, "Project files", detail, if new + changed > 0 { vec![look()] } else { Vec::new() });
+        return row(Mark::Done, "Project files", "Coop is set up in this project.", Vec::new());
     }
     let count = |n: usize, word: &str| format!("{n} file{} {word}", if n == 1 { "" } else { "s" });
     let detail = match (new, changed) {
@@ -408,16 +403,21 @@ fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         return row(Mark::Done, "Project sandbox", "Built and checked. The first task starts at once.", Vec::new());
     }
     if s.prepare.is_some() {
+        let show = button("setup-show-prepare", "Show the build", false)
+            .on_click(cx.listener(|this, _, _, cx| this.setup_show_prepare(cx)));
         return row(
             Mark::Busy,
-            "Preparing the sandbox",
+            "Preparing the project sandbox",
             "Coop builds the images agents run in and checks their network rules. The first time downloads several gigabytes.",
-            Vec::new(),
+            vec![show.into_any_element()],
         );
     }
     let title = if s.prepare_failed { "The sandbox was not prepared" } else { "Project sandbox" };
+    let own = s.check.as_ref().is_some_and(|c| c.prepare.get(1).is_some_and(|w| w == "build"));
     let detail = if s.prepare_failed {
         "The panel below says why. You can try again, or continue: the first task prepares it too."
+    } else if own && !s.wrote {
+        "This project has its own Dockerfile. The build runs it with open networking, so it starts when you press Prepare now."
     } else {
         "Coop builds the images agents run in. The first time downloads several gigabytes and can take 15 minutes or more."
     };
@@ -436,7 +436,7 @@ fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
 
 /// The files setup writes: what to choose, the list, and the open file's content.
 fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
-    let plan = s.plan.as_ref().filter(|p| s.reviewing && p.ready && !p.done())?;
+    let plan = s.plan.as_ref().filter(|p| s.reviewing && p.ready && !p.set_up())?;
     let agents = plan.agents_available.iter().enumerate().map(|(i, agent)| {
         let (on, agent) = (plan.agents.contains(agent), agent.clone());
         toggle_chip(("setup-agent", i), setup::agent_name(&agent), None, on, theme::cyan())
@@ -718,15 +718,6 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .on_click(cx.listener(|this, _, _, cx| this.copy_setup_prompt(cx))),
         ))
         .child(div().flex_1())
-        // The files a set-up project lacks are written only when asked, after they were on screen.
-        .when(s.reviewing && !s.applying && !s.planning && s.plan.as_ref().is_some_and(|p| p.set_up() && !p.done()), |d| {
-            d.child(
-                button("setup-write-more", "Write these files", false)
-                    .h(px(38.))
-                    .px(px(18.))
-                    .on_click(cx.listener(|this, _, _, cx| this.setup_apply(cx))),
-            )
-        })
         // Once the files are there the project works; preparing the sandbox can wait for the first task.
         .when(matches!(step, Step::Prepare), |d| {
             d.child(big("setup-skip", "Open the project", false).on_click(cx.listener(|this, _, window, cx| this.setup_finish(window, cx))))

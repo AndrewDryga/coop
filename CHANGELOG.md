@@ -4,6 +4,10 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- The desktop app's agent menu shows the agents each preset runs. One with no account signed in is marked in yellow, and its preset cannot be chosen until every agent it names is signed in: pressing it opens **Accounts**.
+- When the desktop app's setup page opens the project, it closes the tabs of its builds that worked. A build that failed keeps its tab.
+- The desktop app's setup page builds a new project's sandbox by itself once its files are written, and marks **Project sandbox** done when the images are already built. A project that brought its own Dockerfile still waits for **Prepare now**, because the build runs that file. A project Coop already set up shows **Project files** as done with nothing to look at.
+- `coop init --check --json` reports `image.built` for a filtered project with a box Dockerfile: whether a run would start without `coop build`.
 - The desktop app adds a project Coop already set up even when it cannot preview the setup's changes, as with a project whose Coop folders are large. Before, it showed `Could not preview the changes` and did not add the project.
 - The desktop app's setup page marks **Project files** done for a project Coop already set up, and goes on to the sandbox. Files a newer Coop would add are offered there with **Look at the files** and written only on **Write these files**. Before, the page stopped at those files as if the project were new.
 - The desktop app's setup page builds everything a sign-in needs before the sign-in: the sandbox image, then the images and checks of filtered networking (`coop net setup`). Before, the first sign-in built the second part itself while the person waited. The build has its own line above the sign-in, its panel has no line to type an answer in, and the last line is named **Project sandbox**.
