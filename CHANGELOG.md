@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- The desktop app opens a project's setup page again when it was closed with that page open. Finished steps show as done, and a build the quit stopped starts again. Before, the next start showed the welcome page or the project list, and a project whose files were written skipped the rest of its setup.
 - The desktop app's setup page keeps every account's sign-in button on its line. Pressing the account whose sign-in is running shows its panel again, and pressing another stops that sign-in and starts the new one. Before, the buttons were gone once a sign-in started, so a wrong press had no way back.
 - A project's setup page in the desktop app has the window to itself, also when other projects are listed. Before, the sidebar stayed beside it with pages that had nothing of the new project.
 - **Leave the demo** in the desktop app is under the list of projects, in the color that marks simulated data.

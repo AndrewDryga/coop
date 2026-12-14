@@ -212,6 +212,32 @@ impl Shell {
         }
     }
 
+    /// Opens again the setup page the last window was closed on. Its lines are read from the
+    /// folder and this Mac as they are now, so what was finished shows as done, and a build the
+    /// quit stopped starts again. `wrote` is whether that page wrote the project's files.
+    pub fn resume_setup(&mut self, dir: String, wrote: bool, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo || !std::path::Path::new(&dir).is_dir() {
+            return;
+        }
+        self.opening = Some(folder_name(&dir));
+        cx.spawn(async move |this, cx| {
+            let plan = cx.background_executor().spawn(async move { setup::plan(&dir, &Choices::default()) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.opening = None;
+                // The person opened another folder meanwhile, or coop cannot read this one now:
+                // the welcome page or the list of projects is where they continue.
+                if let (Ok(plan), None) = (plan, this.setup.as_ref()) {
+                    this.open_setup(plan, Choices::default(), cx);
+                    if let Some(s) = this.setup.as_mut() {
+                        s.wrote = wrote;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn add_ready_project(&mut self, root: &str, cx: &mut Context<Self>) {
         live::add_project(root);
         self.opened_project = true;
