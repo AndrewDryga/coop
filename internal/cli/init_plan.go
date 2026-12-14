@@ -190,6 +190,11 @@ type initToolchainJSON struct {
 	// Source is where a Go version comes from: go_directive, the oldest release the module
 	// supports, or toolchain_directive, the release go.mod chose to build with.
 	Source string `json:"source,omitempty"`
+	// Major is the Java major version the build files declare, such as "17", and MajorFiles are
+	// the files that declare one. It is not a pin: the distribution and patch release are the
+	// person's to choose. With MajorFiles and no Major, the declarations differ or are computed.
+	Major      string   `json:"major,omitempty"`
+	MajorFiles []string `json:"major_files,omitempty"`
 }
 
 type initChoicesJSON struct {
@@ -538,11 +543,12 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 		return nil
 	}
 	var names, pins []string
-	known, source := true, ""
+	known, source, declared := true, "", ""
 	for _, tc := range scaffold.Toolchains(repo, c.langs) {
-		plan.Detected.Toolchains = append(plan.Detected.Toolchains, initToolchainJSON{Name: tc.Name, Pins: tc.Pins, Source: tc.Source})
+		plan.Detected.Toolchains = append(plan.Detected.Toolchains, initToolchainJSON{Name: tc.Name, Pins: tc.Pins, Source: tc.Source, Major: tc.Major, MajorFiles: tc.MajorFiles})
 		names = append(names, tc.Name)
 		source += goPinSource(tc)
+		declared += javaDeclared(tc)
 		for _, pin := range tc.Pins {
 			pins = append(pins, pin)
 			known = known && !strings.Contains(pin, "<version>")
@@ -555,7 +561,7 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 	case !known:
 		return &initNoticeJSON{
 			Headline: "Agents cannot build " + ui.List(names, "or") + " in this project's box",
-			Reason:   "The box has no " + ui.List(names, "or") + " toolchain, and the project does not name the version to install.",
+			Reason:   "The box has no " + ui.List(names, "or") + " toolchain, and the project does not name the exact version to install." + declared,
 			Action:   "Add " + lines + " to .tool-versions with the versions you use, then set the project up again.",
 		}
 	case c.pinTools:
@@ -583,6 +589,23 @@ func goPinSource(tc scaffold.Toolchain) string {
 		from = " Go " + version + " comes from the go directive in go.mod, the oldest release the module supports. A newer release also builds the files and runs the tests that require it."
 	}
 	return from + " To use another release, add a `golang` line with it to .tool-versions before you apply this plan."
+}
+
+// javaDeclared says which Java major version the project's build files declare and what is still
+// to choose, or that the files do not settle one. A project that declares none adds nothing.
+func javaDeclared(tc scaffold.Toolchain) string {
+	files := ui.List(tc.MajorFiles, "and")
+	switch {
+	case len(tc.MajorFiles) == 0:
+		return ""
+	case tc.Major == "":
+		return " The Java versions declared in " + files + " differ or are computed, so the Java version is not known."
+	case len(tc.MajorFiles) == 1:
+		files += " declares"
+	default:
+		files += " declare"
+	}
+	return " " + files + " Java " + tc.Major + ". The distribution and patch release for the `java` line are still to choose."
 }
 
 func orEmpty(list []string) []string {

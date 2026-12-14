@@ -828,6 +828,80 @@ func TestInitPlanSaysWhereTheGoVersionComesFrom(t *testing.T) {
 	}
 }
 
+// A Java project whose build files declare one major version is told that version and its file,
+// and that the distribution and patch release are still to choose. --pin-tools changes nothing:
+// no java line is written, because a major version is not a version asdf installs. Declarations
+// that differ or are computed are named as not known, and a project that declares none reads as
+// before.
+func TestInitPlanShowsTheJavaVersionTheBuildFilesDeclare(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	const (
+		pom17    = "<project><properties><java.version>17</java.version></properties></project>\n"
+		gradle17 = "java {\n  toolchain {\n    languageVersion = JavaLanguageVersion.of(17)\n  }\n}\n"
+		base     = "The box has no Java toolchain, and the project does not name the exact version to install."
+		choose   = " The distribution and patch release for the `java` line are still to choose."
+	)
+	for name, tc := range map[string]struct {
+		files  map[string]string
+		major  string
+		from   []string
+		reason string
+	}{
+		"maven and gradle agree": {map[string]string{"pom.xml": pom17, "mvnw": "", "build.gradle": gradle17}, "17", []string{"pom.xml", "build.gradle"},
+			base + " pom.xml and build.gradle declare Java 17." + choose},
+		"maven alone":  {map[string]string{"pom.xml": pom17, "mvnw": ""}, "17", []string{"pom.xml"}, base + " pom.xml declares Java 17." + choose},
+		"gradle alone": {map[string]string{"build.gradle": gradle17}, "17", []string{"build.gradle"}, base + " build.gradle declares Java 17." + choose},
+		"they differ": {map[string]string{"pom.xml": pom17, "mvnw": "", "build.gradle": "sourceCompatibility = 21\n"}, "", []string{"pom.xml", "build.gradle"},
+			base + " The Java versions declared in pom.xml and build.gradle differ or are computed, so the Java version is not known."},
+		"a property reference": {map[string]string{"pom.xml": "<project><properties><java.version>${jdk}</java.version></properties></project>\n", "mvnw": ""}, "", []string{"pom.xml"},
+			base + " The Java versions declared in pom.xml differ or are computed, so the Java version is not known."},
+		"no declaration": {map[string]string{"pom.xml": "<project/>\n", "mvnw": ""}, "", nil, base},
+	} {
+		a, repo := planFixture{agent: "claude", files: tc.files}.build(t)
+		digests := map[string]string{}
+		for _, args := range [][]string{{"--plan", "--json"}, {"--plan", "--json", "--pin-tools"}} {
+			var plan initPlanJSON
+			if code := runInitJSON(t, a, args, &plan); code != 0 {
+				t.Fatalf("%s: %v exit = %d", name, args, code)
+			}
+			digests[plan.Digest] = strings.Join(args, " ")
+			if len(plan.Questions) != 0 || len(plan.Notices) != 1 || plan.Notices[0].Reason != tc.reason ||
+				plan.Notices[0].Action != "Add `java <version>` to .tool-versions with the versions you use, then set the project up again." {
+				t.Errorf("%s: %v: questions %+v, notices %+v, want the reason %q", name, args, plan.Questions, plan.Notices, tc.reason)
+			}
+			if len(plan.Detected.Toolchains) != 1 || plan.Detected.Toolchains[0].Major != tc.major || !slices.Equal(plan.Detected.Toolchains[0].MajorFiles, tc.from) {
+				t.Errorf("%s: %v: toolchains = %+v, want Java %q from %v", name, args, plan.Detected.Toolchains, tc.major, tc.from)
+			}
+			for _, ch := range plan.Changes {
+				if ch.Path == ".tool-versions" {
+					t.Errorf("%s: %v: the plan writes a java line nobody chose: %+v", name, args, ch)
+				}
+			}
+		}
+		if len(digests) != 1 {
+			t.Errorf("%s: --pin-tools changed the plan: %v", name, digests)
+		}
+		if _, err := os.Lstat(filepath.Join(repo, ".tool-versions")); err == nil {
+			t.Errorf("%s: the preview wrote .tool-versions", name)
+		}
+	}
+	// The project's own java line is kept: nothing is said about the build files.
+	a, _ := planFixture{agent: "claude", files: map[string]string{"pom.xml": pom17, "mvnw": "", ".tool-versions": "java temurin-21.0.5+11.0.LTS\n"}}.build(t)
+	var pinned initPlanJSON
+	if code := runInitJSON(t, a, []string{"--plan", "--json"}, &pinned); code != 0 {
+		t.Fatalf("pinned plan exit = %d", code)
+	}
+	if len(pinned.Detected.Toolchains) != 0 || len(pinned.Notices) != 0 {
+		t.Errorf("with java pinned: toolchains %+v, notices %+v", pinned.Detected.Toolchains, pinned.Notices)
+	}
+	// coop init in a terminal says the same above the commands that pin it.
+	got := toolchainAction([]scaffold.Toolchain{{Name: "Java", Pins: []string{"java <version>"}, Major: "17", MajorFiles: []string{"pom.xml"}}})
+	if want := "The default box has no Java toolchain. pom.xml declares Java 17. The distribution and patch release for the java line are still to choose. Pin it, then build this project's box:"; got.note != want {
+		t.Errorf("coop init note = %q, want %q", got.note, want)
+	}
+}
+
 // A project in a language Coop writes no commit check for is still named, and its toolchain is
 // offered for the box when the project names the version, or asked for when it does not.
 func TestInitPlanNamesOtherLanguagesAndTheirToolchains(t *testing.T) {

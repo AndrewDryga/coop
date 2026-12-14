@@ -2,6 +2,7 @@ package scaffold
 
 import (
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -68,6 +69,112 @@ func javaPins(repo string) []string {
 		return []string{"java", "maven"}
 	}
 	return []string{"java"}
+}
+
+// javaMajor is the Java major version the project's build files declare, and the files that
+// declare one. It is a requirement and not a pin: asdf installs a distribution and a patch
+// release, which no build file names. The files are read and never run, so a version a property
+// reference or a variable computes is not known, and neither is one two declarations disagree on:
+// then major is "" and files still names where the declarations are.
+func javaMajor(repo string) (major string, files []string) {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return "", nil
+	}
+	defer root.Close()
+	known := true
+	for _, name := range []string{"pom.xml", "build.gradle", "build.gradle.kts"} {
+		data, err := readRegular(root, name, name)
+		if err != nil {
+			continue
+		}
+		declared := gradleJava(string(data))
+		if name == "pom.xml" {
+			declared = mavenJava(data)
+		}
+		if len(declared) == 0 {
+			continue
+		}
+		files = append(files, name)
+		for _, value := range declared {
+			switch m := javaRelease.FindStringSubmatch(value); {
+			case m == nil:
+				known = false
+			case major == "":
+				major = m[1]
+			case m[1] != major:
+				known = false
+			}
+		}
+	}
+	if !known {
+		major = ""
+	}
+	return major, files
+}
+
+// javaRelease is a Java major version as build files write it: 17, or 1.8 for Java 8.
+var javaRelease = regexp.MustCompile(`^(?:1\.)?([1-9][0-9]?)$`)
+
+// mavenJava lists the values of the properties that set a Maven build's Java version, in the
+// project and in its profiles. A pom.xml that is not XML declares nothing.
+func mavenJava(data []byte) []string {
+	type properties struct {
+		Java    []string `xml:"java.version"`
+		Release []string `xml:"maven.compiler.release"`
+		Source  []string `xml:"maven.compiler.source"`
+		Target  []string `xml:"maven.compiler.target"`
+	}
+	var pom struct {
+		Properties properties   `xml:"properties"`
+		Profiles   []properties `xml:"profiles>profile>properties"`
+	}
+	if xml.Unmarshal(data, &pom) != nil {
+		return nil
+	}
+	var out []string
+	for _, p := range append([]properties{pom.Properties}, pom.Profiles...) {
+		for _, value := range slices.Concat(p.Java, p.Release, p.Source, p.Target) {
+			out = append(out, strings.TrimSpace(value))
+		}
+	}
+	return out
+}
+
+var (
+	gradleComment   = regexp.MustCompile(`(?s)/\*.*?\*/|//[^\n]*`)
+	gradleToolchain = regexp.MustCompile(`JavaLanguageVersion\.of\(([^)\n]*)\)`)
+	gradleSource    = regexp.MustCompile(`\bsourceCompatibility\b[ \t]*=?[ \t]*([^\n;}]*)`)
+)
+
+// gradleJava lists what a Gradle build script writes as its Java version: the toolchain's
+// JavaLanguageVersion.of(17) and sourceCompatibility, as a number, a quoted number or
+// JavaVersion.VERSION_17. Anything else comes back as written, which is not a release.
+func gradleJava(script string) []string {
+	script = gradleComment.ReplaceAllString(script, "")
+	var out []string
+	for _, m := range gradleToolchain.FindAllStringSubmatch(script, -1) {
+		out = append(out, unquote(m[1]))
+	}
+	for _, m := range gradleSource.FindAllStringSubmatch(script, -1) {
+		value := unquote(m[1])
+		if enum, ok := strings.CutPrefix(value, "JavaVersion.VERSION_"); ok {
+			value = strings.ReplaceAll(enum, "_", ".")
+		}
+		out = append(out, value)
+	}
+	return out
+}
+
+// unquote drops the spaces around a value and one pair of quotes.
+func unquote(value string) string {
+	value = strings.TrimSpace(value)
+	for _, q := range []string{`"`, `'`} {
+		if len(value) >= 2 && strings.HasPrefix(value, q) && strings.HasSuffix(value, q) {
+			return value[1 : len(value)-1]
+		}
+	}
+	return value
 }
 
 func regularFile(repo, name string) bool {
@@ -150,6 +257,11 @@ type Toolchain struct {
 	// Source is where a Go version comes from: GoDirective or ToolchainDirective. It is "" for
 	// every other language and for a go.mod that names no version.
 	Source string
+	// Major is the Java major version the project's build files declare, such as "17", when every
+	// declaration is a plain number and they agree. MajorFiles are the build files that declare
+	// one. With MajorFiles and no Major, the declarations differ or are computed.
+	Major      string
+	MajorFiles []string
 }
 
 // The go.mod lines a Go version comes from. The go directive is the oldest release the module
@@ -189,6 +301,9 @@ func Toolchains(repo string, langs []string) []Toolchain {
 			continue
 		}
 		tc := Toolchain{Name: l.name}
+		if l.lang == "java" {
+			tc.Major, tc.MajorFiles = javaMajor(repo)
+		}
 		for i, tool := range l.pins(repo) {
 			version := "<version>"
 			if l.version != nil && i == 0 {

@@ -555,6 +555,83 @@ func TestToolchains(t *testing.T) {
 	}
 }
 
+// A Java major version comes from the build files only when every declaration is a plain number
+// and they agree. It is never a pin: the java line keeps a version the person fills in. Values a
+// property or a variable computes, declarations that differ and files Coop will not read name no
+// version, and nothing is run to find one.
+func TestJavaMajorComesFromLiteralDeclarations(t *testing.T) {
+	pom := func(properties string) string {
+		return "<?xml version=\"1.0\"?>\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n<properties>" + properties + "</properties>\n</project>\n"
+	}
+	for name, tc := range map[string]struct {
+		files map[string]string
+		major string
+		from  []string
+	}{
+		"maven java.version":            {map[string]string{"pom.xml": pom("<java.version>17</java.version>")}, "17", []string{"pom.xml"}},
+		"maven compiler release":        {map[string]string{"pom.xml": pom("<maven.compiler.release> 21 </maven.compiler.release>")}, "21", []string{"pom.xml"}},
+		"maven source and target agree": {map[string]string{"pom.xml": pom("<maven.compiler.source>1.8</maven.compiler.source><maven.compiler.target>8</maven.compiler.target>")}, "8", []string{"pom.xml"}},
+		"gradle toolchain":              {map[string]string{"build.gradle": "java {\n  toolchain {\n    languageVersion = JavaLanguageVersion.of(17)\n  }\n}\n"}, "17", []string{"build.gradle"}},
+		"gradle kotlin toolchain":       {map[string]string{"build.gradle.kts": "java { toolchain { languageVersion.set(JavaLanguageVersion.of(21)) } }\n"}, "21", []string{"build.gradle.kts"}},
+		"gradle sourceCompatibility":    {map[string]string{"build.gradle": "sourceCompatibility = '17'\n"}, "17", []string{"build.gradle"}},
+		"gradle JavaVersion constant":   {map[string]string{"build.gradle.kts": "java.sourceCompatibility = JavaVersion.VERSION_1_8\n"}, "8", []string{"build.gradle.kts"}},
+		"maven and gradle agree":        {map[string]string{"pom.xml": pom("<java.version>17</java.version>"), "build.gradle": "java { toolchain { languageVersion = JavaLanguageVersion.of(17) } }\n"}, "17", []string{"pom.xml", "build.gradle"}},
+
+		"maven and gradle differ":       {map[string]string{"pom.xml": pom("<java.version>17</java.version>"), "build.gradle": "sourceCompatibility = 21\n"}, "", []string{"pom.xml", "build.gradle"}},
+		"one file differs with itself":  {map[string]string{"pom.xml": pom("<maven.compiler.source>11</maven.compiler.source><maven.compiler.target>17</maven.compiler.target>")}, "", []string{"pom.xml"}},
+		"a profile differs":             {map[string]string{"pom.xml": "<project><properties><java.version>17</java.version></properties><profiles><profile><properties><java.version>21</java.version></properties></profile></profiles></project>"}, "", []string{"pom.xml"}},
+		"a maven property reference":    {map[string]string{"pom.xml": pom("<java.version>${jdk.version}</java.version>")}, "", []string{"pom.xml"}},
+		"a reference beside a literal":  {map[string]string{"pom.xml": pom("<java.version>17</java.version><maven.compiler.release>${java.version}</maven.compiler.release>")}, "", []string{"pom.xml"}},
+		"a gradle variable":             {map[string]string{"build.gradle": "java { toolchain { languageVersion = JavaLanguageVersion.of(javaVersion) } }\n"}, "", []string{"build.gradle"}},
+		"a gradle computed value":       {map[string]string{"build.gradle": "sourceCompatibility = JavaVersion.toVersion(project.findProperty('jdk'))\n"}, "", []string{"build.gradle"}},
+		"no declaration":                {map[string]string{"pom.xml": pom("<encoding>UTF-8</encoding>"), "build.gradle": "plugins { id 'java' }\n"}, "", nil},
+		"a commented-out declaration":   {map[string]string{"pom.xml": pom("<!-- <java.version>17</java.version> -->"), "build.gradle": "// sourceCompatibility = 17\n/* JavaLanguageVersion.of(17) */\n"}, "", nil},
+		"a declaration outside project": {map[string]string{"pom.xml": "<project><build><properties><java.version>17</java.version></properties></build></project>"}, "", nil},
+		"a pom.xml that is not XML":     {map[string]string{"pom.xml": "<project><properties><java.version>17</java.version>"}, "", nil},
+		"a version that is not a major": {map[string]string{"pom.xml": pom("<java.version>17.0.2</java.version>")}, "", []string{"pom.xml"}},
+		"a hostile gradle value":        {map[string]string{"build.gradle": "sourceCompatibility = 17\x1b[31m\n"}, "", []string{"build.gradle"}},
+	} {
+		dir := t.TempDir()
+		for file, body := range tc.files {
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if major, from := javaMajor(dir); major != tc.major || !slices.Equal(from, tc.from) {
+			t.Errorf("%s: javaMajor = %q from %v, want %q from %v", name, major, from, tc.major, tc.from)
+		}
+		got := Toolchains(dir, nil)
+		if len(got) != 1 || got[0].Major != tc.major || !slices.Equal(got[0].MajorFiles, tc.from) || got[0].Pins[0] != "java <version>" {
+			t.Errorf("%s: Toolchains = %+v, want Java %q from %v and no version in the pin", name, got, tc.major, tc.from)
+		}
+	}
+	// A build file that is a link out of the project, or larger than Coop reads, declares nothing.
+	dir, outside := t.TempDir(), filepath.Join(t.TempDir(), "pom.xml")
+	if err := os.WriteFile(outside, []byte(pom("<java.version>17</java.version>")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "pom.xml")); err != nil {
+		t.Fatal(err)
+	}
+	large := "sourceCompatibility = 17\n" + strings.Repeat("// padding\n", maxReadBytes/11+1)
+	if err := os.WriteFile(filepath.Join(dir, "build.gradle"), []byte(large), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if major, from := javaMajor(dir); major != "" || from != nil {
+		t.Errorf("a link out of the project and an oversized script: javaMajor = %q from %v, want nothing", major, from)
+	}
+	// A java line the project already has is its choice: nothing is said about the build files.
+	dir = t.TempDir()
+	for file, body := range map[string]string{"pom.xml": pom("<java.version>17</java.version>"), ".tool-versions": "java temurin-21.0.5+11.0.LTS\nmaven 3.9.9\n"} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := Toolchains(dir, nil); got != nil {
+		t.Errorf("Toolchains with java pinned = %+v, want none", got)
+	}
+}
+
 func TestOtherLanguagesGetTheirToolchain(t *testing.T) {
 	repo := func(files map[string]string) string {
 		dir := t.TempDir()

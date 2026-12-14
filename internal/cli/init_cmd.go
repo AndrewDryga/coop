@@ -717,8 +717,11 @@ func initActions(cfg *config.Config, repo string, langs, services, agentDirs []s
 func toolchainAction(missing []scaffold.Toolchain) initAction {
 	names := make([]string, 0, len(missing))
 	var actions []string
+	declared := ""
 	for _, tc := range missing {
 		names = append(names, tc.Name)
+		// The terminal prints the note as it is, so the code marks the plan's JSON carries go.
+		declared += strings.ReplaceAll(javaDeclared(tc), "`", "")
 		for _, pin := range tc.Pins {
 			actions = append(actions, fmt.Sprintf("echo %q >> .tool-versions", pin))
 		}
@@ -729,7 +732,7 @@ func toolchainAction(missing []scaffold.Toolchain) initAction {
 	}
 	return initAction{
 		title:   "Add " + ui.List(names, "and") + " to the box",
-		note:    fmt.Sprintf("The default box has no %s toolchain. Pin %s, then build this project's box:", ui.List(names, "or"), pronoun),
+		note:    fmt.Sprintf("The default box has no %s toolchain.%s Pin %s, then build this project's box:", ui.List(names, "or"), declared, pronoun),
 		actions: append(actions, "coop init --stack asdf", "coop build"),
 		// The commit hook skips a language whose formatter is not installed, and agents commit in
 		// the box.
