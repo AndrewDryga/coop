@@ -444,9 +444,9 @@ func TestDerivedImagesCarryTheLabelTheReclaimAsksFor(t *testing.T) {
 	if !reclaimable(tag) {
 		t.Errorf("a launch would not record %q as used, so the next build would take it", tag)
 	}
-	// An ordinary project build takes no label, so `coop build` is byte-identical to before.
+	// The argument builder adds only the labels it is given.
 	if plain := strings.Join(projectBuildArgs("/ctx", ".agent/Dockerfile", "coop-app", "coop-box:x", true, false), " "); strings.Contains(plain, "--label") {
-		t.Errorf("an ordinary project build gained a label: %q", plain)
+		t.Errorf("a build given no label gained one: %q", plain)
 	}
 }
 

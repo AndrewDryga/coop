@@ -525,11 +525,30 @@ func BuildPlanned(ctx context.Context, rt runtime.Runtime, cfg *config.Config, r
 		return &StageError{Err: err}
 	}
 	defer cleanup()
-	err = runBuild(ctx, rt, stdin, stdout, os.Stderr, projectBuildArgs(dir, plan.Dockerfile, plan.Image, cfg.BaseImage, plan.usesBase, fresh)...)
+	// What the tag names now, which this build untags. The tag is the project folder's name, which
+	// anyone may build into, so only an image carrying Coop's mark for that name counts as Coop's.
+	repository, _, _ := strings.Cut(plan.Image, ":")
+	mark := derivedImageLabel + "=" + repository
+	previous := ownedImageID(ctx, rt, plan.Image, mark)
+	err = runBuild(ctx, rt, stdin, stdout, os.Stderr, projectBuildArgs(dir, plan.Dockerfile, plan.Image, cfg.BaseImage, plan.usesBase, fresh, mark)...)
 	if err == nil {
 		StampImageInputs(cfg, repo, plan.Image) // record inputs so a later run can flag drift
+		removeReplacedImages(ctx, rt, previous)
 	}
 	return err
+}
+
+// ownedImageID is the ID of the image tag names when that image carries label, or "" otherwise.
+func ownedImageID(ctx context.Context, rt runtime.Runtime, tag, label string) string {
+	repository, version, ok := strings.Cut(tag, ":")
+	if !ok {
+		version = "latest"
+	}
+	tags, err := rt.ImageTagsLabeled(ctx, repository, label)
+	if err != nil || !slices.Contains(tags, repository+":"+version) {
+		return ""
+	}
+	return rt.ImageIDContext(ctx, tag)
 }
 
 // StageError is a build that never started: coop could not assemble the secret-filtered copy of

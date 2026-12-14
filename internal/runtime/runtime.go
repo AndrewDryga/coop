@@ -623,6 +623,28 @@ func (r Runtime) ImageTags(ctx context.Context, repository string) ([]string, er
 	return tags, nil
 }
 
+// LocalImageTags lists every tag the daemon holds, as `repository:tag`. Unlike ImageTags, Apple
+// container is an error: a caller that drops what is not listed must not read "cannot list" as none.
+func (r Runtime) LocalImageTags(ctx context.Context) ([]string, error) {
+	if r.kind() == runtimeAppleContainer {
+		return nil, errors.New("image listing is unsupported by Apple container")
+	}
+	out, err := contextCommand(ctx, r.Name, "image", "ls", "--format", "{{.Repository}}:{{.Tag}}").Output()
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("run: %s image ls: %w", r.Name, commandOutputError(err, nil))
+	}
+	var tags []string
+	for _, line := range strings.Fields(string(out)) {
+		if !strings.HasSuffix(line, ":<none>") {
+			tags = append(tags, line)
+		}
+	}
+	return tags, nil
+}
+
 // ImageTagsLabeled is ImageTags narrowed to the images carrying one exact `key=value` label. A
 // repository name alone says nothing about who built an image — a project's own `<name>-filtered`
 // could be anyone's — so a caller that removes by family asks this instead.

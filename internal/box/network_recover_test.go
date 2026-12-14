@@ -16,6 +16,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/networkstate"
+	"github.com/AndrewDryga/coop/internal/processidentity"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/testutil/starttoken"
 )
@@ -1139,6 +1140,69 @@ func TestFilteredResourcesCarryTheirSupervisor(t *testing.T) {
 	for name, got := range labels {
 		if got[LabelNetworkSupervisor] != want || got[LabelNetworkRun] != f.record.ID {
 			t.Fatalf("%s labels = %v; want run %s and supervisor %s", name, got, f.record.ID, want)
+		}
+	}
+}
+
+// A filtered run's gateway helper outlived its run record by five weeks: record-based recovery only
+// removes what a record names. The sweep removes such a helper, with the run's volumes, when this
+// host's supervisor of the run is provably gone, and keeps it when a record still names the run,
+// the supervisor lives, another host supervises it, the label names no host, or any container of
+// the run still runs.
+func TestReapRecordlessNetworkHelpersNeedsADeadSupervisorAndNoRecord(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	root, err := NetworkStatePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rt, boxes := fakeRuntime(t)
+	host := localHost()
+	pid := strconv.Itoa(os.Getpid())
+	dead := pid + ":" + starttoken.Stale() + ":" + host // this pid, another process's start: reused
+	token := processidentity.StartToken(os.Getpid())
+	if token == "" {
+		t.Skip("this host has no stable process identity")
+	}
+	live := pid + ":" + token + ":" + host
+	runs := map[string]string{} // name → run id
+	add := func(name, supervisor string, exited bool) {
+		run := fmt.Sprintf("%032x", len(runs)+1)
+		runs[name] = run
+		labels := map[string]string{LabelNetworkRun: run, LabelNetworkSupervisor: supervisor, "coop.network.role": "controller"}
+		if exited {
+			labels["state"] = "exited"
+		}
+		data, _ := json.Marshal(labels)
+		if err := os.WriteFile(filepath.Join(boxes, "coop-net-"+run+"-controller"), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		volume, _ := json.Marshal(map[string]string{LabelNetworkRun: run})
+		if err := os.WriteFile(filepath.Join(os.Getenv("COOP_TEST_VOLUMES"), "coop-net-"+run+"-ipc"), volume, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("orphan", dead, true)
+	add("recorded", dead, true)
+	add("live", live, true)
+	add("other host", pid+":"+starttoken.Stale()+":"+otherHost, true)
+	add("no host", pid+":"+starttoken.Stale()+":", true)
+	add("running", dead, false)
+	if err := os.WriteFile(filepath.Join(root, "execution-"+runs["recorded"]+".json"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, err := ReapRecordlessNetworkHelpers(t.Context(), rt)
+	if err != nil || removed != 1 {
+		t.Fatalf("reap = %d, %v; want the one orphan", removed, err)
+	}
+	for name, run := range runs {
+		_, boxErr := os.Stat(filepath.Join(boxes, "coop-net-"+run+"-controller"))
+		_, volumeErr := os.Stat(filepath.Join(os.Getenv("COOP_TEST_VOLUMES"), "coop-net-"+run+"-ipc"))
+		if gone := name == "orphan"; os.IsNotExist(boxErr) != gone || os.IsNotExist(volumeErr) != gone {
+			t.Errorf("%s: container removed %v, volume removed %v, want %v", name, os.IsNotExist(boxErr), os.IsNotExist(volumeErr), gone)
 		}
 	}
 }

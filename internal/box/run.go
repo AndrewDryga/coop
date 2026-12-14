@@ -24,6 +24,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/consult"
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/fsimage"
 	"github.com/AndrewDryga/coop/internal/mcp"
 	"github.com/AndrewDryga/coop/internal/networkgateway"
 	"github.com/AndrewDryga/coop/internal/networkstate"
@@ -1688,7 +1689,11 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	// Every image Coop built that this launch rests on counts as used, not just the one the box
 	// runs: a filtered box runs its client image by ID, and a project image's own base is the
 	// managed one. A later build of each family keeps what was recorded here (reclaim.go).
-	markLaunchImages(cfg, append([]string{spec.Image, cfg.BaseImage}, filtered.builtImageTags()...)...)
+	launchImages := append([]string{spec.Image, cfg.BaseImage}, filtered.builtImageTags()...)
+	if spec.filesystem != nil {
+		launchImages = append(launchImages, fsimage.Tag())
+	}
+	markLaunchImages(cfg, launchImages...)
 	if spec.Homes {
 		if spec.Login {
 			if err := ensureAgentDefaults(cfg, spec, workdir); err != nil {

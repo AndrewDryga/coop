@@ -100,6 +100,7 @@ func (a *app) startTempReap() {
 func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 	ctx, cancel := context.WithTimeout(context.Background(), tempReapTimeout)
 	defer cancel()
+	ambient := rt
 	if _, exists, err := config.ExistingRunfiles(cfg); err == nil && exists {
 		if pinned, err := rt.FreezeCompose(ctx); err == nil {
 			rt = pinned
@@ -139,6 +140,15 @@ func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 	// Filesystem helpers of every workspace, which a launch only recovers in its own: a timed-out
 	// host setup check's deleted scratch folder, a project nobody opened since a Docker restart.
 	_, _ = recoverFilesystemAdmissions(ctx, rt, "")
+	// The steps below ask the daemon the context names, as a build's reclaim does. None needs the pin:
+	// each removal rests on what that same daemon answers, which refuses to remove an image or volume
+	// a container uses, or on this host's process table, and a dropped image record costs nothing.
+	// Gateway helpers of filtered runs whose records are gone, which record-based recovery never finds.
+	_, _ = box.ReapRecordlessNetworkHelpers(ctx, ambient)
+	// After the helpers above, so the images they held can go. A launch builds the filesystem
+	// helper's image with no build step to reclaim after, and a removed image leaves its records.
+	_, _ = box.ReclaimFilesystemImages(ctx, ambient, cfg)
+	_, _ = box.DropImageRecordsWithoutImages(ctx, ambient, cfg)
 	// Agent homes of projects gone for 30 days; last, as removing one can take a while.
 	_, _ = box.SweepGoneProjectHomes(ctx, rt, cfg, time.Now())
 	if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err == nil {

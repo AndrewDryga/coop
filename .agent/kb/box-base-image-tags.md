@@ -2,8 +2,8 @@
 name: box-base-image-tags
 description: Coop's shared base is tagged by its box definition so two Coop versions on one host keep their own; why there is no :latest alias, how an upgrade is repaired, and what stays shared
 subsystem: box
-sources: [internal/box/reclaim.go, internal/box/derived_image.go, internal/box/network_setup.go, internal/runtime/docker.go, internal/runtime/runtime.go, internal/box/project_preparation.go, internal/box/network_admission.go, internal/box/network_qualification.go, internal/box/filtered.go, internal/box/image.go, internal/box/staleness.go, internal/box/locked_image.go, internal/cli/launch_box.go, internal/cli/commands.go, internal/cli/loop_cmd.go, internal/cli/cli.go, internal/cli/build_cmd.go, internal/cli/project_build.go, internal/cli/selfupdate.go, internal/runtime/project_build.go, internal/cli/eval_cmd.go, internal/cli/session_cmd.go, internal/forkctl/host.go, internal/forkctl/merge.go, internal/sessionsvc/service.go]
-updated: 2026-11-17
+sources: [internal/box/reclaim.go, internal/box/derived_image.go, internal/box/network_setup.go, internal/runtime/docker.go, internal/runtime/runtime.go, internal/box/project_preparation.go, internal/box/network_admission.go, internal/box/network_qualification.go, internal/box/filtered.go, internal/box/image.go, internal/box/staleness.go, internal/box/locked_image.go, internal/cli/launch_box.go, internal/cli/commands.go, internal/cli/loop_cmd.go, internal/cli/cli.go, internal/cli/build_cmd.go, internal/cli/project_build.go, internal/cli/selfupdate.go, internal/runtime/project_build.go, internal/cli/eval_cmd.go, internal/cli/session_cmd.go, internal/forkctl/host.go, internal/forkctl/merge.go, internal/sessionsvc/service.go, internal/cli/tempreap.go, internal/box/run.go]
+updated: 2026-12-14
 ---
 
 `COOP_BASE_IMAGE` defaults to the bare repository `coop-box`, which `box.ResolveBaseImage` (run
@@ -103,7 +103,9 @@ again.
 after Docker pruned its build cache (a 3.46 GB untagged `coop-clients` image sat on one Mac for a
 week). So the base and derived builds first read the ID their tag names, only where Coop's
 ownership is proven: a managed base tag (`IsManagedBase`), a derived image carrying
-`coop.derived=<project>`. After the build, `removeReplacedImages` removes that ID once the rebuild
+`coop.derived=<project>`, an open-mode `coop-<repo>` image carrying `coop.derived=coop-<repo>`
+(`ownedImageID`; open builds carry that label since 2026-12-14, so an earlier one is never weighed).
+After the build, `removeReplacedImages` removes that ID once the rebuild
 really untagged it (`ImageUntagged`: a cache hit keeps the tag, and an image someone tagged since
 is theirs) and no container, running or stopped, was created from it. Network setup never removes
 its predecessor pair: a capture made before the setup (a running loop, an ACP or remote session)
@@ -127,7 +129,19 @@ stops that being routine: nothing without a record is ever removed on sight (fir
 record, so the 14 days start then), and an image any container still references — running or
 stopped, whoever owns it — is kept.
 
+**The daily pass** (`cli.reapTemp`) runs what no build reaches. `coop-filesystem` is a reclaim
+family, but a launch builds that image inside its filesystem admission, which runs no reclaim, so
+the pass runs `ReclaimFilesystemImages`; a launch with filesystem protection records the image's use
+(`markLaunchImages` in run.go). It then drops image-use, image-meta and image-inputs records whose
+image the runtime no longer lists (`DropImageRecordsWithoutImages`; 228 of 234 use marks on one Mac
+named gone images, since only Coop's own reclaim removed a mark). A record is bookkeeping: one
+dropped for an image another daemon holds only restarts that image's 14 days, because a missing
+record is seeded, never read as disuse. A runtime that cannot list drops nothing.
+
 ## Changelog
+- 2026-12-14 — the filesystem helper family, the open-mode rebuild's replaced image and the daily
+  drop of image records whose image is gone (task 2026-12-14-reclaim-the-image-network-helper-and-image-recor);
+  checked reclaim.go, image.go, run.go, tempreap.go.
 - 2026-11-17 — added the files where the card's named symbols live to sources (audit K1-5; checked with grep).
 - 2026-11-10 — rechecked definition inputs after shared supervisor/asdf helper builds and the
   verified npm replacement; removed obsolete native-asdf pin and single-stage descriptions.

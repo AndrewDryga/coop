@@ -333,6 +333,9 @@ func TestTempReapRemovesOnlyTheListedDaemonsRunFolders(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, line := range strings.Split(strings.TrimSpace(string(listings)), "\n") {
+				if strings.HasPrefix(line, "image ") {
+					continue // the image reclaim and its records ask the ambient daemon, as a build does
+				}
 				if pinned != strings.Contains(line, "--host "+endpoint+" ") {
 					t.Errorf("listing %q went to the pinned daemon: %v, want %v", line, !pinned, pinned)
 				}

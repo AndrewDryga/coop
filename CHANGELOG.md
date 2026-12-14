@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Coop reclaims more of its image and helper leftovers.** It reclaims old coop-filesystem images, removes the image an open-mode rebuild replaced, removes leftover network helpers of runs whose Coop process is gone, and drops its records of images that no longer exist.
 - **The daily cleanup removes filesystem helpers of any workspace whose Coop process is gone.** That includes service containers, and stopped services that kept a helper waiting.
 - **The desktop app removes unused message attachments.** Files attached to a project conversation are removed once they are a week old and no saved conversation or draft names them.
 - **The desktop app cleans its own caches.** Once a day it removes cache files unused for 30 days, saved status of projects that are gone, and conversations of tasks that no longer exist.

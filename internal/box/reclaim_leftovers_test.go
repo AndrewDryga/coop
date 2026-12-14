@@ -1,0 +1,116 @@
+package box
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/fsimage"
+	"github.com/AndrewDryga/coop/internal/runtime"
+)
+
+// The filesystem helper's image is tagged by its sources like the other families, and one stayed
+// per Coop version. The daily reclaim takes one nothing has used for the reclaim period, and keeps
+// the current one, a recently used one and one a container was created from.
+func TestFilesystemImagesFollowTheFamilyReclaim(t *testing.T) {
+	cfg := &config.Config{BoxHome: t.TempDir()}
+	current := fsimage.Tag()
+	if !reclaimable(current) {
+		t.Fatalf("%s is not reclaimable", current)
+	}
+	abandoned := filesystemImageRepository + ":" + strings.Repeat("b", 32)
+	held := filesystemImageRepository + ":" + strings.Repeat("c", 32)
+	recent := filesystemImageRepository + ":" + strings.Repeat("d", 32)
+	stale := time.Now().Add(-30 * 24 * time.Hour)
+	for _, image := range []string{abandoned, held} {
+		writeRepoFile(t, imageUsePath(cfg, image), image+"\n")
+		if err := os.Chtimes(imageUsePath(cfg, image), stale, stale); err != nil {
+			t.Fatal(err)
+		}
+	}
+	markImageUsed(cfg, recent)
+	rt, _ := reclaimRuntime(t, []string{current, abandoned, held, recent}, map[string]bool{held: true})
+	removed, err := ReclaimFilesystemImages(t.Context(), rt, cfg)
+	if err != nil || len(removed) != 1 || removed[0] != abandoned {
+		t.Fatalf("reclaimed %v, %v; want only %s", removed, err, abandoned)
+	}
+}
+
+// An open-mode rebuild retags `coop-<folder>` and leaves the image it replaced untagged. That image
+// goes after the build only when Coop's mark says Coop built it under that name and no container,
+// stopped or running, was created from it. An image someone else built into the name is never weighed.
+func TestOpenProjectRebuildRemovesOnlyCoopsUnusedReplacedImage(t *testing.T) {
+	old := "sha256:" + strings.Repeat("7", 64)
+	for name, tc := range map[string]struct{ coops, used, remove bool }{
+		"coop's own":                        {coops: true, remove: true},
+		"coop's own, a stopped box uses it": {coops: true, used: true},
+		"someone else's":                    {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := t.TempDir()
+			writeRepoFile(t, filepath.Join(repo, ".agent", "Dockerfile"), "FROM scratch\n")
+			plan := BuildPlan{Project: true, Dockerfile: ".agent/Dockerfile", Image: "coop-app"}
+			answers := map[string]string{
+				"image inspect --format {{.Id}} coop-app": old,
+				tagCount(old): "0",
+			}
+			if tc.coops {
+				answers["image ls --filter label=coop.derived=coop-app --format {{.Repository}}:{{.Tag}} coop-app"] = "coop-app:latest"
+			}
+			if tc.used {
+				answers["ps -q -a --filter ancestor="+old] = "stopped-box"
+			}
+			rt, calls := imageAnswersRuntime(t, answers)
+			cfg := &config.Config{BaseImage: "coop-box:x", BoxHome: t.TempDir()}
+			if err := BuildPlanned(t.Context(), rt, cfg, repo, plan, false, "", strings.NewReader(""), io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			recorded := string(mustReadFile(t, calls))
+			if !strings.Contains(recorded, "--label coop.derived=coop-app -t coop-app ") {
+				t.Errorf("the build does not mark its image as Coop's:\n%s", recorded)
+			}
+			if got := strings.Contains(recorded, "image rm "+old+"\n"); got != tc.remove {
+				t.Errorf("removed the replaced image: %v, want %v\n%s", got, tc.remove, recorded)
+			}
+			if !tc.coops && strings.Contains(recorded, old) {
+				t.Errorf("an image someone else built into the tag was weighed:\n%s", recorded)
+			}
+		})
+	}
+}
+
+// Records about images outlived the images: 228 of 234 use marks named images that were gone. The
+// daily pass drops a record whose image the runtime no longer lists, keeps one it lists (a project
+// image's record names it with no tag), and drops nothing when the runtime cannot list.
+func TestImageRecordsGoWithTheirImages(t *testing.T) {
+	cfg := &config.Config{BoxHome: t.TempDir()}
+	kept := ManagedBaseRepository + ":" + strings.Repeat("a", 32)
+	gone := ManagedBaseRepository + ":" + strings.Repeat("b", 32)
+	project := "coop-app"
+	kinds := []string{imageUseDirName, "image-meta", "image-inputs"}
+	for _, kind := range kinds {
+		for _, image := range []string{kept, gone, project} {
+			writeRepoFile(t, imageRecordPath(cfg, kind, image), "record\n")
+		}
+	}
+	broken := runtime.Runtime{Name: filepath.Join(t.TempDir(), "absent-runtime")}
+	if dropped, err := DropImageRecordsWithoutImages(t.Context(), broken, cfg); err == nil || dropped != 0 {
+		t.Fatalf("a runtime that cannot list dropped %d records (%v)", dropped, err)
+	}
+	rt, _ := imageAnswersRuntime(t, map[string]string{"image ls --format {{.Repository}}:{{.Tag}}": kept + "\n" + project + ":latest\nunrelated:<none>"})
+	dropped, err := DropImageRecordsWithoutImages(t.Context(), rt, cfg)
+	if err != nil || dropped != 3 {
+		t.Fatalf("dropped %d records (%v), want the gone image's three", dropped, err)
+	}
+	for _, kind := range kinds {
+		for image, want := range map[string]bool{kept: true, gone: false, project: true} {
+			if _, err := os.Stat(imageRecordPath(cfg, kind, image)); (err == nil) != want {
+				t.Errorf("%s record of %s kept: %v, want %v", kind, image, err == nil, want)
+			}
+		}
+	}
+}

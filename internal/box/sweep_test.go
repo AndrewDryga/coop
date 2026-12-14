@@ -55,6 +55,8 @@ ps)
 	done
 	for f in "$COOP_TEST_BOXES"/*; do
 		[ -e "$f" ] || continue
+		# A container whose labels say "state":"exited" is listed only with -a, as a stopped one is.
+		case " $* " in *" -a "*) ;; *) grep -qF '"state":"exited"' "$f" && continue ;; esac
 		match=1
 		network=
 		for filter in "$@"; do
@@ -79,8 +81,10 @@ ps)
 			printf '%s\n' "$(basename "$f")"
 			continue
 		fi
-		# A one-call listing: the id, then each label the format names, as one JSON array.
+		# A one-call listing: the id, then each label the format names, as one JSON array. A listing
+		# that asks for names and ports gets the id as the name and no ports, after the id.
 		line="[\"$(basename "$f")\""
+		case "$format" in *.Names*) line="$line,\"$(basename "$f")\",\"\"" ;; esac
 		for name in $(printf '%s' "$format" | grep -o '.Label "[^"]*"' | sed 's/^.Label "//; s/"$//'); do
 			line="$line,\"$(sed -n "s/.*\"$name\":\"\([^\"]*\)\".*/\1/p" "$f")\""
 		done

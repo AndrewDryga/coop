@@ -416,11 +416,15 @@ container references them:
 - its definition-tagged `coop-box`, `coop-clients`, `coop-network` and `coop-toolchain` images
 - `<project>-filtered` images, when you build the project's box
 
+A rebuild of a project's `coop-<folder>` image removes the image it replaced, when co:op built
+that image and no container references it. Once a day, co:op also removes `coop-filesystem` images
+under the same 14-day rule, and the records it keeps about images that no longer exist.
+
 Every launch records the image it used, so an older co:op version you still run keeps its base.
 co:op leaves alone:
 
 - every other tag in those repositories
-- a `<project>-filtered` image without co:op's label
+- a `<project>-filtered` or `coop-<folder>` image without co:op's label
 - your own `COOP_BASE_IMAGE`
 
 ### Reusing a devcontainer
