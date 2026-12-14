@@ -4,11 +4,6 @@
 # only its own package's tests call goes in a _test.go file instead. Names are deadcode's, without
 # the module path; internal/testutil is left out, since it exists for tests.
 
-# The credential-matrix test in internal/cli proves the selector offers the lead's credentials and
-# accounts.
-internal/acpctl.Control.Accounts
-internal/acpctl.Control.Creds
-
 # The live provider suites name a failed CLI run's class without keeping its output.
 internal/agent.ClassifyCLIError
 
