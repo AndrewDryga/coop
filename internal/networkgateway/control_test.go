@@ -358,3 +358,81 @@ func TestReadinessPollingDoesNotKeepDeadGuardAlive(t *testing.T) {
 		}
 	}
 }
+
+// The guard's liveness watch must tell a reply a loaded host held back from a refusal: only the
+// refusal says the guard is down. Every other caller still reads both as enforcement_unavailable.
+func TestControlExchangeTellsATimeoutFromARefusal(t *testing.T) {
+	clock := testBootClock()
+	identity := Identity{Clock: clock.Domain(), RunID: strings.Repeat("a", 32), Epoch: strings.Repeat("b", 32), PolicyFingerprint: strings.Repeat("c", 64)}
+	path := shortControlPath(t)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mode atomic.Value
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, err := listener.AcceptUnix()
+			if err != nil {
+				return
+			}
+			_ = conn.SetDeadline(time.Now().Add(wait.Deadline))
+			var request controlRequest
+			_ = readControl(conn, &request)
+			switch mode.Load() {
+			case "silent":
+				var rest [1]byte
+				_, _ = conn.Read(rest[:]) // holds the reply until the client gives up
+			case "ready", "late":
+				_ = json.NewEncoder(conn).Encode(controlReply{Identity: identity, Version: PrivateProtocolVersion, Ready: true})
+			case "not ready":
+				_ = json.NewEncoder(conn).Encode(controlReply{Identity: identity, Version: PrivateProtocolVersion})
+			}
+			_ = conn.Close()
+		}
+	}()
+	t.Cleanup(func() {
+		_ = listener.Close()
+		<-done
+	})
+	request := controlRequest{Version: PrivateProtocolVersion, Operation: "live"}
+	for _, tc := range []struct {
+		mode, path string
+		unanswered bool
+	}{
+		{"ready", path, false},
+		{"silent", path, true},
+		{"late", path, true},
+		{"not ready", path, false},
+		{"closed", path, false},
+		{"ready", path + ".absent", false},
+	} {
+		mode.Store(tc.mode)
+		client := ControllerClient{Path: tc.path, Identity: identity, Clock: clock}
+		if tc.mode == "late" {
+			// The reply arrives, but more than ControlTimeout of boot time after the request.
+			var reads atomic.Int64
+			client.Clock = &BootClock{domain: clock.Domain(), read: func() (BootInstant, error) {
+				return testBootNow() + BootInstant(reads.Add(1)*int64(3*time.Second)), nil
+			}}
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		_, err := client.callPath(ctx, request, tc.path)
+		cancel()
+		if tc.mode == "ready" && tc.path == path {
+			if err != nil {
+				t.Fatalf("positive control: %v", err)
+			}
+			continue
+		}
+		var reason Failure
+		if err == nil || !errors.As(err, &reason) || reason != "enforcement_unavailable" || err.Error() != "enforcement_unavailable" {
+			t.Fatalf("%s at %s: err = %#v, want enforcement_unavailable", tc.mode, tc.path, err)
+		}
+		if ControlUnanswered(err) != tc.unanswered {
+			t.Fatalf("%s at %s: ControlUnanswered = %v, want %v", tc.mode, tc.path, !tc.unanswered, tc.unanswered)
+		}
+	}
+}

@@ -296,7 +296,7 @@ func (c ControllerClient) exchange(ctx context.Context, request controlRequest, 
 	defer cancel()
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
 	if err != nil {
-		return empty, Failure("enforcement_unavailable")
+		return empty, exchangeFailure(ctx, err)
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -306,10 +306,13 @@ func (c ControllerClient) exchange(ctx context.Context, request controlRequest, 
 		return empty, Failure("enforcement_unavailable")
 	}
 	if err := json.NewEncoder(conn).Encode(request); err != nil {
-		return empty, Failure("enforcement_unavailable")
+		return empty, exchangeFailure(ctx, err)
 	}
 	var reply controlReply
-	if err := readFrame(conn, &reply, maxControlReplyBytes); err != nil || reply.Version != PrivateProtocolVersion || !reply.Identity.matchesPeer(c.Identity) {
+	if err := readFrame(conn, &reply, maxControlReplyBytes); err != nil {
+		return empty, exchangeFailure(ctx, err)
+	}
+	if reply.Version != PrivateProtocolVersion || !reply.Identity.matchesPeer(c.Identity) {
 		return empty, Failure("enforcement_unavailable")
 	}
 	if !reply.Ready {
@@ -323,13 +326,42 @@ func (c ControllerClient) exchange(ctx context.Context, request controlRequest, 
 		}
 	}
 	completed := c.Clock.instant()
-	if !completed.Valid() || completed.Before(started) || completed.Sub(started) > ControlTimeout {
+	if !completed.Valid() || completed.Before(started) {
 		return empty, Failure("enforcement_unavailable")
+	}
+	if completed.Sub(started) > ControlTimeout {
+		return empty, controlUnanswered{Failure("enforcement_unavailable")}
 	}
 	if (request.Operation == "lease" || request.Operation == "broker_lease" || request.Operation == "ssh_lease") && (!completed.Before(reply.ValidUntil) || reply.ValidUntil.After(request.Lease.Expires)) {
 		return empty, Failure("dns_ttl_expired")
 	}
 	return reply, nil
+}
+
+// controlUnanswered is a control exchange that ran out of time: the peer neither answered within
+// ControlTimeout nor refused. It reads and unwraps as enforcement_unavailable, so every caller that
+// needs an answer still fails closed. Only the liveness watch tells it apart, because a loaded host
+// can hold a live guard's reply back for seconds.
+type controlUnanswered struct{ Failure }
+
+func (e controlUnanswered) Unwrap() error { return e.Failure }
+
+// ControlUnanswered reports whether err is a control exchange that timed out, rather than one the
+// peer refused: no socket, a closed connection, a not-ready or foreign reply.
+func ControlUnanswered(err error) bool {
+	var unanswered controlUnanswered
+	return errors.As(err, &unanswered)
+}
+
+// exchangeFailure is the failure of an exchange step that err ended: a timeout once the exchange's
+// deadline or its caller's cancellation has passed, a refusal otherwise. The socket's deadline is
+// the context's, and either can fire first, so the deadline itself is read too.
+func exchangeFailure(ctx context.Context, err error) error {
+	deadline, bounded := ctx.Deadline()
+	if ctx.Err() != nil || errors.Is(err, os.ErrDeadlineExceeded) || bounded && !time.Now().Before(deadline) {
+		return controlUnanswered{Failure("enforcement_unavailable")}
+	}
+	return Failure("enforcement_unavailable")
 }
 
 func readControl(reader io.Reader, target any) error {

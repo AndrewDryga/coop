@@ -86,7 +86,13 @@ func run() error {
 	case "watch":
 		// A live guard can publish degraded health while it retries a proxy timeout.
 		// Observation loss does not decide the exit status of this liveness check.
+		// A guard that did not answer in time exits 1, not WatchDownStatus: a loaded host holds a
+		// live guard's reply back for seconds, and the host's watch gives such probes its patience.
+		// A guard that is really stuck misses the controller's heartbeat, stops, and then says so.
 		if err := networkgateway.ProbeRuntimeLiveness(ctx, config); err != nil {
+			if networkgateway.ControlUnanswered(err) {
+				return err
+			}
 			return networkgateway.GatewayDown(err)
 		}
 		if value, err := networkgateway.ObserveRuntime(ctx, config); err == nil {

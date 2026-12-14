@@ -122,6 +122,18 @@ happens in practice (`TestFilteredSlowDockerDoesNotEndHealthyWork`,
 `TestFilteredWatchEndsTheRunOnThreeReportedFailures`, `TestFilteredWatchGivesDockerThreeMinutesAwake`,
 `TestFilteredWatchCountsOnlyTheGatewaysOwnDownStatus`).
 
+Inside the guard, `coop-net watch` asks the guard's readiness socket with the control exchange's
+own 2 s `ControlTimeout`. Until 2026-12-14 a reply that did not come within it also exited 3, so a
+host at load average 30-50 ended immersive-server's dev server three times in an hour ("failed 5 (or
+9) liveness checks in a row") while its guard was alive. `exchange` now returns
+`controlUnanswered` when its deadline or its caller's cancellation ended a step, or when the reply came
+later than `ControlTimeout`: it still reads and unwraps as `enforcement_unavailable`, so the
+heartbeat, leases and readiness fail closed as before, and only `coop-net watch` exits 1 for it, which
+the host gives its patience. A refusal still exits 3: no socket, a closed connection, a not-ready or
+foreign reply. A guard that is really stuck is still caught within seconds by the controller, which
+stops when the guard's heartbeat is 4 s late (`HeartbeatTimeout`) and so stops the guard
+(`TestControlExchangeTellsATimeoutFromARefusal`).
+
 The patience is the host's run time, not the night's. Go's monotonic clock, which times it and the
 watch's tick and probe deadline, stops while the host sleeps: it is `mach_absolute_time` on darwin
 (`nanotime_trampoline` in the runtime's `sys_darwin_*.s`; `clock_gettime(3)` says it does not
@@ -530,6 +542,8 @@ pattern), so readiness is published when it happens: start p50 3.97 s → 3.00 s
 - 2026-12-12 — the socket inventory accounts for a host browser's connection to a published serve
   port (`boundary.captured`: agent UID, local port in `Serve`, peer = `Ingress`), which counted as
   `unexpected_agent_connection` before (1897 suppressed alerts in run `9b0bacec`).
+- 2026-12-14 — `coop-net watch` exits 1, not 3, for a readiness reply that timed out; only a
+  refusal says the guard is down. The gateway image changed with it.
 - 2026-12-11 — the guard waits out 3 minutes of Envoy admin timeouts instead of 3 checks; found
   from run `9b0bacec`'s record and its neighbours in the network state folder (task
   2026-12-11-start-the-project-s-dev-server-with-coop-up-serv). The gateway image changed with it.
