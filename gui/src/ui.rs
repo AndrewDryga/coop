@@ -11281,6 +11281,8 @@ fn thumbnail(path: &str) -> Option<std::path::PathBuf> {
         .join(format!("{:016x}", key.finish()));
     let out = dir.join(format!("{}.png", std::path::Path::new(path).file_name()?.to_string_lossy()));
     if out.is_file() {
+        // Dated as used, so the daily cleanup keeps a thumbnail that is still shown.
+        let _ = std::fs::File::options().write(true).open(&out).and_then(|f| f.set_modified(std::time::SystemTime::now()));
         return Some(out);
     }
     std::fs::create_dir_all(&dir).ok()?;

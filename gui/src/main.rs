@@ -10,6 +10,7 @@ mod controls;
 mod demo;
 mod files;
 mod history;
+mod housekeeping;
 mod input;
 mod live;
 mod markdown;
@@ -572,7 +573,10 @@ fn main() {
     let demo = Arc::new(Shared::default());
     match args.mode {
         Mode::Demo => demo::spawn_once(demo.clone()),
-        Mode::Live => live::spawn(live.clone(), args.projects.clone()),
+        Mode::Live => {
+            live::spawn(live.clone(), args.projects.clone());
+            housekeeping::daily();
+        }
     }
 
     application().with_assets(theme::Assets).run(move |cx: &mut App| {

@@ -2,7 +2,7 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/controls.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go]
+sources: [gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go]
 updated: 2026-12-14
 ---
 
@@ -141,7 +141,15 @@ line in the `under` layer from below its project's header row to its last row, a
 the header row merge with `merge_labels` when they would overlap. The self-test reads them from
 `timeline_releases` and the hovered tooltip from `release_card`.
 
+`housekeeping::daily` runs once a day in live mode only (the self-test and the demo never sweep),
+stamped by `~/.cache/coop-gui/housekeeping`. It goes by modification time: the lightbox rewrites a
+diff mask on each compare, and `thumbnail` dates a reused picture as used. A thread file is named
+`<FNV-1a of the project folder>-<task id>.json`; the saved status files give each project's folder
+and queue roots, so a project with no saved status, or a queue that cannot be read, keeps its
+conversations. A project's own and a fork's conversation files are never removed.
+
 ## Changelog
+- 2026-12-14 — the daily cache and thread cleanup, and what it keeps.
 - 2026-12-14 — release lines: the tag reader, the per-pair counts, and the merged header labels.
 - 2026-12-14 — fork commits: the per-fork reader cached by HEAD and base, the patch-id match with main, and the dashed ring.
 - 2026-12-14 — landing on main: the reflog walk by patch id, and the ring, line and dot.
