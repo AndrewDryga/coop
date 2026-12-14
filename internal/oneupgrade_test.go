@@ -36,6 +36,7 @@ var waypointConstants = map[string]struct{ current, oldest string }{
 	"Fork review candidate":       {"tasks/candidate_rounds.go:forkCandidateManifestVersion", "tasks/candidate_rounds.go:forkCandidateManifestVersion"},
 	"Task owner record":           {"tasks/owner.go:taskOwnershipRecordVersion", "tasks/owner.go:taskOwnershipRecordVersion"},
 	"Pending final review":        {"tasks/pending_review.go:pendingReviewVersion", "tasks/pending_review.go:pendingReviewVersion"},
+	"Task lease identity":         {"tasks/lease_sweep.go:leaseIdentityVersion", "tasks/lease_sweep.go:leaseIdentityVersion"},
 	"Completion fingerprint":      {"tasks/completion.go:completionTreeFormat", "tasks/completion.go:completionTreeFormat"},
 	"Detached worker record":      {"", ""},
 	"Network approval":            {"networkstate/authority.go:networkApprovalVersion", "networkstate/authority.go:networkApprovalVersion"},

@@ -1,9 +1,9 @@
 ---
 name: task-authority-registry-is-durable-state
-description: host-global task ownership and completion trust live in ~/.local/state/coop/task-leases; records are read plainly, and only completion-window locks are ever unlinked
+description: host-global task ownership and completion trust live in ~/.local/state/coop/task-leases; records are read plainly; completion-window locks and, daily, gone queues' locks are unlinked under an inode re-check
 subsystem: tasks
-sources: [internal/tasks/lease.go, internal/tasks/loop_note.go, internal/tasks/completion.go, internal/tasks/audit.go, internal/tasks/candidate.go, internal/tasks/committed_block.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/main_test.go, internal/tasks/pending_review.go, internal/tasks/pending_review_board.go, internal/cli/session_cmd.go, internal/testutil/teststate/teststate.go]
-updated: 2026-12-12
+sources: [internal/tasks/lease.go, internal/tasks/lease_sweep.go, internal/tasks/loop_note.go, internal/tasks/completion.go, internal/tasks/audit.go, internal/tasks/candidate.go, internal/tasks/committed_block.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/main_test.go, internal/tasks/pending_review.go, internal/tasks/pending_review_board.go, internal/cli/session_cmd.go, internal/testutil/teststate/teststate.go]
+updated: 2026-12-14
 ---
 Everything that decides whether a task is *really* finished lives OUTSIDE the repo, in one
 host-global registry: the `<sha>.lock` files whose kernel flock makes one controller the single
@@ -84,13 +84,26 @@ no-follow `ReadTaskMetadataFile` that task folders need. A same-user host proces
 threat model (owner decision 2026-10-15).
 
 **A lock is exclusive only while nobody unlinks it.** flock binds a process to an INODE, never to a
-name, and `lockLeaseAuthorityWith` no longer re-checks the inode after locking: the only lock files
-coop unlinks are completion-window locks (`removeLeaseAuthorityLock`), and only once their id has
-left the completion-window index, while every other acquire of one happens under the index lock
-while the id is listed. A cleaner that unlinks any other lock must bring back a post-flock
-`fstat(fd)` vs `lstat(name)` re-check. Opening keeps an `O_EXCL` creator election: `os.Root`'s
-plain `O_CREATE` returns "no such file" to a racing creator on darwin. See
+name. Coop unlinks completion-window locks (`removeLeaseAuthorityLock`) once their id has left the
+completion-window index, and, since 2026-12-14, a gone queue's locks from the daily pass. So
+`lockLeaseAuthorityWith` re-checks after each flock that the name is still the file it holds
+(`fstat(fd)` vs `lstat(name)`, `leaseLockStillLinked`) and locks the file there now if not. Opening
+keeps an `O_EXCL` creator election: `os.Root`'s plain `O_CREATE` returns "no such file" to a racing
+creator on darwin, and a collision whose reopen finds the file unlinked elects again. See
 [[task-state-is-the-folder]] for the repo-local queue, which did NOT move.
+
+**The daily pass removes a gone queue's lease records.** A key is a hash, so each lock a lease may
+create (every one but a completion window's) gets `<key>.task.json` naming its resolved queue root
+and task id (`writeLeaseIdentity`, under the held lock, once). `SweepGoneLeaseRecords`
+(`internal/tasks/lease_sweep.go`, from `cli.reapTemp`, bounded per pass) reads those records, and
+for a queue whose repository `forkspace.ProjectGone` calls gone (`<repo>/.agent/tasks` is judged by
+`<repo>`; a missing parent folder keeps it) takes the lock `LOCK_EX|LOCK_NB`, re-checks its inode,
+and removes `.json`, `.holder.json`, the lock (while held) and the identity record, last. Every other
+record of the task stays, and so does any lock of a queue that exists, a removed task's included:
+taking `LOCK_EX` there could make a completion scan's probe busy (below), and a task of that id can
+come back. A lock from before identity records names nothing and stays until a lease takes it
+again: on 2026-12-14 the owner's registry held 87,905 such locks, about 74k from September test
+queues, which no record can tie to a queue.
 
 **Tests never touch the real registry.** A test binary must set `COOP_TEST_LEASE_AUTHORITY_ROOT`
 (its `TestMain` calls `teststate.Isolate`, which sets it with Coop's other state roots; see
@@ -113,13 +126,15 @@ introduced; older binaries do not take the directory lock and can still race.
 
 **Cleaning the registry is not free space.** Of those 180 MB, 75,613 empty `.lock` files took
 0 bytes; the space was one 4 KB block per small record (`.windows.json` alone 94 MB). A cleaner
-that unlinks locks needs the inode re-check above, and must not take `LOCK_EX` on a done task's
+that unlinks locks relies on the inode re-check above, and must not take `LOCK_EX` on a done task's
 lock: `inspectTaskCompletionReceipt` probes it with `LOCK_SH|LOCK_NB`, and a busy probe makes the
-completion-window scan treat that task as changed, which can move it out of done. An `O_EXCL`
-collision followed by an unlink also fails the reopen, so it must retry first. The two design reviews of 2026-10-06 are in the archived task
+completion-window scan treat that task as changed, which can move it out of done. The two design reviews of 2026-10-06 are in the archived task
 2026-10-05-task-lease-authority-keeps-every-lock-file-it-ev.
 
 ## Changelog
+- 2026-12-14 — lease identity records, the daily sweep of gone queues' lease records, and the
+  post-flock inode re-check back in `lockLeaseAuthorityWith` (task
+  2026-12-14-retire-task-lease-records-whose-task-and-queue-a).
 - 2026-12-12 — fork landing opens a one-task window; a close walks the trailer history once (task 2026-12-12-speed-up-fork-landing-and-cut-the-git-calls-in-c). Checked candidate.go and audit.go.
 - 2026-12-11 — a close's completion window watches only its task (`OnlyTask`); recovery leaves
   other tasks to the windows that read them, and an index holding such a window is version 2 (task

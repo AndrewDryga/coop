@@ -1619,20 +1619,17 @@ func TestCompletionWindowSetupFailureRemovesUnregisteredLivenessLock(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(after) != len(before)+1 {
-		t.Fatalf("setup failure left %d authority files, want only the stable index lock added to %d", len(after), len(before))
+	// The stable index lock stays, with the identity record that lets the daily sweep judge it.
+	if len(after) != len(before)+2 {
+		t.Fatalf("setup failure left %d authority files, want only the stable index lock and its identity added to %d", len(after), len(before))
 	}
 	indexKey, err := LeaseAuthorityKey(root, completionWindowIndexID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after[len(after)-1].Name() != indexKey+".lock" {
-		found := false
-		for _, entry := range after {
-			found = found || entry.Name() == indexKey+".lock"
-		}
-		if !found {
-			t.Fatal("setup failure did not retain the stable index authority lock")
+	for _, name := range []string{indexKey + ".lock", indexKey + ".task.json"} {
+		if !slices.ContainsFunc(after, func(entry os.DirEntry) bool { return entry.Name() == name }) {
+			t.Fatalf("setup failure did not retain %s", name)
 		}
 	}
 }

@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Coop removes task-lease records of deleted repositories.** Once a day, the task-lease records of task queues whose repository has been deleted are removed.
 - **Discarding a session removes its fork's lock file.** Coop also removes unused fork lock files and fork-record folders that hold nothing, once a day.
 - **Coop keeps fewer hidden-files records.** A launch that hides no files keeps no hidden-files record, and Coop now removes, once a day, the hidden-files records and service approvals of checkouts that have been gone for 30 days.
 - **Coop removes agent folders of repositories gone for 30 days.** An agent's per-repository folders (native and editor homes, with their conversation history) are removed once the repository's folder has been missing and the folders unused for 30 days. A repository on a disk that is not attached, or one a running box uses, keeps them.

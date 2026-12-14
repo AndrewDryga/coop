@@ -16,6 +16,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/tasks"
 )
 
 // tempReapInterval is how often orphaned temp entries are swept.
@@ -130,6 +131,8 @@ func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 	_, _ = forkspace.SweepServiceLaunchLocks(serviceLockSweepLimit)
 	// Fork records folders that hold no record, and lock files of forks that have none left.
 	_, _ = forkspace.SweepForkRecords(serviceLockSweepLimit, time.Now())
+	// Task lease records of queues whose repository is gone.
+	_, _ = tasks.SweepGoneLeaseRecords(serviceLockSweepLimit)
 	// Hidden-files records and service approvals of checkouts gone for a month, and empty records.
 	_, _ = box.SweepGoneHiddenFiles(serviceLockSweepLimit, time.Now())
 	_, _ = box.SweepGoneServiceApprovals(serviceLockSweepLimit, time.Now())
