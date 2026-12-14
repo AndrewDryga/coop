@@ -986,6 +986,52 @@ fn main() {
                                 let needs = live::missing_file_needs(project, policy);
                                 w.needs.splice(0..0, needs);
                             }),
+                            // A git worktree <project>-rollout, listed before its repository, whose own
+                            // request for the repository's approved rules waits for approval.
+                            ("worktree-wait", project) => {
+                                shell.shared().update(|w| {
+                                    let Some(main) = w.projects.iter().find(|p| p.name == project).cloned() else { return };
+                                    let mut policy = main.policy.clone().unwrap_or_default();
+                                    let add: Vec<model::Rule> =
+                                        policy.rules.iter().map(|r| model::Rule { pending: true, ..r.clone() }).collect();
+                                    policy.rules = add.clone();
+                                    let reason = ".agent/project.yaml requests changes to network access.";
+                                    policy.attention = format!("New runs need your approval. {reason}");
+                                    policy.pending = Some(model::Pending {
+                                        headline: "New runs need your approval".into(),
+                                        reason: reason.into(),
+                                        mode: "filtered".into(),
+                                        requested_mode: "filtered".into(),
+                                        add,
+                                        ..Default::default()
+                                    });
+                                    let name = format!("{project}-rollout");
+                                    w.needs.push(model::Need {
+                                        kind: model::NeedKind::Approval,
+                                        title: "New runs need your approval".into(),
+                                        project: name.clone(),
+                                        detail: reason.into(),
+                                        since: None,
+                                        action: "Review",
+                                        argv: vec!["coop".into(), "approve".into()],
+                                        task: None,
+                                        fork: None,
+                                    });
+                                    let wt = model::Project {
+                                        name,
+                                        path: format!("{}-rollout", main.path),
+                                        worktree_of: main.path.clone(),
+                                        policy: Some(policy),
+                                        loaded: true,
+                                        ..Default::default()
+                                    };
+                                    let at = w.projects.iter().position(|p| p.name == project).unwrap_or(0);
+                                    w.projects.insert(at, wt);
+                                });
+                                if shell.scope.project.as_deref() == Some(project) {
+                                    shell.set_scope(Some(project.to_string()), None, cx);
+                                }
+                            }
                             ("approval", project) => shell.open_approval(project, cx),
                             ("blocked", at) => {
                                 let (project, host) = at.split_once(':').unwrap_or((at, ""));

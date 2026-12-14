@@ -2,7 +2,7 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go]
+sources: [gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go]
 updated: 2026-12-14
 ---
 
@@ -172,9 +172,20 @@ oldest ended records past `RECORDS_KEPT` on every pass, live or not; the live, f
 ones stay. `net_box` keeps only the records still held plus the running containers, and the
 window's eased values go when no frame drew them for half a minute.
 
+Network approval is per checkout folder, so a git worktree of a project (one `git worktree add`
+made, such as a rollout tool's) has its own request for the same `egress_rules` until someone
+approves it there. Selecting a project also scopes its worktrees (`Scope.also`), and the rail's
+Approve counts every project in scope that waits. On the Network page only the selected
+project's own request marks rows "Needs approval": `allowed` takes its rules first and skips
+other projects' pending rules, so a worktree listed before its repository cannot mark the
+repository's approved rule. The approval panel's header adds "worktree of <repo>" (`main_of`).
+Shot hook: `COOP_GUI_TASKS=worktree-wait=<project>` adds the worktree `<project>-rollout`,
+listed before its repository as on the owner's Mac.
+
 ## Changelog
 - 2026-12-14 — network records, `net_box` and eased values stay bounded while runs are live.
 - 2026-12-14 — the projects part of `publish` is built only when a project changes (`update` against `update_net`).
+- 2026-12-14 — a worktree's waiting approval: per-checkout approvals, the row rule, the panel label and the shot hook.
 - 2026-12-14 — the unused-attachment cleanup and its fail-closed read of conversations and drafts.
 - 2026-12-14 — the daily cache and thread cleanup, and what it keeps.
 - 2026-12-14 — release lines: the tag reader, the per-pair counts, and the merged header labels.

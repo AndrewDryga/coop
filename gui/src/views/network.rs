@@ -45,13 +45,17 @@ fn allowed(w: &World, scope: &Scope, sources: &[usize]) -> Vec<(Rule, &'static s
             rules.push((r.clone(), "Model provider"));
         }
     }
-    for p in &w.projects {
+    // The selected project first, so its own rules decide a host's state. Approval is per checkout,
+    // so a worktree in scope can wait for the rules its repository approved: another project's
+    // waiting request is not a row, or it would mark the selected project's approved rule.
+    let selected = |p: &&Project| scope.project.as_deref() == Some(p.name.as_str());
+    for p in w.projects.iter().filter(selected).chain(w.projects.iter().filter(|p| !selected(p))) {
         let wanted = match &scope.project {
             Some(_) => scope.has_project(&p.name),
             None => shown.iter().any(|s| s.project == p.name),
         };
         if let Some(policy) = p.policy.as_ref().filter(|_| wanted) {
-            for r in &policy.rules {
+            for r in policy.rules.iter().filter(|r| !r.pending || selected(&p)) {
                 if listed.insert((r.host.as_str(), r.port)) {
                     rules.push((r.clone(), "Project rules"));
                 }
@@ -1044,6 +1048,11 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                             .child(status(label, color))
                             .child(dot_sep())
                             .child(div().text_size(px(12.5)).text_color(theme::muted()).child(name.clone()))
+                            // A worktree's request is its own, apart from its repository's.
+                            .when_some(main_of(w, &name), |d, m| {
+                                let of = div().min_w_0().truncate().text_size(px(12.5)).text_color(theme::muted());
+                                d.child(dot_sep()).child(of.child(format!("worktree of {}", m.name)))
+                            })
                             .child(div().flex_1())
                             .child(
                                 icon_button("close-approval", "x", "Close approval")
@@ -1566,6 +1575,12 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
     )
 }
 
+/// The repository a git worktree belongs to, when that is listed too.
+fn main_of<'a>(w: &'a World, name: &str) -> Option<&'a Project> {
+    let p = w.project(name)?;
+    w.projects.iter().find(|m| !p.worktree_of.is_empty() && m.path == p.worktree_of)
+}
+
 /// How many of a record's `total` rows the list may ask for when `arrived` have been read: one
 /// page past them. A frame drawn before that page arrives asks for no more.
 fn next_page(arrived: usize, total: usize) -> usize {
@@ -1606,5 +1621,69 @@ mod tests {
         assert_eq!(rules.iter().filter(|(_, group)| *group == "Model provider").count(), 1);
         // Each host is one row on the map.
         assert_eq!(reached(&w, &Scope::default(), &all).len(), 200);
+    }
+
+    fn rule(host: &str, pending: bool) -> Rule {
+        Rule { host: host.into(), port: 443, proto: "TLS".into(), agent: String::new(), pending }
+    }
+
+    /// A project whose approved rules are `approved` and whose waiting request adds `asks`.
+    fn project(name: &str, worktree_of: &str, approved: &[&str], asks: &[&str]) -> Project {
+        let add: Vec<Rule> = asks.iter().map(|h| rule(h, true)).collect();
+        let mut rules: Vec<Rule> = approved.iter().map(|h| rule(h, false)).collect();
+        rules.extend(add.clone());
+        let pending = (!add.is_empty()).then(|| Pending { headline: "New runs need your approval".into(), add, ..Default::default() });
+        Project {
+            name: name.into(),
+            path: format!("/src/{name}"),
+            worktree_of: if worktree_of.is_empty() { String::new() } else { format!("/src/{worktree_of}") },
+            policy: Some(Policy { rules, pending, ..Default::default() }),
+            ..Default::default()
+        }
+    }
+
+    /// The hosts `allowed` lists as waiting for approval.
+    fn waiting(w: &World, scope: &Scope) -> Vec<String> {
+        allowed(w, scope, &[]).iter().filter(|(r, _)| r.pending).map(|(r, _)| r.host.clone()).collect()
+    }
+
+    fn narrowed(project: &str, also: &[&str]) -> Scope {
+        Scope { project: Some(project.into()), run: None, also: also.iter().map(|a| a.to_string()).collect() }
+    }
+
+    // Seen on 2026-12-14: a worktree listed before its repository asked for the rules the
+    // repository had approved, and the page drew the repository's rules as waiting.
+    #[test]
+    fn a_worktrees_waiting_request_does_not_mark_the_projects_approved_rules() {
+        let hosts = ["github.com", "registry.terraform.io"];
+        // The worktree also asks for a host the repository never had: that is not a row either.
+        let asks = ["github.com", "registry.terraform.io", "releases.hashicorp.com"];
+        let w = World {
+            projects: vec![project("blitz-infra-rollout", "blitz-infra", &[], &asks), project("blitz-infra", "", &hosts, &[])],
+            ..Default::default()
+        };
+        let scope = narrowed("blitz-infra", &["blitz-infra-rollout"]);
+        assert_eq!(allowed(&w, &scope, &[]).len(), 2);
+        assert!(waiting(&w, &scope).is_empty(), "the project's approved rules stay approved");
+        assert_eq!(main_of(&w, "blitz-infra-rollout").map(|m| m.name.as_str()), Some("blitz-infra"));
+        assert!(main_of(&w, "blitz-infra").is_none());
+    }
+
+    #[test]
+    fn the_selected_projects_own_request_wins_over_a_worktrees_approval() {
+        let w = World {
+            projects: vec![project("atlas-hotfix", "atlas", &["github.com"], &[]), project("atlas", "", &[], &["github.com"])],
+            ..Default::default()
+        };
+        assert_eq!(waiting(&w, &narrowed("atlas", &["atlas-hotfix"])), ["github.com"]);
+    }
+
+    #[test]
+    fn the_selected_projects_own_request_still_marks_its_rules() {
+        let w = World {
+            projects: vec![project("ledger", "", &["github.com"], &["api.stripe.com"]), project("atlas", "", &["github.com"], &[])],
+            ..Default::default()
+        };
+        assert_eq!(waiting(&w, &narrowed("ledger", &[])), ["api.stripe.com"]);
     }
 }
