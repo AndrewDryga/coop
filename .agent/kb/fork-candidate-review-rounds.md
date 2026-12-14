@@ -126,10 +126,12 @@ names `coop fork merge`. An isolated fork's review runs the same private rebase
 (`captureIsolatedCandidate` with `review`), under the lifecycle lock, with or without `--gate`. On a
 conflict it writes the same `isolated-conflict` record for the reviewed commit and the parent commit
 it rebased onto (`recordIsolatedReviewConflict`, never the `review-conflict` cause, which a loop
-confirms into a rebase), and leaves an identical record as it is. With `--gate` the copy comes back
-with the rebase aborted, so the dossier is the fork's own commits against the published boundary
-(`HEAD` at `upstream`, the ref at the source head) and the conflict block names merge and discard,
-never the loop; without `--gate` it returns the merge's refusal as before. A clean private rebase
+confirms into a rebase), and leaves an identical record as it is. The copy comes back with the
+rebase aborted, so the dossier, with or without `--gate`, is the fork's own commits against the
+published boundary (`HEAD` at `upstream`, the ref at the source head), `checks.state` is `conflict`,
+and the conflict block names merge and discard, never the loop; only `--open` returns the merge's
+refusal, since an editor would get no merged files. Every isolated review lists the commits
+`upstream..sourceHead`, the fork's own ids, never the copy's rebased ones. A clean private rebase
 closes an `isolated-conflict` record (`closeIsolatedReviewedConflict`) and leaves `isolated-changed`.
 The publish header names
 the fork's own commit and the new commit it publishes as, rebased onto the branch.
@@ -278,6 +280,10 @@ that carries it (strict decoding).
   gated review's conflict, or a merge's) hid the rebase rows and the notes mark; a round now keeps
   its request's facts in its own record, which the review reads instead (task
   2026-12-14-keep-a-fork-s-rebase-facts-when-a-later-request).
+- 2026-12-14 — an isolated fork's clean review listed the private copy's rebased commit ids, and a
+  plain review of a conflict printed only the refusal, so the desktop Review page got an error; it
+  now lists the fork's own ids and prints the conflict summary without `--gate` too (task
+  2026-12-14-show-an-isolated-fork-s-own-commit-ids-in-its-re).
 - 2026-12-14 — the review read only the round before the current one, so a round 3 on top of a
   rebased round 2 lost the rebase rows and the mark on round-1 notes; it now walks the rounds'
   `supersedes` chain (task 2026-12-14-mark-earlier-notes-and-rebase-rows-for-review-ro).

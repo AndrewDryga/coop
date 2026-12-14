@@ -2854,6 +2854,13 @@ pub fn parse_review_json(text: &str) -> ForkReview {
     r
 }
 
+/// The review coop printed with a failing exit: only an isolated fork that conflicts with the project
+/// branch has one, and the page shows it rather than the refusal.
+pub fn conflict_review_json(text: &str) -> Option<ForkReview> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    (v.pointer("/checks/state")?.as_str()? == "conflict").then(|| parse_review_json(text))
+}
+
 /// What a check run found: read from its output, and, when coop printed the review as JSON at the
 /// end, its verdict and each check's result taken from that instead of from coop's wording. A
 /// check keeps the lines it printed as it ran; the JSON's copy of its output is for one whose
@@ -3473,6 +3480,18 @@ mod preset_tests {
         );
         assert_eq!((plain.reviewed, plain.notes[0].as_str()), (vec!["d8ef4c3 passed review round 1".to_string()], "T"));
         assert!(super::parse_review_json(r#"{"notes":[]}"#).reviewed.is_empty());
+        // An isolated fork that conflicts prints its review with exit 1; any other failure has none.
+        let conflict = super::conflict_review_json(
+            r#"{"version":2,"fork":"iso","into":"main","isolated":true,
+                "commits":[{"id":"c2b21a59d6a46a18a7b3b20c23641c31bdf28467","subject":"implement canonical task"}],
+                "insertions":1,"deletions":0,"files":[{"status":"A","path":"feature.txt","group":"code","insertions":1,"deletions":0}],
+                "reviewed":{"round":1,"commit":"c2b21a59d6a46a18a7b3b20c23641c31bdf28467"},
+                "checks":{"configured":false,"state":"conflict","list":[]}}"#,
+        )
+        .expect("a conflict's review");
+        assert_eq!((conflict.commits.len(), conflict.reviewed[0].as_str()), (1, "c2b21a5 passed review round 1"));
+        assert!(super::conflict_review_json(r#"{"checks":{"state":"failed"}}"#).is_none());
+        assert!(super::conflict_review_json("✗ not a review").is_none());
         let none = super::parse_review_json(
             r#"{"reviewed":{"round":2,"commit":"d8ef4c3",
                 "rebase":{"round":2,"commit":"d8ef4c3","from_round":1,"onto":"e64cb00","branch":"main","reported_checks":""}}}"#,

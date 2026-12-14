@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -108,24 +109,78 @@ func TestIsolatedGatedReviewConflictShowsInTheListingAndNamesNoLoop(t *testing.T
 	}
 }
 
-// A review without --gate rebases the same private copy, so its conflict is recorded too; it keeps
-// its refusal, which names the same two ways on. A fork with commits newer than its review has those
-// to review first, and gets no record.
+// A review without --gate rebases the same private copy, so its conflict is recorded as a refused
+// merge records it, and it prints what the gated review prints: the fork's own commit and counts and
+// the two ways on, in text and as JSON with checks.state "conflict". It writes nothing else: no round
+// and no cause a loop would rebase for. Only --open keeps the refusal: an editor gets the files as
+// they will merge, and a conflict has none. A fork with commits newer than its review has those to
+// review first, and gets no record.
 func TestIsolatedReviewConflictWithoutGateAndUnreviewedWork(t *testing.T) {
 	t.Run("without --gate", func(t *testing.T) {
-		repo, _, identity, c := reviewedIsolatedForkForGate(t, "iso-plain-conflict")
+		repo, ws, identity, c := reviewedIsolatedForkForGate(t, "iso-plain-conflict")
 		name := identity.Name
+		reviewed := forkspace.GitOut(ws, "rev-parse", "HEAD")
+		roundBefore, _, err := tasks.ReadForkReviewedRound(repo, identity)
+		if err != nil {
+			t.Fatal(err)
+		}
 		commitInParent(t, repo, "feature.txt", "parent\n")
+		stateBefore := stateDirFiles(t, repo)
+		parentBefore, forkBefore := reviewSourceSnapshot(repo), reviewSourceSnapshot(ws)
+
 		out, code, err := reviewCommandOutput(t, c, name, "--stat")
+		if err != nil || code != 1 {
+			t.Fatalf("ForkReview --stat = (%d, %v), want (1, nil)\n%s", code, err, out)
+		}
+		for _, want := range []string{
+			"✗ Fork " + name + " conflicts with main", "Its commits conflict in feature.txt. Project checks did not run.",
+			"coop fork merge " + name, "coop fork rm " + name + " --force",
+			"  1 commit · 1 file · +1 −0\n", "Files\n  code:\n    A  feature.txt  +1 -0\n", "  " + reviewed[:7] + " implement canonical task",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("the plain review of the conflict does not say %q:\n%s", want, out)
+			}
+		}
+		if strings.Contains(out, "--loop") {
+			t.Errorf("the conflict of an isolated fork names its loop:\n%s", out)
+		}
+
+		jsonOut, code, err := reviewCommandOutput(t, c, name, "--stat", "--json")
+		var doc struct {
+			Isolated   bool
+			Commits    []struct{ ID string }
+			Insertions int
+			Files      []struct{ Status, Path string }
+			Checks     struct{ State string }
+			Diff       *string
+		}
+		if err != nil || code != 1 || json.Unmarshal([]byte(jsonOut), &doc) != nil {
+			t.Fatalf("ForkReview --stat --json = (%d, %v)\n%s", code, err, jsonOut)
+		}
+		if !doc.Isolated || doc.Checks.State != "conflict" || len(doc.Commits) != 1 || doc.Commits[0].ID != reviewed || doc.Insertions != 1 ||
+			len(doc.Files) != 1 || doc.Files[0].Path != "feature.txt" || doc.Files[0].Status != "A" || doc.Diff != nil {
+			t.Errorf("ForkReview --stat --json of the conflict = %+v\n%s", doc, jsonOut)
+		}
+
+		_, code, err = reviewCommandOutput(t, c, name, "--open")
 		var conflict *isolatedConflictError
 		if code != 1 || !errors.As(err, &conflict) || strings.Contains(err.Error(), "--loop") || !strings.Contains(err.Error(), "coop fork merge "+name) {
-			t.Fatalf("ForkReview = (%d, %v), want the isolated conflict refusal\n%s", code, err, out)
+			t.Fatalf("ForkReview --open = (%d, %v), want the isolated conflict refusal", code, err)
 		}
+
+		assertReviewSourcesUnchanged(t, repo, ws, parentBefore, forkBefore)
 		if request, ok, err := tasks.ReadForkCandidateRebase(repo, identity); err != nil || !ok || request.Cause != tasks.RebaseCauseIsolatedConflict {
 			t.Fatalf("record after the review = %+v, %v, %v", request, ok, err)
 		}
 		if got := listedState(t, c, repo, name); got != "conflict" {
 			t.Fatalf("coop fork ls --json state = %q, want conflict", got)
+		}
+		if round, _, err := tasks.ReadForkReviewedRound(repo, identity); err != nil || round.Round != roundBefore.Round || round.Head != roundBefore.Head {
+			t.Errorf("reviewed round after the plain reviews = %+v, %v; want %+v", round, err, roundBefore)
+		}
+		recordName := name + "." + string(identity.Generation) + ".candidate-rebase.json"
+		if after := stateDirFiles(t, repo); !slices.Equal(after, sortedWith(stateBefore, recordName)) && !slices.Equal(after, stateBefore) {
+			t.Errorf("state files after the plain reviews = %v; want %v and the conflict record only", after, stateBefore)
 		}
 	})
 	t.Run("commits newer than the review", func(t *testing.T) {
@@ -196,4 +251,47 @@ func TestIsolatedGatedReviewThatRebasesCleanlyClosesAMergesConflict(t *testing.T
 	if request, ok, err := tasks.ReadForkCandidateRebase(repo, identity); err != nil || !ok || request.Cause != tasks.RebaseCauseIsolatedChanged {
 		t.Errorf("changed-land record after a clean review = %+v, %v, %v; want it kept", request, ok, err)
 	}
+}
+
+// An isolated fork's clean review lists the fork's own commit ids, as its reviewed commit is the
+// fork's own: the private copy's rebased commits have ids that exist nowhere once it is gone.
+func TestIsolatedReviewListsTheForksOwnCommitIDs(t *testing.T) {
+	repo, ws, identity, c := reviewedIsolatedForkForGate(t, "iso-own-ids")
+	name := identity.Name
+	reviewed := forkspace.GitOut(ws, "rev-parse", "HEAD")
+	commitInParent(t, repo, "other.txt", "parent\n") // the rebase now gives the fork's commit a new id
+
+	jsonOut, code, err := reviewCommandOutput(t, c, name, "--stat", "--json")
+	var doc struct {
+		Commits []struct{ ID string }
+		Checks  struct{ State string }
+	}
+	if err != nil || code != 0 || json.Unmarshal([]byte(jsonOut), &doc) != nil {
+		t.Fatalf("ForkReview --stat --json = (%d, %v)\n%s", code, err, jsonOut)
+	}
+	if len(doc.Commits) != 1 || doc.Commits[0].ID != reviewed || doc.Checks.State != "not_run" {
+		t.Errorf("ForkReview --stat --json commits = %+v, checks %q; want only the fork's own %s", doc.Commits, doc.Checks.State, reviewed)
+	}
+	out, code, err := reviewCommandOutput(t, c, name, "--gate", "--stat")
+	if err != nil || code != 0 || !strings.Contains(out, "Commits\n  "+reviewed[:7]+" implement canonical task") {
+		t.Errorf("ForkReview --gate --stat = (%d, %v), want the fork's own %s under Commits\n%s", code, err, reviewed[:7], out)
+	}
+}
+
+// stateDirFiles names the files in the project's fork state folder, sorted.
+func stateDirFiles(t *testing.T, repo string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(forkspace.StateDir(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
+func sortedWith(names []string, name string) []string {
+	return slices.Sorted(slices.Values(append(slices.Clone(names), name)))
 }

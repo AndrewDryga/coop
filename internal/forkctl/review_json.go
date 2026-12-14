@@ -140,7 +140,8 @@ type reviewJSONFinding struct {
 
 // reviewJSONChecks is the project's checks for this review. State is one of not_run (--gate was
 // not given), not_configured, passed, failed, changed_files (they passed and changed files they
-// should only read) or conflict (the fork does not rebase onto the branch, so they did not run).
+// should only read) or conflict (the fork does not rebase onto the branch, so they did not run; an
+// isolated fork's review rebases a private copy even without --gate, so it can say so then too).
 type reviewJSONChecks struct {
 	Configured   bool     `json:"configured"`
 	State        string   `json:"state"`

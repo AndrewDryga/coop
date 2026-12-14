@@ -7652,6 +7652,7 @@ impl Shell {
                 .await;
             let review = Arc::new(match text {
                 Ok(out) if out.status.success() => parse_review_json(&String::from_utf8_lossy(&out.stdout)),
+                Ok(out) if let Some(review) = conflict_review_json(&String::from_utf8_lossy(&out.stdout)) => review,
                 // coop says why on stderr, after its ✗ mark.
                 Ok(out) => ForkReview {
                     failed: plain_line(

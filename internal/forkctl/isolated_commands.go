@@ -185,7 +185,8 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 	conflict := len(candidate.conflict) > 0
 	if conflict {
 		recordIsolatedReviewConflict(repo, candidate)
-		if !gate {
+		// The editor would get the files as they will merge, and a conflict has none.
+		if open {
 			return 1, &isolatedConflictError{name: name, branch: gitBranch(repo), files: candidate.conflict}
 		}
 	} else {
@@ -221,6 +222,9 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 		}
 	}
 	ref := "refs/heads/" + name
+	// The rebased commits have ids that exist only in the copy, so the dossier lists the fork's own,
+	// as an ordinary fork's review does.
+	commits := candidate.upstream + ".." + candidate.sourceHead
 	if err := forkspace.GitRefCommand(context.Background(), candidate.dir, "update-ref", ref, tip).Run(); err != nil {
 		return 1, err
 	}
@@ -234,7 +238,7 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 	}
 	gateState := forkReviewGate{outcome: outcome, configured: len(checks) > 0, checks: checks, results: results, isolated: true, conflictFiles: candidate.conflict}
 	if asJSON {
-		brief, err := readForkBrief(candidate.dir, repo, into, "HEAD.."+ref, name, ref, gateState)
+		brief, err := readForkBrief(candidate.dir, repo, into, commits, name, ref, gateState)
 		if err != nil {
 			return 1, err
 		}
@@ -252,7 +256,7 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 		}
 		return outcome.exitCode(), nil
 	}
-	if err := c.forkBriefAt(candidate.dir, repo, into, "HEAD.."+ref, name, ref, gateState); err != nil {
+	if err := c.forkBriefAt(candidate.dir, repo, into, commits, name, ref, gateState); err != nil {
 		return 1, err
 	}
 	uncommitted, err := observed(ws, "status", "--porcelain", "--untracked-files=all")

@@ -239,11 +239,12 @@ When you review an isolated fork, co:op copies the fork's committed history into
 rebases the copy onto the commit of your repo that it recorded. Your checkout, the fork's files and
 your repo's Git refs stay unchanged, so you can review while your checkout has uncommitted changes.
 
-When that rebase conflicts, the review exits 1 and names the two options in
-[When an isolated fork conflicts](#when-an-isolated-fork-conflicts). With `--gate` it first prints
-the summary of the fork's own commits, not rebased, and `--json` prints it with `checks.state` set
-to `conflict`. If the conflict is of the fork's reviewed commits, `coop fork ls` then shows the fork
-as `conflicts with your branch`, as after a refused merge. When the rebase has no conflict, the
+The summary lists the fork's own commits, not the rebased copies. When that rebase conflicts, the
+review still prints the summary, exits 1 and names the two options in
+[When an isolated fork conflicts](#when-an-isolated-fork-conflicts). `--json` prints it with
+`checks.state` set to `conflict`, with or without `--gate`. With `--open` the review prints only
+the two options. If the conflict is of the fork's reviewed commits, `coop fork ls` then shows the
+fork as `conflicts with your branch`, as after a refused merge. When the rebase has no conflict, the
 review closes a conflict that an earlier merge or review recorded for those commits, and
 `coop fork <name> --loop` stops refusing to run because of it.
 
