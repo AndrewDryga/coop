@@ -27,14 +27,17 @@ func reviewForkForTest(t *testing.T, a *app, args ...string) (int, string, error
 // reviewedJSON is the part of coop fork review --json that says what was reviewed.
 type reviewedJSON struct {
 	Notes []struct {
-		Notes        string
-		BeforeRebase bool `json:"before_rebase"`
+		Notes           string
+		BeforeRebase    bool   `json:"before_rebase"`
+		WrittenForRound uint64 `json:"written_for_round"`
 	}
 	Reviewed *struct {
 		Round      uint64
 		Commit     string
 		ForkCommit string `json:"unreviewed_fork_commit"`
 		Rebase     *struct {
+			Round     uint64
+			Commit    string
 			FromRound uint64 `json:"from_round"`
 			Onto      string
 			Branch    string
@@ -154,6 +157,98 @@ func TestForkReviewTellsTheWorkersNotesFromTheRebasedRound(t *testing.T) {
 	}
 	if len(doc.Notes) != 1 || !doc.Notes[0].BeforeRebase || doc.Notes[0].Notes != workerNote || doc.Checks.State != "not_configured" {
 		t.Errorf("review --json of the reviewed rebase: notes %+v, checks %q", doc.Notes, doc.Checks.State)
+	}
+	if got := betaLog(t, repo); got != log {
+		t.Errorf("the task's log.md changed:\n%s\nwas:\n%s", got, log)
+	}
+}
+
+// A round that adds commits on top of a rebased one is still work that went through that rebase. The
+// review of round three names round two as the rebase, with the commit the rebase pass checked, and
+// keeps the mark on notes whose record no round since round one changed. After a second conflict the
+// review names the newer rebase, of round three into round four, and the notes are still round one's.
+// Every round comes from the round records, each of which names the one before it.
+func TestForkReviewKeepsTheRebaseAndTheNotesMarkInLaterRounds(t *testing.T) {
+	f := setUpConflictingForksWith(t, sharedFilePasses{note: workerNote, reportChecks: true})
+	repo, a := f.repo, f.a
+	log := betaLog(t, repo)
+	short := func(id string) string { return id[:7] }
+	loopToNextRound := func(what string) string {
+		t.Helper()
+		if code, out, err := f.loop(t); code != 0 || err != nil {
+			t.Fatalf("loop %s = (%d, %v)\n%s", what, code, err, out)
+		}
+		return forkspace.GitOut(f.ws, "rev-parse", "HEAD")
+	}
+	review := func(want ...string) reviewedJSON {
+		t.Helper()
+		code, out, err := reviewForkForTest(t, a, "beta", "--stat")
+		if err != nil || code != 0 {
+			t.Fatalf("review = (%d, %v)\n%s", code, err, out)
+		}
+		for _, line := range want {
+			if !strings.Contains(out, line) {
+				t.Errorf("the review does not say %q:\n%s", line, out)
+			}
+		}
+		if n := strings.Count(out, "rebased onto"); n != 1 {
+			t.Errorf("the review names %d rebases, want the latest one only:\n%s", n, out)
+		}
+		doc := reviewJSONForTest(t, a, "beta", "--stat")
+		if doc.Reviewed == nil || doc.Reviewed.Rebase == nil {
+			t.Fatalf("review --json names no reviewed round with a rebase: %+v", doc.Reviewed)
+		}
+		return doc
+	}
+
+	f.passes.attempts = []rebaseAttempt{rebaseAndResolve}
+	second := loopToNextRound("that rebases round one")
+
+	// A commit on top of the reviewed rebase is reviewed as round three. It is no task's, so no
+	// task's record changes.
+	if err := os.WriteFile(filepath.Join(f.ws, "follow-up.txt"), []byte("more\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, f.ws, "add", "follow-up.txt")
+	git(t, f.ws, "commit", "-qm", "Follow up on the rebased work")
+	third := loopToNextRound("that reviews the commit on top")
+	if third == second {
+		t.Fatal("the commit on top is not the fork's commit, so there is no third round")
+	}
+	doc := review(
+		"Reviewed commit\n  "+short(third)+" passed review round 3\n",
+		"  Round 2 is round 1 rebased onto main at "+short(f.parent)+"\n",
+		"  Rebase checks the agent reported for "+short(second)+":\n    "+rebaseCheckReport+"\n",
+		"(written for round 1, before the rebase):\n    "+workerNote+"\n",
+	)
+	if r := doc.Reviewed; r == nil || r.Round != 3 || r.Commit != third || r.ForkCommit != "" || r.Rebase == nil ||
+		r.Rebase.Round != 2 || r.Rebase.Commit != second || r.Rebase.FromRound != 1 || r.Rebase.Onto != f.parent ||
+		r.Rebase.Branch != "main" || r.Rebase.Checks != rebaseCheckReport {
+		t.Errorf("review --json of round three: reviewed = %+v, rebase = %+v", r, r.Rebase)
+	}
+	if len(doc.Notes) != 1 || !doc.Notes[0].BeforeRebase || doc.Notes[0].WrittenForRound != 1 {
+		t.Errorf("review --json of round three: notes %+v", doc.Notes)
+	}
+
+	// Main changes the same line again, so round three conflicts and is rebased as round four.
+	parent := commitOnMain(t, repo, "shared.txt", "alpha\ngamma\n")
+	if code, out, err := mergeForkForTest(t, a, "beta"); code == 0 || err == nil {
+		t.Fatalf("merge of round three onto a conflicting main = (%d, %v)\n%s", code, err, out)
+	}
+	f.passes.attempts = []rebaseAttempt{rebaseAndResolve}
+	fourth := loopToNextRound("that rebases round three")
+	doc = review(
+		"Reviewed commit\n  "+short(fourth)+" passed review round 4\n",
+		"  Round 4 is round 3 rebased onto main at "+short(parent)+"\n",
+		"  Rebase checks the agent reported for "+short(fourth)+":\n    "+rebaseCheckReport+"\n",
+		"(written for round 1, before the rebase):\n    "+workerNote+"\n",
+	)
+	if r := doc.Reviewed; r == nil || r.Round != 4 || r.Commit != fourth || r.Rebase == nil || r.Rebase.Round != 4 ||
+		r.Rebase.Commit != fourth || r.Rebase.FromRound != 3 || r.Rebase.Onto != parent {
+		t.Errorf("review --json of round four: reviewed = %+v, rebase = %+v", r, r.Rebase)
+	}
+	if len(doc.Notes) != 1 || !doc.Notes[0].BeforeRebase || doc.Notes[0].WrittenForRound != 1 {
+		t.Errorf("review --json of round four: notes %+v", doc.Notes)
 	}
 	if got := betaLog(t, repo); got != log {
 		t.Errorf("the task's log.md changed:\n%s\nwas:\n%s", got, log)

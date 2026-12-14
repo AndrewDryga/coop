@@ -97,8 +97,10 @@ type reviewJSONNote struct {
 	TaskID string `json:"task_id"`
 	Title  string `json:"title"`
 	Notes  string `json:"notes"` // the agent wrote these
-	// BeforeRebase is set when the task's record is what the round before the rebase reviewed.
-	BeforeRebase bool `json:"before_rebase,omitempty"`
+	// BeforeRebase is set when the task's record is what a round before the rebase reviewed, and
+	// WrittenForRound is then the earliest round it is unchanged since.
+	BeforeRebase    bool   `json:"before_rebase,omitempty"`
+	WrittenForRound uint64 `json:"written_for_round,omitempty"`
 }
 
 type reviewJSONReviewed struct {
@@ -106,15 +108,20 @@ type reviewJSONReviewed struct {
 	Commit string `json:"commit"`
 	// ForkCommit is the fork's commit when it is not Commit: that one is not reviewed.
 	ForkCommit string `json:"unreviewed_fork_commit,omitempty"`
-	// Rebase is set when the round is the round before it rebased onto the branch.
+	// Rebase is the latest rebase among the round and the rounds before it: set when the round, or one
+	// it builds on, is the round before it rebased onto the branch.
 	Rebase *reviewJSONRebase `json:"rebase,omitempty"`
 }
 
 type reviewJSONRebase struct {
+	// Round is the round the rebase made and Commit that round's commit: the reviewed round and
+	// commit, or an earlier round's when later rounds added commits on top.
+	Round     uint64 `json:"round"`
+	Commit    string `json:"commit"`
 	FromRound uint64 `json:"from_round"`
 	Onto      string `json:"onto"`
 	Branch    string `json:"branch"`
-	// Checks is what the agent reported checking on the reviewed commit's files, "" for none.
+	// Checks is what the agent reported checking on Commit's files, "" for none.
 	Checks string `json:"reported_checks"`
 }
 
@@ -245,12 +252,12 @@ func printReviewJSON(b forkBrief, out reviewJSONOut) error {
 		})
 	}
 	for _, note := range b.notes {
-		doc.Notes = append(doc.Notes, reviewJSONNote{TaskID: note.ID, Title: note.Title, Notes: note.Notes, BeforeRebase: b.notesBeforeRebase(note)})
+		doc.Notes = append(doc.Notes, reviewJSONNote{TaskID: note.ID, Title: note.Title, Notes: note.Notes, BeforeRebase: b.notesBeforeRebase(note) != 0, WrittenForRound: b.notesBeforeRebase(note)})
 	}
 	if round := b.round; round != nil {
 		doc.Reviewed = &reviewJSONReviewed{Round: round.Round, Commit: round.Head, ForkCommit: b.unreviewed}
 		if rebase := round.Rebase; rebase != nil {
-			doc.Reviewed.Rebase = &reviewJSONRebase{FromRound: rebase.FromRound, Onto: rebase.Onto, Branch: rebase.Branch, Checks: rebase.Checks}
+			doc.Reviewed.Rebase = &reviewJSONRebase{Round: rebase.Round, Commit: rebase.Head, FromRound: rebase.FromRound, Onto: rebase.Onto, Branch: rebase.Branch, Checks: rebase.Checks}
 		}
 	}
 	doc.Attention.MergeBlocked = b.blocked

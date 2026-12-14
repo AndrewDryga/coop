@@ -630,10 +630,14 @@ func readForkBrief(repo, authority, into, commits, name, ref string, gate forkRe
 	return b, nil
 }
 
-// notesBeforeRebase reports whether the records show a task's notes predate the rebase that made
-// the reviewed round: its record in the fork is what the round before the rebase reviewed.
-func (b forkBrief) notesBeforeRebase(note tasks.ForkTaskNote) bool {
-	return b.round != nil && b.round.Rebase != nil && b.round.Rebase.Unchanged[note.ID]
+// notesBeforeRebase is the round a task's notes were written for, when the records show they predate
+// the latest rebase among the fork's rounds: its record in the fork is what a round before that
+// rebase reviewed, and that round is the earliest it is unchanged since. Otherwise 0.
+func (b forkBrief) notesBeforeRebase(note tasks.ForkTaskNote) uint64 {
+	if b.round == nil || b.round.Rebase == nil {
+		return 0
+	}
+	return b.round.Rebase.WrittenFor[note.ID]
 }
 
 // shortCommit is a commit id cut to the shortest length the dossier's commit list uses.
@@ -670,11 +674,12 @@ func (b forkBrief) print() {
 		say("Reviewed commit")
 		say("  %s passed review round %d", shortCommit(round.Head), round.Round)
 		if rebase := round.Rebase; rebase != nil {
-			say("  Round %d is round %d rebased onto %s at %s", round.Round, rebase.FromRound, ui.SafeInline(rebase.Branch), shortCommit(rebase.Onto))
+			// The rebase may have made an earlier round, so its rows name that round and its commit.
+			say("  Round %d is round %d rebased onto %s at %s", rebase.Round, rebase.FromRound, ui.SafeInline(rebase.Branch), shortCommit(rebase.Onto))
 			if rebase.Checks == "" {
-				say("  Rebase checks the agent reported for %s: none", shortCommit(round.Head))
+				say("  Rebase checks the agent reported for %s: none", shortCommit(rebase.Head))
 			} else {
-				say("  Rebase checks the agent reported for %s:", shortCommit(round.Head))
+				say("  Rebase checks the agent reported for %s:", shortCommit(rebase.Head))
 				say("%s", indent(indent(safeLines(rebase.Checks))))
 			}
 		}
@@ -689,8 +694,8 @@ func (b forkBrief) print() {
 		say("Agent's notes")
 		for _, note := range b.notes {
 			scope := ""
-			if b.notesBeforeRebase(note) {
-				scope = fmt.Sprintf(" (written for round %d, before the rebase)", b.round.Rebase.FromRound)
+			if written := b.notesBeforeRebase(note); written != 0 {
+				scope = fmt.Sprintf(" (written for round %d, before the rebase)", written)
 			}
 			say("%s", indent(ui.SafeInline(note.Title)+scope+":"))
 			say("%s", indent(indent(safeLines(note.Notes))))

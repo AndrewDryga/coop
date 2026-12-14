@@ -144,26 +144,33 @@ func readForkCandidateRebaseFile(repo string, identity forkspace.Identity) (*for
 type ForkReviewedRound struct {
 	Round uint64
 	Head  string
-	// Rebase is set when this round is the round before it rebased onto the parent.
+	// Rebase is the latest rebase among this round and the rounds before it that the records hold: the
+	// rebase that made this round, or one an earlier round came from.
 	Rebase *ForkRoundRebase
 }
 
-// ForkRoundRebase is what the records hold of the rebase that made a reviewed round.
+// ForkRoundRebase is what the records hold of a rebase that made a reviewed round.
 type ForkRoundRebase struct {
+	Round        uint64 // the round the rebase made
+	Head         string // that round's commit
 	FromRound    uint64 // the round that was rebased
 	Onto, Branch string // the parent commit it was rebased onto, and the parent's branch
-	// Checks is what the loop's rebase or check pass reported checking on exactly this round's tree,
+	// Checks is what the loop's rebase or check pass reported checking on exactly the tree of Round,
 	// "" when no pass reported for it. The agent claims them; Coop did not run them.
 	Checks string
-	// Unchanged holds the tasks whose record in the fork, its log.md included, is byte for byte what
-	// the round before the rebase reviewed: nothing in it was written during or after the rebase.
-	Unchanged map[string]bool
+	// WrittenFor holds, for each task whose record in the fork, its log.md included, is byte for byte
+	// what a round before Round reviewed, the earliest round it has been that since: nothing in it was
+	// written during or after the rebase. A task whose record changed at Round or later is absent.
+	WrittenFor map[string]uint64
 }
 
-// ReadForkReviewedRound returns the fork's current reviewed round, and its rebase when the records
-// show the round is one: the fork's last rebase request names the round it superseded, and its
-// commits build on the request's parent commit and no longer on that round's. It reads the manifest,
-// the round and its direct predecessor only. A landed or discarded fork has none.
+// ReadForkReviewedRound returns the fork's current reviewed round, and the latest rebase among it and
+// the rounds before it when the records show one: the fork's last rebase request names the round a
+// round superseded, that round's commits build on the request's parent commit and no longer on the
+// superseded round's, and the current round's commits build on that round's. It follows the
+// predecessor each round record names, back to the round the rebase made and on to the earliest
+// round a task's record is unchanged since. The request file holds one request, so a rebase before
+// a later request is not known. A landed or discarded fork has no round.
 func ReadForkReviewedRound(repo string, identity forkspace.Identity) (ForkReviewedRound, bool, error) {
 	state, exists, err := readForkCandidateState(repo, identity)
 	if err != nil || !exists || state.manifest.Current == nil || !forkCandidateManifestActive(*state.manifest) {
@@ -175,31 +182,58 @@ func ReadForkReviewedRound(repo string, identity forkspace.Identity) (ForkReview
 	}
 	round := ForkReviewedRound{Round: record.Round, Head: record.Candidate.Head}
 	request, err := readForkCandidateRebaseFile(repo, identity)
-	if err != nil || request == nil || record.Round < 2 || request.CandidateID != record.Supersedes || IsolatedRebaseCause(request.Cause) {
+	if err != nil || request == nil || IsolatedRebaseCause(request.Cause) {
 		return round, err == nil, err
 	}
-	before, err := readForkCandidateRound(repo, identity, forkCandidateRef{Round: record.Round - 1, ID: record.Supersedes})
-	if err != nil {
-		return ForkReviewedRound{}, false, err
+	// since is the earliest round each of the current round's task records is unchanged from; a task
+	// stays in unchanged while every round walked so far reviewed exactly that record.
+	digest, taskID := map[string]string{}, map[string]string{}
+	since, unchanged := map[string]uint64{}, map[string]bool{}
+	for _, assignment := range record.Candidate.Assignments {
+		id := assignment.Index.AssignmentID
+		digest[id], taskID[id], since[id], unchanged[id] = assignment.ProjectionDigest, assignment.Index.Task.Ref.ID, record.Round, true
 	}
-	workspace := forkspace.Workspace(repo, identity.Name)
-	if _, err := forkspace.GitOutErr(workspace, "merge-base", "--is-ancestor", request.Onto, round.Head); err != nil {
+	var made, before *forkCandidateRoundRecord
+	for at := record; at.Round >= 2 && (made == nil || len(unchanged) > 0); {
+		previous, err := readForkCandidateRound(repo, identity, forkCandidateRef{Round: at.Round - 1, ID: at.Supersedes})
+		if err != nil {
+			return ForkReviewedRound{}, false, err
+		}
+		if made == nil && at.Supersedes == request.CandidateID {
+			rebased, superseded := at, previous // at moves on with the walk
+			made, before = &rebased, &superseded
+		}
+		still := map[string]bool{}
+		for _, assignment := range previous.Candidate.Assignments {
+			if id := assignment.Index.AssignmentID; unchanged[id] && assignment.ProjectionDigest == digest[id] {
+				since[id], still[id] = previous.Round, true
+			}
+		}
+		unchanged, at = still, previous
+	}
+	if made == nil {
 		return round, true, nil
 	}
-	if _, err := forkspace.GitOutErr(workspace, "merge-base", "--is-ancestor", before.Candidate.Head, round.Head); err == nil {
+	workspace := forkspace.Workspace(repo, identity.Name)
+	if _, err := forkspace.GitOutErr(workspace, "merge-base", "--is-ancestor", request.Onto, made.Candidate.Head); err != nil {
+		return round, true, nil
+	}
+	if _, err := forkspace.GitOutErr(workspace, "merge-base", "--is-ancestor", before.Candidate.Head, made.Candidate.Head); err == nil {
 		return round, true, nil // new commits on top of the reviewed ones, not a rebase of them
 	}
-	rebase := ForkRoundRebase{FromRound: before.Round, Onto: request.Onto, Branch: request.Branch, Unchanged: map[string]bool{}}
-	if request.VerifiedTree == record.Candidate.Tree {
-		rebase.Checks = request.Verification // checks of any other tree are not this round's
+	if _, err := forkspace.GitOutErr(workspace, "merge-base", "--is-ancestor", made.Candidate.Head, round.Head); err != nil {
+		return round, true, nil // the current round no longer builds on the rebased one
 	}
-	was := make(map[string]string, len(before.Candidate.Assignments))
-	for _, assignment := range before.Candidate.Assignments {
-		was[assignment.Index.AssignmentID] = assignment.ProjectionDigest
+	rebase := ForkRoundRebase{
+		Round: made.Round, Head: made.Candidate.Head, FromRound: before.Round, Onto: request.Onto, Branch: request.Branch,
+		WrittenFor: map[string]uint64{},
 	}
-	for _, assignment := range record.Candidate.Assignments {
-		if was[assignment.Index.AssignmentID] == assignment.ProjectionDigest {
-			rebase.Unchanged[assignment.Index.Task.Ref.ID] = true
+	if request.VerifiedTree == made.Candidate.Tree {
+		rebase.Checks = request.Verification // checks of any other tree are not that round's
+	}
+	for id, first := range since {
+		if first < made.Round {
+			rebase.WrittenFor[taskID[id]] = first
 		}
 	}
 	round.Rebase = &rebase

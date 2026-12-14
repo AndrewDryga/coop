@@ -455,11 +455,13 @@ The summary has:
   its round. A fork commit that is not that one is listed as not reviewed. After a
   [conflict](#when-forks-conflict), the round is a rebase of the one before it: the summary names
   the commit of your branch it was rebased onto and the checks the agent reported for the rebased
-  commit, or `none`. co:op did not run those checks.
+  commit, or `none`. co:op did not run those checks. Later rounds that add commits on top keep
+  these lines, for example `Round 2 is round 1 rebased onto main at 1a2b3c4` under a round 3. The
+  summary shows only the latest rebase.
 - the agent's notes, labeled as the agent's own account of its work: the last 12 lines of each
   task's `log.md`, under the task's title. A task with no notes is left out. Notes of a task whose
-  record is unchanged since the round before a rebase are marked
-  `written for round 1, before the rebase`: they do not describe how the conflict was resolved.
+  record is unchanged since a round before that rebase are marked with the earliest such round, as
+  in `written for round 1, before the rebase`: they do not describe how the conflict was resolved.
 - what the merge policy flags, from the same scan that `coop fork merge` runs
 - the changed files: config and instructions first, then code ordered by the number of changed
   lines, then tests and docs

@@ -252,15 +252,25 @@ reflog keeps.
 
 `coop fork review` reads the same records to say what was reviewed (`tasks.ReadForkReviewedRound`,
 the dossier's "Reviewed commit" rows and `reviewed` in --json): the current round's commit and
-number, and the fork's commit when it is another one. The round is shown as a rebase only when the
-closed request file names the round it superseded and its commits build on the request's `onto` and
-no longer on that round's head; the request's checks are shown only for the round's exact tree. A
-task's notes are marked as older than the rebase only when its projection digest is the one the
-round before reviewed, never from the log's text or a file time. A rework after the rebase changes
-that digest (Coop writes the finding into the log) and the tree, so both read as not known. Only the
-direct predecessor is read: a later round on top of a rebased one shows neither.
+number, and the fork's commit when it is another one. It walks back from the current round through
+the predecessor each round record names (`supersedes`, round number minus one) to the round the
+request file's candidate ID was superseded by: that round is shown as a rebase only when its commits
+build on the request's `onto` and no longer on the superseded round's head, and the current round's
+build on it; the request's checks are shown only for that round's exact tree, beside that round's
+commit. A later round with commits on top keeps the rows (`Round 2 is round 1 rebased…` under round
+3; `reviewed.rebase.round` and `.commit` in --json). A task's notes are marked with the earliest
+round its projection digest is unchanged since, when that round is before the rebase's
+(`ForkRoundRebase.WrittenFor`, `notes[].written_for_round`), never from the log's text or a file
+time; the walk goes on past the rebase only while a task's digest still matches. A rework after the
+rebase changes that digest (Coop writes the finding into the log) and the tree, so both read as not
+known. The request file holds one request, so only the latest recorded rebase is known: a later
+request (a new conflict, or a gated review's `review-conflict` for the current round) replaces it,
+and until its rebase is a round the review shows none.
 
 ## Changelog
+- 2026-12-14 — the review read only the round before the current one, so a round 3 on top of a
+  rebased round 2 lost the rebase rows and the mark on round-1 notes; it now walks the rounds'
+  `supersedes` chain (task 2026-12-14-mark-earlier-notes-and-rebase-rows-for-review-ro).
 - 2026-12-14 — an isolated fork's review whose private rebase conflicted failed with the merge's
   refusal and no dossier, recorded nothing (ls said "ready to merge"), and a clean one left a merge's
   conflict record for the loop to refuse on. It now records and closes the `isolated-conflict` record
