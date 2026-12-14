@@ -23,26 +23,108 @@ func writeTaskFile(t *testing.T, path, content string) {
 // whole-tree read inside every board frame, on a queue shaped like this repository's: a few live
 // tasks over 1,300 archived ones.
 func BenchmarkQueueProgress(b *testing.B) {
-	root := filepath.Join(b.TempDir(), ".agent", "tasks")
+	root := writeArchivedQueue(b, 1300)
+	for b.Loop() {
+		if counts, _, err := QueueProgress([]string{root}); err != nil || counts.Done != 1300 {
+			b.Fatalf("counts = %+v, %v", counts, err)
+		}
+	}
+}
+
+// BenchmarkCountTasks is coop prompt's read, on every shell prompt, of the same queue.
+func BenchmarkCountTasks(b *testing.B) {
+	root := writeArchivedQueue(b, 1300)
+	for b.Loop() {
+		if counts, err := CountTasks([]string{root}); err != nil || counts.Done != 1300 {
+			b.Fatalf("counts = %+v, %v", counts, err)
+		}
+	}
+}
+
+// writeArchivedQueue writes a queue shaped like this repository's: five todo tasks over done
+// archived ones, named done-0000 on, oldest first.
+func writeArchivedQueue(tb testing.TB, done int) string {
+	tb.Helper()
+	root := filepath.Join(tb.TempDir(), ".agent", "tasks")
 	write := func(state, id string) {
 		dir := filepath.Join(root, state, id)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			b.Fatal(err)
+			tb.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(dir, "task.md"), []byte("# "+id+"\n\n- [x] done\n"), 0o644); err != nil {
-			b.Fatal(err)
+			tb.Fatal(err)
 		}
 	}
-	for i := range 1300 {
+	for i := range done {
 		write(StateDone, fmt.Sprintf("done-%04d", i))
 	}
 	for i := range 5 {
 		write(StateTodo, fmt.Sprintf("todo-%d", i))
 	}
-	for b.Loop() {
-		if counts, _, err := QueueProgress([]string{root}); err != nil || counts.Done != 1300 {
-			b.Fatalf("counts = %+v, %v", counts, err)
+	return root
+}
+
+// coop prompt, coop tasks ls and completion know a done task by its folder: the counts match the
+// whole read's on a 1,300-task archive, a folder with no task.md still counts as no task, and an
+// archived task.md nobody can read stops only the views that show it.
+func TestOpenTaskTreeReadsNoArchivedTask(t *testing.T) {
+	root := writeArchivedQueue(t, 1300)
+	writeTaskFile(t, filepath.Join(root, StateInProgress, "doing", "task.md"), "# Doing\n")
+	writeTaskFile(t, filepath.Join(root, StateBlocked, "stuck", "task.md"), "# Stuck\n")
+	writeTaskFile(t, filepath.Join(root, StateDone, "no-task-md", "notes.md"), "not a task\n")
+	writeTaskFile(t, filepath.Join(root, StateDone, ".DS_Store"), "")
+	writeTaskFile(t, filepath.Join(root, StateDone, "zz-recent", "task.md"), "# Recently shipped\n")
+	full, _, err := QueueProgress([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := CountTasks([]string{root}); err != nil || got != full {
+		t.Fatalf("CountTasks = %+v, %v; the whole read counts %+v", got, err, full)
+	}
+	if full.Done != 1301 {
+		t.Fatalf("whole read counts %d done, want 1301", full.Done)
+	}
+
+	// An archived task.md that cannot be read: the counts, the open tree and a listing that does not
+	// show it never open it; the listing of the whole archive does, and says so.
+	locked := filepath.Join(root, StateDone, "done-0000", "task.md")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o644) })
+	if _, err := ReadTaskTree(root); err == nil {
+		t.Skip("this user can read a mode-0 file, so the test cannot tell a read")
+	}
+	if got, err := CountTasks([]string{root}); err != nil || got != full {
+		t.Errorf("CountTasks with an unreadable archived task = %+v, %v; want %+v", got, err, full)
+	}
+	items, err := ReadOpenTaskTree(root)
+	if err != nil || len(items) != full.Total() {
+		t.Fatalf("ReadOpenTaskTree = %d tasks, %v; want %d", len(items), err, full.Total())
+	}
+	for _, item := range items {
+		if item.skimmed != (item.State == StateDone) {
+			t.Errorf("task %s in %s: skimmed = %v", item.ID, item.State, item.skimmed)
 		}
+	}
+	for _, only := range [][]string{nil, {StateTodo}} {
+		var code int
+		out := captureStdout(t, func() { code, err = tasksFolderList(root, false, only...) })
+		if code != 0 || err != nil {
+			t.Errorf("ls %v = %d, %v", only, code, err)
+		}
+		if shown := strings.Contains(out, "Recently shipped"); shown != (only == nil) {
+			t.Errorf("ls %v shows the newest done task by its title: %v, want %v:\n%s", only, shown, only == nil, out)
+		}
+	}
+	repo := filepath.Dir(filepath.Dir(root)) // the roll-up reads each queue once, the same way
+	var code int
+	out := captureStdout(t, func() { code, err = tasksListAll(repo, []string{TasksRoot, "other/.agent/tasks"}, []string{"--todo"}) })
+	if code != 0 || err != nil || !strings.Contains(out, "todo-4") {
+		t.Errorf("roll-up ls --todo = %d, %v:\n%s", code, err, out)
+	}
+	if code, err := tasksFolderList(root, true, StateDone); code == 0 || err == nil {
+		t.Errorf("ls --done --all read past an unreadable task.md: %d, %v", code, err)
 	}
 }
 

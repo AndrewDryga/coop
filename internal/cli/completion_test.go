@@ -12,6 +12,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/tasks"
 )
 
 func TestEvalCompletionFollowsTheWorkflow(t *testing.T) {
@@ -752,6 +753,25 @@ func TestCompletionClaimOffersOnlyClaimableTasks(t *testing.T) {
 	}
 	if path := a.completionCandidates([]string{"tasks", "path"}); len(path) != len(ids) {
 		t.Errorf("tasks path completion = %v, want every task", path)
+	}
+}
+
+// A TAB lists done tasks from their folders: an archived task.md that cannot be read hides no id.
+func TestCompletionReadsNoArchivedTask(t *testing.T) {
+	repo := t.TempDir()
+	writeTaskFile(t, filepath.Join(repo, tasksRoot, stateTodo, "2026-01-01-ready", "task.md"), "# x\n")
+	locked := filepath.Join(repo, tasksRoot, stateDone, "2026-01-02-shipped", "task.md")
+	writeTaskFile(t, locked, "# x\n")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o644) })
+	if _, err := tasks.ReadTaskTree(filepath.Join(repo, tasksRoot)); err == nil {
+		t.Skip("this user can read a mode-0 file, so the test cannot tell a read")
+	}
+	a := &app{cfg: &config.Config{RepoOverride: repo, TasksFiles: []string{tasksRoot}}}
+	if got := a.completionCandidates([]string{"tasks", "path"}); !slices.Equal(got, []string{"2026-01-01-ready", "2026-01-02-shipped"}) {
+		t.Errorf("tasks path completion = %v, want both ids", got)
 	}
 }
 

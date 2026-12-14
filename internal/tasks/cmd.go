@@ -3738,7 +3738,7 @@ var listStateOrder = []string{StateInProgress, StateTodo, StateBlocked, StateDon
 // tasksFolderList prints the queue, then warns about anything left at the queue root that is not
 // part of it (see warnQueueRootStrays).
 func tasksFolderList(root string, all bool, only ...string) (int, error) {
-	items, err := ReadTaskTree(root)
+	items, err := ReadOpenTaskTree(root)
 	if err != nil {
 		return -1, err
 	}
@@ -3806,6 +3806,10 @@ func printTaskTree(root, heading string, items []Item, waits queueIndex, all boo
 			ts = ts[total-doneListCap:] // the newest by creation date: ids sort oldest-first
 		}
 		for _, t := range ts {
+			t, err := ParsedTask(t) // a done task is read only when it is shown
+			if err != nil {
+				return -1, err
+			}
 			// Title-first (what a human scans), wrapped across as many lines as it needs so the
 			// whole title is readable. Then only what is exceptional about this task, then the id —
 			// a long machine handle you need only to claim/done — faint, linking to its folder.

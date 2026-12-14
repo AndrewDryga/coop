@@ -565,9 +565,17 @@ func tasksListAll(repo string, rels []string, args []string) (int, error) {
 	for i, rel := range rels {
 		roots[i] = filepath.Join(repo, rel)
 	}
-	waits, _, err := readQueueIndex(roots)
-	if err != nil {
-		return -1, err
+	waits := queueIndex{}
+	queues := make([][]Item, len(roots))
+	for i, root := range roots {
+		items, err := ReadOpenTaskTree(root)
+		if err != nil {
+			return -1, err
+		}
+		for _, item := range items {
+			waits.add(item)
+		}
+		queues[i] = items
 	}
 	p := ui.For(os.Stdout)
 	for i, rel := range rels {
@@ -586,10 +594,7 @@ func tasksListAll(repo string, rels []string, args []string) (int, error) {
 			fmt.Println(p.Gray("  (no task queue here yet)"))
 			continue
 		}
-		items, err := ReadTaskTree(root)
-		if err != nil {
-			return -1, err
-		}
+		items := queues[i]
 		if len(items) == 0 {
 			fmt.Println(p.Gray("  (no tasks)"))
 			warnQueueRootStrays(root)

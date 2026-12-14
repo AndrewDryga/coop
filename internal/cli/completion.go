@@ -588,7 +588,7 @@ func (a *app) taskIDs(states ...string) []string {
 	}
 	var ids []string
 	for _, rel := range rels {
-		items, err := tasks.ReadTaskTree(filepath.Join(repo, rel))
+		items, err := tasks.ReadOpenTaskTree(filepath.Join(repo, rel))
 		if err != nil {
 			return nil
 		}

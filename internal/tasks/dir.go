@@ -66,6 +66,8 @@ type Item struct {
 	// Updated is frontmatter `updated:` when it is an RFC 3339 time, else the later modification
 	// time of task.md and decision.md: when the task last changed.
 	Updated time.Time
+	// skimmed says only ID, State and Dir were read, from the folder (see ReadOpenTaskTree).
+	skimmed bool
 	// NotBefore is frontmatter `not_before:`, the time this task must not start before (wait.go).
 	// Zero without one, and for a value that is not an RFC 3339 time: a typo must not hide a task
 	// for good, so such a task does not wait, and coop tasks lint names the value.
@@ -467,9 +469,57 @@ func parseTaskFolderIn(root *os.Root, dir, state string) (Item, bool, error) {
 // ReadTaskTree enumerates every task folder under root's state directories, sorted by
 // state (lifecycle order) then ID, so callers get a stable ordering. A missing state
 // dir is simply empty. root is typically <repo>/.agent/tasks.
-func ReadTaskTree(root string) ([]Item, error) {
+func ReadTaskTree(root string) ([]Item, error) { return readTaskTree(root) }
+
+// ReadOpenTaskTree is ReadTaskTree with each done task known by its folder alone: its ID, State and
+// Dir, and its ID as its Title. The archive only grows, so a view that shows few or no done tasks
+// (a listing, shell completion) reads no archived task.md; ParsedTask reads one it shows.
+func ReadOpenTaskTree(root string) ([]Item, error) { return readTaskTree(root, StateDone) }
+
+// CountTasks tallies the queues by state from folder names alone, the counts ReadTaskTree gives
+// without reading any task.md: coop prompt runs it on every shell prompt.
+func CountTasks(hosts []string) (TaskCounts, error) {
+	var total TaskCounts
+	for _, h := range hosts {
+		items, err := readTaskTree(h, TaskStates...)
+		if err != nil {
+			return TaskCounts{}, err
+		}
+		for _, t := range items {
+			switch t.State {
+			case StateTodo:
+				total.Todo++
+			case StateInProgress:
+				total.Doing++
+			case StateBlocked:
+				total.Blocked++
+			case StateDone:
+				total.Done++
+			}
+		}
+	}
+	return total, nil
+}
+
+// ParsedTask is t read in full: t itself when it already was, else its folder's task.md parsed.
+func ParsedTask(t Item) (Item, error) {
+	if !t.skimmed {
+		return t, nil
+	}
+	full, ok, err := parseTaskFolder(t.Dir, t.State)
+	if err == nil && !ok {
+		err = os.ErrNotExist
+	}
+	if err != nil {
+		return Item{}, fmt.Errorf("read task %s/%s: %w", t.State, t.ID, err)
+	}
+	return full, nil
+}
+
+// readTaskTree reads the queue at root, knowing the tasks in the skim states by folder alone.
+func readTaskTree(root string, skim ...string) ([]Item, error) {
 	for attempt := 0; attempt < 3; attempt++ {
-		items, retry, err := readTaskTreeOnce(root)
+		items, retry, err := readTaskTreeOnce(root, skim)
 		if err != nil || !retry {
 			return items, err
 		}
@@ -534,7 +584,7 @@ func parseTaskEntry(folder *os.Root, stateDir, name, state string) (Item, bool, 
 // file calls per task; the tests hold a project snapshot to one read per queue with it.
 var taskTreeReads atomic.Int64
 
-func readTaskTreeOnce(root string) ([]Item, bool, error) {
+func readTaskTreeOnce(root string, skim []string) ([]Item, bool, error) {
 	taskTreeReads.Add(1)
 	var items []Item
 	info, err := lstatTaskPath(root)
@@ -584,7 +634,7 @@ func readTaskTreeOnce(root string) ([]Item, bool, error) {
 		if err != nil {
 			return nil, false, fmt.Errorf("read lifecycle state %s: %w", stateDir, err)
 		}
-		stateItems, retry, err := readStateFolder(folder, stateDir, state, seen, duplicates)
+		stateItems, retry, err := readStateFolder(folder, stateDir, state, slices.Contains(skim, state), seen, duplicates)
 		folder.Close()
 		if err != nil || retry {
 			return nil, retry, err
@@ -719,9 +769,25 @@ func lookupTaskEntry(folder *os.Root, stateDir, id, state string) (Item, bool, e
 	return item, ok, err
 }
 
+// skimTaskEntry is parseTaskEntry from the folder alone: a task whose task.md is there, known by its
+// ID. ErrNotExist is a folder that moved away, as parseTaskEntry reports it.
+func skimTaskEntry(folder *os.Root, stateDir, name, state string) (Item, bool, error) {
+	if _, err := folder.Lstat(filepath.Join(name, "task.md")); err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return Item{}, false, err
+		}
+		if _, err := folder.Lstat(name); err != nil {
+			return Item{}, false, err
+		}
+		return Item{}, false, nil // a folder with no task.md is no task
+	}
+	return Item{ID: name, Title: name, State: state, Dir: filepath.Join(stateDir, name), skimmed: true}, true, nil
+}
+
 // readStateFolder parses every task folder in one open state folder, recording ids in seen and
-// a second sighting in duplicates. retry reports a folder that moved away mid-read.
-func readStateFolder(folder *os.Root, stateDir, state string, seen map[string]string, duplicates map[string][]string) ([]Item, bool, error) {
+// a second sighting in duplicates. retry reports a folder that moved away mid-read. With skim it
+// only checks that each folder holds a task.md, all a parse needs to count it as a task.
+func readStateFolder(folder *os.Root, stateDir, state string, skim bool, seen map[string]string, duplicates map[string][]string) ([]Item, bool, error) {
 	entries, err := readStateEntries(folder)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, true, nil
@@ -740,7 +806,11 @@ func readStateFolder(folder *os.Root, stateDir, state string, seen map[string]st
 			}
 			return nil, false, fmt.Errorf("task entry %s is not a real directory", filepath.Join(stateDir, e.Name()))
 		}
-		t, ok, err := parseTaskEntry(folder, stateDir, e.Name(), state)
+		parse := parseTaskEntry
+		if skim {
+			parse = skimTaskEntry
+		}
+		t, ok, err := parse(folder, stateDir, e.Name(), state)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, true, nil
 		}
