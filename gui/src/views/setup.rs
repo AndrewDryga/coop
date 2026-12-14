@@ -463,6 +463,14 @@ fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     Some(row(mark, title, lines.join("\n"), vec![commit.into_any_element()]))
 }
 
+/// A file the box Dockerfile copies that the last commit lacks and setup did not write, in coop's
+/// own words with the command that commits it. Coop commits only what setup wrote.
+fn fork_box_row(s: &Setup) -> Option<Div> {
+    let plan = s.plan.as_ref().filter(|p| p.set_up())?;
+    let (title, detail) = plan.notices.iter().find(|(title, _)| title.starts_with("A fork's box cannot be built"))?.clone();
+    Some(row(Mark::Problem, title, detail, Vec::new()))
+}
+
 /// One tool of the check as a sentence: what the box has, or the commands that add it.
 fn tool_line(t: &setup::Tool) -> String {
     let run = if t.next.is_empty() { String::new() } else { format!(" Run {}.", t.next.join(", then ")) };
@@ -975,6 +983,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .children(tools_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .children(instructions_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .children(commit_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
+                .children(fork_box_row(s).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .child(divider())
                 .child(sandbox_row(s, w, cx))
                 .children(tool_check_row(s, w, cx).map(|r| div().flex().flex_col().child(divider()).child(r))),

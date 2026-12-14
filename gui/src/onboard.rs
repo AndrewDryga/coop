@@ -429,7 +429,13 @@ impl Shell {
                     );
                 }
             }
-            "prepare" | "ready" | "shallow" | "uncommitted" | "tools-unchecked" | "tools-found" | "tools-missing" => {
+            "prepare" | "ready" | "shallow" | "uncommitted" | "tool-versions" | "tools-unchecked" | "tools-found" | "tools-missing" => {
+                if stage == "tool-versions" {
+                    let why = "The box Dockerfile copies .tool-versions, and a fork starts from the last commit, \
+                               which does not have the file. \
+                               Commit it: git add .tool-versions && git commit -m \"Add .tool-versions\" -- .tool-versions";
+                    plan.notices.push(("A fork's box cannot be built until .tool-versions is committed".into(), why.into()));
+                }
                 if stage == "uncommitted" {
                     plan.uncommitted = [".agent/project.yaml", ".agent/tasks/README.md", ".githooks/pre-commit", ".gitignore", "AGENTS.md"]
                         .map(String::from)
@@ -464,7 +470,8 @@ impl Shell {
             if stage == "instructions-added" {
                 (s.choices.add_instructions, s.reviewing, s.open_file) = (true, true, Some("AGENTS.md".into()));
             }
-            let built = matches!(stage, "ready" | "shallow" | "uncommitted" | "tools-unchecked" | "tools-found" | "tools-missing");
+            let prepared = ["ready", "shallow", "uncommitted", "tool-versions", "tools-unchecked", "tools-found", "tools-missing"];
+            let built = prepared.contains(&stage);
             s.built = built.then(|| s.check.as_ref().map(|c| c.prepare.clone())).flatten();
             s.staged_signed_out = matches!(stage, "first" | "stopped" | "building" | "connect");
             if stage == "building" {
