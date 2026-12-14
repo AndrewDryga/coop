@@ -2796,8 +2796,12 @@ pub fn parse_review_json(text: &str) -> ForkReview {
         let (round, commit) = (n(&reviewed, "round"), short(s(&reviewed, "commit")));
         r.reviewed.push(format!("{commit} passed review round {round}"));
         if let Some(rebase) = &rebase {
+            // A later round can sit on top of the rebased one, so coop names the rebased round
+            // and its commit: the reported checks are about that commit.
+            let commit = short(s(rebase, "commit"));
             r.reviewed.push(format!(
-                "Round {round} is round {} rebased onto {} at {}",
+                "Round {} is round {} rebased onto {} at {}",
+                n(rebase, "round"),
                 n(rebase, "from_round"),
                 s(rebase, "branch"),
                 short(s(rebase, "onto"))
@@ -2819,8 +2823,9 @@ pub fn parse_review_json(text: &str) -> ForkReview {
     for note in items(&v, "notes") {
         let earlier = note.get("before_rebase").and_then(Value::as_bool).unwrap_or(false);
         match rebase.as_ref().filter(|_| earlier) {
-            Some(rebase) => {
-                r.notes.push(format!("{} (written for round {}, before the rebase)", s(&note, "title"), n(rebase, "from_round")))
+            Some(_) => {
+                let written = n(&note, "written_for_round");
+                r.notes.push(format!("{} (written for round {written}, before the rebase)", s(&note, "title")))
             }
             None => r.notes.push(s(&note, "title")),
         }
@@ -3444,15 +3449,16 @@ mod preset_tests {
     #[test]
     fn a_review_says_which_round_passed_and_marks_earlier_notes() {
         let json = r#"{"into":"main","commits":[{"id":"d8ef4c3aa","subject":"Do b"}],
-            "reviewed":{"round":2,"commit":"d8ef4c3aa11","unreviewed_fork_commit":"0a1b2c3d4e5",
-              "rebase":{"from_round":1,"onto":"e64cb00ffee","branch":"main",
+            "reviewed":{"round":3,"commit":"77aa11bb22c","unreviewed_fork_commit":"0a1b2c3d4e5",
+              "rebase":{"round":2,"commit":"d8ef4c3aa11","from_round":1,"onto":"e64cb00ffee","branch":"main",
                 "reported_checks":"REBASE CHECK — git diff --check — exit 0\n"}},
-            "notes":[{"title":"Task b","notes":"Put my name on the line.","before_rebase":true},{"title":"Task c","notes":"Later."}]}"#;
+            "notes":[{"title":"Task b","notes":"Put my name on the line.","before_rebase":true,"written_for_round":1},
+              {"title":"Task c","notes":"Later."}]}"#;
         let r = super::parse_review_json(json);
         assert_eq!(
             r.reviewed,
             [
-                "d8ef4c3 passed review round 2",
+                "77aa11b passed review round 3",
                 "Round 2 is round 1 rebased onto main at e64cb00",
                 "Rebase checks the agent reported for d8ef4c3:",
                 "- REBASE CHECK — git diff --check — exit 0",
@@ -3469,7 +3475,7 @@ mod preset_tests {
         assert!(super::parse_review_json(r#"{"notes":[]}"#).reviewed.is_empty());
         let none = super::parse_review_json(
             r#"{"reviewed":{"round":2,"commit":"d8ef4c3",
-                "rebase":{"from_round":1,"onto":"e64cb00","branch":"main","reported_checks":""}}}"#,
+                "rebase":{"round":2,"commit":"d8ef4c3","from_round":1,"onto":"e64cb00","branch":"main","reported_checks":""}}}"#,
         );
         assert_eq!(none.reviewed[2], "Rebase checks the agent reported for d8ef4c3: none");
         let text = "Changes in fork b\n  Into: main\n  1 commit · 1 file · +1 −0\n\nCommits\n  d8ef4c3 Do b\n\nReviewed commit\n  \
