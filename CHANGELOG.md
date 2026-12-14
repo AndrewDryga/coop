@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **The desktop app stays light while boxes run.** It rebuilds its project data only when a project changes, not on every network or container update, so many live boxes no longer slow the window.
 - **A console line with no end no longer slows the desktop app.** Output with no newline is kept to its last 16 KB, marked where it was cut.
 - **A `--task` run whose task waits for the host says so.** When the worker hands a requested task to a host session, `coop loop --task` now closes with "Waiting for a host session", the task file and its `coop tasks resume` command, instead of "None of the requested tasks could start". It exits 1, like any run that ends on a host wait.
 - **Closed sessions' network records expire.** Coop kept every network run record and policy snapshot of a filtered agent session forever, so they piled up on a host that runs many sessions. A session closed or discarded more than 90 days ago now has its run records and its snapshot removed together by the session service's storage cleanup, under the same rule an ordinary run's record expires by: every run is sealed, owes no cleanup and ended more than 90 days ago. A quarantined session keeps them.

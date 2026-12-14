@@ -252,6 +252,17 @@ struct Parts {
     fresh: bool,
     /// The first answer to "which projects are there" has come.
     listed: bool,
+    /// What the world was last built from the projects, until a project or its commits change.
+    built: Option<Built>,
+}
+
+/// What `publish` builds from the projects alone: the world's projects with their forks'
+/// tasks, what shipped, and what waits for a person in them. Network samples, container
+/// figures and watch lines republish many times a second and change none of it.
+struct Built {
+    needs: Vec<Need>,
+    /// When the first task that waits for a time may start, and the build goes out of date.
+    until: Option<SystemTime>,
 }
 
 impl Parts {
@@ -314,9 +325,22 @@ struct Live {
 impl Live {
     /// Changes the gathered parts, then rebuilds the world the window shows.
     fn update(&self, f: impl FnOnce(&mut Parts)) {
+        self.update_parts(true, f);
+    }
+
+    /// Like `update`, for a change that leaves the projects and their commits alone: network
+    /// records, containers, notes. What the world builds from the projects is kept.
+    fn update_net(&self, f: impl FnOnce(&mut Parts)) {
+        self.update_parts(false, f);
+    }
+
+    fn update_parts(&self, projects: bool, f: impl FnOnce(&mut Parts)) {
         let mut parts = self.parts.lock().unwrap_or_else(|e| e.into_inner());
         f(&mut parts);
-        let parts = &*parts;
+        if projects {
+            parts.built = None;
+        }
+        let parts = &mut *parts;
         self.shared.update(|w| publish(parts, w));
     }
 
@@ -370,11 +394,22 @@ fn plain_reason(reason: &str) -> String {
     }
 }
 
-fn publish(parts: &Parts, w: &mut World) {
-    w.demo = false;
-    w.version = parts.version.clone();
-    let today = local_day(SystemTime::now());
-    w.days = (0..14).map(|i| day_label(today - 13 + i)).collect();
+/// Builds the world's projects, what shipped and what waits for a person in them. It runs when a
+/// project or its commits changed, not for every network sample.
+fn build_projects(parts: &mut Parts, w: &mut World, now: SystemTime) -> Built {
+    let mut until: Option<SystemTime> = None;
+    for p in &mut parts.projects {
+        // A task whose time has come waits no more. It is cleared here, once, and not in a copy
+        // of the task list made again at every publish.
+        let due = |t: &Task| t.more.not_before.is_some_and(|at| at <= now);
+        if p.project.tasks.iter().any(due) {
+            for t in p.project.tasks.iter_mut().filter(|t| due(t)) {
+                t.more.not_before = None;
+                t.waits = t.more.waits_on.as_ref().map(|_| "on another task".into());
+            }
+        }
+        until = p.project.tasks.iter().filter_map(|t| t.more.not_before).chain(until).min();
+    }
     w.projects = parts
         .projects
         .iter()
@@ -395,93 +430,62 @@ fn publish(parts: &Parts, w: &mut World) {
                     })
                     .collect();
             }
-            let now = SystemTime::now();
-            for (i, task) in p.project.tasks.iter().enumerate() {
-                if task.more.not_before.is_some_and(|at| at <= now) {
-                    let t = &mut project.tasks[i];
-                    t.more.not_before = None;
-                    t.waits = t.more.waits_on.as_ref().map(|_| "on another task".into());
-                }
-            }
             project
         })
         .collect();
-    w.providers = parts.providers.clone();
-    w.provider_rules = parts.provider_rules.clone();
-    w.total_estimate = parts.total.clone();
-    w.estimate_why = parts.total_why.clone();
-    w.usage_loaded = parts.usage_loaded;
-    w.boxes = parts.boxes.clone();
-    // A container that is or serves an agent's box goes under that box's project, and the box
-    // itself is named for who works in it.
-    for b in w.boxes.iter_mut() {
-        let runs = || parts.projects.iter().flat_map(|p| p.running.iter().map(move |r| (&p.project, r)));
-        let owner = b
-            .exec
-            .as_ref()
-            .and_then(|id| runs().find(|(_, r)| r.id == *id))
-            .or_else(|| runs().find(|(_, r)| r.containers.contains(&b.container)));
-        let Some((project, own)) = owner else {
-            if !b.dir.is_empty()
-                && let Some(p) = parts.projects.iter().find(|p| p.project.path == b.dir || p.project.forks.iter().any(|f| f.path == b.dir))
-            {
-                b.group = p.project.name.clone();
-            }
-            continue;
-        };
-        b.group = project.name.clone();
-        b.run = Some(own.id.clone());
-        b.exec = Some(own.id.clone());
-        // A service belonging to just this execution cannot be stopped
-        // through the project's persistent Compose stack.
-        if b.is_service() {
-            b.dir.clear();
-        }
-        if b.role == "box" {
-            b.label = if own.target.is_empty() { own.agent.clone() } else { own.target.clone() };
-            b.agent = own.agent.clone();
-            b.role = match own.kind.as_str() {
-                _ if own.warm => "standby".into(),
-                "local-loop" => "loop".into(),
-                "fork-loop" | "fork-interactive" | "fork-acp" => format!("fork {}", own.fork),
-                "acp" => "in use".into(),
-                "review" | "gate" => "checks".into(),
-                _ => "session".into(),
-            };
-            // An editor session's boxes are one group. A coop that does not say which session a
-            // box belongs to has one editor session per project, or per fork.
-            if matches!(own.kind.as_str(), "acp" | "fork-acp") {
-                b.session = Some(if !own.session.is_empty() { own.session.clone() } else { format!("editor:{}:{}", b.group, own.fork) });
-                b.session_label = own.label.clone();
-                if own.kind == "fork-acp" && !own.warm {
-                    b.role = "in use".into();
-                }
-                b.session_fork = own.fork.clone();
-            }
-        }
-    }
-    w.boxes.sort_by(|a, b| {
-        (a.group == "This Mac")
-            .cmp(&(b.group == "This Mac"))
-            .then(a.group.cmp(&b.group))
-            .then(a.is_service().cmp(&b.is_service()))
-            .then((a.role == "standby").cmp(&(b.role == "standby")))
-            .then(a.label.cmp(&b.label))
-    });
-    (w.runtime_down, w.notes) = plain_notes(&parts.notes);
-    w.projects_interrupted = parts.notes.iter().any(|(source, _)| *source == "projects");
-    w.fresh = parts.fresh && parts.fixed_paths.is_empty();
-    w.listed = parts.listed;
-    for p in &parts.projects {
-        // coop's own container listing fails for the same reason, with Docker's words.
-        let said = p.project.status_problems.iter().filter(|problem| !(w.runtime_down && problem.starts_with("containers:")));
-        w.notes.extend(said.map(|problem| plain_problem(&p.project.name, problem)));
-        if p.history_stale {
-            w.notes.push(format!("{} · Git history unavailable. Showing the last successful read.", p.project.name));
-        }
-    }
+    let needs = project_needs(parts);
 
-    // What waits for a person.
+    // What shipped: commits that name the task they close.
+    let shipped = |p: &ProjectPart, c: &Commit| Shipped {
+        sha: c.sha.clone(),
+        project: p.project.name.clone(),
+        at: c.at,
+        subject: c.subject.clone(),
+        task: c.task.clone(),
+        files: c.files,
+        added: c.added,
+        removed: c.removed,
+        authored: c.authored,
+        author: c.author.clone(),
+        coauthors: c.coauthors.clone(),
+        top: busiest(&c.changes),
+        release: c.release.clone(),
+        landed: c.landed.clone(),
+        fork: c.fork.clone(),
+    };
+    w.shipped = parts.projects.iter().flat_map(|p| p.commits.iter().map(move |c| shipped(p, c))).collect();
+    w.shipped.sort_by_key(|item| std::cmp::Reverse(item.at));
+    // The history can hold thousands of commits, and a project's tasks change far more often: it
+    // is built again only when a project's log changed.
+    use std::hash::{Hash, Hasher};
+    let mut key = std::hash::DefaultHasher::new();
+    for p in &parts.projects {
+        (&p.project.name, &p.log_head, p.log.len(), p.log_more).hash(&mut key);
+    }
+    let key = key.finish();
+    if key != w.history_key {
+        w.history = parts.projects.iter().flat_map(|p| p.log.iter().map(move |c| shipped(p, c))).collect();
+        w.history_more = parts.projects.iter().filter(|p| p.log_more).map(|p| p.project.name.clone()).collect();
+        w.history_key = key;
+    }
+    // What waits in forks, with what each fork waits for as its card says it.
+    w.unlanded = parts
+        .projects
+        .iter()
+        .flat_map(|p| {
+            p.unlanded.iter().map(move |c| {
+                let fork = p.project.forks.iter().find(|f| Some(&f.name) == c.fork.as_ref());
+                let state = fork.map(Fork::standing).filter(|s| *s != "No changes").unwrap_or_default();
+                Shipped { landed: Some(Landed::Fork(state.into())), ..shipped(p, c) }
+            })
+        })
+        .collect();
+    Built { needs, until }
+}
+
+/// What waits for a person in the projects: hand-offs, open questions, forks to review,
+/// approvals and signatures.
+fn project_needs(parts: &Parts) -> Vec<Need> {
     let mut needs = Vec::new();
     for p in &parts.projects {
         for t in p.project.tasks.iter() {
@@ -573,6 +577,97 @@ fn publish(parts: &Parts, w: &mut World) {
             });
         }
     }
+    needs
+}
+
+fn publish(parts: &mut Parts, w: &mut World) {
+    let now = SystemTime::now();
+    // A passed not_before reaches the window only through docker_loop's publish, every two seconds.
+    if parts.built.as_ref().is_none_or(|b| b.until.is_some_and(|at| at <= now)) {
+        parts.built = Some(build_projects(parts, w, now));
+    }
+    let parts = &*parts;
+    w.demo = false;
+    w.version = parts.version.clone();
+    let today = local_day(now);
+    w.days = (0..14).map(|i| day_label(today - 13 + i)).collect();
+    w.providers = parts.providers.clone();
+    w.provider_rules = parts.provider_rules.clone();
+    w.total_estimate = parts.total.clone();
+    w.estimate_why = parts.total_why.clone();
+    w.usage_loaded = parts.usage_loaded;
+    w.boxes = parts.boxes.clone();
+    // A container that is or serves an agent's box goes under that box's project, and the box
+    // itself is named for who works in it.
+    for b in w.boxes.iter_mut() {
+        let runs = || parts.projects.iter().flat_map(|p| p.running.iter().map(move |r| (&p.project, r)));
+        let owner = b
+            .exec
+            .as_ref()
+            .and_then(|id| runs().find(|(_, r)| r.id == *id))
+            .or_else(|| runs().find(|(_, r)| r.containers.contains(&b.container)));
+        let Some((project, own)) = owner else {
+            if !b.dir.is_empty()
+                && let Some(p) = parts.projects.iter().find(|p| p.project.path == b.dir || p.project.forks.iter().any(|f| f.path == b.dir))
+            {
+                b.group = p.project.name.clone();
+            }
+            continue;
+        };
+        b.group = project.name.clone();
+        b.run = Some(own.id.clone());
+        b.exec = Some(own.id.clone());
+        // A service belonging to just this execution cannot be stopped
+        // through the project's persistent Compose stack.
+        if b.is_service() {
+            b.dir.clear();
+        }
+        if b.role == "box" {
+            b.label = if own.target.is_empty() { own.agent.clone() } else { own.target.clone() };
+            b.agent = own.agent.clone();
+            b.role = match own.kind.as_str() {
+                _ if own.warm => "standby".into(),
+                "local-loop" => "loop".into(),
+                "fork-loop" | "fork-interactive" | "fork-acp" => format!("fork {}", own.fork),
+                "acp" => "in use".into(),
+                "review" | "gate" => "checks".into(),
+                _ => "session".into(),
+            };
+            // An editor session's boxes are one group. A coop that does not say which session a
+            // box belongs to has one editor session per project, or per fork.
+            if matches!(own.kind.as_str(), "acp" | "fork-acp") {
+                b.session = Some(if !own.session.is_empty() { own.session.clone() } else { format!("editor:{}:{}", b.group, own.fork) });
+                b.session_label = own.label.clone();
+                if own.kind == "fork-acp" && !own.warm {
+                    b.role = "in use".into();
+                }
+                b.session_fork = own.fork.clone();
+            }
+        }
+    }
+    w.boxes.sort_by(|a, b| {
+        (a.group == "This Mac")
+            .cmp(&(b.group == "This Mac"))
+            .then(a.group.cmp(&b.group))
+            .then(a.is_service().cmp(&b.is_service()))
+            .then((a.role == "standby").cmp(&(b.role == "standby")))
+            .then(a.label.cmp(&b.label))
+    });
+    (w.runtime_down, w.notes) = plain_notes(&parts.notes);
+    w.projects_interrupted = parts.notes.iter().any(|(source, _)| *source == "projects");
+    w.fresh = parts.fresh && parts.fixed_paths.is_empty();
+    w.listed = parts.listed;
+    for p in &parts.projects {
+        // coop's own container listing fails for the same reason, with Docker's words.
+        let said = p.project.status_problems.iter().filter(|problem| !(w.runtime_down && problem.starts_with("containers:")));
+        w.notes.extend(said.map(|problem| plain_problem(&p.project.name, problem)));
+        if p.history_stale {
+            w.notes.push(format!("{} · Git history unavailable. Showing the last successful read.", p.project.name));
+        }
+    }
+
+    // What waits for a person: in the projects, as last built, then accounts and blocked hosts.
+    let mut needs = parts.built.as_ref().map(|b| b.needs.clone()).unwrap_or_default();
     // With no account at all nothing can run, and no account row exists to say so.
     if parts.usage_loaded && !parts.providers.iter().any(|p| p.accounts.iter().any(|a| a.ok)) {
         needs.push(Need {
@@ -1008,52 +1103,6 @@ fn publish(parts: &Parts, w: &mut World) {
         _ => String::new(),
     };
     w.net = net;
-
-    // What shipped: commits that name the task they close.
-    let shipped = |p: &ProjectPart, c: &Commit| Shipped {
-        sha: c.sha.clone(),
-        project: p.project.name.clone(),
-        at: c.at,
-        subject: c.subject.clone(),
-        task: c.task.clone(),
-        files: c.files,
-        added: c.added,
-        removed: c.removed,
-        authored: c.authored,
-        author: c.author.clone(),
-        coauthors: c.coauthors.clone(),
-        top: busiest(&c.changes),
-        release: c.release.clone(),
-        landed: c.landed.clone(),
-        fork: c.fork.clone(),
-    };
-    w.shipped = parts.projects.iter().flat_map(|p| p.commits.iter().map(move |c| shipped(p, c))).collect();
-    w.shipped.sort_by_key(|item| std::cmp::Reverse(item.at));
-    // The history can hold thousands of commits, and the world is published on every change: it
-    // is built again only when a project's log changed.
-    use std::hash::{Hash, Hasher};
-    let mut key = std::hash::DefaultHasher::new();
-    for p in &parts.projects {
-        (&p.project.name, &p.log_head, p.log.len(), p.log_more).hash(&mut key);
-    }
-    let key = key.finish();
-    if key != w.history_key {
-        w.history = parts.projects.iter().flat_map(|p| p.log.iter().map(move |c| shipped(p, c))).collect();
-        w.history_more = parts.projects.iter().filter(|p| p.log_more).map(|p| p.project.name.clone()).collect();
-        w.history_key = key;
-    }
-    // What waits in forks, with what each fork waits for as its card says it.
-    w.unlanded = parts
-        .projects
-        .iter()
-        .flat_map(|p| {
-            p.unlanded.iter().map(move |c| {
-                let fork = p.project.forks.iter().find(|f| Some(&f.name) == c.fork.as_ref());
-                let state = fork.map(Fork::standing).filter(|s| *s != "No changes").unwrap_or_default();
-                Shipped { landed: Some(Landed::Fork(state.into())), ..shipped(p, c) }
-            })
-        })
-        .collect();
 }
 
 // ---- projects ----
@@ -1843,15 +1892,22 @@ fn read_worktree(live: &Live, path: &str) {
                 .collect()
         });
     let dirty = run(&live.git, &["-C", path, "status", "--porcelain"], None).map(|s| !s.trim().is_empty());
-    live.update(|parts| {
-        if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) {
-            p.project.worktree = Some(Worktree {
-                unknown: missing.is_none() || dirty.is_none(),
-                missing: missing.unwrap_or_default(),
-                dirty: dirty.unwrap_or(false),
-            });
-        }
-    });
+    let read = Worktree {
+        unknown: missing.is_none() || dirty.is_none(),
+        missing: missing.unwrap_or_default(),
+        dirty: dirty.unwrap_or(false),
+    };
+    // Read again after every pass over the history and nearly always the same: only a change is published.
+    let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
+    let same = parts.projects.iter().any(|p| p.project.path == path && p.project.worktree.as_ref() == Some(&read));
+    drop(parts);
+    if !same {
+        live.update(|parts| {
+            if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) {
+                p.project.worktree = Some(read);
+            }
+        });
+    }
 }
 
 /// An add can race the next snapshot, and another queue can own the same bare ID.
@@ -2000,30 +2056,34 @@ fn projects_loop(live: Arc<Live>) {
                 parts.fixed_paths.clone()
             }
         };
-        live.update(|parts| {
-            parts.projects.retain(|p| wanted.contains(&p.project.path));
-            for path in &wanted {
-                if !parts.projects.iter().any(|p| &p.project.path == path) {
-                    parts.projects.push(ProjectPart {
-                        project: Project {
-                            name: project_name(path),
-                            path: path.clone(),
-                            worktree_of: worktree_of(path),
-                            ..Default::default()
-                        },
-                        running: Vec::new(),
-                        unsigned: false,
-                        commits: Vec::new(),
-                        unlanded: Vec::new(),
-                        history_stale: false,
-                        log: Vec::new(),
-                        log_head: String::new(),
-                        log_more: false,
-                    });
+        // Nearly always the list shown already, which is then not rebuilt.
+        let same = live.parts.lock().unwrap_or_else(|e| e.into_inner()).projects.iter().map(|p| &p.project.path).eq(wanted.iter());
+        if !same {
+            live.update(|parts| {
+                parts.projects.retain(|p| wanted.contains(&p.project.path));
+                for path in &wanted {
+                    if !parts.projects.iter().any(|p| &p.project.path == path) {
+                        parts.projects.push(ProjectPart {
+                            project: Project {
+                                name: project_name(path),
+                                path: path.clone(),
+                                worktree_of: worktree_of(path),
+                                ..Default::default()
+                            },
+                            running: Vec::new(),
+                            unsigned: false,
+                            commits: Vec::new(),
+                            unlanded: Vec::new(),
+                            history_stale: false,
+                            log: Vec::new(),
+                            log_head: String::new(),
+                            log_more: false,
+                        });
+                    }
                 }
-            }
-            parts.projects.sort_by_key(|p| wanted.iter().position(|w| w == &p.project.path));
-        });
+                parts.projects.sort_by_key(|p| wanted.iter().position(|w| w == &p.project.path));
+            });
+        }
 
         // Each project is read by a watcher of its own, side by side, and the last state each
         // one saw is shown at once on the next start.
@@ -2301,7 +2361,7 @@ fn watch(live: Arc<Live>, id: String, project: String, path: String) {
             for line in BufReader::new(out).lines().map_while(Result::ok) {
                 let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
                 let Some(mut record) = parse_record(&v, &project) else { continue };
-                live.update(|parts| {
+                live.update_net(|parts| {
                     measure(&mut record, parts.records.get(&id));
                     parts.records.insert(id.clone(), record);
                 });
@@ -2313,7 +2373,7 @@ fn watch(live: Arc<Live>, id: String, project: String, path: String) {
         let _ = child.kill();
         let _ = child.wait();
     }
-    live.update(|parts| {
+    live.update_net(|parts| {
         if let Some(r) = parts.records.get_mut(&id) {
             r.live = false;
             r.rate = (0.0, 0.0);
@@ -2370,7 +2430,7 @@ fn network_loop(live: Arc<Live>) {
                     }
                 }
                 let total = all.len().max(number(&v, "total") as usize);
-                live.update(|parts| {
+                live.update_net(|parts| {
                     parts.note("history", flag(&v, "incomplete").then(|| "Network history is incomplete.".into()));
                     parts.runs = runs;
                     parts.run_paths = paths;
@@ -2378,7 +2438,7 @@ fn network_loop(live: Arc<Live>) {
                     parts.note("coop", None);
                 });
             } else {
-                live.update(|parts| {
+                live.update_net(|parts| {
                     parts.note("coop", Some(damaged().unwrap_or_else(|| "coop did not answer. Is it installed and on your PATH?".into())))
                 });
             }
@@ -2415,7 +2475,7 @@ fn network_loop(live: Arc<Live>) {
             }
             let ids: Vec<String> = live_runs.iter().map(|r| r.0.clone()).collect();
             if live.parts.lock().unwrap_or_else(|e| e.into_inner()).focus != ids {
-                live.update(|parts| parts.focus = ids);
+                live.update_net(|parts| parts.focus = ids);
             }
         } else {
             // The newest record with connections is the most useful one to
@@ -2440,7 +2500,7 @@ fn network_loop(live: Arc<Live>) {
                         let Some(mut record) = record else { continue };
                         record.live = false;
                         let v = (!record.conns.is_empty(), !record.refusals.events.is_empty());
-                        live.update(|parts| {
+                        live.update_net(|parts| {
                             parts.records.insert(id.clone(), record);
                         });
                         v
@@ -2461,7 +2521,7 @@ fn network_loop(live: Arc<Live>) {
                 parts.focus != focus || parts.records.len() > 12
             };
             if refresh {
-                live.update(|parts| {
+                live.update_net(|parts| {
                     parts.focus = focus;
                     let pin = pinned();
                     let keep: HashSet<&String> = parts.focus.iter().chain(pin.iter()).collect();
@@ -2533,7 +2593,7 @@ fn read_pinned(live: &Live, id: &str) {
         }
         if let Some(mut record) = record.filter(|r| r.id == id) {
             record.live = false;
-            live.update(|parts| {
+            live.update_net(|parts| {
                 if pinned().as_deref() == Some(id) {
                     parts.records.entry(id.to_string()).or_insert(record);
                 }
@@ -2551,7 +2611,7 @@ pub fn pin_record(id: Option<String>) {
     let Some(live) = LIVE.get() else { return };
     if was != id {
         *PIN_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        live.update(|_| {});
+        live.update_net(|_| {});
     }
     if let Some(id) = id {
         std::thread::spawn(move || read_pinned(live, &id));
@@ -2900,14 +2960,14 @@ fn docker_loop(live: Arc<Live>) {
                             seen.exec = seen.fs.as_ref().map(|f| format!("fs:{f}"));
                         }
                     }
-                    live.update(|parts| {
+                    live.update_net(|parts| {
                         // A record keeps its box after the container is gone.
                         parts.net_box.extend(net_box);
                         parts.note("docker", None)
                     });
                 }
                 None => {
-                    live.update(|parts| parts.note("docker", Some("Docker did not answer. Container figures may be stale.".into())));
+                    live.update_net(|parts| parts.note("docker", Some("Docker did not answer. Container figures may be stale.".into())));
                     listed_at = None;
                     live.shared.pause(Duration::from_secs(4));
                     continue;
@@ -2917,7 +2977,8 @@ fn docker_loop(live: Arc<Live>) {
         let started = Instant::now();
         let stats = if known.is_empty() { None } else { run(&live.docker, &["stats", "--no-stream", "--format", "{{json .}}"], None) };
         if !known.is_empty() && stats.as_ref().is_none_or(|s| s.trim().is_empty()) {
-            live.update(|parts| parts.note("stats", Some("Container statistics unavailable. Showing the last successful read.".into())));
+            let why = "Container statistics unavailable. Showing the last successful read.";
+            live.update_net(|parts| parts.note("stats", Some(why.into())));
             listed_at = None;
             live.shared.pause(Duration::from_secs(2));
             continue;
@@ -2980,7 +3041,7 @@ fn docker_loop(live: Arc<Live>) {
             let mut parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
             parts.note("stats", None);
             parts.boxes = boxes;
-            let parts = &*parts;
+            let parts = &mut *parts;
             live.shared.update(|w| {
                 publish(parts, w);
                 w.cpu_hist.push(t, cpu_total);
@@ -3009,7 +3070,7 @@ fn sample_loop(live: Arc<Live>) {
             continue;
         }
         let t = now();
-        live.update(|parts| {
+        live.update_net(|parts| {
             for r in parts.records.values_mut().filter(|r| r.live) {
                 if r.totals.bytes.is_none() {
                     r.window.clear();
@@ -5124,6 +5185,94 @@ mod tests {
         git(0, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"]);
         assert_eq!(main_branch(&gitbin, &path).as_deref(), Some("trunk"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn publish_builds_the_projects_only_when_one_changes() {
+        let now = SystemTime::now();
+        let task = |i: usize| Task {
+            id: format!("2026-12-14-task-{i}"),
+            title: format!("Task {i}"),
+            state: TaskState::Todo,
+            path: String::new(),
+            done: 0,
+            total: 0,
+            waits: Some("until later".into()),
+            needs_answer: false,
+            worker: None,
+            docs: None,
+            fork: Some(format!("fork-{}", i % 10)),
+            phase: String::new(),
+            subtasks: Vec::new(),
+            more: TaskMore { not_before: Some(now + Duration::from_secs(if i == 0 { 0 } else { 3600 })), ..Default::default() },
+        };
+        let commit = |i: usize| Commit {
+            sha: format!("{i:040x}"),
+            at: now - Duration::from_secs(i as u64 * 60),
+            subject: format!("Commit {i}"),
+            task: format!("2026-12-14-task-{i}"),
+            files: 1,
+            added: 1,
+            removed: 0,
+            authored: now,
+            author: "A".into(),
+            coauthors: Vec::new(),
+            changes: Vec::new(),
+            release: None,
+            landed: None,
+            fork: None,
+        };
+        // Twenty projects, each with 300 tasks shared among ten forks and 400 commits.
+        let projects = (0..20)
+            .map(|p| ProjectPart {
+                project: Project {
+                    name: format!("p{p}"),
+                    tasks: (0..300).map(task).collect::<Vec<_>>().into(),
+                    forks: (0..10).map(|f| Fork { name: format!("fork-{f}"), ..Default::default() }).collect(),
+                    ..Default::default()
+                },
+                running: Vec::new(),
+                unsigned: p == 3,
+                commits: (0..400).map(commit).collect(),
+                unlanded: Vec::new(),
+                history_stale: false,
+                log: (0..60).map(commit).collect(),
+                log_head: "head".into(),
+                log_more: true,
+            })
+            .collect();
+        let mut parts = Parts { projects, ..Default::default() };
+        let mut w = World::default();
+        let started = Instant::now();
+        publish(&mut parts, &mut w);
+        let built = started.elapsed();
+        assert_eq!((w.shipped.len(), w.projects[0].forks[0].tasks.len(), w.needs.len()), (8000, 30, 1));
+        assert_eq!((w.history.len(), w.history_more.len()), (1200, 20));
+        // The task whose time came waits no more, in the parts too, so its list is not copied again.
+        assert!(parts.projects[0].project.tasks[0].more.not_before.is_none() && w.projects[0].tasks[0].waits.is_none());
+        assert_eq!(parts.built.as_ref().and_then(|b| b.until), Some(now + Duration::from_secs(3600)));
+        let list = parts.projects[0].project.tasks.as_ptr();
+        // A network sample changes no project: nothing is built again.
+        w.shipped.clear();
+        let started = Instant::now();
+        for _ in 0..10 {
+            publish(&mut parts, &mut w);
+        }
+        let again = started.elapsed() / 10;
+        eprintln!("publish with 20 projects: {built:?} building, {again:?} after");
+        assert!(w.shipped.is_empty() && w.needs.len() == 1);
+        assert_eq!(parts.projects[0].project.tasks.as_ptr(), list);
+        // A change to a project's commits builds it all again, as `Live::update` does.
+        parts.projects[0].commits.pop();
+        parts.projects[0].log.pop();
+        parts.built = None;
+        publish(&mut parts, &mut w);
+        assert_eq!((w.shipped.len(), w.history.len()), (7999, 1199));
+        // So does the time a waiting task may start.
+        w.shipped.clear();
+        parts.built.as_mut().unwrap().until = Some(now);
+        publish(&mut parts, &mut w);
+        assert_eq!(w.shipped.len(), 7999);
     }
 
     #[test]

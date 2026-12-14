@@ -159,7 +159,16 @@ name appears in no thread file and not in `drafts.json`, searched as written and
 strings. When any of those exists but cannot be read, it removes no attachment. A fork's folder is
 left to its checkout.
 
+`live::publish` runs on every network watch line, container sample and second of a live run.
+What it builds from the projects alone (the world's projects with each fork's tasks, Shipped,
+unlanded commits, the Review history and the needs) is kept in `Parts::built`, rebuilt only after
+`Live::update`, or when the first future `not_before` passes. `Live::update_net` keeps it, so
+use it only for a change to records, containers, focus or notes: a project change made through
+it stays invisible until the next `update`. A task whose `not_before` passed is cleared in
+`Parts` itself, so its shared `TaskList` is copied once and not at every publish.
+
 ## Changelog
+- 2026-12-14 — the projects part of `publish` is built only when a project changes (`update` against `update_net`).
 - 2026-12-14 — the unused-attachment cleanup and its fail-closed read of conversations and drafts.
 - 2026-12-14 — the daily cache and thread cleanup, and what it keeps.
 - 2026-12-14 — release lines: the tag reader, the per-pair counts, and the merged header labels.

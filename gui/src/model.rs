@@ -458,7 +458,7 @@ pub struct Ahead {
 }
 
 /// Where a git worktree stands against the remote's main branch.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Worktree {
     pub unknown: bool,
     /// Its commits that carry a change main lacks, oldest first: id and subject.
