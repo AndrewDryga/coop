@@ -590,7 +590,7 @@ fn project_needs(parts: &Parts) -> Vec<Need> {
                     .attention
                     .split_once(". ")
                     .map(|x| x.1.to_string())
-                    .unwrap_or_else(|| "The project asks for access you have not approved".into()),
+                    .unwrap_or_else(|| "Access settings are not approved yet".into()),
                 since: None,
                 action: if policy.services_need_rules { "Add rules" } else { "Review" },
                 argv: words("coop approve"),

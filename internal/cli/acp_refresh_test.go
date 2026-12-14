@@ -573,7 +573,7 @@ func TestACPRefreshAdmitsTheFrozenStartupScope(t *testing.T) {
 func newHeldRefreshHarness(t *testing.T) *refreshHarness {
 	t.Helper()
 	h := newRefreshHarness(t)
-	held := &box.CapturedEgress{Fingerprint: "holding-policy", Pending: &networkstate.PendingApproval{Reason: "this project asks for network access that has not been approved"}}
+	held := &box.CapturedEgress{Fingerprint: "holding-policy", Pending: &networkstate.PendingApproval{Reason: "the network rules are not approved yet"}}
 	h.r.startup, h.r.capture, h.r.running = held, held, ""
 	h.startsHolding()
 	return h
@@ -592,7 +592,7 @@ func (h *refreshHarness) startsHolding() *acpproxy.Child {
 // that anything old was stopped.
 func TestACPRefreshAdoptsTheApprovalASessionWaitsFor(t *testing.T) {
 	h := newHeldRefreshHarness(t)
-	h.refuses(reviewNeeded("this project asks for network access that has not been approved"))
+	h.refuses(reviewNeeded("the network rules are not approved yet"))
 	h.r.check()
 	if !h.r.current().HoldsOnly() || len(h.notices) != 0 || len(h.reports) != 0 || h.drains != 0 || len(h.spawns) != 0 {
 		t.Fatalf("another approval changed a waiting session: holds=%v notices=%q reports=%v drains=%d spawns=%d",
@@ -693,7 +693,7 @@ func TestACPRefreshFollowsABrokenFileThroughToItsApproval(t *testing.T) {
 	}
 
 	h.admit = func() (*box.CapturedEgress, error) {
-		return nil, reviewNeeded("this project asks for network access that has not been approved")
+		return nil, reviewNeeded("the network rules are not approved yet")
 	}
 	var pending *networkstate.PendingApproval
 	if err := h.r.readmitHeld(); !errors.As(err, &pending) || !h.r.current().HoldsOnly() {

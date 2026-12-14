@@ -139,12 +139,12 @@ func approvalRefusal(p *project.Project, mode egress.Mode) error {
 }
 
 // unapprovable is the pending approval of a request `coop approve` refuses: only an edit to the file
-// settles it, so it says approve's reason where a plain pending request says "has not been approved".
+// settles it, so it says approve's reason where a plain pending request says what changed since the last approval.
 // It is still a pending approval, so a caller that waits for a person still waits.
 func unapprovable(refused error) *networkstate.PendingApproval {
 	return &networkstate.PendingApproval{
-		Reason: "this project asks for network access that cannot be approved: " + refused.Error(),
-		Cause:  project.File + " asks for network access that cannot be approved: " + refused.Error() + "."}
+		Reason: "the network settings cannot be approved: " + refused.Error(),
+		Cause:  "The network settings in " + project.File + " cannot be approved: " + refused.Error() + "."}
 }
 
 // priorApproval is the approval a review of this project starts from: nil when there is none, or no

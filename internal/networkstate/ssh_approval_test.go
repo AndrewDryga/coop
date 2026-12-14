@@ -59,8 +59,8 @@ func TestSSHIsPendingUntilApprovedAndOnEveryChange(t *testing.T) {
 		"one-off open": {InvocationMode: &open, SSH: []project.SSHHost{entry}},
 	} {
 		preview, err := PreviewAdmission(root, dir, nil, input)
-		if err != nil || preview.Pending == nil || preview.Pending.Reason != "this project asks to use SSH keys in ways that have not been approved" ||
-			preview.Pending.Cause != ".agent/project.yaml requests changes to where its SSH keys may be used." {
+		if err != nil || preview.Pending == nil || preview.Pending.Reason != "the SSH servers are not approved yet" ||
+			preview.Pending.Cause != "SSH servers are not approved yet." {
 			t.Errorf("%s: unapproved box.ssh previewed %+v, %v; want the SSH pending refusal", name, preview.Pending, err)
 		}
 	}
@@ -118,7 +118,7 @@ func TestSSHLeftOutOfTheApprovalStaysPending(t *testing.T) {
 	defer s.Close()
 	approveSSH(t, s, dir, egress.Filtered, []SSHGrant{grant})
 	preview, err := PreviewAdmission(root, dir, nil, Admission{SSH: []project.SSHHost{entry, unpinned}})
-	if err != nil || preview.Pending == nil || !strings.Contains(preview.Pending.Reason, "SSH keys") {
+	if err != nil || preview.Pending == nil || !strings.Contains(preview.Pending.Reason, "SSH servers changed") {
 		t.Fatalf("a partly approved box.ssh previewed %+v, %v; want pending", preview.Pending, err)
 	}
 }

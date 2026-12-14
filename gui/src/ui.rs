@@ -11573,7 +11573,7 @@ fn diagnostic_buttons_are_bound_to_the_original_action_and_project() {
     world.projects[0].forks.clear();
     assert!(views::tasks::thread_command(&world, &thread, prompt).is_none());
     assert!(action_project(&world, &fix.origin, &fix.dir).is_none());
-    let pending = "network access has not been approved\n  Review it: ";
+    let pending = "Network rules are not approved yet.\n  Review it: ";
     let review = fix_for(&format!("{pending}cd /fork && coop approve"), "/work/app").unwrap();
     assert_eq!(review.dir, "/fork");
     assert_eq!(review.argv, ["coop", "approve"]);

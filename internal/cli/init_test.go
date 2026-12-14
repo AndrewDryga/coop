@@ -586,7 +586,7 @@ func TestInitReportsAPendingNetworkRequestOnlyWhenThereIsOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Set off by a blank line, like init's other closing blocks.
-	want := "\n\n⚠ " + netPendingHeadline + "\n  .agent/project.yaml requests changes to network access.\n  " + netPendingReview + "\n"
+	want := "\n\n⚠ " + netPendingHeadline + "\n  Network rules are not approved yet.\n  " + netPendingReview + "\n"
 	if out := initOutput(); !strings.HasSuffix(out, want) {
 		t.Errorf("a pending request did not end init with the approval notice:\n%s\nwant to end with:\n%s", out, want)
 	}

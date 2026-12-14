@@ -1986,7 +1986,7 @@ coop approve: review and approve this project's requested access
 
 Usage: coop approve [--case-exposure] [--json | --digest <digest> --yes]
 
-  Shows what .agent/project.yaml asks for, compared with your last approval.
+  Shows the access set in .agent/project.yaml, compared with your last approval.
   Confirm the changes to allow new runs to use them.
   If nothing changed, it says so and lists what is approved.
 

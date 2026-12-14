@@ -46,6 +46,7 @@ this one has it.
   fixture programs import internal packages to act as independent oracles ([[agents-are-one-file]]).
 
 ## Changelog
+- 2026-12-14 — +1 edge: `tasks -> networkstate`. A fork's stop report tells a network approval wait apart from other launch refusals with `networkstate.AwaitsNetworkApproval`, which sits beside the reason clauses it matches, so a reworded reason cannot stop matching. tasks already reached networkstate through box.
 - 2026-12-14 — +2 edges: `project -> secretscan` and `project -> mcp`. `mcp:` in project.yaml refuses a value the scanner flags as a credential, and a name that is one of Coop's own servers (`mcp.TaskToolsServer`, `mcp.ControllerToolsServer`) as `mcp.ClientName` compares names, in `project.Parse`, so every reader of the file refuses it the same way. Both are leaves.
 - 2026-12-11 — +1 edge: `box -> secretname`. A launch checks a secret-named symlink present at start with `secretLinkTarget`, the Go copy of `secret_target` in the kernel filter, which matches the target's last name against the built-in list alone; `secretname.Hidden` is that list.
 - 2026-11-30 — +3 edges and +1 test-only package: `cli`, `runtime` and `sessionsvc` import the `processidentity` leaf for `GroupAlive`, the one process-group liveness check that ignores unreaped zombies on Linux (a Coop running as PID 1 without an init never reaps them), instead of three copies of a /proc scan. `testutil/zombiegroup` (imports only `testutil/wait`) makes such a group for each caller's Linux test.

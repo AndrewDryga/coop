@@ -115,7 +115,7 @@ func TestSnapshotForkApprovalCopiesFrozenRulesAndDoesNotInheritLaterChanges(t *t
 		t.Fatalf("fork could not use the rules approved at creation: %v", err)
 	}
 	changed := []egress.Rule{rule("later.example.com")}
-	if _, err := s.Admit(fork, Admission{Requests: changed}); !refusedWith(err, "more than what was approved") {
+	if _, err := s.Admit(fork, Admission{Requests: changed}); !refusedWith(err, "more than you approved") {
 		t.Fatalf("changed fork rules were not refused by the copied approval: %v", err)
 	}
 	if got, err := s.Approval(parent); err != nil || !reflect.DeepEqual(got, parentBefore) {
@@ -132,7 +132,7 @@ func TestSnapshotForkApprovalCopiesFrozenRulesAndDoesNotInheritLaterChanges(t *t
 	if _, err := s.Admit(parent, Admission{Requests: later}); err != nil {
 		t.Fatalf("later parent approval was not usable by the parent: %v", err)
 	}
-	if _, err := s.Admit(fork, Admission{Requests: later}); !refusedWith(err, "more than what was approved") {
+	if _, err := s.Admit(fork, Admission{Requests: later}); !refusedWith(err, "more than you approved") {
 		t.Fatalf("later parent approval expanded the old fork snapshot: %v", err)
 	}
 	if got, err := s.Approval(fork); err != nil || !reflect.DeepEqual(got, child) {
@@ -423,7 +423,7 @@ func TestSnapshotForkApprovalRecreatedPathClearsStaleBuildReview(t *testing.T) {
 			if err != nil || forkApproval == nil || forkApproval.ProjectAnchor == parentApproval.ProjectAnchor {
 				t.Fatalf("recreated fork identity = %+v, %v; parent = %+v", forkApproval, err, parentApproval)
 			}
-			if _, err := s.Admit(fork, Admission{Requests: []egress.Rule{rule("stale-fork.example.com")}}); !refusedWith(err, "more than what was approved") {
+			if _, err := s.Admit(fork, Admission{Requests: []egress.Rule{rule("stale-fork.example.com")}}); !refusedWith(err, "more than you approved") {
 				t.Fatalf("recreated fork inherited its former network grant: %v", err)
 			}
 		})

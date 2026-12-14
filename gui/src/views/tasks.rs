@@ -3366,7 +3366,7 @@ pub fn screenshots(shots: &[String], cx: &mut Context<Shell>) -> Div {
 /// press that lets the task run again.
 fn host_steps(p: &Project, t: &Task, cx: &mut Context<Shell>) -> Div {
     let build = p.box_build.as_ref();
-    let pending = p.policy.as_ref().is_some_and(|pol| pol.pending.is_some());
+    let pending = p.policy.as_ref().and_then(|pol| pol.pending.as_ref()).map(|pending| pending.reason.clone());
     let line = |text: String| div().flex_1().min_w_0().text_size(px(12.5)).line_height(relative(1.5)).text_color(theme::body()).child(text);
     let step = || div().flex().items_center().gap(px(8.));
     let mut rows: Vec<Div> = Vec::new();
@@ -3384,15 +3384,15 @@ fn host_steps(p: &Project, t: &Task, cx: &mut Context<Shell>) -> Div {
             .on_click(cx.listener(move |this, _, _, cx| this.open_in_editor(&name, ".agent/Dockerfile", 1, cx)));
         rows.push(step().child(line(b.reason.clone())).child(show.flex_none()).child(press.flex_none()));
     }
-    if pending {
+    if let Some(reason) = pending.clone() {
         let name = p.name.clone();
         let open = button("host-approve", "Approve network access", false)
             .tooltip(tip("Opens the request, with what it adds and removes. Nothing is approved by this press."))
             .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&name, cx)));
-        rows.push(step().child(line("The project asks for network rules you have not approved.".into())).child(open.flex_none()));
+        rows.push(step().child(line(reason)).child(open.flex_none()));
     }
     let says = "After the host step, let the task run again. A loop takes it on its next pass, or start it with Run.";
-    let resume = if build.is_some() || pending {
+    let resume = if build.is_some() || pending.is_some() {
         idle_button("host-resume", "Continue the task", "Available once the steps above are done.")
     } else {
         let (name, id) = (p.name.clone(), t.id.clone());

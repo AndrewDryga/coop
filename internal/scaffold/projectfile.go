@@ -867,7 +867,7 @@ box:
   # Review changes with coop approve before starting a new run.
   egress: filtered
 
-  # Network rules this project asks you to approve.
+  # Network rules new runs use once you approve them.
 `)
 	list := []string{"  # egress_rules:"}
 	list = append(list, egressRulesExample...)

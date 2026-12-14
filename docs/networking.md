@@ -39,7 +39,7 @@ Then run `coop approve` on the host, read the request and answer `y`:
 Review the requested project access.
 
 Why approval is needed:
-  .agent/project.yaml requests changes to network access.
+  Network rules are not approved yet.
 
 NETWORK ACCESS
   Filtered: only approved network traffic is allowed.
@@ -118,7 +118,7 @@ Where you set the mode decides which runs it applies to:
   `--egress`. For `filtered` and `open`, a project's saved approval takes precedence over
   `COOP_EGRESS`, and the run shows a warning.
 - For one project, set `box.egress`. `COOP_EGRESS` overrides it, with a warning when that allows
-  more than the project asks for. A project's request for `open` needs your approval on the host.
+  more than the project sets. A project set to `open` needs your approval on the host.
   After you approve a project, a changed `box.egress` needs your approval again, with or without
   `COOP_EGRESS`.
 
@@ -786,14 +786,14 @@ co:op refuses each request below with the message shown. For a rule in `.agent/p
 | `protocol: ssh` in a network rule | `SSH hosts go under box.ssh in .agent/project.yaml, not in network rules` |
 | `--ssh` on a runtime other than Docker | `--ssh needs Docker; container cannot run Coop's SSH agent helper` · `Set COOP_RUNTIME=docker, or leave out --ssh.` |
 | `--ssh` with `--egress offline` | `Cannot combine "--egress offline" and "--ssh" in "coop claude"` · `--ssh needs network access. Use --egress filtered or open, or leave out --ssh.` (exit 2) |
-| a project file with an unapproved rule, or a changed rule | `<Agent> cannot start because this project asks for network access that has not been approved` · `Review it: coop approve` |
-| a `box.egress` changed after the project's approval | `<Agent> cannot start because box.egress: offline in .agent/project.yaml has not been approved` · `Review it: coop approve`. With `COOP_EGRESS=open` set, it adds `, and COOP_EGRESS=open does not override an approval` |
-| a project file with a rule that `coop approve` refuses | `<Agent> cannot start because this project asks for network access that cannot be approved:` and the reason above · `Change .agent/project.yaml, then review it: coop approve` |
+| a project file with an unapproved rule, or a changed rule | `<Agent> cannot start because the network rules are not approved yet`, or `… because the network rules changed since your last approval` · `Review it: coop approve` |
+| a `box.egress` changed after the project's approval | `<Agent> cannot start because the network mode changed to offline since your last approval` · `Review it: coop approve`. With `COOP_EGRESS=open` set, it adds `, and COOP_EGRESS=open does not override an approval` |
+| a project file with a rule that `coop approve` refuses | `<Agent> cannot start because the network settings cannot be approved:` and the reason above · `Change .agent/project.yaml, then review it: coop approve` |
 | an `--egress-rules` file inside the project | `egress rules file <path> is inside <project>, which the box can reach — keep the rules file outside the project` |
 | `--allow-domain` or `--egress-rules` with `--egress open` or `--egress offline` | `Cannot combine "--egress offline" and "--allow-domain" in "coop run"` · `--allow-domain only adds to filtered access. Use --egress filtered, or leave out --allow-domain.` (exit 2) |
 | `--allow-domain` or `--egress-rules` on a run that `COOP_EGRESS`, the project or its approval makes open or offline | `<Agent> cannot start because --allow-domain only adds to filtered access, and COOP_EGRESS=offline makes this run offline` · `Use --egress filtered, or leave out --allow-domain.` |
 | a rules file that is a bare list, or nests its rules under `box:` | `--egress-rules takes a file that lists its rules under one top-level egress_rules key, like this:`, then a rules file to copy |
-| `open`, in a project with no approval yet | `<Agent> cannot start because this project asks for unrestricted internet access, which has not been approved` · `Review it: coop approve` |
+| `open`, in a project with no approval yet | `<Agent> cannot start because unrestricted internet access is not approved yet` · `Review it: coop approve` |
 | an approved Compose service whose definition changed | `<Agent> cannot start because the Compose service "db" changed since it was approved` · `Review it: coop approve` |
 | an approved project directory replaced by another at the same path | `<Agent> cannot start because the project directory at <path> was replaced since it was approved` · `Review it: coop approve` |
 | an approved project whose marker was deleted, as by `git clean -x` | `<Agent> cannot start because this project's network approval marker is gone, as after git clean -x` · `Review it: coop approve` |
@@ -1077,14 +1077,14 @@ you reconnect the editor.
 ### Reviewing a request
 
 `coop approve` compares the request with the access already approved. Unchanged rules have no
-marker, additions use `+` and removals use `-`. Here the file replaced `registry.npmjs.org` with
+marker, additions use `+` and removals use `-`. Here `registry.npmjs.org` was replaced with
 `pypi.org`:
 
 ```text
 Review the requested project access.
 
 Why approval is needed:
-  .agent/project.yaml requests changes to network access.
+  Network rules changed since your last approval.
 
 NETWORK ACCESS
   Filtered: only approved network traffic is allowed.
@@ -1194,7 +1194,7 @@ prints:
 ```text
 ⚠ New runs need your approval
 
-      .agent/project.yaml requests changes to network access.
+      Network rules changed since your last approval.
 
   Access:
     api.github.com:443 · TLS      approved

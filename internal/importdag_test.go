@@ -85,7 +85,7 @@ var allowedEdges = map[string][]string{
 	"systemdbus":            nil,
 	"taskchannel":           nil,
 	"taskmcp":               {"mcp", "tasks"},
-	"tasks":                 {"box", "config", "forkspace", "hostsurface", "processidentity", "project", "randid", "safetext", "scaffold", "taskstate", "ui"},
+	"tasks":                 {"box", "config", "forkspace", "hostsurface", "networkstate", "processidentity", "project", "randid", "safetext", "scaffold", "taskstate", "ui"},
 	"taskstate":             nil,
 	"testutil/gitrepo":      nil,
 	"testutil/liveprovider": {"agent", "box", "config", "testutil/procharness", "testutil/teststate"},

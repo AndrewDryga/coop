@@ -170,7 +170,7 @@ func TestAdmitNetworkRefusesUnapprovedSSH(t *testing.T) {
 			writeCopyFixture(t, filepath.Join(repo, ".agent", "project.yaml"), sshProjectYAML)
 			capture, err := admitFixture(t, cfg, repo, options)
 			if capture != nil || err == nil || !strings.Contains(err.Error(),
-				"cannot start because this project asks to use SSH keys in ways that have not been approved\n\n  Review it: coop approve") {
+				"cannot start because the SSH servers are not approved yet\n\n  Review it: coop approve") {
 				t.Fatalf("unapproved box.ssh admitted, or refused without the review: %v", err)
 			}
 			if _, statErr := os.Stat(root); !os.IsNotExist(statErr) {
@@ -245,7 +245,7 @@ func TestReviewWithoutAnUnpinnedSSHHostKeepsItPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	access, err := ProjectNetworkAccess(t.Context(), cfg, repo)
-	if err != nil || access.Pending == nil || !strings.Contains(access.Pending.Reason, "SSH keys") {
+	if err != nil || access.Pending == nil || !strings.Contains(access.Pending.Reason, "SSH servers changed") {
 		t.Fatalf("after a partial approval access = %+v, %v; want SSH pending", access.Pending, err)
 	}
 }

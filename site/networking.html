@@ -180,7 +180,7 @@ coop net --help                # every network command
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Allow one website code example" tabindex="0"><code class="language-text">Review the requested project access.
 
 Why approval is needed:
-  .agent/project.yaml requests changes to network access.
+  Network rules are not approved yet.
 
 NETWORK ACCESS
   Filtered: only approved network traffic is allowed.
@@ -260,7 +260,7 @@ apply to that run, approved or not, and its <code>Configuring network access</co
 <code>--egress</code>. For <code>filtered</code> and <code>open</code>, a project&#39;s saved approval takes precedence over
 <code>COOP_EGRESS</code>, and the run shows a warning.</li>
 <li>For one project, set <code>box.egress</code>. <code>COOP_EGRESS</code> overrides it, with a warning when that allows
-more than the project asks for. A project&#39;s request for <code>open</code> needs your approval on the host.
+more than the project sets. A project set to <code>open</code> needs your approval on the host.
 After you approve a project, a changed <code>box.egress</code> needs your approval again, with or without
 <code>COOP_EGRESS</code>.</li>
 </ul>
@@ -1002,15 +1002,15 @@ another tag or a container still uses it, and a run on the same files says why i
 </tr>
 <tr>
 <td>a project file with an unapproved rule, or a changed rule</td>
-<td><code>&lt;Agent&gt; cannot start because this project asks for network access that has not been approved</code> · <code>Review it: coop approve</code></td>
+<td><code>&lt;Agent&gt; cannot start because the network rules are not approved yet</code>, or <code>… because the network rules changed since your last approval</code> · <code>Review it: coop approve</code></td>
 </tr>
 <tr>
 <td>a <code>box.egress</code> changed after the project&#39;s approval</td>
-<td><code>&lt;Agent&gt; cannot start because box.egress: offline in .agent/project.yaml has not been approved</code> · <code>Review it: coop approve</code>. With <code>COOP_<wbr/>EGRESS=open</code> set, it adds <code>, and COOP_<wbr/>EGRESS=open does not override an approval</code></td>
+<td><code>&lt;Agent&gt; cannot start because the network mode changed to offline since your last approval</code> · <code>Review it: coop approve</code>. With <code>COOP_<wbr/>EGRESS=open</code> set, it adds <code>, and COOP_<wbr/>EGRESS=open does not override an approval</code></td>
 </tr>
 <tr>
 <td>a project file with a rule that <code>coop approve</code> refuses</td>
-<td><code>&lt;Agent&gt; cannot start because this project asks for network access that cannot be approved:</code> and the reason above · <code>Change .agent/project.yaml, then review it: coop approve</code></td>
+<td><code>&lt;Agent&gt; cannot start because the network settings cannot be approved:</code> and the reason above · <code>Change .agent/project.yaml, then review it: coop approve</code></td>
 </tr>
 <tr>
 <td>an <code>--egress-rules</code> file inside the project</td>
@@ -1030,7 +1030,7 @@ another tag or a container still uses it, and a run on the same files says why i
 </tr>
 <tr>
 <td><code>open</code>, in a project with no approval yet</td>
-<td><code>&lt;Agent&gt; cannot start because this project asks for unrestricted internet access, which has not been approved</code> · <code>Review it: coop approve</code></td>
+<td><code>&lt;Agent&gt; cannot start because unrestricted internet access is not approved yet</code> · <code>Review it: coop approve</code></td>
 </tr>
 <tr>
 <td>an approved Compose service whose definition changed</td>
@@ -1334,12 +1334,12 @@ previous rules and explains why. After <code>coop net forget</code>, a running s
 you reconnect the editor.</p>
 <h3 id="reviewing-a-request">Reviewing a request</h3>
 <p><code>coop approve</code> compares the request with the access already approved. Unchanged rules have no
-marker, additions use <code>+</code> and removals use <code>-</code>. Here the file replaced <code>registry.npmjs.org</code> with
+marker, additions use <code>+</code> and removals use <code>-</code>. Here <code>registry.npmjs.org</code> was replaced with
 <code>pypi.org</code>:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Reviewing a request code example" tabindex="0"><code class="language-text">Review the requested project access.
 
 Why approval is needed:
-  .agent/project.yaml requests changes to network access.
+  Network rules changed since your last approval.
 
 NETWORK ACCESS
   Filtered: only approved network traffic is allowed.
@@ -1472,7 +1472,7 @@ project folder or an offline setting still stops it.</li>
 prints:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Pending requests code example" tabindex="0"><code class="language-text">⚠ New runs need your approval
 
-      .agent/project.yaml requests changes to network access.
+      Network rules changed since your last approval.
 
   Access:
     api.github.com:443 · TLS      approved

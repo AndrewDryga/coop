@@ -96,6 +96,7 @@ func TestAdmitNetworkResolvesThePrecedenceLadder(t *testing.T) {
 		invocation  *egress.Mode
 		domains     []string
 		want        string
+		because     string // for a pending review, what its refusal says changed
 	}{
 		"built-in default":             {want: "filtered"},
 		"project request":              {projectYAML: "box:\n  egress: offline\n", want: "none"},
@@ -108,12 +109,15 @@ func TestAdmitNetworkResolvesThePrecedenceLadder(t *testing.T) {
 		"explicit none":                {invocation: &none, want: "none"},
 		// A file that asks for more than a human approved is a pending review,
 		// not a posture: the launch refuses and names the review.
-		"repo widening is pending":   {remembered: true, projectYAML: "box:\n  egress: open\n", want: "pending"},
-		"unapproved open is pending": {projectYAML: "box:\n  egress: open\n", want: "pending"},
+		"repo widening is pending": {remembered: true, projectYAML: "box:\n  egress: open\n", want: "pending",
+			because: "the network mode changed to open since your last approval"},
+		"unapproved open is pending": {projectYAML: "box:\n  egress: open\n", want: "pending",
+			because: "unrestricted internet access is not approved yet"},
 		// COOP_EGRESS yields to a remembered approval, so the rules are a real request to review.
 		"offline sets rules aside": {explicitEnv: "offline", projectYAML: projectRuleYAML, want: "none"},
 		"offline over an approval": {remembered: true, explicitEnv: "offline", want: "none"},
-		"open keeps rules pending": {explicitEnv: "open", projectYAML: projectRuleYAML, want: "pending"},
+		"open keeps rules pending": {explicitEnv: "open", projectYAML: projectRuleYAML, want: "pending",
+			because: "the network rules are not approved yet"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg, repo, root := admissionFixture(t)
@@ -136,7 +140,7 @@ func TestAdmitNetworkResolvesThePrecedenceLadder(t *testing.T) {
 			_, err := admitFixture(t, cfg, repo, NetworkAdmission{InvocationMode: test.invocation, Domains: test.domains})
 			switch test.want {
 			case "pending":
-				if err == nil || !strings.Contains(err.Error(), " cannot start because ") || !strings.Contains(err.Error(), " has not been approved") ||
+				if err == nil || !strings.Contains(err.Error(), " cannot start because ") || !strings.Contains(err.Error(), test.because) ||
 					!strings.Contains(err.Error(), "Review it: coop approve") {
 					t.Fatal("an unapproved widening was not refused with the review command", err)
 				}
@@ -196,9 +200,9 @@ func TestAdmitNetworkNamesACOOPEgressThatWidensTheProject(t *testing.T) {
 		// The approval outranks COOP_EGRESS, so a box.egress changed after it waits for a review, as it
 		// does without COOP_EGRESS, and the refusal names both rather than the notice an admitted run gets.
 		"approval and an offline file under open": {projectYAML: offlineProject, explicitEnv: "open", remembered: true,
-			refusal: "box.egress: offline in .agent/project.yaml has not been approved, and COOP_EGRESS=open does not override an approval"},
+			refusal: "the network mode changed to offline since your last approval, and COOP_EGRESS=open does not override an approval"},
 		"approval and an offline file under filtered": {projectYAML: offlineProject, explicitEnv: "filtered", remembered: true,
-			refusal: "box.egress: offline in .agent/project.yaml has not been approved, and COOP_EGRESS=filtered does not override an approval"},
+			refusal: "the network mode changed to offline since your last approval, and COOP_EGRESS=filtered does not override an approval"},
 		"one-off filtered over a changed file": {projectYAML: offlineProject, explicitEnv: "open", invocation: ptrMode(egress.Filtered), remembered: true, want: "filtered"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -256,7 +260,7 @@ func TestApprovingAChangedBoxEgressSettlesItUnderCOOPEgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	loaded.ConfigDir, loaded.RepoOverride = cfg.ConfigDir, cfg.RepoOverride
-	if _, err := admitFixture(t, loaded.Clone(), repo, NetworkAdmission{}); err == nil || !strings.Contains(err.Error(), "box.egress: offline in .agent/project.yaml has not been approved") {
+	if _, err := admitFixture(t, loaded.Clone(), repo, NetworkAdmission{}); err == nil || !strings.Contains(err.Error(), "the network mode changed to offline since your last approval") {
 		t.Fatalf("launch with box.egress changed after its approval = %v, want the review refusal", err)
 	}
 	approveFixture(t, loaded, repo)
@@ -405,7 +409,7 @@ func TestAdmitNetworkUnapprovedProjectRulesRefuse(t *testing.T) {
 	writeCopyFixture(t, filepath.Join(repo, ".agent", "project.yaml"),
 		"box:\n  egress_rules:\n    - to: {domain: example.com}\n      protocol: tls\n      ports: [443]\n")
 	capture, err := admitFixture(t, cfg, repo, NetworkAdmission{})
-	if capture != nil || err == nil || !strings.Contains(err.Error(), "This box cannot start because this project asks for network access that has not been approved\n\n  Review it: coop approve") {
+	if capture != nil || err == nil || !strings.Contains(err.Error(), "This box cannot start because the network rules are not approved yet\n\n  Review it: coop approve") {
 		t.Fatal("unapproved project request was admitted, or refused without the review command", err)
 	}
 	if _, err := os.Stat(root); !os.IsNotExist(err) {

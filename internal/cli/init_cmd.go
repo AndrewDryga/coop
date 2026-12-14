@@ -431,7 +431,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 	for _, g := range initActions(a.cfg, repo, langs, services, agentDirs, !already) {
 		g.print()
 	}
-	a.netPendingNotice(repo) // only when this project asks for network access nobody approved
+	a.netPendingNotice(repo) // only when the project's access settings are not approved
 	if addServicesAfter {
 		ui.Note("")
 		return a.addServices(repo, requestedServices, servicesChooser)

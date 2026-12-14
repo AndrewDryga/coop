@@ -3551,8 +3551,8 @@ func noticeIgnoredProjectPids(cfg *config.Config, p *project.Project, spec RunSp
 	if p.Box.Pids == "" || cfg.Explicit("COOP_PIDS") || projectPidsApply(cfg, p.Box.Pids) || spec.Quiet || spec.Batch {
 		return
 	}
-	ui.Note("%s asks for box.pids %s; it can only lower the %s-process cap. Set COOP_PIDS yourself to raise or remove it.",
-		project.File, p.Box.Pids, cfg.Pids)
+	ui.Note("box.pids %s in %s did not apply: it can only lower the %s-process cap. Set COOP_PIDS yourself to raise or remove it.",
+		p.Box.Pids, project.File, cfg.Pids)
 }
 
 func boxPolicyEmpty(b project.Box) bool {

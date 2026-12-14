@@ -35,5 +35,5 @@ Start working
   → coop loop codex
 
 ⚠ New runs need your approval
-  .agent/project.yaml requests changes to network access.
+  Network rules are not approved yet.
   Review changes: coop approve

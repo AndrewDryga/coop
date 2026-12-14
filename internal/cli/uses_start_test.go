@@ -157,10 +157,10 @@ func TestStartUsesFailuresNameTheFix(t *testing.T) {
 	})
 	t.Run("the producer stops before it is ready", func(t *testing.T) {
 		consumer, producer := approvedPair(t, "    start: auto\n")
-		fakeProducer(t, "echo 'This project asks for network access that has not been approved'; exit 1")
+		fakeProducer(t, "echo 'The network rules are not approved yet'; exit 1")
 		shortReadyWait(t, 5*time.Second, 5*time.Second, 5*time.Second)
 		err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer))
-		if err == nil || !strings.Contains(err.Error(), "stopped before it was ready") || !strings.Contains(err.Error(), "has not been approved") || !strings.Contains(err.Error(), "cd "+producer+" && coop up --serve") {
+		if err == nil || !strings.Contains(err.Error(), "stopped before it was ready") || !strings.Contains(err.Error(), "are not approved yet") || !strings.Contains(err.Error(), "cd "+producer+" && coop up --serve") {
 			t.Fatalf("err = %v", err)
 		}
 		if started, _ := box.StartedProducers(consumer); len(started) != 0 {

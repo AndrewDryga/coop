@@ -909,7 +909,7 @@ func TestNetNamesWhatApproveWouldRefuse(t *testing.T) {
 	var err error
 	out := captureStdout(t, func() { code, err = a.cmdNetAccess() })
 	const want = "⚠ New runs cannot start\n\n" +
-		"      .agent/project.yaml asks for network access that cannot be approved: this release has no optional provider features to approve — an agent's core endpoints are allowed automatically, so drop the provider rule.\n\n" +
+		"      The network settings in .agent/project.yaml cannot be approved: this release has no optional provider features to approve — an agent's core endpoints are allowed automatically, so drop the provider rule.\n\n" +
 		"  Access:\n  + claude provider access  requested\n\n" +
 		"  Change .agent/project.yaml, then review it: coop approve\n"
 	if code != 0 || err != nil || out != want {

@@ -93,7 +93,7 @@ func inProgress(id, title string, done, total int) Item {
 // one; and no row names a queue.
 func TestTaskWatchBoardMatchesTheApprovedLayout(t *testing.T) {
 	t.Setenv("COOP_SPINNER", "1")
-	network := "Codex cannot start because this project asks for network access that has not been approved"
+	network := "Codex cannot start because the network rules are not approved yet"
 	merged := []mergedTask{
 		{Item: inProgress("a", "Hand a task to a human when the worker re-closes the same unmet finding", 1, 3),
 			lease: TaskLeaseObservation{State: leaseBusy, Provider: "codex", Target: "codex:gpt-6-astra/xhigh@personal", Held: 6*time.Minute + 30*time.Second}},
@@ -297,7 +297,7 @@ func TestTaskWatchEdgeCaseRows(t *testing.T) {
 			mergedTask{Item: task, fork: "sweep-b", phase: ForkAssignmentWorking, agent: "codex", stoppedByYou: true, stopReason: "Codex cannot start because the box image is missing"}, "Stopped (1)",
 			[]string{"  ✕ " + title, "    0/3 · codex in fork sweep-b · the box image is missing", "    to resume, run: coop fork sweep-b --loop -d"}},
 		{"fork loop refused, reason recorded",
-			mergedTask{Item: task, fork: "sweep-b", phase: ForkAssignmentPaused, agent: "codex", stopReason: "this project asks for unrestricted internet access, which has not been approved",
+			mergedTask{Item: task, fork: "sweep-b", phase: ForkAssignmentPaused, agent: "codex", stopReason: "unrestricted internet access is not approved yet",
 				approve: "cd /work/app-forks/sweep-b && coop approve", resume: "cd /work/app && coop fork sweep-b --loop -d"}, "Stopped (1)",
 			[]string{"  ✕ " + title, "    0/3 · codex in fork sweep-b · network access not approved",
 				"    to fix, run: cd /work/app-forks/sweep-b && coop approve, then cd /work/app && coop fork sweep-b --loop -d"}},
@@ -590,7 +590,7 @@ func TestTaskWatchTitleUsesAvailableTerminalWidth(t *testing.T) {
 	if want := "  ○ " + title[:narrowWidth-1-4-1] + "…"; narrow != want {
 		t.Errorf("narrow row = %q, want the title cut at the width %q", narrow, want)
 	}
-	stopped := []mergedTask{{Item: inProgress("x", title, 0, 2), fork: "sweep-b", phase: ForkAssignmentWorking, stopReason: "this project asks for network access that has not been approved"}}
+	stopped := []mergedTask{{Item: inProgress("x", title, 0, 2), fork: "sweep-b", phase: ForkAssignmentWorking, stopReason: "the network rules are not approved yet"}}
 	lines := renderSections(ui.Palette{}, stopped, 0, narrowWidth)[0]
 	for _, line := range lines {
 		if got := len([]rune(line)); got > narrowWidth-1 {
@@ -1137,8 +1137,8 @@ func TestForkStopReasonReadsTheRecordThenTheLog(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(log, "Using .agent/loop.yaml\n\x1b[31m✗ An older failure\x1b[0m\nmore output\n\x1b[31m✗ Codex cannot start because this project asks for network access that has not been approved\x1b[0m\n\n  Review it: coop approve\n")
-	network := "Codex cannot start because this project asks for network access that has not been approved"
+	write(log, "Using .agent/loop.yaml\n\x1b[31m✗ An older failure\x1b[0m\nmore output\n\x1b[31m✗ Codex cannot start because the network rules are not approved yet\x1b[0m\n\n  Review it: coop approve\n")
+	network := "Codex cannot start because the network rules are not approved yet"
 	if got := reason(false); got != network {
 		t.Errorf("log only: reason = %q, want its last error line %q", got, network)
 	}
@@ -1332,7 +1332,7 @@ func TestTaskWatchShowsAForksRecordedLoopFailure(t *testing.T) {
 	if err := assignment.Lease.Release(); err != nil {
 		t.Fatal(err)
 	}
-	refusal := "Codex cannot start because this project asks for network access that has not been approved"
+	refusal := "Codex cannot start because the network rules are not approved yet"
 	if err := os.MkdirAll(filepath.Join(workspace, ".coop"), 0o755); err != nil {
 		t.Fatal(err)
 	}

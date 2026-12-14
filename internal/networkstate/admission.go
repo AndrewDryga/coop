@@ -58,7 +58,7 @@ type AdmissionPreview struct {
 }
 
 // PendingApproval is the ONE condition every launch refuses on and every view
-// reports: what .agent/project.yaml asks for is not what a human approved.
+// reports: the access set in .agent/project.yaml is not what a human approved.
 // Reason is a clause that reads after "cannot start because"; Cause is the same
 // fact as a standalone sentence, for a view that states it on its own line.
 // Neither carries the remedy, which is always the same — `coop approve`.
@@ -118,16 +118,13 @@ func (a Admission) pendingApproval(approval *Approval) (*PendingApproval, error)
 	if a.InvocationMode != nil && *a.InvocationMode != egress.Filtered {
 		return a.pendingUse(approval)
 	}
-	const asks = "this project asks for network access that has not been approved"
-	const requests = ".agent/project.yaml requests changes to network access."
 	if approval == nil {
 		overridden := a.InvocationMode != nil || a.HostPreference != nil
 		if a.ProjectMode != nil && *a.ProjectMode == egress.Open && !overridden {
-			return &PendingApproval{Reason: "this project asks for unrestricted internet access, which has not been approved",
-				Cause: ".agent/project.yaml requests unrestricted internet access."}, nil
+			return pendingBecause(openNotApproved), nil
 		}
 		if len(rules) != 0 {
-			return &PendingApproval{Reason: asks, Cause: requests}, nil
+			return pendingBecause(rulesNotApproved), nil
 		}
 		return a.pendingUse(nil)
 	}
@@ -145,7 +142,7 @@ func (a Admission) pendingApproval(approval *Approval) (*PendingApproval, error)
 		return changedProjectMode(mode, a.HostPreference), nil
 	}
 	if mode != approval.Posture || !sameRules(rules, approval.Envelope) {
-		return &PendingApproval{Reason: asks, Cause: requests}, nil
+		return pendingBecause(rulesChanged), nil
 	}
 	if !maps.Equal(a.Services, approval.Services) {
 		for name, digest := range approval.Services {
@@ -154,7 +151,8 @@ func (a Admission) pendingApproval(approval *Approval) (*PendingApproval, error)
 					Cause: fmt.Sprintf("The Compose service %q changed after its network access was approved.", name)}, nil
 			}
 		}
-		return &PendingApproval{Reason: asks, Cause: requests}, nil
+		// A service the rules name was added or dropped, or one it depends on: the rules are the same.
+		return pendingBecause(servicesChanged), nil
 	}
 	return a.pendingUse(approval)
 }
@@ -177,23 +175,53 @@ func (a Admission) pendingSecrets(approval *Approval) (*PendingApproval, error) 
 	if equalJSON(requested, approved) && slices.Equal(a.Secrets.Optional(), optional) {
 		return nil, nil
 	}
-	return &PendingApproval{Reason: "this project asks to use secrets in ways that have not been approved",
-		Cause: ".agent/project.yaml requests changes to how its secrets may be used."}, nil
+	if approval == nil {
+		return &PendingApproval{Reason: "API secret use is not approved yet", Cause: "API secret use is not approved yet."}, nil
+	}
+	return &PendingApproval{Reason: "API secret use changed since your last approval",
+		Cause: "API secret use changed since your last approval."}, nil
 }
 
 // changedProjectMode is pending for a box.egress that is not the approved mode. A COOP_EGRESS open
 // or filtered does not decide over an approval, so the refusal names it too: setting it does not
 // settle the change.
 func changedProjectMode(mode egress.Mode, host *egress.Mode) *PendingApproval {
-	pending := &PendingApproval{
-		Reason: "box.egress: " + mode.Word() + " in .agent/project.yaml has not been approved",
-		Cause:  ".agent/project.yaml sets box.egress: " + mode.Word() + ", which has not been approved.",
-	}
+	pending := pendingBecause(modeChangedTo + mode.Word() + sinceApproval)
 	if host != nil {
 		pending.Reason += ", and COOP_EGRESS=" + host.Word() + " does not override an approval"
 		pending.Cause += " COOP_EGRESS=" + host.Word() + " does not override an approval."
 	}
 	return pending
+}
+
+// The network clauses of a pending reason. Each says what changed and whether it was approved; the
+// project file is where a setting lives, never who asks. A fork's stop report reads them back
+// through AwaitsNetworkApproval, so a new network clause belongs in both.
+const (
+	rulesNotApproved = "the network rules are not approved yet"
+	rulesChanged     = "the network rules changed since your last approval"
+	openNotApproved  = "unrestricted internet access is not approved yet"
+	servicesChanged  = "the Compose services changed since your last approval"
+	modeChangedTo    = "the network mode changed to "
+	sinceApproval    = " since your last approval"
+)
+
+// pendingBecause is a pending approval for one clause, with its sentence.
+func pendingBecause(reason string) *PendingApproval {
+	cause := strings.TrimPrefix(reason, "the ")
+	return &PendingApproval{Reason: reason, Cause: strings.ToUpper(cause[:1]) + cause[1:] + "."}
+}
+
+// AwaitsNetworkApproval reports whether a launch refusal names network access that waits for coop
+// approve: the rules, unrestricted access, a changed mode or the Compose services the rules name.
+func AwaitsNetworkApproval(text string) bool {
+	for _, clause := range []string{rulesNotApproved, rulesChanged, openNotApproved, servicesChanged} {
+		if strings.Contains(text, clause) {
+			return true
+		}
+	}
+	_, after, ok := strings.Cut(text, modeChangedTo)
+	return ok && strings.Contains(after, sinceApproval)
 }
 
 // sameRules is set equality over canonical rules; both sides are normalized, so

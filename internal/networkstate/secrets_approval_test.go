@@ -44,7 +44,7 @@ func TestSecretsArePendingUntilApprovedInEveryOnlineMode(t *testing.T) {
 		"host preference": {HostPreference: &open, Secrets: secrets},
 	} {
 		preview, err := PreviewAdmission(root, project, nil, input)
-		if err != nil || preview.Pending == nil || name != "project open" && !strings.Contains(preview.Pending.Reason, "secrets") {
+		if err != nil || preview.Pending == nil || name != "project open" && !strings.Contains(preview.Pending.Reason, "API secret use") {
 			t.Errorf("%s: unapproved secrets previewed %+v, %v; want pending", name, preview, err)
 		}
 	}

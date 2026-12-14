@@ -297,7 +297,7 @@ func TestForkMergeStillMergesAForkWithOnlyAnUntrackedFile(t *testing.T) {
 
 // A gate whose box cannot start never ran. The merge says that, with the box's own reason and what it
 // asks for, instead of reporting a gate that failed; nothing lands, and the fork is kept to merge
-// again. Here the project asks for network access nobody approved, which refuses the gate's box.
+// again. Here the project's network rules are not approved yet, which refuses the gate's box.
 func TestForkMergeSaysTheChecksCouldNotStart(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	repo := initRepo(t)
@@ -321,7 +321,7 @@ func TestForkMergeSaysTheChecksCouldNotStart(t *testing.T) {
 	}
 	block := requireBlock(t, code, err, 1)
 	if block.Headline != "The project checks could not start for fork perf" ||
-		!strings.Contains(block.Cause, "this project asks for network access that has not been approved") ||
+		!strings.Contains(block.Cause, "the network rules are not approved yet") ||
 		!strings.Contains(block.Cause, "Review it: coop approve") ||
 		!slices.Equal(block.Rows, [][2]string{{"", "Nothing was merged. Fix this, then merge again."}}) {
 		t.Errorf("refusal = %#v", block)

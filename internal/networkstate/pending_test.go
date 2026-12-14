@@ -12,6 +12,47 @@ import (
 	"github.com/AndrewDryga/coop/internal/testutil/wait"
 )
 
+// A fork's stop report offers coop approve for the network reasons, read back from the reason's
+// text, and for nothing else: a secret, an SSH server, a rewritten service and a request approve
+// refuses each have their own remedy.
+func TestAwaitsNetworkApprovalReadsBackEveryNetworkReason(t *testing.T) {
+	open := admissionMode(egress.Open)
+	a, b := rule("a.example.com"), rule("b.example.com")
+	service := egress.Rule{To: egress.Destination{Service: "db"}, Protocol: "tcp", Ports: []int{5432}}
+	approvedFiltered := &Approval{Posture: egress.Filtered, Envelope: []egress.Rule{a}}
+	approvedService := &Approval{Posture: egress.Filtered, Envelope: []egress.Rule{service}, Services: map[string]string{"db": strings.Repeat("1", 64)}}
+	for name, tc := range map[string]struct {
+		input    Admission
+		approval *Approval
+		network  bool
+	}{
+		"rules, never approved": {input: Admission{Requests: []egress.Rule{a}}, network: true},
+		"rules changed":         {input: Admission{Requests: []egress.Rule{a, b}}, approval: approvedFiltered, network: true},
+		"open, never approved":  {input: Admission{ProjectMode: open}, network: true},
+		"mode changed":          {input: Admission{ProjectMode: open}, approval: approvedFiltered, network: true},
+		"services changed":      {input: Admission{Requests: []egress.Rule{service}}, approval: approvedService, network: true},
+		"one service rewritten": {input: Admission{Requests: []egress.Rule{service}, Services: map[string]string{"db": strings.Repeat("2", 64)}}, approval: approvedService},
+	} {
+		pending, err := tc.input.pendingApproval(tc.approval)
+		if err != nil || pending == nil {
+			t.Fatalf("%s: pending = %v, %v", name, pending, err)
+		}
+		if got := AwaitsNetworkApproval("Codex cannot start because " + pending.Reason); got != tc.network {
+			t.Errorf("%s: AwaitsNetworkApproval(%q) = %v, want %v", name, pending.Reason, got, tc.network)
+		}
+	}
+	for _, reason := range []string{
+		"API secret use changed since your last approval",
+		"the SSH servers are not approved yet",
+		"the network settings cannot be approved: a rule names no port",
+		"the network mode changed to open",
+	} {
+		if AwaitsNetworkApproval(reason) {
+			t.Errorf("AwaitsNetworkApproval(%q) = true, want false", reason)
+		}
+	}
+}
+
 // The one pending check: what the file asks for, compared exactly with what a
 // human approved. Without an approval only a widening needs one; with one, the
 // mode, the rules and the service identities must all match.
@@ -33,23 +74,23 @@ func TestPendingApprovalIsTheExactRequest(t *testing.T) {
 		"fresh open":                    {input: Admission{ProjectMode: open}, want: "unrestricted internet access"},
 		"fresh open under --egress":     {input: Admission{ProjectMode: open, InvocationMode: filtered}},
 		"fresh open under COOP_EGRESS":  {input: Admission{ProjectMode: open, HostPreference: none}},
-		"fresh rules":                   {input: Admission{Requests: []egress.Rule{a}}, want: "has not been approved"},
+		"fresh rules":                   {input: Admission{Requests: []egress.Rule{a}}, want: "are not approved yet"},
 		"changed rules under offline":   {input: Admission{Requests: []egress.Rule{b}, HostPreference: none}, approval: approvedFiltered},
-		"fresh rules under --egress":    {input: Admission{Requests: []egress.Rule{a}, InvocationMode: filtered}, want: "has not been approved"},
+		"fresh rules under --egress":    {input: Admission{Requests: []egress.Rule{a}, InvocationMode: filtered}, want: "are not approved yet"},
 		"approved, same":                {input: Admission{Requests: []egress.Rule{a}}, approval: approvedFiltered},
 		"approved, same with mode":      {input: Admission{ProjectMode: filtered, Requests: []egress.Rule{a}}, approval: approvedFiltered},
 		"approved, reordered dup":       {input: Admission{Requests: []egress.Rule{a, a}}, approval: approvedFiltered},
-		"approved, rule swapped":        {input: Admission{Requests: []egress.Rule{b}}, approval: approvedFiltered, want: "has not been approved"},
-		"approved, rule added":          {input: Admission{Requests: []egress.Rule{a, b}}, approval: approvedFiltered, want: "has not been approved"},
-		"approved, rule removed":        {input: Admission{}, approval: approvedFiltered, want: "has not been approved"},
-		"approved, widened to open":     {input: Admission{ProjectMode: open}, approval: approvedFiltered, want: "has not been approved"},
-		"approved, narrowed to offline": {input: Admission{ProjectMode: none}, approval: approvedFiltered, want: "has not been approved"},
+		"approved, rule swapped":        {input: Admission{Requests: []egress.Rule{b}}, approval: approvedFiltered, want: "rules changed since your last approval"},
+		"approved, rule added":          {input: Admission{Requests: []egress.Rule{a, b}}, approval: approvedFiltered, want: "rules changed since your last approval"},
+		"approved, rule removed":        {input: Admission{}, approval: approvedFiltered, want: "rules changed since your last approval"},
+		"approved, widened to open":     {input: Admission{ProjectMode: open}, approval: approvedFiltered, want: "mode changed to open since your last approval"},
+		"approved, narrowed to offline": {input: Admission{ProjectMode: none}, approval: approvedFiltered, want: "mode changed to offline since your last approval"},
 		"approved open, silent file":    {input: Admission{}, approval: approvedOpen},
-		"approved open, file filtered":  {input: Admission{ProjectMode: filtered}, approval: approvedOpen, want: "has not been approved"},
+		"approved open, file filtered":  {input: Admission{ProjectMode: filtered}, approval: approvedOpen, want: "mode changed to filtered since your last approval"},
 		"approved open, overridden":     {input: Admission{ProjectMode: filtered, InvocationMode: none}, approval: approvedOpen},
 		"service, same definition":      {input: Admission{Requests: []egress.Rule{service}, Services: map[string]string{"db": strings.Repeat("1", 64)}}, approval: approvedService},
 		"service, rewritten":            {input: Admission{Requests: []egress.Rule{service}, Services: map[string]string{"db": strings.Repeat("2", 64)}}, approval: approvedService, want: `service "db" changed`},
-		"service, identity missing":     {input: Admission{Requests: []egress.Rule{service}}, approval: approvedService, want: "has not been approved"},
+		"service, identity missing":     {input: Admission{Requests: []egress.Rule{service}}, approval: approvedService, want: "Compose services changed since your last approval"},
 		// An open or offline run does not use the project's rules, so they cannot widen it.
 		"fresh rules under --egress open":        {input: Admission{Requests: []egress.Rule{a}, InvocationMode: open}},
 		"fresh rules under --egress offline":     {input: Admission{Requests: []egress.Rule{a}, InvocationMode: none}},
@@ -86,8 +127,8 @@ func TestPendingApprovalIsTheExactRequest(t *testing.T) {
 func TestPendingApprovalNamesAChangedBoxEgress(t *testing.T) {
 	filtered, none, open := admissionMode(egress.Filtered), admissionMode(egress.None), admissionMode(egress.Open)
 	approved := &Approval{Posture: egress.Filtered}
-	const reason = "box.egress: offline in .agent/project.yaml has not been approved"
-	const cause = ".agent/project.yaml sets box.egress: offline, which has not been approved."
+	const reason = "the network mode changed to offline since your last approval"
+	const cause = "Network mode changed to offline since your last approval."
 	for name, tc := range map[string]struct {
 		input         Admission
 		reason, cause string

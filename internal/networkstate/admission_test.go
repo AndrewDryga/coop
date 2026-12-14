@@ -33,7 +33,7 @@ func TestAdmissionPreviewChecksEnvelopeWithoutReadingFeatureBundles(t *testing.T
 	root, project := filepath.Join(t.TempDir(), "network"), t.TempDir()
 	request := egress.Rule{To: egress.Destination{Provider: "model", Features: []string{"cloud-mcp"}}}
 	input := Admission{Requests: []egress.Rule{request}}
-	if _, err := previewLaunchMode(root, project, nil, input); err == nil || !strings.Contains(err.Error(), "has not been approved") {
+	if _, err := previewLaunchMode(root, project, nil, input); err == nil || !strings.Contains(err.Error(), "are not approved yet") {
 		t.Fatal("unapproved preview proceeded", err)
 	}
 	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
@@ -52,7 +52,7 @@ func TestAdmissionPreviewChecksEnvelopeWithoutReadingFeatureBundles(t *testing.T
 		t.Fatal("approved feature needs no bundle for preliminary envelope check", mode, err)
 	}
 	input.Requests = []egress.Rule{rule("outside.example.com")}
-	if _, err := previewLaunchMode(root, project, nil, input); err == nil || !strings.Contains(err.Error(), "has not been approved") {
+	if _, err := previewLaunchMode(root, project, nil, input); err == nil || !strings.Contains(err.Error(), "changed since your last approval") {
 		t.Fatal("changed envelope proceeded", err)
 	}
 }
@@ -82,7 +82,7 @@ func TestAdmissionPreviewDoesNotCreateOrRepairAuthority(t *testing.T) {
 		t.Fatal("preview ignored remembered posture", mode, err)
 	}
 	var pending *PendingApproval
-	if _, err := previewLaunchMode(root, project, nil, input); !errors.As(err, &pending) || !strings.Contains(pending.Reason, "has not been approved") {
+	if _, err := previewLaunchMode(root, project, nil, input); !errors.As(err, &pending) || !strings.Contains(pending.Reason, "since your last approval") {
 		t.Fatal("a file asking for a mode the human did not approve was not pending", err)
 	}
 	if err := os.Remove(filepath.Join(root, "owner.key")); err != nil {
@@ -539,7 +539,7 @@ func TestAdmitPublishesItsCaptureAndARefusalWritesNothing(t *testing.T) {
 
 	refused := storeDigest(t, s.Path())
 	widened := Admission{Requests: append(slices.Clone(requests), rule("elsewhere.example")), Bundles: input.Bundles}
-	if got, err := s.Admit(project, widened); !refusedWith(err, "more than what was approved") || got.Fingerprint != "" {
+	if got, err := s.Admit(project, widened); !refusedWith(err, "more than you approved") || got.Fingerprint != "" {
 		t.Fatalf("unapproved admit = %+v, %v; want a refusal with no authority", got, err)
 	}
 	if storeDigest(t, s.Path()) != refused {

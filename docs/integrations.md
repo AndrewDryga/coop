@@ -334,11 +334,11 @@ the box is ready, so the agent never runs without your project's tools.
   build again as above.
 - If the project has services and no network rules for them, run `coop approve`, which lists the
   services and offers to add their rules. Or set `box.network: false` to start without services.
-- If the project asks for network access you haven't approved, run `coop approve`. No agent runs
+- If the project's network settings aren't approved yet, run `coop approve`. No agent runs
   until you do.
 - If `.agent/project.yaml` doesn't load, the thread says what's wrong and where. No agent runs
   until you fix the file, and the session then continues without a reconnect. Anything new the
-  file asks for still waits for `coop approve`.
+  file sets still waits for `coop approve`.
 - If the box exits as it starts for any other reason, such as a service that changed since you
   approved it, the agent log has the reason. co:op tries again every 30 seconds and whenever the
   project changes.

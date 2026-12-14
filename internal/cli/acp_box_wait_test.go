@@ -751,7 +751,7 @@ func TestSpawnedChildUnderACaptureThatOnlyHoldsHoldsPrompts(t *testing.T) {
 	}
 	h := newBoxWaitHarness(t)
 	for name, held := range map[string]*box.CapturedEgress{
-		"a request nobody approved": {Pending: &networkstate.PendingApproval{Reason: "this project asks for network access that has not been approved"}},
+		"a request nobody approved": {Pending: &networkstate.PendingApproval{Reason: "the network rules are not approved yet"}},
 		"a file that does not load": {BrokenFile: true},
 	} {
 		held.Project, held.Fingerprint, held.QualificationID = cfg.RepoOverride, strings.Repeat("a", 64), strings.Repeat("b", 64)
@@ -1120,7 +1120,7 @@ func TestSpawnedFilteredChildSaysWhenItsBoxStarts(t *testing.T) {
 	}
 	h := newBoxWaitHarness(t)
 	held := &box.CapturedEgress{Project: cfg.RepoOverride, Fingerprint: strings.Repeat("a", 64), QualificationID: strings.Repeat("b", 64),
-		Pending: &networkstate.PendingApproval{Reason: "this project asks for network access that has not been approved"}}
+		Pending: &networkstate.PendingApproval{Reason: "the network rules are not approved yet"}}
 	a := &app{cfg: cfg, rt: runtime.Runtime{Name: fakeDocker(t)}, rtSet: true, acpNetworkTargets: []agents.Target{target}, acpCapture: held, acpBoxWait: h.w}
 	child, err := a.spawnBox(t.Context(), shim, nil, "super", nil, target, "", true, io.Discard)
 	if err != nil {
@@ -1532,7 +1532,7 @@ func TestBoxWaitSaysWhatIsWrongWithTheProjectFile(t *testing.T) {
 	})
 
 	// Fixed. Waiting on an approval instead is the same wait, in other words.
-	pending := &networkstate.PendingApproval{Reason: "this project asks for network access that has not been approved"}
+	pending := &networkstate.PendingApproval{Reason: "the network rules are not approved yet"}
 	h.set(func() { h.answer, h.sign = pending, "fixed" })
 	h.w.poll()
 	if said := h.lastSaid(); !h.w.blockedNow() || !strings.Contains(said, "coop approve") || strings.Contains(said, "project\\.yaml") {

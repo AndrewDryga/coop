@@ -587,7 +587,7 @@ func checkRequestEnvelope(approval *Approval, requests []egress.Rule) ([]egress.
 			}
 		}
 		if !found {
-			return nil, errors.New("this project asks for more than what was approved — run 'coop approve'")
+			return nil, errors.New("the network rules allow more than you approved — run 'coop approve'")
 		}
 	}
 	return rules, nil

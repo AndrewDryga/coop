@@ -375,7 +375,7 @@ func TestPostureNamesAChangedBoxEgressUnderCOOPEgress(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ProjectNetworkAccess: %v", err)
 		}
-		want := ".agent/project.yaml sets box.egress: offline, which has not been approved. COOP_EGRESS=" + env.Word() + " does not override an approval."
+		want := "Network mode changed to offline since your last approval. COOP_EGRESS=" + env.Word() + " does not override an approval."
 		if access.Pending.Sentence() != want || access.RequestedMode != egress.None || access.Approval == nil || access.Approval.Posture != egress.Filtered {
 			t.Errorf("COOP_EGRESS=%s: pending %q, requested %q, approval %+v; want %q for an offline request over a filtered approval",
 				env.Word(), access.Pending.Sentence(), access.RequestedMode, access.Approval, want)
@@ -692,7 +692,7 @@ func TestALaunchNamesWhatApproveWouldRefuse(t *testing.T) {
 			cfg, repo, root := admissionFixture(t)
 			writeCopyFixture(t, filepath.Join(repo, ".agent", "project.yaml"), test.yaml)
 			capture, err := admitFixture(t, cfg, repo, NetworkAdmission{})
-			want := "This box cannot start because this project asks for network access that cannot be approved: "
+			want := "This box cannot start because the network settings cannot be approved: "
 			if capture != nil || err == nil || !strings.HasPrefix(err.Error(), want) || !strings.Contains(err.Error(), test.reason) ||
 				!strings.HasSuffix(err.Error(), "\n\n  Change .agent/project.yaml, then review it: coop approve") {
 				t.Fatalf("launch = %v, want approve's reason %q and the edit", err, test.reason)
@@ -706,7 +706,7 @@ func TestALaunchNamesWhatApproveWouldRefuse(t *testing.T) {
 			}
 			access, err := ProjectNetworkAccess(t.Context(), cfg, repo)
 			if err != nil || access.Refused == nil || !strings.Contains(access.Refused.Error(), test.reason) ||
-				access.Pending == nil || !strings.Contains(access.Pending.Sentence(), ".agent/project.yaml asks for network access that cannot be approved: ") {
+				access.Pending == nil || !strings.Contains(access.Pending.Sentence(), "The network settings in .agent/project.yaml cannot be approved: ") {
 				t.Fatalf("access = %+v, %v; want approve's reason in place of the review", access, err)
 			}
 		})
@@ -714,7 +714,7 @@ func TestALaunchNamesWhatApproveWouldRefuse(t *testing.T) {
 	// A request approve would review still names the review.
 	cfg, repo, _ := admissionFixture(t)
 	writeCopyFixture(t, filepath.Join(repo, ".agent", "project.yaml"), requestFixtureYAML)
-	if _, err := admitFixture(t, cfg, repo, NetworkAdmission{}); err == nil || !strings.HasSuffix(err.Error(), "has not been approved\n\n  Review it: coop approve") {
+	if _, err := admitFixture(t, cfg, repo, NetworkAdmission{}); err == nil || !strings.HasSuffix(err.Error(), "are not approved yet\n\n  Review it: coop approve") {
 		t.Fatalf("a reviewable request = %v, want the review command", err)
 	}
 	if access, err := ProjectNetworkAccess(t.Context(), cfg, repo); err != nil || access.Refused != nil || access.Pending == nil {

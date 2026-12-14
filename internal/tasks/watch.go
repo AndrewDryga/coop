@@ -15,6 +15,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/processidentity"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -1067,7 +1068,7 @@ func forkStopNext(fork, approve, build, resume, reason string) (state, failure, 
 	switch {
 	case reason == "":
 		return "loop ended unexpectedly", "", "resume", []string{restart}
-	case strings.Contains(reason, "has not been approved"):
+	case networkstate.AwaitsNetworkApproval(reason):
 		return "network access not approved", "", "fix", []string{approve, resume}
 	case strings.Contains(reason, "run coop login"), strings.Contains(reason, "authentication failed"):
 		return "sign-in no longer accepted", "", "fix", []string{"coop login", restart}
@@ -1095,7 +1096,7 @@ func forkStopWord(verb string, fix []string, failure, reason string) string {
 		return "sign_in_refused"
 	case verb == "fix" && failure != "":
 		return "build_refused"
-	case verb == "fix" && strings.Contains(reason, "has not been approved"):
+	case verb == "fix" && networkstate.AwaitsNetworkApproval(reason):
 		return "network_not_approved"
 	case verb == "fix":
 		return "build_needed"

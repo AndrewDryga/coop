@@ -95,6 +95,7 @@ updated: <YYYY-MM-DD>                # last edit
 **CLI output** — what the terminal shows
 - [usage-leads-with-limits](usage-leads-with-limits.md) — quota bars first, estimate last; account details hold coverage facts, no blanket footers
 - [cli-text-is-plain-english](cli-text-is-plain-english.md) — plain CLI and website copy that preserves facts, commands and safety details
+- [say-what-changed-not-who-asks](say-what-changed-not-who-asks.md) — a file or project never "requests" or "asks for" anything; say what changed and whether it is approved
 - [installer-output-is-spaced-and-actionable](installer-output-is-spaced-and-actionable.md) — installer progress and shell instructions use readable blocks, with separate start/help examples
 - [selectors-need-a-real-choice](selectors-need-a-real-choice.md) — hide already-selected singleton dropdowns while retaining native state
 - [acp-thread-messages-are-structured](acp-thread-messages-are-structured.md) — a thread message has its title alone on a line, short paragraphs, and each command to run as a fenced code block

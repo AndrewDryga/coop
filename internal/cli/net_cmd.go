@@ -542,7 +542,7 @@ func netModeExplanation(mode egress.Mode, source string) string {
 	case box.AccessFromHost:
 		return "As COOP_EGRESS sets, " + state
 	case box.AccessFromProject:
-		return "As .agent/project.yaml asks, " + state
+		return "As set in .agent/project.yaml, " + state
 	}
 	return "By default, " + state
 }

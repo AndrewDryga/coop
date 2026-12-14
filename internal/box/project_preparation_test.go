@@ -1781,7 +1781,7 @@ func TestEditorBoxStampChangesWhenAPersonMayHaveActed(t *testing.T) {
 // A capture that leaves out what its project asks for is a wait in itself, whatever else is ready.
 func TestEditorBoxReadinessSaysACaptureOnlyHolds(t *testing.T) {
 	x := newApprovedRebuildFixture(t)
-	pending := &networkstate.PendingApproval{Reason: "this project asks for network access that has not been approved"}
+	pending := &networkstate.PendingApproval{Reason: "the network rules are not approved yet"}
 	capture := &CapturedEgress{Store: x.f.store, Project: x.repo, Fingerprint: "policy", Pending: pending}
 	if err := EditorBoxReadiness(t.Context(), x.cfg, x.rt, capture, RunSpec{Repo: x.repo}); !errors.Is(err, pending) {
 		t.Fatalf("readiness = %v, want the pending request", err)
@@ -1800,7 +1800,7 @@ func TestEditorBoxReadinessSaysACaptureOnlyHolds(t *testing.T) {
 // Once it loads, a capture admitted without it still says only a child that holds prompts may run.
 func TestEditorBoxReadinessSaysTheProjectFileIsBroken(t *testing.T) {
 	x := newApprovedRebuildFixture(t)
-	pending := &networkstate.PendingApproval{Reason: "this project asks for network access that has not been approved"}
+	pending := &networkstate.PendingApproval{Reason: "the network rules are not approved yet"}
 	real := &CapturedEgress{Store: x.f.store, Project: x.repo, Fingerprint: "policy"}
 	onBrokenFile := &CapturedEgress{Store: x.f.store, Project: x.repo, Fingerprint: "policy", BrokenFile: true}
 	onPending := &CapturedEgress{Store: x.f.store, Project: x.repo, Fingerprint: "policy", Pending: pending}

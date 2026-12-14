@@ -39,7 +39,7 @@ func TestApprovalRequestsNeverGrantAndPostureSurvivesRemoval(t *testing.T) {
 			t.Fatalf("narrow/reintroduce lost approved posture: %+v, %v", got, err)
 		}
 	}
-	if got, err := s.Admit(project, Admission{Requests: append(requests, rule("extra.example.com"))}); !refusedWith(err, "more than what was approved") || got.Fingerprint != "" {
+	if got, err := s.Admit(project, Admission{Requests: append(requests, rule("extra.example.com"))}); !refusedWith(err, "more than you approved") || got.Fingerprint != "" {
 		t.Fatalf("new destination reused approval: %+v, %v", got, err)
 	}
 	if got, err := s.Admit(t.TempDir(), Admission{Requests: requests}); !refusedWith(err, "never approved") || got.Fingerprint != "" {
@@ -77,7 +77,7 @@ func TestApprovalPermitsNarrowerRulesWithoutWidening(t *testing.T) {
 		t.Fatalf("a covered name was refused: %+v, %v", got, err)
 	}
 	for _, name := range []string{"example.com", "a.b.example.com", "a.example.com.attacker.net", "*.a.example.com"} {
-		if _, err := s.Admit(project, Admission{Requests: []egress.Rule{rule(name)}}); !refusedWith(err, "more than what was approved") {
+		if _, err := s.Admit(project, Admission{Requests: []egress.Rule{rule(name)}}); !refusedWith(err, "more than you approved") {
 			t.Fatalf("wildcard approval widened to %s: %v", name, err)
 		}
 	}

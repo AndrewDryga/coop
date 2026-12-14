@@ -64,8 +64,8 @@ func TestApprovedNetPosture(t *testing.T) {
 		RequestedMode: egress.Filtered,
 		Add:           []egress.Rule{netApprovedRule("registry.npmjs.org")},
 		Remove:        []egress.Rule{netApprovedRule("old.example.com")},
-		Pending: &networkstate.PendingApproval{Reason: "this project asks for network access that has not been approved",
-			Cause: ".agent/project.yaml requests changes to network access."}}
+		Pending: &networkstate.PendingApproval{Reason: "the network rules changed since your last approval",
+			Cause: "Network rules changed since your last approval."}}
 	replaced := box.NetworkAccess{Mode: egress.Filtered, Source: box.AccessFromApproval, RequestedMode: egress.Filtered,
 		Pending: &networkstate.PendingApproval{Reason: "the project directory at /p was replaced since it was approved",
 			Cause: "This project folder was replaced after its network access was approved."}}
@@ -91,11 +91,11 @@ func TestNetPostureShowsAWideningToOpen(t *testing.T) {
 	widening := box.NetworkAccess{Mode: egress.Filtered, Source: box.AccessFromApproval,
 		Approval:      &networkstate.Approval{Posture: egress.Filtered, Envelope: []egress.Rule{netApprovedRule("github.com")}},
 		RequestedMode: egress.Open, Remove: []egress.Rule{netApprovedRule("github.com")},
-		Pending: &networkstate.PendingApproval{Cause: ".agent/project.yaml requests unrestricted internet access."}}
+		Pending: &networkstate.PendingApproval{Cause: "Unrestricted internet access is not approved yet."}}
 	var b bytes.Buffer
 	writeNetAccess(&b, ui.Palette{}, widening, nil, nil)
 	want := "⚠ New runs need your approval\n\n" +
-		"      .agent/project.yaml requests unrestricted internet access.\n\n" +
+		"      Unrestricted internet access is not approved yet.\n\n" +
 		"  - Filtered: only approved network traffic is allowed.\n" +
 		"  + Unrestricted: nothing is blocked.\n" +
 		"  " + netOpenWarning + "\n\n" +
@@ -135,14 +135,14 @@ func TestNetNamesMissingServiceFiles(t *testing.T) {
 func TestNetPendingListsRequestedSecretLines(t *testing.T) {
 	approval := &networkstate.Approval{Posture: egress.Filtered}
 	access := box.NetworkAccess{Mode: egress.Filtered, Approval: approval, RequestedMode: egress.Filtered,
-		Pending: &networkstate.PendingApproval{Reason: "this project asks to use secrets in ways that have not been approved",
-			Cause: ".agent/project.yaml requests changes to how its secrets may be used."},
+		Pending: &networkstate.PendingApproval{Reason: "API secret use changed since your last approval",
+			Cause: "API secret use changed since your last approval."},
 		ApprovedSecrets: map[string][]string{"FAKE_TOKEN": {"GET https://httpbin.org/headers"}, "OLD": {"GET https://old.example/x"}},
 		Secrets:         map[string][]string{"FAKE_TOKEN": {"GET https://httpbin.org/basic-auth/**", "GET https://httpbin.org/headers"}}}
 	var b bytes.Buffer
 	writeNetAccess(&b, ui.Palette{}, access, nil, nil)
 	want := "⚠ " + netPendingHeadline + "\n\n" +
-		"      .agent/project.yaml requests changes to how its secrets may be used.\n\n" +
+		"      API secret use changed since your last approval.\n\n" +
 		"  Secrets:\n" +
 		"    FAKE_TOKEN may be used for:\n" +
 		"        GET https://httpbin.org/headers        approved\n" +
@@ -290,7 +290,7 @@ func TestApprovedNetCheckCurrent(t *testing.T) {
 		"22b-net-check-offline": netCurrentCheck(box.NetworkAccess{Mode: egress.None}, "example.com", 443, nil),
 		"22c-net-check-open":    netCurrentCheck(box.NetworkAccess{Mode: egress.Open}, "example.com", 443, nil),
 		"22d-net-check-pending": netCurrentCheck(box.NetworkAccess{Mode: egress.Filtered,
-			Pending: &networkstate.PendingApproval{Cause: ".agent/project.yaml requests changes to network access."}}, "example.com", 443, nil),
+			Pending: &networkstate.PendingApproval{Cause: "Network rules changed since your last approval."}}, "example.com", 443, nil),
 	}
 	for fixture, answer := range answers {
 		t.Run(fixture, func(t *testing.T) {

@@ -1,6 +1,6 @@
 ⚠ New runs need your approval
 
-      .agent/project.yaml requests changes to network access.
+      Network rules changed since your last approval.
 
   Access:
     github.com:443 · TLS          approved

@@ -1064,7 +1064,7 @@ fn main() {
                                     let add: Vec<model::Rule> =
                                         policy.rules.iter().map(|r| model::Rule { pending: true, ..r.clone() }).collect();
                                     policy.rules = add.clone();
-                                    let reason = ".agent/project.yaml requests changes to network access.";
+                                    let reason = "Network rules are not approved yet.";
                                     policy.attention = format!("New runs need your approval. {reason}");
                                     policy.pending = Some(model::Pending {
                                         headline: "New runs need your approval".into(),

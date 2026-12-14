@@ -156,8 +156,11 @@ func (a Admission) pendingSSH(approval *Approval) *PendingApproval {
 	if sameSSHRequests(requested, approved) {
 		return nil
 	}
-	return &PendingApproval{Reason: "this project asks to use SSH keys in ways that have not been approved",
-		Cause: ".agent/project.yaml requests changes to where its SSH keys may be used."}
+	if approval == nil {
+		return &PendingApproval{Reason: "the SSH servers are not approved yet", Cause: "SSH servers are not approved yet."}
+	}
+	return &PendingApproval{Reason: "the SSH servers changed since your last approval",
+		Cause: "SSH servers changed since your last approval."}
 }
 
 // sameSSHRequests is set equality over request halves; Parse refuses a host:port twice.
