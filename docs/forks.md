@@ -120,7 +120,9 @@ coop fork logs api --task <id>  # only that task's attempts
 [The loop](loop.md) explains how iterations work. [Parallel forks](loop.md#parallel-forks) shows how
 to run several forks at once and how `--tasks` chooses a queue.
 
-`coop fork ls` shows each fork's state and last activity, then its agent, branch, tasks and changes:
+`coop fork ls` shows each fork's state and last activity, then its agent, branch, tasks and changes.
+A summary line at the end counts the forks and names the ones that failed, conflict with your
+branch or are ready to merge:
 
 ```text
 Forks
@@ -131,6 +133,7 @@ Forks
     Tasks: 1 ready to merge
     Changes: +88 −6
 
+1 fork · 1 ready to merge: api
 Review a fork: coop fork review <name>
 ```
 

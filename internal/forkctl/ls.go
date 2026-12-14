@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/box"
@@ -156,8 +157,41 @@ func (c *Control) ForkLs(args []string) (int, error) {
 		}
 	}
 	listing("")
+	listing("%s", forkSummary(statuses))
 	listing("Review a fork: coop fork review <name>")
 	return 0, nil
+}
+
+// forkSummary is the listing's last fact: how many forks there are, then the ones that wait on a
+// person, so a long listing does not hide them. Each group names its first forks and counts the rest.
+func forkSummary(statuses []forkStatus) string {
+	var failed, conflicting, ready []string
+	for _, s := range statuses {
+		switch {
+		case s.neverStarted() || s.stateCell() == "failed":
+			failed = append(failed, s.Name)
+		case s.stateCell() == "conflict":
+			conflicting = append(conflicting, s.Name)
+		case s.stateCell() == "ready":
+			ready = append(ready, s.Name)
+		}
+	}
+	parts := []string{ui.Count(len(statuses), "fork")}
+	for _, group := range []struct {
+		words string
+		names []string
+	}{{"failed", failed}, {"conflicting", conflicting}, {"ready to merge", ready}} {
+		if len(group.names) == 0 {
+			continue
+		}
+		const shown = 3
+		names := strings.Join(group.names[:min(len(group.names), shown)], ", ")
+		if len(group.names) > shown {
+			names += fmt.Sprintf(" +%d", len(group.names)-shown)
+		}
+		parts = append(parts, fmt.Sprintf("%d %s: %s", len(group.names), group.words, names))
+	}
+	return strings.Join(parts, " · ")
 }
 
 // listing writes one line of `coop fork ls`'s RESULT to stdout — the listing is the answer the

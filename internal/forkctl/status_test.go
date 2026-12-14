@@ -30,6 +30,33 @@ func TestCostLine(t *testing.T) {
 	}
 }
 
+// The listing ends with the fork count and the forks that wait on a person, each group naming its
+// first three forks and counting the rest, so a long listing does not hide a failed fork.
+func TestForkSummaryNamesForksThatNeedAttention(t *testing.T) {
+	var statuses []forkStatus
+	for i := range 25 {
+		s := forkStatus{Name: fmt.Sprintf("f%02d", i)}
+		switch {
+		case i < 5:
+			s.LoopError = "exit 1"
+		case i == 5:
+			s.StartError = "the box image is not built"
+		case i == 6:
+			s.Ready, s.Drift = true, driftConflicts
+		case i < 9:
+			s.Ready = true
+		}
+		statuses = append(statuses, s)
+	}
+	want := "25 forks · 6 failed: f00, f01, f02 +3 · 1 conflicting: f06 · 2 ready to merge: f07, f08"
+	if got := forkSummary(statuses); got != want {
+		t.Errorf("forkSummary = %q, want %q", got, want)
+	}
+	if got := forkSummary(statuses[9:]); got != "16 forks" {
+		t.Errorf("forkSummary with no fork waiting = %q, want the count alone", got)
+	}
+}
+
 // The listing renders the assignment PHASES, so a fork with reviewed-but-unmerged work is never
 // described as done. gatherForkStatus folds reviewing and ready into Counts.Done for the machine
 // projection; the human line must not reuse that number.
@@ -137,7 +164,7 @@ func TestForkStatusesKeepTheOrderOfTheirNames(t *testing.T) {
 // JSON, and calls it neither cleanup nor running.
 func TestForkLsNamesTheSystemThatStartedALoop(t *testing.T) {
 	system := forkspace.ProcTokenSystem(starttoken.Foreign())
-	wantText := "Forks\n\n  perf · background loop started on " + system + " · updated 7 days ago\n\nReview a fork: coop fork review <name>\n"
+	wantText := "Forks\n\n  perf · background loop started on " + system + " · updated 7 days ago\n\n1 fork\nReview a fork: coop fork review <name>\n"
 	const wantStatus = `{"state":"elsewhere","tasks":{"todo":0,"in_progress":0,"done":0,"blocked":0},` +
 		`"active_sandboxes":0,"parked_sandboxes":0,"cleanup_sandboxes":0,"unverified_sandboxes":%d,` +
 		`"detached_running":false,"detached_system":%q,"workspace_reserved":false,"candidate":false,` +
@@ -248,7 +275,7 @@ func TestForkLsShowsAForkThatNeverStarted(t *testing.T) {
 	}
 	c := &Control{cfg: &config.Config{RepoOverride: repo}}
 	text, stderr, status := listForkStatus(t, c, "perf")
-	want := "Forks\n\n  perf · never started · updated 7 days ago\n    Start failed: the box image is not built\\u001B[2J\n\nReview a fork: coop fork review <name>\n"
+	want := "Forks\n\n  perf · never started · updated 7 days ago\n    Start failed: the box image is not built\\u001B[2J\n\n1 fork · 1 failed: perf\nReview a fork: coop fork review <name>\n"
 	if text != want || stderr != "" {
 		t.Errorf("fork ls printed:\n%s\n%s\nwant:\n%s", text, stderr, want)
 	}
@@ -295,7 +322,7 @@ func TestForkLsShowsAForkWaitingToStartItsServices(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := &Control{cfg: &config.Config{RepoOverride: repo}}
-	const running = "Forks\n\n  perf · background loop running · updated 7 days ago\n\nReview a fork: coop fork review <name>\n"
+	const running = "Forks\n\n  perf · background loop running · updated 7 days ago\n\n1 fork\nReview a fork: coop fork review <name>\n"
 	if text, stderr, _ := listForkStatus(t, c, "perf"); text != running || stderr != "" {
 		t.Fatalf("fork ls before the wait printed:\n%s\n%s\nwant:\n%s", text, stderr, running)
 	}
@@ -303,7 +330,7 @@ func TestForkLsShowsAForkWaitingToStartItsServices(t *testing.T) {
 	forget := forkspace.NoteLaunchWait(repo, "perf", []string{"a loop in fork perf"})
 	text, stderr, status := listForkStatus(t, c, "perf")
 	want := "Forks\n\n  perf · waiting to start services · updated 7 days ago\n" +
-		"    Waiting for another box in this project. Running now: a loop in fork perf.\n\nReview a fork: coop fork review <name>\n"
+		"    Waiting for another box in this project. Running now: a loop in fork perf.\n\n1 fork\nReview a fork: coop fork review <name>\n"
 	if text != want || stderr != "" {
 		t.Errorf("fork ls while its box waits printed:\n%s\n%s\nwant:\n%s", text, stderr, want)
 	}
