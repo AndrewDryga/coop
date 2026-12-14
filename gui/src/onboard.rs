@@ -899,7 +899,7 @@ impl Shell {
 }
 
 /// A path as a person writes it, with ~ for their home folder.
-fn tilde(path: &std::path::Path) -> String {
+pub fn tilde(path: &std::path::Path) -> String {
     let shown = path.display().to_string();
     match std::env::var("HOME") {
         Ok(home) if !home.is_empty() && shown.starts_with(&format!("{home}/")) => format!("~{}", &shown[home.len()..]),

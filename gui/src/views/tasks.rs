@@ -5087,7 +5087,8 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                 let fix = thread_command(w, &thread.spec, text).filter(|_| ix + 2 >= items.len());
                 let note = Doc::of_note(shell, std::sync::Arc::as_ptr(thread) as usize, ix);
                 let said = prose(text, &note, cx);
-                let mut card = div().px(px(10.)).pb(px(8.)).flex().flex_col().gap(px(8.)).rounded(px(8.)).bg(theme::white(0.03)).child(said);
+                let mut card =
+                    div().px(px(10.)).pb(px(8.)).flex().flex_col().gap(px(8.)).rounded(px(8.)).bg(theme::white(0.03)).child(said);
                 if let Some((checkout, argv)) = fix {
                     let origin = thread.spec.dir.clone();
                     let dir = checkout.to_string();

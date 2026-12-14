@@ -895,3 +895,32 @@ func TestBlockedJSONCarriesTheFixThePersonViewPrints(t *testing.T) {
 		}
 	}
 }
+
+// A run with no TLS rule has no draft from the gateway. A program refused by name on the HTTPS
+// port, as npm is through the box's proxy, still gets the one rule that would allow it, marked
+// as likely. Any other port, or a refusal for another reason, gets none.
+func TestNetBlockedProposesALikelyRuleForARefusedHTTPSName(t *testing.T) {
+	p443, p8443 := 443, 8443
+	refused := netBlockedFixture("registry.npmjs.org", "tls_denied", "unapproved_name", &p443, 5, nil)
+	lookup := netBlockedFixture("registry.npmjs.org", "dns_denied", "unapproved_name", nil, 2, nil)
+	want := "  - to: {domain: \"registry.npmjs.org\"}\n    protocol: tls\n    ports: [443]\n"
+	for name, causes := range map[string][]netExplainCause{"refused alone": {refused}, "with its lookup": {lookup, refused}} {
+		fix := netExplanationFix(netExplanation{Host: "registry.npmjs.org", Causes: causes})
+		if fix == nil || fix.YAML != want || !fix.Likely || fix.Key != "box.egress_rules" || fix.Then != "coop approve" {
+			t.Fatalf("%s: fix = %+v, want the likely TLS 443 rule", name, fix)
+		}
+	}
+	var out strings.Builder
+	writeNetExplanation(&out, ui.Palette{}, time.Date(2026, 9, 11, 17, 30, 0, 0, time.UTC), netExplanation{RunID: netTestRunTwo, Host: "registry.npmjs.org", Causes: []netExplainCause{refused}})
+	if text := out.String(); !strings.Contains(text, "Likely fix: if the program used TLS") || !strings.Contains(text, want) || !strings.Contains(text, "coop approve") {
+		t.Fatalf("the person view has no likely rule:\n%s", text)
+	}
+	for name, cause := range map[string]netExplainCause{
+		"another port":   netBlockedFixture("registry.npmjs.org", "tls_denied", "unapproved_name", &p8443, 1, nil),
+		"another reason": netBlockedFixture("registry.npmjs.org", "tls_denied", "tls_ech_unsupported", &p443, 1, nil),
+	} {
+		if fix := netExplanationFix(netExplanation{Host: "registry.npmjs.org", Causes: []netExplainCause{cause}}); fix != nil {
+			t.Fatalf("%s: proposed %+v, want no rule", name, fix)
+		}
+	}
+}

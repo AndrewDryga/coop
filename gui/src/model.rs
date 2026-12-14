@@ -3074,6 +3074,10 @@ pub struct Blocked {
     pub host: String,
     /// How many times, and coop's sentence for why.
     pub causes: Vec<(u64, String)>,
+    /// How the newest attempt was made, such as "TLS", and the port it asked for when the
+    /// record has one.
+    pub how: String,
+    pub port: Option<u16>,
     pub fix: Option<BlockedFix>,
     /// coop's reason when it could not answer. Nothing else is set then.
     pub failed: String,
@@ -3105,7 +3109,16 @@ pub fn parse_blocked_json(text: &str) -> Blocked {
         yaml: s(f, "yaml"),
         likely: f.get("likely").and_then(Value::as_bool).unwrap_or(false),
     });
-    Blocked { host: s(&v, "host"), causes, fix, failed: String::new() }
+    let event = v.get("causes").and_then(|c| c.get(0)).and_then(|c| c.get("explanation")).and_then(|e| e.get("event"));
+    let how = match event.map(|e| s(e, "kind")).unwrap_or_default().as_str() {
+        "tls_denied" => "TLS",
+        "dns_denied" => "DNS lookup",
+        "ssh_denied" => "SSH",
+        "direct_tcp_attempt" => "TCP",
+        _ => "",
+    };
+    let port = event.and_then(|e| e.get("port")).and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok());
+    Blocked { host: s(&v, "host"), causes, how: how.to_string(), port, fix, failed: String::new() }
 }
 
 /// `coop models --json`: each agent's models.
@@ -3312,6 +3325,19 @@ fn worktrees_share_shipping_totals_but_abbreviations_are_project_local() {
 
 #[cfg(test)]
 mod preset_tests {
+    #[test]
+    fn a_blocked_host_says_how_it_was_asked_and_on_which_port() {
+        let text = r#"{"host":"registry.npmjs.org","causes":[
+            {"count":5,"explanation":{"message":"No rule.","event":{"kind":"tls_denied","port":443}}}],
+            "fix":{"file":".agent/project.yaml","key":"box.egress_rules","yaml":"  - to: x\n","likely":true,"then":"coop approve"}}"#;
+        let b = super::parse_blocked_json(text);
+        assert_eq!((b.how.as_str(), b.port, b.causes.len()), ("TLS", Some(443), 1));
+        assert!(b.fix.is_some_and(|f| f.likely));
+        let lookup = r#"{"host":"x","causes":[{"count":1,"explanation":{"message":"m","event":{"kind":"dns_denied"}}}]}"#;
+        let lookup = super::parse_blocked_json(lookup);
+        assert_eq!((lookup.how.as_str(), lookup.port, lookup.fix.is_none()), ("DNS lookup", None, true));
+    }
+
     #[test]
     fn a_preset_names_each_agent_it_runs_once() {
         let text = r#"{"presets":[

@@ -923,7 +923,7 @@ fn main() {
                             ("approval", project) => shell.open_approval(project, cx),
                             ("blocked", at) => {
                                 let (project, host) = at.split_once(':').unwrap_or((at, ""));
-                                shell.open_blocked(project, host, cx)
+                                shell.open_blocked(project, host, None, cx)
                             }
                             // The panel as it is before coop approve has printed anything.
                             ("approval-wait", project) => {
@@ -2075,7 +2075,10 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     snap(cx, "needs");
     click(cx, 790.0, 292.0 + 62.0 * row as f32);
     let opened = window
-        .update(cx, |shell, _, _| (shell.page, shell.blocked.clone(), shell.blocked_info.as_ref().is_some_and(|(_, _, b)| b.fix.is_some())))
+        .update(cx, |shell, _, _| {
+            let said = shell.blocked_info.as_ref().is_some_and(|(_, _, b)| b.fix.is_some() && !b.how.is_empty());
+            (shell.page, shell.blocked.clone(), said && shell.blocked_fork.is_none())
+        })
         .ok();
     check(
         "the blocked-host button opens the host and its rule beside the Network page",
@@ -3115,7 +3118,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     let panels = window
         .update(cx, |s, _, cx| {
             s.open_record("atlas-api", "previous", cx);
-            s.open_blocked("orbit-web", "example.invalid", cx);
+            s.open_blocked("orbit-web", "example.invalid", None, cx);
             let blocked = s.record.is_none() && s.blocked.is_some();
             s.open_approval("atlas-api", cx);
             let approval = s.blocked.is_none() && s.approval.is_some() && s.record.is_none();

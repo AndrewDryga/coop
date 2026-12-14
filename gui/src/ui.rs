@@ -459,6 +459,8 @@ pub struct Shell {
     pub approval: Option<String>,
     /// The blocked host open beside the Network page, as (project, host), and what coop said.
     pub blocked: Option<(String, String)>,
+    /// The fork whose box was refused, when it was not the project's own checkout.
+    pub blocked_fork: Option<String>,
     pub blocked_info: Option<(String, String, Arc<Blocked>)>,
     /// The `coop approve` that runs behind that panel and waits for the person's answer.
     pub approve: Option<Arc<crate::approve::Session>>,
@@ -1226,6 +1228,7 @@ impl Shell {
             run_preset_agents: HashMap::new(),
             preset_agents_cache: HashMap::new(),
             blocked: None,
+            blocked_fork: None,
             blocked_info: None,
             models: HashMap::new(),
             live,
@@ -6513,6 +6516,7 @@ impl Shell {
             live::pin_record(None);
         }
         self.blocked = None;
+        self.blocked_fork = None;
         self.blocked_info = None;
         self.approval = None;
         self.approve = None;
@@ -8288,12 +8292,15 @@ impl Shell {
     }
 
     /// Opens why a box was refused a host beside the Network page: `coop net blocked <host> --json`.
-    pub fn open_blocked(&mut self, project: &str, host: &str, cx: &mut Context<Self>) {
+    /// `fork` names the fork whose box was refused: its folder has its own project file and its
+    /// own approval, so the record is read there and the rule goes there.
+    pub fn open_blocked(&mut self, project: &str, host: &str, fork: Option<&str>, cx: &mut Context<Self>) {
         self.activity.open = false;
         self.page = Page::Network;
         self.set_scope(Some(project.to_string()), None, cx);
         let key = (project.to_string(), host.to_string());
         self.blocked = Some(key.clone());
+        self.blocked_fork = fork.map(String::from);
         self.blocked_info = None;
         cx.notify();
         if self.mode == Mode::Demo {
@@ -8306,13 +8313,19 @@ impl Shell {
             let info = Blocked {
                 host: host.to_string(),
                 causes: vec![(0, "This run had no approved rule for this destination.".into())],
+                how: "DNS lookup".into(),
+                port: None,
                 fix: Some(fix),
                 failed: String::new(),
             };
             self.blocked_info = Some((key.0, key.1, Arc::new(info)));
             return;
         }
-        let Some(dir) = self.project_path(project) else { return };
+        let Some(dir) = self.blocked_dir() else {
+            let gone = Blocked { failed: "That folder is not here any more.".into(), ..Blocked::default() };
+            self.blocked_info = Some((key.0, key.1, Arc::new(gone)));
+            return;
+        };
         cx.spawn(async move |this, cx| {
             let host = key.1.clone();
             let out = cx
@@ -8346,8 +8359,31 @@ impl Shell {
         .detach();
     }
 
+    /// The folder of the checkout the open blocked host was asked from: the fork's, or the project's.
+    pub fn blocked_dir(&self) -> Option<String> {
+        let (project, _) = self.blocked.as_ref()?;
+        let dir = match &self.blocked_fork {
+            Some(fork) => {
+                let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                world.project(project).and_then(|p| p.forks.iter().find(|f| f.name == *fork)).map(|f| f.path.clone())
+            }
+            None => self.project_path(project),
+        };
+        dir.filter(|d| !d.is_empty())
+    }
+
+    /// Opens the project file of that checkout, where the rule goes.
+    pub fn open_blocked_file(&mut self, file: &str, cx: &mut Context<Self>) {
+        match self.blocked_dir() {
+            Some(dir) => self.open_file(&dir, file, 1, cx),
+            None if self.mode == Mode::Demo => self.open_file("", file, 1, cx),
+            None => self.warn("That folder is not here any more.", cx),
+        }
+    }
+
     pub fn close_blocked(&mut self, cx: &mut Context<Self>) {
         self.blocked = None;
+        self.blocked_fork = None;
         cx.notify();
     }
 
@@ -11622,6 +11658,7 @@ pub fn need_row(ix: usize, n: &Need, wide: bool, cx: &mut Context<Shell>) -> Sta
                 this.open_task(&project, id, cx);
                 this.thread_follow.set(true);
             }
+            (_, fork, NeedKind::Blocked) => this.open_blocked(&project, argv.last().map(String::as_str).unwrap_or(""), fork.as_deref(), cx),
             (_, Some(name), NeedKind::Reply) => {
                 this.open_fork(&project, name, cx);
                 this.tab = Tab::Activity;
@@ -11631,7 +11668,6 @@ pub fn need_row(ix: usize, n: &Need, wide: bool, cx: &mut Context<Shell>) -> Sta
             (_, _, NeedKind::Unsigned) => this.open_branch(&project, cx),
             (_, _, NeedKind::Approval) if adds_rules => this.add_service_rules(&project, cx),
             (_, _, NeedKind::Approval) => this.open_approval(&project, cx),
-            (_, _, NeedKind::Blocked) => this.open_blocked(&project, argv.last().map(String::as_str).unwrap_or(""), cx),
             (_, _, NeedKind::SignIn) if argv.is_empty() => this.go(Page::Accounts, cx),
             _ => this.run_in_terminal(&project, &argv, cx),
         })

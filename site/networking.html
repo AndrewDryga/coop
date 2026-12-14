@@ -1095,6 +1095,9 @@ transferred bytes. The gateway also saves an event when it blocks a host name, w
 <a href="#why-a-connection-was-blocked"><code>coop net blocked</code></a> explains.</li>
 <li>A blocked DNS lookup doesn&#39;t record which port the program wanted, so <code>coop net blocked</code> shows a
 rule for TLS on the port you gave, or on 443, labeled as the likely fix.</li>
+<li>In a run with no TLS rule, a blocked host name gets no rule from the gateway. When the program
+asked for the name on port 443, as <code>npm</code> does through the box&#39;s proxy, <code>coop net blocked</code> shows a
+rule for TLS on 443, labeled as the likely fix.</li>
 <li>A direct connection to an address the run looked up is listed under the host name that resolved
 to it, with the address and port, so <code>coop net blocked &lt;host&gt;</code> finds it. Examples are <code>http://</code>
 to a host approved only for TLS and <code>https://</code> to a port its rule doesn&#39;t list. For each port

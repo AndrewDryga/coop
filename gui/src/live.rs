@@ -581,11 +581,24 @@ fn publish(parts: &Parts, w: &mut World) {
                 None => hosts.push((&d.name, 1, d.at)),
             }
         }
+        // A fork's record is filed under the fork's folder. The box that the record names says
+        // which project and which fork it is, and the rule goes in that fork's own file.
+        let owner = parts.projects.iter().find_map(|p| {
+            let named = p.running.iter().find(|b| parts.net_box.get(&r.id) == Some(&b.id) && !b.fork.is_empty())?;
+            Some((p.project.name.clone(), named.fork.clone()))
+        });
+        let (project, fork) = match owner {
+            Some((project, fork)) => (project, Some(fork)),
+            None => (r.project.clone(), None),
+        };
         for (host, count, at) in hosts {
             needs.push(Need {
                 kind: NeedKind::Blocked,
-                title: format!("A box asked for {host}"),
-                project: r.project.clone(),
+                title: match &fork {
+                    Some(fork) => format!("A box of fork {fork} asked for {host}"),
+                    None => format!("A box asked for {host}"),
+                },
+                project: project.clone(),
                 detail: format!(
                     "{count} {}{}",
                     if r.totals.incomplete { "recorded " } else { "" },
@@ -595,7 +608,7 @@ fn publish(parts: &Parts, w: &mut World) {
                 action: "See how to allow",
                 argv: vec!["coop".into(), "net".into(), "blocked".into(), host.to_string()],
                 task: None,
-                fork: None,
+                fork: fork.clone(),
             });
         }
     }

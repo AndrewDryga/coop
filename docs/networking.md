@@ -854,6 +854,9 @@ What the report shows depends on what co:op could record:
   [`coop net blocked`](#why-a-connection-was-blocked) explains.
 - A blocked DNS lookup doesn't record which port the program wanted, so `coop net blocked` shows a
   rule for TLS on the port you gave, or on 443, labeled as the likely fix.
+- In a run with no TLS rule, a blocked host name gets no rule from the gateway. When the program
+  asked for the name on port 443, as `npm` does through the box's proxy, `coop net blocked` shows a
+  rule for TLS on 443, labeled as the likely fix.
 - A direct connection to an address the run looked up is listed under the host name that resolved
   to it, with the address and port, so `coop net blocked <host>` finds it. Examples are `http://`
   to a host approved only for TLS and `https://` to a port its rule doesn't list. For each port
