@@ -4090,6 +4090,12 @@ fn backlog_from(v: &Value) -> Vec<Task> {
 
 // ---- a command in a hidden terminal ----
 
+/// How much of a line still being written the console keeps: its newest part. A command that
+/// prints for ever with no newline would otherwise grow it, and the time to draw it, without end.
+const PARTIAL_KEPT: usize = 16 * 1024;
+/// What starts a line the console cut.
+const CUT_MARK: &str = "… ";
+
 /// What a command in the window's console has printed, and how it ended.
 #[derive(Default)]
 pub struct ConsoleText {
@@ -4174,6 +4180,25 @@ impl ConsoleText {
                 _ => self.partial_styles.push((from..self.partial.len(), self.pen)),
             }
         }
+        // Cut a quarter past the limit, so the cost of moving the text is spread over what arrived.
+        if self.partial.len() > PARTIAL_KEPT + PARTIAL_KEPT / 4 {
+            self.cut_partial();
+        }
+    }
+
+    /// Keeps the newest part of the line being written, after a mark that says it was cut.
+    fn cut_partial(&mut self) {
+        let mut cut = self.partial.len() - PARTIAL_KEPT;
+        while !self.partial.is_char_boundary(cut) {
+            cut += 1;
+        }
+        self.partial.replace_range(..cut, CUT_MARK);
+        let moved = |at: usize| at.max(cut) - cut + CUT_MARK.len();
+        self.partial_styles.retain_mut(|(r, _)| {
+            (r.start, r.end) = (moved(r.start), moved(r.end));
+            r.start < r.end
+        });
+        self.partial_styles.insert(0, (0..CUT_MARK.len(), crate::markdown::DIM));
     }
 
     /// Applies a "select graphic rendition" sequence to the pen: the 16 colours, bold, dim and
@@ -4490,6 +4515,30 @@ mod tests {
         follow_log(command, &tail, 2);
         assert_eq!(tail.completed.load(Ordering::Relaxed), 3);
         assert_eq!(*tail.lines.lock().unwrap(), ["warning", "last"]);
+    }
+
+    #[test]
+    fn a_line_with_no_end_keeps_its_newest_part() {
+        let mut text = ConsoleText::default();
+        text.feed("\u{1b}[31mred\u{1b}[0m ");
+        text.feed(&"é".repeat(6000));
+        // A line of normal length stays whole.
+        assert!(text.partial.starts_with("red ") && text.partial.len() == 4 + 12_000);
+        assert_eq!(text.partial_styles.len(), 1);
+        let chunk = "0123456789abcdef".repeat(4096);
+        for _ in 0..80 {
+            text.feed(&chunk);
+        }
+        text.feed("\u{1b}[1mend");
+        let limit = PARTIAL_KEPT + PARTIAL_KEPT / 4;
+        assert!((PARTIAL_KEPT..=limit).contains(&text.partial.len()), "{}", text.partial.len());
+        assert!(text.partial.starts_with(CUT_MARK) && text.partial.ends_with("cdefend"));
+        let end = text.partial.len();
+        assert_eq!(text.partial_styles.first().map(|s| s.0.clone()), Some(0..CUT_MARK.len()));
+        assert_eq!(text.partial_styles.last().map(|s| s.0.clone()), Some(end - 3..end));
+        text.feed("\n");
+        assert_eq!((text.lines.len(), text.partial.as_str()), (1, ""));
+        assert!(text.lines[0].len() <= limit);
     }
 
     #[test]
