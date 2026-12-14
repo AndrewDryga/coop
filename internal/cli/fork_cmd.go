@@ -2015,7 +2015,9 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 			prepareErr := tasks.RestoreFailedForkProjection(repo, assignment.Task.Root, assignment.Task.Item.ID, assignment.Owner)
 			var acceptErr error
 			if prepareErr == nil {
-				_, acceptErr = tasks.AcceptForkProjection(repo, assignment.Task.Root, assignment.Task.Item.ID, assignment.Owner)
+				var accepted tasks.ProjectionResult
+				accepted, acceptErr = tasks.AcceptForkProjection(repo, assignment.Task.Root, assignment.Task.Item.ID, assignment.Owner)
+				printForkTaskCopiesDiffer(name, accepted)
 			}
 			// The pass may have stopped because its agent asked for a host session. The loop's own
 			// report knows one task.md; the task has two.
@@ -2032,6 +2034,7 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 		if acceptErr != nil {
 			return 1, acceptErr
 		}
+		printForkTaskCopiesDiffer(name, result)
 		if parked && result.State != tasks.StateBlocked {
 			return 1, fmt.Errorf("fork %s stopped for a decision, but task %s is %s, not blocked", name, assignment.Task.Item.ID, result.State)
 		}
@@ -2050,6 +2053,25 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 			return 0, nil
 		}
 	}
+}
+
+// printForkTaskCopiesDiffer names the two task.md files of a task whose hand-back kept the project's
+// file over a change in the fork's copy: the same two paths the refused resume prints, at the moment
+// the two files part, not one pass later. A finished task's copy cannot change after its review, so
+// there the project's file is the one to edit, and the merge refuses until its checklist matches.
+func printForkTaskCopiesDiffer(name string, result tasks.ProjectionResult) {
+	differ := result.TaskCopiesDiffer
+	if differ == nil {
+		return
+	}
+	ui.Note("Fork %s handed back %s: task.md changed in the project and in the fork.", name, ui.SafeInline(differ.ID))
+	ui.Note("  Project task: %s", differ.Project)
+	ui.Note("  Fork copy:    %s", differ.Fork)
+	if result.State == tasks.StateDone {
+		ui.Note("  Make the checklist in the project's file the same as in the fork's copy.")
+		return
+	}
+	ui.Note("  Make the two files the same.")
 }
 
 // printForkHostWait says a fork's task waits for a host session, and names the two task.md files the

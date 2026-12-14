@@ -427,9 +427,15 @@ path of each:</p>
 <code>coop tasks resume &lt;id&gt;</code> removes <code>needs_host</code> from both files and prints both paths. When the fork
 resumes, text you changed only in the project&#39;s file is
 copied into the fork&#39;s copy, and the fork says so. If the text of both files changed in different
-ways, the fork starts no box and names both files: make them the same, then run it again. A newer
+ways, the fork starts no box and names both files: make them the same, then run it again. The fork
+prints the same two paths when it hands the task back with both files changed. A newer
 reason in the fork&#39;s copy stays when you remove only the project&#39;s line by hand. Other files, such as a
 log under <code>artifacts/</code>, go in the fork&#39;s copy of the task folder, next to its <code>task.md</code>.</p>
+<p>The <code>rank</code> line is always the project&#39;s: the order you set with <code>coop tasks edit</code> stays when the fork
+hands the task back. When the fork finishes the task, text you changed in the project&#39;s file stays
+too. <code>coop fork merge</code> keeps it if the checklist in the project&#39;s file is the one the fork ticked.
+If the checklist differs, the merge lands nothing and names both files: make the checklist lines in
+the project&#39;s file the same as in the fork&#39;s copy, then merge again.</p>
 </section><section class="doc-section reference-section" id="exit-codes"><h2>Exit codes</h2>
 <p>A cron job or CI can act on the loop&#39;s exit code without parsing its output:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Exit codes table"><table class="ref">

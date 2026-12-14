@@ -860,6 +860,10 @@ func (c *Control) mergeOneMode(repo, img, name string, force, skipEmpty bool) (o
 				}
 				return mergeOutcome{}, fmt.Errorf("%s reviewed candidate is stale: %w", name, err)
 			}
+			// A person's edit to a finished task's task.md is kept or refused here, before anything lands.
+			if err := tasks.CheckForkCandidateTaskFiles(repo, candidate); err != nil {
+				return mergeOutcome{}, fmt.Errorf("%s: %w", name, err)
+			}
 			if err := c.refuseReviewedMergeCommits(repo, name, candidate); err != nil {
 				return mergeOutcome{}, err
 			}

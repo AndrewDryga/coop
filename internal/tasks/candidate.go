@@ -143,6 +143,60 @@ func ValidateForkCandidateLocked(repo string, candidate ForkCandidate, head, tre
 	return nil
 }
 
+// landKeepsProjectTaskTextIn is landKeepsProjectTaskText for the project's task folder projectDir
+// and the fork's finished copy read from copyDir. shown is the copy's folder as a person finds it.
+func landKeepsProjectTaskTextIn(id, projectDir, copyDir, shown string) (bool, error) {
+	project, err := readTaskFile(projectDir)
+	if err != nil {
+		return false, err
+	}
+	fork, err := readTaskFile(copyDir)
+	if err != nil {
+		return false, err
+	}
+	return landKeepsProjectTaskText(id, filepath.Join(projectDir, "task.md"), filepath.Join(shown, "task.md"), project, fork)
+}
+
+// CheckForkCandidateTaskFiles refuses to land a candidate while the project's task.md of one of its
+// tasks holds another checklist than the fork finished (TaskChecklistDiffersError). A land calls it
+// with the fork lifecycle lock held, after ValidateForkCandidateLocked and before it writes its
+// intent, so the refusal leaves nothing to replay. FinalizeForkCandidateTask decides once more, for
+// an edit made after this check.
+func CheckForkCandidateTaskFiles(repo string, candidate ForkCandidate) error {
+	for _, assignment := range candidate.Assignments {
+		root, id := assignment.Index.CanonicalRoot, assignment.Index.Task.Ref.ID
+		item, ok, err := CurrentTask(root, id)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("candidate task disappeared before landing")
+		}
+		owner := ForkTaskOwner{Fork: candidate.Fork, AssignmentID: assignment.Index.AssignmentID, Projection: assignment.Index.Projection}
+		projection, err := openAssignedProjection(repo, owner)
+		if err != nil {
+			return err
+		}
+		copied, err := openProjectedTask(projection, StateDone, id)
+		if err != nil {
+			return errors.Join(err, projection.Close())
+		}
+		fork, err := ReadTaskMetadataFile(copied, "task.md")
+		if err := errors.Join(err, copied.Close(), projection.Close()); err != nil {
+			return err
+		}
+		project, err := readTaskFile(item.Dir)
+		if err != nil {
+			return err
+		}
+		if _, err := landKeepsProjectTaskText(id, filepath.Join(item.Dir, "task.md"),
+			filepath.Join(owner.Projection, StateDone, id, "task.md"), project, fork); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ForkCandidateReview names the exact frozen candidate-wide review cohort. Required is false only
 // when the same snapshot is already reviewed or its reviewed publication is being replayed.
 type ForkCandidateReview struct {
@@ -743,8 +797,13 @@ func FinalizeForkCandidateTask(authorityRepo string, candidate ForkCandidate, as
 	if err != nil {
 		return err
 	}
+	// A person may have edited the project's task.md after the land was checked.
+	keepProjectText, err := landKeepsProjectTaskTextIn(id, current.Dir, snapshot, filepath.Join(expected.Projection, StateDone, id))
+	if err != nil {
+		return err
+	}
 	wrote = true
-	if err := syncProjectionTree(snapshot, current.Dir, filepath.Join(queue, StateDone, id), true, false); err != nil {
+	if err := syncProjectionTree(snapshot, current.Dir, filepath.Join(queue, StateDone, id), true, keepProjectText); err != nil {
 		return err
 	}
 	if err := clearLeaseCompletionReceipt(authority); err != nil {

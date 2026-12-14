@@ -41,20 +41,48 @@ func (h *taskHandoff) resume() ForkAssignment {
 	return a
 }
 
-func (h *taskHandoff) accept() {
+func (h *taskHandoff) accept() ProjectionResult {
 	h.t.Helper()
-	if _, err := AcceptForkProjection(h.repo, h.root, "host", h.owner); err != nil {
+	result, err := AcceptForkProjection(h.repo, h.root, "host", h.owner)
+	if err != nil {
 		h.t.Fatal(err)
 	}
+	return result
 }
 
 // pauseForHost is the worker asking for a host session and the fork handing its copy back.
-func (h *taskHandoff) pauseForHost(reason string) {
+func (h *taskHandoff) pauseForHost(reason string) ProjectionResult {
 	h.t.Helper()
 	if err := setTaskNeedsHost(filepath.Dir(h.forkFile()), reason); err != nil {
 		h.t.Fatal(err)
 	}
-	h.accept()
+	return h.accept()
+}
+
+// finish is the worker ticking the checklist and completing the task in its copy, and the fork
+// handing the finished copy back.
+func (h *taskHandoff) finish() ProjectionResult {
+	h.t.Helper()
+	h.edit(h.forkFile(), "- [ ] write the docs", "- [x] write the docs")
+	projection, err := os.OpenRoot(h.owner.Projection)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer projection.Close()
+	if err := moveProjectedTask(projection, StateInProgress, StateDone, "host"); err != nil {
+		h.t.Fatal(err)
+	}
+	return h.accept()
+}
+
+// review is the fork's final review passing: the finished task now waits for coop fork merge.
+func (h *taskHandoff) review() ForkCandidate {
+	h.t.Helper()
+	candidate, published, err := reviewAndPublishForkCandidate(h.t, h.repo, h.request.Fork, strings.Repeat("b", 40), strings.Repeat("c", 40))
+	if err != nil || !published {
+		h.t.Fatalf("publish candidate = %+v, %v, %v", candidate, published, err)
+	}
+	return candidate
 }
 
 func (h *taskHandoff) projectFile() string {
@@ -224,10 +252,14 @@ func TestHandBackKeepsProjectTextEditedWhileTheForkWorked(t *testing.T) {
 			if both {
 				h.edit(h.forkFile(), "- [ ] write the docs", "- [x] write the docs")
 			}
-			h.pauseForHost("fetch the npm packages")
+			handed := h.pauseForHost("fetch the npm packages")
 			project := h.read(h.projectFile())
 			if !strings.Contains(project, hostApproach) || !strings.Contains(project, `needs_host: "fetch the npm packages"`) {
 				t.Fatalf("project task.md after the hand-back:\n%s", project)
+			}
+			// The hand-back names the two files only when the next resume will stop on them.
+			if (handed.TaskCopiesDiffer != nil) != both {
+				t.Fatalf("hand-back named the two files = %+v, want that only when both changed", handed.TaskCopiesDiffer)
 			}
 			h.clearHostWait(h.projectFile())
 			h.clearHostWait(h.forkFile())
@@ -236,6 +268,10 @@ func TestHandBackKeepsProjectTextEditedWhileTheForkWorked(t *testing.T) {
 			if both {
 				if !errors.As(err, &differ) {
 					t.Fatalf("resume = %+v, %v; want a TaskCopiesDifferError", a, err)
+				}
+				if *handed.TaskCopiesDiffer != *differ || differ.Project != h.projectFile() || differ.Fork != h.forkFile() {
+					t.Fatalf("hand-back named %+v, the resume %+v; want the project's %s and the fork's %s from both",
+						handed.TaskCopiesDiffer, differ, h.projectFile(), h.forkFile())
 				}
 				if fork := h.read(h.forkFile()); !strings.Contains(fork, "- [x] write the docs") {
 					t.Fatalf("the fork's tick was lost:\n%s", fork)
@@ -254,20 +290,70 @@ func TestHandBackKeepsProjectTextEditedWhileTheForkWorked(t *testing.T) {
 }
 
 // Reordering another task renumbers this task's rank line in the project. That is Coop's edit, not
-// a person's text, so it neither stops a resume nor keeps the fork's text out of the project.
+// a person's text, so it neither stops a resume nor keeps the fork's text out of the project. The
+// rank is the project's field: the hand-back that brings the fork's text leaves it as it was set
+// there, where the fork's copy still holds the rank from when the fork took the task.
 func TestRankRenumberIsNotATaskTextChange(t *testing.T) {
 	h := newTaskHandoff(t)
 	h.edit(h.projectFile(), "rank: 1", "rank: 7")
 	h.edit(h.forkFile(), "- [ ] write the docs", "- [x] write the docs")
-	h.pauseForHost("fetch the npm packages")
-	if project := h.read(h.projectFile()); !strings.Contains(project, "- [x] write the docs") {
+	if handed := h.pauseForHost("fetch the npm packages"); handed.TaskCopiesDiffer != nil {
+		t.Fatalf("a rank change was reported as two changed files: %+v", handed.TaskCopiesDiffer)
+	}
+	project := h.read(h.projectFile())
+	if !strings.Contains(project, "- [x] write the docs") {
 		t.Fatalf("the fork's tick did not reach the project:\n%s", project)
 	}
-	h.edit(h.projectFile(), "rank: 1", "rank: 9")
+	if !strings.Contains(project, "rank: 7\n") || strings.Contains(project, "rank: 1\n") {
+		t.Fatalf("the hand-back replaced the project's rank with the fork's:\n%s", project)
+	}
+	h.edit(h.projectFile(), "rank: 7", "rank: 9")
 	h.clearHostWait(h.projectFile())
 	if resumed := h.resume(); resumed.ProjectTaskCopied {
 		t.Fatal("a rank change was copied into the fork as a text edit")
 	}
+}
+
+// The rank line is the project's in every form a reordering leaves it: set where the fork's copy
+// has none, and removed where the copy still has one.
+func TestHandBackKeepsTheProjectsRankLine(t *testing.T) {
+	t.Run("set in the project", func(t *testing.T) {
+		h := newTaskHandoff(t)
+		h.edit(h.forkFile(), "rank: 1\n", "")
+		h.edit(h.forkFile(), "- [ ] write the docs", "- [x] write the docs")
+		h.accept()
+		if project := h.read(h.projectFile()); !strings.Contains(project, "rank: 1\n") || !strings.Contains(project, "- [x] write the docs") {
+			t.Fatalf("project task.md after the hand-back:\n%s", project)
+		}
+	})
+	t.Run("removed in the project", func(t *testing.T) {
+		h := newTaskHandoff(t)
+		h.edit(h.projectFile(), "rank: 1\n", "")
+		h.edit(h.forkFile(), "- [ ] write the docs", "- [x] write the docs")
+		h.accept()
+		if project := h.read(h.projectFile()); strings.Contains(project, "rank:") || !strings.Contains(project, "- [x] write the docs") {
+			t.Fatalf("project task.md after the hand-back:\n%s", project)
+		}
+	})
+	t.Run("finished and landed", func(t *testing.T) {
+		h := newTaskHandoff(t)
+		h.edit(h.projectFile(), "rank: 1", "rank: 7")
+		h.finish()
+		if project := h.read(h.projectFile()); !strings.Contains(project, "rank: 7\n") || !strings.Contains(project, "- [x] write the docs") {
+			t.Fatalf("project task.md of the finished task:\n%s", project)
+		}
+		candidate := h.review()
+		h.edit(h.projectFile(), "rank: 7", "rank: 3") // reordered again while the task waits for its merge
+		if err := CheckForkCandidateTaskFiles(h.repo, candidate); err != nil {
+			t.Fatal(err)
+		}
+		if err := FinalizeForkCandidateTask(h.repo, candidate, candidate.Assignments[0]); err != nil {
+			t.Fatal(err)
+		}
+		if landed := h.read(h.projectFile()); !strings.Contains(landed, "rank: 3\n") || strings.Contains(landed, "rank: 1\n") {
+			t.Fatalf("landed task.md:\n%s", landed)
+		}
+	})
 }
 
 // An assignment paused by a Coop that recorded no text digest: the accepted copy is unchanged, so
@@ -295,23 +381,133 @@ func TestProjectTaskEditReachesAForkPausedWithoutATextDigest(t *testing.T) {
 	}
 }
 
-// A finished task's task.md is the fork's: its ticked checklist is what the completion was checked
-// against.
-func TestFinishedForkTaskReplacesTheProjectTaskFile(t *testing.T) {
+// A finished task's task.md is the fork's when no person edited the project's: its ticked checklist
+// is what the completion was checked against.
+func TestFinishedForkTaskTakesTheForkTaskFile(t *testing.T) {
+	h := newTaskHandoff(t)
+	if handed := h.finish(); handed.TaskCopiesDiffer != nil {
+		t.Fatalf("hand-back of an unedited task named two files: %+v", handed.TaskCopiesDiffer)
+	}
+	if project, fork := h.read(h.projectFile()), h.read(h.forkFile()); project != fork {
+		t.Fatalf("project task.md of the finished task:\n%s\nwant the fork's:\n%s", project, fork)
+	}
+	candidate := h.review()
+	if err := CheckForkCandidateTaskFiles(h.repo, candidate); err != nil {
+		t.Fatal(err)
+	}
+	if err := FinalizeForkCandidateTask(h.repo, candidate, candidate.Assignments[0]); err != nil {
+		t.Fatal(err)
+	}
+	if landed := h.read(h.projectFile()); !strings.Contains(landed, "- [x] write the docs") || !strings.Contains(landed, "**Approach:** download the packages.") {
+		t.Fatalf("landed task.md:\n%s", landed)
+	}
+}
+
+// A person edits the project's task.md while the fork's finished task waits for its merge. The
+// merge replaced that file with the fork's copy. An edit that leaves the checklist as the fork
+// finished it now lands with the task.
+func TestLandKeepsATaskEditMadeDuringReview(t *testing.T) {
+	h := newTaskHandoff(t)
+	h.finish()
+	candidate := h.review()
+	h.edit(h.projectFile(), "**Approach:** download the packages.", hostApproach)
+	if err := CheckForkCandidateTaskFiles(h.repo, candidate); err != nil {
+		t.Fatal(err)
+	}
+	finalize := func() {
+		t.Helper()
+		if err := FinalizeForkCandidateTask(h.repo, candidate, candidate.Assignments[0]); err != nil {
+			t.Fatal(err)
+		}
+		landed, ok := mustCurrentTask(t, h.root, "host")
+		if !ok || landed.State != StateDone {
+			t.Fatalf("landed task = %+v, ok=%v", landed, ok)
+		}
+		if text := h.read(h.projectFile()); !strings.Contains(text, hostApproach) || !strings.Contains(text, "- [x] write the docs") {
+			t.Fatalf("landed task.md lost the person's edit or the fork's tick:\n%s", text)
+		}
+	}
+	finalize()
+	finalize() // a land replayed after a crash decides the same, with the owner record gone
+}
+
+// The edit changed the checklist: the landed file would no longer show what the completion was
+// checked against, and the fork's copy cannot change after its review. The land stops before
+// anything lands, names both files, and changes neither; it goes on once the project's checklist is
+// the fork's again, with the person's other text kept.
+func TestLandStopsOnAChecklistEditedDuringReview(t *testing.T) {
+	for name, edit := range map[string][2]string{
+		"unticked":      {"- [x] write the docs", "- [ ] write the docs"},
+		"reworded":      {"- [x] write the docs", "- [x] write the handbook"},
+		"subtask added": {"- [x] write the docs", "- [x] write the docs\n- [ ] translate them"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newTaskHandoff(t)
+			h.finish()
+			candidate := h.review()
+			h.edit(h.projectFile(), "**Approach:** download the packages.", hostApproach)
+			h.edit(h.projectFile(), edit[0], edit[1])
+			project, fork := h.projectFile(), h.forkFile()
+			before, forkBefore := h.read(project), h.read(fork)
+			var differs *TaskChecklistDiffersError
+			err := CheckForkCandidateTaskFiles(h.repo, candidate)
+			if !errors.As(err, &differs) || differs.Project != project || differs.Fork != fork ||
+				!strings.Contains(err.Error(), project) || !strings.Contains(err.Error(), fork) {
+				t.Fatalf("land check = %v; want a TaskChecklistDiffersError naming %s and %s", err, project, fork)
+			}
+			// An edit made after the check meets the same rule where the task file is written.
+			if err := FinalizeForkCandidateTask(h.repo, candidate, candidate.Assignments[0]); !errors.As(err, &differs) {
+				t.Fatalf("finalize = %v; want a TaskChecklistDiffersError", err)
+			}
+			if current, _ := mustCurrentTask(t, h.root, "host"); current.State == StateDone {
+				t.Fatal("the task landed over a changed checklist")
+			}
+			if h.read(project) != before || h.read(fork) != forkBefore {
+				t.Fatalf("the stop changed a file:\nproject:\n%s\nfork:\n%s", h.read(project), h.read(fork))
+			}
+			h.edit(project, edit[1], edit[0])
+			if err := CheckForkCandidateTaskFiles(h.repo, candidate); err != nil {
+				t.Fatal(err)
+			}
+			if err := FinalizeForkCandidateTask(h.repo, candidate, candidate.Assignments[0]); err != nil {
+				t.Fatal(err)
+			}
+			if landed := h.read(h.projectFile()); !strings.Contains(landed, hostApproach) || !strings.Contains(landed, "- [x] write the docs") {
+				t.Fatalf("landed task.md:\n%s", landed)
+			}
+		})
+	}
+}
+
+// A person edits the project's task.md while the fork's agent still works, and the agent finishes.
+// The hand-back of the finished task replaced the project's file. It now keeps the person's text
+// and names both files, since the project's checklist is not the one the fork ticked; the fork's
+// copy stays what the completion is checked against, and the land waits for the project's checklist.
+func TestFinishedForkTaskKeepsATaskEditMadeWhileTheForkWorked(t *testing.T) {
 	h := newTaskHandoff(t)
 	h.edit(h.projectFile(), "**Approach:** download the packages.", hostApproach)
-	h.edit(h.forkFile(), "- [ ] write the docs", "- [x] write the docs")
-	projection, err := os.OpenRoot(h.owner.Projection)
-	if err != nil {
+	handed := h.finish()
+	project, fork := h.projectFile(), h.forkFile()
+	if text := h.read(project); !strings.Contains(text, hostApproach) {
+		t.Fatalf("the hand-back of the finished task dropped the person's edit:\n%s", text)
+	}
+	if d := handed.TaskCopiesDiffer; d == nil || d.ID != "host" || d.Project != project || d.Fork != fork {
+		t.Fatalf("hand-back named %+v; want the project's %s and the fork's %s", d, project, fork)
+	}
+	candidate := h.review() // the review reads the fork's copy, whose checklist is ticked
+	var differs *TaskChecklistDiffersError
+	if err := CheckForkCandidateTaskFiles(h.repo, candidate); !errors.As(err, &differs) {
+		t.Fatalf("land check = %v; want a TaskChecklistDiffersError", err)
+	}
+	h.edit(project, "- [ ] write the docs", "- [x] write the docs")
+	if err := CheckForkCandidateTaskFiles(h.repo, candidate); err != nil {
 		t.Fatal(err)
 	}
-	defer projection.Close()
-	if err := moveProjectedTask(projection, StateInProgress, StateDone, "host"); err != nil {
+	if err := FinalizeForkCandidateTask(h.repo, candidate, candidate.Assignments[0]); err != nil {
 		t.Fatal(err)
 	}
-	h.accept()
-	if project := h.read(h.projectFile()); strings.Contains(project, hostApproach) || !strings.Contains(project, "- [x] write the docs") {
-		t.Fatalf("project task.md of the finished task:\n%s", project)
+	if landed := h.read(h.projectFile()); !strings.Contains(landed, hostApproach) || !strings.Contains(landed, "- [x] write the docs") {
+		t.Fatalf("landed task.md:\n%s", landed)
 	}
 }
 

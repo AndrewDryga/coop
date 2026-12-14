@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -29,17 +30,61 @@ func taskTextDigest(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// withNeedsHostOf returns content with the needs_host line of from, and with none when from has none.
-func withNeedsHostOf(content, from string) string {
+// withFieldOf returns content with the frontmatter line key of from, and with none when from has none.
+func withFieldOf(content, from, key string) string {
 	value := ""
 	lines, _, _ := frontmatterLines(from)
 	for _, line := range lines {
-		if k, v, found := strings.Cut(strings.TrimSpace(line), ":"); found && strings.TrimSpace(k) == needsHostField {
+		if k, v, found := strings.Cut(strings.TrimSpace(line), ":"); found && strings.TrimSpace(k) == key {
 			value = strings.TrimSpace(v)
 			break
 		}
 	}
-	return withFrontmatterField(content, needsHostField, value)
+	return withFrontmatterField(content, key, value)
+}
+
+// withNeedsHostOf returns content with the needs_host line of from, and with none when from has none.
+func withNeedsHostOf(content, from string) string {
+	return withFieldOf(content, from, needsHostField)
+}
+
+// sameChecklist reports whether two task.md files hold the same subtasks with the same ticks.
+func sameChecklist(a, b []byte) bool {
+	_, bodyA := SplitFrontmatter(string(a))
+	_, bodyB := SplitFrontmatter(string(b))
+	doneA, labelsA := scanSubtasks(bodyA)
+	doneB, labelsB := scanSubtasks(bodyB)
+	return slices.Equal(doneA, doneB) && slices.Equal(labelsA, labelsB)
+}
+
+// TaskChecklistDiffersError stops a finished fork task from landing while the project's task.md,
+// which a person edited while the task waited for review, holds another checklist than the fork's
+// copy. The copy's ticked checklist is what the completion was checked against, and the copy cannot
+// change after its review, so the project's file is the one to edit. Both files stay as they are.
+type TaskChecklistDiffersError struct {
+	ID            string
+	Project, Fork string // the two task.md files
+}
+
+func (e *TaskChecklistDiffersError) Error() string {
+	return fmt.Sprintf("task %s: task.md changed in the project (%s) and its checklist is not the one the fork finished (%s); make the checklist lines in the project's file the same as in the fork's copy, then merge again",
+		e.ID, e.Project, e.Fork)
+}
+
+// landKeepsProjectTaskText decides what the project's task.md of a finished fork task holds once the
+// task lands. project and fork are the two files' bytes, and the error names their paths. Without a
+// person's edit the fork's file lands. An edit that leaves the checklist as the fork finished it is
+// kept: the completion was checked against those ticks, and the landed file still shows them. Any
+// other edit stops the land. The rule needs no record of an earlier text, so replaying a land that
+// stopped halfway decides the same.
+func landKeepsProjectTaskText(id, projectPath, forkPath string, project, fork []byte) (bool, error) {
+	switch {
+	case taskTextDigest(project) == taskTextDigest(fork):
+		return false, nil
+	case sameChecklist(project, fork):
+		return true, nil
+	}
+	return false, &TaskChecklistDiffersError{ID: id, Project: projectPath, Fork: forkPath}
 }
 
 // projectTaskTextChanged reports whether the project's task.md holds text its fork's copy lacks:
@@ -56,7 +101,9 @@ func projectTaskTextChanged(base string, project, fork []byte) (changed, onlyPro
 }
 
 // TaskCopiesDifferError stops a fork from resuming a task whose task.md changed both in the project
-// and in the fork's copy since the two last matched. Both files stay as they are.
+// and in the fork's copy since the two last matched. Both files stay as they are. A hand-back that
+// kept the project's file names the same two files in ProjectionResult.TaskCopiesDiffer, and does
+// not stop.
 type TaskCopiesDifferError struct {
 	ID            string
 	Project, Fork string // the two task.md files

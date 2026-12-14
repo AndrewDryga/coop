@@ -137,3 +137,64 @@ func TestForkHostHandoffNamesBothTaskFilesAndKeepsProjectEdits(t *testing.T) {
 		t.Errorf("fork with a missing copy, %d passes:\n%s", passes, out)
 	}
 }
+
+// A person edits the project's task.md while the fork's agent changes its copy in the same pass.
+// The hand-back kept the project's file and said nothing, so the person learned of the two files
+// only when the next run refused to resume. The hand-back now names both, as that refusal does.
+func TestForkHandBackNamesBothTaskFilesWhenBothChanged(t *testing.T) {
+	const id = "2026-12-14-fork-hand-back-two-edits"
+	repo := initRepo(t)
+	ignoreTheQueue(t, repo)
+	queue := filepath.Join(repo, ".agent", "tasks")
+	seedForkDecisionTask(t, repo, id)
+	ws, identity := setUpForkForDecision(t, repo, "docs")
+	a := forkNetworkPreflightApp(t, repo)
+
+	edit := func(path, old, new string) {
+		t.Helper()
+		body, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(body), old) {
+			t.Fatalf("%s does not hold %q (%v):\n%s", path, old, err, body)
+		}
+		if err := os.WriteFile(path, []byte(strings.Replace(string(body), old, new, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	passes := 0
+	a.forkLoopRun = func(spec loop.RunSpec) (int, error) {
+		passes++
+		project, _, err := tasks.ForkTaskFiles(repo, queue, id)
+		if err != nil {
+			t.Error(err)
+		}
+		edit(project, "- [ ] Do the work\n", "- [ ] Do the work\n\nUse the cached packages.\n")
+		edit(filepath.Join(spec.Repo, spec.Queues[0], tasks.StateInProgress, id, "task.md"), "- [ ] Do the work", "- [x] Do the work")
+		return 1, nil // the pass stops without finishing the task
+	}
+	code, out, err := runForkLoopAs(t, a, repo, ws, identity, false)
+	if err != nil || code != 1 || passes != 1 {
+		t.Fatalf("pass = (%d, %v), %d passes\n%s", code, err, passes, out)
+	}
+	project, fork, err := tasks.ForkTaskFiles(repo, queue, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{"Project task: " + project, "Fork copy:    " + fork, "Make the two files the same."}
+	for _, want := range append([]string{"Fork docs handed back " + id + ": task.md changed in the project and in the fork."}, paths...) {
+		if !strings.Contains(out, want) {
+			t.Errorf("hand-back output lacks %q:\n%s", want, out)
+		}
+	}
+	if body, _ := os.ReadFile(project); !strings.Contains(string(body), "Use the cached packages.") {
+		t.Fatalf("the hand-back dropped the person's edit:\n%s", body)
+	}
+	code, out, err = runForkLoopAs(t, a, repo, ws, identity, false)
+	if err != nil || code != 1 || passes != 1 {
+		t.Fatalf("resume = (%d, %v), %d passes\n%s", code, err, passes, out)
+	}
+	for _, want := range append([]string{"Fork docs cannot resume " + id + ": task.md changed in the project and in the fork."}, paths...) {
+		if !strings.Contains(out, want) {
+			t.Errorf("resume output lacks %q:\n%s", want, out)
+		}
+	}
+}

@@ -270,9 +270,16 @@ Run the host check in the fork's workspace and write the results in either file.
 `coop tasks resume <id>` removes `needs_host` from both files and prints both paths. When the fork
 resumes, text you changed only in the project's file is
 copied into the fork's copy, and the fork says so. If the text of both files changed in different
-ways, the fork starts no box and names both files: make them the same, then run it again. A newer
+ways, the fork starts no box and names both files: make them the same, then run it again. The fork
+prints the same two paths when it hands the task back with both files changed. A newer
 reason in the fork's copy stays when you remove only the project's line by hand. Other files, such as a
 log under `artifacts/`, go in the fork's copy of the task folder, next to its `task.md`.
+
+The `rank` line is always the project's: the order you set with `coop tasks edit` stays when the fork
+hands the task back. When the fork finishes the task, text you changed in the project's file stays
+too. `coop fork merge` keeps it if the checklist in the project's file is the one the fork ticked.
+If the checklist differs, the merge lands nothing and names both files: make the checklist lines in
+the project's file the same as in the fork's copy, then merge again.
 
 ## Exit codes
 

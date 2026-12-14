@@ -50,6 +50,11 @@ type ProjectionResult struct {
 	Item   Item
 	State  string
 	Digest string
+	// TaskCopiesDiffer is set by a hand-back that kept the project's task.md because a person's edit
+	// to it and the fork's copy cannot both stand: an unfinished task whose two files changed
+	// differently, which stops the fork's next resume, or a finished one whose project file holds
+	// another checklist than the fork finished, which stops the land.
+	TaskCopiesDiffer *TaskCopiesDifferError
 }
 
 func boundedRegular(path string) (os.FileInfo, error) {
@@ -1152,7 +1157,8 @@ func checkProjectionTopLevel(entries []os.DirEntry, shown string, completed bool
 
 // syncProjectionTree copies the captured fork copy src into the project's task folder dst. shown is
 // the fork's own task folder that src was captured from. keepProjectText leaves the project's
-// task.md as it is but for its needs_host line, which becomes the fork's.
+// task.md as it is but for its needs_host line, which becomes the fork's. Without it the project's
+// task.md becomes the fork's, but for its rank line, which stays the project's.
 func syncProjectionTree(src, dst, shown string, completed, keepProjectText bool) error {
 	entries, err := os.ReadDir(src)
 	if err != nil {
@@ -1202,7 +1208,7 @@ func syncProjectionTree(src, dst, shown string, completed, keepProjectText bool)
 			if keepProjectText {
 				err = syncProjectionHostWait(src, dst)
 			} else {
-				err = replaceProjectionFile(from, to)
+				err = syncProjectionTaskFile(src, dst)
 			}
 		default:
 			err = replaceProjectionFile(from, to)
@@ -1228,6 +1234,42 @@ func syncProjectionTree(src, dst, shown string, completed, keepProjectText bool)
 		}
 	}
 	return nil
+}
+
+// syncProjectionTaskFile copies the fork's task.md into the project's task folder dst and keeps the
+// project's rank line. The rank is the task's place in the project's queue: a person sets it with
+// coop tasks edit, and reordering another task renumbers it, both in the project's file alone. The
+// fork's copy holds the rank from when the fork took the task, so copying it undid the reordering.
+func syncProjectionTaskFile(src, dst string) error {
+	plain := func() error {
+		return replaceProjectionFile(filepath.Join(src, "task.md"), filepath.Join(dst, "task.md"))
+	}
+	copied, _, err := openProjectionRoot(src)
+	if err != nil {
+		return err
+	}
+	defer copied.Close()
+	fork, err := ReadTaskMetadataFile(copied, "task.md")
+	if err != nil {
+		return err
+	}
+	project, err := OpenTaskMetadataRoot(dst)
+	if err != nil {
+		return err
+	}
+	defer project.Close()
+	current, exists, err := readOptionalTaskMetadataFile(project, "task.md")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return plain() // no project file, so no rank of its own
+	}
+	updated := withFieldOf(string(fork), string(current), rankField)
+	if updated == string(fork) {
+		return plain()
+	}
+	return AtomicWriteTaskFile(project, "task.md", []byte(updated))
 }
 
 // syncProjectionHostWait gives the project's task.md in dst the needs_host line of the fork's copy
@@ -1648,20 +1690,29 @@ func acceptForkProjectionLocked(authorityRepo, root, id string, expected ForkTas
 	if err != nil {
 		return ProjectionResult{}, err
 	}
-	// A person may have edited the project's task.md while the fork held the task. A finished task's
-	// file is the record of its ticked checklist and is replaced; otherwise text the fork's copy lacks
-	// stays in the project's file, and the fork's next resume copies it or stops on it.
+	// A person may have edited the project's task.md while the fork held the task. Text the fork's
+	// copy lacks stays in the project's file. For an unfinished task the fork's next resume copies it
+	// or stops on it. A finished task's copy holds the ticked checklist the completion was checked
+	// against, so the land keeps the project's text only with that same checklist, and stops otherwise
+	// (landKeepsProjectTaskText).
 	forkText, err := readTaskFile(snapshot)
 	if err != nil {
 		return ProjectionResult{}, err
 	}
-	keepProjectText := false
-	if result.State != StateDone {
-		projectText, err := readTaskFile(canonical.Dir)
-		if err != nil {
-			return ProjectionResult{}, err
+	projectText, err := readTaskFile(canonical.Dir)
+	if err != nil {
+		return ProjectionResult{}, err
+	}
+	keepProjectText, onlyProject := projectTaskTextChanged(record.Fork.TaskTextDigest, projectText, forkText)
+	cannotBothStand := keepProjectText && !onlyProject
+	if result.State == StateDone {
+		cannotBothStand = keepProjectText && !sameChecklist(projectText, forkText)
+	}
+	if cannotBothStand {
+		// The fork's file by the path the resume names it (resumeProjectedTaskFile).
+		result.TaskCopiesDiffer = &TaskCopiesDifferError{
+			ID: id, Project: filepath.Join(canonical.Dir, "task.md"), Fork: filepath.Join(expected.Projection, result.State, id, "task.md"),
 		}
-		keepProjectText, _ = projectTaskTextChanged(record.Fork.TaskTextDigest, projectText, forkText)
 	}
 	if err := syncProjectionTree(snapshot, canonical.Dir, filepath.Join(queue, result.State, id), result.State == StateDone, keepProjectText); err != nil {
 		return ProjectionResult{}, err

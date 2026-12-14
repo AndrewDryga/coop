@@ -46,11 +46,15 @@ digest; a newer unaccepted handoff survives. Text the person changed only in the
 is copied into the projection at the resume (`resumeProjectedTaskFile`, internal/tasks/projection.go),
 which keeps the projection's own marker; before that fix the copy never got it and the next
 hand-back replaced the canonical file. Text changed differently in both stops the resume with
-`TaskCopiesDifferError`, both files untouched. An assignment paused before Coop recorded
+`TaskCopiesDifferError`, both files untouched; the hand-back that found them so already printed the
+same two paths (`printForkTaskCopiesDiffer`, from `ProjectionResult.TaskCopiesDiffer`). An assignment paused before Coop recorded
 `TaskTextDigest` takes the accepted copy's text as the base. Those writes use the already-open
 projection/task handles, never the path returned by validation.
 
 ## Changelog
+- 2026-12-14 — a hand-back with both task.md files changed prints both paths (task
+  2026-12-14-keep-a-person-s-task-md-edits-and-queue-order-wh). Verified against projection.go and
+  fork_cmd.go.
 - 2026-12-14 — `coop tasks resume <id>` clears the marker in the project's file and a fork's copy
   under the task's locks; the loop's and fork's host-wait rows name it (task
   2026-12-13-file-a-full-setup-task-for-a-project-coop-has-no). Verified against host_resume.go,
