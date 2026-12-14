@@ -401,8 +401,10 @@ until you save the secret again, or remove it from `box.secrets` and run `coop a
 
 In filtered and open runs, co:op's broker reads every request the box sends to a host listed in
 `box.secrets`. Clients reach the broker in two ways: the box's `/etc/hosts` points each exact host
-at it, and clients that use the box's `HTTPS_PROXY` are sent there too. co:op adds the run's
-certificate to the box's system certificate list and points Python's `requests` at it.
+at it, and clients that use the box's `HTTPS_PROXY` are sent there too. `NO_PROXY` lists
+`localhost` and the services in the project's `compose.yaml`, so the box reaches those directly.
+co:op adds the run's certificate to the box's system certificate list and points Python's
+`requests` at it.
 
 - If a request carries the fake value in a header and a line approves it, the broker sends it
   with the real value. In the `Authorization` header, the broker also replaces a fake value inside

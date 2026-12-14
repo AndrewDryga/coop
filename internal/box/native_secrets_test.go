@@ -403,3 +403,29 @@ func TestGitHubCredentialHelperHandsGitTheDecoyNeverTheValue(t *testing.T) {
 		t.Fatalf("git credential fill = %q; want the decoy and never the value", out)
 	}
 }
+
+// A box whose proxy brokers credentials reaches the project's Compose services directly: their
+// names join NO_PROXY, and a name that is no host name stays out of it.
+func TestNativeProxySkipsComposeServices(t *testing.T) {
+	compose := filepath.Join(t.TempDir(), "compose.yaml")
+	data := "services:\n  gcs:\n    image: x\n  db:\n    image: x\n  \"bad,name\":\n    image: x\n"
+	if err := os.WriteFile(compose, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := composeServiceNames(compose); !slices.Equal(got, []string{"db", "gcs"}) {
+		t.Fatalf("service names = %q", got)
+	}
+	if got := composeServiceNames(filepath.Join(t.TempDir(), "missing.yaml")); got != nil {
+		t.Fatalf("a missing file named services %q", got)
+	}
+	run := &nativeRun{services: composeServiceNames(compose)}
+	args, err := run.agentArgs(compositionArtifactOps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"NO_PROXY=localhost,127.0.0.1,::1,db,gcs", "no_proxy=localhost,127.0.0.1,::1,db,gcs"} {
+		if !slices.Contains(args, want) {
+			t.Errorf("box args %q lack %s", args, want)
+		}
+	}
+}

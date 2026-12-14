@@ -1782,6 +1782,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			tmpFiles = append(tmpFiles, clean)
 			envFile = clean
 		}
+		if composeFile != "" {
+			spec.native.services = composeServiceNames(composeFile)
+		}
 		nativeArgs, err := spec.native.agentArgs(artifacts)
 		if err != nil {
 			return -1, err
