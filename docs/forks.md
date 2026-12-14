@@ -456,6 +456,12 @@ files stay unchanged, and co:op always removes the temporary copy. You can combi
 `--stat` or `--tool`, but not with `--open`, because an editor can return before you close its
 window.
 
+When the rebase of a fork's reviewed commits conflicts, the review prints the same next step as a
+refused merge, and `coop fork ls` shows the fork as `conflicts with your branch`. See
+[When forks conflict](#when-forks-conflict). co:op knows that conflict only for the commits the
+review rebased. After your branch or the fork gets a new commit, `coop fork ls` shows the fork as
+it did before the review, and the next review or merge checks it again.
+
 To review in your editor's source control panel, run `coop fork open <name>`. co:op opens the fork's
 folder with the first of these that is set:
 

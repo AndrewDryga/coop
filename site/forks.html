@@ -584,6 +584,11 @@ exits 1 when the checks fail or the rebase conflicts. Your repo&#39;s and the fo
 files stay unchanged, and co:op always removes the temporary copy. You can combine <code>--gate</code> with
 <code>--stat</code> or <code>--tool</code>, but not with <code>--open</code>, because an editor can return before you close its
 window.</p>
+<p>When the rebase of a fork&#39;s reviewed commits conflicts, the review prints the same next step as a
+refused merge, and <code>coop fork ls</code> shows the fork as <code>conflicts with your branch</code>. See
+<a href="#when-forks-conflict">When forks conflict</a>. co:op knows that conflict only for the commits the
+review rebased. After your branch or the fork gets a new commit, <code>coop fork ls</code> shows the fork as
+it did before the review, and the next review or merge checks it again.</p>
 <p>To review in your editor&#39;s source control panel, run <code>coop fork open &lt;name&gt;</code>. co:op opens the fork&#39;s
 folder with the first of these that is set:</p>
 <ol>

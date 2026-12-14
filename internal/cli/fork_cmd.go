@@ -1749,6 +1749,19 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 				// The branch already has a task's commit: no rebase keeps it, so no agent runs.
 				return 1, forkctl.SkippedCommitError(ws, name, candidate, rebase, nil, " No agent ran, and nothing was reviewed or merged.", head != candidate.Head)
 			} else if requested && forkctl.CheckRebase(ws, name, rebase.Onto) == forkctl.RebaseUnfinished {
+				// A gated review found this conflict, for the commits the fork and the parent were on
+				// then. The rebase pass moves the fork's branch, so the request is first made a conflict
+				// request, which succeeds only while both are still on those commits.
+				if rebase.Cause == tasks.RebaseCauseReviewConflict {
+					confirmed, err := tasks.ConfirmForkReviewConflict(repo, candidate)
+					if err != nil {
+						return 1, err
+					}
+					if !confirmed {
+						continue // one of them moved since the read above: read the fork's state again
+					}
+					rebase.Cause = tasks.RebaseCauseConflict
+				}
 				if code, err := a.rebaseForkCandidate(repo, ws, name, candidate, rebase, passSpec); err != nil || code != 0 {
 					return code, err
 				}

@@ -2,8 +2,8 @@
 name: fork-candidate-review-rounds
 description: immutable reviewed fork snapshots, the replayable current manifest, fresh candidate-wide signoff, and zero-ahead merge bookkeeping
 subsystem: fork
-sources: [internal/forkctl/candidate_drift.go, internal/tasks/candidate.go, internal/tasks/fork_feedback.go, internal/tasks/candidate_rounds.go, internal/tasks/candidate_rework.go, internal/tasks/projection.go, internal/cli/fork_cmd.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/loop/prompts.go, internal/loop/rebase.go, internal/tasks/candidate_rebase.go, internal/tasks/candidate_merges.go, internal/forkctl/candidate_merges.go, internal/forkctl/land_check.go, internal/loop/headcause.go, internal/forkctl/status.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_commands.go, internal/cli/fork_loop_report.go, internal/forkspace/gitcommand.go]
-updated: 2026-12-13
+sources: [internal/forkctl/candidate_drift.go, internal/tasks/candidate.go, internal/tasks/fork_feedback.go, internal/tasks/candidate_rounds.go, internal/tasks/candidate_rework.go, internal/tasks/projection.go, internal/cli/fork_cmd.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/loop/prompts.go, internal/loop/rebase.go, internal/tasks/candidate_rebase.go, internal/tasks/candidate_merges.go, internal/forkctl/candidate_merges.go, internal/forkctl/land_check.go, internal/loop/headcause.go, internal/forkctl/status.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_commands.go, internal/cli/fork_loop_report.go, internal/forkspace/gitcommand.go, internal/forkctl/review.go]
+updated: 2026-12-14
 ---
 
 A task fork's land authority is one exact candidate ID, HEAD, tree, assignment set and projection
@@ -64,7 +64,14 @@ a conflict's git hints never reach the terminal (`gitSignQuiet`). A conflict als
 request (`<name>.<generation>.candidate-rebase.json` beside the manifest, version 1: the active
 candidate ID, the exact parent commit `onto` and the branch the merge used; host-written only,
 internal/tasks/candidate_rebase.go), and the refusal names `coop fork <name> --loop`; a later
-conflicting merge replaces it. The loop, seeing the request and a rebase not finished
+conflicting merge replaces it. `coop fork review --gate` writes the same request when its temporary
+rebase conflicts (`forkctl.recordReviewConflict`, cause `review-conflict`): only for the active
+candidate with the fork on its reviewed commit, and never over an open request. No merge refused
+those commits, so `openForkCandidateRebase` reads it as none unless the fork is on the reviewed
+commit and the parent's HEAD and the named branch are both on `onto` (`reviewConflictHolds`); the
+fence admits nothing by it. The loop turns it into a plain conflict request under the lifecycle lock
+(`ConfirmForkReviewConflict`) right before its rebase pass, which is what lets the pass move the
+fork's branch. The loop, seeing the request and a rebase not finished
 (`forkctl.CheckRebase`: own branch, clean, no rebase state, builds on `onto` with commits of its
 own), first moves `onto` to where that branch is now (`RefreshForkCandidateRebase`, under the
 lifecycle lock), fetches it into the fork and runs one task-less write pass (`loop.RunSpec.Rebase`,
@@ -229,6 +236,9 @@ rebase is in progress (mid-rebase HEAD is detached, so a reset would leave the b
 reflog keeps.
 
 ## Changelog
+- 2026-12-14 — a gated review that found a conflict told nobody: only a refused merge wrote the
+  rebase request, so ls and the loop still said "ready to merge". The review now writes it with the
+  `review-conflict` cause, valid only for the exact fork and parent commits it rebased.
 - 2026-12-13 — a fork loop in a shallow checkout made the fork, assigned the task and, detached,
   printed "Started fork" before its worker refused the history; `forkCreate` now refuses first
   (task 2026-12-13-reject-shallow-forks-before-assigning-work-or-an).

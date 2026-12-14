@@ -390,8 +390,9 @@ func listTaskIDs(ids []string) string {
 	return strings.Join(ids[:3], ", ") + fmt.Sprintf(" and %d more", len(ids)-3)
 }
 
-// forkNeedsRebase says whether the fork's last merge left an open request for its loop to rebase the
-// reviewed commits and review them again (a conflict, or a change that would land changed). Its merge
+// forkNeedsRebase says whether the fork's last merge, or a gated review, left an open request for its
+// loop to rebase the reviewed commits and review them again (a conflict, or a change that would land
+// changed). Its merge
 // refuses until then, so a refusal that names merge as the way on sends the person in a circle. An
 // isolated fork's record is no such request (no agent may rebase it), and one the merge alone can
 // explain (a skipped task commit, a merge commit) leaves merge as the way on.
@@ -401,7 +402,7 @@ func forkNeedsRebase(repo, name string) bool {
 		return false
 	}
 	rebase, requested, err := tasks.ReadForkCandidateRebase(repo, identity)
-	return err == nil && requested && (rebase.Cause == tasks.RebaseCauseConflict || rebase.Cause == tasks.RebaseCauseChanged)
+	return err == nil && requested && (rebase.Cause == tasks.RebaseCauseConflict || rebase.Cause == tasks.RebaseCauseChanged || rebase.Cause == tasks.RebaseCauseReviewConflict)
 }
 
 // ForkCancelled turns a declined confirmation into the plain sentence a person expects, and refuses
