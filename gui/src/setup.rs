@@ -64,6 +64,8 @@ pub struct Instructions {
     pub reason: String,
     /// The section, for a person who adds it by hand.
     pub text: String,
+    /// The file holds an unedited section from another Coop version: the offer replaces it.
+    pub update: bool,
 }
 
 /// One tool of a detected language, as `coop init --check-tools` found it in the box.
@@ -212,6 +214,7 @@ pub fn parse_plan(v: &Value) -> Option<Plan> {
             selected: i["selected"].as_bool().unwrap_or(false),
             reason: text(&i["reason"]),
             text: text(&i["text"]),
+            update: i["replaces"].as_str().is_some_and(|old| !old.is_empty()),
         }),
         notices: v["notices"]
             .as_array()
@@ -617,6 +620,10 @@ mod tests {
         v["choices"]["instructions"] =
             json!({"path": "AGENTS.md", "available": true, "selected": false, "option": "--add-instructions", "text": "<!-- start -->\n"});
         let offer = parse_plan(&v).unwrap().instructions.unwrap();
+        assert!(!offer.update);
+        v["choices"]["instructions"]["replaces"] = json!("<!-- old -->");
+        assert!(parse_plan(&v).unwrap().instructions.unwrap().update);
+        v["choices"]["instructions"].as_object_mut().unwrap().remove("replaces");
         assert_eq!((offer.available, offer.selected, offer.reason.as_str(), offer.text.as_str()), (true, false, "", "<!-- start -->\n"));
         v["choices"]["instructions"] =
             json!({"path": "AGENTS.md", "available": false, "selected": false, "reason": "AGENTS.md is a link.", "text": "t"});

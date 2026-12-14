@@ -408,10 +408,19 @@ fn instructions_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     let offer = s.plan.as_ref()?.instructions.as_ref()?;
     let lacks = "Agents read AGENTS.md first. Yours does not tell them about the task queue and one commit per task.";
     if s.choices.add_instructions || offer.selected {
-        let detail = "A marked section goes after your own text when the files are written. Your text stays as it is.";
+        let (title, detail) = match offer.update {
+            true => (
+                "Coop's instructions in AGENTS.md will be updated",
+                "The marked section is replaced when the files are written. Your text stays as it is.",
+            ),
+            false => (
+                "Coop's instructions will be added to AGENTS.md",
+                "A marked section goes after your own text when the files are written. Your text stays as it is.",
+            ),
+        };
         let undo = button("setup-keep-instructions", "Leave AGENTS.md as it is", false)
             .on_click(cx.listener(|this, _, _, cx| this.setup_add_instructions(false, cx)));
-        return Some(row(Mark::Todo, "Coop's instructions will be added to AGENTS.md", detail, vec![undo.into_any_element()]));
+        return Some(row(Mark::Todo, title, detail, vec![undo.into_any_element()]));
     }
     if !offer.available {
         let detail = format!("{lacks} {}", offer.reason);
@@ -420,10 +429,14 @@ fn instructions_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
             .on_click(cx.listener(|this, _, _, cx| this.copy_setup_instructions(cx)));
         return Some(row(Mark::Problem, "Your AGENTS.md lacks Coop's instructions", detail, vec![copy.into_any_element()]));
     }
-    let detail = format!("{lacks} Coop can add a marked section after your own text, which stays as it is.");
     let add = button("setup-add-instructions", "Show the change", false)
-        .tooltip(tip("Adds the section to the files below, where you can read it before anything is written."))
+        .tooltip(tip("Adds the change to the files below, where you can read it before anything is written."))
         .on_click(cx.listener(|this, _, _, cx| this.setup_add_instructions(true, cx)));
+    if offer.update {
+        let detail = "The section Coop added to your AGENTS.md is from another version. Coop can replace it. Your own text stays as it is.";
+        return Some(row(Mark::Todo, "Coop's instructions in AGENTS.md have a newer text", detail, vec![add.into_any_element()]));
+    }
+    let detail = format!("{lacks} Coop can add a marked section after your own text, which stays as it is.");
     Some(row(Mark::Todo, "Your AGENTS.md lacks Coop's instructions", detail, vec![add.into_any_element()]))
 }
 

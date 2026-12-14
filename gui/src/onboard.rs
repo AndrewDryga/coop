@@ -396,11 +396,11 @@ impl Shell {
                 plan.tools_question = Some(("Agents cannot build Go in this project's box".into(), detail.into()));
             }
             // A project that had its own AGENTS.md, which coop kept.
-            "instructions" | "instructions-added" | "instructions-refused" => {
+            "instructions" | "instructions-added" | "instructions-refused" | "instructions-update" => {
                 let why = "It already existed, so it lacks Coop's instructions for agents: the task queue and one commit per task. \
                            To see them and add them below your own text, run coop init --add-instructions.";
                 plan.notices.push(("Coop kept your AGENTS.md".into(), why.into()));
-                let section = "<!-- coop:instructions:start -->\n## BOOT\nOn a fresh start, read this file, then .agent/tasks/.\n\n\
+                let section = "<!-- coop:instructions:start sha256:5d41402a -->\n## BOOT\nOn a fresh start, read this file, then .agent/tasks/.\n\n\
                                ## The contract\nA task is a folder under .agent/tasks/. One implemented task is one commit.\n\
                                <!-- coop:instructions:end -->\n";
                 let own = "# acme-api\n\nRun make test before every commit.\nNever edit the generated files under api/gen/.\n";
@@ -411,6 +411,7 @@ impl Shell {
                         .then(|| "AGENTS.md is a link, and Coop edits only a regular file.".to_string())
                         .unwrap_or_default(),
                     text: section.into(),
+                    update: stage == "instructions-update",
                 });
                 plan.changes.retain(|c| c.path != "AGENTS.md" && c.path != "CLAUDE.md");
                 if stage == "instructions-added" {
