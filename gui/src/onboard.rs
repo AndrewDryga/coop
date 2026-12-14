@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui::{point, px, ClipboardItem, Context, Window};
 
 use crate::live;
-use crate::model::World;
+use crate::model::{self, World};
 use crate::setup::{self, Applied, Check, Choices, Plan, Runtime};
 use crate::ui::{Console, Mode, Page, Shell};
 
@@ -20,6 +20,8 @@ pub struct Setup {
     pub name: String,
     pub choices: Choices,
     pub plan: Option<Plan>,
+    /// The project had no Coop files when this page opened: finishing files its setup task.
+    pub fresh: bool,
     pub plan_error: Option<String>,
     pub planning: bool,
     pub check: Option<Check>,
@@ -90,12 +92,19 @@ pub enum Step {
 }
 
 impl Setup {
+    /// Finishing files the setup task: the project had no Coop files when the page opened, and
+    /// has them now. A project that had them is left without a default first task.
+    pub fn files_task(&self) -> bool {
+        self.fresh && self.plan.as_ref().is_some_and(|p| p.initialized)
+    }
+
     /// A setup that has read the plan and nothing else yet.
     fn new(plan: Plan, choices: Choices, opened: u64) -> Setup {
         Setup {
             dir: plan.root.clone(),
             name: folder_name(&plan.root),
             choices,
+            fresh: !plan.initialized,
             plan: Some(plan),
             plan_error: None,
             planning: false,
@@ -807,7 +816,7 @@ impl Shell {
         }
     }
 
-    /// The project joins the list and opens on its tasks. An empty queue offers a first one.
+    /// The project joins the list and opens on its tasks.
     pub fn setup_finish(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.setup.take() else { return };
         // The builds this page ran are done with: a tab of one that worked closes with the page.
@@ -827,6 +836,15 @@ impl Shell {
         self.live.poke.store(true, Ordering::Relaxed);
         self.set_scope(Some(s.name.clone()), None, cx);
         self.go(Page::Tasks, cx);
+        // A project that just got its first Coop files also gets the task that makes its own
+        // checks and its app run in the box. Nothing starts: the task's buttons start it.
+        if s.files_task() {
+            if self.mode == Mode::Demo {
+                self.say("Simulated: filed the setup task", cx);
+            } else {
+                self.run_quiet(s.dir.clone(), model::setup_task(), "Filed the setup task. It is in Todo.".into(), cx);
+            }
+        }
     }
 
     /// Leaves the setup page. Files already written stay; nothing else was changed.
@@ -840,26 +858,6 @@ impl Shell {
         let Some(dir) = self.setup.as_ref().map(|s| s.dir.clone()) else { return };
         cx.write_to_clipboard(ClipboardItem::new_string(setup::agent_prompt(&dir)));
         self.say("Copied. Paste it to a coding agent you already use.", cx);
-    }
-
-    /// Opens the new task form with a small first task that suits any project: it changes one
-    /// file, shows the whole path from a task to a reviewed change, and leaves instructions
-    /// every later agent reads.
-    pub fn suggest_first_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.creating {
-            return;
-        }
-        self.start_task(window, cx);
-        let texts = [
-            "Describe how to build, test and run this project in AGENTS.md",
-            "Agents working here read AGENTS.md first. It does not yet say how this project is built, tested and run, so each agent has to work that out again.",
-            "AGENTS.md has a short section with the exact commands to install dependencies, build, run the tests and start the project, each checked by running it. Nothing else in the repository changes.",
-            "Read the README, the build files and the CI configuration. Run each command before writing it down, and say plainly which ones could not be run in the sandbox.",
-        ];
-        for (field, text) in self.create_inputs.clone().iter().zip(texts) {
-            field.update(cx, |i, cx| i.set_text(text, cx));
-        }
-        cx.notify();
     }
 
     /// Shows the simulated project in this window. The real sources idle while it is shown.

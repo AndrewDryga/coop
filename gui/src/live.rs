@@ -3746,7 +3746,8 @@ mod tests {
         assert_eq!(other, "coop · Coop could not list this project's containers: permission denied");
         assert_eq!(plain_problem("coop", "tasks: unreadable"), "coop · tasks: unreadable");
         let gone = plain_problem("soak", "execution exec_1: no task in the queue matches 2026-12-13-heartbeat-3");
-        assert!(gone.starts_with("soak · A box is working on task 2026-12-13-heartbeat-3, and the queue does not hold that task."), "{gone}");
+        let said = "soak · A box is working on task 2026-12-13-heartbeat-3, and the queue does not hold that task.";
+        assert!(gone.starts_with(said), "{gone}");
         assert!(gone.ends_with("(execution exec_1)"), "{gone}");
         let twice = plain_problem("soak", "execution exec_1: 2 tasks in the queue match heartbeat");
         assert!(twice.contains("task heartbeat, and the queue holds it 2 times") && twice.ends_with("(execution exec_1)"), "{twice}");

@@ -1612,6 +1612,47 @@ pub fn correction_task(sha: &str, subject: &str, closed: &str, comments: &[Comme
     argv
 }
 
+/// The task a project gets when Coop's files were just written into it for the first time, as the
+/// arguments of `coop tasks add`. The defaults make a box that starts; this task makes the
+/// project's own checks and its app run in it. The agent that takes it has seen nothing else.
+pub fn setup_task() -> Vec<String> {
+    let mut argv: Vec<String> =
+        ["coop", "tasks", "add", "Set this project up so its checks and its app run in the box"].map(String::from).to_vec();
+    let mut add = |flag: &str, text: &str| argv.extend([flag.to_string(), text.to_string()]);
+    add(
+        "--context",
+        "Coop's files were just written into this project with defaults. The project's own tests and checks may not run in the box yet, \
+         its services are not defined, and its app was never started there.",
+    );
+    add("--acceptance", "The project's own check command passes in the box.");
+    add("--acceptance", "Every service the tests or the app need is defined in the project's Compose file and starts.");
+    add(
+        "--acceptance",
+        "A web app starts on a `serve:` port and one screenshot of it is in this task's `screenshots/`. A project with no web app says so.",
+    );
+    add("--acceptance", "This task's log lists each command that ran with its result, and each one that could not run and why.");
+    add(
+        "--acceptance",
+        "Not done: a check that was only read and never run; a service left out because it needed a network rule; \
+         closing while the box still lacks a tool the checks need.",
+    );
+    add(
+        "--approach",
+        "Work in rounds. Each round ends in a commit, or in a wait for the host: when the box must be rebuilt or network rules approved \
+         before anything more can run, record what is needed as `needs_host` with `tasks_update_state` and stop.",
+    );
+    add("--approach", "Fix what fails in the setup files, not in the project's code.");
+    add(
+        "--subtask",
+        "Read the README, the build files and the CI configuration; write `.tool-versions`, the box Dockerfile, the Compose file, \
+         and `serve:`, `checks:` and `box.egress_rules` in `.agent/project.yaml`; commit them",
+    );
+    add("--subtask", "In the rebuilt box, run the project's install, build, tests and checks until they pass");
+    add("--subtask", "Start the app on its `serve:` port, install Chromium with `npx playwright install chromium`, and save a screenshot");
+    add("--subtask", "Write the commands that work into AGENTS.md");
+    argv
+}
+
 /// Review comments on a fork that is not merged, as one message for the
 /// agent that works in that fork.
 /// How the agent answers a review: one line per comment, which the window puts under that
@@ -3343,6 +3384,27 @@ fn worktrees_share_shipping_totals_but_abbreviations_are_project_local() {
 
 #[cfg(test)]
 mod preset_tests {
+    /// `coop tasks add` refuses text options unless context, acceptance and approach are all there,
+    /// and takes each as one flag followed by one line of text.
+    #[test]
+    fn the_setup_task_is_a_whole_coop_tasks_add_command() {
+        let argv = super::setup_task();
+        assert_eq!(argv[..3], ["coop", "tasks", "add"]);
+        let options = &argv[4..];
+        assert_eq!(options.len() % 2, 0);
+        for pair in options.chunks(2) {
+            assert!(matches!(pair[0].as_str(), "--context" | "--acceptance" | "--approach" | "--subtask"), "{}", pair[0]);
+            assert!(!pair[1].is_empty() && !pair[1].contains('\n') && !pair[1].contains("  "), "{}", pair[1]);
+        }
+        for flag in ["--context", "--acceptance", "--approach", "--subtask"] {
+            assert!(options.iter().any(|o| o == flag), "{flag}");
+        }
+        // COOP_GUI_PRINT_SETUP_TASK prints the command, to run it against a real coop by hand.
+        if std::env::var("COOP_GUI_PRINT_SETUP_TASK").is_ok() {
+            println!("SETUP_TASK={}", serde_json::to_string(&argv).unwrap());
+        }
+    }
+
     #[test]
     fn a_failure_with_one_way_on_tells_it() {
         let one = "✗ Could not start fork api\n\n      This checkout is a shallow clone. No fork was made.\n\n  \

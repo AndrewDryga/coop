@@ -929,6 +929,12 @@ fn main() {
                             }
                             // One of coop's status problems, as the Overview words it.
                             ("problem", text) => shell.shared().update(|w| w.notes.push(live::plain_problem("soak", text))),
+                            // No project has a task yet, as right after a first setup.
+                            ("empty", _) => shell.shared().update(|w| {
+                                for p in w.projects.iter_mut() {
+                                    (p.tasks, p.counts) = (Vec::new().into(), [0; 4]);
+                                }
+                            }),
                             // Two files a service of the project needs are not on this Mac.
                             ("missing", project) => shell.shared().update(|w| {
                                 let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
@@ -3776,6 +3782,29 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             })
             .unwrap_or((false, false, None))
     };
+    // The setup task is filed for a project that got its first Coop files on this page, and
+    // for no other: not before the files are written, and not for a project that had them.
+    let files_task = |cx: &mut gpui::AsyncApp, written: bool| {
+        window
+            .update(cx, |s, _, _| {
+                let setup = s.setup.as_mut()?;
+                if written {
+                    setup.plan.as_mut()?.initialized = true;
+                }
+                Some(setup.files_task())
+            })
+            .ok()
+            .flatten()
+    };
+    stage(cx, "review");
+    let before_writing = files_task(cx, false);
+    let after_writing = files_task(cx, true);
+    stage(cx, "ready");
+    let had_files = files_task(cx, false);
+    check(
+        "finishing a first setup files the setup task, and a project that had Coop files gets none",
+        (before_writing, after_writing, had_files) == (Some(false), Some(true), Some(false)),
+    );
     let welcome = stage(cx, "welcome");
     send(cx, vec![]);
     snap(cx, "welcome");
