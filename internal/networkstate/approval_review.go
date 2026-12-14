@@ -13,6 +13,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/fsidentity"
+	"github.com/AndrewDryga/coop/internal/project"
 )
 
 var ErrApprovalChanged = errors.New("the request changed while you were reviewing it — run 'coop approve' again")
@@ -34,7 +35,7 @@ type ApprovalReview struct {
 // startup dependencies. Only the rules grant network access. secrets is box.secrets: the requests
 // each saved secret may be used for. ssh is the box.ssh hosts with the client key and host keys the
 // person saw and accepted; an entry left out of it stays pending.
-func (s *Store) ReviewApproval(project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets map[string][]string, ssh []SSHGrant) (ApprovalReview, error) {
+func (s *Store) ReviewApproval(project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets project.Secrets, ssh []SSHGrant) (ApprovalReview, error) {
 	review, _, err := s.reviewApproval(project, mode, requests, bundles, services, secrets, ssh, true)
 	return review, err
 }
@@ -42,7 +43,7 @@ func (s *Store) ReviewApproval(project string, mode egress.Mode, requests []egre
 // ReviewApprovalExisting prepares a review only when the project's current hardlink binding can
 // be reused byte-for-byte. transition is true when creating or re-enrolling the binding would be
 // required; the caller can then take its cross-box exclusive lock and retry ReviewApproval.
-func (s *Store) ReviewApprovalExisting(project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets map[string][]string, ssh []SSHGrant) (review ApprovalReview, transition bool, err error) {
+func (s *Store) ReviewApprovalExisting(project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets project.Secrets, ssh []SSHGrant) (review ApprovalReview, transition bool, err error) {
 	review, _, err = s.reviewApproval(project, mode, requests, bundles, services, secrets, ssh, false)
 	if errors.Is(err, errProjectAnchorTransition) {
 		return ApprovalReview{}, true, nil
@@ -50,7 +51,7 @@ func (s *Store) ReviewApprovalExisting(project string, mode egress.Mode, request
 	return review, false, err
 }
 
-func (s *Store) reviewApproval(project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets map[string][]string, ssh []SSHGrant, allowAnchorTransition bool) (ApprovalReview, []egress.Bundle, error) {
+func (s *Store) reviewApproval(project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets project.Secrets, ssh []SSHGrant, allowAnchorTransition bool) (ApprovalReview, []egress.Bundle, error) {
 	if err := s.intactAuthority(); err != nil {
 		return ApprovalReview{}, nil, err
 	}
@@ -92,12 +93,12 @@ func (s *Store) reviewApproval(project string, mode egress.Mode, requests []egre
 // ProposedApproval is what a review of these inputs would save, checked and in the canonical form
 // an approval stores, without the project's identity and anchor. It reads and writes nothing, so
 // `coop approve --json` can show what a yes saves before anything exists to save it in.
-func ProposedApproval(mode egress.Mode, requests []egress.Rule, services map[string]string, secrets map[string][]string, ssh []SSHGrant) (*Approval, error) {
+func ProposedApproval(mode egress.Mode, requests []egress.Rule, services map[string]string, secrets project.Secrets, ssh []SSHGrant) (*Approval, error) {
 	after, _, err := proposedApproval(mode, requests, nil, services, secrets, ssh)
 	return after, err
 }
 
-func proposedApproval(mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets map[string][]string, ssh []SSHGrant) (*Approval, []egress.Bundle, error) {
+func proposedApproval(mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets project.Secrets, ssh []SSHGrant) (*Approval, []egress.Bundle, error) {
 	if _, err := egress.ParseMode(string(mode)); err != nil {
 		return nil, nil, err
 	}
@@ -120,9 +121,10 @@ func proposedApproval(mode egress.Mode, requests []egress.Rule, bundles []egress
 	if after.Services, err = approvedServices(rules, services); err != nil {
 		return nil, nil, err
 	}
-	if after.Secrets, err = CanonicalSecrets(secrets); err != nil {
+	if after.Secrets, err = CanonicalSecrets(secrets.Requests()); err != nil {
 		return nil, nil, err
 	}
+	after.OptionalSecrets = secrets.Optional()
 	if after.SSH, err = CanonicalSSH(ssh); err != nil {
 		return nil, nil, err
 	}
@@ -192,7 +194,7 @@ func copyApproval(value *Approval) *Approval {
 // Approve is a host operation. It never rereads repository configuration: the
 // caller passes back the exact rules it displayed plus the review digest, and
 // a changed pending request or stored approval fails with ErrApprovalChanged.
-func (s *Store) Approve(ctx context.Context, project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets map[string][]string, ssh []SSHGrant, digest string) error {
+func (s *Store) Approve(ctx context.Context, project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets project.Secrets, ssh []SSHGrant, digest string) error {
 	if !lowerHex(digest, 64) {
 		return errors.New("network approval requires the digest of a current review")
 	}
@@ -271,16 +273,37 @@ func CanonicalSecrets(secrets map[string][]string) (map[string][]string, error) 
 	return out, nil
 }
 
-// SecretsDigest identifies a box.secrets block by its canonical lines; "" for none. A filtered
-// capture carries it so a supervisor sees a change that alters only the secrets.
-func SecretsDigest(secrets map[string][]string) string {
-	canonical, err := CanonicalSecrets(secrets)
+// SecretsDigest identifies a box.secrets block by its canonical lines and its optional names; "" for
+// none. A filtered capture carries it so a supervisor sees a change that alters only the secrets. A
+// block with no optional secret hashes its lines alone, as it did before optional existed.
+func SecretsDigest(secrets project.Secrets) string {
+	canonical, err := CanonicalSecrets(secrets.Requests())
 	if err != nil || len(canonical) == 0 {
 		return ""
 	}
 	data, _ := json.Marshal(canonical)
+	if optional := secrets.Optional(); len(optional) != 0 {
+		data, _ = json.Marshal(struct {
+			Requests map[string][]string `json:"requests"`
+			Optional []string            `json:"optional"`
+		}{canonical, optional})
+	}
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+// canonicalOptional reports whether optional is the form an approval stores the optional secret names
+// in: sorted, unique, nil for none, and each one a secret the approval names.
+func canonicalOptional(optional []string, secrets map[string][]string) bool {
+	if optional != nil && len(optional) == 0 {
+		return false
+	}
+	for i, name := range optional {
+		if _, ok := secrets[name]; !ok || i > 0 && optional[i-1] >= name {
+			return false
+		}
+	}
+	return true
 }
 
 // approvedServices keeps the reviewed definitions of direct services and their

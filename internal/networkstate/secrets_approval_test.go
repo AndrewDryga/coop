@@ -8,9 +8,19 @@ import (
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/project"
 )
 
-func approveSecrets(t *testing.T, s *Store, project string, mode egress.Mode, secrets map[string][]string) {
+// required is box.secrets in its list form: every secret required.
+func required(lines map[string][]string) project.Secrets {
+	out := project.Secrets{}
+	for name, requests := range lines {
+		out[name] = project.Secret{Requests: requests}
+	}
+	return out
+}
+
+func approveSecrets(t *testing.T, s *Store, project string, mode egress.Mode, secrets project.Secrets) {
 	t.Helper()
 	review, err := s.ReviewApproval(project, mode, nil, nil, nil, secrets, nil)
 	if err != nil {
@@ -25,7 +35,7 @@ func approveSecrets(t *testing.T, s *Store, project string, mode egress.Mode, se
 // filtered and open alike, a one-off --egress open included. Offline reaches nothing.
 func TestSecretsArePendingUntilApprovedInEveryOnlineMode(t *testing.T) {
 	root, project := filepath.Join(t.TempDir(), "network"), t.TempDir()
-	secrets := map[string][]string{"GH_TOKEN": {"POST https://api.github.com/graphql", "GET https://api.github.com/repos/o/r/**"}}
+	secrets := required(map[string][]string{"GH_TOKEN": {"POST https://api.github.com/graphql", "GET https://api.github.com/repos/o/r/**"}})
 	open, offline := egress.Open, egress.None
 	for name, input := range map[string]Admission{
 		"default":         {Secrets: secrets},
@@ -48,7 +58,7 @@ func TestSecretsArePendingUntilApprovedInEveryOnlineMode(t *testing.T) {
 	}
 	defer s.Close()
 	approveSecrets(t, s, project, egress.Filtered, secrets)
-	reordered := map[string][]string{"GH_TOKEN": {"GET https://api.github.com/repos/o/r/**", "POST https://api.github.com/graphql"}}
+	reordered := required(map[string][]string{"GH_TOKEN": {"GET https://api.github.com/repos/o/r/**", "POST https://api.github.com/graphql"}})
 	for name, input := range map[string]Admission{
 		"same lines in another order": {Secrets: reordered},
 		"one-off open":                {InvocationMode: &open, Secrets: secrets},
@@ -58,10 +68,10 @@ func TestSecretsArePendingUntilApprovedInEveryOnlineMode(t *testing.T) {
 		}
 	}
 	for name, input := range map[string]Admission{
-		"widened line":   {Secrets: map[string][]string{"GH_TOKEN": {"ANY https://api.github.com/**"}}},
-		"another secret": {Secrets: map[string][]string{"GH_TOKEN": secrets["GH_TOKEN"], "NPM_TOKEN": {"GET https://registry.npmjs.org/**"}}},
+		"widened line":   {Secrets: required(map[string][]string{"GH_TOKEN": {"ANY https://api.github.com/**"}})},
+		"another secret": {Secrets: required(map[string][]string{"GH_TOKEN": secrets["GH_TOKEN"].Requests, "NPM_TOKEN": {"GET https://registry.npmjs.org/**"}})},
 		"removed block":  {},
-		"one-off open":   {InvocationMode: &open, Secrets: map[string][]string{"GH_TOKEN": {"ANY https://api.github.com/**"}}},
+		"one-off open":   {InvocationMode: &open, Secrets: required(map[string][]string{"GH_TOKEN": {"ANY https://api.github.com/**"}})},
 	} {
 		if preview, err := PreviewAdmission(root, project, nil, input); err != nil || preview.Pending == nil {
 			t.Errorf("%s: a changed block previewed %+v, %v; want pending", name, preview, err)
@@ -71,7 +81,7 @@ func TestSecretsArePendingUntilApprovedInEveryOnlineMode(t *testing.T) {
 
 func TestApprovalStoresSecretsCanonicallyAndRefusesATamperedRecord(t *testing.T) {
 	s, project := openStore(t), t.TempDir()
-	approveSecrets(t, s, project, egress.Open, map[string][]string{"GH_TOKEN": {"POST  https://API.github.com/graphql", "GET https://api.github.com/user"}})
+	approveSecrets(t, s, project, egress.Open, required(map[string][]string{"GH_TOKEN": {"POST  https://API.github.com/graphql", "GET https://api.github.com/user"}}))
 	approval, err := s.PriorApproval(project)
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +90,7 @@ func TestApprovalStoresSecretsCanonicallyAndRefusesATamperedRecord(t *testing.T)
 	if !reflect.DeepEqual(approval.Secrets, want) {
 		t.Fatalf("stored secrets = %v, want %v", approval.Secrets, want)
 	}
-	if _, err := s.ReviewApproval(project, egress.Filtered, nil, nil, nil, map[string][]string{"GH_TOKEN": {"GET http://api.github.com/user"}}, nil); err == nil {
+	if _, err := s.ReviewApproval(project, egress.Filtered, nil, nil, nil, required(map[string][]string{"GH_TOKEN": {"GET http://api.github.com/user"}}), nil); err == nil {
 		t.Fatal("a line Coop cannot read must not be reviewable")
 	}
 
@@ -100,17 +110,64 @@ func TestApprovalStoresSecretsCanonicallyAndRefusesATamperedRecord(t *testing.T)
 func TestOfflineProjectsDoNotAskToApproveSecrets(t *testing.T) {
 	root, project := filepath.Join(t.TempDir(), "network"), t.TempDir()
 	offline := egress.None
-	preview, err := PreviewAdmission(root, project, nil, Admission{ProjectMode: &offline, Secrets: map[string][]string{"GH_TOKEN": {"GET https://api.github.com/user"}}})
+	preview, err := PreviewAdmission(root, project, nil, Admission{ProjectMode: &offline, Secrets: required(map[string][]string{"GH_TOKEN": {"GET https://api.github.com/user"}})})
 	if err != nil || preview.Pending != nil {
 		t.Fatalf("an offline project previewed %+v, %v; it reaches nothing, so its secrets ask for nothing", preview, err)
 	}
 }
 
 func TestSecretsDigestFollowsTheCanonicalLines(t *testing.T) {
-	a := SecretsDigest(map[string][]string{"GH_TOKEN": {"POST https://api.github.com/graphql", "GET https://api.github.com/user"}})
-	b := SecretsDigest(map[string][]string{"GH_TOKEN": {"GET https://API.github.com/user", "POST https://api.github.com/graphql"}})
-	c := SecretsDigest(map[string][]string{"GH_TOKEN": {"GET https://api.github.com/user"}})
+	a := SecretsDigest(required(map[string][]string{"GH_TOKEN": {"POST https://api.github.com/graphql", "GET https://api.github.com/user"}}))
+	b := SecretsDigest(required(map[string][]string{"GH_TOKEN": {"GET https://API.github.com/user", "POST https://api.github.com/graphql"}}))
+	c := SecretsDigest(required(map[string][]string{"GH_TOKEN": {"GET https://api.github.com/user"}}))
 	if a == "" || a != b || a == c || SecretsDigest(nil) != "" {
 		t.Fatalf("digests a=%q b=%q c=%q none=%q", a, b, c, SecretsDigest(nil))
+	}
+}
+
+// optional decides whether a box starts without the secret, so turning it on or off is a change a
+// person approves, and the digest a supervisor compares follows it.
+func TestOptionalSecretsArePartOfTheApproval(t *testing.T) {
+	root, repo := filepath.Join(t.TempDir(), "network"), t.TempDir()
+	lines := []string{"GET https://api.openai.com/**"}
+	requiredKey := required(map[string][]string{"OPENAI_API_KEY": lines})
+	optionalKey := project.Secrets{"OPENAI_API_KEY": {Requests: lines, Optional: true}}
+	if SecretsDigest(requiredKey) == SecretsDigest(optionalKey) {
+		t.Fatal("the digest must change when a secret turns optional")
+	}
+	s, err := Open(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	approveSecrets(t, s, repo, egress.Filtered, requiredKey)
+	if preview, err := PreviewAdmission(root, repo, nil, Admission{Secrets: optionalKey}); err != nil || preview.Pending == nil {
+		t.Fatalf("a required secret turned optional previewed %+v, %v; want pending", preview, err)
+	}
+	approveSecrets(t, s, repo, egress.Filtered, optionalKey)
+	approval, err := s.PriorApproval(repo)
+	if err != nil || !reflect.DeepEqual(approval.OptionalSecrets, []string{"OPENAI_API_KEY"}) {
+		t.Fatalf("stored optional secrets = %+v, %v", approval, err)
+	}
+	if preview, err := PreviewAdmission(root, repo, nil, Admission{Secrets: optionalKey}); err != nil || preview.Pending != nil {
+		t.Fatalf("the approved optional secret previewed %+v, %v; want nothing pending", preview, err)
+	}
+	if preview, err := PreviewAdmission(root, repo, nil, Admission{Secrets: requiredKey}); err != nil || preview.Pending == nil {
+		t.Fatalf("an optional secret turned required previewed %+v, %v; want pending", preview, err)
+	}
+
+	data, err := s.read(approvalRecord(approval.ProjectID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered := strings.Replace(string(data), `"optional_secrets":["OPENAI_API_KEY"]`, `"optional_secrets":["OTHER"]`, 1)
+	if tampered == string(data) {
+		t.Fatal("the record does not carry optional_secrets")
+	}
+	if err := s.publish(approvalRecord(approval.ProjectID), []byte(tampered), true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PriorApproval(repo); err == nil || !strings.Contains(err.Error(), "optional") {
+		t.Fatalf("a record naming an optional secret it does not approve read as %v; want a refusal", err)
 	}
 }

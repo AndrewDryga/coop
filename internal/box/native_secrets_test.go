@@ -41,14 +41,14 @@ func newSecretsLaunch(t *testing.T, lines ...string) *secretsLaunch {
 		lines = []string{"GET https://api.github.com/repos/o/r/**", "POST https://api.github.com/graphql"}
 	}
 	l := &secretsLaunch{cfg: &config.Config{ConfigDir: t.TempDir(), BoxHome: filepath.Join(t.TempDir(), "coop"), Egress: "open", RepoOverride: repo},
-		repo: repo, root: root, project: &project.Project{Box: project.Box{Secrets: map[string][]string{"GH_TOKEN": lines}}}}
+		repo: repo, root: root, project: &project.Project{Box: project.Box{Secrets: project.Secrets{"GH_TOKEN": {Requests: lines}}}}}
 	if _, err := SaveSecret(l.cfg, "GH_TOKEN", []string{"api.github.com", "github.com"}, []byte(fixtureSecret)); err != nil {
 		t.Fatal(err)
 	}
 	return l
 }
 
-func (l *secretsLaunch) approve(t *testing.T, secrets map[string][]string) {
+func (l *secretsLaunch) approve(t *testing.T, secrets project.Secrets) {
 	t.Helper()
 	store, err := networkstate.Open(l.root, nil)
 	if err != nil {
@@ -69,7 +69,8 @@ func (l *secretsLaunch) attach(spec RunSpec) (*nativeRun, error) {
 	if spec.native == nil {
 		spec.native = &nativeRun{}
 	}
-	return attachProjectSecrets(l.cfg, spec, l.project, l.repo)
+	run, _, err := attachProjectSecrets(l.cfg, spec, l.project, l.repo)
+	return run, err
 }
 
 func TestAttachProjectSecretsUsesTheApprovedLinesAndAStableDecoy(t *testing.T) {
@@ -110,7 +111,7 @@ func TestAttachProjectSecretsRefusesWhatIsNotApprovedOrSaved(t *testing.T) {
 	}{
 		"never approved": {func(*testing.T, *secretsLaunch) {}, RunSpec{}, []string{"box.secrets in .agent/project.yaml is not what was approved", "Review it: coop approve"}},
 		"edited after approval": {func(t *testing.T, l *secretsLaunch) {
-			l.approve(t, map[string][]string{"GH_TOKEN": {"GET https://api.github.com/user"}})
+			l.approve(t, project.Secrets{"GH_TOKEN": {Requests: []string{"GET https://api.github.com/user"}}})
 		}, RunSpec{}, []string{"not what was approved"}},
 		"not saved": {func(t *testing.T, l *secretsLaunch) {
 			l.approve(t, l.project.Box.Secrets)
@@ -119,7 +120,7 @@ func TestAttachProjectSecretsRefusesWhatIsNotApprovedOrSaved(t *testing.T) {
 			}
 		}, RunSpec{}, []string{"GH_TOKEN, which is not saved on this machine", "coop secrets add GH_TOKEN api.github.com"}},
 		"outside the saved hosts": {func(t *testing.T, l *secretsLaunch) {
-			l.project.Box.Secrets = map[string][]string{"GH_TOKEN": {"GET https://uploads.github.com/**"}}
+			l.project.Box.Secrets = project.Secrets{"GH_TOKEN": {Requests: []string{"GET https://uploads.github.com/**"}}}
 			l.approve(t, l.project.Box.Secrets)
 		}, RunSpec{}, []string{"uses GH_TOKEN on uploads.github.com, but you saved GH_TOKEN only for api.github.com, github.com",
 			"coop secrets add GH_TOKEN api.github.com github.com uploads.github.com"}},
@@ -183,14 +184,14 @@ func TestAttachProjectSecretsSkipsRunsThatUseNone(t *testing.T) {
 func TestAttachProjectSecretsStartsABrokerForARunWithoutAnAccount(t *testing.T) {
 	l := newSecretsLaunch(t)
 	l.approve(t, l.project.Box.Secrets)
-	run, err := attachProjectSecrets(l.cfg, RunSpec{Repo: l.repo}, l.project, l.repo)
+	run, _, err := attachProjectSecrets(l.cfg, RunSpec{Repo: l.repo}, l.project, l.repo)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if run == nil || len(run.accounts) != 0 || len(run.secrets) != 1 || !lowerHex(run.runID) || len(run.runID) != 32 || run.filtered {
 		t.Fatalf("secrets-only run = %+v", run)
 	}
-	if run, err := attachProjectSecrets(l.cfg, RunSpec{Repo: l.repo, Login: true}, l.project, l.repo); err != nil || run != nil {
+	if run, _, err := attachProjectSecrets(l.cfg, RunSpec{Repo: l.repo, Login: true}, l.project, l.repo); err != nil || run != nil {
 		t.Fatalf("a sign-in got a broker: %+v, %v", run, err)
 	}
 }
@@ -427,5 +428,47 @@ func TestNativeProxySkipsComposeServices(t *testing.T) {
 		if !slices.Contains(args, want) {
 			t.Errorf("box args %q lack %s", args, want)
 		}
+	}
+}
+
+// An optional secret that is not saved leaves the box without its variable instead of stopping it,
+// and the launch and the agent's instructions name it with the command that saves it. A required
+// one still stops the box, and the optional flag must be what was approved.
+func TestAttachProjectSecretsStartsWithoutAnUnsavedOptionalSecret(t *testing.T) {
+	l := newSecretsLaunch(t)
+	l.project.Box.Secrets["OPENAI_API_KEY"] = project.Secret{Requests: []string{"POST https://api.openai.com/v1/**"}, Optional: true}
+	l.approve(t, l.project.Box.Secrets)
+	run, missing, err := attachProjectSecrets(l.cfg, RunSpec{Repo: l.repo, native: &nativeRun{}}, l.project, l.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(run.secrets) != 1 || run.secrets[0].name != "GH_TOKEN" {
+		t.Fatalf("secrets = %+v; want GH_TOKEN alone", run.secrets)
+	}
+	if len(missing) != 1 || missing[0].name != "OPENAI_API_KEY" || !slices.Equal(missing[0].hosts, []string{"api.openai.com"}) {
+		t.Fatalf("missing = %+v", missing)
+	}
+	got := captureStderr(t, func() { missingSecretRows(missing) })
+	if !strings.Contains(got, "OPENAI_API_KEY not set: not saved on this machine · coop secrets add OPENAI_API_KEY api.openai.com") {
+		t.Fatalf("launch line = %q", got)
+	}
+	if note := missingSecretsNote(missing); !strings.Contains(note, "- OPENAI_API_KEY\n") || missingSecretsNote(nil) != "" {
+		t.Fatalf("instructions note = %q", note)
+	}
+	// A missing optional secret is checked as a saved one is, so the file is valid on every machine.
+	extra := RunSpec{Repo: l.repo, native: &nativeRun{}, ExtraArgs: []string{"-e", "OPENAI_API_KEY=x"}}
+	if _, _, err := attachProjectSecrets(l.cfg, extra, l.project, l.repo); err == nil || !strings.Contains(err.Error(), "cannot enter through -e") {
+		t.Fatalf("a missing optional secret passed in through -e attached: %v", err)
+	}
+
+	// Made required, the same unsaved secret stops the box once that is approved, and until then
+	// the approval of it as optional does not count.
+	l.project.Box.Secrets["OPENAI_API_KEY"] = project.Secret{Requests: []string{"POST https://api.openai.com/v1/**"}}
+	if _, err := l.attach(RunSpec{}); err == nil || !strings.Contains(err.Error(), "not what was approved") {
+		t.Fatalf("a secret approved as optional and now required attached: %v", err)
+	}
+	l.approve(t, l.project.Box.Secrets)
+	if _, err := l.attach(RunSpec{}); err == nil || !strings.Contains(err.Error(), "OPENAI_API_KEY, which is not saved on this machine") {
+		t.Fatalf("an unsaved required secret attached: %v", err)
 	}
 }

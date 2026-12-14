@@ -52,7 +52,7 @@ func TestControllerJobUsesItsControllersSecrets(t *testing.T) {
 	t.Setenv(ControllerJobEnv, digest)
 	t.Setenv(ControllerSecretsEnv, writeControllerSecrets(t, digest, 0o600))
 	cfg := &config.Config{ConfigDir: t.TempDir(), BoxHome: filepath.Join(t.TempDir(), "coop"), Egress: "filtered"}
-	run, err := attachProjectSecrets(cfg, RunSpec{ControllerJob: true, Repo: t.TempDir()}, &project.Project{}, "")
+	run, _, err := attachProjectSecrets(cfg, RunSpec{ControllerJob: true, Repo: t.TempDir()}, &project.Project{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,16 +61,16 @@ func TestControllerJobUsesItsControllersSecrets(t *testing.T) {
 		t.Fatalf("run = %+v", run)
 	}
 	t.Setenv(ControllerJobEnv, strings.Repeat("cd", 32))
-	if _, err := attachProjectSecrets(cfg, RunSpec{ControllerJob: true, Repo: t.TempDir()}, &project.Project{}, ""); err == nil || !strings.Contains(err.Error(), "another job") {
+	if _, _, err := attachProjectSecrets(cfg, RunSpec{ControllerJob: true, Repo: t.TempDir()}, &project.Project{}, ""); err == nil || !strings.Contains(err.Error(), "another job") {
 		t.Fatalf("another job's secrets = %v", err)
 	}
 	t.Setenv(ControllerJobEnv, digest)
 	t.Setenv(ControllerSecretsEnv, writeControllerSecrets(t, digest, 0o644))
-	if _, err := attachProjectSecrets(cfg, RunSpec{ControllerJob: true, Repo: t.TempDir()}, &project.Project{}, ""); err == nil {
+	if _, _, err := attachProjectSecrets(cfg, RunSpec{ControllerJob: true, Repo: t.TempDir()}, &project.Project{}, ""); err == nil {
 		t.Fatal("a readable secrets file was accepted")
 	}
 	t.Setenv(ControllerSecretsEnv, "")
-	if run, err := attachProjectSecrets(cfg, RunSpec{ControllerJob: true, Repo: t.TempDir()}, &project.Project{Box: project.Box{Secrets: map[string][]string{"X": {"GET https://a.example.com/"}}}}, ""); err != nil || run != nil {
+	if run, _, err := attachProjectSecrets(cfg, RunSpec{ControllerJob: true, Repo: t.TempDir()}, &project.Project{Box: project.Box{Secrets: project.Secrets{"X": {Requests: []string{"GET https://a.example.com/"}}}}}, ""); err != nil || run != nil {
 		t.Fatalf("a job without controller secrets used the repository's: %+v, %v", run, err)
 	}
 }

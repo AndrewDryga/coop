@@ -306,11 +306,13 @@ func (s *launchSections) internet(cfg *config.Config, spec RunSpec, policy *egre
 		} else {
 			ui.Pass("Everything else blocked")
 		}
+		missingSecretRows(spec.missingSecrets)
 	case cfg.Egress == "open":
 		ui.Caution("Unrestricted: nothing is blocked")
 		for _, row := range secretAllowances(spec.native) {
 			ui.Pass("%s", row)
 		}
+		missingSecretRows(spec.missingSecrets)
 	default:
 		if s.loop && spec.AgentCommand {
 			ui.Note("%s", ui.Red("  ⚠ Offline: "+offlineText(spec)))
@@ -496,6 +498,14 @@ func secretAllowances(run *nativeRun) []string {
 		}
 	}
 	return rows
+}
+
+// missingSecretRows is one line per optional project secret this run goes without, with the command
+// that saves it.
+func missingSecretRows(missing []missingSecret) {
+	for _, secret := range missing {
+		ui.Caution("%s not set: not saved on this machine · coop secrets add %s %s", secret.name, secret.name, shellHosts(secret.hosts))
+	}
 }
 
 func offlineText(spec RunSpec) string {

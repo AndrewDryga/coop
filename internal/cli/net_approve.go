@@ -407,7 +407,7 @@ func confirmProjectApproval(ctx context.Context, review netApprovalReview, cases
 	}
 	if after != nil {
 		writeNetAccessChange(&b, p, review.Before(), after.Posture, after.Envelope)
-		writeSecretsChange(&b, p, review.Before(), after.Secrets, after.Posture)
+		writeSecretsChange(&b, p, review.Before(), after, after.Posture)
 		if ssh != nil {
 			writeSSHChange(&b, p, ssh.plan)
 		}
@@ -493,19 +493,25 @@ func writeNetAccessChange(w io.Writer, p ui.Palette, before *networkstate.Approv
 // writeSecretsChange shows, per secret, the requests its real value may be used for, marked like
 // the rules: what stays, what is new and what is removed. A secret with nothing left is listed with
 // its removed lines, so a narrowing reads as one too.
-func writeSecretsChange(w io.Writer, p ui.Palette, before *networkstate.Approval, requested map[string][]string, mode egress.Mode) {
+func writeSecretsChange(w io.Writer, p ui.Palette, before, after *networkstate.Approval, mode egress.Mode) {
 	var approved map[string][]string
 	if before != nil {
 		approved = before.Secrets
 	}
+	requested := after.Secrets
 	names, sections := secretChangeRows(approved, requested, netRuleLabels{})
 	if len(names) == 0 {
 		return
 	}
 	fmt.Fprintf(w, "\n%s%s\n", p.Bold(p.Cyan("SECRETS")), netRuleLegend(p, slices.Concat(sections...)))
-	writeSecretSections(w, p, names, sections, requested, 2)
+	writeSecretSections(w, p, names, sections, requested, after.OptionalSecrets, 2)
 	if mode == egress.Filtered && len(requested) != 0 {
-		fmt.Fprintln(w, "  Filtered runs also allow these requests without the secret.")
+		if len(after.OptionalSecrets) != 0 {
+			// An optional secret that is not saved adds no lines, so its requests stay blocked.
+			fmt.Fprintln(w, "  Filtered runs also allow these requests without the secret, while the secret is saved.")
+		} else {
+			fmt.Fprintln(w, "  Filtered runs also allow these requests without the secret.")
+		}
 	}
 }
 
@@ -538,13 +544,17 @@ func secretChangeRows(approved, requested map[string][]string, labels netRuleLab
 	return names, sections
 }
 
-// writeSecretSections prints each secret's name over its rows, indent spaces in.
-func writeSecretSections(w io.Writer, p ui.Palette, names []string, sections [][]netRuleRow, requested map[string][]string, indent int) {
+// writeSecretSections prints each secret's name over its rows, indent spaces in. An optional secret
+// says so, since a box starts without it.
+func writeSecretSections(w io.Writer, p ui.Palette, names []string, sections [][]netRuleRow, requested map[string][]string, optional []string, indent int) {
 	pad := strings.Repeat(" ", indent)
 	for i, name := range names {
 		verb := "may be used for"
-		if len(requested[name]) == 0 {
+		switch {
+		case len(requested[name]) == 0:
 			verb = "will no longer be used for"
+		case slices.Contains(optional, name):
+			verb = "(optional) " + verb
 		}
 		fmt.Fprintf(w, "%s%s %s:\n", pad, ui.SafeInline(name), verb)
 		writeNetRuleRows(w, p, sections[i], indent+2)

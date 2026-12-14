@@ -26,18 +26,28 @@ type nativeRunSecret struct {
 	lines              []egress.RequestLine
 }
 
+// missingSecret is an optional box.secrets entry not saved on this machine: the box starts without
+// its variable, and the launch and the agent's instructions name it.
+type missingSecret struct {
+	name  string
+	hosts []string
+	lines []egress.RequestLine // checked as an attached secret's are, so the file is valid on every machine
+}
+
 // attachProjectSecrets returns the run's broker with the project's approved secrets added, starting
-// one for a run that has no agent account (coop run, coop shell). A run that reaches nothing
-// (offline), a sign-in, or a box that runs no project work uses none. Anything else is refused
-// rather than started without a secret it asked for: the app would fail later, and less clearly.
-func attachProjectSecrets(cfg *config.Config, spec RunSpec, p *project.Project, policyRepo string) (*nativeRun, error) {
+// one for a run that has no agent account (coop run, coop shell), and the optional secrets it goes
+// without. A run that reaches nothing (offline), a sign-in, or a box that runs no project work uses
+// none. Anything else is refused rather than started without a required secret: the app would fail
+// later, and less clearly.
+func attachProjectSecrets(cfg *config.Config, spec RunSpec, p *project.Project, policyRepo string) (*nativeRun, []missingSecret, error) {
 	if spec.Login || spec.FormatCorrection || spec.HandshakeOnly || cfg.Egress == "none" {
-		return spec.native, nil
+		return spec.native, nil, nil
 	}
 	if spec.CapturedEgress != nil && spec.CapturedEgress.Pending != nil {
-		return spec.native, nil // a box that only holds an editor session while approval waits runs no project work
+		return spec.native, nil, nil // a box that only holds an editor session while approval waits runs no project work
 	}
 	var attached []nativeRunSecret
+	var missing []missingSecret
 	var err error
 	switch {
 	case spec.ControllerJob:
@@ -45,18 +55,25 @@ func attachProjectSecrets(cfg *config.Config, spec RunSpec, p *project.Project, 
 		// worker's store and approvals decide nothing for it.
 		attached, err = controllerRunSecrets()
 	case len(p.Box.Secrets) != 0:
-		attached, err = approvedRunSecrets(cfg, spec, p.Box.Secrets, policyRepo)
+		attached, missing, err = approvedRunSecrets(cfg, spec, p.Box.Secrets, policyRepo)
 	}
-	if err == nil && len(attached) != 0 {
-		err = checkRunSecrets(cfg, spec, attached)
+	if err == nil && len(attached)+len(missing) != 0 {
+		checked := slices.Clone(attached)
+		for _, secret := range missing {
+			checked = append(checked, nativeRunSecret{name: secret.name, lines: secret.lines})
+		}
+		err = checkRunSecrets(cfg, spec, checked)
 	}
-	if err != nil || len(attached) == 0 {
-		return spec.native, err
+	if err != nil {
+		return spec.native, nil, err
+	}
+	if len(attached) == 0 {
+		return spec.native, missing, nil
 	}
 	pins := secretPins(attached, cfg.Egress == "open" && slices.Contains(spec.servePorts, 443))
 	for _, args := range [][]string{cfg.ExtraRunArgs, spec.ExtraArgs} {
 		if name, ok := extraHostFor(args, func(host string) bool { return slices.Contains(pins, strings.ToLower(host)) }); ok {
-			return spec.native, fmt.Errorf("--add-host %s would send a secret's host past Coop's broker; remove it from the runtime arguments", name)
+			return spec.native, nil, fmt.Errorf("--add-host %s would send a secret's host past Coop's broker; remove it from the runtime arguments", name)
 		}
 	}
 	run := spec.native
@@ -67,7 +84,7 @@ func attachProjectSecrets(cfg *config.Config, spec RunSpec, p *project.Project, 
 	// A remote job's use is its controller's to count; folding it into this machine's usage would
 	// show it under the worker owner's own secret of the same name.
 	run.countUsage = !spec.ControllerJob
-	return run, nil
+	return run, missing, nil
 }
 
 // checkRunSecrets refuses what no source of secrets may do: carry a value in through -e, take a
@@ -134,31 +151,32 @@ func (r *nativeRun) pinArgs() []string {
 	return args
 }
 
-func approvedRunSecrets(cfg *config.Config, spec RunSpec, secrets map[string][]string, policyRepo string) ([]nativeRunSecret, error) {
+func approvedRunSecrets(cfg *config.Config, spec RunSpec, secrets project.Secrets, policyRepo string) ([]nativeRunSecret, []missingSecret, error) {
 	canonical, err := canonicalProjectDir(policyRepo)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// The secrets used are exactly the approved ones. Admission compared the file already; reading the
 	// approval again here keeps an edit made since then from riding along.
 	exposed, err := networkExposureRoots(cfg, spec)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	root, err := NetworkStatePath()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	approval, err := priorApproval(root, canonical, exposed)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	requested, err := networkstate.CanonicalSecrets(secrets)
+	requested, err := networkstate.CanonicalSecrets(secrets.Requests())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if approval == nil || !reflect.DeepEqual(requested, approval.Secrets) {
-		return nil, fmt.Errorf("%s cannot start because box.secrets in %s is not what was approved\n\n  Review it: %s",
+	optional := secrets.Optional()
+	if approval == nil || !reflect.DeepEqual(requested, approval.Secrets) || !slices.Equal(optional, approval.OptionalSecrets) {
+		return nil, nil, fmt.Errorf("%s cannot start because box.secrets in %s is not what was approved\n\n  Review it: %s",
 			networkLaunchName(spec), project.File, ApproveCommand(approvingProject(cfg), canonical))
 	}
 	// The store sits in Coop's config root, which protectRunPrivateState fences from every runtime
@@ -166,38 +184,60 @@ func approvedRunSecrets(cfg *config.Config, spec RunSpec, secrets map[string][]s
 	path := secretStorePath(cfg)
 	for _, mount := range mountedWritables(cfg, spec) {
 		if pathContains(mount.Host, path) {
-			return nil, fmt.Errorf("the box mounts %s, which holds Coop's secrets in %s", mount.Host, path)
+			return nil, nil, fmt.Errorf("the box mounts %s, which holds Coop's secrets in %s", mount.Host, path)
 		}
 	}
 	store, err := readSecretStore(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var attached []nativeRunSecret
+	var missing []missingSecret
 	for _, name := range slices.Sorted(maps.Keys(requested)) {
 		saved, ok := storedSecret{}, false
 		if store != nil {
 			saved, ok = store.Secrets[name]
 		}
-		if !ok {
-			return nil, fmt.Errorf("box.secrets in %s uses %s, which is not saved on this machine\n\n  Save it: coop secrets add %s %s",
+		if !ok && !slices.Contains(optional, name) {
+			return nil, nil, fmt.Errorf("box.secrets in %s uses %s, which is not saved on this machine\n\n  Save it: coop secrets add %s %s",
 				project.File, name, name, shellHosts(secretHosts(requested[name])))
 		}
 		var lines []egress.RequestLine
 		for _, text := range requested[name] {
 			line, err := egress.ParseRequestLine(text)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			if !saved.allows(line.Host) {
-				return nil, fmt.Errorf("box.secrets in %s uses %s on %s, but you saved %s only for %s\n\n  To allow it, save it again with every host: coop secrets add %s %s",
+			if ok && !saved.allows(line.Host) {
+				return nil, nil, fmt.Errorf("box.secrets in %s uses %s on %s, but you saved %s only for %s\n\n  To allow it, save it again with every host: coop secrets add %s %s",
 					project.File, name, line.Host, name, strings.Join(saved.Hosts, ", "), name, shellHosts(appendNew(saved.Hosts, line.Host)))
 			}
 			lines = append(lines, line)
 		}
+		if !ok {
+			missing = append(missing, missingSecret{name: name, hosts: secretHosts(requested[name]), lines: lines})
+			continue
+		}
 		attached = append(attached, nativeRunSecret{name: name, decoy: store.secretDecoy(canonical, name), value: saved.Value, lines: lines})
 	}
-	return attached, nil
+	return attached, missing, nil
+}
+
+// missingSecretsNote is the section the agent's instructions get when optional secrets are not saved
+// on this machine, so it reports the missing key instead of debugging the app's failure.
+func missingSecretsNote(missing []missingSecret) string {
+	if len(missing) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n# Missing secrets (coop box.secrets)\n")
+	b.WriteString("These optional secrets are not saved on this machine, so their variables are not set in this box:\n")
+	for _, secret := range missing {
+		b.WriteString("- " + secret.name + "\n")
+	}
+	b.WriteString("A feature that needs one fails here. Say which secret it needs and that the human can save it\n")
+	b.WriteString("on the host with \"coop secrets add NAME HOST\"; nothing in here can provide it.\n")
+	return b.String()
 }
 
 func (r *nativeRun) accountsOrNone() []*nativeRunAccount {

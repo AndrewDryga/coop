@@ -16,6 +16,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/networkstate"
+	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -682,7 +683,7 @@ func TestApproveServiceRulesNeverSaveASecretsOrSSHEdit(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, repo := servicesProject(t, "box:\n"+secretsBlock+sshBlock, approveCompose)
-			secrets := map[string][]string{"GH_TOKEN": {"GET https://api.github.com/user"}}
+			secrets := project.Secrets{"GH_TOKEN": {Requests: []string{"GET https://api.github.com/user"}}}
 			grant := networkstate.SSHGrant{Host: "git.example.com", Port: 22, User: "deploy", Key: testSSHKeyA.Fingerprint,
 				UseKey: testSSHKeyA.Fingerprint, HostKeys: []string{networkstate.HostKeyLine(newHostKey(t))}}
 			store, err := networkstate.Open(networkRoot(t), nil)

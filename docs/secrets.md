@@ -381,6 +381,33 @@ change the list, filtered and open runs don't start until you approve it again. 
 use secrets. A remote session gets its secrets from its controller. See
 [the session API](session-api.md#api-secrets-in-remote-sessions).
 
+### Optional secrets
+
+A box doesn't start while a secret it lists isn't saved on the machine. When only some work needs
+a secret, such as a paid API key, mark it optional with the mapping form:
+
+```yaml
+box:
+  secrets:
+    GH_TOKEN:
+      - GET https://api.github.com/repos/acme/app/**
+    OPENAI_API_KEY:
+      optional: true
+      requests:
+        - POST https://api.openai.com/v1/**
+```
+
+When an optional secret isn't saved, the box starts without its variable, and the launch names it
+with the command that saves it:
+
+```text
+⚠ OPENAI_API_KEY not set: not saved on this machine · coop secrets add OPENAI_API_KEY api.openai.com
+```
+
+The agent's instructions name the missing secrets too. A filtered box doesn't allow the secret's
+requests while the secret is missing. `coop approve` marks each optional secret, and turning
+`optional` on or off is a change you approve again. A secret in the list form is required.
+
 ### Change or delete a saved secret
 
 ```bash
@@ -395,7 +422,8 @@ a name again replaces its value and hosts.
 
 `coop secrets rm` asks first, because co:op can't show or restore the value. Running boxes keep
 the value until they stop. A project that still lists the secret in `box.secrets` doesn't start
-until you save the secret again, or remove it from `box.secrets` and run `coop approve`.
+until you save the secret again, or remove it from `box.secrets` and run `coop approve`. An
+optional secret only goes missing from the next box.
 
 ### What happens to a request
 

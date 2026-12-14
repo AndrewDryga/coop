@@ -261,7 +261,7 @@ its row:
 | `private` | Checkout folders, such as `node_modules`, that each box keeps in a volume of the checkout's own. See [private folders](box.md#private-folders-boxprivate). | none |
 | `egress` | The network mode. See [which setting wins](#box-and-runtime). | `COOP_EGRESS` |
 | `egress_rules` | What a filtered box may reach after `coop approve`. See [networking](networking.md). | none |
-| `secrets` | The requests each saved API secret may be used for. See [API secrets](secrets.md#api-secrets). | none |
+| `secrets` | The requests each saved API secret may be used for, as a list, or as a mapping of `requests` and `optional: true` for a secret a box may start without. See [API secrets](secrets.md#api-secrets) and [optional secrets](secrets.md#optional-secrets). | none |
 | `ssh` | The servers a run may sign in to. See [SSH hosts](#ssh-hosts-boxssh). | none |
 | `auto_up` | Whether co:op starts the project services. | `COOP_AUTO_UP` |
 | `network` | Whether an open box joins the project services' network. | `COOP_NETWORK` |

@@ -32,7 +32,7 @@ type Admission struct {
 	ExportDestinations bool
 	// Secrets is box.secrets: the requests each saved secret may be used for. A request like the
 	// rules, but one every online mode compares, since it limits the secret rather than the network.
-	Secrets map[string][]string
+	Secrets project.Secrets
 	// SSH is box.ssh: the hosts the box may sign in to with a key from the person's SSH agent. Like
 	// Secrets it limits a credential, so every online mode compares it.
 	SSH []project.SSHHost
@@ -165,15 +165,16 @@ func (a Admission) pendingSecrets(approval *Approval) (*PendingApproval, error) 
 	if mode, err := a.resolveMode(approval); err == nil && mode == egress.None {
 		return nil, nil // box.egress or an approval chose offline: the box reaches nothing
 	}
-	requested, err := CanonicalSecrets(a.Secrets)
+	requested, err := CanonicalSecrets(a.Secrets.Requests())
 	if err != nil {
 		return nil, err
 	}
 	var approved map[string][]string
+	var optional []string
 	if approval != nil {
-		approved = approval.Secrets
+		approved, optional = approval.Secrets, approval.OptionalSecrets
 	}
-	if equalJSON(requested, approved) {
+	if equalJSON(requested, approved) && slices.Equal(a.Secrets.Optional(), optional) {
 		return nil, nil
 	}
 	return &PendingApproval{Reason: "this project asks to use secrets in ways that have not been approved",

@@ -225,7 +225,7 @@ func TestReviewStoresTheSettledSSHGrants(t *testing.T) {
 // An editor's holding child runs nothing a project's file asks for, box.ssh included.
 func TestHoldingAdmissionDropsTheSSHHosts(t *testing.T) {
 	held := holdingAdmission(networkstate.Admission{SSH: []project.SSHHost{{Host: "github.com", Port: 22}},
-		Secrets: map[string][]string{"GH_TOKEN": {"GET https://api.github.com/user"}}})
+		Secrets: project.Secrets{"GH_TOKEN": {Requests: []string{"GET https://api.github.com/user"}}}})
 	if held.SSH != nil || held.Secrets != nil {
 		t.Fatalf("holding admission = %+v; want no SSH hosts and no secrets", held)
 	}

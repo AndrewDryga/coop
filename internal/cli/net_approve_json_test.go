@@ -286,9 +286,10 @@ func TestApproveDigestCoversEverythingAYesSaves(t *testing.T) {
 			d.Approve.Secrets["NPM_TOKEN"] = d.Approve.Secrets["NPM"]
 			delete(d.Approve.Secrets, "NPM")
 		},
-		"ssh user":       func(d *approveReviewJSON) { d.Approve.SSH[0].User = "deploy" },
-		"ssh port":       func(d *approveReviewJSON) { d.Approve.SSH[0].Port = 2222 },
-		"ssh client key": func(d *approveReviewJSON) { d.Approve.SSH[0].UseKey = testSSHKeyB.Fingerprint },
+		"secret optional": func(d *approveReviewJSON) { d.Approve.Optional = []string{"NPM"} },
+		"ssh user":        func(d *approveReviewJSON) { d.Approve.SSH[0].User = "deploy" },
+		"ssh port":        func(d *approveReviewJSON) { d.Approve.SSH[0].Port = 2222 },
+		"ssh client key":  func(d *approveReviewJSON) { d.Approve.SSH[0].UseKey = testSSHKeyB.Fingerprint },
 		"ssh host keys": func(d *approveReviewJSON) {
 			d.Approve.SSH[0].HostKeys = []string{networkstate.HostKeyLine(newHostKey(t))}
 		},
@@ -321,7 +322,7 @@ func TestApproveDigestCoversEverythingAYesSaves(t *testing.T) {
 // are always empty there. A new field fails here until the document carries it.
 func TestApproveDocumentCarriesEveryApprovalField(t *testing.T) {
 	identity := map[string]bool{"version": true, "project_id": true, "project_anchor": true, "features": true}
-	document := map[string]string{"posture": "mode", "envelope": "rules", "services": "services", "secrets": "secrets", "ssh": "ssh"}
+	document := map[string]string{"posture": "mode", "envelope": "rules", "services": "services", "secrets": "secrets", "optional_secrets": "optional_secrets", "ssh": "ssh"}
 	carried := map[string]bool{}
 	access := reflect.TypeFor[approveAccessJSON]()
 	for i := range access.NumField() {

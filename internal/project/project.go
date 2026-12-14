@@ -272,13 +272,13 @@ type Box struct {
 	// Secrets names, for each secret saved with `coop secrets add`, the requests it may be used for
 	// ("GET https://api.github.com/repos/o/r/**"), in canonical text. The box holds a decoy under the
 	// name; a request, like the rules, until `coop approve` records it.
-	Secrets map[string][]string `yaml:"secrets"`
-	SSH     []SSHHost           `yaml:"ssh"`     // hosts the box may sign in to with a key from your SSH agent; a request until coop approve
-	AutoUp  *bool               `yaml:"auto_up"` // auto-start .agent/compose.yml services (default true)
-	Network *bool               `yaml:"network"` // join the sibling-services network (default true)
-	Memory  string              `yaml:"memory"`  // docker --memory syntax, passed through (e.g. 4g)
-	CPUs    string              `yaml:"cpus"`    // docker --cpus value
-	Pids    string              `yaml:"pids"`    // --pids-limit: a positive integer that only LOWERS the cap; 0/unlimited parse but never apply
+	Secrets Secrets   `yaml:"secrets"`
+	SSH     []SSHHost `yaml:"ssh"`     // hosts the box may sign in to with a key from your SSH agent; a request until coop approve
+	AutoUp  *bool     `yaml:"auto_up"` // auto-start .agent/compose.yml services (default true)
+	Network *bool     `yaml:"network"` // join the sibling-services network (default true)
+	Memory  string    `yaml:"memory"`  // docker --memory syntax, passed through (e.g. 4g)
+	CPUs    string    `yaml:"cpus"`    // docker --cpus value
+	Pids    string    `yaml:"pids"`    // --pids-limit: a positive integer that only LOWERS the cap; 0/unlimited parse but never apply
 	// Private is the checkout's folders each box mounts from a volume of that checkout's own, such
 	// as node_modules, so the box writes Linux files there and never reads or writes the host's.
 	// It needs no approval: the box only gets an empty volume in place of a folder it could
@@ -591,14 +591,92 @@ const (
 var boxPlumbingNames = []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY", "SSL_CERT_FILE",
 	"NODE_EXTRA_CA_CERTS", "GIT_SSL_CAINFO", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"}
 
+// Secret is one box.secrets entry: the requests the secret's value may be used for, and whether a box
+// starts without it when it is not saved on the machine. The list form is a required secret's
+// requests; the mapping form names both.
+type Secret struct {
+	Requests []string
+	Optional bool
+}
+
+// Secrets is box.secrets, keyed by the variable each secret's decoy sets in the box.
+type Secrets map[string]Secret
+
+// Requests is each secret's request lines, the part an approval limits the value to.
+func (s Secrets) Requests() map[string][]string {
+	if len(s) == 0 {
+		return nil
+	}
+	out := make(map[string][]string, len(s))
+	for name, secret := range s {
+		out[name] = secret.Requests
+	}
+	return out
+}
+
+// Optional is the names of the optional secrets, sorted; nil for none.
+func (s Secrets) Optional() []string {
+	var names []string
+	for name, secret := range s {
+		if secret.Optional {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// UnmarshalYAML reads one box.secrets entry as a list of requests, or as a mapping of requests and
+// optional. A custom decoder sees no KnownFields, so it refuses an unknown or repeated key itself.
+func (s *Secret) UnmarshalYAML(node *yaml.Node) error {
+	refuse := func(line int, format string, a ...any) error {
+		return &yaml.TypeError{Errors: []string{fmt.Sprintf("line %d: %s ", line, secretsField) + fmt.Sprintf(format, a...)}}
+	}
+	switch node.Kind {
+	case yaml.SequenceNode:
+		return node.Decode(&s.Requests)
+	case yaml.MappingNode:
+	default:
+		return refuse(node.Line, "entry should be a list of requests, or a mapping with requests and optional")
+	}
+	seen := map[string]bool{}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key, value := node.Content[i], node.Content[i+1]
+		if seen[key.Value] {
+			return refuse(key.Line, "entry lists %s twice", key.Value)
+		}
+		seen[key.Value] = true
+		switch key.Value {
+		case "requests":
+			if value.Kind != yaml.SequenceNode {
+				return refuse(value.Line, "requests should be a list of requests")
+			}
+			if err := value.Decode(&s.Requests); err != nil {
+				return err
+			}
+		case "optional":
+			if value.ShortTag() != "!!bool" {
+				return refuse(value.Line, "optional should be true or false")
+			}
+			if err := value.Decode(&s.Optional); err != nil {
+				return err
+			}
+		default:
+			return refuse(key.Line, "entry has no field %s; use requests and optional", key.Value)
+		}
+	}
+	return nil
+}
+
 // normalizeSecrets rewrites each box.secrets line to its canonical text and refuses a block Coop
 // could not enforce exactly as written.
-func normalizeSecrets(secrets map[string][]string, env map[string]string) error {
+func normalizeSecrets(secrets Secrets, env map[string]string) error {
 	if len(secrets) > maxSecrets {
 		return fmt.Errorf("%s: %s names more than %d secrets", File, secretsField, maxSecrets)
 	}
 	hosts := map[string]bool{}
-	for name, lines := range secrets {
+	for name, secret := range secrets {
+		lines := secret.Requests
 		if err := CheckSecretName(name); err != nil {
 			return fmt.Errorf("%s: %s key %q %w", File, secretsField, name, err)
 		}

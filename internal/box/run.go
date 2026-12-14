@@ -162,6 +162,7 @@ type RunSpec struct {
 	servePlan       []servePublication // each serve port's outcome, decided once by Run for the note and the publish args
 	usesEnv         UsesEnvironment    // what this run's approved uses: give it, resolved once by Run
 	native          *nativeRun         // host-only canonical account broker for this exact run
+	missingSecrets  []missingSecret    // optional box.secrets not saved on this machine, which this run goes without
 	nativeNamespace string             // full inspected open namespace-owner ID
 	SupervisorID    string             // non-empty for a supervised inner box: tags it coop.supervised=1
 	// (build/update restart it) + coop.sup=<id> (its supervisor kills exactly its boxes)
@@ -872,7 +873,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if err != nil {
 		return -1, err
 	}
-	if spec.native, err = attachProjectSecrets(cfg, spec, p, policyRepo); err != nil {
+	if spec.native, spec.missingSecrets, err = attachProjectSecrets(cfg, spec, p, policyRepo); err != nil {
 		return -1, err
 	}
 	if spec.ssh, err = attachProjectSSH(cfg, rt, spec, p, policyRepo); err != nil {
@@ -1357,6 +1358,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if spec.TaskTools != nil {
 		boxNotes += taskToolsInstructionNote
 	}
+	boxNotes += missingSecretsNote(spec.missingSecrets)
 	boxNotes += hiddenTrackedNote(hiddenTracked, mountProtected, hiddenTrackedErr)
 
 	// A single empty read-only file shadows every secret file; a single empty read-only

@@ -428,6 +428,9 @@ type Approval struct {
 	// compared in every online mode, since a secret's lines limit what its real value can do
 	// whatever the box may reach.
 	Secrets map[string][]string `json:"secrets,omitempty"`
+	// OptionalSecrets names the secrets, sorted, a box starts without when they are not saved on the
+	// machine. Compared with Secrets, so a project cannot turn a required secret optional unreviewed.
+	OptionalSecrets []string `json:"optional_secrets,omitempty"`
 	// SSH is each approved box.ssh host with what coop approve resolved for it: the client key and
 	// the server's pinned host keys. Compared, like Secrets, in every online mode.
 	SSH []SSHGrant `json:"ssh,omitempty"`
@@ -521,6 +524,9 @@ func (s *Store) approval(id string) (*Approval, error) {
 	}
 	if secrets, err := CanonicalSecrets(approval.Secrets); err != nil || !equalJSON(secrets, approval.Secrets) {
 		return nil, errors.New("invalid network approval secrets")
+	}
+	if !canonicalOptional(approval.OptionalSecrets, approval.Secrets) {
+		return nil, errors.New("invalid network approval optional secrets")
 	}
 	if ssh, err := CanonicalSSH(approval.SSH); err != nil || !equalJSON(ssh, approval.SSH) {
 		return nil, errors.New("invalid network approval ssh")

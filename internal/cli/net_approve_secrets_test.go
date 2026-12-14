@@ -16,7 +16,7 @@ func TestApprovalShowsWhatEachSecretMayBeUsedFor(t *testing.T) {
 	}}
 	requested := map[string][]string{"GH_TOKEN": {"GET https://api.github.com/repos/o/r/**", "POST https://api.github.com/graphql"}}
 	var b strings.Builder
-	writeSecretsChange(&b, ui.Palette{}, before, requested, egress.Open)
+	writeSecretsChange(&b, ui.Palette{}, before, &networkstate.Approval{Secrets: requested}, egress.Open)
 	want := `
 SECRETS (+ new, - removed)
   GH_TOKEN may be used for:
@@ -30,13 +30,25 @@ SECRETS (+ new, - removed)
 		t.Fatalf("got:\n%s\nwant:\n%s", b.String(), want)
 	}
 	b.Reset()
-	writeSecretsChange(&b, ui.Palette{}, nil, nil, egress.Filtered)
+	writeSecretsChange(&b, ui.Palette{}, nil, &networkstate.Approval{}, egress.Filtered)
 	if b.String() != "" {
 		t.Fatalf("a project with no secrets printed %q", b.String())
 	}
 	b.Reset()
-	writeSecretsChange(&b, ui.Palette{}, nil, requested, egress.Filtered)
+	writeSecretsChange(&b, ui.Palette{}, nil, &networkstate.Approval{Secrets: requested}, egress.Filtered)
 	if !strings.HasSuffix(b.String(), "  Filtered runs also allow these requests without the secret.\n") {
 		t.Fatalf("a filtered approval does not say its lines open requests:\n%s", b.String())
+	}
+}
+
+func TestApprovalMarksAnOptionalSecret(t *testing.T) {
+	after := &networkstate.Approval{Secrets: map[string][]string{
+		"GH_TOKEN":       {"GET https://api.github.com/user"},
+		"OPENAI_API_KEY": {"POST https://api.openai.com/v1/**"},
+	}, OptionalSecrets: []string{"OPENAI_API_KEY"}}
+	var b strings.Builder
+	writeSecretsChange(&b, ui.Palette{}, nil, after, egress.Open)
+	if got := b.String(); !strings.Contains(got, "  GH_TOKEN may be used for:\n") || !strings.Contains(got, "  OPENAI_API_KEY (optional) may be used for:\n") {
+		t.Fatalf("got:\n%s", got)
 	}
 }

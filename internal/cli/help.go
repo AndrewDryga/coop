@@ -1876,8 +1876,9 @@ OPTIONS
 
   Asks before deleting, because Coop cannot show or restore the value.
   Running boxes keep the value until they stop. A project that still lists
-  the secret under box.secrets cannot start until you save it again, or
-  remove it from box.secrets and run coop approve.
+  the secret under box.secrets as required cannot start until you save it
+  again, or remove it from box.secrets and run coop approve. A box starts
+  without an optional one.
 
 EXAMPLES
   coop secrets rm GH_TOKEN`,

@@ -45,8 +45,10 @@ type NetworkAccess struct {
 	Add           []egress.Rule
 	Remove        []egress.Rule
 	// Secrets is box.secrets in canonical lines, and ApprovedSecrets the lines of the approval a
-	// review starts from, so a pending change to them is shown as the rules' is.
+	// review starts from, so a pending change to them is shown as the rules' is. OptionalSecrets
+	// names the requested secrets a box starts without.
 	Secrets, ApprovedSecrets map[string][]string
+	OptionalSecrets          []string
 	// Pending is why a launch would refuse right now — a request that is not
 	// what was approved. Describing that is the point of this view, so it is
 	// reported here rather than raised as an error nobody can act on. It is the
@@ -76,9 +78,10 @@ func ProjectNetworkAccess(ctx context.Context, cfg *config.Config, repo string) 
 		return NetworkAccess{}, err
 	}
 	out.Mode, out.Pending, out.Widening = preview.Mode, preview.Pending, widenedProjectEgress(input, preview.Mode)
-	if out.Secrets, err = networkstate.CanonicalSecrets(input.Secrets); err != nil {
+	if out.Secrets, err = networkstate.CanonicalSecrets(input.Secrets.Requests()); err != nil {
 		return NetworkAccess{}, err
 	}
+	out.OptionalSecrets = input.Secrets.Optional()
 	store, err := networkstate.OpenExisting(root, nil)
 	if errors.Is(err, fs.ErrNotExist) {
 		out.Source, out.Add, out.RequestedMode = postureSource(input, nil), out.Requested, approvalMode(input, nil)
@@ -185,7 +188,7 @@ type ProjectNetworkApproval struct {
 	mode      egress.Mode
 	requests  []egress.Rule
 	services  map[string]string
-	secrets   map[string][]string
+	secrets   project.Secrets
 	sshPlan   SSHPlan
 	ssh       []networkstate.SSHGrant
 	review    networkstate.ApprovalReview
@@ -463,7 +466,7 @@ func (a *ProjectNetworkApproval) BeyondOffer(offer *ServicesNeedRules) []string 
 	if !offeredRulesOnly(before.Envelope, after.Envelope, offer.Offer()) || !sameJSON(before.Features, after.Features) {
 		changed = append(changed, "box.egress_rules")
 	}
-	if !sameJSON(before.Secrets, after.Secrets) {
+	if !sameJSON(before.Secrets, after.Secrets) || !slices.Equal(before.OptionalSecrets, after.OptionalSecrets) {
 		changed = append(changed, "box.secrets")
 	}
 	if !sameJSON(before.SSH, after.SSH) {

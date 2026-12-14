@@ -56,6 +56,7 @@ type approveAccessJSON struct {
 	Rules    []egress.Rule           `json:"rules"`
 	Services map[string]string       `json:"services,omitempty"`
 	Secrets  map[string][]string     `json:"secrets,omitempty"`
+	Optional []string                `json:"optional_secrets,omitempty"`
 	SSH      []networkstate.SSHGrant `json:"ssh,omitempty"`
 }
 
@@ -170,7 +171,7 @@ func approveAccess(approval *networkstate.Approval) *approveAccessJSON {
 		rules = []egress.Rule{}
 	}
 	return &approveAccessJSON{Mode: approval.Posture, Rules: rules, Services: approval.Services,
-		Secrets: approval.Secrets, SSH: approval.SSH}
+		Secrets: approval.Secrets, Optional: approval.OptionalSecrets, SSH: approval.SSH}
 }
 
 // sshAfterTheYes names the box.ssh questions coop approve asks after the yes. A server's host keys are
