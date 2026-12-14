@@ -167,7 +167,13 @@ use it only for a change to records, containers, focus or notes: a project chang
 it stays invisible until the next `update`. A task whose `not_before` passed is cleared in
 `Parts` itself, so its shared `TaskList` is copied once and not at every publish.
 
+Every box that starts adds a network record, and a loop runs for days. `network_loop` drops the
+oldest ended records past `RECORDS_KEPT` on every pass, live or not; the live, focused and opened
+ones stay. `net_box` keeps only the records still held plus the running containers, and the
+window's eased values go when no frame drew them for half a minute.
+
 ## Changelog
+- 2026-12-14 — network records, `net_box` and eased values stay bounded while runs are live.
 - 2026-12-14 — the projects part of `publish` is built only when a project changes (`update` against `update_net`).
 - 2026-12-14 — the unused-attachment cleanup and its fail-closed read of conversations and drafts.
 - 2026-12-14 — the daily cache and thread cleanup, and what it keeps.

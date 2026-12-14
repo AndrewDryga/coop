@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use gpui::{Context, Div, FontWeight, IntoElement, SharedString, Window, div, prelude::*, px};
@@ -35,9 +36,12 @@ struct Reached {
 fn allowed(w: &World, scope: &Scope, sources: &[usize]) -> Vec<(Rule, &'static str)> {
     let shown: Vec<&NetSource> = sources.iter().filter_map(|i| w.net.sources.get(*i)).collect();
     let mut rules: Vec<(Rule, &'static str)> = Vec::new();
+    // Drawn at every frame, with hundreds of rules across the projects of the whole Mac.
+    let mut listed: HashSet<(&str, u16)> = HashSet::new();
     let agents: Vec<&str> = shown.iter().map(|s| s.agent.as_str()).filter(|a| !a.is_empty()).collect();
     for r in &w.provider_rules {
         if agents.is_empty() || agents.contains(&r.agent.as_str()) {
+            listed.insert((r.host.as_str(), r.port));
             rules.push((r.clone(), "Model provider"));
         }
     }
@@ -48,7 +52,7 @@ fn allowed(w: &World, scope: &Scope, sources: &[usize]) -> Vec<(Rule, &'static s
         };
         if let Some(policy) = p.policy.as_ref().filter(|_| wanted) {
             for r in &policy.rules {
-                if !rules.iter().any(|(x, _)| x.host == r.host && x.port == r.port) {
+                if listed.insert((r.host.as_str(), r.port)) {
                     rules.push((r.clone(), "Project rules"));
                 }
             }
@@ -85,8 +89,9 @@ fn reached(w: &World, scope: &Scope, sources: &[usize]) -> Vec<Reached> {
         r.from.push((pos, if active { l.rate.max(900.) } else { l.rate }));
     }
     // What the policy allows and nothing here has used yet.
+    let mut used: HashSet<String> = out.iter().filter(|r| r.dest.verdict != Verdict::Blocked).map(|r| r.dest.host.clone()).collect();
     for (rule, group) in allowed(w, scope, sources) {
-        if out.iter().any(|r| r.dest.host == rule.host && r.dest.verdict != Verdict::Blocked) {
+        if !used.insert(rule.host.clone()) {
             continue;
         }
         out.push(Reached {
@@ -1487,4 +1492,31 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                     .scrolled(&shell.scroll("record-body")),
             ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rules_from_many_projects_are_listed_once() {
+        let rule = |i: usize| Rule { host: format!("host{i}.example"), port: 443, proto: "TLS".into(), ..Default::default() };
+        // Ten projects that each approved the same 200 hosts, one of them a provider's too.
+        let projects = (0..10)
+            .map(|p| Project {
+                name: format!("p{p}"),
+                policy: Some(Policy { rules: (0..200).map(rule).collect(), ..Default::default() }),
+                ..Default::default()
+            })
+            .collect();
+        let sources = (0..10).map(|p| NetSource { project: format!("p{p}"), ..Default::default() }).collect();
+        let provider = Rule { agent: "claude".into(), ..rule(7) };
+        let w = World { projects, provider_rules: vec![provider], net: Net { sources, ..Default::default() }, ..Default::default() };
+        let all: Vec<usize> = (0..10).collect();
+        let rules = allowed(&w, &Scope::default(), &all);
+        assert_eq!(rules.len(), 200);
+        assert_eq!(rules.iter().filter(|(_, group)| *group == "Model provider").count(), 1);
+        // Each host is one row on the map.
+        assert_eq!(reached(&w, &Scope::default(), &all).len(), 200);
+    }
 }

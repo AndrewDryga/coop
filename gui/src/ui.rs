@@ -906,8 +906,9 @@ pub struct Shell {
     notified: HashSet<String>,
     /// Whether this is the frontmost window, as of the last frame.
     focused: bool,
-    /// Values that glide toward their target from frame to frame, by key.
-    eased: RefCell<HashMap<u64, f32>>,
+    /// Values that glide toward their target from frame to frame, by key, with the frame each was last
+    /// drawn in. One a frame no longer draws, such as the path of a run that ended, is dropped.
+    eased: RefCell<HashMap<u64, (f32, f64)>>,
     last_frame: f64,
     frame_dt: f32,
     /// How many times the repaint timer has fired, for the self-test.
@@ -1369,8 +1370,9 @@ impl Shell {
         let mut hasher = DefaultHasher::new();
         key.hash(&mut hasher);
         let mut eased = self.eased.borrow_mut();
-        let value = eased.entry(hasher.finish()).or_insert(target);
+        let (value, drawn) = eased.entry(hasher.finish()).or_insert((target, self.last_frame));
         *value += (target - *value) * (1.0 - (-self.frame_dt * speed).exp());
+        *drawn = self.last_frame;
         *value
     }
 
@@ -10835,6 +10837,9 @@ impl Render for Shell {
         let t = now();
         self.frame_dt = ((t - self.last_frame) as f32).clamp(0.0, 0.1);
         self.last_frame = t;
+        // What no frame drew for half a minute, such as the path of a run that ended, glides no more.
+        // A shorter wait would make the paths jump when the window comes back from the background.
+        self.eased.get_mut().retain(|_, (_, drawn)| t - *drawn < 30.0);
         let shared = self.shared().clone();
         let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
         let w: &World = &world;

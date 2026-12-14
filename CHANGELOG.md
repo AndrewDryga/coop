@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **The desktop app's network page stays small over long runs.** Ended network records, their box links and map animations are cleaned up while loops run, so its memory no longer grows for days.
 - **The desktop app no longer hides projects past 40.** Projects you added and projects with a box running always appear, recently used ones come next, and the rest are listed under "N more projects" at the foot of the sidebar, where a click adds one.
 - **The desktop app stays light while boxes run.** It rebuilds its project data only when a project changes, not on every network or container update, so many live boxes no longer slow the window.
 - **A console line with no end no longer slows the desktop app.** Output with no newline is kept to its last 16 KB, marked where it was cut.

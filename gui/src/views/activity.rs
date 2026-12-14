@@ -143,7 +143,12 @@ impl Activity {
         for s in &w.net.sources {
             (&s.record, &s.run, &s.project, &s.agent, s.aside, &s.refusals.session).hash(&mut h);
             if snapshot.is_none() {
-                (s.totals.incomplete, &s.refusals).hash(&mut h);
+                // A record's attempts change at its ends, as coop adds or cuts them, so their count
+                // and the times at both ends stand for them all without reading each at every frame.
+                let r = &s.refusals;
+                let ends = (r.events.first().map(|e| e.at), r.events.last().map(|e| (e.at, &e.name, &e.host)));
+                (s.totals.incomplete, r.setup, r.started, r.through, r.events.len(), ends).hash(&mut h);
+                (r.dns, r.tls, r.packets, r.guard_lower, r.packets_lower).hash(&mut h);
             }
         }
         let key = h.finish();

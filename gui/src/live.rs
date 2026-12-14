@@ -2420,6 +2420,23 @@ fn coop_state_dir() -> PathBuf {
     }
 }
 
+/// How many network records the window keeps, each with its connections and per-host graphs.
+const RECORDS_KEPT: usize = 12;
+
+/// The records past `RECORDS_KEPT` to drop, oldest first. A live one, one the page shows and the
+/// one a person opened are kept.
+fn ended_records(parts: &Parts, focus: &[String]) -> Vec<String> {
+    let over = parts.records.len().saturating_sub(RECORDS_KEPT);
+    if over == 0 {
+        return Vec::new();
+    }
+    let pin = pinned();
+    let mut ended: Vec<(&String, &Record)> =
+        parts.records.iter().filter(|(id, r)| !r.live && !focus.contains(*id) && pin.as_ref() != Some(*id)).collect();
+    ended.sort_by_key(|(_, r)| r.started);
+    ended.into_iter().take(over).map(|(id, _)| id.clone()).collect()
+}
+
 fn network_loop(live: Arc<Live>) {
     let records_dir = coop_state_dir().join("network");
     let mut seen_mtime = u128::MAX;
@@ -2495,7 +2512,7 @@ fn network_loop(live: Arc<Live>) {
             }
             (live_runs, parts.runs.iter().filter(|r| !r.live).take(6).map(row).collect())
         };
-        if !live_runs.is_empty() {
+        let focus: Vec<String> = if !live_runs.is_empty() {
             for (id, project, path) in &live_runs {
                 let fresh = live.watching.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone());
                 if fresh {
@@ -2503,10 +2520,7 @@ fn network_loop(live: Arc<Live>) {
                     std::thread::spawn(move || watch(l, id, project, path));
                 }
             }
-            let ids: Vec<String> = live_runs.iter().map(|r| r.0.clone()).collect();
-            if live.parts.lock().unwrap_or_else(|e| e.into_inner()).focus != ids {
-                live.update_net(|parts| parts.focus = ids);
-            }
+            live_runs.iter().map(|r| r.0.clone()).collect()
         } else {
             // The newest record with connections is the most useful one to
             // show. One with only refusals is next, then the newest of any kind.
@@ -2545,23 +2559,21 @@ fn network_loop(live: Arc<Live>) {
                 }
             }
             let pick = pick.or(refusals_only);
-            let focus: Vec<String> = pick.or_else(|| candidates.first().map(|c| c.0.clone())).into_iter().collect();
-            let refresh = {
-                let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
-                parts.focus != focus || parts.records.len() > 12
-            };
-            if refresh {
-                live.update_net(|parts| {
-                    parts.focus = focus;
-                    let pin = pinned();
-                    let keep: HashSet<&String> = parts.focus.iter().chain(pin.iter()).collect();
-                    let drop: Vec<String> =
-                        parts.records.keys().filter(|k| !keep.contains(k) && parts.records.len() > 12).cloned().collect();
-                    for k in drop.into_iter().take(4) {
-                        parts.records.remove(&k);
-                    }
-                });
-            }
+            pick.or_else(|| candidates.first().map(|c| c.0.clone())).into_iter().collect()
+        };
+        // Every box that started adds a record, and a loop can run for days: the ended ones past
+        // the limit go, while a run is live too.
+        let refresh = {
+            let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
+            parts.focus != focus || !ended_records(&parts, &focus).is_empty()
+        };
+        if refresh {
+            live.update_net(|parts| {
+                for id in ended_records(parts, &focus) {
+                    parts.records.remove(&id);
+                }
+                parts.focus = focus;
+            });
         }
         // The record a person opened from the list of runs is shown with the others.
         if let Some(id) = pinned() {
@@ -2872,6 +2884,14 @@ fn host_ports(column: &str) -> Vec<String> {
     ports
 }
 
+/// Takes which box each network record belongs to from the containers running now. A record keeps
+/// its box after the container is gone, for as long as the record itself is kept.
+fn keep_boxes(parts: &mut Parts, running: HashMap<String, String>) {
+    let records = &parts.records;
+    parts.net_box.retain(|record, _| records.contains_key(record));
+    parts.net_box.extend(running);
+}
+
 fn docker_loop(live: Arc<Live>) {
     let mut known: HashMap<String, Seen> = HashMap::new();
     let mut listed_at: Option<Instant> = None;
@@ -2991,8 +3011,7 @@ fn docker_loop(live: Arc<Live>) {
                         }
                     }
                     live.update_net(|parts| {
-                        // A record keeps its box after the container is gone.
-                        parts.net_box.extend(net_box);
+                        keep_boxes(parts, net_box);
                         parts.note("docker", None)
                     });
                 }
@@ -5347,6 +5366,34 @@ mod tests {
         // Every project added by hand is followed, past the limit too.
         let (shown, more) = pick_projects(&[], &known, &[], &[], &order, |_| true);
         assert_eq!((shown.len(), more.len()), (45, 0));
+    }
+
+    #[test]
+    fn network_records_and_their_boxes_stay_bounded_while_runs_are_live() {
+        let at = |i: u64| Some(SystemTime::UNIX_EPOCH + Duration::from_secs(i));
+        let record = |i: u64, live: bool| Record { id: format!("r{i}"), started: at(i), live, ..Default::default() };
+        // A week of boxes that started and stopped, while three still run.
+        let mut parts = Parts::default();
+        for i in 0..500 {
+            parts.records.insert(format!("r{i}"), record(i, i >= 497));
+            keep_boxes(&mut parts, HashMap::from([(format!("r{i}"), format!("box{i}"))]));
+            let focus = vec!["r3".to_string(), "r498".to_string()];
+            for id in ended_records(&parts, &focus) {
+                parts.records.remove(&id);
+            }
+        }
+        assert_eq!(parts.records.len(), RECORDS_KEPT);
+        for kept in ["r3", "r497", "r498", "r499", "r496"] {
+            assert!(parts.records.contains_key(kept), "{kept}");
+        }
+        keep_boxes(&mut parts, HashMap::new());
+        assert!(parts.net_box.len() == RECORDS_KEPT && parts.net_box.keys().all(|r| parts.records.contains_key(r)));
+        // Live records past the limit all stay.
+        let mut parts = Parts::default();
+        for i in 0..20 {
+            parts.records.insert(format!("r{i}"), record(i, true));
+        }
+        assert!(ended_records(&parts, &[]).is_empty());
     }
 
     #[test]
