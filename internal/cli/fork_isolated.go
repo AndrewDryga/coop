@@ -10,6 +10,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/loop"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -18,8 +19,9 @@ func setupForkBoundary(cfg *config.Config, repo, name string, isolated bool) err
 	if err := cloneForkBoundary(repo, name, isolated); err != nil {
 		return err
 	}
-	// Creating one is allowed, as it always was; its loop and merge are what refuse it, so say it
-	// now rather than after an agent has worked in it.
+	// An interactive fork of a shallow checkout is still created; its merge refuses it, so say it now
+	// rather than after an agent has worked in it. A loop never gets here: forkCreate refuses it
+	// before the fork is made (refuseShallowForkLoop).
 	if tasks.ShallowCheckout(repo) {
 		ui.Warn("this checkout is a shallow clone, so fork %s cannot be looped or merged until it has the full history: run git fetch --unshallow here, then start a new fork", name)
 	}
@@ -28,6 +30,21 @@ func setupForkBoundary(cfg *config.Config, repo, name string, isolated bool) err
 		return errors.Join(fmt.Errorf("copy approvals into new fork: %w", err), os.RemoveAll(ws))
 	}
 	return nil
+}
+
+// refuseShallowForkLoop refuses a fork loop in which no task could be completed, because Coop reads
+// the whole history to check an attempt: a fork still to be made from a shallow checkout, or a
+// fork that exists and is shallow. It only reads, so a refusal leaves the fork and the queue as
+// they were.
+func refuseShallowForkLoop(repo, ws, name string, existing bool) error {
+	if !existing {
+		return loop.RefuseShallowSource(repo, name)
+	}
+	head, err := forkspace.GitOutErr(ws, "rev-parse", "HEAD")
+	if err != nil {
+		return nil // the loop itself says what is wrong with a fork whose HEAD cannot be read
+	}
+	return loop.RefuseShallowHistory(ws, head, name)
 }
 
 func cloneForkBoundary(repo, name string, isolated bool) error {

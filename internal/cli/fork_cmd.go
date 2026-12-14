@@ -608,6 +608,13 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 			}
 		}
 	}
+	// A loop in a shallow clone can complete no task, so refuse it here: before --fresh destroys
+	// anything, a fork is made, a task is taken or a start is reported.
+	if fa.loop {
+		if err := refuseShallowForkLoop(repo, ws, fa.name, existed && !fa.fresh); err != nil {
+			return 1, err
+		}
+	}
 	// An interactive fork opens the agent's session, which needs a terminal (see
 	// refuseSessionWithoutTerminal). Refuse before --fresh destroys anything or a box starts.
 	if !fa.loop && fa.agent != "" && !sessionInputIsTerminal() {

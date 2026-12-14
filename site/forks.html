@@ -866,8 +866,10 @@ on them. Don&#39;t redo untrusted work in an ordinary fork either, because an or
 storage with your checkout.</p>
 <h3 id="shallow-checkouts">Shallow checkouts</h3>
 <p>A shallow checkout needs its full history before its forks can run a loop or merge. co:op reads a
-fork&#39;s whole history to check its work, and a shallow clone lacks the oldest commits. co:op still
-creates a fork from a shallow checkout, with a warning, but refuses its loop and its merge.
+fork&#39;s whole history to check its work, and a shallow clone lacks the oldest commits. A fork loop
+started in a shallow checkout is refused before co:op makes the fork or takes a task. A fork that
+already exists and is shallow is refused the same way and stays as it was. Without <code>--loop</code>, co:op
+still creates a fork from a shallow checkout, with a warning, and refuses its merge.
 <code>coop fork ls</code> shows a reviewed ordinary fork as <code>changed after review</code>.</p>
 <p>Fetch the full history into your checkout first. For an ordinary fork, fetch it into the fork too:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Shallow checkouts code example" tabindex="0"><code class="language-bash">git fetch --unshallow                             # your checkout

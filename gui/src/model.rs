@@ -2637,8 +2637,9 @@ pub fn command_failure(stdout: &[u8], stderr: &[u8]) -> Option<String> {
             return Some(if cause.is_empty() { headline } else { format!("{headline}. {cause}") });
         }
     }
-    // coop prints what failed, a blank line, then why. Both are told; the lines after the next
-    // blank one are what to run, which the window does not repeat.
+    // coop prints what failed, a blank line, then why. Both are told. The lines after the next
+    // blank one are what to run: a single one is the whole way on, so it is told too, and a list
+    // of several is left to the terminal.
     // A command run on a terminal prints everything to one stream, after the terminal's own ^D.
     let text = String::from_utf8_lossy(if stderr.iter().all(u8::is_ascii_whitespace) { stdout } else { stderr });
     let mut lines = text
@@ -2646,7 +2647,12 @@ pub fn command_failure(stdout: &[u8], stderr: &[u8]) -> Option<String> {
         .map(|l| plain_line(l).trim().trim_start_matches("^D").trim_start_matches(['✗', ' ', '\u{8}']).to_string())
         .skip_while(|l| l.is_empty());
     let headline = lines.next()?;
-    let cause: Vec<String> = lines.skip_while(|l| l.is_empty()).take_while(|l| !l.is_empty()).collect();
+    let mut rest = lines.skip_while(|l| l.is_empty());
+    let mut cause: Vec<String> = rest.by_ref().take_while(|l| !l.is_empty()).collect();
+    let steps: Vec<String> = rest.filter(|l| !l.is_empty()).collect();
+    if let ([step], false) = (steps.as_slice(), cause.is_empty()) {
+        cause.push(step.split_whitespace().collect::<Vec<_>>().join(" "));
+    }
     Some(if cause.is_empty() { headline } else { format!("{}. {}", headline.trim_end_matches('.'), cause.join(" ")) })
 }
 
@@ -3325,6 +3331,20 @@ fn worktrees_share_shipping_totals_but_abbreviations_are_project_local() {
 
 #[cfg(test)]
 mod preset_tests {
+    #[test]
+    fn a_failure_with_one_way_on_tells_it() {
+        let one = "✗ Could not start fork api\n\n      This checkout is a shallow clone. No fork was made.\n\n  \
+                   Fetch the full history, then start the fork again: git fetch --unshallow\n";
+        assert_eq!(
+            super::command_failure(b"", one.as_bytes()).as_deref(),
+            Some("Could not start fork api. This checkout is a shallow clone. No fork was made. \
+                  Fetch the full history, then start the fork again: git fetch --unshallow")
+        );
+        let several =
+            "✗ Could not start the loop\n\n      Fork api is shallow.\n\n  Fetch: git fetch --unshallow\n  Or remove: coop fork rm api\n";
+        assert_eq!(super::command_failure(b"", several.as_bytes()).as_deref(), Some("Could not start the loop. Fork api is shallow."));
+    }
+
     #[test]
     fn a_blocked_host_says_how_it_was_asked_and_on_which_port() {
         let text = r#"{"host":"registry.npmjs.org","causes":[

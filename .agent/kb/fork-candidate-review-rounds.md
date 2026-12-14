@@ -2,8 +2,8 @@
 name: fork-candidate-review-rounds
 description: immutable reviewed fork snapshots, the replayable current manifest, fresh candidate-wide signoff, and zero-ahead merge bookkeeping
 subsystem: fork
-sources: [internal/forkctl/candidate_drift.go, internal/tasks/candidate.go, internal/tasks/fork_feedback.go, internal/tasks/candidate_rounds.go, internal/tasks/candidate_rework.go, internal/tasks/projection.go, internal/cli/fork_cmd.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/loop/prompts.go, internal/loop/rebase.go, internal/tasks/candidate_rebase.go, internal/tasks/candidate_merges.go, internal/forkctl/candidate_merges.go, internal/forkctl/land_check.go, internal/forkctl/status.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_commands.go, internal/cli/fork_loop_report.go, internal/forkspace/gitcommand.go]
-updated: 2026-12-12
+sources: [internal/forkctl/candidate_drift.go, internal/tasks/candidate.go, internal/tasks/fork_feedback.go, internal/tasks/candidate_rounds.go, internal/tasks/candidate_rework.go, internal/tasks/projection.go, internal/cli/fork_cmd.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/loop/prompts.go, internal/loop/rebase.go, internal/tasks/candidate_rebase.go, internal/tasks/candidate_merges.go, internal/forkctl/candidate_merges.go, internal/forkctl/land_check.go, internal/loop/headcause.go, internal/forkctl/status.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_commands.go, internal/cli/fork_loop_report.go, internal/forkspace/gitcommand.go]
+updated: 2026-12-13
 ---
 
 A task fork's land authority is one exact candidate ID, HEAD, tree, assignment set and projection
@@ -193,7 +193,11 @@ boundary or its ancestor; a cut at or below it is a shallow parent's and is allo
 passes the up-front check: the raw walks still refuse any commit the clone lacks, so an isolated
 fork of a real shallow clone is never merged, reviewed or looped. Those failures now say so
 (`isolatedShallowRefusal`, `tasks.ShallowCheckoutCause`, `loop.RefuseShallowHistory` at the loop's
-start) instead of "resolve raw audit commit <sha>", and fork creation warns. No refusal advises
+start) instead of "resolve raw audit commit <sha>", and fork creation warns. A fork loop is refused
+earlier still, in `forkCreate` (`refuseShallowForkLoop`), before `--fresh` destroys anything, the
+fork is made or a task is assigned: `loop.RefuseShallowSource` on the checkout when the fork is
+still to be made, `loop.RefuseShallowHistory` on a fork that exists, whose rows list the fetches
+that keep its work before `coop fork rm`. No refusal advises
 deleting `.git/shallow` or a line of it: a fork of a shallow clone keeps that clone's lines, which
 stand in for commits it lacks. `RefuseShallowFork` sends the person to `git fetch --unshallow` in
 the checkout and then in the fork (no fork fetch when the fork has no origin), and to a new fork
@@ -225,6 +229,9 @@ rebase is in progress (mid-rebase HEAD is detached, so a reset would leave the b
 reflog keeps.
 
 ## Changelog
+- 2026-12-13 — a fork loop in a shallow checkout made the fork, assigned the task and, detached,
+  printed "Started fork" before its worker refused the history; `forkCreate` now refuses first
+  (task 2026-12-13-reject-shallow-forks-before-assigning-work-or-an).
 - 2026-12-12 — a person's `coop fork rework` reworks a ready round through the same journal
   (`Person` intent) and sends feedback to a stopped fork's task in progress (task
   2026-12-09-send-a-person-s-review-comments-to-an-agent-reop).

@@ -776,8 +776,10 @@ storage with your checkout.
 ### Shallow checkouts
 
 A shallow checkout needs its full history before its forks can run a loop or merge. co:op reads a
-fork's whole history to check its work, and a shallow clone lacks the oldest commits. co:op still
-creates a fork from a shallow checkout, with a warning, but refuses its loop and its merge.
+fork's whole history to check its work, and a shallow clone lacks the oldest commits. A fork loop
+started in a shallow checkout is refused before co:op makes the fork or takes a task. A fork that
+already exists and is shallow is refused the same way and stays as it was. Without `--loop`, co:op
+still creates a fork from a shallow checkout, with a warning, and refuses its merge.
 `coop fork ls` shows a reviewed ordinary fork as `changed after review`.
 
 Fetch the full history into your checkout first. For an ordinary fork, fetch it into the fork too:
