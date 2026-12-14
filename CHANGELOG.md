@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Coop removes agent folders of repositories gone for 30 days.** An agent's per-repository folders (native and editor homes, with their conversation history) are removed once the repository's folder has been missing and the folders unused for 30 days. A repository on a disk that is not attached, or one a running box uses, keeps them.
 - **A complete `coop usage` check removes everything in its cache it did not use.** That includes folders with names Coop never writes, such as a sync tool's conflicted copies, and empty folders.
 - **`coop tasks done` removes a `tmp/` folder that came back in other done tasks.** It removes up to 20 per completion in the same queue, skips a task whose folder changed in the last day, and leaves `artifacts/` alone.
 - **The desktop timeline shows commits that wait in a fork.** A task's commit that waits in a fork shows as a ring with a dashed line to now, and its tooltip says "In fork <name>, not landed" and what the fork waits for. Once the change is on main, it is drawn once and says "from fork <name>". A checkout branch's commit already on main says "on main as <sha>".

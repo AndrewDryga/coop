@@ -54,12 +54,17 @@ func HistoryKey(repo string) (key, project string, err error) {
 	if err != nil {
 		return "", "", fmt.Errorf("resolve the repository for its session history: %w", err)
 	}
+	return historyKeyOf(canonical), canonical, nil
+}
+
+// historyKeyOf is the key of a project already resolved to its real path.
+func historyKeyOf(canonical string) string {
 	sum := sha256.Sum256([]byte(canonical))
 	name := strings.Trim(unsafeKeyChars.ReplaceAllString(filepath.Base(canonical), "-"), "-.")
 	if name == "" {
 		name = "repo"
 	}
-	return name + "-" + hex.EncodeToString(sum[:])[:16], canonical, nil
+	return name + "-" + hex.EncodeToString(sum[:])[:16]
 }
 
 // HistoryAccountRoot excludes credential-independent ACP homes. Removing an

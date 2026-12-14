@@ -185,7 +185,8 @@ Records that belong to one machine are stored in `$XDG_STATE_HOME/coop`, or in
 `~/.local/state/coop` when `XDG_STATE_HOME` isn't set: each run's generated files, image records,
 usage caches, editor session traces, network approvals and Git views. They never need syncing. Of
 an account, only `agents/<agent>/credentials/<account>/authority.json` needs to sync. The account's
-other files are journals and locks for one machine. With Dropbox, write rules in
+other files are journals and locks for one machine, and each repository's provider folders
+(`agents/<agent>/native-homes/` and `acp-homes/`) belong to one machine too. With Dropbox, write rules in
 `rules.dropboxignore` at the Dropbox root that keep those files on each machine and let
 `authority.json` sync. `coop doctor` reports when that file has rules for the folder, but doesn't
 check them.

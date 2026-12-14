@@ -257,6 +257,12 @@ it in the box at the same path. This page calls the copy a provider folder.</p>
 <p>co:op writes its defaults into a new provider folder once and doesn&#39;t overwrite your later
 changes. A fork shares its parent repository&#39;s provider folders. Unrelated repositories never
 share one.</p>
+<p>When a repository&#39;s folder is deleted, co:op removes its provider folders, with their conversation
+history, once the folder has been missing and the provider folders unused for 30 days. The
+editor-session links for that repository go with the last of them. A repository on a disk that
+isn&#39;t attached keeps its folders, and so does one a running box still uses. Provider folders
+belong to one machine: if you sync <code>~/.config/coop</code>, keep <code>native-homes/</code> and <code>acp-homes/</code> out of
+the sync, as <a href="configuration.html">Configuration</a> describes.</p>
 <h3 id="resume-a-session">Resume a session</h3>
 <p>When an interactive agent exits, co:op prints the command that continues its session:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Resume a session code example" tabindex="0"><code class="language-text">Resume this session with Coop:

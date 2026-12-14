@@ -46,6 +46,13 @@ co:op writes its defaults into a new provider folder once and doesn't overwrite 
 changes. A fork shares its parent repository's provider folders. Unrelated repositories never
 share one.
 
+When a repository's folder is deleted, co:op removes its provider folders, with their conversation
+history, once the folder has been missing and the provider folders unused for 30 days. The
+editor-session links for that repository go with the last of them. A repository on a disk that
+isn't attached keeps its folders, and so does one a running box still uses. Provider folders
+belong to one machine: if you sync `~/.config/coop`, keep `native-homes/` and `acp-homes/` out of
+the sync, as [Configuration](configuration.md) describes.
+
 ### Resume a session
 
 When an interactive agent exits, co:op prints the command that continues its session:

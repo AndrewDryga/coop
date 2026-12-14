@@ -532,7 +532,8 @@ signed out. Run <code>coop login</code> on that machine.</p>
 <code>~/.local/state/coop</code> when <code>XDG_STATE_HOME</code> isn&#39;t set: each run&#39;s generated files, image records,
 usage caches, editor session traces, network approvals and Git views. They never need syncing. Of
 an account, only <code>agents/&lt;agent&gt;/credentials/&lt;account&gt;/authority.json</code> needs to sync. The account&#39;s
-other files are journals and locks for one machine. With Dropbox, write rules in
+other files are journals and locks for one machine, and each repository&#39;s provider folders
+(<code>agents/&lt;agent&gt;/native-homes/</code> and <code>acp-homes/</code>) belong to one machine too. With Dropbox, write rules in
 <code>rules.dropboxignore</code> at the Dropbox root that keep those files on each machine and let
 <code>authority.json</code> sync. <code>coop doctor</code> reports when that file has rules for the folder, but doesn&#39;t
 check them.</p>
