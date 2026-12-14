@@ -3,7 +3,7 @@ name: release-qualification
 description: "tagged releases reuse exact-commit CI, validate finalized notes and preserve tag identity; a live qualification fails on a skip outside the platform allow-list"
 subsystem: release
 sources: [Makefile, .github/workflows/ci.yml, .github/workflows/release.yml, .goreleaser.yaml, tools/releasenotes/main.go, .github/release-notes.md, release_test.go, internal/cli/help.go, internal/cli/selfupdate.go, tools/livequal/main.go, tools/livequal/allow-darwin.txt, tools/livequal/allow-linux.txt]
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 
 Release `ci` locally calls ci.yml from the event commit; its Make-owned broad checks, Docker
@@ -17,16 +17,22 @@ owner, both runtime jobs and the image scan succeeded. Read-only jobs may cache 
 tests rerun. The publisher remains fresh, uncached and without imported CI artifacts. See
 [[ci-free-checks]].
 
-The release has three jobs after `ci`. `goreleaser` builds the archives into a draft release and
+After `ci`, `goreleaser` builds the archives into a draft release and
 attests them. `desktop` (macos-15) builds the Mac app's disk image from the same commit with
 `make desktop-release`, which signs it with the Developer ID, notarizes and staples it, then attests
 it and uploads it to the draft with `appcast.xml`, the update feed. `publish` needs both and runs the one
 `gh release edit --draft=false`, with no checkout and no action. So a release whose desktop image
 failed to build stays a draft; a rerun replaces it. The signing keys are
 secrets of the GitHub environment `release`, whose deployment rule admits only `v*` tags, so a
-workflow run on a branch cannot read them; only the desktop job names the environment
+workflow run on a branch cannot read them. Only `desktop` and `cask` name this environment
 (`gui/RELEASING.md`). Installed apps read `releases/latest/download/appcast.xml`, so the feed
-becomes public with the release. `TestReleaseWorkflowQualification` pins all three jobs.
+becomes public with the release.
+
+After publication, `cask` reads the event tag's DMG checksum and the tap's cask as data.
+Only the final Contents API write uses `HOMEBREW_TAP_TOKEN`. The version check prevents
+rollback on a rerun and the original blob SHA protects concurrent edits. Homebrew evaluates
+Ruby, so `audit-cask` runs on a fresh Mac without the environment. See
+`TestReleaseWorkflowQualification` and `TestReleaseCaskUpdate`.
 
 The preflight, `go run ./tools/releasenotes notes <tag>`, runs right after checkout and Go setup.
 It compares the event tag's peeled commit to HEAD, requires CHANGELOG.md's first real ATX H2
@@ -37,7 +43,7 @@ Setext release headings, raw HTML blocks and unclosed comments/fences refuse. Co
 literal, comments outside code are removed, and failures emit no partial notes. This is a
 release-format validator, not a general Markdown renderer.
 
-GoReleaser 2.18.2 prefers GORELEASER_CURRENT_TAG over other tags at HEAD, so the workflow pins it
+GoReleaser prefers GORELEASER_CURRENT_TAG over other tags at HEAD, so the workflow pins it
 to the validated event tag. Its changelog pipe must remain enabled to consume --release-notes.
 Its dirty-tree check precedes before hooks: `go mod tidy -diff` refuses graph drift without
 rewriting the files after qualification; the completions hook remains generated from source.
@@ -130,3 +136,4 @@ that a live test in `internal/box` declares.
 - 2026-12-13 — the desktop job signs and notarizes with keys from the tag-only `release` environment
   and uploads the update feed. Rehearsed on the maintainer's Mac with the same key files; the hosted
   job had not run yet when this was written.
+- 2026-12-14 — the cask update and its isolated online audit follow publication.

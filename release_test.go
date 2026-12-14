@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -27,6 +29,7 @@ type releaseWorkflow struct {
 		Name        string `yaml:"name"`
 		If          string `yaml:"if"`
 		Timeout     int    `yaml:"timeout-minutes"`
+		Concurrency any    `yaml:"concurrency"`
 		Environment any    `yaml:"environment"` // a name, or a map with a name and a url
 		Strategy    struct {
 			FailFast    *bool               `yaml:"fail-fast"`
@@ -41,6 +44,7 @@ type releaseWorkflow struct {
 }
 
 type releaseStep struct {
+	Shell           string            `yaml:"shell"`
 	Name            string            `yaml:"name"`
 	Uses            string            `yaml:"uses"`
 	Run             string            `yaml:"run"`
@@ -613,8 +617,8 @@ func TestReleaseWorkflowQualification(t *testing.T) {
 	if len(ci.Jobs) != 6 {
 		t.Fatal("CI must contain exactly its free checks, aggregate, three runtime boundaries and image scanning")
 	}
-	if len(release.Jobs) != 4 {
-		t.Error("release must have only qualification, the archive builder, the desktop builder and the publisher")
+	if len(release.Jobs) != 6 || !reflect.DeepEqual(release.On, map[string]any{"push": map[string]any{"tags": []any{"v*"}}}) {
+		t.Error("release must have only the six qualified jobs and run only on v* tag pushes")
 	}
 	if _, ok := ci.On["workflow_call"]; !ok {
 		t.Error("canonical CI must be callable by the release workflow")
@@ -628,6 +632,9 @@ func TestReleaseWorkflowQualification(t *testing.T) {
 			expectedIf := ""
 			if name == "ci" && id == "check" {
 				expectedIf = "always()"
+			}
+			if name == "release" && id == "cask" {
+				expectedIf = "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')"
 			}
 			if job.If != expectedIf || job.ContinueOnError != nil || job.Secrets != nil {
 				t.Errorf("%s.%s must not skip qualification, ignore failure, or inherit secrets", name, id)
@@ -668,6 +675,12 @@ func TestReleaseWorkflowQualification(t *testing.T) {
 				for _, step := range job.Steps {
 					if step.Uses != "" {
 						t.Error("status aggregate must not use actions, caches or executable artifacts")
+					}
+				}
+			} else if name == "release" && (id == "cask" || id == "audit-cask") {
+				for _, step := range job.Steps {
+					if step.Uses != "" || strings.Contains(step.Run, "${{") {
+						t.Errorf("%s must use only local commands with inputs passed as data", id)
 					}
 				}
 			} else if name == "release" && id == "publish" {
@@ -796,6 +809,7 @@ func TestReleaseWorkflowQualification(t *testing.T) {
 			publisher, attest, undraft)
 	}
 	checkReleaseDesktopAndPublish(t, release)
+	checkReleaseCask(t, release)
 	data, err := os.ReadFile(".goreleaser.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -869,14 +883,13 @@ func checkReleaseDesktopAndPublish(t *testing.T, release releaseWorkflow) {
 	if !reflect.DeepEqual(desktop.Permissions, map[string]string{"contents": "write", "id-token": "write", "attestations": "write"}) {
 		t.Error("desktop builder permissions must remain explicitly scoped")
 	}
-	// The signing keys are secrets of this environment, which admits only v* tags. No other job
-	// may name it, and only the two steps below may read a secret other than the job token.
+	// Only the signing and tap jobs use the tag-only release environment.
 	if desktop.Environment != "release" {
 		t.Error("the desktop job must take its signing keys from the release environment")
 	}
 	for name, job := range release.Jobs {
-		if name != "desktop" && job.Environment != nil {
-			t.Errorf("job %s must not use an environment: only the desktop job may reach the signing keys", name)
+		if name != "desktop" && name != "cask" && job.Environment != nil {
+			t.Errorf("job %s must not use an environment", name)
 		}
 	}
 	keys, build, attest, upload, setups := -1, -1, -1, -1, 0
@@ -952,5 +965,89 @@ func checkReleaseDesktopAndPublish(t *testing.T, release releaseWorkflow) {
 	if len(publish.Steps) != 1 || strings.TrimSpace(publish.Steps[0].Run) != `gh release edit "$RELEASE_TAG" --draft=false` ||
 		!reflect.DeepEqual(publish.Steps[0].Env, tagEnv) {
 		t.Error("the publisher must make the event tag's draft public in this repository, and do nothing else")
+	}
+}
+
+func checkReleaseCask(t *testing.T, release releaseWorkflow) {
+	t.Helper()
+	cask := release.Jobs["cask"]
+	if cask.Needs != "publish" || cask.Environment != "release" || cask.Concurrency != "homebrew-cask" ||
+		!reflect.DeepEqual(cask.Permissions, map[string]string{"contents": "read"}) || len(cask.Steps) != 3 {
+		t.Fatal("cask must follow publication with read-only Coop access and the tag-only environment")
+	}
+	fetch, prepare, push := cask.Steps[0], cask.Steps[1], cask.Steps[2]
+	const endpoint = "repos/ProtectorateHQ/homebrew-tap/contents/Casks/coop-app.rb"
+	if !reflect.DeepEqual(fetch.Env, map[string]string{
+		"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "GH_REPO": "${{ github.repository }}", "RELEASE_TAG": "${{ github.ref_name }}",
+	}) || strings.TrimSpace(fetch.Run) != `gh release download "$RELEASE_TAG" -p "co-op-$RELEASE_TAG-macos-arm64.dmg.sha256" -O checksum
+gh api `+endpoint+` > cask.json` {
+		t.Error("read the published event tag's checksum and the current cask with read-only access")
+	}
+	if prepare.Shell != "python" || !reflect.DeepEqual(prepare.Env, map[string]string{"RELEASE_TAG": "${{ github.ref_name }}"}) ||
+		!reflect.DeepEqual(push.Env, map[string]string{"GH_TOKEN": "${{ secrets.HOMEBREW_TAP_TOKEN }}"}) ||
+		strings.TrimSpace(push.Run) != "if [ -f update.json ]; then\n  gh api --method PUT "+endpoint+" --input update.json --silent\nfi" {
+		t.Error("only the final single-file update may use the tap token")
+	}
+	audit := release.Jobs["audit-cask"]
+	if audit.Needs != "cask" || !reflect.DeepEqual(audit.Permissions, map[string]string{}) || len(audit.Steps) != 1 ||
+		audit.Steps[0].Env != nil || strings.TrimSpace(audit.Steps[0].Run) != `brew tap protectoratehq/tap
+brew trust --cask protectoratehq/tap/coop-app
+brew audit --cask --strict --online protectoratehq/tap/coop-app` {
+		t.Error("audit the published cask on a separate runner without secrets")
+	}
+}
+
+func TestReleaseCaskUpdate(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("workflow Python is optional on the minimal host PATH")
+	}
+	steps := readReleaseWorkflow(t, ".github/workflows/release.yml").Jobs["cask"].Steps
+	if len(steps) != 3 {
+		t.Fatal("missing cask preparation step")
+	}
+	digest := strings.Repeat("a", 64)
+	checksum := digest + "  co-op-v17.10.0-macos-arm64.dmg\n"
+	cask := "cask \"coop-app\" do\n  version \"17.9.0\"\n  sha256 \"" + strings.Repeat("b", 64) + "\"\nend\n"
+	want := strings.Replace(strings.Replace(cask, "17.9.0", "17.10.0", 1), strings.Repeat("b", 64), digest, 1)
+	for _, tc := range []struct {
+		name, input, checksum, output string
+		fail                          bool
+	}{
+		{"advance", cask, checksum, want, false},
+		{"current", want, checksum, "", false},
+		{"older rerun", strings.Replace(cask, "17.9", "18.0", 1), checksum, "", false},
+		{"wrong image", cask, strings.Replace(checksum, "17.10", "17.9", 1), "", true},
+		{"short hash", cask, checksum[1:], "", true},
+		{"extra line", cask, checksum + checksum, "", true},
+		{"missing hash", strings.Replace(cask, "sha256", "other", 1), checksum, "", true},
+		{"duplicate fields", cask + cask, checksum, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			src, err := json.Marshal(map[string]string{"sha": "old", "content": base64.StdEncoding.EncodeToString([]byte(tc.input))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, data := range map[string][]byte{"checksum": []byte(tc.checksum), "cask.json": src} {
+				if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Start in the checkout so version managers see .tool-versions.
+			cmd := exec.Command("python3", "-c", "import os, sys\nos.chdir(sys.argv[1])\n"+steps[1].Run, dir)
+			cmd.Env = append(os.Environ(), "RELEASE_TAG=v17.10.0")
+			if out, err := cmd.CombinedOutput(); (err != nil) != tc.fail {
+				t.Fatalf("prepare: %v: %s", err, out)
+			}
+			data, err := os.ReadFile(filepath.Join(dir, "update.json"))
+			if tc.output == "" && errors.Is(err, fs.ErrNotExist) {
+				return
+			}
+			var update struct{ SHA, Content string }
+			if tc.output == "" || err != nil || json.Unmarshal(data, &update) != nil || update.SHA != "old" ||
+				update.Content != base64.StdEncoding.EncodeToString([]byte(tc.output)) {
+				t.Fatalf("unexpected tap update: %s (%v)", data, err)
+			}
+		})
 	}
 }

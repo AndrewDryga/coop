@@ -93,8 +93,16 @@ installed apps: they keep running and ask again the next day.
 
 ## Homebrew
 
-The cask is `Casks/coop-app.rb` in [ProtectorateHQ/homebrew-tap](https://github.com/ProtectorateHQ/homebrew-tap).
-After each release, set its `version` and the `sha256` from the release's
-`co-op-vX.Y.Z-macos-arm64.dmg.sha256`, then check it with `brew style` and
-`brew audit --cask --strict --online protectoratehq/tap/coop-app`. A cask that lags a release still
-installs a working app: `auto_updates true` leaves the update to the app.
+After publication, the `cask` job updates the version and SHA-256 in
+[`Casks/coop-app.rb`](https://github.com/ProtectorateHQ/homebrew-tap/blob/main/Casks/coop-app.rb)
+from the tag and its published `co-op-vX.Y.Z-macos-arm64.dmg.sha256`. A separate Mac runs
+`brew audit --cask --strict --online protectoratehq/tap/coop-app`. The CLI formula still
+needs a separate update.
+
+Keep `HOMEBREW_TAP_TOKEN` in the tag-only `release` environment. Before it expires, create a
+fine-grained GitHub token for **only** `ProtectorateHQ/homebrew-tap` with Contents read and
+write, then run `gh secret set HOMEBREW_TAP_TOKEN --env release`.
+
+If either job fails, the release is already public. Fix the cause and rerun the failed jobs.
+An identical cask or a newer version stays untouched. A concurrent edit to the cask makes
+the write fail so the next run can read the new file.
