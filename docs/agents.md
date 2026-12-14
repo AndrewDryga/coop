@@ -768,16 +768,23 @@ coop init --add-instructions
 
 co:op prints the section it would add and asks before it writes. The default answer is no, and a
 no leaves the file as it is. On a yes it appends the section after the last line of your file,
-between `<!-- coop:instructions:start -->` and `<!-- coop:instructions:end -->`. Your own text
-keeps every byte, and `CLAUDE.md` and your Compose files are not touched. Running the command
-again adds nothing. The desktop app offers the same choice on its setup page and shows the file
-before and after.
+between a line that starts with `<!-- coop:instructions:start` and the line
+`<!-- coop:instructions:end -->`. Your own text keeps every byte, and `CLAUDE.md` and your Compose
+files are not touched. Running the command again adds nothing. The desktop app offers the same
+choice on its setup page and shows the file before and after.
+
+The first line of the section records a SHA-256 hash of the section's lines. When a later co:op
+version has a different text, `coop init` says so, and `coop init --add-instructions` prints the
+lines it would remove and add, then asks before it replaces the section. It offers this only while
+the section's lines still match the recorded hash, which means nobody edited them. The text
+outside the section stays as it is.
 
 co:op does not edit the file when it cannot tell that the addition is safe: `AGENTS.md` is a link,
 `.coopignore` hides it, it is larger than 1 MiB, it already has one of the section's headings, or
-it has a co:op section whose text was edited. The command then changes nothing, says which of
-these it found, and prints the section for you to add yourself. If you save `AGENTS.md` between
-the preview and your yes, co:op also changes nothing; run the command again to see the new preview.
+it has a co:op section whose text was edited or whose first line has no hash. The command then
+changes nothing, says which of these it found, and prints the section for you to add yourself. If
+you save `AGENTS.md` between the preview and your yes, co:op also changes nothing; run the command
+again to see the new preview.
 
 ### Instructions that follow you
 

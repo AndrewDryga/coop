@@ -2,20 +2,65 @@ package scaffold
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
 
 // The two lines that delimit what coop init --add-instructions adds to a project's own AGENTS.md.
-// Everything outside them is the project's text, which Coop never edits.
+// Everything outside them is the project's text, which Coop never edits. The first line is
+// InstructionsStart, then " sha256:", the hash of every line between the two, and " -->". A
+// section whose lines still give the hash on its first line is one nobody edited, so a Coop that
+// writes a different text can offer to replace it.
 const (
-	InstructionsStart = "<!-- coop:instructions:start -->"
+	InstructionsStart = "<!-- coop:instructions:start"
 	InstructionsEnd   = "<!-- coop:instructions:end -->"
 )
+
+// instructionsStartLine finds the first line of a section and the hash it records.
+var instructionsStartLine = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(InstructionsStart) + ` sha256:([0-9a-f]{64}) -->\n`)
+
+// instructionsSum is the hash a section's first line records: of the lines between the two
+// delimiter lines, each with its line end.
+func instructionsSum(body string) string {
+	sum := sha256.Sum256([]byte(body))
+	return hex.EncodeToString(sum[:])
+}
+
+// uneditedSection finds the one delimited section in own and reports where it starts and ends
+// (the last line's end is left out) when its lines give the hash its first line records. Any
+// other shape is not Coop's to replace: an edited line, a missing or repeated delimiter, a
+// delimiter that is not a line of its own, or a first line with no hash.
+func uneditedSection(own string) (start, end int, ok bool) {
+	if strings.Count(own, "coop:instructions:") != 2 {
+		return 0, 0, false
+	}
+	first := instructionsStartLine.FindStringSubmatchIndex(own)
+	if first == nil {
+		return 0, 0, false
+	}
+	// The body ends with the line end before the last line, so the search starts on the first
+	// line's own line end: a section with no lines between the two has an empty body.
+	last := strings.Index(own[first[1]-1:], "\n"+InstructionsEnd)
+	if last < 0 {
+		return 0, 0, false
+	}
+	bodyEnd := first[1] + last
+	end = bodyEnd + len(InstructionsEnd)
+	if rest := own[end:]; rest != "" && !strings.HasPrefix(rest, "\n") {
+		return 0, 0, false
+	}
+	if instructionsSum(own[first[1]:bodyEnd]) != own[first[2]:first[3]] {
+		return 0, 0, false
+	}
+	return first[0], end, true
+}
 
 // instructionSections are the headings of the template's sections a project's own AGENTS.md needs
 // before agents can work Coop's queue: where to start, the task contract, the working state and the
@@ -33,16 +78,27 @@ var ErrInstructionsChanged = errors.New("AGENTS.md changed after the preview")
 type InstructionsProposal struct {
 	// Text is the delimited section, the same for every project.
 	Text string
-	// Add is true when AGENTS.md lacks the section and Coop can append it.
+	// Add is true when AGENTS.md lacks the section and Coop can write it: after the project's
+	// text, or in place of Replaces.
 	Add bool
+	// Replaces is the section another Coop version wrote and nobody edited since, which the
+	// addition replaces with Text. It is empty when the addition goes after the project's text.
+	Replaces string
 	// Reason is why Coop will not edit a file that lacks the section; the person adds Text by hand.
 	Reason string
 	// before is the file the proposal was worked out from. The addition refuses any other.
 	before []byte
+	// replaceAt is where Replaces starts in before.
+	replaceAt int
 }
 
-// After is the whole file once the section is added: the project's bytes, a blank line, the section.
+// After is the whole file once the section is added: the project's bytes, a blank line, the
+// section; or the project's bytes with Text where Replaces was.
 func (p InstructionsProposal) After() string {
+	if p.Replaces != "" {
+		// Replaces has no final line end, so the file keeps the one it has there, or none.
+		return string(p.before[:p.replaceAt]) + strings.TrimSuffix(p.Text, "\n") + string(p.before[p.replaceAt+len(p.Replaces):])
+	}
 	sep := "\n"
 	switch {
 	case len(p.before) == 0:
@@ -71,7 +127,7 @@ func instructionsText() (string, []string) {
 			sections[current] = append(sections[current], line)
 		}
 	}
-	out := []string{InstructionsStart, "<!-- Coop's instructions for agents, added by coop init --add-instructions. Your own text stays outside this section. -->"}
+	out := []string{"<!-- Coop's instructions for agents, added by coop init --add-instructions. Your own text stays outside this section. -->"}
 	var headings []string
 	for _, want := range instructionSections {
 		lines := sections[want]
@@ -81,13 +137,14 @@ func instructionsText() (string, []string) {
 		headings = append(headings, lines[0])
 		out = append(out, "", strings.TrimRight(strings.Join(lines, "\n"), "\n"))
 	}
-	out = append(out, "", InstructionsEnd)
-	return strings.Join(out, "\n") + "\n", headings
+	body := strings.Join(append(out, ""), "\n") + "\n"
+	return InstructionsStart + " sha256:" + instructionsSum(body) + " -->\n" + body + InstructionsEnd + "\n", headings
 }
 
 // ProposeInstructions reads the project's AGENTS.md and says whether Coop's instructions can be
 // added to it. It writes nothing. It never follows a link, reads no file hidden from the box, and
-// leaves a file alone when it cannot tell where the section belongs.
+// leaves a file alone when it cannot tell where the section belongs. A section another Coop
+// version wrote is replaced only while its lines give the hash on its first line.
 func ProposeInstructions(repo string) InstructionsProposal {
 	text, headings := instructionsText()
 	p := InstructionsProposal{Text: text}
@@ -121,10 +178,16 @@ func ProposeInstructions(repo string) InstructionsProposal {
 	}
 	own := string(before.data)
 	if strings.Contains(own, "coop:instructions:") {
-		// A section this Coop wrote, whole, is the repeated setup: nothing to add. Anything else
-		// between or around the two lines is someone's edit or another version's text, and
-		// replacing it could drop what they wrote.
-		if strings.Count(own, text) != 1 || strings.Count(own, "coop:instructions:") != 2 {
+		// A section this Coop wrote, whole, is the repeated setup: nothing to add. One another
+		// version wrote, whose lines still give the hash it recorded, holds nothing a person
+		// wrote, so it can be replaced. Anything else between or around the two lines is
+		// someone's edit, and replacing it could drop what they wrote.
+		start, end, unedited := uneditedSection(own)
+		switch {
+		case unedited && own[start:end] == strings.TrimSuffix(text, "\n"):
+		case unedited:
+			p.Add, p.Replaces, p.before, p.replaceAt = true, own[start:end], before.data, start
+		default:
 			p.Reason = "AGENTS.md already has a Coop instructions section, and its text differs from the one this Coop adds."
 		}
 		return p
@@ -150,7 +213,8 @@ func ProposeInstructions(repo string) InstructionsProposal {
 	return p
 }
 
-// AddInstructions appends the proposal's section to AGENTS.md, and only to the file the proposal
+// AddInstructions appends the proposal's section to AGENTS.md, or puts it where the section it
+// replaces was, and only in the file the proposal
 // was worked out from: one that changed since returns ErrInstructionsChanged and stays as it is.
 // The file is replaced by a staged copy, like init's other in-place edits, so its own bytes are the
 // start of the new file and a failed write keeps the original.

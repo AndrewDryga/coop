@@ -345,6 +345,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 		}
 	}
 	offeredInstructions := instructions.Add
+	replacedInstructions := instructions.Replaces != ""
 	addedInstructions := offeredInstructions && confirmInstructions(ask, instructions)
 	if !addedInstructions {
 		instructions = scaffold.InstructionsProposal{}
@@ -381,7 +382,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 			// terminal is shown escaped.
 			ui.Note("  Task queues registered: %s", ui.SafeInline(strings.Join(registered, ", ")))
 		}
-		reportInstructions(preview.addInstructions, offeredInstructions, addedInstructions)
+		reportInstructions(preview.addInstructions, offeredInstructions, addedInstructions, replacedInstructions)
 	} else {
 		// One blank line between the questions (or the header, when nobody was asked) and the
 		// result, so a first run reads as two paragraphs rather than one wall.
@@ -398,7 +399,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 		if len(services) > 0 {
 			ui.Note("  Services for agents to use: %s", strings.Join(services, ", "))
 		}
-		reportInstructions(preview.addInstructions, offeredInstructions, addedInstructions)
+		reportInstructions(preview.addInstructions, offeredInstructions, addedInstructions, replacedInstructions)
 		// Say once what a filtered box can reach, in the terms a newcomer arrives with: their
 		// agents keep working, everything else waits for them. New project files select filtered.
 		ui.Note("")
@@ -440,11 +441,25 @@ func (a *app) cmdInit(args []string) (int, error) {
 
 // confirmInstructions prints the section --add-instructions would append to AGENTS.md, every line
 // of it, and adds it only on an explicit yes. Enter, any other answer and a closed stdin all
-// decline, and a declined file is not touched.
+// decline, and a declined file is not touched. Where the file holds the section another Coop
+// version added, it prints that section against the new one, line by line, and asks to replace it.
 func confirmInstructions(ask *bufio.Scanner, p scaffold.InstructionsProposal) bool {
 	lines := strings.Split(strings.TrimRight(p.Text, "\n"), "\n")
 	ui.Note("")
 	ui.Note("%s", ui.Bold("Coop's instructions for AGENTS.md"))
+	if p.Replaces != "" {
+		diff, removed, added := lineDiff(strings.Split(p.Replaces, "\n"), lines)
+		ui.Note("  Placement: in place of the section another Coop version added")
+		ui.Note("  Your text: unchanged")
+		ui.Note("  Lines: %d removed (-), %d added (+)", removed, added)
+		ui.Note("")
+		for _, line := range diff {
+			// The old section is the project file's text, which a box can write.
+			ui.Note("%s", ui.SafeInline(line))
+		}
+		answer, ok := askOneOK(ask, "\nReplace the section in AGENTS.md? [y/N]: ")
+		return ok && ui.ConfirmationResponse(answer, false)
+	}
 	ui.Note("  Placement: after the last line of AGENTS.md")
 	ui.Note("  Your text: unchanged")
 	ui.Note("")
@@ -455,9 +470,46 @@ func confirmInstructions(ask *bufio.Scanner, p scaffold.InstructionsProposal) bo
 	return ok && ui.ConfirmationResponse(answer, false)
 }
 
+// lineDiff is every line of was and now in order: two spaces before a line both hold, "- " before
+// one only was holds and "+ " before one only now holds, with the number of each. The lines both
+// hold are a longest common subsequence, so a changed sentence shows as that line and no other.
+func lineDiff(was, now []string) (out []string, removed, added int) {
+	// common[i][j] is how many lines was[i:] and now[j:] hold in common, in order.
+	common := make([][]int, len(was)+1)
+	for i := range common {
+		common[i] = make([]int, len(now)+1)
+	}
+	for i := len(was) - 1; i >= 0; i-- {
+		for j := len(now) - 1; j >= 0; j-- {
+			if was[i] == now[j] {
+				common[i][j] = common[i+1][j+1] + 1
+			} else {
+				common[i][j] = max(common[i+1][j], common[i][j+1])
+			}
+		}
+	}
+	i, j := 0, 0
+	for i < len(was) || j < len(now) {
+		switch {
+		case i < len(was) && j < len(now) && was[i] == now[j]:
+			out = append(out, "  "+was[i])
+			i, j = i+1, j+1
+		case i < len(was) && (j == len(now) || common[i+1][j] >= common[i][j+1]):
+			out = append(out, "- "+was[i])
+			i, removed = i+1, removed+1
+		default:
+			out = append(out, "+ "+now[j])
+			j, added = j+1, added+1
+		}
+	}
+	return out, removed, added
+}
+
 // reportInstructions is the result row of --add-instructions, under the result headline.
-func reportInstructions(asked, offered, added bool) {
+func reportInstructions(asked, offered, added, replaced bool) {
 	switch {
+	case added && replaced:
+		ui.Note("  AGENTS.md: Coop's instructions updated")
 	case added:
 		ui.Note("  AGENTS.md: Coop's instructions added after your text")
 	case offered:

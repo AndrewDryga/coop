@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -401,8 +403,8 @@ func TestInitPlanReportsALinkedInstructionsFile(t *testing.T) {
 			t.Run(name+" "+strings.Join(option, ""), func(t *testing.T) {
 				t.Setenv("XDG_STATE_HOME", t.TempDir())
 				hermeticGit(t)
-				a, repo := planFixture{agent: "claude", files: map[string]string{"docs/rules.md": "# Our rules\n"}}.build(t)
-				target, named := "docs/rules.md", filepath.Join(repo, "docs", "rules.md")
+				a, repo := planFixture{agent: "claude", files: map[string]string{"notes/rules.md": "# Our rules\n"}}.build(t)
+				target, named := "notes/rules.md", filepath.Join(repo, "notes", "rules.md")
 				if outside {
 					named = filepath.Join(t.TempDir(), "rules.md")
 					target = named
@@ -458,6 +460,222 @@ func TestInitPlanReportsALinkedInstructionsFile(t *testing.T) {
 				}
 				kept("a second plan")
 			})
+		}
+	}
+}
+
+// olderSection is the section a Coop with another text wrote: this Coop's with one sentence
+// different, and the hash of its own lines on its first line. changed is that sentence.
+func olderSection(t *testing.T, text string) (section, changed string) {
+	t.Helper()
+	const now, was = "One implemented task = one commit", "One task = one commit"
+	_, rest, _ := strings.Cut(text, "\n")
+	body, ok := strings.CutSuffix(rest, scaffold.InstructionsEnd+"\n")
+	if !ok || strings.Count(body, now) != 1 {
+		t.Fatalf("the section is not delimited, or lacks %q:\n%s", now, text)
+	}
+	body = strings.Replace(body, now, was, 1)
+	sum := sha256.Sum256([]byte(body))
+	return scaffold.InstructionsStart + " sha256:" + hex.EncodeToString(sum[:]) + " -->\n" + body + scaffold.InstructionsEnd + "\n", was
+}
+
+// A section another Coop version added and nobody edited is offered for replacement: the plan
+// names the section it replaces, only --add-instructions puts AGENTS.md among the changes with
+// the file before and after, and applying replaces that section and nothing else.
+func TestInitPlanOffersToUpdateAnOlderInstructionsSection(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	a, repo := ownInstructionsFixture.build(t)
+	path := filepath.Join(repo, "AGENTS.md")
+	text := scaffold.ProposeInstructions(repo).Text
+	old, _ := olderSection(t, text)
+	own := "# Our rules\n\n" + old + "\n## Ours\nMore.\n"
+	updated := "# Our rules\n\n" + text + "\n## Ours\nMore.\n"
+	if err := os.WriteFile(path, []byte(own), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var plain, chosen initPlanJSON
+	runInitJSON(t, a, []string{"--plan", "--json"}, &plain)
+	runInitJSON(t, a, []string{"--plan", "--json", "--add-instructions"}, &chosen)
+	want := initInstructionsJSON{Path: "AGENTS.md", Available: true, Option: "--add-instructions", Text: text, Replaces: strings.TrimSuffix(old, "\n")}
+	if got := plain.Choices.Instructions; got == nil || *got != want || agentsChange(&plain) != nil {
+		t.Fatalf("plan without the option: choice %+v, change %+v", got, agentsChange(&plain))
+	}
+	want.Selected = true
+	change := agentsChange(&chosen)
+	if got := chosen.Choices.Instructions; got == nil || *got != want || change == nil || chosen.Digest == plain.Digest {
+		t.Fatalf("plan with the option: choice %+v, change %+v", got, change)
+	}
+	if change.Action != "change" || change.Before == nil || *change.Before != own || change.After == nil || *change.After != updated {
+		t.Fatalf("the AGENTS.md change is not the file with the section replaced: %+v", change)
+	}
+	if data, _ := os.ReadFile(path); string(data) != own {
+		t.Fatalf("planning changed AGENTS.md: %q", data)
+	}
+
+	// The plan made without the option is the decline: applying it keeps the older section.
+	var applied initApplyJSON
+	if code := runInitJSON(t, a, []string{"--apply", plain.Digest, "--json"}, &applied); code != 0 || !applied.Applied {
+		t.Fatalf("applying without the option = exit %d, %+v", code, applied)
+	}
+	if data, _ := os.ReadFile(path); string(data) != own {
+		t.Fatalf("applying without the option changed AGENTS.md: %q", data)
+	}
+	// The set-up project is still offered the update.
+	chosen = initPlanJSON{}
+	runInitJSON(t, a, []string{"--plan", "--json", "--add-instructions"}, &chosen)
+	if got := chosen.Choices.Instructions; !chosen.Initialized || got == nil || *got != want || agentsChange(&chosen) == nil {
+		t.Fatalf("the set-up project's plan: choice %+v, change %+v", got, agentsChange(&chosen))
+	}
+	applied = initApplyJSON{}
+	if code := runInitJSON(t, a, []string{"--apply", chosen.Digest, "--json", "--add-instructions"}, &applied); code != 0 || !applied.Applied || len(applied.Differences) != 0 {
+		t.Fatalf("applying the update = exit %d, %+v", code, applied)
+	}
+	if data, _ := os.ReadFile(path); string(data) != updated {
+		t.Fatalf("after the update AGENTS.md is:\n%q", data)
+	}
+	var again initPlanJSON
+	runInitJSON(t, a, []string{"--plan", "--json", "--add-instructions"}, &again)
+	if again.Choices.Instructions != nil || agentsChange(&again) != nil {
+		t.Errorf("a plan after the update offers it again: %+v, %+v", again.Choices.Instructions, agentsChange(&again))
+	}
+}
+
+// An older section someone edited is not Coop's to replace: the plan gives the reason and no
+// section to replace, and applying with the option leaves the file as it is.
+func TestInitPlanLeavesAnEditedOlderInstructionsSection(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	a, repo := ownInstructionsFixture.build(t)
+	path := filepath.Join(repo, "AGENTS.md")
+	text := scaffold.ProposeInstructions(repo).Text
+	old, changed := olderSection(t, text)
+	own := "# Our rules\n\n" + strings.Replace(old, changed, changed+", or two when we say so", 1)
+	if err := os.WriteFile(path, []byte(own), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var plan initPlanJSON
+	runInitJSON(t, a, []string{"--plan", "--json", "--add-instructions"}, &plan)
+	want := initInstructionsJSON{Path: "AGENTS.md", Selected: true, Option: "--add-instructions", Text: text,
+		Reason: "AGENTS.md already has a Coop instructions section, and its text differs from the one this Coop adds."}
+	if got := plan.Choices.Instructions; got == nil || *got != want || agentsChange(&plan) != nil {
+		t.Fatalf("choice %+v, change %+v", got, agentsChange(&plan))
+	}
+	var applied initApplyJSON
+	if code := runInitJSON(t, a, []string{"--apply", plan.Digest, "--json", "--add-instructions"}, &applied); code != 0 || !applied.Applied {
+		t.Fatalf("apply = exit %d, %+v", code, applied)
+	}
+	if data, _ := os.ReadFile(path); string(data) != own {
+		t.Fatalf("applying replaced an edited section:\n%q", data)
+	}
+	// At a terminal the command stops before any write and asks nothing.
+	typedAnswers(t, "y")
+	out, code, err := runInit(t, a, "--add-instructions")
+	if code != 1 || err == nil || strings.Contains(out, "[y/N]") {
+		t.Fatalf("init over an edited section = (%d, %v)\n%s", code, err, out)
+	}
+	if data, _ := os.ReadFile(path); string(data) != own {
+		t.Fatalf("init replaced an edited section:\n%q", data)
+	}
+}
+
+// At a terminal the update is shown as the lines removed and added, and written only on a yes.
+// A plain init changes nothing and names the command.
+func TestInitUpdatesAnOlderInstructionsSectionOnlyOnAYes(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	a, repo := ownInstructionsFixture.build(t)
+	path := filepath.Join(repo, "AGENTS.md")
+	text := scaffold.ProposeInstructions(repo).Text
+	old, changed := olderSection(t, text)
+	own := "# Our rules\n\n" + old + "\n## Ours\nMore.\n"
+	if err := os.WriteFile(path, []byte(own), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unchanged := func(step string) {
+		t.Helper()
+		if data, _ := os.ReadFile(path); string(data) != own {
+			t.Fatalf("%s changed AGENTS.md:\n%q", step, data)
+		}
+	}
+	out, code, err := runInit(t, a, "--services", "none")
+	if code != 0 || err != nil {
+		t.Fatalf("init = (%d, %v)\n%s", code, err, out)
+	}
+	unchanged("a plain init")
+	if !strings.Contains(out, "update the section, run coop init --add-instructions.") || strings.Contains(out, "it lacks Coop's instructions") {
+		t.Errorf("a plain init does not name the command, or says the section is missing:\n%s", out)
+	}
+	if out, code, err = runInit(t, a, "--add-instructions"); code != 2 || err == nil || !strings.Contains(err.Error(), "requires a terminal") {
+		t.Fatalf("without a terminal = (%d, %v)\n%s", code, err, out)
+	}
+	unchanged("a run without a terminal")
+
+	for _, answer := range []string{"n", ""} {
+		typedAnswers(t, answer)
+		out, code, err = runInit(t, a, "--add-instructions")
+		if code != 0 || err != nil {
+			t.Fatalf("declined with %q = (%d, %v)\n%s", answer, code, err, out)
+		}
+		unchanged(fmt.Sprintf("declining with %q", answer))
+		if !strings.Contains(out, "AGENTS.md: not changed") {
+			t.Errorf("declining with %q does not say the file was kept:\n%s", answer, out)
+		}
+	}
+	// The preview is the changed lines, marked, before the question; the project's text is not in it.
+	asked := strings.Index(out, "Replace the section in AGENTS.md? [y/N]: ")
+	var removed, added []string
+	for _, line := range strings.Split(out, "\n") {
+		switch {
+		case strings.HasPrefix(line, "- "):
+			removed = append(removed, line)
+		case strings.HasPrefix(line, "+ "):
+			added = append(added, line)
+		}
+	}
+	if asked < 0 || len(removed) != 2 || len(added) != 2 ||
+		!strings.HasPrefix(removed[0], "- "+scaffold.InstructionsStart+" sha256:") || !strings.Contains(removed[1], changed) ||
+		added[0] != "+ "+text[:strings.Index(text, "\n")] || !strings.Contains(added[1], "One implemented task = one commit") {
+		t.Fatalf("the preview is not the two changed lines before the question:\n- %q\n+ %q\n%s", removed, added, out)
+	}
+	if !strings.Contains(out, "Lines: 2 removed (-), 2 added (+)") || strings.Contains(out, "## Ours") || strings.Contains(out, "Add these") {
+		t.Errorf("the preview counts wrongly, shows the project's text, or asks to add:\n%s", out)
+	}
+
+	typedAnswers(t, "y")
+	out, code, err = runInit(t, a, "--add-instructions")
+	if code != 0 || err != nil {
+		t.Fatalf("accepted = (%d, %v)\n%s", code, err, out)
+	}
+	if !strings.Contains(out, "AGENTS.md: Coop's instructions updated") || strings.Contains(out, "Coop kept your AGENTS.md") {
+		t.Errorf("accepting does not report the update, or still warns:\n%s", out)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "# Our rules\n\n"+text+"\n## Ours\nMore.\n" {
+		t.Fatalf("after a yes AGENTS.md is:\n%q", data)
+	}
+	typedAnswers(t, "y")
+	out, code, err = runInit(t, a, "--add-instructions")
+	if code != 0 || err != nil || strings.Contains(out, "[y/N]") || !strings.Contains(out, "AGENTS.md: Coop's instructions already present") {
+		t.Errorf("init again = (%d, %v)\n%s", code, err, out)
+	}
+}
+
+func TestLineDiffMarksOnlyTheChangedLines(t *testing.T) {
+	for _, tc := range []struct {
+		was, now, want string
+		removed, added int
+	}{
+		{"a b c", "a x c", "  a|- b|+ x|  c", 1, 1},
+		{"a b c", "a b c", "  a|  b|  c", 0, 0},
+		{"a b", "a b c d", "  a|  b|+ c|+ d", 0, 2},
+		{"a b c d", "c d", "- a|- b|  c|  d", 2, 0},
+		{"a", "b", "- a|+ b", 1, 1},
+		{"a b a", "a a", "  a|- b|  a", 1, 0},
+	} {
+		got, removed, added := lineDiff(strings.Fields(tc.was), strings.Fields(tc.now))
+		if strings.Join(got, "|") != tc.want || removed != tc.removed || added != tc.added {
+			t.Errorf("lineDiff(%q, %q) = %q, %d removed, %d added; want %q, %d, %d", tc.was, tc.now, strings.Join(got, "|"), removed, added, tc.want, tc.removed, tc.added)
 		}
 	}
 }

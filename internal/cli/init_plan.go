@@ -238,7 +238,8 @@ type initChoicesJSON struct {
 	Agents   initChoiceJSON `json:"agents"`
 	Services initChoiceJSON `json:"services"`
 	Stack    string         `json:"stack,omitempty"`
-	// Instructions is present when the project's own AGENTS.md lacks Coop's instructions.
+	// Instructions is present when the project's own AGENTS.md lacks Coop's instructions, or
+	// holds the section another Coop version added.
 	Instructions *initInstructionsJSON `json:"instructions,omitempty"`
 }
 
@@ -247,8 +248,9 @@ type initChoicesJSON struct {
 // before and after, and the digest covers both.
 type initInstructionsJSON struct {
 	Path string `json:"path"`
-	// Available is true when Coop can add Text to the end of the file. When it is false, Reason
-	// says why Coop will not edit the file, and Text is for the person to add by hand.
+	// Available is true when Coop can add Text to the end of the file, or put it in place of
+	// Replaces. When it is false, Reason says why Coop will not edit the file, and Text is for
+	// the person to add by hand.
 	Available bool `json:"available"`
 	// Selected is true when Option was passed.
 	Selected bool `json:"selected"`
@@ -257,6 +259,10 @@ type initInstructionsJSON struct {
 	Reason string `json:"reason,omitempty"`
 	// Text is the delimited section, exactly as it is appended after the project's own text.
 	Text string `json:"text"`
+	// Replaces is set when the file holds the section another Coop version added and nobody
+	// edited since: that section, without its last line end, which Option replaces with Text
+	// instead of appending.
+	Replaces string `json:"replaces,omitempty"`
 }
 
 type initChoiceJSON struct {
@@ -603,7 +609,7 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 	plan.Ready = true
 	if p := scaffold.ProposeInstructions(repo); p.Add || p.Reason != "" {
 		plan.Choices.Instructions = &initInstructionsJSON{
-			Path: "AGENTS.md", Available: p.Add, Selected: c.addInstructions, Option: "--add-instructions", Reason: p.Reason, Text: p.Text,
+			Path: "AGENTS.md", Available: p.Add, Selected: c.addInstructions, Option: "--add-instructions", Reason: p.Reason, Text: p.Text, Replaces: p.Replaces,
 		}
 		if p.Add && c.addInstructions {
 			c.instructions, plan.instructions = p, p

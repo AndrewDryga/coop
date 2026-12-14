@@ -117,11 +117,19 @@ func Init(repo, stack string, gateLangs, agentDirs []string, services ...string)
 			return s.notices, err
 		}
 	}
-	if ownInstructions {
-		// Said once, on the first init, and only while the file lacks the sections: an addition
-		// made in this run, or the file init wrote, says nothing.
+	if statErr == nil {
+		// A file that lacks the sections is said once, on the first init: an addition made in
+		// this run, or the file init wrote, says nothing. A section another Coop version added
+		// is said on every init until it is updated, since no other run reports it.
 		lacks := "It already existed, so it lacks Coop's instructions for agents: the task queue and one commit per task."
 		switch p := ProposeInstructions(repo); {
+		case p.Replaces != "":
+			s.notices = append(s.notices, Notice{
+				Headline: "Coop kept your AGENTS.md",
+				Reason:   "Its Coop instructions section was added by another Coop version, and this version's text differs.",
+				Action:   "To see the changed lines and update the section, run coop init --add-instructions.",
+			})
+		case !ownInstructions:
 		case p.Add:
 			s.notices = append(s.notices, Notice{
 				Headline: "Coop kept your AGENTS.md",

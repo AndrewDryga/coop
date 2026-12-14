@@ -64,8 +64,21 @@ made between the apply's own plan and its write, which `--apply` reports as stal
 link there, so the plan succeeds and the link is never followed, written through or replaced
 (before, the create-only write refused it and the whole plan failed). A link, a
 file hidden from the box, one over 1 MiB, one that is not UTF-8, one that already has one of the
-section's headings, or one whose delimited section differs from this Coop's gets
-`available: false` with the reason, and is never written. A plain `coop init --add-instructions`
+section's headings, or one whose delimited section was edited gets
+`available: false` with the reason, and is never written.
+
+**A section from another Coop version.** The section's first line is
+`<!-- coop:instructions:start sha256:<hex> -->`, the hash of the lines between the two delimiter
+lines. `uneditedSection` accepts exactly one section whose delimiters are whole lines and whose
+lines give that hash. Equal to this Coop's text, there is nothing to do. Different, the proposal
+has `Add` with `Replaces` (the old section, without its last line end), `After()` puts the new
+text in its place, and the plan's choice carries `replaces`. The write is the same
+`AddInstructions`, with the same consent and the same `ErrInstructionsChanged` check. An edited
+line, a first line without a hash (what builds between 2f4a7f8e2 and this change wrote; no
+release did), a delimiter that shares its line, or CRLF line ends all read as edited. `Init`
+returns a notice naming `--add-instructions` on every run while the section is replaceable.
+A plain `coop init --add-instructions` prints the old section against the new one with
+`lineDiff` (`-` and `+` lines) and asks `[y/N]`. A plain `coop init --add-instructions`
 prints the section and asks `[y/N]` at a terminal; without a terminal it exits 2, and a file it
 will not edit exits 1 before any write with the section to add by hand.
 
@@ -114,6 +127,10 @@ commit, with a digest that no longer matches, and when Git has no `user.name` an
 Not listed: a `.tool-versions` that `--pin-tools` edited, because it is the project's own file.
 
 ## Changelog
+- 2026-12-14: the section's first line records its hash, and an unedited section from another
+  version is offered for replacement (task
+  2026-12-14-offer-the-new-text-when-a-project-s-added-coop-i). This supersedes the note below
+  that a changed template heading makes an added section read as edited.
 - 2026-12-14: a linked `AGENTS.md` is kept and reported in `choices.instructions` instead of
   failing the plan (task 2026-12-14-report-a-linked-agents-md-in-the-setup-plan-inst).
 - 2026-12-14: `--check-tools` and `tool_check` (task
