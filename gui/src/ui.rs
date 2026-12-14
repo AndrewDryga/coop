@@ -583,6 +583,10 @@ pub struct Shell {
     pub timeline_pan: f64,
     /// Where each queued task's bar starts on the timeline as last drawn, by project and task.
     pub timeline_starts: RefCell<HashMap<(String, String), f32>>,
+    /// Where each commit mark sits on the timeline as last drawn: its row and the middle of the mark.
+    pub timeline_marks: RefCell<Vec<(usize, f32)>>,
+    /// The card the last commit tooltip showed.
+    pub commit_card: Rc<RefCell<Option<CommitCard>>>,
     /// Where the timeline's chart is on screen, as last drawn.
     pub timeline_box: Rc<Cell<Bounds<Pixels>>>,
     /// A drag over the chart: where it began, the pan it began from, and where the pointer last was.
@@ -1106,6 +1110,8 @@ impl Shell {
             timeline_scale: 1.0,
             timeline_pan: 0.0,
             timeline_starts: RefCell::new(HashMap::new()),
+            timeline_marks: RefCell::new(Vec::new()),
+            commit_card: Rc::new(RefCell::new(None)),
             timeline_box: Rc::new(Cell::new(Bounds::default())),
             timeline_drag: None,
             timeline_moved: false,
@@ -11378,28 +11384,32 @@ pub fn notice(tone: Tone, title: impl Into<SharedString>, detail: impl Into<Shar
 
 struct Tip(SharedString);
 
+/// The raised card every tooltip is drawn on.
+fn tip_frame() -> Div {
+    div()
+        .max_w(px(340.))
+        .px(px(10.))
+        .py(px(7.))
+        .rounded(px(8.))
+        .bg(theme::raised())
+        .border_1()
+        .border_color(theme::white(0.14))
+        .shadow(vec![gpui::BoxShadow {
+            color: gpui::black().opacity(0.5),
+            offset: gpui::point(px(0.), px(6.)),
+            blur_radius: px(18.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
+        .font_family(SANS)
+        .text_size(px(12.5))
+        .line_height(relative(1.45))
+        .text_color(theme::text())
+}
+
 impl Render for Tip {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .max_w(px(340.))
-            .px(px(10.))
-            .py(px(7.))
-            .rounded(px(8.))
-            .bg(theme::raised())
-            .border_1()
-            .border_color(theme::white(0.14))
-            .shadow(vec![gpui::BoxShadow {
-                color: gpui::black().opacity(0.5),
-                offset: gpui::point(px(0.), px(6.)),
-                blur_radius: px(18.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
-            .font_family(SANS)
-            .text_size(px(12.5))
-            .line_height(relative(1.45))
-            .text_color(theme::text())
-            .child(self.0.clone())
+        tip_frame().child(self.0.clone())
     }
 }
 
@@ -11407,6 +11417,46 @@ impl Render for Tip {
 pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text: SharedString = text.into();
     move |_, cx| cx.new(|_| Tip(text.clone())).into()
+}
+
+struct CommitTip(SharedString, CommitCard);
+
+impl Render for CommitTip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let CommitTip(subject, card) = self;
+        let line = |text: String| div().text_color(theme::muted()).child(text);
+        tip_frame()
+            .max_w(px(380.))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(div().pb(px(2.)).child(subject.clone()))
+            .child(line(card.written.clone()))
+            .children(card.files.clone().map(line))
+            .children(card.rows.iter().map(|(path_text, counts)| {
+                let path = div().flex_1().min_w_0().truncate().font_family(MONO).text_size(px(11.5)).text_color(theme::body());
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .text_color(theme::muted())
+                    .child(path.child(path_text.clone()))
+                    .child(div().flex_none().font_features(tnum()).child(counts.clone()))
+            }))
+            .children(card.more.clone().map(line))
+            .children(card.who.clone().map(line))
+            .when(!card.shipped.is_empty(), |d| d.child(line(card.shipped.join(" · "))))
+    }
+}
+
+/// What to pass to `.tooltip(..)` for a commit: its subject over the facts of `Shipped::card`,
+/// read when the pointer arrives. `seen` keeps the card for the window's self-test.
+pub fn commit_tip(c: &Shipped, seen: Rc<RefCell<Option<CommitCard>>>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let (subject, c) = (SharedString::from(c.subject.clone()), c.clone());
+    move |_, cx| {
+        let card = c.card();
+        *seen.borrow_mut() = Some(card.clone());
+        cx.new(|_| CommitTip(subject.clone(), card)).into()
+    }
 }
 
 /// One pill made of sections. Facts that belong together share one outline

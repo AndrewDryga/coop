@@ -726,6 +726,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     // What a run, a group or a bar says sits just past now, or at the chart's left edge when
     // now is off to the left.
     let pinned = (x(now) + 14.).clamp(10., (width - 240.).max(10.));
+    shell.timeline_marks.borrow_mut().clear();
     let rows = lines.into_iter().enumerate().map(|(i, line)| match line {
         Line::Head(p, open, live) => div()
             .id(("timeline-head", i))
@@ -905,7 +906,13 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             // When it waited for the person before, and since when it waits now.
             let (ended, asked) = waits(t, now);
             // The commits that carry its trailer, each a mark that opens the commit.
-            let commits: Vec<(f64, String, String)> = w.shipped.iter().filter(|c| c.project == p.name && c.task == t.id).map(|c| (day_frac(c.at), c.sha.clone(), c.subject.clone())).filter(|c| c.0 >= start && c.0 <= end).collect();
+            let commits: Vec<(f64, &Shipped)> = w
+                .shipped
+                .iter()
+                .filter(|c| c.project == p.name && c.task == t.id)
+                .map(|c| (day_frac(c.at), c))
+                .filter(|c| c.0 >= start && c.0 <= end)
+                .collect();
             // The part of the bar an agent is on right now.
             let live = run.filter(|_| it.kind == Kind::Open).and_then(|r| r.started).map(|at| (x(day_frac(at)).clamp(left, right), right));
             let bar = div().absolute().top(px(11.)).h(px(14.)).left(px(left)).w(px((right - left).max(5.))).rounded(px(5.));
@@ -1051,21 +1058,22 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                 .when(s.sent_back, |d| d.child(div().absolute().top(px(-3.)).right(px(-4.)).size(px(8.)).rounded(px(2.)).bg(theme::amber()).border_1().border_color(theme::rail())))
                         }))
                         // Each commit of the task, at the time it was made. A press opens it.
-                        .children(commits.into_iter().enumerate().map(|(k, (at, sha, subject))| {
-                            let project = p.name.clone();
-                            let short: String = sha.chars().take(7).collect();
+                        .children(commits.into_iter().enumerate().map(|(k, (at, c))| {
+                            let (project, sha) = (p.name.clone(), c.sha.clone());
+                            let middle = x(at).clamp(-12., width + 12.);
+                            shell.timeline_marks.borrow_mut().push((i, middle));
                             div()
                                 .id(("commit-mark", i * 64 + k))
                                 .absolute()
                                 .top(px(13.))
-                                .left(px(x(at).clamp(-12., width + 12.) - 5.))
+                                .left(px(middle - 5.))
                                 .size(px(10.))
                                 .rounded_full()
                                 .bg(theme::success())
                                 .border_2()
                                 .border_color(theme::rail())
                                 .cursor_pointer()
-                                .tooltip(tip(format!("Commit {short}: {subject}")))
+                                .tooltip(commit_tip(c, shell.commit_card.clone()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.open_commit(&project, &sha, cx)

@@ -139,6 +139,11 @@ struct Commit {
     files: u32,
     added: u32,
     removed: u32,
+    authored: SystemTime,
+    author: String,
+    coauthors: Vec<String>,
+    changes: Vec<FileChange>,
+    release: Option<Release>,
 }
 
 /// A box running now, as `coop status --json` lists it, with who works in it.
@@ -1006,6 +1011,11 @@ fn publish(parts: &Parts, w: &mut World) {
                 files: c.files,
                 added: c.added,
                 removed: c.removed,
+                authored: c.authored,
+                author: c.author.clone(),
+                coauthors: c.coauthors.clone(),
+                top: busiest(&c.changes),
+                release: c.release.clone(),
             })
         })
         .collect();
@@ -1276,12 +1286,13 @@ fn forks_from(workspaces: &[Value]) -> Vec<Fork> {
     forks
 }
 
-fn load_commits(live: &Live, path: &str, head: &str) -> Option<Vec<Commit>> {
+fn load_commits(git: &Path, path: &str, head: &str) -> Option<Vec<Commit>> {
     // One header line per commit, marked so it cannot be mistaken for the
     // per-file counts that follow it.
-    let format = "--format=%x1e%H%x1f%ct%x1f%s%x1f%(trailers:key=Coop-Task,valueonly,separator=%x20)";
+    let format = "--format=%x1e%H%x1f%ct%x1f%s%x1f%(trailers:key=Coop-Task,valueonly,separator=%x20)%x1f%at%x1f%an\
+                  %x1f%(trailers:key=Co-Authored-By,valueonly,separator=%x1d)";
     let out = run(
-        &live.git,
+        git,
         &["-C", path, "log", "--since=15 days ago", "--regexp-ignore-case", "--grep=^Coop-Task:", "--numstat", format, head, "--"],
         None,
     )?;
@@ -1290,14 +1301,16 @@ fn load_commits(live: &Live, path: &str, head: &str) -> Option<Vec<Commit>> {
     for line in out.lines() {
         if let Some(header) = line.strip_prefix('\x1e') {
             let f: Vec<&str> = header.split('\x1f').collect();
-            keep = f.len() >= 4 && !f[3].trim().is_empty();
+            keep = f.len() >= 7 && !f[3].trim().is_empty();
             if !keep {
                 continue;
             }
-            let Ok(secs) = f[1].parse::<u64>() else {
+            let (Ok(secs), Ok(written)) = (f[1].parse::<u64>(), f[4].parse::<u64>()) else {
                 keep = false;
                 continue;
             };
+            // A trailer's value is a name and an address. The card shows the name.
+            let name = |v: &str| v.split_once(" <").map_or(v, |(n, _)| n).trim().to_string();
             commits.push(Commit {
                 sha: f[0].to_string(),
                 at: SystemTime::UNIX_EPOCH + Duration::from_secs(secs),
@@ -1306,18 +1319,67 @@ fn load_commits(live: &Live, path: &str, head: &str) -> Option<Vec<Commit>> {
                 files: 0,
                 added: 0,
                 removed: 0,
+                authored: SystemTime::UNIX_EPOCH + Duration::from_secs(written),
+                author: f[5].to_string(),
+                coauthors: f[6].split('\x1d').map(name).filter(|n| !n.is_empty()).collect(),
+                changes: Vec::new(),
+                release: None,
             });
         } else if keep {
-            let mut cols = line.split('\t');
-            let (Some(added), Some(removed), Some(_)) = (cols.next(), cols.next(), cols.next()) else { continue };
+            let mut cols = line.splitn(3, '\t');
+            let (Some(added), Some(removed), Some(file)) = (cols.next(), cols.next(), cols.next()) else { continue };
             if let Some(c) = commits.last_mut() {
+                // A binary file has "-" for both counts.
+                let counts = added.parse().ok().zip(removed.parse().ok());
+                let (a, r) = counts.unwrap_or((0, 0));
                 c.files += 1;
-                c.added += added.parse().unwrap_or(0);
-                c.removed += removed.parse().unwrap_or(0);
+                c.added += a;
+                c.removed += r;
+                c.changes.push(FileChange { path: renamed_to(file), counts });
             }
         }
     }
     Some(commits)
+}
+
+/// The path after a rename, from numstat's "old => new" or "dir/{old => new}/file".
+fn renamed_to(file: &str) -> String {
+    if let (Some(open), Some(close)) = (file.find('{'), file.rfind('}'))
+        && let Some((_, new)) = file.get(open + 1..close).and_then(|inner| inner.split_once(" => "))
+    {
+        // "{a => }/x" moves a file up a folder, which leaves a doubled slash.
+        return format!("{}{new}{}", &file[..open], &file[close + 1..]).replace("//", "/");
+    }
+    file.split_once(" => ").map_or(file, |(_, new)| new).to_string()
+}
+
+/// Where each commit has gone: the earliest tag that holds it, else whether the branch's
+/// upstream has it. Two calls for the whole list.
+fn release_states(git: &Path, path: &str, head: &str, shas: &[String]) -> HashMap<String, Release> {
+    let mut states = HashMap::new();
+    if shas.is_empty() {
+        return states;
+    }
+    let mut args = vec!["-C", path, "name-rev", "--tags", "--name-only"];
+    args.extend(shas.iter().map(String::as_str));
+    // One name a line, in the order asked: "v1.2.0~3", or "undefined" when no tag holds it.
+    if let Some(names) = run(git, &args, None) {
+        for (sha, name) in shas.iter().zip(names.lines()) {
+            let tag = name.trim().trim_start_matches("tags/").split(['~', '^']).next().unwrap_or("");
+            if !tag.is_empty() && tag != "undefined" {
+                states.insert(sha.clone(), Release::In(tag.to_string()));
+            }
+        }
+    }
+    let range = format!("@{{upstream}}..{head}");
+    if let Some(ahead) = run(git, &["-C", path, "rev-list", &range, "--"], None) {
+        let ahead: HashSet<&str> = ahead.lines().map(str::trim).collect();
+        for sha in shas {
+            let state = if ahead.contains(sha.as_str()) { Release::NotPushed } else { Release::Pushed };
+            states.entry(sha.clone()).or_insert(state);
+        }
+    }
+    states
 }
 
 /// A git worktree's `.git` is a file that points into the main repository's
@@ -3368,21 +3430,50 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
         let (live, path) = (live.clone(), path.clone());
         std::thread::spawn(move || {
             let mut last: Option<(String, Instant)> = None;
+            // Where the commits have gone, kept until HEAD, a tag or a remote branch moves.
+            let (mut refs_seen, mut released): (Option<String>, HashMap<String, Release>) = (None, HashMap::new());
             while active.load(Ordering::Acquire) {
+                // HEAD on the first line, then every tag and remote branch: what the release
+                // states depend on, in the one call that reads HEAD.
+                let refs = run(&live.git, &["-C", &path, "rev-parse", "HEAD", "--tags", "--remotes", "--"], None);
+                let head = refs.as_deref().and_then(|r| r.lines().next()).map(|h| h.trim().to_string());
                 // Diffing two weeks of commits costs seconds on a large repo. Still refresh
                 // periodically for the moving date cutoff and deepened shallow clones.
-                let head = run(&live.git, &["-C", &path, "rev-parse", "--verify", "HEAD"], None);
-                if !last.as_ref().is_some_and(|(sha, at)| Some(sha) == head.as_ref() && at.elapsed() < Duration::from_secs(300)) {
-                    let commits = head.as_ref().and_then(|sha| load_commits(&live, &path, sha.trim()));
-                    if !active.load(Ordering::Acquire) {
-                        break;
+                let reload = !last.as_ref().is_some_and(|(sha, at)| Some(sha) == head.as_ref() && at.elapsed() < Duration::from_secs(300));
+                let commits = if reload { head.as_ref().and_then(|sha| load_commits(&live.git, &path, sha)) } else { None };
+                if !active.load(Ordering::Acquire) {
+                    break;
+                }
+                let moved = refs.is_some() && refs != refs_seen;
+                if moved && let Some(head) = &head {
+                    let shas: Vec<String> = match &commits {
+                        Some(list) => list.iter().map(|c| c.sha.clone()).collect(),
+                        None => {
+                            let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
+                            let p = parts.projects.iter().find(|p| p.project.path == path);
+                            p.map(|p| p.commits.iter().map(|c| c.sha.clone()).collect()).unwrap_or_default()
+                        }
+                    };
+                    released = release_states(&live.git, &path, head, &shas);
+                    // A failed history read asks again next time, for the commits it then lists.
+                    if !reload || commits.is_some() {
+                        refs_seen = refs;
                     }
+                }
+                if reload {
                     last = commits.as_ref().and(head).map(|sha| (sha, Instant::now()));
+                }
+                if reload || moved {
                     live.update(|parts| {
                         if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) {
-                            p.history_stale = commits.is_none() && !p.commits.is_empty();
-                            if let Some(commits) = commits {
-                                p.commits = commits;
+                            if reload {
+                                p.history_stale = commits.is_none() && !p.commits.is_empty();
+                                if let Some(commits) = commits {
+                                    p.commits = commits;
+                                }
+                            }
+                            for c in &mut p.commits {
+                                c.release = released.get(&c.sha).cloned();
                             }
                         }
                     });
@@ -4060,6 +4151,91 @@ mod tests {
         assert!(record.totals.incomplete);
         assert_eq!(record.totals.connections_label(), "≥18");
         assert_eq!(record.totals.bytes_label(), "—");
+    }
+
+    /// A throwaway repository and a way to run git in it as a fixed person.
+    fn scratch_repo(name: &str) -> (PathBuf, impl Fn(&[&str]) -> String) {
+        let dir = std::env::temp_dir().join(format!("coop-gui-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = dir.clone();
+        let git = move |args: &[&str]| {
+            let out = Command::new(find("git"))
+                .args(["-c", "user.name=Pat Doe", "-c", "user.email=pat@example.invalid", "-c", "commit.gpgsign=false"])
+                .args(["-c", "tag.gpgsign=false", "-c", "init.defaultBranch=main"])
+                .args(args)
+                .current_dir(&at)
+                .env("PATH", child_path())
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        git(&["init", "-q"]);
+        (dir, git)
+    }
+
+    #[test]
+    fn a_commit_is_read_with_its_files_author_and_co_authors() {
+        let (dir, git) = scratch_repo("commits");
+        let lines: String = (1..=20).map(|n| format!("{n}\n")).collect();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/a.txt"), &lines).unwrap();
+        std::fs::write(dir.join("logo.bin"), b"\x00\x01one").unwrap();
+        git(&["add", "-A"]);
+        let both = "Coop-Task: t1\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\nCo-authored-by: Codex <codex@example.invalid>";
+        git(&["commit", "-q", "-m", "Add a and the logo", "-m", both]);
+        git(&["mv", "src/a.txt", "src/c.txt"]);
+        std::fs::write(dir.join("src/c.txt"), format!("{lines}21\n")).unwrap();
+        std::fs::write(dir.join("logo.bin"), b"\x00\x02two").unwrap();
+        git(&["commit", "-q", "-am", "Rename a", "-m", "Coop-Task: t2"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "Not a task"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        let path = dir.to_string_lossy().into_owned();
+        let commits = load_commits(&find("git"), &path, &head).unwrap();
+        assert_eq!(commits.iter().map(|c| c.task.as_str()).collect::<Vec<_>>(), ["t2", "t1"]);
+        let (renamed, first) = (&commits[0], &commits[1]);
+        assert_eq!((renamed.author.as_str(), renamed.coauthors.len()), ("Pat Doe", 0));
+        assert_eq!(renamed.changes.iter().find(|f| f.counts.is_some()).map(|f| f.path.as_str()), Some("src/c.txt"));
+        assert_eq!((renamed.files, renamed.added, renamed.removed), (2, 1, 0));
+        assert_eq!(first.coauthors, ["Claude Fable 5.2", "Codex"]);
+        assert_eq!(first.changes.iter().find(|f| f.path == "logo.bin").map(|f| f.counts), Some(None));
+        assert_eq!(first.changes.iter().find(|f| f.path == "src/a.txt").map(|f| f.counts), Some(Some((20, 0))));
+        assert!(first.authored <= SystemTime::now() && first.authored > SystemTime::now() - Duration::from_secs(600));
+        assert_eq!(renamed_to("src/{a.txt => c.txt}"), "src/c.txt");
+        assert_eq!(renamed_to("src/{old => }/x.rs"), "src/x.rs");
+        assert_eq!(renamed_to("a.txt => b.txt"), "b.txt");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_commit_is_in_its_earliest_tag_else_pushed_or_not() {
+        let (dir, git) = scratch_repo("shipped");
+        let mut shas = Vec::new();
+        for n in 1..=4 {
+            git(&["commit", "-q", "--allow-empty", "-m", &format!("Change {n}")]);
+            shas.push(git(&["rev-parse", "HEAD"]));
+        }
+        shas.reverse();
+        let (path, gitbin) = (dir.to_string_lossy().into_owned(), find("git"));
+        let states = |head: &str| release_states(&gitbin, &path, head, &shas);
+        let head = shas[0].clone();
+        // No upstream and no tag: nothing to say.
+        assert!(states(&head).is_empty());
+        // Change 1 is in v1.0 and in the later v2.0; change 2 only in the annotated v2.0.
+        git(&["tag", "v1.0", &shas[3]]);
+        git(&["tag", "-a", "v2.0", "-m", "Two", &shas[2]]);
+        let s = states(&head);
+        assert_eq!((s.get(&shas[3]), s.get(&shas[2])), (Some(&Release::In("v1.0".into())), Some(&Release::In("v2.0".into()))));
+        assert_eq!((s.get(&shas[1]), s.get(&shas[0])), (None, None));
+        // The branch's upstream holds change 3, and change 4 is only here.
+        git(&["branch", "base", &shas[1]]);
+        git(&["branch", "--set-upstream-to=base"]);
+        let s = states(&head);
+        assert_eq!((s.get(&shas[1]), s.get(&shas[0])), (Some(&Release::Pushed), Some(&Release::NotPushed)));
+        assert_eq!(s.get(&shas[3]), Some(&Release::In("v1.0".into())));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

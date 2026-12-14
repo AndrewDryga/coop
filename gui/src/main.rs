@@ -2679,6 +2679,45 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     }).unwrap_or(false);
     check("an open finished task keeps its row when the timeline moves far from its dates", stays && still);
     if !steady { println!("      {row_was:?} {row_now:?}"); }
+    // A commit mark's tooltip is a card that lists what the commit changed.
+    let ready = window.update(cx, |shell, _, cx| {
+        (shell.page, shell.scope, shell.task_group) = (Page::Tasks, Default::default(), model::TaskGroup::Timeline);
+        (shell.timeline_scale, shell.timeline_pan) = (1.0, 0.0);
+        shell.commit_card.replace(None);
+        cx.notify();
+    });
+    send(cx, vec![]);
+    // Scrolled so the first commit mark's row is in view.
+    let _ = window.update(cx, |shell, _, cx| {
+        let first = shell.timeline_marks.borrow().iter().find(|m| m.1 > 0.).copied();
+        if let Some((row, _)) = first {
+            shell.scroll("timeline").handle.set_offset(point(px(0.), px(-(row as f32 * 36. - 200.).max(0.))));
+        }
+        cx.notify();
+    });
+    send(cx, vec![]);
+    let at = window.update(cx, |shell, _, _| {
+        let (rows, area) = (shell.scroll("timeline").handle, shell.timeline_box.get());
+        let (row, x) = shell.timeline_marks.borrow().iter().find(|m| m.1 > 0.).copied()?;
+        Some(point(area.origin.x + px(x), rows.bounds().origin.y + rows.offset().y + px(row as f32 * 36. + 18.)))
+    }).ok().flatten();
+    if let Some(position) = at {
+        send(cx, vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() })]);
+        cx.background_executor().timer(Duration::from_millis(900)).await;
+        send(cx, vec![]);
+    }
+    snap(cx, "commit-tip");
+    let card = window.update(cx, |shell, _, _| shell.commit_card.borrow().clone()).ok().flatten();
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.task_group = model::TaskGroup::State;
+        (shell.page, shell.scope) = (page, scope.clone());
+        cx.notify();
+    });
+    check(
+        "a commit mark's tooltip says how many files the commit changed and which",
+        ready.is_ok() && card.as_ref().is_some_and(|c| c.files.as_deref().is_some_and(|f| f.contains(" file")) && !c.rows.is_empty()),
+    );
+    if card.is_none() { println!("      at {at:?}"); }
     // A reply written under an agent's note goes out with the next message to that agent.
     let _ = window.update(cx, |shell, _, cx| {
         shell.show_agent("atlas-api", cx);

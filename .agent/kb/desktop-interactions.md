@@ -2,8 +2,8 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/controls.rs, gui/src/input.rs, gui/src/main.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/tasks.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go]
-updated: 2026-12-13
+sources: [gui/src/controls.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go]
+updated: 2026-12-14
 ---
 
 The desktop app has its own Rust build. From `gui/`, `cargo test --locked` exercises
@@ -98,7 +98,17 @@ picks the agent in memory, where `pick_run` would write the person's saved choic
 `then-as=`, `then-say=` and `then-wait=` change the agent and send a message after that
 wait, for a first agent that could not start.
 
+A commit mark on the timeline shows `Shipped::card` in its tooltip. The history reader
+in `watch_project` reads HEAD with `git rev-parse HEAD --tags --remotes`. That output is
+the cache key for where each commit went. When it changes, `release_states` runs one
+`git name-rev --tags` and one `git rev-list @{upstream}..HEAD` for all listed commits.
+`name-rev` names the nearest tag that contains a commit, such as `v1.2.0~3`. With
+`--no-undefined` it would fail the whole call when one commit has no tag. A screenshot
+can open a tooltip with `hover=<x>x<y>` in `COOP_GUI_TASKS`. The self-test finds a
+mark through `timeline_marks` and reads the shown card back from `commit_card`.
+
 ## Changelog
+- 2026-12-14 — commit tooltips: the cached release reader, the card and the hover check.
 - 2026-12-13 — ran an investigation with a real agent in a disposable project: a queue task, a half-written backlog idea, and a first agent that could not start.
 - 2026-12-12 — traced sticky file headers and the local network history reader.
 - 2026-12-12 — exercised diff navigation, paused output and same-ID creation across queues in a disposable project.

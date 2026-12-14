@@ -1608,6 +1608,9 @@ pub fn diff_for(project: &str, sha: &str) -> String {
 
 fn shipped(project: &str, subject: &str, sha: &str, at: SystemTime) -> Shipped {
     let diff = parse_diff(&diff_for(project, sha), usize::MAX);
+    let changes: Vec<FileChange> =
+        diff.rows.iter().filter(|r| r.kind == RowKind::File).map(|r| FileChange { path: r.text.clone(), counts: Some(r.counts) }).collect();
+    let age = SystemTime::now().duration_since(at).unwrap_or_default().as_secs();
     Shipped {
         sha: sha.to_string(),
         project: project.to_string(),
@@ -1617,6 +1620,16 @@ fn shipped(project: &str, subject: &str, sha: &str, at: SystemTime) -> Shipped {
         files: diff.files,
         added: diff.added,
         removed: diff.removed,
+        authored: at,
+        author: "Riley Chen".into(),
+        // Most commits are an agent's, a few the person's alone.
+        coauthors: if sha.ends_with(['0', '1', '2', '3']) { Vec::new() } else { vec!["Claude Fable 5.2".into()] },
+        top: busiest(&changes),
+        release: Some(match age {
+            a if a > 2 * 86_400 => Release::In("v2.3.0".into()),
+            a if a > 6 * 3600 => Release::Pushed,
+            _ => Release::NotPushed,
+        }),
     }
 }
 

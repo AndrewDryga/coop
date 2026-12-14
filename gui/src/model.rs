@@ -1153,6 +1153,84 @@ pub struct Shipped {
     pub files: u32,
     pub added: u32,
     pub removed: u32,
+    /// When it was written, which a rebase keeps while `at` moves.
+    pub authored: SystemTime,
+    pub author: String,
+    /// The names from its Co-Authored-By trailers.
+    pub coauthors: Vec<String>,
+    /// The files with the most changed lines, from `busiest`.
+    pub top: Vec<FileChange>,
+    pub release: Option<Release>,
+}
+
+/// One file a commit changed, by its path after the commit. A binary file has no counts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileChange {
+    pub path: String,
+    pub counts: Option<(u32, u32)>,
+}
+
+/// Where a commit has gone. A project with no upstream and no tag that contains it has none.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Release {
+    In(String),
+    Pushed,
+    NotPushed,
+}
+
+/// The three files with the most changed lines, in that order.
+pub fn busiest(files: &[FileChange]) -> Vec<FileChange> {
+    let mut by_size: Vec<&FileChange> = files.iter().collect();
+    by_size.sort_by_key(|f| std::cmp::Reverse(f.counts.map_or(0, |(a, r)| a + r)));
+    by_size.into_iter().take(3).cloned().collect()
+}
+
+impl Shipped {
+    /// The lines of its tooltip under the subject, each left out when its fact is missing.
+    pub fn card(&self) -> CommitCard {
+        let short: String = self.sha.chars().take(7).collect();
+        let written = format!("{short} · {} · {}", weekday_time(self.authored), fmt_ago(self.authored));
+        let files = match self.files {
+            0 => None,
+            1 => Some(format!("1 file · +{} −{}", self.added, self.removed)),
+            n => Some(format!("{n} files · +{} −{}", self.added, self.removed)),
+        };
+        let rows = self
+            .top
+            .iter()
+            .map(|f| (f.path.clone(), f.counts.map_or_else(|| "binary".to_string(), |(a, r)| format!("+{a} −{r}"))))
+            .collect();
+        let more = (self.files as usize).checked_sub(self.top.len()).filter(|n| *n > 0).map(|n| format!("and {n} more"));
+        let who = match (self.coauthors.is_empty(), self.author.is_empty()) {
+            (true, true) => None,
+            (true, false) => Some(self.author.clone()),
+            (false, true) => Some(self.coauthors.join(", ")),
+            (false, false) => Some(format!("{} with {}", self.coauthors.join(", "), self.author)),
+        };
+        let shipped: Vec<String> = self
+            .release
+            .iter()
+            .map(|r| match r {
+                Release::In(tag) => format!("In {tag}"),
+                Release::Pushed => "Pushed".into(),
+                Release::NotPushed => "Not pushed".into(),
+            })
+            .collect();
+        CommitCard { written, files, rows, more, who, shipped }
+    }
+}
+
+/// The facts a commit's tooltip shows, as text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommitCard {
+    pub written: String,
+    pub files: Option<String>,
+    /// Each file's path and its counts, or "binary".
+    pub rows: Vec<(String, String)>,
+    pub more: Option<String>,
+    pub who: Option<String>,
+    /// Parts of one line, joined by a dot.
+    pub shipped: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2206,6 +2284,18 @@ pub fn fmt_day(ymd: &str) -> String {
     let (this_year, _, _) = civil_from_days(local_day(SystemTime::now()));
     let month = MONTHS[(m - 1).clamp(0, 11) as usize];
     if y == this_year { format!("{month} {d}") } else { format!("{month} {d}, {y}") }
+}
+
+/// "Sat Dec 13, 14:32" in local time.
+pub fn weekday_time(at: SystemTime) -> String {
+    const WEEKDAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+    let local = unix(at) + utc_offset();
+    let day = local.div_euclid(86400);
+    let (_, m, d) = civil_from_days(day);
+    let secs = local.rem_euclid(86400);
+    // Day 0, January 1 1970, was a Thursday.
+    let weekday = WEEKDAYS[day.rem_euclid(7) as usize];
+    format!("{weekday} {} {d}, {:02}:{:02}", MONTHS[(m - 1).clamp(0, 11) as usize], secs / 3600, (secs % 3600) / 60)
 }
 
 /// The local wall-clock time, HH:MM:SS.
@@ -3438,6 +3528,11 @@ fn worktrees_share_shipping_totals_but_abbreviations_are_project_local() {
         files: 1,
         added: 2,
         removed: 0,
+        authored: SystemTime::now(),
+        author: String::new(),
+        coauthors: Vec::new(),
+        top: Vec::new(),
+        release: None,
     };
     let world = World {
         days: vec!["today".into()],
@@ -3565,5 +3660,51 @@ mod preset_tests {
         assert_eq!(agents.get("frontier").map(Vec::as_slice), Some(&want[..]));
         assert!(!agents.contains_key("broken"));
         assert!(super::parse_preset_agents("not json").is_empty());
+    }
+
+    #[test]
+    fn a_commit_card_names_its_three_busiest_files_and_how_many_more() {
+        use super::{FileChange, Release, Shipped};
+        let file = |path: &str, counts: Option<(u32, u32)>| FileChange { path: path.into(), counts };
+        let files = [
+            file("a.rs", Some((1, 0))),
+            file("logo.png", None),
+            file("b.rs", Some((40, 2))),
+            file("c.rs", Some((3, 9))),
+            file("d.rs", Some((5, 0))),
+        ];
+        let top = super::busiest(&files);
+        assert_eq!(top.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["b.rs", "c.rs", "d.rs"]);
+        let at = std::time::SystemTime::now();
+        let mut c = Shipped {
+            sha: "0123456789abcdef".into(),
+            project: "p".into(),
+            at,
+            subject: "Do it".into(),
+            task: "t".into(),
+            files: 5,
+            added: 49,
+            removed: 11,
+            authored: at,
+            author: "Pat Doe".into(),
+            coauthors: vec!["Claude Fable 5.2".into(), "Codex".into()],
+            top,
+            release: Some(Release::In("v1.2.0".into())),
+        };
+        let card = c.card();
+        assert!(card.written.starts_with("0123456 · ") && card.written.ends_with(" · now"), "{}", card.written);
+        assert_eq!(card.files.as_deref(), Some("5 files · +49 −11"));
+        assert_eq!(card.rows[0], ("b.rs".to_string(), "+40 −2".to_string()));
+        assert_eq!(card.more.as_deref(), Some("and 2 more"));
+        assert_eq!(card.who.as_deref(), Some("Claude Fable 5.2, Codex with Pat Doe"));
+        assert_eq!(card.shipped, ["In v1.2.0"]);
+        // Three or fewer files leave no "more", a binary file says so, and missing facts leave their line out.
+        (c.files, c.top, c.coauthors, c.release) = (2, super::busiest(&files[..2]), Vec::new(), None);
+        let card = c.card();
+        assert_eq!(card.rows[1], ("logo.png".to_string(), "binary".to_string()));
+        // Noon UTC on Sunday, December 13, 2026: the same day in the zones from UTC−11 to UTC+11.
+        let noon = std::time::UNIX_EPOCH + std::time::Duration::from_secs((super::days_from_civil(2026, 12, 13) * 86400 + 43200) as u64);
+        assert!(super::weekday_time(noon).starts_with("Sun Dec 13, "), "{}", super::weekday_time(noon));
+        assert_eq!((card.more, card.who.as_deref(), card.shipped.len()), (None, Some("Pat Doe"), 0));
     }
 }
