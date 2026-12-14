@@ -335,15 +335,37 @@ func printChosenUnstarted(limit loopTaskLimit) {
 		[2]string{"See the tasks:", "coop tasks"})
 }
 
+// printChosenHandedOff closes a --task run whose worked tasks all wait for a host session, with the
+// same report as a queue left with host work only.
+func printChosenHandedOff(limit loopTaskLimit) {
+	ui.Alert("Waiting for a host session", actionableCause(limit.handedOff), chosenHostRows(limit)...)
+}
+
+// chosenHostRows are the resume rows of a --task run's host waits, then the chosen tasks it never
+// started.
+func chosenHostRows(limit loopTaskLimit) [][2]string {
+	rows := hostResumeRows(limit.handedOff)
+	if len(limit.unstarted) > 0 {
+		rows = append(rows, [2]string{"Not started:", strings.Join(limit.unstarted, ", ")})
+	}
+	return rows
+}
+
 // printTaskLimitReached closes an intentional --max-tasks pause. It is a success, not a
-// verification: the final review has not run, and the report says exactly that.
+// verification: the final review has not run, and the report says exactly that. A chosen task
+// handed to a host session is reported under it, as unfinished work.
 func printTaskLimitReached(limit loopTaskLimit, continueCmd string) {
+	if len(limit.handedOff) > 0 {
+		defer ui.Alert("Waiting for a host session", actionableCause(limit.handedOff), hostResumeRows(limit.handedOff)...)
+	}
 	ui.Note("")
 	if limit.settled >= limit.max {
 		ui.Note("Paused after %d of %d requested %s", limit.settled, limit.max, taskNoun(limit.max))
 	} else if limit.only {
 		ui.Note("Paused after %d of %d requested %s", limit.settled, limit.max, taskNoun(limit.max))
-		ui.Note("  Not started: %s", strings.Join(limit.unstarted, ", "))
+		if len(limit.unstarted) > 0 {
+			ui.Note("  Not started: %s", strings.Join(limit.unstarted, ", "))
+		}
 	} else {
 		ui.Note("Paused after %s — no more tasks are ready", ui.Count(limit.settled, "task"))
 	}

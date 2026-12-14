@@ -68,9 +68,11 @@ type loopTaskLimit struct {
 	chosen []string
 	only   bool
 	// refused counts the chosen tasks in a row that could not start; a settled task resets it.
-	// unstarted is the chosen tasks the run gave up on, for the closing report.
+	// unstarted is the chosen tasks the run gave up on, for the closing report. handedOff is the
+	// chosen tasks a worker handed to a host session: they started, and now wait for the host.
 	refused      int
 	unstarted    []string
+	handedOff    []taskLine
 	settled      int
 	currentID    string
 	currentRoot  string
@@ -131,6 +133,16 @@ func (l *loopTaskLimit) deferChosen(id string) {
 	if l.refused >= len(l.chosen) {
 		l.unstarted, l.chosen = append(l.unstarted, l.chosen...), nil
 	}
+}
+
+// handOff ends the selected task's turn after its worker handed it to a host session. A --task run
+// worked it once and drops it from the list: until a person resumes it, no box can take it again.
+func (l *loopTaskLimit) handOff(task taskLine) {
+	if l.only && task.id == l.currentID {
+		l.handedOff = append(l.handedOff, task)
+		l.dropChosen(task.id)
+	}
+	l.clearSelection()
 }
 
 // exhausted reports a --task run with no chosen task left to work or to wait on.
@@ -997,7 +1009,11 @@ reviewAgain:
 						return 1, fmt.Errorf("read selected task %s before its next attempt: %w", limit.currentID, currentErr)
 					}
 					if ok && current.NeedsHost != "" && (current.State == tasks.StateTodo || current.State == tasks.StateInProgress) {
-						limit.clearSelection()
+						handoff := taskLine{id: current.ID, title: current.Title, needsHost: current.NeedsHost}
+						if c.forkOwner == "" {
+							handoff.taskFile = filepath.Join(current.Dir, "task.md")
+						}
+						limit.handOff(handoff)
 					}
 				}
 				reached, limitErr := limit.observe(snapshot)
@@ -2117,7 +2133,11 @@ reviewAgain:
 			}
 			resumeDebt := len(pendingReview.Subjects) > 0
 			if limit.only && limit.settled == 0 && !resumeDebt {
-				c.closeWith(func() { printChosenUnstarted(limit) })
+				if len(limit.handedOff) > 0 {
+					c.closeWith(func() { printChosenHandedOff(limit) })
+				} else {
+					c.closeWith(func() { printChosenUnstarted(limit) })
+				}
 				return 1, nil
 			}
 			if limit.settled == 0 && !resumeDebt {
@@ -2142,6 +2162,9 @@ reviewAgain:
 				pending, _ := completedReviewSubjects(hosts, completedThisRun)
 				c.notePendingFinalReview(pending)
 				c.closeWith(func() { printTaskLimitReached(limit, continueCmd) })
+				if len(limit.handedOff) > 0 {
+					return 1, nil // a chosen task waits for the host: unfinished, as any host wait
+				}
 				return 0, nil
 			}
 		}

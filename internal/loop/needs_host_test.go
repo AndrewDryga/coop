@@ -160,3 +160,78 @@ func TestHostHandoffDoesNotHideInvalidCommitBinding(t *testing.T) {
 		t.Fatalf("task %+v %v", item, err)
 	}
 }
+
+// A --task run whose worker hands its task to a host session started that task: it closes on the
+// host wait, with the resume command, never on "could not start". A chosen task that settled is
+// reported as the pause it is, and the run still exits unfinished while the host work waits.
+func TestChosenTaskHandedToTheHostIsReportedAsAHostWait(t *testing.T) {
+	for _, chosen := range [][]string{{"alpha-docs"}, {"alpha-docs", "zeta-bridge"}} {
+		t.Run(strings.Join(chosen, "+"), func(t *testing.T) {
+			repo, git, queue, c := waitLoopFixture(t)
+			var worked []string
+			c.boxRun = func(s box.RunSpec) (int, error) {
+				if s.TaskTools == nil {
+					t.Fatal("a --task run reviewed its work")
+				}
+				id := "zeta-bridge"
+				if strings.Contains(strings.Join(s.Cmd, "\n"), "Work task alpha-docs") {
+					id = "alpha-docs"
+				}
+				worked = append(worked, id)
+				if id == "alpha-docs" {
+					callWaitTestTaskTool(t, s, "tasks_update_state", map[string]any{"id": id, "needs_host": "live editor check"})
+				} else {
+					writeTaskFile(t, filepath.Join(repo, id+".txt"), "implemented\n")
+					git("add", id+".txt")
+					git("commit", "-m", "Implement "+id+"\n\nCoop-Task: "+id)
+					callWaitTestTaskTool(t, s, "tasks_complete", map[string]any{"id": id, "unrun_checks": []string{}})
+				}
+				_, err := io.WriteString(s.Stdout, waitTestResult)
+				return 0, err
+			}
+			var code int
+			var err error
+			output := captureStderr(t, func() {
+				code, err = c.Run(RunSpec{Repo: repo, Image: "fixture", Agent: "claude", Queues: []string{tasksRoot}, Sink: io.Discard, OnlyTasks: chosen, Rotation: ladder.NewRotation([]agents.Target{target("claude", "test")})})
+			})
+			if err != nil || code != 1 || strings.Join(worked, " ") != strings.Join(chosen, " ") {
+				t.Fatalf("loop %d %v %v\n%s", code, err, worked, output)
+			}
+			handed, ok, err := tasks.CurrentTask(queue, "alpha-docs")
+			if err != nil || !ok {
+				t.Fatalf("handed-over task %+v %v", handed, err)
+			}
+			closing := output[max(0, strings.LastIndex(output, "Waiting for a host session")):]
+			for _, want := range []string{"Waiting for a host session", "live editor check", "Task file:    " + filepath.Join(handed.Dir, "task.md"), "Resume:       coop tasks resume alpha-docs"} {
+				if !strings.Contains(closing, want) {
+					t.Errorf("the closing lines lack %q:\n%s", want, output)
+				}
+			}
+			for _, unwanted := range []string{"could not start", "Not started"} {
+				if strings.Contains(output, unwanted) {
+					t.Errorf("the output says %q:\n%s", unwanted, output)
+				}
+			}
+			if len(chosen) == 2 && !strings.Contains(output, "Paused after 1 of 2 requested tasks") {
+				t.Errorf("the settled chosen task is not reported:\n%s", output)
+			}
+		})
+	}
+}
+
+// A chosen task that already waited for the host when the run began never started, and is
+// reported so.
+func TestChosenTaskWaitingForTheHostBeforeTheRunIsNotStarted(t *testing.T) {
+	repo, _, queue, c := waitLoopFixture(t)
+	writeTaskFile(t, filepath.Join(queue, stateTodo, "alpha-docs", "task.md"), "---\nneeds_host: host check\n---\n# alpha-docs\n")
+	c.boxRun = func(box.RunSpec) (int, error) { t.Fatal("a box started"); return 1, nil }
+	var code int
+	var err error
+	output := captureStderr(t, func() {
+		code, err = c.Run(RunSpec{Repo: repo, Image: "fixture", Agent: "claude", Queues: []string{tasksRoot}, Sink: io.Discard, OnlyTasks: []string{"alpha-docs"}, Rotation: ladder.NewRotation([]agents.Target{target("claude", "test")})})
+	})
+	if err != nil || code != 1 || !strings.Contains(output, "None of the requested tasks could start") ||
+		!strings.Contains(output, "Not started:   alpha-docs") || strings.Contains(output, "Waiting for a host session") {
+		t.Fatalf("loop %d %v\n%s", code, err, output)
+	}
+}
