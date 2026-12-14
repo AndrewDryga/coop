@@ -1043,6 +1043,15 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
         return None;
     }
     let info = shell.blocked_info.as_ref().filter(|(p, h, _)| *p == project && *h == host).map(|(_, _, i)| i.clone());
+    let fork = shell.blocked_fork.clone();
+    // Read from the world this page already holds: asking the shell would lock it again.
+    let dir = w
+        .project(&project)
+        .and_then(|p| match &fork {
+            Some(fork) => p.forks.iter().find(|f| f.name == *fork).map(|f| f.path.clone()),
+            None => Some(p.path.clone()),
+        })
+        .filter(|dir| !dir.is_empty() && !w.demo);
     let said = |text: String, color: gpui::Hsla| div().text_size(px(13.)).line_height(px(19.)).text_color(color).child(text);
     let mut body = div().id("blocked-body").flex_1().min_h_0().overflow_y_scroll().px(px(20.)).pb(px(20.)).flex().flex_col();
     let mut foot =
@@ -1054,7 +1063,54 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
         }
         Some(b) if !b.failed.is_empty() => body = body.child(div().mt(px(18.)).child(said(b.failed.clone(), theme::body()))),
         Some(b) => {
-            body = body.child(div().mt(px(18.)).flex().flex_col().gap(px(8.)).children(b.causes.iter().map(|&(count, ref why)| {
+            // What was asked, and from which checkout: the rule and its approval belong to that one.
+            let fact = |key: &'static str, value: String, mono: bool| {
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .w(px(76.))
+                            .flex_none()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::muted())
+                            .child(key),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(if mono { 12.5 } else { 13. }))
+                            .line_height(px(19.))
+                            .text_color(theme::body())
+                            .when(mono, |d| d.font_family(MONO))
+                            .child(value),
+                    )
+            };
+            let asked = match (b.how.as_str(), b.port) {
+                ("", Some(port)) => format!("port {port}"),
+                ("", None) => "not recorded".to_string(),
+                (how, Some(port)) => format!("{how} on port {port}"),
+                (how, None) => format!("{how}, no connection recorded"),
+            };
+            let checkout = match &fork {
+                Some(fork) => format!("fork {fork} of {project}"),
+                None => project.clone(),
+            };
+            body = body.child(
+                div()
+                    .mt(px(18.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.))
+                    .child(fact("Checkout", checkout, false))
+                    .when_some(dir.clone(), |d, dir| d.child(fact("Folder", crate::onboard::tilde(std::path::Path::new(&dir)), true)))
+                    .child(fact("Host", host.clone(), true))
+                    .child(fact("Request", asked, false)),
+            );
+            body = body.child(div().mt(px(16.)).flex().flex_col().gap(px(8.)).children(b.causes.iter().map(|&(count, ref why)| {
                 let count = if w.demo { crate::demo::attempts(&w.net, &project, &host) } else { count };
                 div().flex().items_start().gap(px(8.)).child(div().flex_1().child(said(why.clone(), theme::body()))).child(
                     num(if count == 1 { "1 attempt".to_string() } else { format!("{count} attempts") })
@@ -1063,16 +1119,25 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                         .text_color(theme::muted()),
                 )
             })));
+            let head = |text: String| {
+                div().mt(px(22.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(text)
+            };
+            let step = |n: usize, text: &str| {
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(9.))
+                    .child(num(format!("{n}.")).w(px(14.)).flex_none().text_size(px(12.5)).line_height(px(19.)).text_color(theme::muted()))
+                    .child(div().flex_1().min_w_0().child(said(text.to_string(), theme::body())))
+            };
             if let Some(fix) = &b.fix {
                 let yaml = fix.yaml.clone();
                 body = body
-                    .child(div().mt(px(22.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(
-                        if fix.likely {
-                            format!("Likely fix · {} in {}", fix.key, fix.file)
-                        } else {
-                            format!("{} in {}", fix.key, fix.file)
-                        },
-                    ))
+                    .child(head(if fix.likely {
+                        format!("Likely rule · {} in {}", fix.key, fix.file)
+                    } else {
+                        format!("Rule · {} in {}", fix.key, fix.file)
+                    }))
                     .when(fix.likely, |d| {
                         d.child(
                             div()
@@ -1080,7 +1145,11 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                                 .text_size(px(12.5))
                                 .line_height(px(18.))
                                 .text_color(theme::muted())
-                                .child("The record shows only a name lookup, so this rule assumes HTTPS on port 443."),
+                                .child(if b.how == "TLS" {
+                                    "The box asked for this name on port 443. The rule assumes the program used TLS, as https:// does."
+                                } else {
+                                    "The record shows only a name lookup, so this rule assumes HTTPS on port 443."
+                                }),
                         )
                     })
                     .child(
@@ -1093,8 +1162,19 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                             .line_height(px(19.))
                             .text_color(theme::text())
                             .children(fix.yaml.lines().map(|l| div().child(l.to_string()))),
+                    )
+                    .child(head("To allow it".into()))
+                    .child(
+                        div()
+                            .mt(px(8.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(step(1, &format!("Add the rule to {} in this checkout.", fix.file)))
+                            .child(step(2, "Approve the change: it shows under Needs you, or run coop approve in this folder."))
+                            .child(step(3, "Start the run again. A box that is running keeps the rules it started with.")),
                     );
-                let (p1, file) = (project.clone(), fix.file.clone());
+                let file = fix.file.clone();
                 foot = foot
                     .child(div().flex_1())
                     .child(
@@ -1107,9 +1187,31 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                         button("blocked-open", "Open project file", true)
                             .h(px(32.))
                             .px(px(16.))
-                            .on_click(cx.listener(move |this, _, _, cx| this.open_in_editor(&p1, &file, 1, cx))),
+                            .on_click(cx.listener(move |this, _, _, cx| this.open_blocked_file(&file, cx))),
                     );
+            } else {
+                body = body.child(head("No rule to propose".into())).child(div().mt(px(6.)).child(said(
+                    "The record does not show a connection type and port that a rule could name. Nothing was allowed.".into(),
+                    theme::body(),
+                )));
             }
+            body = body
+                .child(head("To keep it blocked".into()))
+                .child(div().mt(px(6.)).child(said("Change nothing.".into(), theme::body())));
+            let apart = match &fork {
+                Some(_) => "This fork has its own project file and its own approval. An approval in the project does not reach it.",
+                None => {
+                    "A new fork copies this project's approvals. \
+                     A fork that exists already needs the rule and coop approve in its own folder."
+                }
+            };
+            body = body
+                .child(head("Forks and builds".into()))
+                .child(div().mt(px(6.)).child(said(apart.into(), theme::body())))
+                .child(div().mt(px(6.)).child(said(
+                    "What .agent/Dockerfile installs is fetched during coop build, which this rule does not cover.".into(),
+                    theme::body(),
+                )));
         }
     }
     Some(

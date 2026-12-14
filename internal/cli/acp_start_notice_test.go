@@ -90,6 +90,7 @@ func TestThreadMessagesAreStructured(t *testing.T) {
 		"wait: refused":      acpBoxWaitText(errors.New("no"), refused, false),
 		"wait: services":     acpBoxWaitText(servicesRefusal(t, servicesCompose, ""), nil, false),
 		"wait: network":      acpBoxWaitText(servicesRefusal(t, "", "shared"), nil, false),
+		"wait: files":        acpBoxWaitText(&box.ServiceFilesMissing{Missing: []box.MissingServiceFile{{Service: "keycloak", Path: "dev/certs/tls.crt"}, {Service: "keycloak", Path: "dev/certs/tls.key"}}}, nil, false),
 		"wait: other":        acpBoxWaitText(errors.New("Some services could not start:\n\n  db failed its healthcheck"), nil, false),
 		"kept: changed":      acpRefreshNotice(errACPNetworkModeChanged),
 		"kept: withdrawn":    acpRefreshNotice(errACPApprovalWithdrawn),

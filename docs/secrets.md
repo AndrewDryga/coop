@@ -401,8 +401,10 @@ until you save the secret again, or remove it from `box.secrets` and run `coop a
 
 In filtered and open runs, co:op's broker reads every request the box sends to a host listed in
 `box.secrets`. Clients reach the broker in two ways: the box's `/etc/hosts` points each exact host
-at it, and clients that use the box's `HTTPS_PROXY` are sent there too. co:op adds the run's
-certificate to the box's system certificate list and points Python's `requests` at it.
+at it, and clients that use the box's `HTTPS_PROXY` are sent there too. `NO_PROXY` lists
+`localhost` and the services in the project's `compose.yaml`, so the box reaches those directly.
+co:op adds the run's certificate to the box's system certificate list and points Python's
+`requests` at it.
 
 - If a request carries the fake value in a header and a line approves it, the broker sends it
   with the real value. In the `Authorization` header, the broker also replaces a fake value inside
@@ -476,6 +478,13 @@ working, each hidden file that exists when the box starts, up to 1,000 per launc
 empty read-only file instead. In a Git repository, only Git-ignored files do, because an agent's
 `git add -A` would commit a tracked or new file as empty. So add your secrets to `.gitignore`. The
 box can't delete or rename a folder that holds one of these files.
+
+A hidden file that Git tracks stays denied. In the box, `git status` shows it as modified, and a
+Git command that reads it, such as `git diff HEAD`, stops with `cannot hash` and exit status 128.
+That exit status is a failed check, not a clean tree. co:op lists these paths in the agent's
+instructions, with `git status` and `git diff` commands that leave them out. Those commands say
+nothing about the hidden paths, so check those on the host. `coop-delegate` leaves the same paths
+out of the checks it makes before it tries a fallback agent.
 
 `stat` works on the other hidden files, so `find` and tools that list a folder keep working:
 

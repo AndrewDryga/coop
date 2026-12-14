@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/scaffold"
+	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
 // planFixture builds one project folder. It runs twice per case, so the plan and a plain
@@ -117,6 +118,7 @@ var planFixtures = []planFixture{
 	{name: "partly set up", agent: "claude", files: map[string]string{"AGENTS.md": "mine\n", ".agent/tasks/00_todo/2026-01-01-a-task/task.md": "# A task\n", ".agent/kb/rules/README.md": "rules\n"}},
 	{name: "skills kept in the Claude folder", agent: "claude", files: map[string]string{".claude/skills/mine/SKILL.md": "mine\n"}},
 	{name: "docker files one level down", agent: "claude", files: map[string]string{"build/Dockerfile": "FROM alpine\n", "infra/main.tf": "\n", "deploy/compose.yaml": "services:\n  db:\n    image: postgres\n"}},
+	{name: "linked instructions kept", agent: "claude", files: map[string]string{"docs/rules.md": "mine\n"}, links: map[string]string{"AGENTS.md": "docs/rules.md"}},
 	// Setup's readers follow a link that stays inside the project, so the preview has to copy
 	// what the link names, however deep it sits.
 	{name: "tool versions linked from a deeper folder", agent: "claude", files: map[string]string{"go.mod": "module x\n", "conf/x/tv": "golang 1.22.0\nnodejs 20.1.0\n"}, links: map[string]string{".tool-versions": "conf/x/tv"}},
@@ -317,6 +319,46 @@ func TestInitPlanAsksBeforeCreatingARepository(t *testing.T) {
 	}
 }
 
+// A shallow clone whose history the audit cannot read is still set up, and its plan says that no
+// task can run there yet. The plan of the same clone with its full history does not.
+func TestInitPlanReportsAShallowCloneNoTaskCanRunIn(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	src := initRepo(t)
+	if err := os.WriteFile(filepath.Join(src, "go.mod"), []byte("module x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "go.mod"}, {"commit", "-qm", "second"}} {
+		if out, err := exec.Command("git", append([]string{"-C", src}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	clone, run := gitrepo.ShallowClone(t, src, 1)
+	repo, err := filepath.EvalSymlinks(clone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := initAppOnDocker(repo, t.TempDir())
+	signIn(t, a, "claude")
+	var plan initPlanJSON
+	runInitJSON(t, a, []string{"--plan", "--json"}, &plan)
+	if !plan.Git.Repository || !plan.Git.HistoryUnreadable || !plan.Ready {
+		t.Fatalf("plan of a depth-one clone = git %+v, ready %v", plan.Git, plan.Ready)
+	}
+	run("fetch", "-q", "--unshallow")
+	runInitJSON(t, a, []string{"--plan", "--json"}, &plan)
+	if plan.Git.HistoryUnreadable {
+		t.Fatalf("plan after the full history was fetched = git %+v", plan.Git)
+	}
+	var whole initPlanJSON
+	b := initAppOnDocker(src, t.TempDir())
+	signIn(t, b, "claude")
+	runInitJSON(t, b, []string{"--plan", "--json"}, &whole)
+	if whole.Git.HistoryUnreadable {
+		t.Fatalf("plan of a whole checkout = git %+v", whole.Git)
+	}
+}
+
 // An apply stopped after its first writes is finished by planning and applying again: what is
 // already there is kept, and the rest is added.
 func TestInitPlanFinishesAnInterruptedSetup(t *testing.T) {
@@ -423,14 +465,14 @@ func TestInitPlanUsage(t *testing.T) {
 func TestInitPlanReportsWhatSetupRefuses(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	hermeticGit(t)
-	a, repo := planFixture{agent: "claude", files: map[string]string{"notes/AGENTS.md": "elsewhere\n"}, links: map[string]string{"AGENTS.md": "notes/AGENTS.md"}}.build(t)
+	a, repo := planFixture{agent: "claude", files: map[string]string{"notes/loop.yaml": "elsewhere\n", ".agent/": ""}, links: map[string]string{".agent/loop.yaml": "../notes/loop.yaml"}}.build(t)
 	before := treeText(t, repo)
 	code, err := a.cmdInit([]string{"--plan", "--json"})
 	if code != 1 || err == nil {
-		t.Fatalf("plan over a linked AGENTS.md = (%d, %v), want a refusal", code, err)
+		t.Fatalf("plan over a linked .agent/loop.yaml = (%d, %v), want a refusal", code, err)
 	}
 	text := err.Error()
-	if !strings.Contains(text, "Could not create AGENTS.md") || strings.Contains(text, "coop-init-plan-") || !strings.Contains(text, "No files were changed.") {
+	if !strings.Contains(text, "Could not create .agent/loop.yaml") || strings.Contains(text, "coop-init-plan-") || !strings.Contains(text, "No files were changed.") {
 		t.Errorf("the refusal does not name the project's file: %s", text)
 	}
 	if diff := initTextChange(before, treeText(t, repo)); diff != "" {
@@ -664,6 +706,9 @@ func TestInitPlanPinsTheToolsTheBoxLacks(t *testing.T) {
 		}
 	}
 	_, dockerfile := planned[".agent/Dockerfile"]
+	if planned[".agent/Dockerfile.dockerignore"] != scaffold.ToolchainDockerignore {
+		t.Fatalf("the plan does not show the build context of the Dockerfile it writes: %q", planned[".agent/Dockerfile.dockerignore"])
+	}
 	if planned[".tool-versions"] != "nodejs 26.0.0\ngolang 1.26.5\n" || !dockerfile || len(pinned.Questions) != 0 {
 		t.Fatalf("pinned plan: .tool-versions %q, Dockerfile planned %v, questions %+v", planned[".tool-versions"], dockerfile, pinned.Questions)
 	}
@@ -709,6 +754,155 @@ func TestInitPlanPinsTheToolsTheBoxLacks(t *testing.T) {
 		if ch.Path == ".tool-versions" {
 			t.Fatal("the plan pinned a version the project does not name")
 		}
+	}
+}
+
+// The offer to pin Go says which go.mod line its version is from, so the oldest release a module
+// supports is not read as the release the project builds with. The go directive stays the offer:
+// no newer release is put in its place. A toolchain directive and a golang line the project
+// already has are the project's own choice.
+func TestInitPlanSaysWhereTheGoVersionComesFrom(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	const another = " To use another release, add a `golang` line with it to .tool-versions before you apply this plan."
+	for name, tc := range map[string]struct {
+		files          map[string]string
+		source, detail string
+	}{
+		"the go directive alone": {
+			files:  map[string]string{"go.mod": "module x\n\ngo 1.12\n", "new_test.go": "//go:build go1.21\n\npackage x\n"},
+			source: "go_directive",
+			detail: "The box has no Go toolchain. Coop can add `golang 1.12` to .tool-versions and write the box's Dockerfile, which coop build then builds." +
+				" Go 1.12 comes from the go directive in go.mod, the oldest release the module supports. A newer release also builds the files and runs the tests that require it." + another,
+		},
+		"a toolchain directive": {
+			files:  map[string]string{"go.mod": "module x\n\ngo 1.12\n\ntoolchain go1.27.1\n"},
+			source: "toolchain_directive",
+			detail: "The box has no Go toolchain. Coop can add `golang 1.27.1` to .tool-versions and write the box's Dockerfile, which coop build then builds." +
+				" Go 1.27.1 comes from the toolchain directive in go.mod." + another,
+		},
+	} {
+		a, _ := planFixture{agent: "claude", files: tc.files}.build(t)
+		var plan initPlanJSON
+		if code := runInitJSON(t, a, []string{"--plan", "--json"}, &plan); code != 0 {
+			t.Fatalf("%s: plan exit = %d", name, code)
+		}
+		if len(plan.Questions) != 1 || plan.Questions[0].Detail != tc.detail {
+			t.Errorf("%s: questions = %+v, want the detail %q", name, plan.Questions, tc.detail)
+		}
+		if len(plan.Detected.Toolchains) != 1 || plan.Detected.Toolchains[0].Source != tc.source {
+			t.Errorf("%s: toolchains = %+v, want the source %s", name, plan.Detected.Toolchains, tc.source)
+		}
+	}
+	// Saying yes pins the version the go directive names, and the plan still carries its source.
+	a, _ := planFixture{agent: "claude", files: map[string]string{"go.mod": "module x\n\ngo 1.12\n"}}.build(t)
+	var pinned initPlanJSON
+	if code := runInitJSON(t, a, []string{"--plan", "--json", "--pin-tools"}, &pinned); code != 0 {
+		t.Fatalf("pinned plan exit = %d", code)
+	}
+	written := ""
+	for _, ch := range pinned.Changes {
+		if ch.Path == ".tool-versions" && ch.After != nil {
+			written = *ch.After
+		}
+	}
+	if written != "golang 1.12\n" || len(pinned.Detected.Toolchains) != 1 || pinned.Detected.Toolchains[0].Source != "go_directive" {
+		t.Errorf("pinned plan: .tool-versions %q, toolchains %+v", written, pinned.Detected.Toolchains)
+	}
+	// The project's own golang line is kept: nothing is asked and nothing about go.mod is said.
+	a, _ = planFixture{agent: "claude", files: map[string]string{"go.mod": "module x\n\ngo 1.12\n", ".tool-versions": "golang 1.27.5\n"}}.build(t)
+	var chosen initPlanJSON
+	if code := runInitJSON(t, a, []string{"--plan", "--json"}, &chosen); code != 0 {
+		t.Fatalf("chosen plan exit = %d", code)
+	}
+	if len(chosen.Questions) != 0 || len(chosen.Detected.Toolchains) != 0 {
+		t.Errorf("with golang pinned: questions %+v, toolchains %+v", chosen.Questions, chosen.Detected.Toolchains)
+	}
+	for _, ch := range chosen.Changes {
+		if ch.Path == ".tool-versions" {
+			t.Errorf("the plan changes the project's .tool-versions: %+v", ch)
+		}
+	}
+	// Another language's version is not a go.mod line.
+	if got := goPinSource(scaffold.Toolchain{Name: "Ruby", Pins: []string{"ruby 3.3.6"}}); got != "" {
+		t.Errorf("goPinSource for Ruby = %q, want nothing", got)
+	}
+}
+
+// A Java project whose build files declare one major version is told that version and its file,
+// and that the distribution and patch release are still to choose. --pin-tools changes nothing:
+// no java line is written, because a major version is not a version asdf installs. Declarations
+// that differ or are computed are named as not known, and a project that declares none reads as
+// before.
+func TestInitPlanShowsTheJavaVersionTheBuildFilesDeclare(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	const (
+		pom17    = "<project><properties><java.version>17</java.version></properties></project>\n"
+		gradle17 = "java {\n  toolchain {\n    languageVersion = JavaLanguageVersion.of(17)\n  }\n}\n"
+		base     = "The box has no Java toolchain, and the project does not name the exact version to install."
+		choose   = " The distribution and patch release for the `java` line are still to choose."
+	)
+	for name, tc := range map[string]struct {
+		files  map[string]string
+		major  string
+		from   []string
+		reason string
+	}{
+		"maven and gradle agree": {map[string]string{"pom.xml": pom17, "mvnw": "", "build.gradle": gradle17}, "17", []string{"pom.xml", "build.gradle"},
+			base + " pom.xml and build.gradle declare Java 17." + choose},
+		"maven alone":  {map[string]string{"pom.xml": pom17, "mvnw": ""}, "17", []string{"pom.xml"}, base + " pom.xml declares Java 17." + choose},
+		"gradle alone": {map[string]string{"build.gradle": gradle17}, "17", []string{"build.gradle"}, base + " build.gradle declares Java 17." + choose},
+		"they differ": {map[string]string{"pom.xml": pom17, "mvnw": "", "build.gradle": "sourceCompatibility = 21\n"}, "", []string{"pom.xml", "build.gradle"},
+			base + " The Java versions declared in pom.xml and build.gradle differ or are computed, so the Java version is not known."},
+		"a property reference": {map[string]string{"pom.xml": "<project><properties><java.version>${jdk}</java.version></properties></project>\n", "mvnw": ""}, "", []string{"pom.xml"},
+			base + " The Java versions declared in pom.xml differ or are computed, so the Java version is not known."},
+		"no declaration": {map[string]string{"pom.xml": "<project/>\n", "mvnw": ""}, "", nil, base},
+	} {
+		a, repo := planFixture{agent: "claude", files: tc.files}.build(t)
+		digests := map[string]string{}
+		for _, args := range [][]string{{"--plan", "--json"}, {"--plan", "--json", "--pin-tools"}} {
+			var plan initPlanJSON
+			if code := runInitJSON(t, a, args, &plan); code != 0 {
+				t.Fatalf("%s: %v exit = %d", name, args, code)
+			}
+			digests[plan.Digest] = strings.Join(args, " ")
+			if len(plan.Questions) != 0 || len(plan.Notices) != 1 || plan.Notices[0].Reason != tc.reason ||
+				plan.Notices[0].Action != "Add `java <version>` to .tool-versions with the versions you use, then set the project up again." {
+				t.Errorf("%s: %v: questions %+v, notices %+v, want the reason %q", name, args, plan.Questions, plan.Notices, tc.reason)
+			}
+			if len(plan.Detected.Toolchains) != 1 || plan.Detected.Toolchains[0].Major != tc.major || !slices.Equal(plan.Detected.Toolchains[0].MajorFiles, tc.from) {
+				t.Errorf("%s: %v: toolchains = %+v, want Java %q from %v", name, args, plan.Detected.Toolchains, tc.major, tc.from)
+			}
+			for _, ch := range plan.Changes {
+				if ch.Path == ".tool-versions" {
+					t.Errorf("%s: %v: the plan writes a java line nobody chose: %+v", name, args, ch)
+				}
+			}
+		}
+		if len(digests) != 1 {
+			t.Errorf("%s: --pin-tools changed the plan: %v", name, digests)
+		}
+		if _, err := os.Lstat(filepath.Join(repo, ".tool-versions")); err == nil {
+			t.Errorf("%s: the preview wrote .tool-versions", name)
+		}
+	}
+	// The project's own java line is kept: nothing is said about the build files.
+	// The file is committed: one the last commit lacks gets a notice of its own.
+	a, pinnedRepo := planFixture{agent: "claude", files: map[string]string{"pom.xml": pom17, "mvnw": "", ".tool-versions": "java temurin-21.0.5+11.0.LTS\n"}}.build(t)
+	projectGit(t, pinnedRepo, "add", ".tool-versions")
+	projectGit(t, pinnedRepo, "commit", "-qm", "Start")
+	var pinned initPlanJSON
+	if code := runInitJSON(t, a, []string{"--plan", "--json"}, &pinned); code != 0 {
+		t.Fatalf("pinned plan exit = %d", code)
+	}
+	if len(pinned.Detected.Toolchains) != 0 || len(pinned.Notices) != 0 {
+		t.Errorf("with java pinned: toolchains %+v, notices %+v", pinned.Detected.Toolchains, pinned.Notices)
+	}
+	// coop init in a terminal says the same above the commands that pin it.
+	got := toolchainAction([]scaffold.Toolchain{{Name: "Java", Pins: []string{"java <version>"}, Major: "17", MajorFiles: []string{"pom.xml"}}})
+	if want := "The default box has no Java toolchain. pom.xml declares Java 17. The distribution and patch release for the java line are still to choose. Pin it, then build this project's box:"; got.note != want {
+		t.Errorf("coop init note = %q, want %q", got.note, want)
 	}
 }
 

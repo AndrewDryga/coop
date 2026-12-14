@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,15 +18,19 @@ import (
 	"github.com/AndrewDryga/coop/internal/testutil/wait"
 )
 
+type lockedRunner interface {
+	RunWorkloadInterruptible(context.Context, io.Reader, io.Writer, io.Writer, ...string) (int, error)
+}
+
 // Parser canaries intentionally return 1/2. Transport/daemon failure is never a canary result.
-func lockedClientProbe(ctx context.Context, docker *runtime.Docker, image, source, home, script string) ([]byte, error) {
+func lockedClientProbe(ctx context.Context, runner lockedRunner, image, source, home, script string) ([]byte, error) {
 	if !strings.HasPrefix(image, "sha256:") || len(image) != 71 || strings.Trim(image[7:], "0123456789abcdef") != "" {
 		return nil, fmt.Errorf("native probe requires an immutable image ID")
 	}
 	var out bytes.Buffer
 	bounded, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	code, err := docker.RunWorkloadInterruptible(bounded, nil, &out, &out, "run", "--rm", "--network", "none", "-e", "HOME="+home,
+	code, err := runner.RunWorkloadInterruptible(bounded, nil, &out, &out, "run", "--rm", "--network", "none", "-e", "HOME="+home,
 		"-v", source+":/src:ro", "--entrypoint", "sh", image, "-c", script)
 	if err != nil {
 		return out.Bytes(), err

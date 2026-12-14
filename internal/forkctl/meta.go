@@ -21,6 +21,28 @@ func ForkNextSteps(name string) {
 	)
 }
 
+// PrintForkTaskCopiesDiffer names the two task.md files of each task whose hand-back kept the
+// project's file over a change in the fork's copy: the same two paths the refused resume prints, at
+// the moment the two files part, not one pass later. A finished task's copy cannot change after its
+// review, so there the project's file is the one to edit, and the merge refuses until its checklist
+// matches. A result that names no files prints nothing.
+func PrintForkTaskCopiesDiffer(name string, results ...tasks.ProjectionResult) {
+	for _, result := range results {
+		differ := result.TaskCopiesDiffer
+		if differ == nil {
+			continue
+		}
+		ui.Note("Fork %s handed back %s: task.md changed in the project and in the fork.", name, ui.SafeInline(differ.ID))
+		ui.Note("  Project task: %s", differ.Project)
+		ui.Note("  Fork copy:    %s", differ.Fork)
+		if result.State == tasks.StateDone {
+			ui.Note("  Make the checklist in the project's file the same as in the fork's copy.")
+			continue
+		}
+		ui.Note("  Make the two files the same.")
+	}
+}
+
 // forkAgentFile records which agent a fork was created/last run with — inside the fork,
 // but git-excluded so it never lands. Re-entry without an explicit agent reads it back.
 func forkAgentFile(ws string) string { return filepath.Join(ws, ".coop", "agent") }

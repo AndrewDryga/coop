@@ -201,13 +201,21 @@ func readUsesNetwork(n runtime.DockerNetwork, labels map[string]string) (usesNet
 // producer, to serve its consumers at its fixed address. locks are each network's shared lock
 // (usesLock), which release lets go once the box has ended.
 type usesLinks struct {
-	consumes []usesConsumerLink
-	serves   []usesServedLink
-	locks    []*os.File
+	appleOwn     []UsePort
+	appleReached []string
+	consumes     []usesConsumerLink
+	serves       []usesServedLink
+	locks        []*os.File
+	own          ownServe // this project's own dev server (own_serve.go)
+	// ownNetworks are the own-serve networks planned, which release removes once no box is on them,
+	// through docker: every project with serve ports makes them, and Docker's pools hold few networks.
+	ownNetworks []string
+	docker      usesDocker
+	hold        *ownServeHold // an editor session's standby box (own_serve.go)
 }
 
 type usesConsumerLink struct {
-	name    string
+	name    string // the dependency; none for this project's own dev server
 	network usesNetwork
 	ports   []UsePort
 }
@@ -215,24 +223,38 @@ type usesConsumerLink struct {
 type usesServedLink struct {
 	network usesNetwork
 	ports   []int // container ports
+	standby bool  // at an address Docker picks until the session names the box (ownServeHold)
 }
 
 func (l usesLinks) empty() bool { return len(l.consumes) == 0 && len(l.serves) == 0 }
 
-// release lets coop down remove the networks again. The box's owner calls it once the box has ended.
+// release lets coop down remove the networks again, and removes this checkout's own-serve networks
+// that no box is on and no launch holds. The box's owner calls it once the box has ended, while the
+// Docker it planned with is still bound.
 func (l usesLinks) release() {
+	l.hold.end()
 	for _, lock := range l.locks {
 		_ = lock.Close()
+	}
+	if l.docker == nil || len(l.ownNetworks) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, name := range l.ownNetworks {
+		removeEmptyUsesNetwork(ctx, l.docker, name)
 	}
 }
 
 // planUsesLinks makes the networks this box joins: one to each producer env reaches, and, when
 // this box serves ports on their stable host ports itself (served), so it is the dev server the
 // host browser reaches, one to each consumer whose approval maps them. producer is this box's own
-// checkout. A network it cannot make is a warning: the box starts without that reach, as it does
-// when uses: cannot resolve. The caller releases the links once the box has ended.
-func planUsesLinks(ctx context.Context, d usesDocker, env UsesEnvironment, producer string, served []int) usesLinks {
-	var links usesLinks
+// checkout. own is its side of its project's own dev server: the network to the serve box it
+// reaches, or, in the serve box, the networks of the project's other boxes. A network it cannot
+// make is a warning: the box starts without that reach, as it does when uses: cannot resolve. The
+// caller releases the links once the box has ended.
+func planUsesLinks(ctx context.Context, d usesDocker, env UsesEnvironment, producer string, served []int, own ownServe) usesLinks {
+	links := usesLinks{own: own, docker: d}
 	ensure := func(consumer, producer string) (usesNetwork, error) {
 		lock, err := usesLock(ctx, usesNetworkName(consumer, producer), false, true)
 		if err != nil {
@@ -245,6 +267,27 @@ func planUsesLinks(ctx context.Context, d usesDocker, env UsesEnvironment, produ
 		}
 		links.locks = append(links.locks, lock)
 		return network, nil
+	}
+	// The project's own dev server comes first, so the uses: limit below counts it. Only the agent's
+	// note says when it can't be reached: a warning would repeat at every launch of a project with
+	// serve ports on a Docker older than 28.
+	if len(own.reach) > 0 {
+		if network, err := ensure(ownServeConsumer(producer, own.filtered), producer); err == nil {
+			links.ownNetworks = append(links.ownNetworks, network.name)
+			links.consumes = append(links.consumes, usesConsumerLink{network: network, ports: own.reach})
+			links.own.reached = true
+			members, err := d.NetworkMembers(ctx, network.name)
+			links.own.running = err == nil && slices.Contains(slices.Collect(maps.Values(members)), network.producer())
+			if !links.own.running {
+				links.own.answering = slices.ContainsFunc(links.ownForwarded(), func(port UsePort) bool { return ownServeAnswers(port.HostPort) })
+			}
+			switch {
+			case links.own.answering && own.filtered:
+				ui.Warn("serve: this project's dev server answers on this computer, but this filtered box can't reach it: only a dev server that runs filtered serves filtered boxes")
+			case links.own.answering:
+				ui.Warn("serve: this project's dev server answers on this computer, but this box can't reach it. If an older Coop started it, restart it once: coop up --serve")
+			}
+		}
 	}
 	for _, reach := range env.Reach {
 		if len(links.consumes) == networkgateway.MaxUsesRoutes {
@@ -264,9 +307,32 @@ func planUsesLinks(ctx context.Context, d usesDocker, env UsesEnvironment, produ
 			}
 		}
 	}
+	// As on the consumer side, a Docker older than 28 is no warning: it would repeat at every launch.
+	serveOwn := func(ports []int, standby bool) {
+		for _, filtered := range ownServeModes(own.filtered) {
+			if filteredServicesDocker(d.Info().ServerVersion) != nil {
+				break
+			}
+			network, err := ensure(ownServeConsumer(producer, filtered), producer)
+			if err != nil {
+				ui.Warn("serve: this project's other boxes can't reach this box: %s", ui.SafeInline(firstErrorLine(err)))
+				continue // the other mode's network may still work
+			}
+			links.ownNetworks = append(links.ownNetworks, network.name)
+			links.serves = append(links.serves, usesServedLink{network: network, ports: ports, standby: standby})
+			if standby {
+				links.hold.networks = append(links.hold.networks, network)
+			}
+		}
+	}
+	if len(own.standby) > 0 && own.session != "" {
+		links.hold = &ownServeHold{session: own.session}
+		serveOwn(own.standby, true)
+	}
 	if len(served) == 0 {
 		return links
 	}
+	serveOwn(served, false)
 	consumers, err := usesConsumersOf(producer)
 	if err != nil {
 		ui.Warn("uses: projects that use this one can't reach this box: %s", ui.SafeInline(firstErrorLine(err)))
@@ -298,25 +364,48 @@ func planUsesLinks(ctx context.Context, d usesDocker, env UsesEnvironment, produ
 // attach joins the box's network namespace to each network through connect: at the fixed address
 // to serve consumers, at a Docker-picked one to reach a producer. Each network is joined once: two
 // dependencies can name one producer, and a project can use itself. It returns the joins that
-// failed.
-func (l usesLinks) attach(connect func(network string, address netip.Addr, aliases ...string) error) []error {
+// failed, but for a standby one, which only warns. held, when set, reports whether another box
+// is at network's fixed address: an editor session's box leaves it within a poll once its session
+// stops serving, so a serving join waits up to ownServeHandoffWait for it before it fails.
+func (l usesLinks) attach(connect func(network string, address netip.Addr, aliases ...string) error, held func(network usesNetwork) bool) []error {
 	var failed []error
 	for _, join := range l.joins() {
-		if join.dependency == "" {
-			if err := connect(join.network.name, join.network.producer(), usesProducerAlias); err != nil {
-				failed = append(failed, fmt.Errorf("uses: a project that uses this one can't reach this box: network %s: %w", join.network.name, err))
+		switch {
+		case join.standby:
+			// A session's warm box starts without it, filtered too: the box would only serve on it,
+			// and its gateway admits only connections in from it and their replies, so being off it
+			// opens nothing. Its hold never moves a box that is not on the network.
+			if err := connect(join.network.name, netip.Addr{}); err != nil {
+				ui.Warn("serve: this project's other boxes can't reach this box: network %s: %s", join.network.name, ui.SafeInline(firstErrorLine(err)))
 			}
-		} else if err := connect(join.network.name, netip.Addr{}); err != nil {
-			failed = append(failed, fmt.Errorf("uses.%s: this box can't reach its dev server: network %s: %w", join.dependency, join.network.name, err))
+		case join.serve:
+			err := connect(join.network.name, join.network.producer(), usesProducerAlias)
+			for deadline := time.Now().Add(ownServeHandoffWait); err != nil && held != nil && held(join.network) && time.Now().Before(deadline); {
+				time.Sleep(ownServeHoldPoll / 2)
+				err = connect(join.network.name, join.network.producer(), usesProducerAlias)
+			}
+			if err != nil {
+				failed = append(failed, fmt.Errorf("uses: a project that uses this one, or this project's other boxes, can't reach this box: network %s: %w", join.network.name, err))
+			}
+		case join.dependency == "":
+			if err := connect(join.network.name, netip.Addr{}); err != nil {
+				failed = append(failed, fmt.Errorf("serve: this box can't reach this project's dev server: network %s: %w", join.network.name, err))
+			}
+		default:
+			if err := connect(join.network.name, netip.Addr{}); err != nil {
+				failed = append(failed, fmt.Errorf("uses.%s: this box can't reach its dev server: network %s: %w", join.dependency, join.network.name, err))
+			}
 		}
 	}
 	return failed
 }
 
-// usesJoin is one network a box joins: to reach the dependency it names, or, with none, to serve
-// the consumer at the producer's fixed address.
+// usesJoin is one network a box joins: to serve its consumers at the producer's fixed address, or
+// to reach the dependency it names (none: this project's own dev server).
 type usesJoin struct {
 	network    usesNetwork
+	serve      bool
+	standby    bool // serving, at an address Docker picks until the session names this box
 	dependency string
 }
 
@@ -328,7 +417,7 @@ func (l usesLinks) joins() []usesJoin {
 	for _, link := range l.serves {
 		if !seen[link.network.name] {
 			seen[link.network.name] = true
-			out = append(out, usesJoin{network: link.network})
+			out = append(out, usesJoin{network: link.network, serve: true, standby: link.standby})
 		}
 	}
 	for _, link := range l.consumes {
@@ -340,9 +429,12 @@ func (l usesLinks) joins() []usesJoin {
 	return out
 }
 
-// usesConnector joins a container to a network; *runtime.Docker is one.
+// usesConnector joins a container to a network, and moves a standby box (ownServeHold);
+// *runtime.Docker is one.
 type usesConnector interface {
 	ConnectNetworkAt(context.Context, string, runtime.DockerRef, netip.Addr, ...string) error
+	DisconnectNetwork(context.Context, string, runtime.DockerRef) error
+	NetworkMembers(context.Context, string) (map[string]netip.Addr, error)
 }
 
 // join attaches the container ref, which owns an open box's network namespace, through d. A join
@@ -351,9 +443,10 @@ type usesConnector interface {
 func (l usesLinks) join(ctx context.Context, d usesConnector, ref runtime.DockerRef) {
 	for _, err := range l.attach(func(network string, address netip.Addr, aliases ...string) error {
 		return d.ConnectNetworkAt(ctx, network, ref, address, aliases...)
-	}) {
+	}, func(network usesNetwork) bool { return ownServeAddressHeld(ctx, d, network) }) {
 		ui.Warn("%s", ui.SafeInline(firstErrorLine(err)))
 	}
+	l.hold.start(d, ref)
 }
 
 // usesJoined is the runtime surface verifyJoined reads.
@@ -367,9 +460,10 @@ type usesJoined interface {
 // admits the uses: addresses ahead of its protected drop, so a network that was removed, or made
 // again with another subnet, between the plan and the join would send those packets out of the
 // box's default route instead. Membership is read first: Docker removes no network a container is
-// on, so the inventory read after it shows the network the box joined.
+// on, so the inventory read after it shows the network the box joined. A standby join is best
+// effort (attach), with no route out to the network, so it is not confirmed.
 func (l usesLinks) verifyJoined(ctx context.Context, d usesJoined, id string) error {
-	joins := l.joins()
+	joins := slices.DeleteFunc(l.joins(), func(join usesJoin) bool { return join.standby })
 	if len(joins) == 0 {
 		return nil
 	}
@@ -379,7 +473,7 @@ func (l usesLinks) verifyJoined(ctx context.Context, d usesJoined, id string) er
 			return err
 		}
 		address, joined := members[id]
-		if !joined || !join.network.subnet.Contains(address) || join.dependency == "" && address != join.network.producer() {
+		if !joined || !join.network.subnet.Contains(address) || join.serve && address != join.network.producer() {
 			return fmt.Errorf("this box is not on network %s at an address it planned", join.network.name)
 		}
 	}
@@ -498,9 +592,11 @@ func (l usesLinks) forwards() []string {
 
 // reached names each dependency this box joined a network for.
 func (l usesLinks) reached() []string {
-	var names []string
+	names := slices.Clone(l.appleReached)
 	for _, link := range l.consumes {
-		names = append(names, link.name)
+		if link.name != "" {
+			names = append(names, link.name)
+		}
 	}
 	return names
 }
@@ -558,29 +654,37 @@ func RemoveUsesNetworks(ctx context.Context, rt runtime.Runtime, repo string) {
 	removeUsesNetworks(ctx, d, repo)
 }
 
-func removeUsesNetworks(ctx context.Context, d usesDocker, repo string) {
+// removeUsesNetworks returns how many networks it removed.
+func removeUsesNetworks(ctx context.Context, d usesDocker, repo string) int {
 	if lock, err := usesLock(ctx, "probe", true, true); err == nil {
 		_ = removeUsesProbes(ctx, d)
 		_ = lock.Close()
 	}
 	networks, err := d.Networks(ctx)
 	if err != nil {
-		return
+		return 0
 	}
-	key := usesKey(repo)
+	key, removed := usesKey(repo), 0
 	for _, n := range networks {
 		if n.Labels[labelUsesConsumer] != key && n.Labels[labelUsesProducer] != key || !strings.HasPrefix(n.Name, usesNetworkPrefix) {
 			continue
 		}
-		// A launch holds the lock from planning the network until its box ends: one about to join
-		// has no member yet, and keeps its network.
-		lock, err := usesLock(ctx, n.Name, true, false)
-		if err != nil {
-			continue
+		if removeEmptyUsesNetwork(ctx, d, n.Name) {
+			removed++
 		}
-		if members, err := d.NetworkMembers(ctx, n.Name); err == nil && len(members) == 0 {
-			_ = d.RemoveNetwork(ctx, n.Name)
-		}
-		_ = lock.Close()
 	}
+	return removed
+}
+
+// removeEmptyUsesNetwork removes one pair network that no box is on and no launch holds. A launch
+// holds the lock from planning the network until its box ends: one about to join has no member
+// yet, and keeps its network.
+func removeEmptyUsesNetwork(ctx context.Context, d usesDocker, name string) bool {
+	lock, err := usesLock(ctx, name, true, false)
+	if err != nil {
+		return false
+	}
+	defer lock.Close()
+	members, err := d.NetworkMembers(ctx, name)
+	return err == nil && len(members) == 0 && d.RemoveNetwork(ctx, name) == nil
 }

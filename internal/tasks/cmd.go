@@ -47,7 +47,8 @@ var taskArgSpecs = map[string]taskArgSpec{
 	"ls":      {lsFlags, 0, "coop tasks ls [<options>...]"},
 	"lint":    {nil, 0, "coop tasks lint"},
 	"release": {nil, 1, "coop tasks release <task-id>"}, "path": {nil, 1, "coop tasks path <task-id>"},
-	"done": {[]string{"--force", "--from-fork"}, 1, "coop tasks done <task-id>"},
+	"done":   {[]string{"--force", "--from-fork"}, 1, "coop tasks done <task-id>"},
+	"resume": {[]string{"--json"}, 1, resumeUsage},
 }
 
 // lsFlags are the flags `coop tasks ls` accepts: --all (uncap the done archive) plus a per-state
@@ -148,7 +149,7 @@ func earlierForkRefusal(rest []string, err error) error {
 // earlierForkVerbs are the commands that act on one task, with the word their refusal uses.
 var earlierForkVerbs = map[string]string{
 	"claim": "claim", "release": "release", "block": "block", "unblock": "unblock", "done": "complete",
-	"rm": "delete", "lease": "lease", "park": "park", "reopen": "reopen",
+	"rm": "delete", "lease": "lease", "park": "park", "reopen": "reopen", "resume": "resume",
 }
 
 func cmdTasksFolder(repo, root string, rest []string) (int, error) {
@@ -203,6 +204,8 @@ func cmdTasksFolder(repo, root string, rest []string) (int, error) {
 		})
 	case "reopen":
 		return tasksFolderReopen(repo, root, args)
+	case "resume":
+		return tasksFolderResume(repo, root, args)
 	case "edit":
 		return tasksFolderEdit(root, args)
 	case "path":
@@ -219,7 +222,7 @@ func cmdTasksFolder(repo, root string, rest []string) (int, error) {
 // TasksVerbs are the canonical `coop tasks` subcommands (primary spellings, no aliases): the single
 // source for the unknown-subcommand suggester and isTasksSubcommand, so the two can't drift. `watch`
 // belongs here even though CmdTasks (not CmdTasksFolder) handles it — a mistype of it should suggest it.
-var TasksVerbs = []string{"ls", "lint", "add", "claim", "release", "lease", "block", "unblock", "park", "done", "reopen", "edit", "watch", "queues", "path", "rm", "decisions"}
+var TasksVerbs = []string{"ls", "lint", "add", "claim", "release", "lease", "block", "unblock", "park", "done", "reopen", "resume", "edit", "watch", "queues", "path", "rm", "decisions"}
 
 // isTasksSubcommand reports whether s names a `coop tasks` subcommand. CmdTasks uses it to catch
 // `coop tasks --tasks <sub>`, where --tasks swallows the subcommand as a queue path.
@@ -1928,6 +1931,13 @@ func tasksFolderUnblock(project, root string, args []string) (int, error) {
 			return 0, nil
 		}
 	}
+	if t.State == StateInProgress {
+		if record, owned, err := ReadTaskOwnerRecord(root, t.ID); err != nil {
+			return -1, err
+		} else if owned && record.Kind == TaskOwnerFork && record.Fork != nil {
+			return unblockForkHead(project, root, t, *record.Fork, req)
+		}
+	}
 	if t.State != StateBlocked {
 		return 1, fmt.Errorf("%s is not blocked (it's %s) — nothing to unblock", t.ID, StateLabel(t.State))
 	}
@@ -1985,6 +1995,34 @@ func tasksFolderUnblock(project, root string, args []string) (int, error) {
 	}
 	noteClaimedTask(project, root, t.ID)
 	noteForkResume(project, fork)
+	return 0, nil
+}
+
+// unblockForkHead is unblock on a task a fork holds in progress: a person at a terminal accepts the
+// commit at the fork's HEAD as the task's work (acceptForkHeadCommit). It takes no answer, since no
+// question is open.
+func unblockForkHead(project, root string, t Item, owner ForkTaskOwner, req unblockRequest) (int, error) {
+	if !stdinIsTerminal() {
+		return 2, errAcceptForkHeadNeedsTerminal
+	}
+	id := ui.SafeInline(t.ID)
+	if req.answer != "" || req.question != 0 {
+		return 2, &ui.UsageError{
+			Headline: fmt.Sprintf("Task %q is in progress in fork %s and takes no answer", t.ID, owner.Fork.Name),
+			Rows:     [][2]string{{"Accept the fork's commit:", "coop tasks unblock " + id}, {"Help:", "coop help tasks unblock"}},
+		}
+	}
+	commit, err := acceptForkHeadCommit(project, root, t, owner)
+	if err != nil {
+		var refusal *ui.UsageError
+		if errors.As(err, &refusal) {
+			return 1, err
+		}
+		return -1, err
+	}
+	ui.OK("Accepted the fork's commit for task: %s", t.Title)
+	ui.Note("%s\n  %s", closesWithoutACommitNote, commit)
+	noteForkResume(project, owner.Fork.Name)
 	return 0, nil
 }
 
@@ -2972,7 +3010,48 @@ func finishCompletedTask(id, taskDir string) error {
 	if err := taskTmpCleaner(taskDir); err != nil {
 		return fmt.Errorf("task %s reached done, but its tmp cleanup failed: %w", id, err)
 	}
+	removeReappearedDoneTmp(filepath.Dir(taskDir), filepath.Base(taskDir))
 	return nil
+}
+
+const (
+	// doneTmpSweepLimit bounds how many other done tasks lose a tmp/ per completion, so one
+	// completion in a queue of thousands of done tasks stays quick; the next one takes the rest.
+	doneTmpSweepLimit = 20
+	// doneTmpQuietFor skips a done task whose folder changed this recently. A task a box moved to
+	// done waits for the host to finalize it, and a failed finalization returns it to in progress
+	// with its tmp/; moving, normalizing state.md and creating tmp/ all change the folder.
+	doneTmpQuietFor = 24 * time.Hour
+)
+
+// removeReappearedDoneTmp removes tmp/ from up to doneTmpSweepLimit other tasks in doneDir. Done
+// removes a task's tmp/ once, but a script kept in its artifacts/ can write tmp/ again after that,
+// and nothing else ever looks again. Best effort: another task's leftover never fails this
+// completion, and removeTaskTmp keeps each removal inside that task's real folder.
+func removeReappearedDoneTmp(doneDir, except string) {
+	entries, err := os.ReadDir(doneDir)
+	if err != nil {
+		return
+	}
+	removed := 0
+	for _, entry := range entries {
+		if removed == doneTmpSweepLimit {
+			return
+		}
+		if !entry.IsDir() || entry.Name() == except {
+			continue
+		}
+		taskDir := filepath.Join(doneDir, entry.Name())
+		if info, err := os.Lstat(taskDir); err != nil || time.Since(info.ModTime()) < doneTmpQuietFor {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(taskDir, "tmp")); err != nil {
+			continue
+		}
+		if removeTaskTmp(taskDir) == nil {
+			removed++
+		}
+	}
 }
 
 // ErrTaskLeased is the refusal every host mutation shares when another live controller holds the
@@ -3144,9 +3223,10 @@ func tasksFolderBlock(root string, args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	// Before anything moves: text that would forge the human's answer is refused, not parked.
+	// Before anything moves: text that would forge the human's answer, or a recommendation that
+	// names none of the options, is refused, not parked.
 	if req.filled {
-		if err := CheckDecision(req.decision); err != nil {
+		if err := CheckDecisionRequest(req.decision); err != nil {
 			return 2, err
 		}
 	}
@@ -3288,9 +3368,9 @@ func renderDecisionScaffold(id, title string) string {
 		"**Why it is blocked:** <what happened, and why the task cannot go on without an answer>\n\n" +
 		"**The decision:** " + decisionScaffoldMarker + "\n\n" +
 		"**Options:**\n\n" +
-		"- **A — <name>:** <consequence>\n" +
-		"- **B — <name>:** <consequence>\n\n" +
-		"**Recommendation:** <your choice and why>\n\n" +
+		"- **A.** <short name>: <consequence>\n" +
+		"- **B.** <short name>: <consequence>\n\n" +
+		"**Recommendation:** <the letter of your choice, as in \"A.\", then why>\n\n" +
 		"---\n\n" +
 		decisionResolutionLine
 }
@@ -4476,8 +4556,10 @@ func fprintDecisionBody(out io.Writer, p ui.Palette, content string) {
 }
 
 // markdownLabel splits a line that opens with a bold label — "**Why it is blocked:** text", or an
-// option "- **A — disk:** text" — into its bullet, the label without its asterisks, and the rest
-// exactly as written. Only that leading label is markup to drop; the text after it is not touched.
+// option "- **A.** text" or "- **A — disk:** text" — into its bullet, the label without its
+// asterisks, and the rest exactly as written. Only that leading label is markup to drop; the text
+// after it is not touched. A label ends with a colon; the letter Coop writes before an option
+// ("A.") is a label only on a bullet, so bold text that opens a sentence stays as written.
 func markdownLabel(line string) (bullet, label, rest string, ok bool) {
 	if after, cut := strings.CutPrefix(line, "- "); cut {
 		bullet, line = "- ", after
@@ -4487,11 +4569,17 @@ func markdownLabel(line string) (bullet, label, rest string, ok bool) {
 		return "", "", "", false
 	}
 	label, rest, ok = strings.Cut(inner, "**")
-	if !ok || !strings.HasSuffix(label, ":") || strings.TrimSpace(label) == ":" {
+	if !ok || strings.TrimSpace(label) == ":" {
+		return "", "", "", false
+	}
+	if !strings.HasSuffix(label, ":") && (bullet == "" || !optionLetterLabel.MatchString(label)) {
 		return "", "", "", false
 	}
 	return bullet, label, rest, true
 }
+
+// optionLetterLabel is the label Coop writes before each option, inside its asterisks: "A.".
+var optionLetterLabel = regexp.MustCompile(`^[A-Z]{1,2}\.$`)
 
 // stripHTMLComments removes <!-- … --> spans (the per-file header coop seeds and the inline
 // placeholder on the Resolution line), so the browser shows only human-meaningful content.

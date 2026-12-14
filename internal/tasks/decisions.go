@@ -79,10 +79,11 @@ func parseDecisions(body string) []decisionSection {
 }
 
 // readDecisionSection reads one section: its question, the text after its "**Why it is blocked:**"
-// and "**Recommendation:**" labels up to the next label, the bullets under "**Options:**", and its
-// first Resolution line. Text after the Resolution line belongs to no field: Coop files earlier
-// decisions there (writeStaleAuditReopenDecision). Multi-line text is joined into one line. The
-// sections of one body are read in file order, which the comment cursor relies on.
+// and "**Recommendation:**" labels up to the next label, the bullets under "**Options:**", the letter
+// the recommendation starts with when an option carries that letter, and its first Resolution line.
+// Text after the Resolution line belongs to no field: Coop files earlier decisions there
+// (writeStaleAuditReopenDecision). Multi-line text is joined into one line. The sections of one body
+// are read in file order, which the comment cursor relies on.
 func readDecisionSection(body string, lines [][2]int, comments *commentCursor, headed bool, start, end int) decisionSection {
 	s := decisionSection{headed: headed, start: start, end: end, resolution: [2]int{-1, -1}}
 	field := ""
@@ -139,14 +140,20 @@ func readDecisionSection(body string, lines [][2]int, comments *commentCursor, h
 	s.Why = strings.Join(why, " ")
 	s.Recommendation = strings.Join(recommendation, " ")
 	s.Options = make([]string, len(options))
+	var letters []string
 	for i, parts := range options {
 		s.Options[i] = strings.Join(parts, " ")
+		if letter, _, ok := optionLabel(s.Options[i]); ok {
+			letters = append(letters, letter)
+		}
 	}
+	s.Recommended = recommendedOption(s.Recommendation, letters)
 	return s
 }
 
 // decisionOption is the text of an option's bullet line, with a leading bold label written as plain
-// text: "- **A — disk:** simplest" reads "A — disk: simplest".
+// text: "- **A.** disk" reads "A. disk", and "- **A — disk:** simplest" reads "A — disk: simplest".
+// The letter stays in the text, so an answer taken from an option names the choice by itself.
 func decisionOption(line string) (string, bool) {
 	if bullet, label, rest, ok := markdownLabel(line); ok && bullet != "" {
 		return strings.TrimSpace(label + rest), true

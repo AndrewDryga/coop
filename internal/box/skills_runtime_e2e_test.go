@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
-	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
 // Codex and Grok report a skill at Coop's shared projection path inside the locked image.
@@ -24,25 +23,8 @@ import (
 //
 // Needs the locked client image, which `coop net setup` builds; run it with `make skills-e2e`.
 func TestRuntimeSharedSkillsAreCheckedByPinnedClients(t *testing.T) {
-	rt, err := runtime.Detect(os.Getenv("COOP_RUNTIME"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	ctx := t.Context()
-	docker, err := runtime.BindDocker(ctx, rt, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer docker.Close()
-	binding := networkRuntimeBinding(docker.Info(), docker.Endpoint())
-	definition, _, _, err := lockedImageDefinition(agents.ClientPlatform{OS: binding.OS, Architecture: binding.Architecture, Libc: "glibc"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	imageID, _, err := docker.Image(ctx, definition.Tag)
-	if err != nil {
-		t.Fatalf("the locked client image %s is not on this daemon; run `coop net setup` first: %v", definition.Tag, err)
-	}
+	runner, imageID, _ := lockedFixture(t)
 	const (
 		boxHome = "/tmp/h" // the probe runs the client under a throwaway HOME inside the image
 		boxCwd  = "/tmp/w" // ...from a working directory outside it, so project scope cannot answer for it
@@ -107,7 +89,7 @@ func TestRuntimeSharedSkillsAreCheckedByPinnedClients(t *testing.T) {
 			readableLockedClientFixture(t, source)
 
 			script := `mkdir -p ` + boxHome + ` ` + boxCwd + ` && cp -R /src/. ` + boxHome + `/ && cd ` + boxCwd + ` && ` + test.check + ` 2>&1`
-			out, err := lockedClientProbe(ctx, docker, imageID, source, boxHome, script)
+			out, err := lockedClientProbe(ctx, runner, imageID, source, boxHome, script)
 			if err != nil {
 				t.Fatalf("native skill probe: %v\n%s", err, out)
 			}

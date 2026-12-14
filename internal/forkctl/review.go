@@ -88,6 +88,13 @@ type forkReviewGate struct {
 	checks     []gateCheck
 	results    []checkResult
 	changed    []string
+	// rebase says the conflict is of the fork's reviewed commits, and its loop rebases them and
+	// reviews the result (recordReviewConflict).
+	rebase bool
+	// isolated says the fork is an isolated one, whose conflict no loop rebases; conflictFiles is the
+	// files its private rebase stopped on.
+	isolated      bool
+	conflictFiles []string
 }
 
 // checkLines says how each named check ended, one line each, led by the given marks. The
@@ -167,6 +174,37 @@ func prepareForkReviewCandidate(repo, ws, name string) (c forkReviewCandidate, e
 	return c, nil
 }
 
+// recordReviewConflict keeps a gated review's conflict for the fork's loop and listing, which
+// otherwise learn of one only from a refused merge, and reports whether the loop rebases this fork:
+// its reviewed commits have an open request to rebase them onto the parent and review the result.
+// It records only what the temporary copy rebased: the fork still on the tip the copy fetched and
+// the parent still on the commit it cloned. A fork with no reviewed work, or with commits newer
+// than its review, gets no record: its loop has other work first. The record is one of Coop's own
+// fork records, so the review still changes neither the checkout nor the fork.
+func recordReviewConflict(repo, ws, name string, candidate forkReviewCandidate) bool {
+	identity, ok, err := forkspace.ReadGeneration(repo, name)
+	if err != nil || !ok {
+		return false
+	}
+	if forkspace.GitOut(ws, "rev-parse", "HEAD") == candidate.tip && forkspace.GitOut(repo, "rev-parse", "HEAD") == candidate.base {
+		// A record that cannot be written leaves the review as it was without one: the conflict is
+		// still reported, and a merge finds it again.
+		_, _ = tasks.RecordForkReviewConflict(repo, identity, candidate.tip, candidate.base, gitBranch(repo))
+	}
+	return forkNeedsRebase(repo, name)
+}
+
+// closeReviewedConflict is recordReviewConflict's other half: the temporary copy rebased with no
+// conflict, so a conflict an earlier merge recorded for the fork's reviewed commits no longer holds
+// for the fork tip the copy fetched on the parent commit it cloned, and the listing stops showing
+// it. Whether the checks then pass does not matter to that. A request that cannot be closed stays
+// as it was: the next merge or loop decides again.
+func closeReviewedConflict(repo, name string, candidate forkReviewCandidate) {
+	if identity, ok, err := forkspace.ReadGeneration(repo, name); err == nil && ok {
+		_, _ = tasks.CloseForkCandidateConflictAfterReview(repo, identity, candidate.tip, candidate.base)
+	}
+}
+
 func (c *Control) ForkReview(args []string) (int, error) {
 	const usage = "coop fork review <name> [<options>]"
 	stat, tool, open, gate, asJSON := false, false, false, false, false
@@ -242,6 +280,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	outcome := forkReviewGateUnchecked
 	var changed []string
 	var results []checkResult
+	loopRebases := false
 	if gate {
 		candidate, err := prepareForkReviewCandidate(repo, ws, name)
 		if err != nil {
@@ -255,7 +294,9 @@ func (c *Control) ForkReview(args []string) (int, error) {
 		pinnedCandidateHead := ""
 		if candidate.conflict {
 			outcome = forkReviewGateConflict
+			loopRebases = recordReviewConflict(repo, ws, name, candidate)
 		} else {
+			closeReviewedConflict(repo, name, candidate)
 			candidateHead, candidateTree, identityErr := sessionsvc.ReviewGitIdentity(candidate.dir, candidate.name)
 			if identityErr != nil {
 				return -1, fmt.Errorf("pin review scratch: %w", identityErr)
@@ -315,7 +356,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	if err != nil {
 		return -1, fmt.Errorf("inspect fork worktree: %w", err)
 	}
-	gateState := forkReviewGate{outcome: outcome, configured: len(checks) > 0, checks: checks, results: results, changed: changed}
+	gateState := forkReviewGate{outcome: outcome, configured: len(checks) > 0, checks: checks, results: results, changed: changed, rebase: loopRebases}
 	if asJSON {
 		brief, err := readForkBrief(reviewRepo, repo, gitBranch(repo), commits, name, ref, gateState)
 		if err != nil {
@@ -514,6 +555,10 @@ type forkBrief struct {
 	commits    []briefCommit
 	ins, del   int
 	notes      []tasks.ForkTaskNote
+	// round is the round that last passed review, nil when the fork has none; unreviewed is the
+	// fork's commit when it is not that round's.
+	round      *tasks.ForkReviewedRound
+	unreviewed string
 	tasks      []tasks.ForkReviewedTask
 	blocked    []string // findings of the merge policy, which blocks the merge
 	review     []briefFinding
@@ -553,6 +598,20 @@ func readForkBrief(repo, authority, into, commits, name, ref string, gate forkRe
 	if b.tasks, err = tasks.ForkReviewedTasks(authority, name); err != nil {
 		return b, err
 	}
+	if identity, ok, err := forkspace.ReadGeneration(authority, name); err != nil {
+		return b, err
+	} else if ok {
+		round, reviewed, err := tasks.ReadForkReviewedRound(authority, identity)
+		if err != nil {
+			return b, err
+		}
+		if reviewed {
+			b.round = &round
+			if head := forkspace.GitOut(forkspace.Workspace(authority, name), "rev-parse", "HEAD"); head != round.Head {
+				b.unreviewed = head
+			}
+		}
+	}
 	b.hasChanges = len(changes) != 0
 	if b.hasChanges { // the sections below are diff-derived; an empty diff has nothing to map
 		// The SAME scan `coop fork merge` enforces — surfaced here so findings appear at review,
@@ -569,6 +628,24 @@ func readForkBrief(repo, authority, into, commits, name, ref string, gate forkRe
 		b.sections = classifyChanged(changes, counts)
 	}
 	return b, nil
+}
+
+// notesBeforeRebase is the round a task's notes were written for, when the records show they predate
+// the latest rebase among the fork's rounds: its record in the fork is what a round before that
+// rebase reviewed, and that round is the earliest it is unchanged since. Otherwise 0.
+func (b forkBrief) notesBeforeRebase(note tasks.ForkTaskNote) uint64 {
+	if b.round == nil || b.round.Rebase == nil {
+		return 0
+	}
+	return b.round.Rebase.WrittenFor[note.ID]
+}
+
+// shortCommit is a commit id cut to the shortest length the dossier's commit list uses.
+func shortCommit(id string) string {
+	if len(id) > 7 {
+		return id[:7]
+	}
+	return id
 }
 
 // print writes the review dossier.
@@ -590,13 +667,37 @@ func (b forkBrief) print() {
 			say("  %s %s", commit.short, commit.subject)
 		}
 	}
+	// What the review records say of the commit, so a reader can tell it from what the notes below
+	// describe: after a conflict the notes are the task's, written before the rebase resolved it.
+	if round := b.round; round != nil {
+		say("")
+		say("Reviewed commit")
+		say("  %s passed review round %d", shortCommit(round.Head), round.Round)
+		if rebase := round.Rebase; rebase != nil {
+			// The rebase may have made an earlier round, so its rows name that round and its commit.
+			say("  Round %d is round %d rebased onto %s at %s", rebase.Round, rebase.FromRound, ui.SafeInline(rebase.Branch), shortCommit(rebase.Onto))
+			if rebase.Checks == "" {
+				say("  Rebase checks the agent reported for %s: none", shortCommit(rebase.Head))
+			} else {
+				say("  Rebase checks the agent reported for %s:", shortCommit(rebase.Head))
+				say("%s", indent(indent(safeLines(rebase.Checks))))
+			}
+		}
+		if b.unreviewed != "" {
+			say("  Fork commit %s is not reviewed", shortCommit(b.unreviewed))
+		}
+	}
 	// A task without notes is omitted: an empty section is not evidence, and the commits above
 	// already say what landed. The agent wrote the notes, so they are escaped like its file names.
 	if len(b.notes) != 0 {
 		say("")
 		say("Agent's notes")
 		for _, note := range b.notes {
-			say("%s", indent(ui.SafeInline(note.Title)+":"))
+			scope := ""
+			if written := b.notesBeforeRebase(note); written != 0 {
+				scope = fmt.Sprintf(" (written for round %d, before the rebase)", written)
+			}
+			say("%s", indent(ui.SafeInline(note.Title)+scope+":"))
 			say("%s", indent(indent(safeLines(note.Notes))))
 		}
 	}
@@ -649,6 +750,17 @@ func (b forkBrief) print() {
 			"They ran on a temporary copy rebased onto "+into+" and "+changedFilesPhrase(gate.changed)+"."+gate.checkCause()+"\n"+
 				"Make them only read files, or commit what they write, then review again.",
 			[2]string{"Open the fork:", "coop fork open " + name}))
+	case gate.outcome == forkReviewGateConflict && gate.isolated:
+		// No agent may rebase an isolated fork, so the ways on are the two its refused merge names.
+		say("%s", ui.FailureBlock(p, "Fork "+name+" conflicts with "+into,
+			"Its commits conflict in "+conflictFilesWords(gate.conflictFiles)+". Project checks did not run.",
+			[2]string{"Change " + into + " until the fork's commits apply, then merge:", "coop fork merge " + name},
+			[2]string{"Or discard its work and start a new isolated fork from " + into + ":", "coop fork rm " + name + " --force"}))
+	case gate.outcome == forkReviewGateConflict && gate.rebase:
+		say("%s", ui.FailureBlock(p, "Fork "+name+" conflicts with "+into,
+			"Project checks did not run.",
+			[2]string{"Rebase and review:", "coop fork " + name + " --loop"},
+			[2]string{"Then merge it:", "coop fork merge " + name}))
 	case gate.outcome == forkReviewGateConflict:
 		say("%s", ui.FailureBlock(p, "Fork "+name+" conflicts with "+into,
 			"Project checks did not run.",

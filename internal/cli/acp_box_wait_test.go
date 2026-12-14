@@ -888,6 +888,39 @@ func TestBoxWaitSaysNothingForAPlainRespawn(t *testing.T) {
 	}
 }
 
+// Files a service needs wait for a person as well: only the host can create them. The thread hears each
+// service and file, and nothing about the project's own files changes when they appear, so the session
+// finds out at its next whole check and moves on with no reconnect.
+func TestBoxWaitLeavesMissingServiceFilesToAPerson(t *testing.T) {
+	h := newBoxWaitHarness(t)
+	missing := &box.ServiceFilesMissing{Missing: []box.MissingServiceFile{{Service: "keycloak", Path: "dev/certs/tls.crt"}, {Service: "keycloak", Path: "dev/certs/tls.key"}}}
+	h.set(func() { h.answer = missing; h.holding = true })
+	if err := h.w.refresh(t.Context()); err != nil {
+		t.Fatalf("missing service files are an answer, not a failure to look: %v", err)
+	}
+	const want = "⚠ **This project's services need files that do not exist.**\n\n" +
+		"Service keycloak needs dev/certs/tls\\.crt, which does not exist. Service keycloak needs dev/certs/tls\\.key, which does not exist. " +
+		"Create them on the host. Your messages go out once it is ready."
+	if said := h.lastSaid(); !h.w.blockedNow() || said != want {
+		t.Fatalf("blocked=%v said:\n%s\nwant:\n%s", h.w.blockedNow(), said, want)
+	}
+	one := &box.ServiceFilesMissing{Missing: missing.Missing[:1]}
+	if text := acpBoxWaitText(one, nil, false); !strings.HasSuffix(text, "which does not exist. Create it on the host. Your messages go out once it is ready.") {
+		t.Fatalf("one missing file reads:\n%s", text)
+	}
+	// The files appear on the host: no sign changes, so nothing is asked until the recheck interval.
+	h.set(func() { h.answer = nil })
+	h.w.poll()
+	if !h.w.blockedNow() {
+		t.Fatal("the wait ended with no sign of a change and before the recheck interval")
+	}
+	h.set(func() { h.clock = h.clock.Add(acpBoxWaitRecheck) })
+	h.w.poll()
+	if h.w.blockedNow() || h.lastSaid() != acpBoxStartingText {
+		t.Fatalf("blocked=%v said=%q after the recheck, want the box starting", h.w.blockedNow(), h.lastSaid())
+	}
+}
+
 // Services with no rules wait for that person too. The thread hears the remedy in parts it can show
 // whole, the log hears it as a terminal would, and settling it ends the wait with no reconnect.
 func TestBoxWaitLeavesServiceRulesToAPerson(t *testing.T) {

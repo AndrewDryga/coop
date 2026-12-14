@@ -2,8 +2,8 @@
 name: init-plan-runs-on-a-mirror
 description: coop init --plan runs the real setup on a mirror of the project and reports the difference; what the mirror holds, why a recording dry run was rejected, what the digest binds, and what --apply checks afterwards
 subsystem: cli
-sources: [internal/cli/init_plan.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/cli/init_plan_test.go]
-updated: 2026-12-13
+sources: [internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go]
+updated: 2026-12-14
 ---
 
 `coop init --plan --json` shows what setup would change, for a program that shows it to a person
@@ -50,10 +50,132 @@ held before and after and adds every changed path the plan did not show. A diffe
 with the paths listed.
 Every write is create-only, so an apply stopped halfway is finished by planning and applying again.
 
+**A project's own AGENTS.md.** Setup never edits it unless `--add-instructions` is passed.
+`scaffold.ProposeInstructions` reads the project's file (never the mirror's) and returns the
+delimited section, cut from the template's BOOT, contract, working-state and skills sections.
+The plan puts it in `choices.instructions` (`available`, `selected`, `option`, `reason`, `text`)
+whenever the file lacks the section, on a set-up project too. With the option,
+`scaffoldProject` appends the section first (`scaffold.AddInstructions`), so the mirror run shows
+`AGENTS.md` as a `change` with its text before and after, and `Init` sees the section and gives
+no "kept" notice. The addition holds the bytes it was proposed from and refuses any other file
+(`ErrInstructionsChanged`): the digest catches an edit made after the plan, and this catches one
+made between the apply's own plan and its write, which `--apply` reports as stale. A linked
+`AGENTS.md` is kept like a regular one: `scaffold.Init` skips the template when `Lstat` finds a
+link there, so the plan succeeds and the link is never followed, written through or replaced
+(before, the create-only write refused it and the whole plan failed). A link, a
+file hidden from the box, one over 1 MiB, one that is not UTF-8, one that already has one of the
+section's headings, or one whose delimited section was edited gets
+`available: false` with the reason, and is never written.
+
+**A section from another Coop version.** The section's first line is
+`<!-- coop:instructions:start sha256:<hex> -->`, the hash of the lines between the two delimiter
+lines. `uneditedSection` accepts exactly one section whose delimiters are whole lines and whose
+lines give that hash. Equal to this Coop's text, there is nothing to do. Different, the proposal
+has `Add` with `Replaces` (the old section, without its last line end), `After()` puts the new
+text in its place, and the plan's choice carries `replaces`. The write is the same
+`AddInstructions`, with the same consent and the same `ErrInstructionsChanged` check. An edited
+line, a first line without a hash (what builds between 2f4a7f8e2 and this change wrote; no
+release did), a delimiter that shares its line, or CRLF line ends all read as edited. `Init`
+returns a notice naming `--add-instructions` on every run while the section is replaceable.
+A plain `coop init --add-instructions` prints the old section against the new one with
+`lineDiff` (`-` and `+` lines) and asks `[y/N]`. A plain `coop init --add-instructions`
+prints the section and asks `[y/N]` at a terminal; without a terminal it exits 2, and a file it
+will not edit exits 1 before any write with the section to add by hand.
+
 **Not a Git repository.** The plan returns `ready: false` with one question and no changes.
 Only `--git-init` answers it, and then `git init` runs at apply time, never during the plan. `--apply` on a
 plan that is not ready writes nothing and returns the plan with `stale: false`.
 
+**`tool_check` is outside the digest.** `coop init --check-tools` (`init_tools.go`) is a command of
+its own: `cmdInit` hands it the arguments before its option loop, and it takes only `--json`. It
+runs each detected language's version command (the `probe` column of the detection tables in
+`scaffold/gates.go`) in one offline box, started through `runBox` like `coop run --egress offline`,
+and builds nothing: it does not go through `checkCoopBox`, which rebuilds a stale base. The result
+is saved in the project's private state (`forkspace.OpenStateRoot(repo, "tool-check")`) with the
+image name, the image ID and `scaffold.ToolRequirements`. The plan shows it as `tool_check` only
+while all three still match, which costs one image inspection and only when a result is saved.
+`digest()` builds its own struct, so the field never changes a digest. The check uses the image
+open and offline runs use. In a filtered project agents run the filtered image, which
+`coop build` builds from the same Dockerfile, so the two can differ until both are built.
+
+**Setup files that are not committed.** A fork starts from the last commit and setup commits
+nothing, so the plan's `git.uncommitted` lists the setup files the last commit lacks, with
+`git.uncommitted_digest` over their paths and content; `--apply` prints both again with the
+`commit` command. Neither is part of the plan's digest. "Setup files" has no list of its own
+(`setupFiles` in `init_commit.go`): it is every path `scaffoldProject` writes in two runs in one
+scratch repository. The first is on `scaffold.MirrorInputs` (the mirror without what Coop's
+folders hold) with no agent chosen, for the box Dockerfile, members' queues and the files an
+agent gets when it is not chosen. The second is in an empty folder with every agent and service,
+for the files a choice decides and the ones at the top of a project (`AGENTS.md`, `CLAUDE.md`,
+`.gitignore`), which the copy already has. So the list does not depend on the run's choices.
+`TestInitPlanListsEveryFileSetupWrote` fails when a run stops finding a file setup writes. A
+listed path must exist as a file or link, and `git status` under the trusted view must report it,
+which leaves out ignored paths and does not refresh the index. A project setup has not written
+to, and a folder that is not the top of its repository, list none.
+
+**Cost.** The desktop app asks for the plan often. The plan makes the list from its own mirror
+(a few files) instead of walking the project again, and every setup run in a scratch copy goes
+through `scaffold.Scratch`, which skips the flush to disk after each file. On a project of 2,000
+files the plan took 80 to 120 ms longer than before the list existed (best of 30: 139 ms to
+215 ms; median: 164 ms to 279 ms, on a busy Mac). Before those two changes it took 126 to 350 ms
+longer.
+
+**`coop init --commit [<digest>]`** commits exactly those paths and runs no hook: see
+"A commit of chosen paths" in `trusted-git-view.md`. It refuses outside a repository, in a folder
+that is not the repository's top, during a rebase, merge, cherry-pick or revert, with nothing to
+commit, with a digest that no longer matches, and when Git has no `user.name` and `user.email`.
+When the commit is made and the person's index cannot take its entries (another Git command holds
+`index.lock`), the row is `git reset -- <the committed paths>`, each a shell word, never
+`git reset -- .`, which would unstage everything else that was staged.
+
+**A pinned `.tool-versions`.** The file is the project's own, so it is not a setup file, except
+while it holds pins the last commit lacks. `uncommittedAmong` adds it to the list when
+`scaffold.SetupPinnedTools` says so: the file is a regular file, its last lines are exactly the
+lines `PinTools` adds for the lines before them (worked out again from the project with
+`toolchainsLacking`), and, when the last commit has the file, the lines before them are that
+committed file. No run records that it pinned: the answer comes from the file and the last commit
+(`ls-tree`, `cat-file blob`), so the plan, `--apply` and a later `--commit` agree, and once the
+commit is made the file is the project's own again. Three limits. A person who typed the same
+lines setup would add is not told apart from setup. A file the last commit lacks is committed
+whole, the person's earlier lines included. A linked `.tool-versions` is never listed, because
+`PinTools` refuses a link and Git holds the link, never the file it names.
+
+**A `.tool-versions` the last commit lacks.** The box Dockerfile setup writes copies the file, so
+a fork's box cannot be built without it, and a file the person wrote is not committed by
+`--commit`. The plan adds a notice (`toolVersionsNeverCommitted` in `init_commit.go`) when all of
+these hold: the box Dockerfile in the mirror after setup ran has a `COPY` or `ADD` line with
+`.tool-versions` as a source (`scaffold.BoxCopiesToolVersions`, so a Dockerfile the plan would
+create counts), the folder is the top of a repository, the file exists, the last commit has no
+such path, and `git.uncommitted` does not list it. The action is a command for the person:
+`git add .tool-versions && git commit -m "Add .tool-versions" -- .tool-versions`, with
+`git add -f` when Git ignores the file. Naming the path in `git commit` leaves other staged
+changes staged. A committed file that was edited gets no notice: the fork's box still builds.
+Only the plan carries the notice. `--apply` and a plain `coop init` do not.
+
+**A linked `.tool-versions`.** `PinTools` refuses it (`ErrNotRegular`, "is a link, and Coop edits
+only a regular file") and checks again after the open, since `os.Root` follows a link that stays
+inside the project. The plan does not get that far: `planToolchains` sees the link
+(`scaffold.ToolVersionsLinked`), asks no `tools` question, pins nothing even with `--pin-tools`,
+and returns a notice with the lines to add to the link's target.
+
 ## Changelog
+- 2026-12-14: a notice for a `.tool-versions` the last commit lacks, and no write through a linked
+  one (task 2026-12-14-give-a-first-fork-the-tool-versions-a-person-wro).
+- 2026-12-14: a `.tool-versions` setup pinned is listed and committed, and the index advice names
+  the committed paths (task 2026-12-14-fix-two-small-gaps-in-coop-init-commit-a-pinned).
+- 2026-12-14: the section's first line records its hash, and an unedited section from another
+  version is offered for replacement (task
+  2026-12-14-offer-the-new-text-when-a-project-s-added-coop-i). This supersedes the note below
+  that a changed template heading makes an added section read as edited.
+- 2026-12-14: a linked `AGENTS.md` is kept and reported in `choices.instructions` instead of
+  failing the plan (task 2026-12-14-report-a-linked-agents-md-in-the-setup-plan-inst).
+- 2026-12-14: `--check-tools` and `tool_check` (task
+  2026-12-13-check-project-tools-inside-the-sandbox-after-def).
+- 2026-12-14: `git.uncommitted` and `coop init --commit` (task
+  2026-12-13-give-the-first-fork-the-setup-files-the-desktop).
+- 2026-12-14: `--add-instructions` and `choices.instructions` (task
+  2026-12-13-preview-adding-coop-instructions-to-an-existing). Changing a heading in
+  `templates/AGENTS.md` changes the section, so a project that added the earlier text is then
+  reported as edited; `TestInstructionsTextHoldsEverySection` fails if a section's heading is renamed.
 - 2026-12-13: written with the feature.
 - 2026-12-13: after review: `.git` skipped, link targets copied, limits split, unplanned changes reported.

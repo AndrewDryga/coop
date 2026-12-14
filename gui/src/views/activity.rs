@@ -563,7 +563,7 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
                         .tooltip(tip(format!("See why {name} was blocked in {project}, and the rule that allows it")))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.open_blocked(&project, &name, cx);
+                            this.open_blocked(&project, &name, None, cx);
                         })),
                 )
             }))

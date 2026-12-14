@@ -758,6 +758,9 @@ func (a grokAgent) ActiveCredentialEnvKeys(_ string, markerPresent bool) []strin
 	return a.CredentialEnvKeys()
 }
 
+// NativeMCPFile is the file in the settings dir that holds the person's own MCP servers.
+func (grokAgent) NativeMCPFile() string { return "config.toml" }
+
 // MCP: Grok reads [mcp_servers.*] TOML from ~/.grok/config.toml. Its HTTP servers accept headers
 // with ${VAR} expansion, so GenerateGrok translates shared bearer references and returns the names
 // whose values the box must capture. The user's other settings are preserved and never rewritten.

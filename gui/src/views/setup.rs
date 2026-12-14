@@ -180,6 +180,24 @@ fn git_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
             ],
         );
     }
+    if plan.git_repository && plan.history_unreadable {
+        return row(
+            Mark::Problem,
+            "The Git history is incomplete",
+            "This checkout is a shallow clone. Coop reads the whole history to check an agent's work, so no task can run here yet. \
+             Setup and writing tasks work.",
+            vec![
+                button("setup-git-fetch", "Fetch the full history", false)
+                    .tooltip(tip("Runs git fetch --unshallow in this folder and shows its output. Nothing else is changed."))
+                    .on_click(cx.listener(|this, _, _, cx| this.setup_fetch_history(cx)))
+                    .into_any_element(),
+                button("setup-git-recheck", "Check again", false)
+                    .tooltip(tip("Reads the folder again, after a fetch here or in a terminal."))
+                    .on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx)))
+                    .into_any_element(),
+            ],
+        );
+    }
     if plan.git_repository {
         return row(Mark::Done, "Git repository", "", Vec::new());
     }
@@ -399,6 +417,123 @@ fn tools_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     Some(row(Mark::Todo, title, detail, vec![add.into_any_element()]))
 }
 
+/// Coop's offer to add its instructions to an AGENTS.md the project already had. Nothing is
+/// written by the press: the change joins the files to look at and write. `None` when the file
+/// is coop's own or already has the section.
+fn instructions_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
+    let offer = s.plan.as_ref()?.instructions.as_ref()?;
+    let lacks = "Agents read AGENTS.md first. Yours does not tell them about the task queue and one commit per task.";
+    if s.choices.add_instructions || offer.selected {
+        let (title, detail) = match offer.update {
+            true => (
+                "Coop's instructions in AGENTS.md will be updated",
+                "The marked section is replaced when the files are written. Your text stays as it is.",
+            ),
+            false => (
+                "Coop's instructions will be added to AGENTS.md",
+                "A marked section goes after your own text when the files are written. Your text stays as it is.",
+            ),
+        };
+        let undo = button("setup-keep-instructions", "Leave AGENTS.md as it is", false)
+            .on_click(cx.listener(|this, _, _, cx| this.setup_add_instructions(false, cx)));
+        return Some(row(Mark::Todo, title, detail, vec![undo.into_any_element()]));
+    }
+    if !offer.available {
+        let detail = format!("{lacks} {}", offer.reason);
+        let copy = button("setup-copy-instructions", "Copy the section", false)
+            .tooltip(tip("Copies Coop's instructions, to paste into AGENTS.md yourself."))
+            .on_click(cx.listener(|this, _, _, cx| this.copy_setup_instructions(cx)));
+        return Some(row(Mark::Problem, "Your AGENTS.md lacks Coop's instructions", detail, vec![copy.into_any_element()]));
+    }
+    let add = button("setup-add-instructions", "Show the change", false)
+        .tooltip(tip("Adds the change to the files below, where you can read it before anything is written."))
+        .on_click(cx.listener(|this, _, _, cx| this.setup_add_instructions(true, cx)));
+    if offer.update {
+        let detail = "The section Coop added to your AGENTS.md is from another version. Coop can replace it. Your own text stays as it is.";
+        return Some(row(Mark::Todo, "Coop's instructions in AGENTS.md have a newer text", detail, vec![add.into_any_element()]));
+    }
+    let detail = format!("{lacks} Coop can add a marked section after your own text, which stays as it is.");
+    Some(row(Mark::Todo, "Your AGENTS.md lacks Coop's instructions", detail, vec![add.into_any_element()]))
+}
+
+/// The setup files the last commit lacks, with the press that commits them and nothing else.
+/// `None` when the last commit holds them all, and before the files are written.
+fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
+    let plan = s.plan.as_ref().filter(|p| p.set_up() && !p.uncommitted.is_empty())?;
+    let n = plan.uncommitted.len();
+    let title = if n == 1 { "1 setup file is not committed".to_string() } else { format!("{n} setup files are not committed") };
+    if s.committing {
+        return Some(row(Mark::Busy, title, "Committing them…", Vec::new()));
+    }
+    let shown = 6;
+    let mut lines = vec!["A fork starts from the last commit, so a task that runs in a fork does not have them.".to_string()];
+    lines.extend(plan.uncommitted.iter().take(shown).cloned());
+    if n > shown {
+        lines.push(format!("and {} more", n - shown));
+    }
+    lines.extend(s.commit_error.clone());
+    let commit = button("setup-commit-files", "Commit the setup files", false)
+        .tooltip(tip("One commit named “Set up Coop” with only these files. No commit hook runs. Your other changes stay as they are."))
+        .on_click(cx.listener(|this, _, _, cx| this.setup_commit_files(cx)));
+    let mark = if s.commit_error.is_some() { Mark::Problem } else { Mark::Todo };
+    Some(row(mark, title, lines.join("\n"), vec![commit.into_any_element()]))
+}
+
+/// A file the box Dockerfile copies that the last commit lacks and setup did not write, in coop's
+/// own words with the command that commits it. Coop commits only what setup wrote.
+fn fork_box_row(s: &Setup) -> Option<Div> {
+    let plan = s.plan.as_ref().filter(|p| p.set_up())?;
+    let (title, detail) = plan.notices.iter().find(|(title, _)| title.starts_with("A fork's box cannot be built"))?.clone();
+    Some(row(Mark::Problem, title, detail, Vec::new()))
+}
+
+/// One tool of the check as a sentence: what the box has, or the commands that add it.
+fn tool_line(t: &setup::Tool) -> String {
+    let run = if t.next.is_empty() { String::new() } else { format!(" Run {}.", t.next.join(", then ")) };
+    match t.state.as_str() {
+        "found" => format!("{}: {}", t.name, if t.output.is_empty() { "found" } else { &t.output }),
+        "missing" if t.next.is_empty() && !t.dockerfile.is_empty() => format!("{}: missing. Add it to {}.", t.name, t.dockerfile),
+        "missing" => format!("{}: missing.{run}", t.name),
+        "failed" => format!("{}: the version command failed. {}", t.name, if t.reason.is_empty() { &t.output } else { &t.reason }),
+        _ => format!("{}: not checked. {}", t.name, t.reason),
+    }
+}
+
+/// Whether the box has the project's languages: the last check, and the press that runs it.
+/// `None` before the files are written and for a project with no language Coop knows.
+fn tool_check_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
+    let plan = s.plan.as_ref().filter(|p| p.set_up() && !p.stacks.is_empty())?;
+    let title = "Tools in the agents' box";
+    if s.checking_tools {
+        return Some(row(Mark::Busy, title, "Running each language's version command in the box…", Vec::new()));
+    }
+    let check = s.tool_check.as_ref().or(plan.tool_check.as_ref());
+    let label = if check.is_some() || s.tools_error.is_some() { "Check again" } else { "Check the tools in the box" };
+    let press = match s.step(w) {
+        Step::GetRuntime | Step::StartRuntime => {
+            idle_button("setup-check-tools", label, "Needs the container runtime to be running.").into_any_element()
+        }
+        _ => button("setup-check-tools", label, false)
+            .tooltip(tip("Runs each language's version command in the box, with no network. It builds nothing and changes no file."))
+            .on_click(cx.listener(|this, _, _, cx| this.setup_check_tools(cx)))
+            .into_any_element(),
+    };
+    if let Some(why) = &s.tools_error {
+        return Some(row(Mark::Problem, "The tools were not checked", why.clone(), vec![press]));
+    }
+    let Some(check) = check else {
+        return Some(row(Mark::Todo, title, "Not checked yet. An agent can only build with the languages its box has.", vec![press]));
+    };
+    let lines: Vec<String> = check.tools.iter().map(tool_line).collect();
+    if check.unchecked() {
+        let mut lines = vec![check.tools[0].reason.clone()];
+        lines.push("Check again once the project sandbox below is built.".into());
+        return Some(row(Mark::Todo, title, lines.join(" "), vec![press]));
+    }
+    let (mark, title) = if check.ok { (Mark::Done, title) } else { (Mark::Problem, "The agents' box lacks a tool this project uses") };
+    Some(row(mark, title, lines.join("\n"), vec![press]))
+}
+
 /// Coop's own box image, which this page builds by itself on a Mac that has none. A sign-in runs
 /// in it, so its line is above the sign-in's. `None` when the Mac had the image already.
 fn image_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
@@ -436,9 +571,24 @@ fn image_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
 }
 
 fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
-    let ready = s.prepared || s.check.as_ref().is_some_and(|c| c.image_built == Some(true));
-    if ready {
-        return row(Mark::Done, "Project sandbox", "Built and checked. The first task starts at once.", Vec::new());
+    // A built image still starts no box of a service whose files are not on this Mac.
+    let missing = w.projects.iter().find(|p| p.path == s.dir).and_then(|p| p.policy.as_ref()).map(|pol| pol.missing_files.as_slice());
+    if let Some(missing) = missing.filter(|m| !m.is_empty() && s.sandbox_ready()) {
+        let mut lines: Vec<String> = missing.iter().map(|(service, path)| format!("Service {service} needs {path}.")).collect();
+        lines.push("Create them on this Mac. No box that uses the service starts until then.".into());
+        return row(Mark::Problem, "Files of the project's services are missing", lines.join("\n"), Vec::new());
+    }
+    if s.sandbox_ready() {
+        // The image alone does not start a task: a shallow clone is refused before any agent runs.
+        let says = if s.plan.as_ref().is_some_and(|p| p.history_unreadable) {
+            "Built and checked. A task can run once the full Git history is here."
+        } else {
+            "Built and checked. The first task starts at once."
+        };
+        return row(Mark::Done, "Project sandbox", says, Vec::new());
+    }
+    if s.confirming {
+        return row(Mark::Busy, "Checking the project sandbox", "The build ended. Coop checks that a run starts in it.", Vec::new());
     }
     if s.prepare.is_some() {
         let show = button("setup-show-prepare", "Show the build", false)
@@ -620,7 +770,15 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                         }))
                     })),
             )
-            .children(plan.notices.iter().map(|(title, detail)| notice(Tone::Warn, title.clone(), detail.clone())))
+            // What the box cannot build has its own line in the list above.
+            .children(
+                plan.notices
+                    .iter()
+                    .filter(|(title, _)| !title.starts_with("Agents cannot build"))
+                    // The offer for the kept AGENTS.md has its own line there too, with a button.
+                    .filter(|(title, _)| !(plan.instructions.is_some() && title == "Coop kept your AGENTS.md"))
+                    .map(|(title, detail)| notice(Tone::Warn, title.clone(), detail.clone())),
+            )
             .child(panel().h(px(380.)).overflow_hidden().flex().child(list).child(div().flex_1().min_w_0().h_full().child(content))),
     )
 }
@@ -766,12 +924,20 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .on_click(cx.listener(|this, _, _, cx| this.copy_setup_prompt(cx))),
         ))
         .child(div().flex_1())
+        // The page's title scrolls away under the files. What they are written to stays in view.
+        .when(s.reviewing && matches!(step, Step::Write), |d| {
+            let to = format!("To {}", s.name);
+            d.child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_size(px(12.5)).text_color(theme::muted()).child(to))
+        })
         // Once the files are there the project works; preparing the sandbox can wait for the first task.
         .when(matches!(step, Step::Prepare), |d| {
             d.child(big("setup-skip", "Open the project", false).on_click(cx.listener(|this, _, window, cx| this.setup_finish(window, cx))))
         })
         .child(primary)
 }
+
+/// Where the open file list is among the children of the setup page.
+pub const FILES_ITEM: usize = 1;
 
 fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
     let home = std::env::var("HOME").unwrap_or_default();
@@ -836,12 +1002,17 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .child(divider())
                 .child(files_row(s, cx))
                 .children(tools_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
+                .children(instructions_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
+                .children(commit_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
+                .children(fork_box_row(s).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .child(divider())
-                .child(sandbox_row(s, w, cx)),
+                .child(sandbox_row(s, w, cx))
+                .children(tool_check_row(s, w, cx).map(|r| div().flex().flex_col().child(divider()).child(r))),
         )
-        .children(s.apply_error.clone().map(|(title, why)| notice(Tone::Fail, title, why)))
-        .children(review(shell, s, cx));
+        .children(s.apply_error.clone().map(|(title, why)| notice(Tone::Fail, title, why)));
     let width = if wide { 1040. } else { 760. };
+    // Its own child of the page, so the page can scroll to it.
+    let files = review(shell, s, cx).map(|r| div().w_full().max_w(px(width)).pt(px(16.)).flex().flex_col().gap(px(16.)).child(r));
     let scrolling = div()
         .id("setup-page")
         .size_full()
@@ -854,6 +1025,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         .flex_col()
         .items_center()
         .child(body)
+        .children(files)
         .scrolled(&shell.scroll("setup-page"));
     // The button that does the next thing stays in view however long the page is.
     div().flex_1().min_h_0().flex().flex_col().child(div().flex_1().min_h_0().child(scrolling)).child(

@@ -2,8 +2,8 @@
 name: trusted-git-view
 description: host git runs under a coop-owned GIT_DIR view with an allowlisted config, so a repository's filter/textconv/merge drivers never execute on the host; what the view carries, what must run on the real git dir, and the recovery consequences
 subsystem: forkspace
-sources: [internal/forkspace/gitcommand.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go]
-updated: 2026-12-12
+sources: [internal/forkspace/gitcommand.go, internal/forkspace/gitindex.go, internal/cli/init_commit.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go, internal/forkspace/independent_tree.go, internal/forkspace/gitview_headwrite_test.go]
+updated: 2026-12-14
 ---
 
 Every repository coop touches on the host is agent-writable (the box binds `.git` read-write), and
@@ -149,7 +149,21 @@ driver. A branch switch is `GitSwitchBranch` (real `symbolic-ref`, then a view `
 a detach is `GitDetach`; `checkout -b`/`-B`/`switch` under the view would rewrite only the view's
 HEAD. The view reconciles HEAD with the real file by latest write before each command (a finished
 or aborted rebase re-attaching HEAD wins over the stale real file; a real `symbolic-ref` wins over
-the view), except while a rebase/merge/cherry-pick is in flight in the view.
+the view), except while a rebase/merge/cherry-pick is in flight in the view. A real-dir write that
+changes nothing does not count as the later write: `update-ref --no-deref HEAD <commit>` leaves a
+HEAD file that already holds that commit unwritten, so right after a view rebase the view's
+re-attached HEAD would win and the reset would move the branch to the commit. `GitDetach` and
+`CheckoutIndependent` therefore open the view first (`settleGitViewHead`), which copies that HEAD to
+the real file, so the `update-ref` is a real change
+(forkspace TestGitDetachAfterAViewRebaseLeavesTheBranchWhereItWas). `symbolic-ref` writes the file
+even when the value is the same (git 2.39.5), so `GitSwitchBranch`, the staged checkout and
+`PrepareProjectedForkContext` need no such step.
+TestHeadWritersKeepTheirBranchesWhenTheWriteChangesNothing runs every forkspace HEAD writer in that
+state; a new function that writes a commit into the real HEAD calls `settleGitViewHead` first and
+joins that test. A caller outside forkspace that detaches HEAD and then checks out its own way uses
+`GitDetachHead` (the settle and the `update-ref`, no reset): the companion checkout, the submodule
+clone, the review scratch and the retained review candidate in sessionsvc do, and sessionsvc
+TestHeadIsDetachedOnlyThroughForkspace fails on a direct `update-ref --no-deref HEAD` there.
 
 **Consequences.** `rev-parse --show-toplevel` answers `GIT_WORK_TREE`; `rev-parse --git-path
 rebase-merge` answers the VIEW, which is where coop's own interrupted rebases live and where
@@ -283,7 +297,38 @@ global file's `[include]`s itself (identity, signing and the editor all come thr
 person's own git), but `includeIf "gitdir:"`/`"onbranch:"` cannot match without a repository and no
 repository config is ever read: trust still starts only at the global file.
 
+**A commit of chosen paths, with no hook.** `coop init --commit` commits the setup files on the
+person's yes, and it is no exception to the view: a hook is code in a folder a box can write
+(`.githooks`, which setup itself points `core.hooksPath` at), so `git commit` is never run on the
+host. `commitSetupFiles` (`internal/cli/init_commit.go`) uses plumbing the view already allows:
+`read-tree`, `update-index --add -z --stdin` and `write-tree` in an index file of Coop's own,
+`commit-tree` with `-c user.useConfigOnly=true` (the identity the view's config and the global
+config name, refused when there is none, never signed), `update-ref HEAD <new> <old>` through
+`GitRefCommand`, then `update-index --index-info` on the person's index for the committed paths
+only. `forkspace.GitCommandWithIndex` (`gitindex.go`) is the one addition: `GitCommand` with
+`GIT_INDEX_FILE` naming the caller's own index, for `read-tree`, `update-index`, `write-tree` and
+`ls-files` only. It adds no constructor: it sets one variable on the command `GitCommand` built.
+The output says `Hooks:  not run` and `"hooks_run": false`, so nobody takes the project's checks
+as having seen the commit.
+
 ## Changelog
+- 2026-12-14 — the four direct `update-ref --no-deref HEAD` calls in sessionsvc (companion,
+  submodule, review scratch, review candidate) go through the new `forkspace.GitDetachHead`, which
+  `GitDetach` now uses too. None was reachable in the weak state: each folder is made for the call
+  (task 2026-12-14-check-the-four-direct-head-writes-in-sessionsvc). Not checked:
+  `workerconnector/job_incremental_checkout.go` writes HEAD the same way on the real Git directory
+  with `TrustedGitCommand`, outside the view.
+- 2026-12-14 — checked every forkspace HEAD writer for the unchanged write `GitDetach` had:
+  `CheckoutIndependent` without a branch moved the view's branch the same way and now opens the
+  view first; the `symbolic-ref` writers were right (task
+  2026-12-14-check-every-forkspace-head-write-for-the-unchang). Read the `update-ref --no-deref
+  HEAD` calls in sessionsvc too (companion, submodule, review scratch, review candidate): each runs
+  in a folder made for that call, before any rebase under its view.
+- 2026-12-14 — `GitDetach` right after a view rebase moved the rebased branch to the commit instead
+  of detaching, so a gated fork review whose rebase conflicted counted 0 files; it opens the view
+  first (task 2026-12-14-show-the-real-file-counts-in-a-gated-fork-review).
+- 2026-12-14 — `GitCommandWithIndex` added for `coop init --commit`, which commits with plumbing
+  and runs no hook (task 2026-12-13-give-the-first-fork-the-setup-files-the-desktop).
 - 2026-12-12 — `COOP_REPO` retired; the override is code-only and takes the disk's spelling (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
 - 2026-12-11 — merge's conflict listing turns `diff.autoRefreshIndex` off too (task
   2026-12-11-keep-the-remaining-fork-git-reads-and-listings-f); it was the last work-tree diff of a

@@ -5,10 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use gpui::{ClipboardItem, Context, Window};
+use gpui::{point, px, ClipboardItem, Context, Window};
 
 use crate::live;
-use crate::model::World;
+use crate::model::{self, World};
 use crate::setup::{self, Applied, Check, Choices, Plan, Runtime};
 use crate::ui::{Console, Mode, Page, Shell};
 
@@ -20,6 +20,8 @@ pub struct Setup {
     pub name: String,
     pub choices: Choices,
     pub plan: Option<Plan>,
+    /// The project had no Coop files when this page opened: finishing files its setup task.
+    pub fresh: bool,
     pub plan_error: Option<String>,
     pub planning: bool,
     pub check: Option<Check>,
@@ -33,11 +35,30 @@ pub struct Setup {
     pub apply_error: Option<(&'static str, String)>,
     /// Why coop could not say whether Git and the runtime are ready.
     pub check_error: Option<String>,
+    /// The commit of the setup files is being made.
+    pub committing: bool,
+    /// Why the last commit of the setup files was not made.
+    pub commit_error: Option<String>,
+    /// The tool check this page ran, which a later build makes out of date.
+    pub tool_check: Option<setup::ToolCheck>,
+    pub checking_tools: bool,
+    /// Why the last tool check gave no answer.
+    pub tools_error: Option<String>,
     /// The sign-in running in the console, with the agent it signs in to.
     pub login: Option<(String, Arc<Console>)>,
-    /// The command preparing the sandbox, and whether one finished here.
+    /// The command preparing the sandbox.
     pub prepare: Option<Arc<Console>>,
-    pub prepared: bool,
+    /// The words of the command `prepare` runs or ran last, and of the one that finished well
+    /// here. A plan that changes afterwards asks for another command, and then this one built
+    /// something else.
+    prepare_cmd: Vec<String>,
+    pub built: Option<Vec<String>>,
+    /// The images of a project with no Dockerfile of its own were all there at the last check.
+    pub images_ready: bool,
+    /// A build ended well and coop has not been asked since: the line says it is checking.
+    pub confirming: bool,
+    /// The preparation the last check asked for. When it changes, the page may start it again.
+    prepare_seen: Vec<String>,
     pub prepare_failed: bool,
     /// The page started the preparation by itself once: after that it is the person's to start.
     pub prepare_started: bool,
@@ -80,6 +101,55 @@ pub enum Step {
 }
 
 impl Setup {
+    /// Finishing files the setup task: the project had no Coop files when the page opened, and
+    /// has them now. A project that had them is left without a default first task.
+    pub fn files_task(&self) -> bool {
+        self.fresh && self.plan.as_ref().is_some_and(|p| p.initialized)
+    }
+
+    /// A setup that has read the plan and nothing else yet.
+    fn new(plan: Plan, choices: Choices, opened: u64) -> Setup {
+        Setup {
+            dir: plan.root.clone(),
+            name: folder_name(&plan.root),
+            choices,
+            fresh: !plan.initialized,
+            plan: Some(plan),
+            plan_error: None,
+            planning: false,
+            check: None,
+            reviewing: false,
+            open_file: None,
+            applying: false,
+            apply_error: None,
+            check_error: None,
+            committing: false,
+            commit_error: None,
+            tool_check: None,
+            checking_tools: false,
+            tools_error: None,
+            login: None,
+            prepare: None,
+            prepare_cmd: Vec::new(),
+            built: None,
+            images_ready: false,
+            confirming: false,
+            prepare_seen: Vec::new(),
+            prepare_failed: false,
+            prepare_started: false,
+            base: None,
+            base_failed: false,
+            base_started: false,
+            base_network: false,
+            base_step: Default::default(),
+            rows: Default::default(),
+            scroll: gpui::UniformListScrollHandle::new(),
+            staged_signed_out: false,
+            asked: 0,
+            opened,
+        }
+    }
+
     /// The accounts that are signed in, as "claude", from the window's own account list.
     pub fn signed_in(&self, w: &World) -> Vec<String> {
         if self.staged_signed_out {
@@ -134,6 +204,20 @@ impl Setup {
         (step.1 > 0).then_some(step)
     }
 
+    /// Whether a first run in this project would start at once. Where coop says so itself, as
+    /// for a project with a Dockerfile, its answer decides in both directions, so a plan changed
+    /// during setup cannot leave an old result standing. A build that failed is never ready.
+    pub fn sandbox_ready(&self) -> bool {
+        let Some(check) = &self.check else { return false };
+        if self.prepare_failed || self.confirming {
+            return false;
+        }
+        match check.image_built {
+            Some(built) => built,
+            None => self.images_ready || self.built.as_ref() == Some(&check.prepare),
+        }
+    }
+
     /// The first thing still missing, in the order a person has to do them.
     pub fn step(&self, w: &World) -> Step {
         let (Some(plan), Some(check)) = (&self.plan, &self.check) else {
@@ -156,7 +240,7 @@ impl Setup {
         if !plan.set_up() {
             return Step::Write;
         }
-        if !self.prepared && check.image_built != Some(true) {
+        if !self.sandbox_ready() {
             return Step::Prepare;
         }
         Step::Open
@@ -258,35 +342,7 @@ impl Shell {
         }
         self.setup_seq += 1;
         self.dismiss_transient_controls();
-        self.setup = Some(Setup {
-            dir: plan.root.clone(),
-            name: folder_name(&plan.root),
-            choices,
-            plan: Some(plan),
-            plan_error: None,
-            planning: false,
-            check: None,
-            reviewing: false,
-            open_file: None,
-            applying: false,
-            apply_error: None,
-            check_error: None,
-            login: None,
-            prepare: None,
-            prepared: false,
-            prepare_failed: false,
-            prepare_started: false,
-            base: None,
-            base_failed: false,
-            base_started: false,
-            base_network: false,
-            base_step: Default::default(),
-            rows: Default::default(),
-            scroll: gpui::UniformListScrollHandle::new(),
-            staged_signed_out: false,
-            asked: 0,
-            opened: self.setup_seq,
-        });
+        self.setup = Some(Setup::new(plan, choices, self.setup_seq));
         self.setup_watch(cx);
         cx.notify();
     }
@@ -297,35 +353,9 @@ impl Shell {
     pub fn show_setup(&mut self, plan: Plan, check: Option<Check>, reviewing: bool, cx: &mut Context<Self>) {
         self.setup_seq += 1;
         let open_file = reviewing.then(|| plan.files().find(|c| c.after.is_some()).map(|c| c.path.clone())).flatten();
-        self.setup = Some(Setup {
-            dir: plan.root.clone(),
-            name: folder_name(&plan.root),
-            choices: Choices::default(),
-            plan: Some(plan),
-            plan_error: None,
-            planning: false,
-            check,
-            reviewing,
-            open_file,
-            applying: false,
-            apply_error: None,
-            check_error: None,
-            login: None,
-            prepare: None,
-            prepared: false,
-            prepare_failed: false,
-            prepare_started: false,
-            base: None,
-            base_failed: false,
-            base_started: false,
-            base_network: false,
-            base_step: Default::default(),
-            rows: Default::default(),
-            scroll: gpui::UniformListScrollHandle::new(),
-            staged_signed_out: false,
-            asked: 0,
-            opened: self.setup_seq,
-        });
+        let mut setup = Setup::new(plan, Choices::default(), self.setup_seq);
+        (setup.check, setup.reviewing, setup.open_file) = (check, reviewing, open_file);
+        self.setup = Some(setup);
         cx.notify();
     }
 
@@ -334,7 +364,8 @@ impl Shell {
     pub fn stage_setup(&mut self, _stage: &str, _cx: &mut Context<Self>) {}
 
     /// Puts the window in one stage of a first launch, from a plan saved from a real project:
-    /// welcome, first (no runtime, no account), stopped, building, connect, tools, review, prepare, ready, or add
+    /// welcome, first (no runtime, no account), stopped, building, connect, tools, review, prepare, ready,
+    /// shallow (ready, in a shallow clone), or add
     /// (a second project, on a Mac that lists others).
     #[cfg(feature = "shots")]
     pub fn stage_setup(&mut self, stage: &str, cx: &mut Context<Self>) {
@@ -364,16 +395,84 @@ impl Shell {
                               which coop build then builds.";
                 plan.tools_question = Some(("Agents cannot build Go in this project's box".into(), detail.into()));
             }
-            "prepare" | "ready" => {
+            // A project that had its own AGENTS.md, which coop kept.
+            "instructions" | "instructions-added" | "instructions-refused" | "instructions-update" => {
+                let why = "It already existed, so it lacks Coop's instructions for agents: the task queue and one commit per task. \
+                           To see them and add them below your own text, run coop init --add-instructions.";
+                plan.notices.push(("Coop kept your AGENTS.md".into(), why.into()));
+                let section = "<!-- coop:instructions:start sha256:5d41402a -->\n## BOOT\n\
+                               On a fresh start, read this file, then .agent/tasks/.\n\n\
+                               ## The contract\nA task is a folder under .agent/tasks/. One implemented task is one commit.\n\
+                               <!-- coop:instructions:end -->\n";
+                let own = "# acme-api\n\nRun make test before every commit.\nNever edit the generated files under api/gen/.\n";
+                plan.instructions = Some(setup::Instructions {
+                    available: stage != "instructions-refused",
+                    selected: stage == "instructions-added",
+                    reason: (stage == "instructions-refused")
+                        .then(|| "AGENTS.md is a link, and Coop edits only a regular file.".to_string())
+                        .unwrap_or_default(),
+                    text: section.into(),
+                    update: stage == "instructions-update",
+                });
+                plan.changes.retain(|c| c.path != "AGENTS.md" && c.path != "CLAUDE.md");
+                if stage == "instructions-added" {
+                    plan.changes.insert(
+                        0,
+                        setup::Change {
+                            path: "AGENTS.md".into(),
+                            changes: true,
+                            kind: "file".into(),
+                            target: String::new(),
+                            before: Some(own.into()),
+                            after: Some(format!("{own}\n{section}")),
+                        },
+                    );
+                }
+            }
+            "prepare" | "ready" | "shallow" | "uncommitted" | "tool-versions" | "tools-unchecked" | "tools-found" | "tools-missing" => {
+                if stage == "tool-versions" {
+                    let why = "The box Dockerfile copies .tool-versions, and a fork starts from the last commit, \
+                               which does not have the file. \
+                               Commit it: git add .tool-versions && git commit -m \"Add .tool-versions\" -- .tool-versions";
+                    plan.notices.push(("A fork's box cannot be built until .tool-versions is committed".into(), why.into()));
+                }
+                if stage == "uncommitted" {
+                    plan.uncommitted = [".agent/project.yaml", ".agent/tasks/README.md", ".githooks/pre-commit", ".gitignore", "AGENTS.md"]
+                        .map(String::from)
+                        .to_vec();
+                    plan.uncommitted_digest = "staged".into();
+                }
+                let tool = |name: &str, state: &str, output: &str| setup::Tool {
+                    name: name.into(),
+                    state: state.into(),
+                    output: output.into(),
+                    ..setup::Tool::default()
+                };
+                let go = tool("Go", "found", "go version go1.27.5 linux/arm64");
+                if stage == "tools-found" {
+                    plan.tool_check = Some(setup::ToolCheck { ok: true, tools: vec![go.clone(), tool("Node", "found", "v26.2.0")] });
+                }
+                if stage == "tools-missing" {
+                    let next = ["echo \"rust 1.90.0\" >> .tool-versions", "coop init --stack asdf", "coop build --egress filtered"];
+                    let (pins, next) = (vec!["rust 1.90.0".into()], next.map(String::from).to_vec());
+                    let missing = setup::Tool { pins, next, ..tool("Cargo", "missing", "") };
+                    plan.tool_check = Some(setup::ToolCheck { ok: false, tools: vec![go, missing] });
+                }
+                plan.history_unreadable = stage == "shallow";
                 plan.initialized = true;
                 plan.changes.clear();
                 plan.effects.clear();
             }
             _ => {}
         }
-        self.show_setup(plan, Some(check), matches!(stage, "review" | "add"), cx);
+        self.show_setup(plan, Some(check), matches!(stage, "review" | "add" | "instructions"), cx);
         if let Some(s) = &mut self.setup {
-            s.prepared = stage == "ready";
+            if stage == "instructions-added" {
+                (s.choices.add_instructions, s.reviewing, s.open_file) = (true, true, Some("AGENTS.md".into()));
+            }
+            let prepared = ["ready", "shallow", "uncommitted", "tool-versions", "tools-unchecked", "tools-found", "tools-missing"];
+            let built = prepared.contains(&stage);
+            s.built = built.then(|| s.check.as_ref().map(|c| c.prepare.clone())).flatten();
             s.staged_signed_out = matches!(stage, "first" | "stopped" | "building" | "connect");
             if stage == "building" {
                 let lines = ["#5 [stage-1  1/21] FROM docker.io/library/node:26-trixie-slim", "#9 [stage-1  8/21] RUN apt-get install"];
@@ -408,10 +507,19 @@ impl Shell {
                         let world = this.live.world.lock().unwrap_or_else(|e| e.into_inner());
                         Setup::accounts(&world)
                     };
-                    let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened) else { return true };
+                    let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened) else { return None };
                     match check {
-                        Ok(check) => (s.check, s.check_error) = (Some(check), None),
-                        Err(why) => s.check_error = Some(why),
+                        Ok(check) => {
+                            // A plan changed during setup asks for another preparation: what
+                            // was started or failed before was for the old one.
+                            if s.prepare_seen != check.prepare {
+                                s.prepare_seen = check.prepare.clone();
+                                (s.prepare_started, s.prepare_failed) = (false, false);
+                            }
+                            (s.check, s.check_error, s.confirming) = (Some(check), None, false);
+                        }
+                        // coop could not say: the line goes back to what the last check knew.
+                        Err(why) => (s.check_error, s.confirming) = (Some(why), false),
                     }
                     // A tab closed by hand stopped its command: it counts as ended, and failed.
                     let open: Vec<Arc<Console>> = this.consoles.clone();
@@ -421,7 +529,7 @@ impl Shell {
                     };
                     // A finished sign-in: the account list is read again, and the plan with it,
                     // because the agents coop sets up are the ones signed in.
-                    let mut replan = false;
+                    let (mut replan, mut again) = (false, false);
                     if s.login.as_ref().is_some_and(|(_, c)| exit(c).is_some()) {
                         s.login = None;
                         this.live.poke.store(true, Ordering::Relaxed);
@@ -432,7 +540,10 @@ impl Shell {
                     }
                     if let Some(code) = s.prepare.as_ref().and_then(exit) {
                         s.prepare = None;
-                        (s.prepared, s.prepare_failed) = (code == 0, code != 0);
+                        s.prepare_failed = code != 0;
+                        s.built = (code == 0).then(|| s.prepare_cmd.clone());
+                        // coop is asked once more before the line turns green.
+                        (s.confirming, again) = (code == 0, code == 0);
                     }
                     let mut network = false;
                     if let Some(code) = s.base.as_ref().and_then(exit) {
@@ -442,8 +553,8 @@ impl Shell {
                         // networking, which a sign-in would otherwise build while the person waits.
                         network = code == 0 && !s.base_network;
                         // That was the whole preparation of a project with no Dockerfile of its own.
-                        if code == 0 && s.base_network && s.check.as_ref().is_some_and(|c| c.prepare == ["coop", "net", "setup"]) {
-                            s.prepared = true;
+                        if code == 0 && s.base_network {
+                            s.built = Some(["coop", "net", "setup"].map(String::from).to_vec());
                         }
                     }
                     // Every sign-in and every agent starts from Coop's box image, and a Mac that
@@ -454,14 +565,14 @@ impl Shell {
                     let first = !s.base_started && s.login.is_none() && s.prepare.is_none() && s.plan.is_some() && ready;
                     let net_only = s.check.as_ref().is_some_and(|c| c.prepare == ["coop", "net", "setup"]);
                     // Nothing to build: the images are there, and a run checks the rest itself.
-                    if net_only && clients == Some(true) && s.check.as_ref().is_some_and(|c| c.rebuild == Some(false)) {
-                        s.prepared = true;
-                    }
+                    // Said again at every check, so it follows a plan that changes.
+                    s.images_ready = net_only && clients == Some(true) && s.check.as_ref().is_some_and(|c| c.rebuild == Some(false));
                     // The project's own images are built as soon as its files are there and
                     // Coop's image, which they start from, is built. The person chose this folder
                     // and its files are the project's own, so the build needs no press.
                     let prepare = !s.prepare_started
-                        && !s.prepared
+                        && !s.sandbox_ready()
+                        && !s.confirming
                         && !net_only
                         && s.prepare.is_none()
                         && s.base.is_none()
@@ -481,10 +592,13 @@ impl Shell {
                         this.setup_prepare_with(false, cx);
                     }
                     cx.notify();
-                    false
+                    Some(again)
                 });
-                if !matches!(ended, Ok(false)) {
-                    return;
+                match ended {
+                    // A build just ended: coop is asked at once whether the image runs.
+                    Ok(Some(true)) => continue,
+                    Ok(Some(false)) => {}
+                    _ => return,
                 }
                 cx.background_executor().timer(Duration::from_millis(2500)).await;
             }
@@ -555,13 +669,120 @@ impl Shell {
         self.setup_replan(cx);
     }
 
+    /// The person asked for coop's instructions in their own AGENTS.md, or took that back. The
+    /// change is written with the project files, so it shows in the same review first.
+    pub fn setup_add_instructions(&mut self, add: bool, cx: &mut Context<Self>) {
+        let Some(s) = self.setup.as_mut() else { return };
+        s.choices.add_instructions = add;
+        if add {
+            (s.reviewing, s.open_file) = (true, Some("AGENTS.md".into()));
+        }
+        self.setup_replan(cx);
+    }
+
+    /// Commits the setup files the plan lists, and only them, on the person's press. A fork
+    /// starts from the last commit, so the first fork has them after this.
+    pub fn setup_commit_files(&mut self, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo {
+            return self.say("Simulated data. On this Mac it would run  coop init --commit <digest> --json", cx);
+        }
+        let Some(s) = self.setup.as_mut() else { return };
+        let Some(plan) = s.plan.as_ref().filter(|p| !s.committing && !s.planning && !p.uncommitted.is_empty()) else { return };
+        (s.committing, s.commit_error) = (true, None);
+        let (dir, digest, opened) = (s.dir.clone(), plan.uncommitted_digest.clone(), s.opened);
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_executor().spawn(async move { setup::commit(&dir, &digest) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened) else { return };
+                s.committing = false;
+                match done {
+                    Ok(setup::Committed::Done(n)) => {
+                        this.say(format!("Committed {n} setup file{} as “Set up Coop”.", if n == 1 { "" } else { "s" }), cx);
+                        this.setup_replan(cx);
+                    }
+                    Ok(setup::Committed::Stale) => {
+                        let why = "The setup files changed since they were listed, so nothing was committed. The list is read again.";
+                        s.commit_error = Some(why.into());
+                        this.setup_replan(cx);
+                    }
+                    Err(why) => s.commit_error = Some(why),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Asks coop to run each detected language's version command in the project's box. Coop
+    /// gives the box no network, builds nothing and changes no file.
+    pub fn setup_check_tools(&mut self, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo {
+            return self.say("Simulated data. On this Mac it would run  coop init --check-tools --json", cx);
+        }
+        let Some(s) = self.setup.as_mut().filter(|s| !s.checking_tools) else { return };
+        (s.checking_tools, s.tools_error) = (true, None);
+        let (dir, opened) = (s.dir.clone(), s.opened);
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_executor().spawn(async move { setup::check_tools(&dir) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened) else { return };
+                s.checking_tools = false;
+                match done {
+                    Ok(check) => s.tool_check = Some(check),
+                    Err(why) => s.tools_error = Some(why),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Copies the section coop would add, for a file it will not edit.
+    pub fn copy_setup_instructions(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = self.setup.as_ref().and_then(|s| s.plan.as_ref()?.instructions.as_ref().map(|i| i.text.clone())) else { return };
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.say("Copied. Paste it into AGENTS.md where it fits your own text.", cx);
+    }
+
     pub fn setup_review(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.setup.as_mut() else { return };
         s.reviewing = !s.reviewing;
         if s.reviewing && s.open_file.is_none() {
             s.open_file = s.plan.as_ref().and_then(|p| p.files().find(|c| c.after.is_some()).map(|c| c.path.clone()));
         }
+        let opened = s.reviewing;
         cx.notify();
+        if opened {
+            // The files are laid out by the next frame. In a short window, or above an open
+            // console, they would otherwise open below the bottom edge.
+            cx.spawn(async move |this, cx| {
+                for _ in 0..5 {
+                    cx.background_executor().timer(Duration::from_millis(50)).await;
+                    if this.update(cx, |this, cx| this.setup_reveal_files(cx)).unwrap_or(true) {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+    }
+
+    /// Brings the top of the open file list to the top of the setup page, as far as the page
+    /// scrolls. False while the list is not laid out yet.
+    pub fn setup_reveal_files(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.setup.as_ref().is_some_and(|s| s.reviewing) {
+            return true;
+        }
+        let handle = self.scroll("setup-page").handle;
+        let (Some(files), Some(first)) = (handle.bounds_for_item(crate::views::setup::FILES_ITEM), handle.bounds_for_item(0)) else {
+            return false;
+        };
+        let y = (-(files.top() - first.top())).max(-handle.max_offset().y).min(px(0.));
+        handle.set_offset(point(handle.offset().x, y));
+        cx.notify();
+        true
     }
 
     pub fn setup_show_file(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -589,6 +810,7 @@ impl Shell {
                         // The repository exists now, so the choice is spent.
                         s.choices.git_init = false;
                         s.choices.pin_tools = false;
+                        s.choices.add_instructions = false;
                         this.setup_replan(cx);
                     }
                     Ok(Applied::Stale(plan)) => {
@@ -650,6 +872,14 @@ impl Shell {
     }
 
     /// Asks macOS to install Apple's command line tools, which include Git.
+    /// Fetches the rest of a shallow clone's history, in a console the person watches. The
+    /// person asked for it; setup never fetches by itself.
+    pub fn setup_fetch_history(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = self.setup.as_ref().map(|s| s.dir.clone()) else { return };
+        let argv = ["git", "fetch", "--unshallow"].map(String::from);
+        self.console("Fetch the full history", &dir, &argv, false, cx);
+    }
+
     pub fn setup_install_git(&mut self, cx: &mut Context<Self>) {
         match std::process::Command::new("/usr/bin/xcode-select").arg("--install").spawn() {
             Ok(_) => self.say("macOS is asking to install its developer tools, which include Git", cx),
@@ -730,6 +960,10 @@ impl Shell {
         }
         let dir = s.dir.clone();
         let started = self.start_console("Prepare the sandbox", &dir, &argv, false, cx);
+        // The build can change which tools the box has.
+        if let Some(s) = self.setup.as_mut() {
+            (s.tool_check, s.tools_error) = (None, None);
+        }
         if let (true, Some(console)) = (show, &started) {
             self.show_console(console.clone(), cx);
         }
@@ -737,6 +971,7 @@ impl Shell {
             s.prepare_started = true;
             s.prepare_failed = started.is_none();
             s.prepare = started;
+            s.prepare_cmd = argv;
         }
         cx.notify();
     }
@@ -748,7 +983,7 @@ impl Shell {
         }
     }
 
-    /// The project joins the list and opens on its tasks. An empty queue offers a first one.
+    /// The project joins the list and opens on its tasks.
     pub fn setup_finish(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.setup.take() else { return };
         // The builds this page ran are done with: a tab of one that worked closes with the page.
@@ -768,6 +1003,15 @@ impl Shell {
         self.live.poke.store(true, Ordering::Relaxed);
         self.set_scope(Some(s.name.clone()), None, cx);
         self.go(Page::Tasks, cx);
+        // A project that just got its first Coop files also gets the task that makes its own
+        // checks and its app run in the box. Nothing starts: the task's buttons start it.
+        if s.files_task() {
+            if self.mode == Mode::Demo {
+                self.say("Simulated: filed the setup task", cx);
+            } else {
+                self.run_quiet(s.dir.clone(), model::setup_task(), "Filed the setup task. It is in Todo.".into(), cx);
+            }
+        }
     }
 
     /// Leaves the setup page. Files already written stay; nothing else was changed.
@@ -781,26 +1025,6 @@ impl Shell {
         let Some(dir) = self.setup.as_ref().map(|s| s.dir.clone()) else { return };
         cx.write_to_clipboard(ClipboardItem::new_string(setup::agent_prompt(&dir)));
         self.say("Copied. Paste it to a coding agent you already use.", cx);
-    }
-
-    /// Opens the new task form with a small first task that suits any project: it changes one
-    /// file, shows the whole path from a task to a reviewed change, and leaves instructions
-    /// every later agent reads.
-    pub fn suggest_first_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.creating {
-            return;
-        }
-        self.start_task(window, cx);
-        let texts = [
-            "Describe how to build, test and run this project in AGENTS.md",
-            "Agents working here read AGENTS.md first. It does not yet say how this project is built, tested and run, so each agent has to work that out again.",
-            "AGENTS.md has a short section with the exact commands to install dependencies, build, run the tests and start the project, each checked by running it. Nothing else in the repository changes.",
-            "Read the README, the build files and the CI configuration. Run each command before writing it down, and say plainly which ones could not be run in the sandbox.",
-        ];
-        for (field, text) in self.create_inputs.clone().iter().zip(texts) {
-            field.update(cx, |i, cx| i.set_text(text, cx));
-        }
-        cx.notify();
     }
 
     /// Shows the simulated project in this window. The real sources idle while it is shown.
@@ -880,7 +1104,7 @@ impl Shell {
 }
 
 /// A path as a person writes it, with ~ for their home folder.
-fn tilde(path: &std::path::Path) -> String {
+pub fn tilde(path: &std::path::Path) -> String {
     let shown = path.display().to_string();
     match std::env::var("HOME") {
         Ok(home) if !home.is_empty() && shown.starts_with(&format!("{home}/")) => format!("~{}", &shown[home.len()..]),
@@ -890,4 +1114,53 @@ fn tilde(path: &std::path::Path) -> String {
 
 pub fn folder_name(path: &str) -> String {
     std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(line: &str) -> Vec<String> {
+        line.split(' ').map(String::from).collect()
+    }
+
+    fn setup(prepare: &str, image_built: Option<bool>) -> Setup {
+        let mut s = Setup::new(Plan::default(), Choices::default(), 1);
+        s.check = Some(Check { prepare: words(prepare), image_built, ..Check::default() });
+        s
+    }
+
+    #[test]
+    fn the_sandbox_is_ready_only_for_the_plan_the_last_check_saw() {
+        // A project with no Dockerfile: its images were there, so the line was green.
+        let mut s = setup("coop net setup", None);
+        s.images_ready = true;
+        s.built = Some(words("coop net setup"));
+        assert!(s.sandbox_ready());
+        // A language was pinned during setup: the plan now needs a build that never ran here.
+        // The watch says `images_ready` again at each check, and it is false for this plan.
+        s.check = Some(Check { prepare: words("coop build --egress filtered"), image_built: Some(false), ..Check::default() });
+        s.images_ready = false;
+        assert!(!s.sandbox_ready(), "an earlier preparation must not count for a changed plan");
+        // The build this page ran for the new plan ended well, and coop confirms it.
+        s.built = Some(words("coop build --egress filtered"));
+        assert!(!s.sandbox_ready(), "coop's own answer decides for a project with a Dockerfile");
+        s.check.as_mut().unwrap().image_built = Some(true);
+        assert!(s.sandbox_ready());
+    }
+
+    #[test]
+    fn a_failed_or_unconfirmed_build_is_never_ready() {
+        let mut s = setup("coop net setup", None);
+        s.images_ready = true;
+        s.prepare_failed = true;
+        assert!(!s.sandbox_ready());
+        s.prepare_failed = false;
+        s.confirming = true;
+        assert!(!s.sandbox_ready());
+        // With no check at all nothing is known.
+        s.confirming = false;
+        s.check = None;
+        assert!(!s.sandbox_ready());
+    }
 }

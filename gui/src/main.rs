@@ -10,6 +10,7 @@ mod controls;
 mod demo;
 mod files;
 mod history;
+mod housekeeping;
 mod input;
 mod live;
 mod markdown;
@@ -572,7 +573,10 @@ fn main() {
     let demo = Arc::new(Shared::default());
     match args.mode {
         Mode::Demo => demo::spawn_once(demo.clone()),
-        Mode::Live => live::spawn(live.clone(), args.projects.clone()),
+        Mode::Live => {
+            live::spawn(live.clone(), args.projects.clone());
+            housekeeping::daily();
+        }
     }
 
     application().with_assets(theme::Assets).run(move |cx: &mut App| {
@@ -771,11 +775,18 @@ fn main() {
                 let _ = window.update(cx, |shell, _, cx| shell.open_first_blocked(cx));
                 cx.background_executor().timer(Duration::from_millis(400)).await;
             }
-            // COOP_GUI_SETUP shows one stage of a first launch: welcome, first, stopped, connect, review, prepare, ready or add.
+            // COOP_GUI_SETUP shows one stage of a first launch: welcome, first, stopped, connect, review, look, prepare, ready or add.
             #[cfg(feature = "shots")]
             if let Ok(stage) = std::env::var("COOP_GUI_SETUP") {
-                let _ = window.update(cx, |shell, _, cx| shell.stage_setup(&stage, cx));
+                // "look" is the review stage reached by pressing Look at the files.
+                let _ = window.update(cx, |shell, _, cx| shell.stage_setup(if stage == "look" { "review" } else { &stage }, cx));
                 cx.background_executor().timer(Duration::from_millis(400)).await;
+                if stage == "look" {
+                    for _ in 0..2 {
+                        let _ = window.update(cx, |shell, _, cx| shell.setup_review(cx));
+                        cx.background_executor().timer(Duration::from_millis(100)).await;
+                    }
+                }
             }
             // COOP_GUI_TASKS sets up the Tasks page for a shot: "group=project,backlog,new,open=<title part>".
             if let Ok(spec) = std::env::var("COOP_GUI_TASKS") {
@@ -920,10 +931,60 @@ fn main() {
                                 shell.review_note.update(cx, |input, cx| input.set_text(note, cx));
                                 shell.run_menu = Some("review");
                             }
+                            // One of coop's status problems, as the Overview words it.
+                            ("problem", text) => shell.shared().update(|w| w.notes.push(live::plain_problem("soak", text))),
+                            // "conflict=<project>/<fork>": that fork's reviewed commits conflict
+                            // with the project branch.
+                            ("conflict", at) => {
+                                let (project, fork) = at.split_once('/').unwrap_or((at, ""));
+                                shell.shared().update(|w| {
+                                    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+                                    if let Some(f) = p.forks.iter_mut().find(|f| f.name == fork) {
+                                        (f.state, f.running, f.detached) = ("conflict".into(), false, false);
+                                    }
+                                });
+                            }
+                            // "host=<project>:build|approve|continue": the project's first todo
+                            // task waits for the host, with that step still to do.
+                            ("host", at) => {
+                                let (project, step) = at.split_once(':').unwrap_or((at, "continue"));
+                                shell.shared().update(|w| {
+                                    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+                                    let reason = "The checks need Go 1.27 and a Postgres rule: build the box and approve the rules";
+                                    if let Some(t) = p.tasks.iter_mut().find(|t| t.state == model::TaskState::Todo) {
+                                        t.more.needs_host = Some(reason.into());
+                                    }
+                                    p.box_build = (step == "build").then(|| model::BoxBuild {
+                                        reason: "The box Dockerfile changed since the box was built.".into(),
+                                        command: ["coop", "build", "--egress", "filtered"].map(String::from).to_vec(),
+                                        refused: false,
+                                    });
+                                    let policy = p.policy.get_or_insert_with(Default::default);
+                                    policy.pending = (step != "continue").then(model::Pending::default);
+                                });
+                            }
+                            // The question before a fork starts in a project whose setup files
+                            // are not committed.
+                            ("ask-fork", project) => shell.stage_fork_ask(project),
+                            // No project has a task yet, as right after a first setup.
+                            ("empty", _) => shell.shared().update(|w| {
+                                for p in w.projects.iter_mut() {
+                                    (p.tasks, p.counts) = (Vec::new().into(), [0; 4]);
+                                }
+                            }),
+                            // Two files a service of the project needs are not on this Mac.
+                            ("missing", project) => shell.shared().update(|w| {
+                                let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+                                let policy = p.policy.get_or_insert_with(Default::default);
+                                let file = |name: &str| ("keycloak".to_string(), format!("dev/certs/{name}"));
+                                policy.missing_files = vec![file("tls.crt"), file("tls.key")];
+                                let needs = live::missing_file_needs(project, policy);
+                                w.needs.splice(0..0, needs);
+                            }),
                             ("approval", project) => shell.open_approval(project, cx),
                             ("blocked", at) => {
                                 let (project, host) = at.split_once(':').unwrap_or((at, ""));
-                                shell.open_blocked(project, host, cx)
+                                shell.open_blocked(project, host, None, cx)
                             }
                             // The panel as it is before coop approve has printed anything.
                             ("approval-wait", project) => {
@@ -1214,6 +1275,18 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         println!("     markdown: {}", wrong.join(", "));
     }
     check("markdown is cut into the right blocks", wrong.is_empty());
+
+    // A fork whose reviewed round is a rebase says so on its Review page, and its earlier notes are
+    // marked; a fork that was never rebased shows no such lines.
+    let rounds = window
+        .update(cx, |s, _, _| {
+            let world = s.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            let read = |fork: &str| model::parse_review(&demo::review_text(&world, "atlas-api", fork));
+            let (rebased, plain) = (read("quota"), read("search"));
+            (rebased.reviewed.len(), rebased.notes.iter().filter(|n| n.contains("before the rebase")).count(), plain.reviewed.len())
+        })
+        .unwrap_or((0, 0, 9));
+    check("a rebased fork's review names the round that passed and marks the notes written before it", rounds == (4, 1, 0));
     // The timeline's history is read from coop's own record of each loop stage.
     for (what, passed) in history::selfcheck() {
         check(what, passed);
@@ -1584,17 +1657,34 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         "a comma in the label field adds the label, in the form a header holds",
         labels_of(cx, "Store API keys hashed").contains(&"needs-design".to_string()),
     );
+    let held = |cx: &mut gpui::AsyncApp, words: &str| {
+        window.update(cx, |shell, _, cx| shell.doc_reader_texts(cx).iter().any(|text| text.contains(words))).unwrap_or(false)
+    };
+    // An invisible window draws only when asked, and a frame is what makes the fields.
+    let draw = |cx: &mut gpui::AsyncApp| {
+        let _ = cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx));
+    };
+    draw(cx);
+    check("an open decision's text is held by fields it can be selected and copied from", held(cx, "A hashed key cannot be shown again"));
     let _ = window.update(cx, |shell, _, cx| {
         shell.label_input.update(cx, |i, cx| i.set_text("half", cx));
         shell.open_task_titled("Lock a closed", cx);
     });
     let left = window.update(cx, |shell, _, cx| shell.label_input.read(cx).text()).unwrap_or_default();
     check("opening another task empties the label field", left.is_empty());
+    cx.background_executor().timer(Duration::from_millis(200)).await;
+    draw(cx);
+    check(
+        "a task's description is held by such fields, and the task shown before has none left",
+        held(cx, "does not do this today") && !held(cx, "A hashed key cannot be shown again"),
+    );
     let _ = window.update(cx, |shell, _, cx| {
         shell.put_label("billing".into(), cx);
         shell.remove_label("billing", cx);
         shell.close_task(cx);
     });
+    let kept = window.update(cx, |shell, _, cx| shell.doc_reader_texts(cx).len()).unwrap_or(1);
+    check("closing the task drops the fields that held its text", kept == 0);
     check("a label taken off a task is gone", !labels_of(cx, "Lock a closed").contains(&"billing".to_string()));
     key(cx, "cmd-1");
     click(cx, 100.0, 424.0);
@@ -2005,6 +2095,41 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     send(cx, Vec::new());
     let field = window.update(cx, |shell, _, cx| shell.answer_input.read(cx).text()).unwrap_or_default();
     check("typing lands in the answer field", field == "B");
+    // The card offers the question's options and its recommendation. A press fills the field
+    // with the whole text and sends nothing.
+    let offered = window.update(cx, |shell, _, _| shell.open_choices()).unwrap_or_default();
+    check(
+        "a blocked task with one question offers its options, and marks the one its recommendation names",
+        offered.options.len() == 3 && offered.recommended == "A" && !offered.recommendation.is_empty(),
+    );
+    let _ = window.update(cx, |shell, window, cx| {
+        // An option nobody lettered, as most decisions written before coop lettered them have.
+        let open = shell.task.clone();
+        shell.shared().update(|w| {
+            let project = open.as_ref().and_then(|(p, _)| w.projects.iter_mut().find(|x| x.name == *p));
+            let task = project.and_then(|p| p.tasks.iter_mut().find(|t| open.as_ref().is_some_and(|(_, id)| t.id == *id)));
+            if let Some(d) = task.and_then(|t| t.more.decision.as_mut()) {
+                let d = std::sync::Arc::make_mut(d);
+                d.options = vec!["Yes, drop the button: a lost key is replaced.".into(), "No: keep encrypting.".into()];
+                (d.recommendation, d.recommended) = ("Drop it. It is the smallest change.".into(), String::new());
+            }
+        });
+        let offered = shell.open_choices();
+        shell.use_as_answer(&offered.recommendation, window, cx);
+    });
+    let field = window.update(cx, |shell, _, cx| shell.answer_input.read(cx).text()).unwrap_or_default();
+    check("Use recommendation puts the whole recommendation in the answer field", field == "Drop it. It is the smallest change.");
+    check("filling the field sends nothing", blocked(cx) == before_answer);
+    let _ = window.update(cx, |shell, window, cx| {
+        let offered = shell.open_choices();
+        shell.use_as_answer(&offered.options[0], window, cx);
+    });
+    send(cx, Vec::new());
+    let field = window.update(cx, |shell, _, cx| shell.answer_input.read(cx).text()).unwrap_or_default();
+    check(
+        "pressing an option that has no letter puts its whole text in the answer field",
+        field == "Yes, drop the button: a lost key is replaced.",
+    );
     send(
         cx,
         vec![PlatformInput::KeyDown(KeyDownEvent {
@@ -2058,7 +2183,10 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     snap(cx, "needs");
     click(cx, 790.0, 292.0 + 62.0 * row as f32);
     let opened = window
-        .update(cx, |shell, _, _| (shell.page, shell.blocked.clone(), shell.blocked_info.as_ref().is_some_and(|(_, _, b)| b.fix.is_some())))
+        .update(cx, |shell, _, _| {
+            let said = shell.blocked_info.as_ref().is_some_and(|(_, _, b)| b.fix.is_some() && !b.how.is_empty());
+            (shell.page, shell.blocked.clone(), said && shell.blocked_fork.is_none())
+        })
         .ok();
     check(
         "the blocked-host button opens the host and its rule beside the Network page",
@@ -2308,6 +2436,26 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             (other, elsewhere, in_use, back)
         })
         .unwrap_or_default();
+    // With only Codex signed in, a place nobody picked in shows and starts Codex, not the
+    // built-in Claude. With no account read yet the built-in one stays.
+    let started = window
+        .update(cx, |shell, _, _| {
+            shell.signed_in_for_check(&[]);
+            let unread = shell.pick_of(2, "/tmp/c").0;
+            shell.signed_in_for_check(&["codex"]);
+            let shown = shell.pick_of(2, "/tmp/c").0;
+            shell.use_picks(4, "/tmp/c");
+            let starts = shell.run_spec();
+            shell.use_picks(0, "/tmp/a");
+            (unread, shown, starts)
+        })
+        .unwrap_or_default();
+    // What starts may carry the model and effort last used with that agent, as "codex:model".
+    let codex = |spec: &str| spec == "codex" || spec.starts_with("codex:");
+    check(
+        "with only one agent signed in, every place shows and starts that agent",
+        started.0 == "claude" && started.1 == "codex" && codex(&started.2),
+    );
     check(
         "a pick made in one place does not change another's, and comes back",
         kept.0.as_deref() != Some("model-for-tasks")
@@ -2322,10 +2470,27 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         let mut found = None;
         shell.shared().update(|w| {
             if let Some(t) = w.projects.iter_mut().find(|p| p.name == "orbit-web").and_then(|p| p.tasks.iter_mut().find(|t| t.title.starts_with("Pick the date library"))) {
-                let ask = |number: usize, question: &str, answered: bool| model::Question { number, question: question.into(), why: "Because.".into(), options: vec!["A. One".into(), "B. Two".into()], recommendation: String::new(), answered, answer: if answered { "A".into() } else { String::new() } };
+                let ask = |number: usize, question: &str, answered: bool| model::Question {
+                    number,
+                    question: question.into(),
+                    why: "Because.".into(),
+                    options: vec!["A. One".into(), "B. Two".into()],
+                    answered,
+                    answer: if answered { "A".into() } else { String::new() },
+                    ..Default::default()
+                };
                 let all = vec![ask(1, "First?", true), ask(2, "Second?", false), ask(3, "Third?", false)];
                 t.state = model::TaskState::Blocked;
-                t.more.decision = Some(std::sync::Arc::new(model::OpenDecision { number: Some(2), question: "Second?".into(), why: "Because.".into(), total: 3, answered: 1, body: all[1].body(), all }));
+                t.more.decision = Some(std::sync::Arc::new(model::OpenDecision {
+                    number: Some(2),
+                    question: "Second?".into(),
+                    why: "Because.".into(),
+                    total: 3,
+                    answered: 1,
+                    body: all[1].body(),
+                    all,
+                    ..Default::default()
+                }));
                 if let Some(docs) = t.docs.as_mut() {
                     docs.decision = "# Second?".into();
                 }
@@ -2380,6 +2545,54 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         order
     }).ok().flatten();
     check("a queued task dropped on the first one in the timeline goes first in the queue", moved == Some((true, true)));
+    // The timeline: queued tasks that wait on nothing start together, and a dependent after its dependency.
+    let (was_page, was_scope) =
+        window.update(cx, |shell, _, _| (shell.page, shell.scope.clone())).unwrap_or((Page::Tasks, Default::default()));
+    let picked = window.update(cx, |shell, _, cx| {
+        shell.page = Page::Tasks;
+        shell.scope = Default::default();
+        shell.task_group = model::TaskGroup::Timeline;
+        (shell.timeline_scale, shell.timeline_pan) = (1.0, 0.0);
+        let mut picked = None;
+        shell.shared().update(|w| {
+            let Some(p) = w.projects.iter_mut().find(|p| p.name == "atlas-api") else { return };
+            let todo = |t: &&model::Task| t.state == model::TaskState::Todo && t.more.needs_host.is_none() && t.more.not_before.is_none();
+            // One that waits on nothing, and one freed from the task under way that another waits on.
+            let Some(free) = p.tasks.iter().filter(todo).find(|t| t.more.waits_on.is_none()).map(|t| t.id.clone()) else { return };
+            let Some((after, freed)) = p.tasks.iter().filter(todo).find_map(|t| {
+                let on = t.more.waits_on.clone()?;
+                p.tasks.iter().filter(todo).any(|o| o.id == on && o.more.waits_on.is_some()).then(|| (t.id.clone(), on))
+            }) else {
+                return;
+            };
+            let Some(t) = p.tasks.iter_mut().find(|t| t.id == freed) else { return };
+            picked = Some((free, freed, after, t.more.waits_on.take()));
+        });
+        cx.notify();
+        picked
+    }).ok().flatten();
+    cx.background_executor().timer(Duration::from_millis(400)).await;
+    send(cx, vec![]);
+    let starts = window.update(cx, |shell, _, cx| {
+        let (free, freed, after, on) = picked.clone()?;
+        let starts = shell.timeline_starts.borrow().clone();
+        let at = |id: &str| starts.get(&("atlas-api".to_string(), id.to_string())).copied();
+        shell.shared().update(|w| {
+            let p = w.projects.iter_mut().find(|p| p.name == "atlas-api");
+            if let Some(t) = p.and_then(|p| p.tasks.iter_mut().find(|t| t.id == freed)) {
+                t.more.waits_on = on.clone();
+            }
+        });
+        (shell.page, shell.scope, shell.task_group) = (was_page, was_scope.clone(), model::TaskGroup::State);
+        cx.notify();
+        Some((at(&free)?, at(&freed)?, at(&after)?))
+    }).ok().flatten();
+    check(
+        "queued tasks that wait on nothing start at the same place on the timeline",
+        starts.is_some_and(|(free, freed, _)| free == freed),
+    );
+    check("a queued task that waits on another starts after that one's bar", starts.is_some_and(|(_, freed, after)| after > freed + 46.));
+    if !starts.is_some_and(|(free, freed, after)| free == freed && after > freed + 46.) { println!("      {picked:?} {starts:?}"); }
     // Moving through time keeps the open task's row where it is on screen.
     let (page, scope) = window.update(cx, |shell, _, _| (shell.page, shell.scope.clone())).unwrap_or((Page::Tasks, Default::default()));
     let open = window.update(cx, |shell, _, cx| {
@@ -2470,6 +2683,106 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     }).unwrap_or(false);
     check("an open finished task keeps its row when the timeline moves far from its dates", stays && still);
     if !steady { println!("      {row_was:?} {row_now:?}"); }
+    // A commit mark's tooltip is a card that lists what the commit changed.
+    let ready = window.update(cx, |shell, _, cx| {
+        (shell.page, shell.scope, shell.task_group) = (Page::Tasks, Default::default(), model::TaskGroup::Timeline);
+        (shell.timeline_scale, shell.timeline_pan) = (1.0, 0.0);
+        shell.commit_card.replace(None);
+        cx.notify();
+    });
+    send(cx, vec![]);
+    // A commit written well before it reached main: a ring, a line and a filled mark.
+    let waited = |m: &&(usize, Option<f32>, Option<f32>, bool)| m.1.is_some_and(|x| x > 0.) && m.2.is_some();
+    // Scrolled so the first such commit's row is in view.
+    let _ = window.update(cx, |shell, _, cx| {
+        let first = shell.timeline_marks.borrow().iter().find(waited).copied();
+        if let Some((row, ..)) = first {
+            shell.scroll("timeline").handle.set_offset(point(px(0.), px(-(row as f32 * 36. - 200.).max(0.))));
+        }
+        cx.notify();
+    });
+    send(cx, vec![]);
+    let at = window.update(cx, |shell, _, _| {
+        let (rows, area) = (shell.scroll("timeline").handle, shell.timeline_box.get());
+        let (row, x, ..) = shell.timeline_marks.borrow().iter().find(waited).copied()?;
+        Some(point(area.origin.x + px(x?), rows.bounds().origin.y + rows.offset().y + px(row as f32 * 36. + 18.)))
+    }).ok().flatten();
+    if let Some(position) = at {
+        send(cx, vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() })]);
+        cx.background_executor().timer(Duration::from_millis(900)).await;
+        send(cx, vec![]);
+    }
+    snap(cx, "commit-tip");
+    let card = window.update(cx, |shell, _, _| shell.commit_card.borrow().clone()).ok().flatten();
+    let alone = window.update(cx, |shell, _, _| shell.timeline_marks.borrow().iter().any(|m| m.1.is_some() && m.2.is_none()));
+    let alone = alone.unwrap_or(false);
+    // A fork's commit that has not landed: a ring alone, whose tooltip names the fork.
+    let in_fork = |m: &&(usize, Option<f32>, Option<f32>, bool)| m.3 && m.1.is_none() && m.2.is_some_and(|x| x > 0.);
+    let _ = window.update(cx, |shell, _, cx| {
+        let first = shell.timeline_marks.borrow().iter().find(in_fork).copied();
+        if let Some((row, ..)) = first {
+            shell.scroll("timeline").handle.set_offset(point(px(0.), px(-(row as f32 * 36. - 200.).max(0.))));
+        }
+        cx.notify();
+    });
+    send(cx, vec![]);
+    let ring = window.update(cx, |shell, _, _| {
+        let (rows, area) = (shell.scroll("timeline").handle, shell.timeline_box.get());
+        let (row, _, x, _) = shell.timeline_marks.borrow().iter().find(in_fork).copied()?;
+        Some(point(area.origin.x + px(x?), rows.bounds().origin.y + rows.offset().y + px(row as f32 * 36. + 18.)))
+    }).ok().flatten();
+    if let Some(position) = ring {
+        send(cx, vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() })]);
+        cx.background_executor().timer(Duration::from_millis(900)).await;
+        send(cx, vec![]);
+    }
+    snap(cx, "fork-commit-tip");
+    let waits = window.update(cx, |shell, _, _| shell.commit_card.borrow().clone()).ok().flatten();
+    // The demo's two releases, hours apart, are two lines under one label in their project's header row.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.scroll("timeline").handle.set_offset(point(px(0.), px(0.)));
+        shell.release_card.replace(None);
+        cx.notify();
+    });
+    send(cx, vec![]);
+    let label = window.update(cx, |shell, _, _| {
+        let (rows, area) = (shell.scroll("timeline").handle, shell.timeline_box.get());
+        let (row, x, ..) = shell.timeline_releases.borrow().first().cloned()?;
+        Some(point(area.origin.x + px(x + 14.), rows.bounds().origin.y + rows.offset().y + px(row as f32 * 36. + 18.)))
+    }).ok().flatten();
+    if let Some(position) = label {
+        send(cx, vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() })]);
+        cx.background_executor().timer(Duration::from_millis(900)).await;
+        send(cx, vec![]);
+    }
+    snap(cx, "release-tip");
+    let merged = window.update(cx, |shell, _, _| shell.timeline_releases.borrow().iter().any(|r| r.2 == "v2.3.0" && r.3 == 1));
+    let released = window.update(cx, |shell, _, _| shell.release_card.borrow().clone()).ok().flatten();
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.task_group = model::TaskGroup::State;
+        (shell.page, shell.scope) = (page, scope.clone());
+        cx.notify();
+    });
+    check(
+        "a commit mark's tooltip says how many files the commit changed and which",
+        ready.is_ok() && card.as_ref().is_some_and(|c| c.files.as_deref().is_some_and(|f| f.contains(" file")) && !c.rows.is_empty()),
+    );
+    if card.is_none() { println!("      at {at:?}"); }
+    check(
+        "a commit that waited to land has a ring, a line and a filled mark and says since when; one committed on main a mark alone",
+        alone && card.as_ref().is_some_and(|c| c.shipped.first().is_some_and(|s| s.starts_with("On main since "))),
+    );
+    check(
+        "a fork's commit that has not landed is a ring whose tooltip names the fork",
+        waits.as_ref().is_some_and(|c| c.shipped.first().is_some_and(|s| s.starts_with("In fork ") && s.ends_with(", not landed"))),
+    );
+    if waits.is_none() { println!("      at {ring:?}"); }
+    check(
+        "close releases are lines under one label whose tooltip lists each tag, newest first",
+        merged.unwrap_or(false)
+            && released.as_ref().is_some_and(|l| l.len() == 2 && l[0].starts_with("v2.3.0 · ") && l[1].starts_with("v2.2.1 · ")),
+    );
+    if released.is_none() { println!("      at {label:?}"); }
     // A reply written under an agent's note goes out with the next message to that agent.
     let _ = window.update(cx, |shell, _, cx| {
         shell.show_agent("atlas-api", cx);
@@ -3078,7 +3391,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     let panels = window
         .update(cx, |s, _, cx| {
             s.open_record("atlas-api", "previous", cx);
-            s.open_blocked("orbit-web", "example.invalid", cx);
+            s.open_blocked("orbit-web", "example.invalid", None, cx);
             let blocked = s.record.is_none() && s.blocked.is_some();
             s.open_approval("atlas-api", cx);
             let approval = s.blocked.is_none() && s.approval.is_some() && s.record.is_none();
@@ -3618,6 +3931,97 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             })
             .unwrap_or((false, false, None))
     };
+    // A project that kept its own AGENTS.md gets the offer to add Coop's instructions, and the
+    // change is among the files to read once the person asked for it.
+    let offer = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |s, _, _| {
+                let setup = s.setup.as_ref()?;
+                let plan = setup.plan.as_ref()?;
+                let change = plan.files().any(|c| c.path == "AGENTS.md" && c.changes);
+                Some((plan.instructions.as_ref()?.available, setup.choices.add_instructions, change, setup.open_file.clone()))
+            })
+            .ok()
+            .flatten()
+    };
+    stage(cx, "instructions");
+    let offered = offer(cx);
+    stage(cx, "instructions-added");
+    let asked = offer(cx);
+    send(cx, vec![]);
+    snap(cx, "setup-instructions-added");
+    check(
+        "a kept AGENTS.md gets the offer of Coop's instructions, and the change shows once asked for",
+        offered == Some((true, false, false, Some(".agent/claude/hooks/commit-gate.sh".into())))
+            && asked == Some((true, true, true, Some("AGENTS.md".into()))),
+    );
+    // A project whose setup files are not in the last commit lists them, and a saved tool check
+    // that found a tool missing says so.
+    let rows = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |s, _, _| {
+                let plan = s.setup.as_ref()?.plan.as_ref()?;
+                Some((plan.uncommitted.len(), plan.tool_check.as_ref().map(|c| (c.ok, c.tools.len()))))
+            })
+            .ok()
+            .flatten()
+    };
+    stage(cx, "uncommitted");
+    let uncommitted = rows(cx);
+    send(cx, vec![]);
+    snap(cx, "setup-uncommitted");
+    stage(cx, "tools-missing");
+    let missing = rows(cx);
+    send(cx, vec![]);
+    snap(cx, "setup-tools-missing");
+    check(
+        "the setup page lists the setup files that are not committed, and a tool the box lacks",
+        uncommitted == Some((5, None)) && missing == Some((0, Some((false, 2)))),
+    );
+    // A fork in conflict is held from merging with words that name the rebase, and an isolated
+    // one, which cannot rebase, keeps the plain words.
+    let conflict = model::Fork { state: "conflict".into(), ..model::Fork::default() };
+    let isolated = model::Fork { isolated: true, ..conflict.clone() };
+    check(
+        "a conflicting fork's hold names the rebase, and an isolated fork's does not",
+        conflict.merge_hold().is_some_and(|why| why.contains("Rebase the fork"))
+            && isolated.merge_hold().is_some_and(|why| !why.contains("Rebase")),
+    );
+    // The question before a fork starts covers the window, and Escape closes it with no start.
+    stage(cx, "ready");
+    let asked = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.fork_ask.as_ref().map(|a| a.files.len())).ok().flatten();
+    let _ = window.update(cx, |s, _, cx| {
+        s.stage_fork_ask("atlas-api");
+        cx.notify();
+    });
+    send(cx, vec![]);
+    snap(cx, "fork-ask");
+    let open = asked(cx);
+    key(cx, "escape");
+    check("a fork start in a project with uncommitted setup files asks first, and Escape cancels", open == Some(5) && asked(cx).is_none());
+    // The setup task is filed for a project that got its first Coop files on this page, and
+    // for no other: not before the files are written, and not for a project that had them.
+    let files_task = |cx: &mut gpui::AsyncApp, written: bool| {
+        window
+            .update(cx, |s, _, _| {
+                let setup = s.setup.as_mut()?;
+                if written {
+                    setup.plan.as_mut()?.initialized = true;
+                }
+                Some(setup.files_task())
+            })
+            .ok()
+            .flatten()
+    };
+    stage(cx, "review");
+    let before_writing = files_task(cx, false);
+    let after_writing = files_task(cx, true);
+    stage(cx, "ready");
+    let had_files = files_task(cx, false);
+    check(
+        "finishing a first setup files the setup task, and a project that had Coop files gets none",
+        (before_writing, after_writing, had_files) == (Some(false), Some(true), Some(false)),
+    );
     let welcome = stage(cx, "welcome");
     send(cx, vec![]);
     snap(cx, "welcome");
@@ -3654,6 +4058,24 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         println!("setup review: stage {review:?}, shown {shown:?}, hidden {hidden:?}");
     }
     check("the files setup writes are shown with their content before they are written", review.2 == Some(onboard::Step::Write) && shown == Some((true, true)) && hidden == Some(false));
+    // Pressed, not staged: the page moves down to the files, which open below the bottom edge.
+    let _ = window.update(cx, |s, _, cx| s.setup_review(cx));
+    // This window draws only when asked, and the page moves once the files are laid out.
+    send(cx, vec![]);
+    cx.background_executor().timer(Duration::from_millis(400)).await;
+    send(cx, vec![]);
+    let moved = window.update(cx, |s, _, cx| {
+        let handle = s.scroll("setup-page").handle;
+        let at = (f32::from(handle.offset().y), f32::from(handle.max_offset().y), s.setup.as_ref().map(|s| s.reviewing));
+        handle.set_offset(Default::default());
+        s.setup_review(cx);
+        at
+    }).ok();
+    if !moved.is_some_and(|(y, max, open)| open == Some(true) && max > 0.0 && y < 0.0) { println!("      {moved:?}"); }
+    check(
+        "Look at the files brings the file list into view",
+        moved.is_some_and(|(y, max, open)| open == Some(true) && max > 0.0 && y < 0.0),
+    );
     let prepare = stage(cx, "prepare");
     let ready = stage(cx, "ready");
     send(cx, vec![]);

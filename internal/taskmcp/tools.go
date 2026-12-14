@@ -52,7 +52,7 @@ var toolTable = []tool{
 	},
 	{
 		name:        "tasks_get",
-		description: "Read one task: its task.md, state.md, log.md, and decision.md (when present), plus its folder path for tmp/ and artifacts/.",
+		description: "Read one task: its task.md, state.md, log.md, and decision.md (when present), plus its folder path for tmp/ and artifacts/. " + tasks.TaskFolderLinksRule,
 		schema:      object(map[string]any{"id": idProp()}, "id"),
 		run:         (*Server).get,
 	},
@@ -106,13 +106,13 @@ var toolTable = []tool{
 	},
 	{
 		name:        "tasks_block",
-		description: "Park the task in 50_blocked/ on a one-way-door decision a human must make, writing its decision.md (question, why it is blocked, options, your recommendation). For several independent decisions, call it once per question: each call on the blocked task adds its question to decision.md, the same question again changes nothing, and the task returns to 00_todo/ only once a human answers every one. Write plain text: Markdown heading lines and HTML comments are refused. Refused when another live process holds the task.",
+		description: "Park the task in 50_blocked/ on a one-way-door decision a human must make, writing its decision.md (question, why it is blocked, options, your recommendation). Coop letters the options in the order you give them (A, B, C), and the recommendation must start with the letter of the option you choose; one that names no option is refused and nothing moves. For several independent decisions, call it once per question: each call on the blocked task adds its question to decision.md, the same question again changes nothing, and the task returns to 00_todo/ only once a human answers every one. Write plain text: Markdown heading lines and HTML comments are refused. Refused when another live process holds the task.",
 		schema: object(map[string]any{
 			"id":             idProp(),
 			"question":       textProp("The question for the human, in plain words, on one line.", false, lineLimit),
 			"why":            textProp("What happened, and why the task cannot go on without an answer.", true, blockLimit),
-			"options":        array(textProp("One option: A — <name>: <consequence>.", false, lineLimit), "1 to 64 options."),
-			"recommendation": textProp("The option best for the product in the long term, and why.", true, blockLimit),
+			"options":        array(textProp("One option, written as <short name>: <consequence>. Leave the letter out: Coop adds it.", false, lineLimit), "1 to 64 options, in the order Coop letters them: the first is A, the second B."),
+			"recommendation": textProp("The letter of the option best for the product in the long term, then why: \"B. <why>\". The letter is the option's place in options, A first.", true, blockLimit),
 		}, "id", "question", "why", "options", "recommendation"),
 		run: (*Server).block,
 	},
@@ -789,7 +789,7 @@ func (s *Server) updateState(_ context.Context, args json.RawMessage) *toolResul
 		return r
 	}
 	if in.NeedsHost.present {
-		return textResult(fmt.Sprintf("%s needs a host session: %s — stop working this task now. Resume the task in a host session, then remove needs_host from task.md when it can run in a box again", loc.item.ID, strings.TrimSpace(in.NeedsHost.value)))
+		return textResult(fmt.Sprintf("%s needs a host session: %s — stop working this task now. A person continues it in a host session, then runs coop tasks resume on the host when it can run in a box again", loc.item.ID, strings.TrimSpace(in.NeedsHost.value)))
 	}
 	return textResult(fmt.Sprintf("state.md of %s updated", loc.item.ID))
 }
@@ -1005,8 +1005,9 @@ func (s *Server) block(_ context.Context, args json.RawMessage) *toolResult {
 		return refusal(fmt.Sprintf("%s is already done — a shipped task is not blocked from the box; a human reopens it with `coop tasks block`", loc.item.ID))
 	}
 	decision := tasks.Decision{Question: in.Question, Why: in.Why, Options: in.Options, Recommendation: in.Recommendation}
-	// Before anything moves: text that would forge the human's answer is refused, not parked.
-	if err := tasks.CheckDecision(decision); err != nil {
+	// Before anything moves: text that would forge the human's answer, or a recommendation that
+	// names none of the options, is refused, not parked.
+	if err := tasks.CheckDecisionRequest(decision); err != nil {
 		return refusal(err.Error())
 	}
 	if loc.item.ID != s.authority.Assigned {

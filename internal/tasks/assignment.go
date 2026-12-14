@@ -44,6 +44,13 @@ type ForkAssignment struct {
 	Owner         ForkTaskOwner
 	Lease         *TaskLease
 	Outcome       ForkAssignmentOutcome
+	// ProjectTaskCopied says the resume copied the project's edited task.md into the fork's copy.
+	ProjectTaskCopied bool
+	// TaskCopiesDiffer holds the hand-backs AssignForkTask finished first, a blocked task's or a
+	// candidate rework's, that kept the project's task.md over a change in the fork's copy
+	// (ProjectionResult.TaskCopiesDiffer). It is set with an error too: those hand-backs are not
+	// made again.
+	TaskCopiesDiffer []ProjectionResult
 }
 
 func projectionPath(workspace string, fork forkspace.Identity, assignmentID string) string {
@@ -179,6 +186,13 @@ func onlyChosenTasks(candidates []QueuedTask, ids []string) []QueuedTask {
 // lease is held only while the caller materializes/reconciles the projection; model and Git work
 // happen later under the durable owner record, never under this flock.
 func AssignForkTask(hosts []string, request ForkAssignmentRequest) (ForkAssignment, error) {
+	var differ []ProjectionResult
+	assignment, err := assignForkTask(hosts, request, &differ)
+	assignment.TaskCopiesDiffer = differ
+	return assignment, err
+}
+
+func assignForkTask(hosts []string, request ForkAssignmentRequest, differ *[]ProjectionResult) (ForkAssignment, error) {
 	if err := validateForkAssignmentRequest(request); err != nil {
 		return ForkAssignment{}, err
 	}
@@ -201,7 +215,9 @@ func AssignForkTask(hosts []string, request ForkAssignmentRequest) (ForkAssignme
 	if err := recoverForkAssignmentIndexes(request.AuthorityRepo, request.Fork); err != nil {
 		return ForkAssignment{}, err
 	}
-	if err := recoverForkBlockingAssignmentsLocked(request.AuthorityRepo, request.Fork); err != nil {
+	recovered, err := recoverForkBlockingAssignmentsLocked(request.AuthorityRepo, request.Fork)
+	*differ = append(*differ, recovered...)
+	if err != nil {
 		return ForkAssignment{}, err
 	}
 	// A queue that cannot be read stops the fork even when the check below closes this generation:
@@ -224,7 +240,7 @@ func AssignForkTask(hosts []string, request ForkAssignmentRequest) (ForkAssignme
 		if state.manifest.Phase != forkCandidateReworking {
 			return ForkAssignment{Outcome: ForkAssignmentExecutorDrained}, nil
 		}
-		if err := replayForkCandidateReworkLocked(request.AuthorityRepo, state.manifest); err != nil {
+		if err := replayForkCandidateReworkLocked(request.AuthorityRepo, state.manifest, differ); err != nil {
 			return ForkAssignment{}, err
 		}
 		rework = make(map[string]bool)
@@ -367,9 +383,11 @@ func AssignForkTask(hosts []string, request ForkAssignmentRequest) (ForkAssignme
 				}
 				selected := ForkAssignment{AuthorityRepo: request.AuthorityRepo, Task: QueuedTask{Root: candidate.Root, Item: current},
 					Owner: owner, Lease: lease, Outcome: ForkAssignmentSelected}
-				if err := MaterializeForkProjection(selected); err != nil {
+				copied, err := materializeForkProjection(selected)
+				if err != nil {
 					return ForkAssignment{}, errors.Join(err, lease.Release())
 				}
+				selected.ProjectTaskCopied = copied
 				return selected, nil
 			}
 
@@ -436,12 +454,14 @@ func AssignForkTask(hosts []string, request ForkAssignmentRequest) (ForkAssignme
 // recoverForkBlockingAssignmentsLocked finishes both sides of the blocked transition. The owner
 // enters blocking before the canonical folder move, so either crash boundary is replayable without
 // treating a blocked task as available work. The working+blocked case migrates the old write order
-// that could crash after the move but before its owner update.
-func recoverForkBlockingAssignmentsLocked(repo string, identity forkspace.Identity) error {
+// that could crash after the move but before its owner update. It returns the hand-backs that kept
+// the project's task.md over a change in the fork's copy, also with an error.
+func recoverForkBlockingAssignmentsLocked(repo string, identity forkspace.Identity) ([]ProjectionResult, error) {
 	assignments, err := ForkAssignments(repo, identity)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var differ []ProjectionResult
 	for _, assignment := range assignments {
 		owner := *assignment.Record.Fork
 		recoverable := owner.Phase == ForkAssignmentBlocking ||
@@ -450,11 +470,22 @@ func recoverForkBlockingAssignmentsLocked(repo string, identity forkspace.Identi
 		if !recoverable {
 			continue
 		}
-		if _, err := acceptForkProjectionLocked(repo, assignment.Root, assignment.Item.ID, owner); err != nil {
-			return fmt.Errorf("recover blocked fork assignment %s: %w", owner.AssignmentID, err)
+		result, err := acceptForkProjectionLocked(repo, assignment.Root, assignment.Item.ID, owner)
+		if err != nil {
+			return differ, fmt.Errorf("recover blocked fork assignment %s: %w", owner.AssignmentID, err)
 		}
+		differ = appendTaskCopiesDiffer(differ, result)
 	}
-	return nil
+	return differ, nil
+}
+
+// appendTaskCopiesDiffer adds a hand-back's result to differ when it names two task.md files for
+// the command to print.
+func appendTaskCopiesDiffer(differ []ProjectionResult, result ProjectionResult) []ProjectionResult {
+	if result.TaskCopiesDiffer == nil {
+		return differ
+	}
+	return append(differ, result)
 }
 
 type LocatedForkAssignment struct {
@@ -537,12 +568,14 @@ func forkAssignmentsIn(repo string, identity forkspace.Identity, trees map[strin
 // worker. A task whose copy that worker had just parked on a question is accepted as blocked instead,
 // as the worker would have accepted it had its acceptance not waited on the stop's lock: a paused
 // copy keeps the question in the fork, where coop tasks decisions does not show it, and the next pass
-// would restore the copy as if the project had answered it.
-func PauseForkAssignments(repo string, identity forkspace.Identity) error {
+// would restore the copy as if the project had answered it. It returns the hand-backs that kept the
+// project's task.md over a change in the fork's copy, also with an error.
+func PauseForkAssignments(repo string, identity forkspace.Identity) ([]ProjectionResult, error) {
 	assignments, err := ForkAssignments(repo, identity)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var differ []ProjectionResult
 	workspace := forkspace.ValidateGenerationWorkspace(repo, identity) == nil
 	var joined error
 	for _, assignment := range assignments {
@@ -553,8 +586,9 @@ func PauseForkAssignments(repo string, identity forkspace.Identity) error {
 		if workspace {
 			// A copy that cannot be read is paused, as before: only a parked one has a question to carry.
 			if parked, _ := forkCopyParked(repo, assignment.Root, assignment.Item, owner); parked {
-				_, acceptErr := acceptForkProjectionLocked(repo, assignment.Root, assignment.Item.ID, owner)
+				result, acceptErr := acceptForkProjectionLocked(repo, assignment.Root, assignment.Item.ID, owner)
 				joined = errors.Join(joined, acceptErr)
+				differ = appendTaskCopiesDiffer(differ, result)
 				continue
 			}
 		}
@@ -567,7 +601,7 @@ func PauseForkAssignments(repo string, identity forkspace.Identity) error {
 		})
 		joined = errors.Join(joined, updateErr)
 	}
-	return joined
+	return differ, joined
 }
 
 // ownEarlierFolderRefusal stops fork's loop on its own assignment of task id made on a folder since

@@ -80,6 +80,7 @@ type mirror struct {
 	src     *os.Root
 	dst     string
 	owned   map[string]bool
+	bare    bool  // leave out what the folders Coop owns hold
 	entries int   // files, links and folders copied
 	bytes   int64 // file content copied
 	visited int   // entries looked at
@@ -119,6 +120,20 @@ func Mirror(repo, dst string) error {
 	}
 	defer src.Close()
 	m := &mirror{src: src, dst: dst, owned: mirrorOwnedDirs()}
+	return m.folder(".", 0, false)
+}
+
+// MirrorInputs is Mirror without what the folders Coop and the agents own hold. Init on that copy
+// writes every file it would give this project if it had none of them, so the paths it writes
+// there are the files setup manages here. A member's .agent stays, as an empty folder: it is what
+// makes the folder a member.
+func MirrorInputs(repo, dst string) error {
+	src, err := os.OpenRoot(repo)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", repo, err)
+	}
+	defer src.Close()
+	m := &mirror{src: src, dst: dst, owned: mirrorOwnedDirs(), bare: true}
 	return m.folder(".", 0, false)
 }
 
@@ -198,7 +213,10 @@ func (m *mirror) subfolder(child, name string, depth int, whole, queue, state bo
 		}
 		return nil
 	case name == ".agent" || (depth == 0 && m.owned[name]):
-		if err := mk(); err != nil {
+		if m.bare && depth == 0 {
+			return nil
+		}
+		if err := mk(); err != nil || m.bare {
 			return err
 		}
 		return m.folder(child, depth+1, true)

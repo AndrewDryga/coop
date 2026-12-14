@@ -39,7 +39,20 @@ type forkCandidateRoundRecord struct {
 	Round      uint64        `json:"round"`
 	Candidate  ForkCandidate `json:"candidate"`
 	Supersedes string        `json:"supersedes,omitempty"`
-	CreatedAt  time.Time     `json:"created_at"`
+	// Rebase is the rebase request open for the superseded round when this round was published. It
+	// is kept here because the request file holds one request per fork, and a later one replaces it.
+	Rebase    *forkCandidateRoundRebase `json:"rebase,omitempty"`
+	CreatedAt time.Time                 `json:"created_at"`
+}
+
+// forkCandidateRoundRebase is what a round keeps of the rebase request it was published under: the
+// parent commit and branch the superseded round was to be rebased onto, and the checks a pass of the
+// fork's loop reported running on exactly this round's tree, if one did. The round it came from is
+// the one Supersedes names. Whether the round's commits are a rebase is decided by its reader.
+type forkCandidateRoundRebase struct {
+	Onto           string `json:"onto"`
+	Branch         string `json:"branch"`
+	ReportedChecks string `json:"reported_checks,omitempty"`
 }
 
 // forkCandidateManifest is the one mutable pointer for a generation. Round records themselves are
@@ -128,6 +141,11 @@ func validateForkCandidateRound(record forkCandidateRoundRecord, identity forksp
 		}
 	} else if !validAssignmentID(record.Supersedes) {
 		return errors.New("fork candidate round is missing its predecessor")
+	}
+	if rebase := record.Rebase; rebase != nil && (record.Round == 1 ||
+		rebase.Onto == "" || !validCommitID(rebase.Onto) || !ValidTaskText(rebase.Branch, false, forkCandidateBranchLimit) ||
+		(rebase.ReportedChecks != "" && !ValidTaskText(rebase.ReportedChecks, true, forkRebaseVerificationLimit))) {
+		return errors.New("invalid fork candidate round rebase")
 	}
 	return nil
 }

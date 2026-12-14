@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -241,7 +242,7 @@ func TestReviewedProjectBuildExecutesOnlyItsPrivateSnapshot(t *testing.T) {
 	var image string
 	output := captureStderr(t, func() {
 		image, _, err = filteredProjectImage(t.Context(), &config.Config{}, d, f.store, RunSpec{Repo: repo}, candidate)
-		newLaunchSections(RunSpec{Agent: "claude"}).secrets(53)
+		newLaunchSections(RunSpec{Agent: "claude"}).secrets(53, 0)
 	})
 	if !strings.Contains(output, "Unchanged since it was built\n\nProtecting secrets\n") {
 		t.Fatalf("project summary runs into secret protection: %q", output)
@@ -1545,6 +1546,72 @@ func TestEditorServicesReadiness(t *testing.T) {
 				t.Fatalf("the refusal names no remedy: %v", err)
 			}
 		})
+	}
+}
+
+// The editor's early answer names the files a granted service lacks, as the launch would, and clears
+// once they exist on the host. A box that would join the session's running services opens no source,
+// so it is not kept out, and the daemon is asked that only when a file is missing.
+func TestEditorServiceFilesReadiness(t *testing.T) {
+	repo, file := writeCompose(t, "services:\n  db:\n    image: postgres:18\n    volumes: [\"../certs/tls.crt:/tls.crt:ro\"]\n")
+	grants := []egress.Grant{{Rule: egress.Rule{To: egress.Destination{Service: "db"}, Protocol: "tcp", Ports: []int{5432}}}}
+	asked := 0
+	joins := func(answer bool) func() bool {
+		return func() bool { asked++; return answer }
+	}
+	spec := RunSpec{Repo: repo, Agent: "claude", Network: true}
+	err := editorServiceFilesReadiness(spec, file, grants, joins(false))
+	var missing *ServiceFilesMissing
+	if !errors.As(err, &missing) || !slices.Equal(missing.Missing, []MissingServiceFile{{Service: "db", Path: "certs/tls.crt"}}) {
+		t.Fatalf("readiness = %v, want the missing file", err)
+	}
+	if err := editorServiceFilesReadiness(spec, file, grants, joins(true)); err != nil {
+		t.Fatalf("a box that joins running services was kept out: %v", err)
+	}
+	if err := editorServiceFilesReadiness(spec, file, nil, joins(false)); err != nil || asked != 2 {
+		t.Fatalf("no service grant: readiness = %v after %d daemon questions, want none more", err, asked)
+	}
+	if err := os.Mkdir(filepath.Join(repo, "certs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "certs", "tls.crt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := editorServiceFilesReadiness(spec, file, grants, joins(false)); err != nil || asked != 2 {
+		t.Fatalf("readiness once the file exists = %v after %d daemon questions, want nil and no question", err, asked)
+	}
+}
+
+// A view of a project's readiness gets the files its approved services lack, by a stat alone, and
+// none once they exist, under an open mode, or while no service rule is approved.
+func TestServiceFilesMissingUnder(t *testing.T) {
+	repo, _ := writeCompose(t, "services:\n  db:\n    image: postgres:18\n    volumes: [\"../certs/tls.crt:/tls.crt:ro\"]\n")
+	rule := egress.Rule{To: egress.Destination{Service: "db"}, Protocol: "tcp", Ports: []int{5432}}
+	approved := NetworkAccess{Mode: egress.Filtered, Approval: &networkstate.Approval{Envelope: []egress.Rule{rule}}}
+	cfg := &config.Config{Network: true}
+	want := []MissingServiceFile{{Service: "db", Path: "certs/tls.crt"}}
+	if got := ServiceFilesMissingUnder(cfg, repo, approved); !slices.Equal(got, want) {
+		t.Fatalf("missing = %v, want %v", got, want)
+	}
+	for name, access := range map[string]NetworkAccess{
+		"open mode":         {Mode: egress.Open, Approval: approved.Approval},
+		"nothing approved":  {Mode: egress.Filtered},
+		"no service rule":   {Mode: egress.Filtered, Approval: &networkstate.Approval{}},
+		"another's service": {Mode: egress.Filtered, Approval: &networkstate.Approval{Envelope: []egress.Rule{{To: egress.Destination{Domain: "example.com"}, Protocol: "tls", Ports: []int{443}}}}},
+	} {
+		if got := ServiceFilesMissingUnder(cfg, repo, access); got != nil {
+			t.Errorf("%s: missing = %v, want none", name, got)
+		}
+	}
+	// A directory in the file's place is there for a stat; the start says what is wrong with it.
+	if err := os.MkdirAll(filepath.Join(repo, "certs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "certs", "tls.crt"), nil, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if got := ServiceFilesMissingUnder(cfg, repo, approved); got != nil {
+		t.Fatalf("missing once the file exists, unreadable = %v, want none", got)
 	}
 }
 

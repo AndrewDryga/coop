@@ -141,10 +141,11 @@ tasks; `coop tasks ls` and `coop tasks watch` show the reason. An interactive bo
 refuses the marker, while a person may still use `coop tasks claim <id>` on the host. A box worker
 records the marker with `tasks_update_state` after preserving the prepared candidate and evidence,
 the exact pending checks in `state.md`, and the next action. It then stops without claiming
-completion or filing a human decision. Resume in a host session; only the host removes the line
-when the task can run in a box again. A run that stops because only host work remains reports the reason and exits `1`.
-For a fork, record host results in its retained projected task folder, then remove `needs_host`
-from both canonical and projected task.md; canonical notes are not copied into an existing fork.
+completion or filing a human decision. Resume in a host session. When the task can run in a box
+again, a person runs `coop tasks resume <id>` on the host: it removes the line from `task.md`, and
+from the fork's copy when a fork holds the task. A run that stops because only host work remains
+reports the reason and exits `1`. For a fork, record host results in its retained projected task
+folder first; canonical notes are not copied into an existing fork.
 
 ---
 
@@ -233,10 +234,10 @@ the first question in an HTML comment: anything else there counts as an open que
     **The decision:** <what needs to be chosen and why you cannot safely proceed>
 
     **Options:**
-    - **A — <name>:** <consequence>
-    - **B — <name>:** <consequence>
+    - **A.** <short name>: <consequence>
+    - **B.** <short name>: <consequence>
 
-    **Recommendation:** <your choice and why>
+    **Recommendation:** <the letter of your choice, as in "A.", then why>
 
     ---
 
@@ -255,10 +256,10 @@ the first question in an HTML comment: anything else there counts as an open que
     config file — persisting changes the on-disk format, which older releases can't read.
 
     **Options:**
-    - **A — env only:** simplest; no format change; set per run.
-    - **B — persist in config:** sticky across restarts, but old releases break on the new key.
+    - **A.** Env only: simplest; no format change; set per run.
+    - **B.** Persist in config: sticky across restarts, but old releases break on the new key.
 
-    **Recommendation:** A — env-only keeps the format stable; revisit if users ask for sticky.
+    **Recommendation:** A. Env-only keeps the format stable; revisit if users ask for sticky.
 
     ---
 
@@ -291,7 +292,8 @@ or an environment, record the commit, sha256 and build command in `log.md` inste
 files. It follows the task through todo, in-progress, and blocked transitions so interrupted work
 can resume. Moving the task to done removes `tmp/` automatically before review; promote anything
 worth retaining to `artifacts/` first. All three directories are git-ignored, so they never bloat
-a commit.
+a commit. A task folder cannot hold symbolic links: create virtual environments, node_modules and
+similar link-heavy trees under /tmp, not the task's tmp/.
 
 ---
 

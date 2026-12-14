@@ -144,6 +144,70 @@ func TestProjectSnapshotKeepsStaleExecutionVisibleWithoutCallingItActive(t *test
 	}
 }
 
+// A loop moves a task between state folders while a status read lists them one by one, so one read
+// can miss the task its box works on. That read is taken once more and reports nothing. A task
+// that is really gone, or is in two states, is reported by its own ID after the second read.
+func TestProjectSnapshotReadsAgainWhenATaskMovedDuringTheRead(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "project")
+	root := filepath.Join(repo, TasksRoot)
+	taskForLease(t, root, StateInProgress, "moving")
+	record, err := forkspace.BeginExecution(repo, forkspace.ExecutionSpec{
+		Kind: forkspace.ExecutionLocalLoop, Role: forkspace.ExecutionRoleSandbox, Workspace: repo,
+		Task: &forkspace.ExecutionTaskRef{ID: "moving"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = forkspace.EndExecution(repo, record) })
+	withQueueRead := func(read func(string) ([]Item, error)) ProjectSnapshot {
+		t.Helper()
+		previous := snapshotQueueRead
+		snapshotQueueRead = read
+		defer func() { snapshotQueueRead = previous }()
+		return ReadProjectSnapshot(repo, []string{root})
+	}
+	without := func(items []Item) []Item {
+		return slices.DeleteFunc(slices.Clone(items), func(item Item) bool { return item.ID == "moving" })
+	}
+
+	reads := 0
+	snapshot := withQueueRead(func(root string) ([]Item, error) {
+		items, err := ReadTaskTree(root)
+		if reads++; reads == 1 {
+			return without(items), err
+		}
+		return items, err
+	})
+	if reads != 2 || len(snapshot.Problems) != 0 || len(snapshot.Tasks) != 1 || len(snapshot.Tasks[0].Executions) != 1 {
+		t.Fatalf("a task missed by the first read: %d reads, problems %v, tasks %+v", reads, snapshot.Problems, snapshot.Tasks)
+	}
+
+	reads = 0
+	snapshot = withQueueRead(func(root string) ([]Item, error) {
+		reads++
+		items, err := ReadTaskTree(root)
+		return without(items), err
+	})
+	want := "execution " + record.ID + ": no task in the queue matches moving"
+	if reads != 2 || !slices.Equal(snapshot.Problems, []string{want}) {
+		t.Fatalf("a task that is gone: %d reads, problems %v, want %q", reads, snapshot.Problems, want)
+	}
+
+	snapshot = withQueueRead(func(root string) ([]Item, error) {
+		items, err := ReadTaskTree(root)
+		return append(items, items...), err
+	})
+	want = "execution " + record.ID + ": 2 tasks in the queue match moving"
+	if !slices.Equal(snapshot.Problems, []string{want}) {
+		t.Fatalf("a task in two states: problems %v, want %q", snapshot.Problems, want)
+	}
+
+	before := taskTreeReads.Load()
+	if snapshot = ReadProjectSnapshot(repo, []string{root}); len(snapshot.Problems) != 0 || taskTreeReads.Load()-before != 1 {
+		t.Fatalf("a matching read: problems %v after %d reads, want none after one", snapshot.Problems, taskTreeReads.Load()-before)
+	}
+}
+
 // A folder with a file in it at a fork's name that is not the fork's own is a problem to report. A
 // folder that is gone, or holds only empty folders, was not misread: coop fork ls lists the fork as
 // partly removed, so the snapshot reports no problem for it.
@@ -397,7 +461,7 @@ func TestProjectSnapshotReportsTaskFieldsDecisionAndBacklog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `"decisions":[{"question":"Which store?","why":"Two fit.","options":["A","B"],"recommendation":"A","answered":false,"answer":""}]`
+	want := `"decisions":[{"question":"Which store?","why":"Two fit.","options":["A. A","B. B"],"recommendation":"A","recommended":"A","answered":false,"answer":""}]`
 	if !strings.Contains(string(data), want) || strings.Contains(string(data), `"decision":`) {
 		t.Errorf("task JSON = %s, want %s and no \"decision\" key", data, want)
 	}
@@ -409,7 +473,7 @@ func TestProjectSnapshotReportsTaskFieldsDecisionAndBacklog(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := taskDecisions(parked.Item)
-	if len(got) != 2 || got[0].Answered || !got[1].Answered || got[1].Answer != "eu[2J" || !slices.Equal(got[1].Options, []string{"A — eu: near"}) {
+	if len(got) != 2 || got[0].Answered || !got[1].Answered || got[1].Answer != "eu[2J" || !slices.Equal(got[1].Options, []string{"A. eu: near"}) || got[1].Recommended != "A" {
 		t.Errorf("two questions read as %+v", got)
 	}
 	plain := byID["plain"]

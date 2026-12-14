@@ -114,6 +114,8 @@ func stockContents(repo, rel string) []string {
 		if dockerfile, err := initDockerfile(repo, "asdf"); err == nil {
 			out = append(out, dockerfile)
 		}
+	case project.DefaultDockerfile + ".dockerignore":
+		out = append(out, ToolchainDockerignore)
 	}
 	if skill, ok := strings.CutPrefix(rel, ".agent/skills/"); ok {
 		template("templates/skills/" + skill)

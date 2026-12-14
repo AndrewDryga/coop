@@ -151,6 +151,9 @@ func retiredRepoSetting(argv []string) error {
 // Main is the process entry point. It returns the exit code to pass to os.Exit.
 func Main(argv []string) int {
 	started := time.Now() // an interactive launch's Starting line counts from here
+	if len(argv) > 0 && argv[0] == box.ApplePublishCommand {
+		return box.RunApplePublisher(argv[1:])
+	}
 	if len(argv) > 0 && argv[0] == box.LifelineCommand {
 		return box.RunLifeline(argv[1:]) // a launch's own helper: it reads no settings
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/fsimage"
 	"github.com/AndrewDryga/coop/internal/gatewayimage"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -36,13 +37,18 @@ const (
 
 // reclaimFamilies are the image repositories Coop builds and may therefore remove. An operator's
 // own COOP_BASE_IMAGE is never one of them, whatever it is tagged.
-var reclaimFamilies = []string{ManagedBaseRepository, lockedClientRepository, gatewayimage.Repository, toolchainRepository}
+var reclaimFamilies = []string{ManagedBaseRepository, lockedClientRepository, gatewayimage.Repository, toolchainRepository, filesystemImageRepository}
+
+// filesystemImageRepository is where the filesystem protection helper is built, tagged by its sources.
+var filesystemImageRepository, _, _ = strings.Cut(fsimage.Tag(), ":")
 
 // derivedImageLabel marks an image Coop built from a project's own box Dockerfile, with the project
 // it was built for as the value. Those images are tagged per definition like the shared families
 // (`<project>-filtered:<16 hex>`), so they accumulate the same way — but their repository is the
 // PROJECT's name, which says nothing about who built it. The label is what makes one Coop's to
 // remove: a `my-app-filtered` image an operator built by hand carries none and is never a candidate.
+// An open-mode project build (`coop-<folder>`) carries it too, with that repository as the value, so
+// its rebuild can tell the image it untagged was Coop's.
 const derivedImageLabel = "coop.derived"
 
 // derivedImageTagSuffix is what `filteredProjectTag` appends to a project's name.
@@ -225,6 +231,60 @@ func removeReplacedImages(ctx context.Context, rt runtime.Runtime, ids ...string
 		}
 		_ = rt.RemoveImage(ctx, id)
 	}
+}
+
+// ReclaimFilesystemImages is the reclaim for the filesystem protection helper's images. A launch
+// builds that image inside its admission, where no build step runs the reclaim afterwards, so the
+// daily pass runs it instead.
+func ReclaimFilesystemImages(ctx context.Context, rt runtime.Runtime, cfg *config.Config) ([]string, error) {
+	return reclaimSupersededImages(ctx, rt, cfg, fsimage.Tag())
+}
+
+// DropImageRecordsWithoutImages removes the image-use, image-meta and image-inputs records of
+// images the runtime no longer has: one removed by hand, or with a deleted project. Only Coop's own
+// reclaim removed a record before, so these outlived their images. A record is bookkeeping, and a
+// missing one is never permission to remove an image (reclaimSupersededImages seeds it), so a
+// record dropped for an image another daemon holds costs at most a fresh 14-day wait. A runtime that
+// cannot list its images drops nothing.
+func DropImageRecordsWithoutImages(ctx context.Context, rt runtime.Runtime, cfg *config.Config) (int, error) {
+	if cfg == nil || cfg.LocalHome() == "" {
+		return 0, nil
+	}
+	tags, err := rt.LocalImageTags(ctx)
+	if err != nil {
+		return 0, err
+	}
+	present := map[string]bool{}
+	for _, tag := range tags {
+		present[safeImageFileName(tag)] = true
+		// A record names an image as Coop spelled it, and a project image has no tag of its own.
+		if image, ok := strings.CutSuffix(tag, ":latest"); ok {
+			present[safeImageFileName(image)] = true
+		}
+	}
+	dropped := 0
+	var failures []error
+	for _, kind := range []string{imageUseDirName, "image-meta", "image-inputs"} {
+		dir := filepath.Join(cfg.LocalHome(), kind)
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				failures = append(failures, err)
+			}
+			continue
+		}
+		for _, entry := range entries {
+			if !entry.Type().IsRegular() || present[entry.Name()] {
+				continue
+			}
+			if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
+				failures = append(failures, err)
+				continue
+			}
+			dropped++
+		}
+	}
+	return dropped, errors.Join(failures...)
 }
 
 // reclaimAfterBuild is the reclaim a successful build runs, with its own bounded deadline. previous

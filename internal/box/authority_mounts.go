@@ -57,7 +57,7 @@ func protectRunPrivateState(cfg *config.Config, spec RunSpec, allow authorityMou
 		if spec.Cache && filepath.IsAbs(spec.cacheVolume) {
 			allow.sources[spec.cacheVolume] = true
 		} else if spec.Cache {
-			volume, err := projectCacheVolume(spec)
+			volume, _, err := projectCacheVolume(spec)
 			if err != nil {
 				return allow, err
 			}

@@ -682,6 +682,38 @@ func TestTasksDoneSurfacesTmpCleanupFailure(t *testing.T) {
 	}
 }
 
+func TestTasksDoneRemovesTmpThatReappearedInDoneTasks(t *testing.T) {
+	root := t.TempDir()
+	old := time.Now().Add(-2 * doneTmpQuietFor)
+	doneTask := func(id string, changed time.Time) string {
+		dir := filepath.Join(root, StateDone, id)
+		writeTaskFile(t, filepath.Join(dir, "task.md"), "# "+id+"\n- [x] done\n")
+		writeTaskFile(t, filepath.Join(dir, "artifacts", "render.sh"), "keep\n")
+		writeTaskFile(t, filepath.Join(dir, "tmp", "rounds", "out"), "scratch\n")
+		if err := os.Chtimes(dir, changed, changed); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	stale := doneTask("2026-01-01-wrote-tmp-after-done", old)
+	recent := doneTask("2026-01-02-awaiting-finalization", time.Now())
+	id := "2026-01-03-finishing"
+	writeTaskFile(t, filepath.Join(root, StateInProgress, id, "task.md"), "# finishing\n- [x] required checks passed\n")
+
+	if code, err := tasksFolderMove(root, []string{id}, StateDone, "done"); code != 0 || err != nil {
+		t.Fatalf("done: code=%d err=%v", code, err)
+	}
+	if pathExists(filepath.Join(stale, "tmp")) {
+		t.Error("a tmp/ that reappeared in a done task survived the next completion")
+	}
+	if !fileExists(filepath.Join(stale, "artifacts", "render.sh")) || !fileExists(filepath.Join(stale, "task.md")) {
+		t.Error("the sweep removed more than tmp/ from a done task")
+	}
+	if !fileExists(filepath.Join(recent, "tmp", "rounds", "out")) {
+		t.Error("a done task changed within the quiet period lost its tmp/")
+	}
+}
+
 func TestNormalizeCompletedTaskStateReplacesWrappedValues(t *testing.T) {
 	for name, tc := range map[string]struct{ state, want string }{
 		"wrapped then another field": {
@@ -1224,7 +1256,7 @@ func TestRejectedUnownedCompletionKeepsAProseStateRecord(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if rejected, err := rejectUnownedCompletions(completed, QueuedTask{}, nil, nil); err != nil || !slices.Equal(rejected, []string{"rogue"}) {
+			if rejected, err := rejectUnownedCompletions(completed, QueuedTask{}, nil, nil, nil); err != nil || !slices.Equal(rejected, []string{"rogue"}) {
 				t.Fatalf("rejected = %v, %v", rejected, err)
 			}
 			current, ok := mustCurrentTask(t, root, "rogue")

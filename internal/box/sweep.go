@@ -355,17 +355,25 @@ func ReapOrphanServices(ctx context.Context, rt runtime.Runtime, workspace strin
 // reapOrphanServices is ReapOrphanServices for a coop on host, which is "" when it cannot name it.
 // A non-empty only narrows it to the services that one supervisor label names (a box's lifeline).
 func reapOrphanServices(ctx context.Context, rt runtime.Runtime, workspace, host, only string) (int, error) {
+	scope := workspaceScope(workspace)
+	return reapRunServices(ctx, rt, host, only, func(ref supervisorRef, project string) bool {
+		return ref.scope == scope && runProject(workspace, project)
+	})
+}
+
+// reapRunServices removes the per-run services, networks and volumes of every run whose supervisor
+// label is provably dead and that belongs says the sweep may take.
+func reapRunServices(ctx context.Context, rt runtime.Runtime, host, only string, belongs func(ref supervisorRef, project string) bool) (int, error) {
 	containers, err := rt.ContainerLabels(ctx, LabelKey, LabelService, LabelHost, composeProjectLabel)
 	if err != nil {
 		return 0, err
 	}
-	scope := workspaceScope(workspace)
 	type run struct{ project, label string }
 	var dead []run
 	for _, container := range containers {
 		project, label := container.Labels[composeProjectLabel], container.Labels[LabelHost]
 		ref, ok := parseSupervisorLabel(label)
-		if !ok || only != "" && label != only || ref.scope != scope || !runProject(workspace, project) ||
+		if !ok || only != "" && label != only || !belongs(ref, project) ||
 			slices.Contains(dead, run{project, label}) || !supervisorProvablyDead(ref, host) {
 			continue
 		}

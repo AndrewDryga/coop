@@ -1110,6 +1110,10 @@ func ReopenedClaimNote(root, id string) string {
 	if record.TaggedRepair != nil {
 		return "A person's unblock accepted this task's original commit and tagged repair. Verify the finding and close it without another commit if the repair resolves it; any further fix must be one commit without a Coop-Task trailer. The final review still checks both accepted commits."
 	}
+	if record.Interrupted {
+		return "Coop accepted this task's commit and was interrupted before its final review gave a verdict: verify it and " +
+			"close the task again without a new commit, or commit a real fix as one commit without a Coop-Task trailer." + stuck
+	}
 	if record.Feedback != "" {
 		return "A person reopened this task with feedback, in task.md's " + FeedbackHeading + " section: commit its fix as one " +
 			"commit without a Coop-Task trailer, naming the task in the message body, or close it again without a commit " +
@@ -1561,8 +1565,10 @@ func restoreTaskMetadata(taskDir string, snapshots map[string]taskMetadataSnapsh
 // selects a review's subjects and previously receipted archives for an archive-change note.
 // outside, set only for a review under a subject contract, picks the tasks that reached done during
 // the window: a review box mounts every queue read-only, so a process outside the loop moved them,
-// and their note says so instead of blaming the box.
-func rejectUnownedCompletions(tasks []QueuedTask, assigned QueuedTask, changedArchive, outside func(QueuedTask) bool) ([]string, error) {
+// and their note says so instead of blaming the box. accepted, when set, decides under the task's
+// held authority lock whether a changed archive keeps the authority to close again over the commit
+// the host accepted (changedArchiveCompletionReopen).
+func rejectUnownedCompletions(tasks []QueuedTask, assigned QueuedTask, changedArchive, outside func(QueuedTask) bool, accepted func(QueuedTask, *os.File) (AuditReopenRecord, bool)) ([]string, error) {
 	var rejected []string
 	var errs []error
 	for _, task := range tasks {
@@ -1585,7 +1591,16 @@ func rejectUnownedCompletions(tasks []QueuedTask, assigned QueuedTask, changedAr
 		restore := restoreUnownedCompletion
 		switch {
 		case changedArchive != nil && changedArchive(task):
-			restore = restoreChangedReviewArchive
+			restore = func(restored QueuedTask) error {
+				// Decided while the folder is still in done, as restoreInterruptedProjection does.
+				var reopen *AuditReopenRecord
+				if accepted != nil {
+					if record, ok := accepted(restored, lock.authority); ok {
+						reopen = &record
+					}
+				}
+				return restoreChangedReviewArchive(restored, reopen)
+			}
 		case outside != nil && outside(task):
 			restore = restoreOutsideCompletion
 		}
@@ -4338,8 +4353,14 @@ func restoreUnownedCompletion(task QueuedTask) error {
 }
 
 // restoreChangedReviewArchive names the observed archive change without attributing a move or
-// claiming that the task was a subject of this review.
-func restoreChangedReviewArchive(task QueuedTask) error {
+// claiming that the task was a subject of this review. reopen is the authority to close again over
+// the commit the host accepted, when its records still prove that commit is HEAD
+// (changedArchiveCompletionReopen), or nil. Without it the task's commit stays at HEAD with nothing
+// able to close over it but a person, and a fork's copy of a task has no such person: the next
+// worker could only rewrite the accepted commit. The caller holds the task's authority lock. The
+// folder moves before the record is written, so a stop in between leaves a task in progress with no
+// authority, as every such restore left it before, and never an archived task carrying authority.
+func restoreChangedReviewArchive(task QueuedTask, reopen *AuditReopenRecord) error {
 	id := task.Item.ID
 	if task.Item.State == StateDone {
 		if err := MoveTaskDir(task.Root, task.Item, StateInProgress); err != nil {
@@ -4347,9 +4368,23 @@ func restoreChangedReviewArchive(task QueuedTask) error {
 		}
 	}
 	dir := filepath.Join(task.Root, StateInProgress, id)
+	var grantErr error
+	if reopen != nil {
+		if grantErr = WriteAuditReopenRecord(task.Root, *reopen); grantErr == nil {
+			next := "run the loop again: its worker verifies the accepted commit, then calls tasks_complete without outcome and with no new commit, and never amends that commit"
+			note := "completion restored: this task's archive changed during the review. The loop fails closed when an archived task's folder changes, so it is back in progress. " +
+				"No reviewer reported a problem with this task. Coop had accepted its commit " + shortCommit(reopen.BaselineHead) + ", which is still HEAD. To finish, " + next
+			return errors.Join(
+				AppendTaskLogStrict(dir, note),
+				NormalizeTaskState(id, dir, "in progress — archive changed during the review (loop fails closed)", next, "Coop accepted this task's commit, then its archived folder changed during the review", "—"),
+			)
+		}
+		grantErr = fmt.Errorf("record task %s's accepted commit: %w", id, grantErr)
+	}
 	next := fmt.Sprintf("verify this task is finished, close it again from the host with `coop tasks done %s` while no loop is running, then run `coop loop`", id)
 	note := "completion restored: this task's archive changed during the review. The loop fails closed when an archived task's folder changes, so it is back in progress. To finish, " + next
 	return errors.Join(
+		grantErr,
 		AppendTaskLogStrict(dir, note),
 		NormalizeTaskState(id, dir, "in progress — archive changed during the review (loop fails closed)", next, "its archived folder changed during the review", "—"),
 	)
@@ -4618,9 +4653,22 @@ func answeredResumeLine(id string) string {
 		"Never amend, rebase, squash, or fold the bound commit or any later one."
 }
 
+// interruptedResumeLine is the informed-resume preamble when the lease's authority came from the
+// host taking back a completion it had accepted (interruptedCompletionReopen). No review found
+// anything, so it names no finding, and commit is the accepted one from the host's record. The
+// work prompt's rework rules still apply to a problem the check turns up.
+func interruptedResumeLine(id, commit string) string {
+	return "Task " + id + ": Coop accepted this task's commit " + shortCommit(commit) + " and was interrupted before handing it back. " +
+		"Verify it, then call tasks_complete without outcome and with no new commit; never amend it. " +
+		"This is NOT crash recovery and no review reported a finding: add no Coop-Recovery trailer and no receipt-only commit. " +
+		"Only if your verification finds a real problem, fix it in exactly one new commit WITHOUT a Coop-Task or Coop-Recovery trailer on top of the current HEAD. " +
+		"The final review then runs again on the result."
+}
+
 // ResumePrefixFor builds the informed-resume preamble for the assigned task. A lease carrying the
-// host's audit-reopen authority selects the audit-rework preamble regardless of commit presence, or
-// the answered-block one when a person's unblock granted it; otherwise the Coop-Task trailer already
+// host's audit-reopen authority selects the audit-rework preamble regardless of commit presence, the
+// answered-block one when a person's unblock granted it, or the interrupted one when the host took
+// back a completion it had accepted; otherwise the Coop-Task trailer already
 // in history selects the crash/reopen disambiguation line. With neither, an interrupted attempt may
 // still have left UNCOMMITTED work behind, so that case gets its own line. Empty only for a
 // genuinely untouched resume.
@@ -4630,6 +4678,11 @@ func ResumePrefixFor(repo, id, state string, reopen *AuditReopenRecord) string {
 	}
 	if reopen != nil && reopen.Feedback != "" {
 		return feedbackResumeLine(id)
+	}
+	// Only while the record still names the accepted commit alone: once a rejected attempt or a
+	// person's unblock moved it, the ordinary rework preamble is the true one.
+	if reopen != nil && reopen.Interrupted && reopen.TaggedRepair == nil && reopen.ReviewedHead == "" && len(reopen.History) == 0 {
+		return interruptedResumeLine(id, reopen.BaselineHead)
 	}
 	if reopen != nil {
 		return auditResumeLine(id)
@@ -4791,14 +4844,14 @@ func writeStaleAuditReopenDecision(taskDir, id, title, baseline string, previous
 			"**The decision:** Current HEAD no longer matches the host authority captured before "+
 			"this audit-rework attempt. Coop cannot safely infer which rejected history to discard.\n\n"+
 			"**Options:**\n"+
-			"- **A — accept other work:** Run `coop tasks unblock %s \"<answer>\"`. It moves the task's "+
+			"- **A.** Accept other work: run `coop tasks unblock %s \"<answer>\"`. It moves the task's "+
 			"audit record past other work that landed, or names what stopped it and changes nothing.\n"+
-			"- **B — restore the audited baseline:** Preserve any wanted work separately, then restore "+
+			"- **B.** Restore the audited baseline: preserve any wanted work separately, then restore "+
 			"the exact pre-attempt baseline `%s` from reflog or backup; verify "+
 			"`git rev-parse HEAD` prints `%s`.\n"+
-			"- **C — stop for manual authority repair:** Use this when the exact baseline is unavailable; "+
+			"- **C.** Stop for manual authority repair: use this when the exact baseline is unavailable; "+
 			"do not manufacture a recovery receipt or merely cycle the task state.\n\n"+
-			"**Recommendation:** Try A first. If it refuses because this task's history was rewritten, "+
+			"**Recommendation:** A. Try it first. If it refuses because this task's history was rewritten, "+
 			"choose B, verify the repository is back at the exact audited baseline, then run "+
 			"`coop tasks unblock %s \"restored audited pre-attempt HEAD\"`. Blocking and "+
 			"unblocking alone cannot repair Git history.\n\n"+

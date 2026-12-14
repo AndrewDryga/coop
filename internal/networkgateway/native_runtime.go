@@ -212,6 +212,7 @@ type nativeRunRuntime struct {
 	// run, "" to keep them in memory.
 	usageDir string
 	// secretListen opens NativeSecretAddress; nil binds it. Tests bind an ephemeral port.
+	relayDial    func(context.Context) (net.Conn, error)
 	secretListen func() (net.Listener, error)
 	fallback     http.Handler
 	ordinary     func(string, int) egress.Decision
@@ -318,7 +319,7 @@ func (r *nativeRunRuntime) serve(ctx context.Context, ready func()) error {
 			}
 			var relay http.RoundTripper
 			if account.Relay {
-				relay = &nativeRelayTransport{provider: account.Binding.Provider, upstream: host}
+				relay = &nativeRelayTransport{dial: r.relayDial, provider: account.Binding.Provider, upstream: host}
 			}
 			origins = append(origins, NativeBrokerOrigin{Relay: relay, Host: host, Certificate: certificate, Requests: origin.Requests,
 				AccountHeaders: origin.AccountHeaders, ClientAccountHeaders: origin.ClientAccountHeaders,
@@ -370,6 +371,8 @@ func (r *nativeRunRuntime) serve(ctx context.Context, ready func()) error {
 // Ordinary CONNECT traffic stays opaque. The native run namespace, not an
 // exported bearer or an externally reachable listener, owns this entrance.
 type nativeOrdinaryProxy struct {
+	service   string
+	meter     *AppleMeter
 	ctx       context.Context
 	cancel    context.CancelFunc
 	guard     *Guard
@@ -427,7 +430,7 @@ func (p *nativeOrdinaryProxy) ServeHTTP(w http.ResponseWriter, request *http.Req
 		if p.policy != nil {
 			// Every HTTPS client in a filtered box comes through here, so its refusals are recorded
 			// as the guard's service proxy records them: nothing else sees these names.
-			p.events.emit(GuardEvent{Kind: "tls_denied", Reason: "tls_proxy_request_invalid"})
+			p.events.emit(GuardEvent{Service: p.service, Kind: "tls_denied", Reason: "tls_proxy_request_invalid"})
 			http.Error(w, "proxy request refused", http.StatusForbidden)
 			return
 		}
@@ -459,7 +462,7 @@ func (p *nativeOrdinaryProxy) ServeHTTP(w http.ResponseWriter, request *http.Req
 			if invalid {
 				reason = "tls_proxy_request_invalid"
 			}
-			p.events.emit(GuardEvent{Kind: "tls_denied", Name: name, Port: port, Reason: reason})
+			p.events.emit(GuardEvent{Service: p.service, Kind: "tls_denied", Name: name, Port: port, Reason: reason})
 		}
 		http.Error(w, "proxy request refused", http.StatusForbidden)
 		return
@@ -488,7 +491,7 @@ func (p *nativeOrdinaryProxy) ServeHTTP(w http.ResponseWriter, request *http.Req
 			if err == nil {
 				reason = "tls_name_mismatch"
 			}
-			p.events.emit(GuardEvent{Kind: "tls_denied", Name: hello.Name, Port: port, Reason: reason})
+			p.events.emit(GuardEvent{Service: p.service, Kind: "tls_denied", Name: hello.Name, Port: port, Reason: reason})
 			return
 		}
 		if p.guard != nil {
@@ -497,7 +500,7 @@ func (p *nativeOrdinaryProxy) ServeHTTP(w http.ResponseWriter, request *http.Req
 		}
 		// The Apple guest has no NIC. Only the host connects, after the
 		// frozen policy and the actual ClientHello agree with CONNECT.
-		upstream, err := dialApplePublic(admission, "tcp", net.JoinHostPort(name, portText))
+		upstream, err := p.meter.dialService(admission, p.service, "tcp", net.JoinHostPort(name, portText))
 		if err != nil {
 			return
 		}

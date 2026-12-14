@@ -364,7 +364,7 @@ check-race: race ## Free race-detector tests
 # includes tagged/test/root/tool consumers; shared foundations/build inputs still need check.
 # LOCAL_* package lists are guarded by TestLocalCheckScopesCoverReverseConsumers.
 LOCAL_agent := . ./gui/blocked ./cmd/coop-net ./internal ./internal/acpctl ./internal/acpproxy ./internal/acpproxy/testdata/acpfixture ./internal/agent ./internal/box ./internal/box/testdata/initprobe ./internal/box/testdata/mcpprobe ./internal/cli ./internal/cli/testdata/providerfixture ./internal/consult ./internal/forkctl ./internal/ladder ./internal/loop ./internal/loopcfg ./internal/networkgateway ./internal/preset ./internal/scaffold ./internal/sessionsvc ./internal/sshagent ./internal/taskmcp ./internal/tasks ./internal/testutil/liveprovider ./internal/workerconnector ./internal/workerproto ./tools/gendocs ./tools/lifecyclebench ./tools/imagevuln ./internal/fleet ./tools/modelcontracts
-LOCAL_runtime := . ./gui/blocked ./internal ./internal/box/supervisor ./internal/fsfilter ./internal/fsimage ./tools/genfsimage ./internal/acpctl ./internal/acpproxy ./internal/acpproxy/testdata/acpfixture ./internal/box ./internal/box/testdata/initprobe ./internal/box/testdata/mcpprobe ./internal/cli ./internal/cli/testdata/providerfixture ./internal/forkctl ./internal/gatewayimage ./internal/loop ./internal/runtime ./internal/scaffold ./internal/sessionsvc ./internal/sshagent ./internal/taskmcp ./internal/tasks ./internal/testutil/liveprovider ./internal/testutil/nativedocker ./tools/gendocs ./tools/gennetimage ./tools/lifecyclebench ./tools/imagevuln
+LOCAL_runtime := . ./gui/blocked ./internal ./internal/applevm ./internal/box/supervisor ./internal/fsfilter ./internal/fsimage ./tools/genfsimage ./internal/acpctl ./internal/acpproxy ./internal/acpproxy/testdata/acpfixture ./internal/box ./internal/box/testdata/initprobe ./internal/box/testdata/mcpprobe ./internal/cli ./internal/cli/testdata/providerfixture ./internal/forkctl ./internal/gatewayimage ./internal/loop ./internal/runtime ./internal/scaffold ./internal/sessionsvc ./internal/sshagent ./internal/taskmcp ./internal/tasks ./internal/testutil/liveprovider ./internal/testutil/nativedocker ./tools/gendocs ./tools/gennetimage ./tools/lifecyclebench ./tools/imagevuln
 LOCAL_sessions := . ./gui/blocked ./internal ./internal/acpctl ./internal/acpproxy ./internal/acpproxy/testdata/acpfixture ./internal/box ./internal/box/testdata/initprobe ./internal/box/testdata/mcpprobe ./internal/cli ./internal/cli/testdata/providerfixture ./internal/forkctl ./internal/loop ./internal/session ./internal/sessionsvc ./internal/taskmcp ./internal/tasks ./internal/testutil/liveprovider ./internal/workerconnector ./internal/workerproto ./tools/gendocs ./tools/lifecyclebench ./tools/imagevuln ./internal/fleet
 LOCAL_tasks := . ./gui/blocked ./internal ./internal/acpctl ./internal/acpproxy ./internal/acpproxy/testdata/acpfixture ./internal/box ./internal/box/testdata/initprobe ./internal/box/testdata/mcpprobe ./internal/cli ./internal/cli/testdata/providerfixture ./internal/forkctl ./internal/loop ./internal/scaffold ./internal/sessionsvc ./internal/taskmcp ./internal/tasks ./internal/testutil/liveprovider ./tools/gendocs ./tools/lifecyclebench ./tools/imagevuln
 LOCAL_connector := . ./internal ./internal/acpctl ./internal/acpproxy ./internal/acpproxy/testdata/acpfixture ./internal/cli ./internal/cli/testdata/providerfixture ./internal/forkctl ./internal/sessionsvc ./internal/workerconnector ./tools/gendocs ./internal/box/testdata/mcpprobe ./internal/fleet
@@ -478,8 +478,8 @@ acp-scripted-e2e: ## Deterministic ACP process e2e (no runtime or provider crede
 acp-e2e: ## Real ACP adapter e2e (isolated binary; needs a configured runtime, built box, and credentials)
 	@COOP_ACP_LIVE_REQUIRE_ALL=1 go test -timeout 30m -tags acpe2e -run 'Test(LiveProviderConformance|LiveCrossProviderCarry|ForeignSessionLoadRejectsUnknownID|PresetOwnsSelectorState|CodexTargetRolloutTruth|FrontierStoredTargetTruth)$$' -count=1 -v ./internal/acpproxy/
 
-review-writes-e2e: ## Review mount-isolation e2e (needs Docker; pulls a small test image once)
-	@docker image inspect alpine:3.24.4 >/dev/null 2>&1 || docker pull alpine:3.24.4
+review-writes-e2e: ## Review mount isolation with a small Alpine image
+	@if [ "$$COOP_RUNTIME" = container ]; then container image inspect alpine:3.24.4 >/dev/null 2>&1 || container image pull alpine:3.24.4; else docker image inspect alpine:3.24.4 >/dev/null 2>&1 || docker pull alpine:3.24.4; fi
 	@go test -tags reviewwritee2e -run '^TestReviewWritesDockerRuntime$$' -count=1 -v ./internal/box/
 
 native-roles-e2e: ## Offline role discovery for Codex/Grok; Claude validates explicit role files (needs locked image)
@@ -490,6 +490,24 @@ skills-e2e: ## Offline skill discovery for Codex/Grok; Claude validates skill la
 
 mcp-e2e: ## Offline shared MCP handshake for Codex/Grok; Claude is live-only (needs locked image)
 	@go test -tags boxruntimee2e -run '^TestRuntimeSharedMCPServersAreReachedByEveryProbeableClient$$' -count=1 -v ./internal/box/
+
+# Copies only the boot cache into isolated test homes. Ensure checks the
+# pinned kernel and the init image identity on each launch.
+.PHONY: apple-runtime-e2e apple-filesystem-e2e
+apple-runtime-e2e: export COOP_RUNTIME := container
+apple-runtime-e2e: export COOP_TEST_SERVICE_RELAY := 1
+apple-runtime-e2e: export COOP_TEST_APPLE_BOOT := $(if $(COOP_TEST_APPLE_BOOT),$(COOP_TEST_APPLE_BOOT),$(if $(XDG_STATE_HOME),$(XDG_STATE_HOME),$(HOME)/.local/state)/coop)
+apple-runtime-e2e: ## Exercise real Apple VMs after coop net setup, without live model calls
+	@test -d "$$COOP_TEST_APPLE_BOOT/apple-vm" || { echo 'Run COOP_RUNTIME=container coop net setup first or set COOP_TEST_APPLE_BOOT to the Coop state directory'; exit 2; }
+	@$(MAKE) --no-print-directory box-runtime-e2e
+	@go test -tags networkruntimee2e -run '^TestRestrictedNetworkRuntime$$' -count=1 -v -timeout 5m ./internal/box/
+	@$(MAKE) --no-print-directory review-writes-e2e task-channel-e2e private-folders-e2e ssh-channel-e2e
+	@$(MAKE) --no-print-directory native-roles-e2e skills-e2e mcp-e2e
+	@$(MAKE) --no-print-directory apple-filesystem-e2e
+
+apple-filesystem-e2e: export COOP_RUNTIME := container
+apple-filesystem-e2e:
+	@COOP_FILESYSTEM_RUNTIME_TEST=1 go test -tags filesystemruntimee2e -run '^TestFilesystem(BoxRun|LateSecrets|LateSecretModes|LateSecretLinks|HiddenLinksAtLaunch|BoxRunNamesItsStop|BoxRunStopsOnAHostSignal|PolicyOperations|HiddenSockets)Runtime$$' -count=1 -timeout 20m -v ./internal/box/
 
 box-runtime-e2e: ## Init/reaping, signal, and entrypoint descendant-supervision contracts (set COOP_RUNTIME=docker)
 	@test -n "$$COOP_RUNTIME" || { echo 'COOP_RUNTIME is required (for example: COOP_RUNTIME=docker make box-runtime-e2e)'; exit 2; }

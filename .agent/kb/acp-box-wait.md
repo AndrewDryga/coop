@@ -3,13 +3,14 @@ name: acp-box-wait
 description: how an editor session stays connected while its project box cannot start, and why no turn runs meanwhile
 subsystem: acp
 sources: [internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/filtered_services.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/cli/acp_box_wait.go, internal/cli/acp_build_command.go, internal/cli/acp_cmd.go, internal/cli/acp_refresh.go, internal/cli/fork_acp.go, internal/acpproxy/proxy.go, internal/acpproxy/first_answer.go, internal/acpproxy/restarter.go, internal/acpproxy/holding_handoff.go, internal/acpproxy/holding_handoff_test.go, internal/acpctl/start_notice.go, internal/box/project_preparation.go, internal/box/run.go, internal/box/network_admission.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/authority_mounts.go, internal/cli/acp_serve.go, internal/cli/cli.go, internal/forkspace/execution.go, internal/forkspace/launch_wait.go, internal/forkctl/status.go, internal/cli/net_approve.go, internal/box/network_approval.go, internal/box/services.go, internal/cli/services_cmd.go]
-updated: 2026-12-11
+updated: 2026-12-13
 ---
 
 A filtered `coop acp` no longer exits when its project box cannot start. Admission runs with
 `box.DeferProjectBuild`, and the supervisor asks `box.EditorBoxReadiness` itself: a project file that
 does not load (`*BrokenProjectFile`), a project build miss (`*ProjectBuildRequired`), services with no
-rules (`*ServicesNeedRules`), rules nobody approved (`*networkstate.PendingApproval`), or another box
+rules (`*ServicesNeedRules`), files a granted service binds that the host lacks
+(`*box.ServiceFilesMissing`), rules nobody approved (`*networkstate.PendingApproval`), or another box
 holding the service launch lock (`*box.ServiceLaunchBusy`). Any other error is a failure to look, and
 proves nothing.
 
@@ -176,6 +177,11 @@ and drains applies to a host that keeps the barrier. Host `coop up` takes `box.L
 made it skip a running stack (`ServicesUpBehindBoxes`) or offer to restart editor sessions
 (`RestartableLaunchHolders`) are gone.
 
+Missing service files are asked only of a box that would start the services: one that joins the session's
+running services opens no bind source (`editorServiceFilesReadiness`). `EditorBoxStamp` does not watch
+those files, so a session waiting on them learns they exist at its next whole check (`acpBoxWaitRecheck`,
+30 seconds).
+
 A services refusal comes in parts (`box.ServicesNeedRules`), since a thread cannot show the terminal's text
 whole: Zed does not wrap a code block. `acpBoxWaitText` shows the reason as text and only `coop approve` as a
 block, and the terminal and the agent log keep `Error()`. `coop approve` has nothing to approve in that state, so
@@ -277,6 +283,8 @@ to keep this rather than start the adapter with hooks off. It reaches a project 
 a file that no longer loads too, since nothing can read that request.
 
 ## Changelog
+- 2026-12-13 — a session waits on `*box.ServiceFilesMissing` and names each service and file; the wait
+  ends at the periodic recheck, since no stamp covers a bind source.
 - 2026-12-11 — `AddsOnly` became `BeyondOffer`: it compares every saved approval field, so a `box.secrets`,
   `box.ssh` or marker change during the offer is refused by name; `TestBeyondOfferNamesEveryFieldTheOfferDidNotShow`
   fails on a new `networkstate.Approval` field it does not compare.

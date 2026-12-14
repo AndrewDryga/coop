@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,10 +22,7 @@ import (
 // no service may ever read. The canary's folder is the test's own, so nothing real is at stake.
 func subpathRepo(t *testing.T, services string) (rt runtime.Runtime, repo, file, canary string) {
 	t.Helper()
-	rt, err := runtime.Detect(os.Getenv("COOP_RUNTIME"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	rt = composeTestRuntime(t)
 	repo, file = writeCompose(t, services)
 	if err := os.MkdirAll(filepath.Join(repo, "data"), 0o755); err != nil {
 		t.Fatal(err)
@@ -81,6 +80,32 @@ func TestRuntimeComposeSubpathRefusesASwapBeforeUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cleanup()
+	if rt.AppleReady() {
+		// Race the native mount after the service was checked and planned.
+		real, err := exec.LookPath(rt.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shim := filepath.Join(t.TempDir(), "container")
+		q := strconv.Quote
+		script := "#!/bin/sh\nset -eu\nif [ \"$1\" = run ]; then\ncd " + q(repo) + "\nmv data data.real\nln -s " + q(canary) + " data\nfi\nexec " + q(real) + " \"$@\"\n"
+		if err = os.WriteFile(shim, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		rt.Name = shim
+		var stderr bytes.Buffer
+		_, err = startServicesFileContext(t.Context(), rt, repo, file, "", "", nil, io.Discard, &stderr, false, false, nil, nil)
+		if err == nil {
+			t.Fatal("Apple admitted a swapped service source")
+		}
+		if _, e := os.Readlink(filepath.Join(repo, "data")); e != nil {
+			t.Fatalf("swap did not run: %v: %s", err, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "escapes") && !strings.Contains(err.Error(), "escapes") {
+			t.Fatalf("unexpected refusal: %v: %s", err, stderr.String())
+		}
+		return
+	}
 	swapForEscape(t, repo, canary)
 	var stderr bytes.Buffer
 	err = runCompose(rt, io.Discard, &stderr, "up", append(append([]string(nil), args...), "up", "-d"))
@@ -141,6 +166,23 @@ func TestRuntimeComposeSubpathRefusesASwapAtRestart(t *testing.T) {
 	}
 	if got := composeExec(t, rt, repo, file, "", "cat /data/f"); got != "repo-data" {
 		t.Fatalf("/data/f = %q before the swap", got)
+	}
+	if rt.AppleReady() {
+		id := ComposeProject(repo) + "-probe"
+		swapForEscape(t, repo, canary)
+		if out, e := dockerOutput(t, rt, "stop", id); e != nil {
+			t.Fatalf("stop: %s", out)
+		}
+		if out, e := dockerOutput(t, rt, "start", id); e == nil {
+			t.Fatalf("reopened without admission: %s", out)
+		}
+		if _, e := startServicesFileContext(t.Context(), rt, repo, file, "", "", nil, io.Discard, io.Discard, false, false, nil, nil); e == nil {
+			t.Fatal("reopened swapped subpath")
+		}
+		if out, _ := dockerOutput(t, rt, "logs", id); strings.Contains(out, "CANARY") {
+			t.Fatal("canary escaped")
+		}
+		return
 	}
 	id, err := dockerOutput(t, rt, "ps", "-q", "--filter", "label="+composeProjectLabel+"="+ComposeProject(repo))
 	if err != nil || strings.TrimSpace(id) == "" {
@@ -221,13 +263,23 @@ func TestRuntimeComposeSubpathMountsBehaveLikeBinds(t *testing.T) {
 		t.Fatalf("running writers = %v, want the two writable repository folders", writers)
 	}
 	volume := ComposeProject(repo) + "_" + serviceWorkspaceVolume
-	if _, err := dockerOutput(t, rt, "volume", "inspect", volume); err != nil {
+	if rt.AppleReady() {
+		rows, err := rt.AppleResources(t.Context(), "container", false, map[string]string{composeProjectLabel: ComposeProject(repo)})
+		if err != nil || len(rows) != 1 || rows[0].Configuration.Labels[runtime.AppleSubpathLabel] == "" {
+			t.Fatal("missing private workspace binding")
+		}
+	} else if _, err := dockerOutput(t, rt, "volume", "inspect", volume); err != nil {
 		t.Fatalf("no workspace volume %s: %v", volume, err)
 	}
 	if err := StopServicesForOwner(t.Context(), rt, repo, repo, "", false); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := dockerOutput(t, rt, "volume", "inspect", volume); err == nil {
+	if rt.AppleReady() {
+		rows, err := rt.AppleResources(t.Context(), "container", true, map[string]string{composeProjectLabel: ComposeProject(repo)})
+		if err != nil || len(rows) != 0 {
+			t.Fatal("workspace binding survived teardown")
+		}
+	} else if out, err := dockerOutput(t, rt, "volume", "inspect", volume); err == nil {
 		t.Fatalf("the workspace volume outlived its project: %s", out)
 	}
 	for path, want := range map[string]string{"init.sql": "select 1;\n", "data/f": "repo-data\n", "out/x": "written\n"} {

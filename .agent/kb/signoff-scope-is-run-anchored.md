@@ -3,7 +3,7 @@ name: signoff-scope-is-run-anchored
 description: the signoff reviews a run-anchored folder-diff subject list — re-anchor the baseline ONLY on a receipt-consistent round, or reworked reopens silently escape the next review
 subsystem: loop
 sources: [internal/loop/loop.go, internal/cli/loop_cmd.go, internal/loop/signoff.go, internal/loop/pending_review.go, internal/tasks/pending_review.go, internal/tasks/pending_review_end.go, internal/tasks/completion.go, internal/cli/sign.go, internal/cli/cli.go, internal/loop/changes.go, internal/tasks/cmd.go, internal/tasks/review_dispute.go]
-updated: 2026-12-12
+updated: 2026-12-14
 ---
 
 The signoff pass does NOT review all of `99_done/` (that dir holds every prior run's history until a
@@ -266,7 +266,9 @@ limit does not suppress this review.
 A subject that left the archive with NO active review authority can never resume: the completion
 fingerprint binds ctime, so even a host note appended to its archived log.md breaks the match, and
 the review audit restores such a subject to in_progress ("the archive changed during the review",
-naming the folder). Mid-run loads (`LoadPendingReviews`) still refuse it. The loop start uses
+naming the folder). That restore grants review authority itself when the host's records prove the
+commit it accepted is still HEAD ([[canonical-fork-task-authority]], `changedArchiveCompletionReopen`),
+and such a subject keeps its review as reopened. Mid-run loads (`LoadPendingReviews`) still refuse it. The loop start uses
 `RecoverPendingReviews` instead: under the task's lease authority it drops that record, returns an
 unclaimed in-progress task to todo with a log line (a claimed, todo or blocked task keeps its place)
 and lists it in `Dropped`, which the loop prints as one "Final review could not resume" notice
@@ -321,6 +323,8 @@ actionable integrity error names mutated archives, and the next startup is clean
 Related: [[task-state-is-the-folder]].
 
 ## Changelog
+- 2026-12-14 — a subject restored for a changed archive can carry review authority and keep its
+  review (task 2026-12-14-give-the-second-review-restore-path-the-interrup).
 - 2026-12-12 — a pending review's stored prompt that does not fit is swapped for loop.yaml's in
   memory for one run, at a person's `--reread-prompts`; records are never rewritten (task
   2026-12-11-give-a-pending-final-review-whose-instructions-a).

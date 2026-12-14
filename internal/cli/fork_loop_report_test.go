@@ -383,7 +383,7 @@ func TestForkLoopWithHostTasksSaysWhy(t *testing.T) {
 			if workRuns != 0 || reviewRuns != 0 {
 				t.Errorf("fresh fork ran %d work passes and %d review passes, want none", workRuns, reviewRuns)
 			}
-			for _, want := range []string{"needs a host session", hostReason, "remove needs_host"} {
+			for _, want := range []string{"needs a host session", hostReason, "Task file: " + filepath.Join(queue, tc.state, hostTaskID, "task.md"), "Resume:    coop tasks resume " + hostTaskID} {
 				if !strings.Contains(out, want) {
 					t.Errorf("fresh fork output lacks %q:\n%s", want, out)
 				}

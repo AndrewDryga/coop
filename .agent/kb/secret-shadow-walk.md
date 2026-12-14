@@ -2,8 +2,8 @@
 name: secret-shadow-walk
 description: every launch walks the whole checkout from a real-folder root (a linked root is refused, though a box that writes the root's parent can still swap it), gitignored task folders included, to hide secrets; its cost grows with local clutter, so the decider remembers directory verdicts, lstats for .coopignore and pre-filters its globs; the .coopignore files above the repository, short of home, apply too
 subsystem: box
-sources: [internal/box/filesystem_walk.go, internal/box/filesystem_snapshot.go, internal/box/mounts.go, internal/box/hidden_files.go, internal/box/hidden_files_linux.go, internal/box/fork_approvals.go, internal/shadowpath/shadowpath.go, internal/shadowpath/homepath_darwin.go, internal/shadowpath/homepath_linux.go, internal/shadowpath/shadowpath_test.go, internal/box/run.go, internal/box/repo.go, internal/box/sourcecopies.go, internal/forkctl/merge.go, internal/sessionsvc/review_scan.go, tools/lifecyclebench]
-updated: 2026-12-12
+sources: [internal/box/filesystem_walk.go, internal/box/filesystem_snapshot.go, internal/box/mounts.go, internal/box/hidden_files.go, internal/box/hidden_files_linux.go, internal/box/fork_approvals.go, internal/box/gone_checkout_sweep.go, internal/shadowpath/shadowpath.go, internal/shadowpath/homepath_darwin.go, internal/shadowpath/homepath_linux.go, internal/shadowpath/shadowpath_test.go, internal/box/run.go, internal/box/repo.go, internal/box/sourcecopies.go, internal/forkctl/merge.go, internal/sessionsvc/review_scan.go, tools/lifecyclebench]
+updated: 2026-12-14
 ---
 
 The mount backend uses `box.ComputeMounts`; qualified eBPF launches capture the same semantic
@@ -27,8 +27,13 @@ folder without a generation has none, so identity alone decides), and an entry m
 the object under its identity gives the same proof (`rememberedHidden.originAt`, both backends).
 At its remembered path the rules decide again, so removing a
 rule still shows the file, which is then forgotten. A launch fails if it cannot write the record.
-Removing a fork deletes its record and lock (`RetireForkApprovals`), so a later checkout at the
-same path does not inherit its identities; records of other deleted checkouts stay.
+A launch that hides nothing writes no record and unlinks the lock it holds (on 2026-12-14, 1,971
+of 2,000 sampled records were empty); `lockHiddenFiles` re-checks after each flock that the name is
+still the file it locked. Removing a fork deletes its record and lock (`RetireForkApprovals`), so a
+later checkout at the same path does not inherit its identities. Since record version 2 names its
+checkout (`repo`), the daily pass (`SweepGoneHiddenFiles`, from `reapTemp`) removes the record of a
+checkout `forkspace.ProjectGone` calls gone once no launch wrote it for 30 days, and any empty
+record; a version 1 record that remembers files stays until a launch rewrites it.
 A mount-protected launch walks the checkout once: the walk notes each visible entry's identity,
 records what it hid before spelling expansion can refuse the launch, then covers any visible entry
 the new record names at another path (a hard link to a file this walk hid), at its walk position.
@@ -179,6 +184,9 @@ builds alternated, load 8 to 10), a filtered start in this checkout took 2.62 s 
 and a clean clone 2.30 s; on 2026-10-04 the same checkout took 8.1 s.
 
 ## Changelog
+- 2026-12-14 — a launch that hides nothing keeps no record or lock; record version 2 names its
+  checkout and the daily pass removes gone checkouts' records (task
+  2026-12-14-stop-writing-empty-hidden-files-records-and-reti).
 - 2026-12-12 — `COOP_REPO` retired, so no saved path is looked up again on every run; the override
   is code-only and its link-to-home refusal went with it (task
   2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).

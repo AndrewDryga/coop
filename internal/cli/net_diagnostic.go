@@ -1015,7 +1015,7 @@ func netTitlePort(causes []netExplainCause) int {
 // ports' draft standing. Any other cause beside these (a protected answer, a connection the gateway
 // refused) leaves the decision to that evidence. A lookup's draft takes the port the query named.
 func netLikelyRule(explanation netExplanation) (egress.Rule, string, bool) {
-	name, lookups, plain := "", 0, 0
+	name, lookups, plain, asked := "", 0, 0, 0
 	var ports []int
 	for _, cause := range explanation.Causes {
 		event := cause.Explanation.Event
@@ -1024,6 +1024,11 @@ func netLikelyRule(explanation netExplanation) (egress.Rule, string, bool) {
 		}
 		name = event.Name
 		switch {
+		case event.Kind == "tls_denied" && event.Reason == "unapproved_name" && event.Port != nil && *event.Port == 443:
+			// The gateway drafts a rule only for a port the run's policy already carries TLS
+			// on. A run with no TLS rule at all has none, and a program that goes through the
+			// box's proxy is refused there by name: it asked for this name on the HTTPS port.
+			asked++
 		case event.Kind == "dns_denied" && event.Reason == "unapproved_name":
 			lookups++
 		case event.Kind == "direct_tcp_attempt" && event.Reason == "fixed_egress_policy" && event.Port != nil && *event.Port == 80:
@@ -1036,6 +1041,10 @@ func netLikelyRule(explanation netExplanation) (egress.Rule, string, bool) {
 	}
 	switch {
 	case name == "" || lookups != 0 && (len(ports) != 0 || plain != 0):
+		return egress.Rule{}, "", false
+	case asked != 0 && len(ports) == 0 && plain == 0:
+		return egress.Rule{To: egress.Destination{Domain: name}, Protocol: "tls", Ports: []int{443}}, "if the program used TLS, as https:// does", true
+	case asked != 0:
 		return egress.Rule{}, "", false
 	case lookups != 0 && explanation.port != 0 && explanation.port != 443:
 		return egress.Rule{To: egress.Destination{Domain: name}, Protocol: "tls", Ports: []int{explanation.port}}, "if the program looked up this name to connect over TLS on that port", true

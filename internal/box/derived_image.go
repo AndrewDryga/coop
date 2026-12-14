@@ -266,7 +266,7 @@ func buildPreparedFilteredProject(ctx context.Context, rt runtime.Runtime, cfg *
 	// The build leaves its image unnamed, and only an image that passes every check below takes the
 	// project's tag. Until then the image is this build's alone, so any failure removes it unless a tag
 	// or a container holds it: a refused build leaves neither a tag nor an image behind.
-	built, err := buildStagedProjectOnBase(ctx, rt, prepared.dir, prepared.entries, dfRel, tag, definition.Tag, prepared.automatic, prepared.lease, errOut)
+	built, err := buildStagedProjectOnBase(ctx, rt, prepared.dir, prepared.entries, dfRel, prepared.repo, tag, definition.Tag, prepared.automatic, prepared.lease, errOut)
 	if err != nil {
 		// A staged file Coop refuses to build from is refused before the builder runs, and again on the
 		// same files, so it is remembered like a refusal of the image.

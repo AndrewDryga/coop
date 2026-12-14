@@ -206,7 +206,7 @@ func createSessionCompanionContext(ctx context.Context, binding session.Companio
 	if err := forkspace.GitCopyPinnedHistoryContext(ctx, binding.Repository, stage, binding.BaseCommit, history...); err != nil {
 		return fmt.Errorf("copy companion history: %w", err)
 	}
-	if err := forkspace.GitRefCommand(ctx, stage, "update-ref", "--no-deref", "HEAD", binding.BaseCommit).Run(); err != nil {
+	if err := forkspace.GitDetachHead(ctx, stage, binding.BaseCommit, nil); err != nil {
 		return fmt.Errorf("pin companion commit: %w", err)
 	}
 	if _, _, err := runSessionWorkspaceGitWithEnvContext(ctx, stage, sessionWorkspaceGitOutputLimit,

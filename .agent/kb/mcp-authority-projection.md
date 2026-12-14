@@ -2,8 +2,8 @@
 name: mcp-authority-projection
 description: one validated shared snapshot fans out to native configs, direct command args, nested wrappers, and ACP without widening credential scope
 subsystem: box
-sources: [internal/mcp/mcp.go, internal/mcp/broker.go, internal/config/config.go, internal/box/mcp_broker.go, internal/box/open_broker.go, internal/networkgateway/open_broker.go, internal/agent/agent.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/grok.go, internal/box/auth.go, internal/box/run.go, internal/box/mcp_env.go, internal/box/taskchannel.go, internal/consult/wrapper.go, internal/preset/wrapper.go, internal/sessionsvc/acp.go, internal/cli/acp_cmd.go, internal/cli/eval_loop.go, internal/acpproxy/mcp.go, internal/acpproxy/proxy.go, internal/box/launch_sections.go, internal/box/credential_broker.go, internal/networkgateway/service.go, internal/networkgateway/credential_broker.go, internal/runtime/runtime.go, internal/box/filtered.go]
-updated: 2026-12-05
+sources: [internal/mcp/mcp.go, internal/mcp/broker.go, internal/config/config.go, internal/box/mcp_broker.go, internal/box/open_broker.go, internal/networkgateway/open_broker.go, internal/agent/agent.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/grok.go, internal/box/auth.go, internal/box/run.go, internal/box/mcp_env.go, internal/box/taskchannel.go, internal/consult/wrapper.go, internal/preset/wrapper.go, internal/sessionsvc/acp.go, internal/cli/acp_cmd.go, internal/cli/eval_loop.go, internal/acpproxy/mcp.go, internal/acpproxy/proxy.go, internal/box/launch_sections.go, internal/box/credential_broker.go, internal/networkgateway/service.go, internal/networkgateway/credential_broker.go, internal/runtime/runtime.go, internal/box/filtered.go, internal/box/project_mcp.go, internal/project/mcp.go, internal/cli/mcp_approve.go]
+updated: 2026-12-14
 ---
 
 `COOP_MCP_FILE` is one host authority, but a box has four different consumers. `box.Run` captures
@@ -63,6 +63,27 @@ validated snapshot before the per-run artifact is written, so every projection �
 `controller-tools` it needs no bearer token: the socket is mounted only into this run's box, so the
 mount is the authority. See [[in-box-task-channel]] for why the transport is a helper-container
 socket and not HTTP.
+
+A project's own servers (`mcp:` in project.yaml, `project.MCPServer`) join the same snapshot in
+`box.Run`, right after `ReadValidatedSnapshot` and before `BindTaskTools` (`projectMCPForRun`), so
+they reach every projection too. Only command servers: `project.Parse` refuses `url`/`headers`/a
+non-stdio `type`, any `$`, and any value `secretscan` flags (also an option and its value read as
+one assignment, `--api-key X` in one or two args), so there is nothing to broker or scrub, and the
+stdio process runs in the box under its network mode. `mcp.AddProjectServers` skips a name the
+person already has (theirs runs; a repo never replaces it), compared by `mcp.ClientName` (lower
+case, anything outside a-z0-9_- as `_`): the shared file's names, and Codex's/Grok's `config.toml`
+and agy's own `mcp_config.json` names (`box.PersonalMCPNames`, names only, lenient). In an editor
+session the handoff carries `ProjectNames` and leaves them out of `NativeNames`, so
+`projectSessionMCP` keeps the editor's same-named server instead (Claude forwards; Codex still
+mounts the project server natively next to the forwarded editor one — which codex-acp prefers is
+unverified). They start only when the digest of the whole `mcp:` map plus the names the shared file
+skips matches the one `coop approve` recorded in the run's policy repo's uses state file
+(`usesState.MCP`; a fork is its own policy repo, and `box.SnapshotForkApprovals` copies the record at
+creation); otherwise a warning
+and the run starts without them, as `uses:` does. `cfg.MCPFile == ""` (`--no-mcp`, loop.yaml
+`mcp: false`), a controller job and a handshake leave them out. Side effect to know:
+with only project servers, shared MCP is now "present", so Codex/Grok native `[mcp_servers]` and
+agy's own `mcp_config.json` are replaced in that project's boxes, as with a shared file.
 
 The generated native configs are also where the MANAGED-CLIENT defaults live, so codex's
 `config.toml` overlay exists for every box that mounts that home,
@@ -223,6 +244,12 @@ including `${...}` syntax; Codex does not run a second expansion after the share
 Native Codex TOML still owns its distinct exact-reference restriction.
 
 ## Changelog
+- 2026-12-14 — a new fork takes the parent's `mcp:` digest at creation with its uses: record
+  (2026-12-14-give-a-new-fork-the-parent-s-uses-and-mcp-approv).
+- 2026-12-14 — project `mcp:` servers merge into the snapshot after approval; the person's server
+  wins a name clash (`mcp.AddProjectServers`, `box.projectMCPForRun`, `cli.approveProjectMCP`),
+  compared by `mcp.ClientName` against the shared file and the agents' own configs; an editor's
+  server wins over a project one (`SessionServers.ProjectNames`); the digest covers the skipped names.
 - 2026-12-05 — Gemini CLI replaced by Antigravity CLI. Rewrote the Gemini settings, login-control and
   header paragraphs for agy's `mcp_config.json`: SSE refused, headers filled at launch through
   `ResolveEnv` and `mcp.ResolveHeaderReferences`, no managed block, empty `LoginConfig`.

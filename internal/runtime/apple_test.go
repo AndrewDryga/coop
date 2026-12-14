@@ -62,7 +62,7 @@ esac
 		t.Fatal(err)
 	}
 	rt := Runtime{Name: exe, appleReady: true}
-	if rt.SupportsCompose() || !rt.SupportsInit() || !rt.SupportsFilteredNetwork() {
+	if !rt.SupportsCompose() || !rt.SupportsInit() || !rt.SupportsFilteredNetwork() {
 		t.Fatal("runtime capabilities")
 	}
 	if got := rt.ImageIDContext(t.Context(), "box"); got != "sha256:aaaabbbbccccddddaaaabbbbccccddddaaaabbbbccccddddaaaabbbbccccdddd" {

@@ -39,12 +39,12 @@ func TestInitAdapterManifest(t *testing.T) {
 		agents []string
 		want   string
 	}{
-		{"none", nil, "04dfddcea16814472a520336fe3f9f1ae837d8666705fd5667f00baf87e89ec5"},
-		{"claude", []string{"claude"}, "234da8f40f40e820fef54c8977d00eb7b822fbb7cad165c2ec6adbbfa0b071ee"},
-		{"codex", []string{"codex"}, "846f075710d99804daf9aede60a3e543504ae0ea1b0e0a65da9665325a13ffc8"},
-		{"antigravity", []string{"antigravity"}, "c12cf01e6a8cd5f42068acd00a2fbd402c5ff97ccd5ae8baff4ceafe6d6a8610"},
-		{"grok", []string{"grok"}, "0a4deca87362ec5e1c479b723f856e95d03fb654c36f3651eb43a835439054af"},
-		{"all", []string{"antigravity", "claude", "codex", "grok"}, "505860415e48df5de6b089efc00f0f150be3a98333a3438649b9f56530a1824b"},
+		{"none", nil, "fb30ad7fe7618679e159ab959f920ab3d74e62f45fdb25d1ded22223f91a0b4a"},
+		{"claude", []string{"claude"}, "fc62bd72e6caf1d3a2d891939ac099f0a866f3d7fa0c8eb9109c4fd34a38f70e"},
+		{"codex", []string{"codex"}, "281ec755c69c0f70f0dea26e4bbd7d2fa05eea21549ca80c649f8cbfc65a1a42"},
+		{"antigravity", []string{"antigravity"}, "d01508e687d6fb472c146560c3eb86f58d0f7f228d246996b1baa044bd7d14db"},
+		{"grok", []string{"grok"}, "acefee85407ee6cfaeed569d37e053820c9f29f4c17cf7775ca70c3ef9ed2f2c"},
+		{"all", []string{"antigravity", "claude", "codex", "grok"}, "f2e7b7c7c9577ac5400425e3d27af2d989c4e7ad2906872a938833cc49fc65d1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := t.TempDir()

@@ -293,10 +293,17 @@ if sys.argv[1]=='granted':
 	t.Log("both reviewed readonly services can read the granted identity; newly added secrets stay denied and the grant cannot write")
 }
 
+func filesystemClientImage() string {
+	if os.Getenv("COOP_RUNTIME") == "container" {
+		return appleBase()
+	}
+	return os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
+}
+
 func TestFilesystemBoxRunRuntime(t *testing.T) {
-	image := os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
+	image := filesystemClientImage()
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
-		t.Skip("requires an explicit installed client image and local Docker")
+		t.Skip("requires an installed client image and local runtime")
 	}
 	repo, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -313,7 +320,7 @@ func TestFilesystemBoxRunRuntime(t *testing.T) {
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "256m", Pids: "64", CPUs: "1"}
 	// A hidden file Git does not track reads as an empty cover; another spelling is denied, or
 	// absent on a volume that does not fold case. Either way its content never shows.
-	code, err := Run(cfg, runtime.Runtime{Name: "docker"}, RunSpec{Ctx: ctx, Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"python3", "-c", `import errno,os
+	code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: ctx, Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"python3", "-c", `import errno,os
 assert open('public').read()=='public fixture'
 for p in ['.env','.ENV']:
  try: data=open(p).read()
@@ -338,9 +345,9 @@ print('guarded box works')`}})
 // write a new secret-named file, but never rename a file onto such a name: a mapping it made first
 // would read what the host later writes there in place.
 func TestFilesystemLateSecretsRuntime(t *testing.T) {
-	image := os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
+	image := filesystemClientImage()
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
-		t.Skip("requires an explicit installed client image and local Docker")
+		t.Skip("requires an installed client image and local runtime")
 	}
 	repo, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -375,7 +382,7 @@ func TestFilesystemLateSecretsRuntime(t *testing.T) {
 	var output bytes.Buffer
 	var report FilesystemReport
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "256m", Pids: "64", CPUs: "1"}
-	code, err := Run(cfg, runtime.Runtime{Name: "docker"}, RunSpec{Ctx: ctx, Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", `import errno,os,time
+	code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: ctx, Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", `import errno,os,time
 open('ready','w').close()
 while not os.path.exists('go'): time.sleep(.02)
 for p in ['` + strings.Join(late, "','") + `']:
@@ -406,9 +413,9 @@ print('late secrets denied')`}})
 // sets or narrows their mode, so key generators, installers, archives and package managers work;
 // testdata/filesystem_late_modes.py checks each of them.
 func TestFilesystemLateSecretModesRuntime(t *testing.T) {
-	image := os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
+	image := filesystemClientImage()
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
-		t.Skip("requires an explicit installed client image and local Docker")
+		t.Skip("requires an installed client image and local runtime")
 	}
 	repo, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -438,7 +445,7 @@ func TestFilesystemLateSecretModesRuntime(t *testing.T) {
 	var output bytes.Buffer
 	var report FilesystemReport
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "1g", Pids: "256", CPUs: "1"}
-	code, err := Run(cfg, runtime.Runtime{Name: "docker"}, RunSpec{Ctx: ctx, Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", string(script), goruntime.GOOS}})
+	code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: ctx, Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", string(script), goruntime.GOOS, os.Getenv("COOP_RUNTIME")}})
 	t.Log(output.String())
 	if report.Backend != "bpf" {
 		t.Fatalf("launch used %q protection: %s", report.Backend, report.Reason)
@@ -447,6 +454,14 @@ func TestFilesystemLateSecretModesRuntime(t *testing.T) {
 		t.Error(err)
 	} else if info.Mode().Perm() != 0600 {
 		t.Errorf("the box changed the host key's mode from 600 to %o", info.Mode().Perm())
+	}
+	if os.Getenv("COOP_RUNTIME") == "container" {
+		path := filepath.Join(repo, "suid.pem")
+		data, e := os.ReadFile(path)
+		st, statErr := os.Stat(path)
+		if e != nil || statErr != nil || string(data) != "inert late key" || st.Mode()&os.ModeSetuid == 0 {
+			t.Error("Apple VM modified the setuid file")
+		}
 	}
 	if code != 0 || err != nil || !bytes.Contains(output.Bytes(), []byte("late secret modes passed")) {
 		t.Fatalf("run code %d: %v", code, err)
@@ -458,9 +473,9 @@ func TestFilesystemLateSecretModesRuntime(t *testing.T) {
 // like a secret only to another name like a secret; testdata/filesystem_late_links.py checks the links
 // a box may and may not make, and what it can read after the host wrote through them.
 func TestFilesystemLateSecretLinksRuntime(t *testing.T) {
-	image := os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
+	image := filesystemClientImage()
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
-		t.Skip("requires an explicit installed client image and local Docker")
+		t.Skip("requires an installed client image and local runtime")
 	}
 	repo, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -498,7 +513,7 @@ func TestFilesystemLateSecretLinksRuntime(t *testing.T) {
 	var output bytes.Buffer
 	var report FilesystemReport
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "256m", Pids: "64", CPUs: "1"}
-	code, err := Run(cfg, runtime.Runtime{Name: "docker"}, RunSpec{Ctx: ctx, Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", string(script), string(cases)}})
+	code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: ctx, Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", string(script), string(cases)}})
 	t.Log(output.String())
 	if report.Backend != "bpf" {
 		t.Fatalf("launch used %q protection: %s (%v)", report.Backend, report.Reason, err)
@@ -520,9 +535,9 @@ func TestFilesystemLateSecretLinksRuntime(t *testing.T) {
 // judged by the filter. The launch refuses one that leads to a file the box reads, since the host's
 // later save of .env would land in notes.txt, and keeps one that leads to a hidden name.
 func TestFilesystemHiddenLinksAtLaunchRuntime(t *testing.T) {
-	image := os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
+	image := filesystemClientImage()
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
-		t.Skip("requires an explicit installed client image and local Docker")
+		t.Skip("requires an installed client image and local runtime")
 	}
 	repo, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -544,7 +559,7 @@ func TestFilesystemHiddenLinksAtLaunchRuntime(t *testing.T) {
 	run := func(script string) (int, string, FilesystemReport, error) {
 		var output bytes.Buffer
 		var report FilesystemReport
-		code, err := Run(cfg, runtime.Runtime{Name: "docker"}, RunSpec{Ctx: ctx, Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", script}})
+		code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: ctx, Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", script}})
 		return code, output.String(), report, err
 	}
 
@@ -612,9 +627,9 @@ print('hidden links at launch passed')`)
 // hidden folder, served by a container outside the box, must refuse both, while a socket in an
 // ordinary folder still answers.
 func TestFilesystemHiddenSocketsRuntime(t *testing.T) {
-	image := os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
+	image := filesystemClientImage()
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
-		t.Skip("requires an explicit installed client image and local Docker")
+		t.Skip("requires an installed client image and local runtime")
 	}
 	repo, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -626,13 +641,18 @@ func TestFilesystemHiddenSocketsRuntime(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(repo, "private"), 0777); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repo, ".coopignore"), []byte("private/\n"), 0644); err != nil {
+	pattern := "private/\n"
+	if os.Getenv("COOP_RUNTIME") == "container" {
+		// A captured directory blocks bind itself. Use the same sockets as
+		// late secrets so the listener can exist before connect is tested.
+		pattern = "private/*.pem\n"
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".coopignore"), []byte(pattern), 0644); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	server := "coop-fs-socket-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	out, err := exec.CommandContext(ctx, "docker", "run", "-d", "--rm", "--name", server, "--network", "none", "-u", "0", "-v", repo+":/workspace", "-w", "/workspace", "--entrypoint", "python3", image, "-c", `import os,socket,threading
+	const serve = `import os,socket,threading
 def serve(s):
     if s.type == socket.SOCK_DGRAM:
         while True: s.recv(64)
@@ -643,25 +663,35 @@ for path, kind in [('private/control.sock', socket.SOCK_STREAM), ('private/dgram
     s = socket.socket(socket.AF_UNIX, kind); s.bind(path); os.chmod(path, 0o777)
     threading.Thread(target=serve, args=(s,), daemon=True).start()
 open('served', 'w').close()
-threading.Event().wait()`).CombinedOutput()
-	if err != nil {
-		t.Fatalf("socket server: %v\n%s", err, out)
-	}
-	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", server).Run() })
-	for {
-		if _, err := os.Stat(filepath.Join(repo, "served")); err == nil {
-			break
+`
+	var before string
+	if os.Getenv("COOP_RUNTIME") == "container" {
+		// Each Apple VM has its own Unix socket namespace. Bind in the
+		// protected guest itself. Same-user peers need no mode change.
+		before = strings.NewReplacer("control.sock", "control.pem", "dgram.sock", "dgram.pem", "; os.chmod(path, 0o777)", "").Replace(serve)
+	} else {
+		server := "coop-fs-socket-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+		out, err := exec.CommandContext(ctx, "docker", "run", "-d", "--rm", "--name", server, "--network", "none", "-u", "0", "-v", repo+":/workspace", "-w", "/workspace", "--entrypoint", "python3", image, "-c", serve+"threading.Event().wait()").CombinedOutput()
+		if err != nil {
+			t.Fatalf("socket server: %v\n%s", err, out)
 		}
-		if ctx.Err() != nil {
-			t.Fatal("socket server never became ready")
+		t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", server).Run() })
+		for {
+			if _, err := os.Stat(filepath.Join(repo, "served")); err == nil {
+				break
+			}
+			if ctx.Err() != nil {
+				t.Fatal("socket server never became ready")
+			}
+			time.Sleep(50 * time.Millisecond)
 		}
-		time.Sleep(50 * time.Millisecond)
 	}
 	var output bytes.Buffer
 	var report FilesystemReport
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "256m", Pids: "64", CPUs: "1"}
-	code, err := Run(cfg, runtime.Runtime{Name: "docker"}, RunSpec{Ctx: ctx, Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", `import errno,socket
+	code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: ctx, Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", before + `import errno,socket
 for path, kind, reach in [('private/control.sock', socket.SOCK_STREAM, 'connect'), ('private/dgram.sock', socket.SOCK_DGRAM, 'connect'), ('private/dgram.sock', socket.SOCK_DGRAM, 'sendto')]:
+    if 'serve' in globals(): path = path.replace('.sock', '.pem')
     s = socket.socket(socket.AF_UNIX, kind)
     try:
         s.connect(path) if reach == 'connect' else s.sendto(b'x', path)
@@ -683,9 +713,9 @@ print('hidden sockets denied')`}})
 // removal is confirmed. It ended at "Starting sh" before, with nothing to say the box had stopped.
 func TestFilesystemBoxRunNamesItsStopRuntime(t *testing.T) {
 	pinLaunchClock(t)
-	image := os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
+	image := filesystemClientImage()
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
-		t.Skip("requires an explicit installed client image and local Docker")
+		t.Skip("requires an installed client image and local runtime")
 	}
 	repo, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -698,7 +728,7 @@ func TestFilesystemBoxRunNamesItsStopRuntime(t *testing.T) {
 			var code int
 			var runErr error
 			narration := captureStderr(t, func() {
-				code, runErr = Run(cfg, runtime.Runtime{Name: "docker"}, RunSpec{Repo: repo, Image: image, Workdir: "/workspace", Stdout: &output, Stderr: &output, Cmd: []string{"sh", "-c", "exit 3"}})
+				code, runErr = Run(cfg, fixtureRuntime(t, cfg), RunSpec{Repo: repo, Image: image, Workdir: "/workspace", Stdout: &output, Stderr: &output, Cmd: []string{"sh", "-c", "exit 3"}})
 			})
 			if code != 3 || runErr != nil {
 				t.Fatalf("run code %d: %v\n%s\n%s", code, runErr, narration, output.String())
@@ -716,16 +746,42 @@ func TestFilesystemBoxRunNamesItsStopRuntime(t *testing.T) {
 // container kept running until the next launch in that project swept it.
 func TestFilesystemBoxRunStopsOnAHostSignalRuntime(t *testing.T) {
 	pinLaunchClock(t)
-	image := os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
+	image := filesystemClientImage()
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
-		t.Skip("requires an explicit installed client image and local Docker")
+		t.Skip("requires an installed client image and local runtime")
 	}
 	repo, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The containers of this run: the ones that mount its repository.
+	rt := fixtureRuntime(t, &config.Config{})
+	required := 2
+	if rt.AppleReady() {
+		required = 1
+	} // the kernel owner and box share the same VM
+	remove := func(name string) { _ = exec.Command(rt.Name, "rm", "-f", name).Run() }
 	containers := func() []string {
+		if rt.AppleReady() {
+			rows, err := rt.AppleResources(context.Background(), "container", false, nil)
+			if err != nil {
+				t.Error(err)
+				return nil
+			}
+			var owned []string
+			for _, r := range rows {
+				if r.Configuration.Labels[appleLaunchLabel] == "" {
+					continue
+				}
+				for _, m := range r.Configuration.Mounts {
+					if m.Source == repo {
+						owned = append(owned, r.ID)
+						break
+					}
+				}
+			}
+			return owned
+		}
 		ids, _ := exec.Command("docker", "ps", "--quiet", "--no-trunc").Output()
 		var mine []string
 		for _, id := range strings.Fields(string(ids)) {
@@ -755,11 +811,11 @@ func TestFilesystemBoxRunStopsOnAHostSignalRuntime(t *testing.T) {
 			narration := captureStderr(t, func() {
 				go func() {
 					var running []string
-					for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline) && len(running) < 2; time.Sleep(500 * time.Millisecond) {
+					for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline) && len(running) < required; time.Sleep(500 * time.Millisecond) {
 						running = containers()
 					}
 					started <- running
-					if len(running) >= 2 {
+					if len(running) >= required {
 						_ = syscall.Kill(os.Getpid(), test.signal)
 					}
 					// A run the signal did not stop is ended by removing its containers.
@@ -768,15 +824,15 @@ func TestFilesystemBoxRunStopsOnAHostSignalRuntime(t *testing.T) {
 						forced <- false
 					case <-time.After(time.Minute):
 						for _, name := range containers() {
-							_ = exec.Command("docker", "rm", "--force", name).Run()
+							remove(name)
 						}
 						forced <- true
 					}
 				}()
-				code, runErr = Run(cfg, runtime.Runtime{Name: "docker"}, RunSpec{Repo: repo, Image: image, Workdir: "/workspace", Stdout: &output, Stderr: &output, Cmd: []string{"sleep", "600"}})
+				code, runErr = Run(cfg, fixtureRuntime(t, cfg), RunSpec{Repo: repo, Image: image, Workdir: "/workspace", Stdout: &output, Stderr: &output, Cmd: []string{"sleep", "600"}})
 				close(returned)
 			})
-			if running := <-started; len(running) < 2 {
+			if running := <-started; len(running) < required {
 				t.Fatalf("the box and its owner never both ran (%v), so no signal was sent\n%s", running, narration)
 			}
 			if <-forced {
@@ -791,7 +847,7 @@ func TestFilesystemBoxRunStopsOnAHostSignalRuntime(t *testing.T) {
 			if left := containers(); len(left) != 0 {
 				t.Errorf("containers outlived the run: %v", left)
 				for _, name := range left {
-					_ = exec.Command("docker", "rm", "--force", name).Run()
+					remove(name)
 				}
 			}
 		})
@@ -1165,7 +1221,7 @@ else: raise AssertionError('secret readable after host crash')`)
 }
 
 func TestFilesystemPolicyOperationsRuntime(t *testing.T) {
-	image := os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
+	image := filesystemClientImage()
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
 		t.Skip("requires explicit local Docker qualification")
 	}
@@ -1208,7 +1264,7 @@ func TestFilesystemPolicyOperationsRuntime(t *testing.T) {
 	}
 	var output bytes.Buffer
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "256m", Pids: "64", CPUs: "1"}
-	code, err := Run(cfg, runtime.Runtime{Name: "docker"}, RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"python3", "-c", string(script)}})
+	code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"python3", "-c", string(script)}})
 	if err != nil || code != 0 {
 		t.Fatalf("policy workflows: %d %v\n%s", code, err, output.String())
 	}
@@ -1293,7 +1349,7 @@ func TestFilesystemBootGuardRuntime(t *testing.T) {
 func TestFilesystemWarmedPublicAliasesRuntime(t *testing.T) {
 	image := os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
-		t.Skip("requires an explicit installed client image and local Docker")
+		t.Skip("requires an installed client image and local runtime")
 	}
 	repo, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

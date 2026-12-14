@@ -82,6 +82,11 @@ pub struct OpenDecision {
     pub total: usize,
     pub answered: usize,
     pub body: String,
+    /// The open question's options and recommendation as coop read them, and the letter of the
+    /// option the recommendation names, when it names one.
+    pub options: Vec<String>,
+    pub recommendation: String,
+    pub recommended: String,
     /// Every question of a task that carries several, answered ones too. Empty for a task
     /// with one decision.
     pub all: Vec<Question>,
@@ -96,22 +101,24 @@ pub struct Question {
     pub why: String,
     pub options: Vec<String>,
     pub recommendation: String,
+    /// The letter of the option the recommendation names, or nothing.
+    pub recommended: String,
     pub answered: bool,
     pub answer: String,
 }
 
 impl Question {
-    /// The question written out as its own decision: title, reason, options, recommendation.
+    /// The question written out as its own decision: title and reason. Its options and its
+    /// recommendation are drawn under it as answers to press.
     pub fn body(&self) -> String {
-        let mut body = format!("# {}\n\n{}", self.question, self.why);
-        for option in &self.options {
-            body.push_str(&format!("\n- {option}"));
-        }
-        if !self.recommendation.is_empty() {
-            body.push_str(&format!("\n\n**Recommendation:** {}", self.recommendation));
-        }
-        body
+        format!("# {}\n\n{}", self.question, self.why)
     }
+}
+
+/// The letter an option starts with, as in "A. Drop the button", and the text after it.
+pub fn option_letter(option: &str) -> Option<(&str, &str)> {
+    let (letter, rest) = option.split_once(". ")?;
+    (!letter.is_empty() && letter.len() <= 2 && letter.chars().all(|c| c.is_ascii_uppercase())).then_some((letter, rest))
 }
 
 impl OpenDecision {
@@ -337,7 +344,8 @@ impl Fork {
 
     pub fn merge_hold(&self) -> Option<&'static str> {
         match self.state.as_str() {
-            "conflict" => Some("Resolve the conflict with the project branch before merging."),
+            "conflict" if self.isolated => Some("Resolve the conflict with the project branch before merging."),
+            "conflict" => Some("This fork conflicts with the project branch. Rebase the fork first: the rebased work is reviewed again."),
             "changed" => Some("The fork changed after review. Review the changes again before merging."),
             _ if self.detached => Some("This fork is running. Stop it first."),
             _ if self.in_use() => Some(self.standing()),
@@ -411,6 +419,19 @@ pub struct Policy {
     /// The project has services, and no approved rule lets a filtered box reach them: no box
     /// starts until `coop approve` adds the rules.
     pub services_need_rules: bool,
+    /// The files the approved services need and the host does not have, as (service, path in
+    /// the repository). No filtered box starts until each exists.
+    pub missing_files: Vec<(String, String)>,
+}
+
+/// Why the project's box has to be built before a box starts, and the command that builds it.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct BoxBuild {
+    /// coop's own sentence.
+    pub reason: String,
+    pub command: Vec<String>,
+    /// coop refused these files: the reason says what to fix before building again.
+    pub refused: bool,
 }
 
 /// What a project file asks for that you have not approved: coop's own words, and the change.
@@ -472,6 +493,9 @@ pub struct ForkReview {
     pub files: Vec<String>,
     /// A warning's title and the text under it.
     pub warnings: Vec<(String, String)>,
+    /// Which commit and round passed review, and whether that round is a rebase: one fact a
+    /// line, with "- " in front of each check the agent reported.
+    pub reviewed: Vec<String>,
     /// Everything else coop printed: the agent's notes, checks, cost.
     pub notes: Vec<String>,
     pub diff: Diff,
@@ -500,6 +524,9 @@ pub fn parse_review(text: &str) -> ForkReview {
         } else if !indented {
             section = match t {
                 "Commits" => "commits",
+                "Reviewed commit" => "reviewed",
+                // The heading of the notes that follow; each note's own title says whose it is.
+                "Agent's notes" => "notes",
                 "Files" => "files",
                 _ if t.starts_with("Changes in fork") => "head",
                 _ => {
@@ -519,6 +546,9 @@ pub fn parse_review(text: &str) -> ForkReview {
                     r.commits.push((sha.to_string(), subject.to_string()));
                 }
                 "files" => r.files.push(line.trim_end().to_string()),
+                // A check the agent reported sits one step deeper than the facts.
+                "reviewed" if line.starts_with("    ") => r.reviewed.push(format!("- {t}")),
+                "reviewed" => r.reviewed.push(t.to_string()),
                 "warning" => {
                     if let Some(w) = r.warnings.last_mut() {
                         if !w.1.is_empty() {
@@ -677,11 +707,15 @@ pub struct Project {
     pub backlog: TaskList,
     /// What the network policy allows a new run here to reach.
     pub policy: Option<Policy>,
+    /// Set while no box with restricted network access starts until the project's box is built.
+    pub box_build: Option<BoxBuild>,
     /// The project defines services in a Compose file.
     pub compose: bool,
     /// The checks coop runs before a fork merges, in order (`checks.list` in `coop status
     /// --json`), none run yet. Empty when none are set.
     pub checks: Vec<Check>,
+    /// Its release tags, oldest first.
+    pub releases: Vec<Tag>,
     pub loaded: bool,
 }
 
@@ -754,6 +788,8 @@ pub enum NeedKind {
     Blocked,
     Approval,
     Unsigned,
+    /// A file a service needs does not exist on this Mac.
+    Files,
     /// An agent answered in a conversation and waits for the person.
     Reply,
 }
@@ -1119,6 +1155,147 @@ pub struct Shipped {
     pub files: u32,
     pub added: u32,
     pub removed: u32,
+    /// When it was written, which a rebase keeps while `at` moves.
+    pub authored: SystemTime,
+    pub author: String,
+    /// The names from its Co-Authored-By trailers.
+    pub coauthors: Vec<String>,
+    /// The files with the most changed lines, from `busiest`.
+    pub top: Vec<FileChange>,
+    pub release: Option<Release>,
+    /// Whether it is on the main branch, and since when. None when the project has no main branch.
+    pub landed: Option<Landed>,
+    /// The fork it was written in: where it waits, or where its change on main came from.
+    pub fork: Option<String>,
+}
+
+/// Where a commit is against the main branch.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Landed {
+    /// On main since then: when its change reached main at the start of its current stay there.
+    Main(SystemTime),
+    /// Only on this branch, which is empty when HEAD is detached.
+    Off(String),
+    /// On this branch, and on main as another commit with the same change: its short sha.
+    OffAs(String, String),
+    /// Only in its fork's workspace, and what the fork waits for, when the app knows.
+    Fork(String),
+}
+
+/// One file a commit changed, by its path after the commit. A binary file has no counts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileChange {
+    pub path: String,
+    pub counts: Option<(u32, u32)>,
+}
+
+/// Where a commit has gone. A project with no upstream and no tag that contains it has none.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Release {
+    In(String),
+    Pushed,
+    NotPushed,
+}
+
+/// A release: a tag named as a semantic version, and when it was cut.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tag {
+    pub name: String,
+    pub at: SystemTime,
+    /// Its commits and distinct Coop-Task trailers since the release tag before it, once counted.
+    pub counts: Option<(u32, u32)>,
+}
+
+impl Tag {
+    /// "v17.1.0 · Sat Dec 13, 22:29 · 23 commits, 14 tasks".
+    pub fn says(&self) -> String {
+        let mut line = format!("{} · {}", self.name, weekday_time(self.at));
+        if let Some((commits, tasks)) = self.counts {
+            let s = |n: u32| if n == 1 { "" } else { "s" };
+            line += &format!(" · {commits} commit{}, {tasks} task{}", s(commits), s(tasks));
+        }
+        line
+    }
+}
+
+/// The three files with the most changed lines, in that order.
+pub fn busiest(files: &[FileChange]) -> Vec<FileChange> {
+    let mut by_size: Vec<&FileChange> = files.iter().collect();
+    by_size.sort_by_key(|f| std::cmp::Reverse(f.counts.map_or(0, |(a, r)| a + r)));
+    by_size.into_iter().take(3).cloned().collect()
+}
+
+impl Shipped {
+    /// The lines of its tooltip under the subject, each left out when its fact is missing.
+    pub fn card(&self) -> CommitCard {
+        let short: String = self.sha.chars().take(7).collect();
+        let written = format!("{short} · {} · {}", weekday_time(self.authored), fmt_ago(self.authored));
+        let files = match self.files {
+            0 => None,
+            1 => Some(format!("1 file · +{} −{}", self.added, self.removed)),
+            n => Some(format!("{n} files · +{} −{}", self.added, self.removed)),
+        };
+        let rows = self
+            .top
+            .iter()
+            .map(|f| (f.path.clone(), f.counts.map_or_else(|| "binary".to_string(), |(a, r)| format!("+{a} −{r}"))))
+            .collect();
+        let more = (self.files as usize).checked_sub(self.top.len()).filter(|n| *n > 0).map(|n| format!("and {n} more"));
+        let who = match (self.coauthors.is_empty(), self.author.is_empty()) {
+            (true, true) => None,
+            (true, false) => Some(self.author.clone()),
+            (false, true) => Some(self.coauthors.join(", ")),
+            (false, false) => Some(format!("{} with {}", self.coauthors.join(", "), self.author)),
+        };
+        let place = self.landed.as_ref().map(|l| match l {
+            Landed::Main(at) if unix(*at).abs_diff(unix(self.authored)) <= 60 => "Committed on main".to_string(),
+            Landed::Main(at) => format!("On main since {}", weekday_time(*at)),
+            Landed::Off(branch) if branch.is_empty() => "Not on main".into(),
+            Landed::Off(branch) => format!("On {branch}, not on main"),
+            Landed::OffAs(branch, sha) => format!("On {branch}; on main as {sha}"),
+            Landed::Fork(_) => format!("In fork {}, not landed", self.fork.as_deref().unwrap_or_default()),
+        });
+        let place = match (place, &self.landed, &self.fork) {
+            (Some(place), Some(Landed::Main(_)), Some(fork)) => Some(format!("{place}, from fork {fork}")),
+            (place, ..) => place,
+        };
+        let state = match &self.landed {
+            Some(Landed::Fork(state)) if !state.is_empty() => Some(state.to_lowercase()),
+            _ => None,
+        };
+        let release = self.release.as_ref().map(|r| match r {
+            Release::In(tag) => format!("in {tag}"),
+            Release::Pushed => "pushed".into(),
+            Release::NotPushed => "not pushed".into(),
+        });
+        // The release part reads on from the place, so it starts a line only when the place is unknown.
+        let release = release.map(|r| if place.is_some() { r } else { r[..1].to_uppercase() + &r[1..] });
+        let shipped = place.into_iter().chain(state).chain(release).collect();
+        CommitCard { written, files, rows, more, who, shipped }
+    }
+
+    /// Where its filled mark goes: when it reached main, or its commit time when the project
+    /// has no main branch. None when it is not on main.
+    pub fn landed_at(&self) -> Option<SystemTime> {
+        match &self.landed {
+            Some(Landed::Main(at)) => Some(*at),
+            Some(Landed::Off(_) | Landed::OffAs(..) | Landed::Fork(_)) => None,
+            None => Some(self.at),
+        }
+    }
+}
+
+/// The facts a commit's tooltip shows, as text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommitCard {
+    pub written: String,
+    pub files: Option<String>,
+    /// Each file's path and its counts, or "binary".
+    pub rows: Vec<(String, String)>,
+    pub more: Option<String>,
+    pub who: Option<String>,
+    /// Parts of one line, joined by a dot.
+    pub shipped: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1600,6 +1777,47 @@ pub fn correction_task(sha: &str, subject: &str, closed: &str, comments: &[Comme
     argv
 }
 
+/// The task a project gets when Coop's files were just written into it for the first time, as the
+/// arguments of `coop tasks add`. The defaults make a box that starts; this task makes the
+/// project's own checks and its app run in it. The agent that takes it has seen nothing else.
+pub fn setup_task() -> Vec<String> {
+    let mut argv: Vec<String> =
+        ["coop", "tasks", "add", "Set this project up so its checks and its app run in the box"].map(String::from).to_vec();
+    let mut add = |flag: &str, text: &str| argv.extend([flag.to_string(), text.to_string()]);
+    add(
+        "--context",
+        "Coop's files were just written into this project with defaults. The project's own tests and checks may not run in the box yet, \
+         its services are not defined, and its app was never started there.",
+    );
+    add("--acceptance", "The project's own check command passes in the box.");
+    add("--acceptance", "Every service the tests or the app need is defined in the project's Compose file and starts.");
+    add(
+        "--acceptance",
+        "A web app starts on a `serve:` port and one screenshot of it is in this task's `screenshots/`. A project with no web app says so.",
+    );
+    add("--acceptance", "This task's log lists each command that ran with its result, and each one that could not run and why.");
+    add(
+        "--acceptance",
+        "Not done: a check that was only read and never run; a service left out because it needed a network rule; \
+         closing while the box still lacks a tool the checks need.",
+    );
+    add(
+        "--approach",
+        "Work in rounds. Each round ends in a commit, or in a wait for the host: when the box must be rebuilt or network rules approved \
+         before anything more can run, record what is needed as `needs_host` with `tasks_update_state` and stop.",
+    );
+    add("--approach", "Fix what fails in the setup files, not in the project's code.");
+    add(
+        "--subtask",
+        "Read the README, the build files and the CI configuration; write `.tool-versions`, the box Dockerfile, the Compose file, \
+         and `serve:`, `checks:` and `box.egress_rules` in `.agent/project.yaml`; commit them",
+    );
+    add("--subtask", "In the rebuilt box, run the project's install, build, tests and checks until they pass");
+    add("--subtask", "Start the app on its `serve:` port, install Chromium with `npx playwright install chromium`, and save a screenshot");
+    add("--subtask", "Write the commands that work into AGENTS.md");
+    argv
+}
+
 /// Review comments on a fork that is not merged, as one message for the
 /// agent that works in that fork.
 /// How the agent answers a review: one line per comment, which the window puts under that
@@ -1689,6 +1907,9 @@ pub struct World {
     pub usage_loaded: bool,
     /// Commits that closed a task, newest first.
     pub shipped: Vec<Shipped>,
+    /// Task commits in forks whose change is not on main yet. Kept apart from `shipped`, so the
+    /// figures count only what landed.
+    pub unlanded: Vec<Shipped>,
     /// The hosts each agent's own provider access allows, as coop confirms them.
     pub provider_rules: Vec<Rule>,
     /// Labels for the 14 days `Project::shipped` counts, oldest first.
@@ -1904,6 +2125,8 @@ impl World {
 /// One world, and whether the window is showing it.
 #[derive(Default)]
 pub struct Shared {
+    /// Keep log commands on the runtime that supplied the last successful inventory.
+    pub apple_container: AtomicBool,
     pub world: Mutex<World>,
     /// Sources idle while the window shows the other world.
     pub active: AtomicBool,
@@ -2131,6 +2354,18 @@ pub fn fmt_day(ymd: &str) -> String {
     let (this_year, _, _) = civil_from_days(local_day(SystemTime::now()));
     let month = MONTHS[(m - 1).clamp(0, 11) as usize];
     if y == this_year { format!("{month} {d}") } else { format!("{month} {d}, {y}") }
+}
+
+/// "Sat Dec 13, 14:32" in local time.
+pub fn weekday_time(at: SystemTime) -> String {
+    const WEEKDAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+    let local = unix(at) + utc_offset();
+    let day = local.div_euclid(86400);
+    let (_, m, d) = civil_from_days(day);
+    let secs = local.rem_euclid(86400);
+    // Day 0, January 1 1970, was a Thursday.
+    let weekday = WEEKDAYS[day.rem_euclid(7) as usize];
+    format!("{weekday} {} {d}, {:02}:{:02}", MONTHS[(m - 1).clamp(0, 11) as usize], secs / 3600, (secs % 3600) / 60)
 }
 
 /// The local wall-clock time, HH:MM:SS.
@@ -2637,8 +2872,9 @@ pub fn command_failure(stdout: &[u8], stderr: &[u8]) -> Option<String> {
             return Some(if cause.is_empty() { headline } else { format!("{headline}. {cause}") });
         }
     }
-    // coop prints what failed, a blank line, then why. Both are told; the lines after the next
-    // blank one are what to run, which the window does not repeat.
+    // coop prints what failed, a blank line, then why. Both are told. The lines after the next
+    // blank one are what to run: a single one is the whole way on, so it is told too, and a list
+    // of several is left to the terminal.
     // A command run on a terminal prints everything to one stream, after the terminal's own ^D.
     let text = String::from_utf8_lossy(if stderr.iter().all(u8::is_ascii_whitespace) { stdout } else { stderr });
     let mut lines = text
@@ -2646,7 +2882,12 @@ pub fn command_failure(stdout: &[u8], stderr: &[u8]) -> Option<String> {
         .map(|l| plain_line(l).trim().trim_start_matches("^D").trim_start_matches(['✗', ' ', '\u{8}']).to_string())
         .skip_while(|l| l.is_empty());
     let headline = lines.next()?;
-    let cause: Vec<String> = lines.skip_while(|l| l.is_empty()).take_while(|l| !l.is_empty()).collect();
+    let mut rest = lines.skip_while(|l| l.is_empty());
+    let mut cause: Vec<String> = rest.by_ref().take_while(|l| !l.is_empty()).collect();
+    let steps: Vec<String> = rest.filter(|l| !l.is_empty()).collect();
+    if let ([step], false) = (steps.as_slice(), cause.is_empty()) {
+        cause.push(step.split_whitespace().collect::<Vec<_>>().join(" "));
+    }
     Some(if cause.is_empty() { headline } else { format!("{}. {}", headline.trim_end_matches('.'), cause.join(" ")) })
 }
 
@@ -2707,8 +2948,47 @@ pub fn parse_review_json(text: &str) -> ForkReview {
     if v.get("uncommitted").and_then(Value::as_bool).unwrap_or(false) {
         r.warnings.push(("Uncommitted fork changes".into(), "This review does not count them, and a merge leaves them behind.".into()));
     }
+    // The same sentences `coop fork review` prints under "Reviewed commit".
+    let short = |sha: String| sha.chars().take(7).collect::<String>();
+    let reviewed = v.get("reviewed").filter(|r| r.is_object()).cloned().unwrap_or(Value::Null);
+    let rebase = reviewed.get("rebase").filter(|r| r.is_object()).cloned();
+    if reviewed.is_object() {
+        let (round, commit) = (n(&reviewed, "round"), short(s(&reviewed, "commit")));
+        r.reviewed.push(format!("{commit} passed review round {round}"));
+        if let Some(rebase) = &rebase {
+            // A later round can sit on top of the rebased one, so coop names the rebased round
+            // and its commit: the reported checks are about that commit.
+            let commit = short(s(rebase, "commit"));
+            r.reviewed.push(format!(
+                "Round {} is round {} rebased onto {} at {}",
+                n(rebase, "round"),
+                n(rebase, "from_round"),
+                s(rebase, "branch"),
+                short(s(rebase, "onto"))
+            ));
+            let checks = s(rebase, "reported_checks");
+            let lines: Vec<&str> = checks.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+            if lines.is_empty() {
+                r.reviewed.push(format!("Rebase checks the agent reported for {commit}: none"));
+            } else {
+                r.reviewed.push(format!("Rebase checks the agent reported for {commit}:"));
+                r.reviewed.extend(lines.iter().map(|l| format!("- {l}")));
+            }
+        }
+        let fork = s(&reviewed, "unreviewed_fork_commit");
+        if !fork.is_empty() {
+            r.reviewed.push(format!("Fork commit {} is not reviewed", short(fork)));
+        }
+    }
     for note in items(&v, "notes") {
-        r.notes.push(s(&note, "title"));
+        let earlier = note.get("before_rebase").and_then(Value::as_bool).unwrap_or(false);
+        match rebase.as_ref().filter(|_| earlier) {
+            Some(_) => {
+                let written = n(&note, "written_for_round");
+                r.notes.push(format!("{} (written for round {written}, before the rebase)", s(&note, "title")))
+            }
+            None => r.notes.push(s(&note, "title")),
+        }
         for line in s(&note, "notes").lines().map(str::trim).filter(|l| !l.is_empty()) {
             r.notes.push(if line.starts_with("- ") { line.to_string() } else { format!("- {line}") });
         }
@@ -2732,6 +3012,13 @@ pub fn parse_review_json(text: &str) -> ForkReview {
     r.checks = Some(checks);
     r.diff = parse_diff(&s(&v, "diff"), 6000);
     r
+}
+
+/// The review coop printed with a failing exit: only an isolated fork that conflicts with the project
+/// branch has one, and the page shows it rather than the refusal.
+pub fn conflict_review_json(text: &str) -> Option<ForkReview> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    (v.pointer("/checks/state")?.as_str()? == "conflict").then(|| parse_review_json(text))
 }
 
 /// What a check run found: read from its output, and, when coop printed the review as JSON at the
@@ -3074,6 +3361,10 @@ pub struct Blocked {
     pub host: String,
     /// How many times, and coop's sentence for why.
     pub causes: Vec<(u64, String)>,
+    /// How the newest attempt was made, such as "TLS", and the port it asked for when the
+    /// record has one.
+    pub how: String,
+    pub port: Option<u16>,
     pub fix: Option<BlockedFix>,
     /// coop's reason when it could not answer. Nothing else is set then.
     pub failed: String,
@@ -3105,7 +3396,16 @@ pub fn parse_blocked_json(text: &str) -> Blocked {
         yaml: s(f, "yaml"),
         likely: f.get("likely").and_then(Value::as_bool).unwrap_or(false),
     });
-    Blocked { host: s(&v, "host"), causes, fix, failed: String::new() }
+    let event = v.get("causes").and_then(|c| c.get(0)).and_then(|c| c.get("explanation")).and_then(|e| e.get("event"));
+    let how = match event.map(|e| s(e, "kind")).unwrap_or_default().as_str() {
+        "tls_denied" => "TLS",
+        "dns_denied" => "DNS lookup",
+        "ssh_denied" => "SSH",
+        "direct_tcp_attempt" => "TCP",
+        _ => "",
+    };
+    let port = event.and_then(|e| e.get("port")).and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok());
+    Blocked { host: s(&v, "host"), causes, how: how.to_string(), port, fix, failed: String::new() }
 }
 
 /// `coop models --json`: each agent's models.
@@ -3298,6 +3598,13 @@ fn worktrees_share_shipping_totals_but_abbreviations_are_project_local() {
         files: 1,
         added: 2,
         removed: 0,
+        authored: SystemTime::now(),
+        author: String::new(),
+        coauthors: Vec::new(),
+        top: Vec::new(),
+        release: None,
+        landed: None,
+        fork: None,
     };
     let world = World {
         days: vec!["today".into()],
@@ -3312,6 +3619,108 @@ fn worktrees_share_shipping_totals_but_abbreviations_are_project_local() {
 
 #[cfg(test)]
 mod preset_tests {
+    /// A rebased round is told apart from the notes written before it, from JSON and from text.
+    #[test]
+    fn a_review_says_which_round_passed_and_marks_earlier_notes() {
+        let json = r#"{"into":"main","commits":[{"id":"d8ef4c3aa","subject":"Do b"}],
+            "reviewed":{"round":3,"commit":"77aa11bb22c","unreviewed_fork_commit":"0a1b2c3d4e5",
+              "rebase":{"round":2,"commit":"d8ef4c3aa11","from_round":1,"onto":"e64cb00ffee","branch":"main",
+                "reported_checks":"REBASE CHECK — git diff --check — exit 0\n"}},
+            "notes":[{"title":"Task b","notes":"Put my name on the line.","before_rebase":true,"written_for_round":1},
+              {"title":"Task c","notes":"Later."}]}"#;
+        let r = super::parse_review_json(json);
+        assert_eq!(
+            r.reviewed,
+            [
+                "77aa11b passed review round 3",
+                "Round 2 is round 1 rebased onto main at e64cb00",
+                "Rebase checks the agent reported for d8ef4c3:",
+                "- REBASE CHECK — git diff --check — exit 0",
+                "Fork commit 0a1b2c3 is not reviewed",
+            ]
+        );
+        assert_eq!(r.notes[..4], ["Task b (written for round 1, before the rebase)", "- Put my name on the line.", "Task c", "- Later."]);
+        // A round that is no rebase, and a review from a coop that sends no round at all.
+        let plain = super::parse_review_json(
+            r#"{"reviewed":{"round":1,"commit":"d8ef4c3aa11"},
+                "notes":[{"title":"T","notes":"n","before_rebase":true}]}"#,
+        );
+        assert_eq!((plain.reviewed, plain.notes[0].as_str()), (vec!["d8ef4c3 passed review round 1".to_string()], "T"));
+        assert!(super::parse_review_json(r#"{"notes":[]}"#).reviewed.is_empty());
+        // An isolated fork that conflicts prints its review with exit 1; any other failure has none.
+        let conflict = super::conflict_review_json(
+            r#"{"version":2,"fork":"iso","into":"main","isolated":true,
+                "commits":[{"id":"c2b21a59d6a46a18a7b3b20c23641c31bdf28467","subject":"implement canonical task"}],
+                "insertions":1,"deletions":0,"files":[{"status":"A","path":"feature.txt","group":"code","insertions":1,"deletions":0}],
+                "reviewed":{"round":1,"commit":"c2b21a59d6a46a18a7b3b20c23641c31bdf28467"},
+                "checks":{"configured":false,"state":"conflict","list":[]}}"#,
+        )
+        .expect("a conflict's review");
+        assert_eq!((conflict.commits.len(), conflict.reviewed[0].as_str()), (1, "c2b21a5 passed review round 1"));
+        assert!(super::conflict_review_json(r#"{"checks":{"state":"failed"}}"#).is_none());
+        assert!(super::conflict_review_json("✗ not a review").is_none());
+        let none = super::parse_review_json(
+            r#"{"reviewed":{"round":2,"commit":"d8ef4c3",
+                "rebase":{"round":2,"commit":"d8ef4c3","from_round":1,"onto":"e64cb00","branch":"main","reported_checks":""}}}"#,
+        );
+        assert_eq!(none.reviewed[2], "Rebase checks the agent reported for d8ef4c3: none");
+        let text = "Changes in fork b\n  Into: main\n  1 commit · 1 file · +1 −0\n\nCommits\n  d8ef4c3 Do b\n\nReviewed commit\n  \
+                    d8ef4c3 passed review round 2\n  Rebase checks the agent reported for d8ef4c3:\n    REBASE CHECK — exit 0\n\n\
+                    Agent's notes\n  Task b (written for round 1, before the rebase):\n    Put my name.\n";
+        let r = super::parse_review(text);
+        let facts = ["d8ef4c3 passed review round 2", "Rebase checks the agent reported for d8ef4c3:", "- REBASE CHECK — exit 0"];
+        assert_eq!(r.reviewed, facts);
+        assert_eq!(r.notes, ["Task b (written for round 1, before the rebase):", "Put my name."]);
+    }
+
+    /// `coop tasks add` refuses text options unless context, acceptance and approach are all there,
+    /// and takes each as one flag followed by one line of text.
+    #[test]
+    fn the_setup_task_is_a_whole_coop_tasks_add_command() {
+        let argv = super::setup_task();
+        assert_eq!(argv[..3], ["coop", "tasks", "add"]);
+        let options = &argv[4..];
+        assert_eq!(options.len() % 2, 0);
+        for pair in options.chunks(2) {
+            assert!(matches!(pair[0].as_str(), "--context" | "--acceptance" | "--approach" | "--subtask"), "{}", pair[0]);
+            assert!(!pair[1].is_empty() && !pair[1].contains('\n') && !pair[1].contains("  "), "{}", pair[1]);
+        }
+        for flag in ["--context", "--acceptance", "--approach", "--subtask"] {
+            assert!(options.iter().any(|o| o == flag), "{flag}");
+        }
+        // COOP_GUI_PRINT_SETUP_TASK prints the command, to run it against a real coop by hand.
+        if std::env::var("COOP_GUI_PRINT_SETUP_TASK").is_ok() {
+            println!("SETUP_TASK={}", serde_json::to_string(&argv).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_failure_with_one_way_on_tells_it() {
+        let one = "✗ Could not start fork api\n\n      This checkout is a shallow clone. No fork was made.\n\n  \
+                   Fetch the full history, then start the fork again: git fetch --unshallow\n";
+        assert_eq!(
+            super::command_failure(b"", one.as_bytes()).as_deref(),
+            Some("Could not start fork api. This checkout is a shallow clone. No fork was made. \
+                  Fetch the full history, then start the fork again: git fetch --unshallow")
+        );
+        let several =
+            "✗ Could not start the loop\n\n      Fork api is shallow.\n\n  Fetch: git fetch --unshallow\n  Or remove: coop fork rm api\n";
+        assert_eq!(super::command_failure(b"", several.as_bytes()).as_deref(), Some("Could not start the loop. Fork api is shallow."));
+    }
+
+    #[test]
+    fn a_blocked_host_says_how_it_was_asked_and_on_which_port() {
+        let text = r#"{"host":"registry.npmjs.org","causes":[
+            {"count":5,"explanation":{"message":"No rule.","event":{"kind":"tls_denied","port":443}}}],
+            "fix":{"file":".agent/project.yaml","key":"box.egress_rules","yaml":"  - to: x\n","likely":true,"then":"coop approve"}}"#;
+        let b = super::parse_blocked_json(text);
+        assert_eq!((b.how.as_str(), b.port, b.causes.len()), ("TLS", Some(443), 1));
+        assert!(b.fix.is_some_and(|f| f.likely));
+        let lookup = r#"{"host":"x","causes":[{"count":1,"explanation":{"message":"m","event":{"kind":"dns_denied"}}}]}"#;
+        let lookup = super::parse_blocked_json(lookup);
+        assert_eq!((lookup.how.as_str(), lookup.port, lookup.fix.is_none()), ("DNS lookup", None, true));
+    }
+
     #[test]
     fn a_preset_names_each_agent_it_runs_once() {
         let text = r#"{"presets":[
@@ -3323,5 +3732,71 @@ mod preset_tests {
         assert_eq!(agents.get("frontier").map(Vec::as_slice), Some(&want[..]));
         assert!(!agents.contains_key("broken"));
         assert!(super::parse_preset_agents("not json").is_empty());
+    }
+
+    #[test]
+    fn a_commit_card_names_its_three_busiest_files_and_how_many_more() {
+        use super::{FileChange, Release, Shipped};
+        let file = |path: &str, counts: Option<(u32, u32)>| FileChange { path: path.into(), counts };
+        let files = [
+            file("a.rs", Some((1, 0))),
+            file("logo.png", None),
+            file("b.rs", Some((40, 2))),
+            file("c.rs", Some((3, 9))),
+            file("d.rs", Some((5, 0))),
+        ];
+        let top = super::busiest(&files);
+        assert_eq!(top.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["b.rs", "c.rs", "d.rs"]);
+        let at = std::time::SystemTime::now();
+        let mut c = Shipped {
+            sha: "0123456789abcdef".into(),
+            project: "p".into(),
+            at,
+            subject: "Do it".into(),
+            task: "t".into(),
+            files: 5,
+            added: 49,
+            removed: 11,
+            authored: at,
+            author: "Pat Doe".into(),
+            coauthors: vec!["Claude Fable 5.2".into(), "Codex".into()],
+            top,
+            release: Some(Release::In("v1.2.0".into())),
+            landed: None,
+            fork: None,
+        };
+        let card = c.card();
+        assert!(card.written.starts_with("0123456 · ") && card.written.ends_with(" · now"), "{}", card.written);
+        assert_eq!(card.files.as_deref(), Some("5 files · +49 −11"));
+        assert_eq!(card.rows[0], ("b.rs".to_string(), "+40 −2".to_string()));
+        assert_eq!(card.more.as_deref(), Some("and 2 more"));
+        assert_eq!(card.who.as_deref(), Some("Claude Fable 5.2, Codex with Pat Doe"));
+        assert_eq!(card.shipped, ["In v1.2.0"]);
+        // Three or fewer files leave no "more", a binary file says so, and missing facts leave their line out.
+        (c.files, c.top, c.coauthors, c.release) = (2, super::busiest(&files[..2]), Vec::new(), None);
+        let card = c.card();
+        assert_eq!(card.rows[1], ("logo.png".to_string(), "binary".to_string()));
+        // Noon UTC on Sunday, December 13, 2026: the same day in the zones from UTC−11 to UTC+11.
+        let noon = std::time::UNIX_EPOCH + std::time::Duration::from_secs((super::days_from_civil(2026, 12, 13) * 86400 + 43200) as u64);
+        assert!(super::weekday_time(noon).starts_with("Sun Dec 13, "), "{}", super::weekday_time(noon));
+        assert_eq!((card.more, card.who.as_deref(), card.shipped.len()), (None, Some("Pat Doe"), 0));
+        // Where it is against main comes first, and where it went reads on from it.
+        use super::Landed;
+        let hour = std::time::Duration::from_secs(3600);
+        (c.authored, c.landed, c.release) = (noon, Some(Landed::Main(noon + hour)), Some(Release::In("v1.2.0".into())));
+        let card = c.card();
+        assert_eq!(card.shipped, [format!("On main since {}", super::weekday_time(noon + hour)), "in v1.2.0".into()]);
+        (c.landed, c.release) = (Some(Landed::Main(noon + std::time::Duration::from_secs(30))), Some(Release::NotPushed));
+        assert_eq!(c.card().shipped, ["Committed on main", "not pushed"]);
+        assert_eq!(c.landed_at(), Some(noon + std::time::Duration::from_secs(30)));
+        (c.landed, c.release) = (Some(Landed::Off("feature-x".into())), Some(Release::Pushed));
+        assert_eq!((c.card().shipped, c.landed_at()), (vec!["On feature-x, not on main".to_string(), "pushed".into()], None));
+        c.landed = Some(Landed::OffAs("feature-x".into(), "89abcde".into()));
+        assert_eq!(c.card().shipped[0], "On feature-x; on main as 89abcde");
+        // A fork's commit says which fork holds it and what the fork waits for; once on main, where it came from.
+        (c.landed, c.release, c.fork) = (Some(Landed::Fork("Ready to merge".into())), None, Some("quota".into()));
+        assert_eq!((c.card().shipped, c.landed_at()), (vec!["In fork quota, not landed".to_string(), "ready to merge".into()], None));
+        c.landed = Some(Landed::Main(noon + hour));
+        assert_eq!(c.card().shipped, [format!("On main since {}, from fork quota", super::weekday_time(noon + hour))]);
     }
 }

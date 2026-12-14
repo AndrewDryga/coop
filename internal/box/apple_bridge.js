@@ -4,7 +4,7 @@
 // No agent credentials, host paths or network policy enter this process.
 const net = require('node:net');
 const fs = require('node:fs');
-const [bridge, tasks, proxy, ready] = process.argv.slice(1);
+const [bridge, tasks, proxy, routes, ready] = process.argv.slice(1);
 let host;
 const pending = new Map();
 
@@ -38,6 +38,10 @@ async function listen(address, serve) {
 
 async function start() {
   if (tasks) await listen(tasks, s => add('T', s));
+  for (const [kind, addr] of Object.entries(JSON.parse(routes) || {})) {
+    const target = typeof addr === 'number' ? {host:'127.0.0.1', port:addr} : addr;
+    await listen(target, s => add(/^\d+$/.test(kind) ? Buffer.from([Number(kind)]) : kind, s));
+  }
   if (proxy) await listen({host:'127.0.0.1', port:Number(proxy)}, s => add('P', s));
   await listen(bridge, s => {
     if (host) host.destroy();

@@ -77,6 +77,7 @@ card is still TRUE; only reading it against its `sources` does that.
 - [box-time-is-utc](box-time-is-utc.md) — boxes run UTC; the host TZ is forwarded so rate-limit reset prose parses back host-local
 - [box-base-image-tags](box-base-image-tags.md) — the shared base is `coop-box:<definition>` so two Coop versions keep their own; no :latest alias, an upgrade is built on launch, project images stay shared
 - [box-home-nested-mounts](box-home-nested-mounts.md) — avoid bind targets that make Docker create missing application-owned home parents as root
+- [hidden-tracked-files-and-git](hidden-tracked-files-and-git.md) — a hidden file that Git tracks breaks worktree Git checks in the box (exit 128 under eBPF protection); every launch lists those paths in the agent's instructions with pathspec-scoped commands
 - [box-private-folders](box-private-folders.md) — box.private volumes are per checkout, chowned by a root helper, mounted after secret protection plans its mounts, and refused on hidden folders under both backends
 - [claude-first-run-answers](claude-first-run-answers.md) — Claude drops the bypass acceptance from .claude.json on its first start and never knew a new fork's folder, so Coop refills both before every launch and into the project's settings fallback
 - [box-entrypoint-descendant-handoff](box-entrypoint-descendant-handoff.md) — supervised loop/review boxes authenticate forwarder exemptions and hand off live detached jobs
@@ -86,7 +87,7 @@ card is still TRUE; only reading it against its `sources` does that.
 - [host-disk-exhaustion-stops-the-runtime](host-disk-exhaustion-stops-the-runtime.md) — a host out of disk OR memory stops the container runtime mid-run and surfaces as unexplained "unexpected EOF" failures; prune alone never returns the space
 - [services-teardown-needs-the-workspace](services-teardown-needs-the-workspace.md) — sibling services persist across boxes on purpose, but teardown reads the workspace's compose file, so stopping them after deleting the workspace does nothing
 - [up-serve](up-serve.md) — coop up --serve reuses coop run and coop up (open projects only); --watch supervises child coop processes and what it polls
-- [uses](uses.md) — uses: resolves another project's dev server on the host (override, path by remote, known checkouts), its per-machine state file and what coop approve records
+- [uses](uses.md) — uses: resolves another project's dev server on the host (override, path by remote, known checkouts), its per-machine state file, what coop approve records, how a project's other boxes reach its own serve box, and the consumer URLs a producer's boxes get
 - [compose-host-authority](compose-host-authority.md) — sibling Compose execution uses a validated private snapshot and explicit values rather than ambient host imports
 - [host-execution-surfaces](host-execution-surfaces.md) — which changed files count as "runs on your machine", the two tiers, and where coop surfaces them (fork review/merge, `coop secrets find`)
 - [secret-finding-identity](secret-finding-identity.md) — how a secret finding is named across runs (fp-v1 fingerprints), what .coopsecretsignore may excuse, and why exceptions stop at `coop secrets find`
@@ -168,7 +169,7 @@ card is still TRUE; only reading it against its `sources` does that.
 - [task-state-is-the-folder](task-state-is-the-folder.md) — a task's state IS its directory; a bare `mv` to a missing state dir silently corrupts the queue
 - [canonical-fork-task-authority](canonical-fork-task-authority.md) — the project owns one Markdown task; a fork owns only an exact-generation execution projection and reviewed candidate
 - [identity-fences-compare-the-inode](identity-fences-compare-the-inode.md) — inode and timestamp reuse is real; durable fork/network roots use private hardlink anchors, while tasks and destructive plans combine logical identity, semantic checks and live pins
-- [task-authority-registry-is-durable-state](task-authority-registry-is-durable-state.md) — host-global task ownership and completion trust live in ~/.local/state/coop/task-leases; records are read plainly, and only completion-window locks are ever unlinked
+- [task-authority-registry-is-durable-state](task-authority-registry-is-durable-state.md) — host-global task ownership and completion trust live in ~/.local/state/coop/task-leases; records are read plainly; completion-window locks and, daily, gone queues' locks are unlinked under an inode re-check
 - [task-authority-model](task-authority-model.md) — four separate authorities decide who may act on a task/checkout — durable owner, iteration lease, checkout lock, and ref window — never merge them
 - [task-tmp-lifetime](task-tmp-lifetime.md) — task-local tmp survives resumable states but is containment-cleaned on done before review; artifacts persist
 - [session-evidence-export](session-evidence-export.md) — one bounded versioned read exports a session's network posture, observation, receipt and bound task; every section states its own availability and unknown never collapses into zero

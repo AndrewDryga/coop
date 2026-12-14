@@ -304,7 +304,8 @@ func TestFilesystemProbeCleanupFinishesWhenTheProjectIsGone(t *testing.T) {
 type filesystemRecoveryDaemon struct {
 	mu         sync.Mutex
 	containers map[string]runtime.DockerRef
-	image      string // what every container on it was created from
+	running    map[string]bool // names of the containers that run; the others were never started
+	image      string          // what every container on it was created from
 	endpoint   string
 	rt         runtime.Runtime
 }
@@ -312,7 +313,7 @@ type filesystemRecoveryDaemon struct {
 func newFilesystemRecoveryDaemon(t *testing.T) *filesystemRecoveryDaemon {
 	t.Helper()
 	t.Setenv("DOCKER_CONTEXT", "")
-	d := &filesystemRecoveryDaemon{containers: map[string]runtime.DockerRef{}}
+	d := &filesystemRecoveryDaemon{containers: map[string]runtime.DockerRef{}, running: map[string]bool{}}
 	d.endpoint = dockersock.ServeHandler(t, http.HandlerFunc(d.serve))
 	t.Setenv("DOCKER_HOST", d.endpoint)
 	shim := filepath.Join(t.TempDir(), "docker")
@@ -340,7 +341,11 @@ func (d *filesystemRecoveryDaemon) serve(w http.ResponseWriter, r *http.Request)
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"Id": ref.ID, "Name": "/" + name, "Image": d.image, "State": map[string]any{"Status": "created"},
+		state := map[string]any{"Status": "created"}
+		if d.running[name] {
+			state = map[string]any{"Status": "running", "Running": true}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"Id": ref.ID, "Name": "/" + name, "Image": d.image, "State": state,
 			"Config": map[string]any{"Labels": ref.Labels}, "HostConfig": map[string]any{"RestartPolicy": map[string]any{"Name": "no"}}})
 		return
 	}
@@ -354,6 +359,14 @@ func (d *filesystemRecoveryDaemon) add(ref runtime.DockerRef) {
 	sum := sha256.Sum256([]byte(ref.Name))
 	ref.ID = hex.EncodeToString(sum[:])
 	d.containers[ref.Name] = ref
+}
+
+// start puts a running container on the daemon under ref's name and labels.
+func (d *filesystemRecoveryDaemon) start(ref runtime.DockerRef) {
+	d.add(ref)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.running[ref.Name] = true
 }
 
 func (d *filesystemRecoveryDaemon) has(name string) bool {
@@ -384,37 +397,48 @@ func writeFilesystemCustody(t *testing.T, state string, record filesystemRecord)
 }
 
 // A timed-out host setup check left a never-started helper on its scratch folder, which it then
-// deleted. Recovery looked only per workspace, so nothing ever cleaned it. The pass with no
-// workspace takes custody whose workspace is gone once nothing can still use it, and only that: a
-// helper protecting a workspace that exists survives even a dead supervisor, because a person still
-// works there and that workspace's own recovery decides.
-func TestRecoverFilesystemAdmissionsTakesOnlyCustodyOfWorkspacesThatAreGone(t *testing.T) {
+// deleted, and a Docker restart left 26 stopped helpers and service containers of workspaces nobody
+// returned to. Recovery looked only per workspace, then also at gone workspaces, so nothing cleaned
+// either. The pass with no workspace judges every workspace's custody by its own proof: a run's by
+// its supervisor, a service's by consumers that can no longer run. Whatever still runs, or whose
+// owner may live, stays.
+func TestRecoverFilesystemAdmissionsJudgesEveryWorkspaceByItsOwnProof(t *testing.T) {
 	deleted := func(t *testing.T) string { return filepath.Join(t.TempDir(), "deleted-workspace") }
 	present := func(t *testing.T) string { return t.TempDir() }
-	consumerOf := func(parent string) runtime.DockerRef { return filesystemRef(parent, "consumer") }
+	consumerOf := func(parent string) runtime.DockerRef { return filesystemRef(parent, "service") }
 	withConsumer := func(r *filesystemRecord) { r.Services, r.Consumers = true, []runtime.DockerRef{consumerOf(r.Parent)} }
 	pendingHelper := func(r *filesystemRecord) { r.Pending = r.Helper.Name }
+	otherHosts := func(_ *testing.T, w string) string { return supervisorLabelOn(otherHost, w, os.Getpid()) }
 	for _, tc := range []struct {
-		name       string
-		workspace  func(*testing.T) string
-		supervisor func(*testing.T, string) string // goneSupervisorLabel unless set
-		edit       func(*filesystemRecord)
-		noHelper   bool // the record's helper is not on the daemon
-		consumer   bool // the record's consumer is on the daemon
-		holdLease  bool
-		old        bool // the record was last written long ago
-		retired    bool
-		wantErr    bool
+		name         string
+		workspace    func(*testing.T) string
+		supervisor   func(*testing.T, string) string // goneSupervisorLabel unless set
+		edit         func(*filesystemRecord)
+		noHelper     bool // the record's helper is not on the daemon
+		helperRuns   bool
+		consumer     bool // the record's consumer is on the daemon, stopped
+		consumerRuns bool // ... and running
+		holdLease    bool
+		old          bool // the record was last written long ago
+		retired      bool
+		wantErr      bool
 	}{
 		{name: "a dead run's whose workspace is gone", workspace: deleted, retired: true},
 		{name: "a timed-out setup check's, whose create Docker finished late", workspace: deleted, edit: pendingHelper, retired: true},
-		{name: "a dead run's whose workspace exists", workspace: present},
+		{name: "a dead run's whose workspace exists, with its helper still running", workspace: present, helperRuns: true, retired: true},
+		{name: "a live supervisor's in another workspace", workspace: present, supervisor: liveSupervisorLabel, helperRuns: true},
 		{name: "a live supervisor's whose workspace is gone", workspace: deleted, supervisor: liveSupervisorLabel},
-		{name: "one whose lease a process holds", workspace: deleted, holdLease: true},
-		{name: "another host's", workspace: deleted, supervisor: func(_ *testing.T, w string) string { return supervisorLabelOn(otherHost, w, os.Getpid()) }},
-		{name: "another host's services", workspace: deleted, edit: withConsumer, supervisor: func(_ *testing.T, w string) string { return supervisorLabelOn(otherHost, w, os.Getpid()) }},
-		{name: "services with a consumer still there", workspace: deleted, edit: withConsumer, consumer: true},
-		{name: "services whose consumers are gone", workspace: deleted, edit: withConsumer, retired: true},
+		{name: "one whose lease a process holds", workspace: present, holdLease: true},
+		{name: "another host's", workspace: deleted, supervisor: otherHosts},
+		{name: "another host's services", workspace: deleted, edit: withConsumer, supervisor: otherHosts},
+		{name: "another host's stopped services", workspace: present, edit: withConsumer, consumer: true, supervisor: otherHosts},
+		{name: "services whose consumers are gone", workspace: present, edit: withConsumer, retired: true},
+		{name: "services stopped by a Docker restart, from a dead supervisor", workspace: present, edit: withConsumer, consumer: true, retired: true},
+		{name: "stopped services of a workspace that is gone", workspace: deleted, edit: withConsumer, consumer: true, supervisor: liveSupervisorLabel, retired: true},
+		{name: "a running service, from a dead supervisor", workspace: present, edit: withConsumer, consumer: true, consumerRuns: true, helperRuns: true},
+		{name: "a running service of a workspace that is gone", workspace: deleted, edit: withConsumer, consumer: true, consumerRuns: true},
+		{name: "a stopped service whose helper runs, which coop up reuses", workspace: present, edit: withConsumer, consumer: true, helperRuns: true},
+		{name: "a stopped service whose supervisor lives", workspace: present, edit: withConsumer, consumer: true, supervisor: liveSupervisorLabel},
 		{name: "a create that has not landed yet", workspace: deleted, edit: pendingHelper, noHelper: true, wantErr: true},
 		{name: "a create that never landed", workspace: deleted, edit: pendingHelper, noHelper: true, old: true, retired: true},
 	} {
@@ -443,10 +467,14 @@ func TestRecoverFilesystemAdmissionsTakesOnlyCustodyOfWorkspacesThatAreGone(t *t
 					t.Fatal(err)
 				}
 			}
-			if !tc.noHelper {
+			if tc.helperRuns {
+				d.start(record.Helper)
+			} else if !tc.noHelper {
 				d.add(record.Helper)
 			}
-			if tc.consumer {
+			if tc.consumerRuns {
+				d.start(consumerOf(parent))
+			} else if tc.consumer {
 				d.add(consumerOf(parent))
 			}
 			if tc.holdLease {
@@ -461,8 +489,8 @@ func TestRecoverFilesystemAdmissionsTakesOnlyCustodyOfWorkspacesThatAreGone(t *t
 				t.Fatalf("recovery = %d, %v; want an error: %v", removed, err, tc.wantErr)
 			}
 			if tc.retired {
-				if removed != 1 || exists(dir) || d.has(record.Helper.Name) {
-					t.Fatalf("recovery = %d (custody left: %v, helper left: %v), want it retired", removed, exists(dir), d.has(record.Helper.Name))
+				if removed != 1 || exists(dir) || d.has(record.Helper.Name) || d.has(consumerOf(parent).Name) {
+					t.Fatalf("recovery = %d (custody left: %v, helper left: %v, consumer left: %v), want it retired", removed, exists(dir), d.has(record.Helper.Name), d.has(consumerOf(parent).Name))
 				}
 				return
 			}

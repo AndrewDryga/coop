@@ -4,18 +4,15 @@ package box
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
-
-	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
 func TestRuntimeComposeHiddenAncestors(t *testing.T) {
-	rt, err := runtime.Detect(os.Getenv("COOP_RUNTIME"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	rt := composeTestRuntime(t)
 	t.Setenv(ServiceStateRootEnv, t.TempDir())
 	for _, tc := range hiddenAncestorCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -26,6 +23,10 @@ func TestRuntimeComposeHiddenAncestors(t *testing.T) {
 			}
 			defer cleanup()
 			defer func() {
+				if rt.AppleReady() {
+					cleanAppleProbe(t, rt, repo)
+					return
+				}
 				var out bytes.Buffer
 				if err := runCompose(rt, &out, &out, "down", append(append([]string(nil), args...), "down", "--volumes")); err != nil {
 					t.Errorf("fixture cleanup: %v\n%s", err, out.String())
@@ -44,7 +45,25 @@ echo 'hidden descendants protected; ordinary write succeeded'
 `
 			var out bytes.Buffer
 			runArgs := append(append([]string(nil), args...), "run", "--rm", "--no-deps", "--pull", "never", "--cap-drop", "ALL", "-T", "probe", "sh", "-ec", probe)
-			if err := runCompose(rt, &out, &out, "run", runArgs); err != nil {
+			if rt.AppleReady() {
+				raw, err := os.ReadFile(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body := strings.Replace(string(raw), "  probe:\n", "  probe:\n    command: [sleep, '300']\n", 1)
+				body = strings.Replace(body, "cpus: 1", "cpus: 0.5", 1)
+				if err = os.WriteFile(file, []byte(body), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = startServicesFileContext(t.Context(), rt, repo, file, "", "", nil, io.Discard, &out, false, false, nil, nil); err != nil {
+					t.Fatalf("start: %v: %s", err, out.String())
+				}
+				limits := composeExec(t, rt, repo, file, "", "cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/cpu.max /sys/fs/cgroup/pids.max")
+				if limits != "134217728\n50000 100000\n4096" {
+					t.Fatalf("unexpected workload limits: %q", limits)
+				}
+				composeExec(t, rt, repo, file, "", "set -e\n"+probe)
+			} else if err := runCompose(rt, &out, &out, "run", runArgs); err != nil {
 				t.Fatalf("descendant protection: %v\n%s", err, out.String())
 			}
 			for rel, want := range map[string]string{

@@ -2,8 +2,8 @@
 name: fork-candidate-review-rounds
 description: immutable reviewed fork snapshots, the replayable current manifest, fresh candidate-wide signoff, and zero-ahead merge bookkeeping
 subsystem: fork
-sources: [internal/forkctl/candidate_drift.go, internal/tasks/candidate.go, internal/tasks/fork_feedback.go, internal/tasks/candidate_rounds.go, internal/tasks/candidate_rework.go, internal/tasks/projection.go, internal/cli/fork_cmd.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/loop/prompts.go, internal/loop/rebase.go, internal/tasks/candidate_rebase.go, internal/tasks/candidate_merges.go, internal/forkctl/candidate_merges.go, internal/forkctl/land_check.go, internal/forkctl/status.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_commands.go, internal/cli/fork_loop_report.go, internal/forkspace/gitcommand.go]
-updated: 2026-12-12
+sources: [internal/forkctl/candidate_drift.go, internal/tasks/candidate.go, internal/tasks/fork_feedback.go, internal/tasks/candidate_rounds.go, internal/tasks/candidate_rework.go, internal/tasks/projection.go, internal/cli/fork_cmd.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/loop/prompts.go, internal/loop/rebase.go, internal/tasks/candidate_rebase.go, internal/tasks/candidate_merges.go, internal/forkctl/candidate_merges.go, internal/forkctl/land_check.go, internal/loop/headcause.go, internal/forkctl/status.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_commands.go, internal/cli/fork_loop_report.go, internal/forkspace/gitcommand.go, internal/forkctl/review.go]
+updated: 2026-12-14
 ---
 
 A task fork's land authority is one exact candidate ID, HEAD, tree, assignment set and projection
@@ -64,7 +64,14 @@ a conflict's git hints never reach the terminal (`gitSignQuiet`). A conflict als
 request (`<name>.<generation>.candidate-rebase.json` beside the manifest, version 1: the active
 candidate ID, the exact parent commit `onto` and the branch the merge used; host-written only,
 internal/tasks/candidate_rebase.go), and the refusal names `coop fork <name> --loop`; a later
-conflicting merge replaces it. The loop, seeing the request and a rebase not finished
+conflicting merge replaces it. `coop fork review --gate` writes the same request when its temporary
+rebase conflicts (`forkctl.recordReviewConflict`, cause `review-conflict`): only for the active
+candidate with the fork on its reviewed commit, and never over an open request. No merge refused
+those commits, so `openForkCandidateRebase` reads it as none unless the fork is on the reviewed
+commit and the parent's HEAD and the named branch are both on `onto` (`reviewConflictHolds`); the
+fence admits nothing by it. The loop turns it into a plain conflict request under the lifecycle lock
+(`ConfirmForkReviewConflict`) right before its rebase pass, which is what lets the pass move the
+fork's branch. The loop, seeing the request and a rebase not finished
 (`forkctl.CheckRebase`: own branch, clean, no rebase state, builds on `onto` with commits of its
 own), first moves `onto` to where that branch is now (`RefreshForkCandidateRebase`, under the
 lifecycle lock), fetches it into the fork and runs one task-less write pass (`loop.RunSpec.Rebase`,
@@ -115,7 +122,18 @@ cause, which ls shows as `changed`; `tasks.IsolatedRebaseCause` is the one test 
 drift site uses for both. ls reads either record only while the parent's HEAD is still its `onto`,
 the commit that merge met, so a changed branch shows ready until the next merge decides; the loop
 still refuses on the record alone (exit 1, no agent), but then says the branch changed since and
-names `coop fork merge`. The publish header names
+names `coop fork merge`. An isolated fork's review runs the same private rebase
+(`captureIsolatedCandidate` with `review`), under the lifecycle lock, with or without `--gate`. On a
+conflict it writes the same `isolated-conflict` record for the reviewed commit and the parent commit
+it rebased onto (`recordIsolatedReviewConflict`, never the `review-conflict` cause, which a loop
+confirms into a rebase), and leaves an identical record as it is. The copy comes back with the
+rebase aborted, so the dossier, with or without `--gate`, is the fork's own commits against the
+published boundary (`HEAD` at `upstream`, the ref at the source head), `checks.state` is `conflict`,
+and the conflict block names merge and discard, never the loop; only `--open` returns the merge's
+refusal, since an editor would get no merged files. Every isolated review lists the commits
+`upstream..sourceHead`, the fork's own ids, never the copy's rebased ones. A clean private rebase
+closes an `isolated-conflict` record (`closeIsolatedReviewedConflict`) and leaves `isolated-changed`.
+The publish header names
 the fork's own commit and the new commit it publishes as, rebased onto the branch.
 The private rebase's join commits keep it from replaying published
 source but not from skipping a source commit whose patch the parent gained since the boundary, so a
@@ -168,7 +186,13 @@ line-edit check would still hold, but the land does not use it). The fence admit
 such a request's `onto`. Otherwise the cause is `changed`, so the loop rebases and the result is
 reviewed, and ls says `changed`, never "conflicts". A land that later gets past `landedAsReviewed`
 closes any open request (`CloseForkCandidateRebaseLocked`), so a red merge gate after the person
-fixed the branch leaves an ordinary reviewed round, not a stale refusal. A conflict-caused rebase
+fixed the branch leaves an ordinary reviewed round, not a stale refusal. A gated review whose
+temporary rebase is clean closes an open conflict request too, before its checks run
+(`forkctl.closeReviewedConflict`, `tasks.CloseForkCandidateConflictAfterReview`): under the lifecycle
+lock, only the plain conflict cause, only with the fork on its reviewed commit, which is the tip the
+copy fetched, and the parent's HEAD on the commit the copy cloned, and never while a box of the fork
+is registered, whose loop may be about to rebase by the request. A clean rebase shows nothing about
+a `changed`, `skipped` or `merges` request, so those stay for the merge. A conflict-caused rebase
 (pass or by hand) that skipped a task's commit gets the same refusal from `checkForkRebase`, which
 then marks the request `skipped` (`MarkForkCandidateRebaseSkipped`), so ls, merge and the next loop
 agree without another agent run. Only a skipped commit whose own binding lost a commit counts
@@ -193,7 +217,11 @@ boundary or its ancestor; a cut at or below it is a shallow parent's and is allo
 passes the up-front check: the raw walks still refuse any commit the clone lacks, so an isolated
 fork of a real shallow clone is never merged, reviewed or looped. Those failures now say so
 (`isolatedShallowRefusal`, `tasks.ShallowCheckoutCause`, `loop.RefuseShallowHistory` at the loop's
-start) instead of "resolve raw audit commit <sha>", and fork creation warns. No refusal advises
+start) instead of "resolve raw audit commit <sha>", and fork creation warns. A fork loop is refused
+earlier still, in `forkCreate` (`refuseShallowForkLoop`), before `--fresh` destroys anything, the
+fork is made or a task is assigned: `loop.RefuseShallowSource` on the checkout when the fork is
+still to be made, `loop.RefuseShallowHistory` on a fork that exists, whose rows list the fetches
+that keep its work before `coop fork rm`. No refusal advises
 deleting `.git/shallow` or a line of it: a fork of a shallow clone keeps that clone's lines, which
 stand in for commits it lacks. `RefuseShallowFork` sends the person to `git fetch --unshallow` in
 the checkout and then in the fork (no fork fetch when the fork has no origin), and to a new fork
@@ -224,7 +252,59 @@ rebase is in progress (mid-rebase HEAD is detached, so a reset would leave the b
 `GoBackLabel` then warns on the row that the abort drops uncommitted conflict resolutions, which no
 reflog keeps.
 
+`coop fork review` reads the same records to say what was reviewed (`tasks.ReadForkReviewedRound`,
+the dossier's "Reviewed commit" rows and `reviewed` in --json): the current round's commit and
+number, and the fork's commit when it is another one. The request file holds one request and a later
+one (a new conflict, or a gated review's `review-conflict` for the current round) replaces it, so a
+round keeps the request it was published under: `publishingRoundRecord` copies the request naming
+the superseded round (not an isolated cause) into the round record's optional `rebase` (`onto`,
+`branch`, and `reported_checks` only when the request's `verified_tree` is the round's tree), at
+publish and at a discard that keeps a publishing round. Every request writer needs an `active`
+manifest, so a publish replay writes the same bytes. The review reads only the rounds, never the
+request file: it walks back from the current round through the predecessor each round record names
+(`supersedes`, round number minus one) to the first round whose `rebase` passes `rebasedRound` (its
+commits build on `onto` and no longer on the superseded round's head, and the current round's build
+on it); a round published under an open request that only added commits on top fails it and the walk
+goes on. A later round with commits on top keeps the rows (`Round 2 is round 1 rebased…` under round
+3; `reviewed.rebase.round` and `.commit` in --json). A task's notes are marked with the earliest
+round its projection digest is unchanged since, when that round is before the rebase's
+(`ForkRoundRebase.WrittenFor`, `notes[].written_for_round`), never from the log's text or a file
+time; the walk goes on past the rebase only while a task's digest still matches. A rework after the
+rebase changes that digest (Coop writes the finding into the log) and the tree, so both read as not
+known. Rounds published before 2026-12-14 have no `rebase` and show no rebase rows; nothing
+converts them. The field is optional at version 1, but a Coop build older than it refuses a round
+that carries it (strict decoding).
+
 ## Changelog
+- 2026-12-14 — the review read a rebase from the one-per-fork request file, so a later request (a
+  gated review's conflict, or a merge's) hid the rebase rows and the notes mark; a round now keeps
+  its request's facts in its own record, which the review reads instead (task
+  2026-12-14-keep-a-fork-s-rebase-facts-when-a-later-request).
+- 2026-12-14 — an isolated fork's clean review listed the private copy's rebased commit ids, and a
+  plain review of a conflict printed only the refusal, so the desktop Review page got an error; it
+  now lists the fork's own ids and prints the conflict summary without `--gate` too (task
+  2026-12-14-show-an-isolated-fork-s-own-commit-ids-in-its-re).
+- 2026-12-14 — the review read only the round before the current one, so a round 3 on top of a
+  rebased round 2 lost the rebase rows and the mark on round-1 notes; it now walks the rounds'
+  `supersedes` chain (task 2026-12-14-mark-earlier-notes-and-rebase-rows-for-review-ro).
+- 2026-12-14 — an isolated fork's review whose private rebase conflicted failed with the merge's
+  refusal and no dossier, recorded nothing (ls said "ready to merge"), and a clean one left a merge's
+  conflict record for the loop to refuse on. It now records and closes the `isolated-conflict` record
+  and, with `--gate`, prints the fork's own counts with ways on that work for an isolated fork (task
+  2026-12-14-give-an-isolated-fork-s-gated-review-the-conflic).
+- 2026-12-14 — a conflict a merge recorded stayed in ls after the branch changed and a gated review
+  rebased the fork cleanly; that review now closes it for the exact pair it checked (task
+  2026-12-14-close-a-stale-merge-recorded-conflict-when-a-gat).
+- 2026-12-14 — after a conflict the review showed the worker's first notes ("no conflict") beside
+  the rebased commit with nothing to tell them apart; it now names the reviewed commit and round,
+  the rebase and its reported checks, and marks notes the records date before the rebase (task
+  2026-12-13-distinguish-earlier-agent-notes-from-the-reviewe).
+- 2026-12-14 — a gated review that found a conflict told nobody: only a refused merge wrote the
+  rebase request, so ls and the loop still said "ready to merge". The review now writes it with the
+  `review-conflict` cause, valid only for the exact fork and parent commits it rebased.
+- 2026-12-13 — a fork loop in a shallow checkout made the fork, assigned the task and, detached,
+  printed "Started fork" before its worker refused the history; `forkCreate` now refuses first
+  (task 2026-12-13-reject-shallow-forks-before-assigning-work-or-an).
 - 2026-12-12 — a person's `coop fork rework` reworks a ready round through the same journal
   (`Person` intent) and sends feedback to a stopped fork's task in progress (task
   2026-12-09-send-a-person-s-review-comments-to-an-agent-reop).

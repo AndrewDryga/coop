@@ -18,6 +18,14 @@ import (
 // Every subsequent Compose command rechecks that exact daemon, even if the
 // operator changes Docker contexts while a terminal approval is open.
 func (r Runtime) FreezeCompose(ctx context.Context) (Runtime, error) {
+	if r.AppleReady() {
+		if err := r.checkAppleBinding(ctx); err != nil {
+			return Runtime{}, err
+		}
+		id, _, err := r.AppleIdentity(ctx)
+		r.composeDaemon = id
+		return r, err
+	}
 	if r.kind() != runtimeDocker {
 		return r, nil
 	}
@@ -54,6 +62,16 @@ func (r Runtime) serviceNetworkOutput(ctx context.Context, args ...string) ([]by
 // ComposeImageID inspects an image on the daemon frozen for this service operation.
 // It never pulls; callers decide explicitly whether a terminal review may do so.
 func (r Runtime) ComposeImageID(ctx context.Context, image string) (string, error) {
+	if r.AppleReady() && r.composeDaemon != "" {
+		if err := r.checkAppleBinding(ctx); err != nil {
+			return "", err
+		}
+		id := r.ImageIDContext(ctx, image)
+		if id == "" {
+			return "", errors.New("service image unavailable")
+		}
+		return id, nil
+	}
 	if r.composeEndpoint == "" || r.composeDaemon == "" {
 		return "", errors.New("Docker daemon must be frozen before inspecting a service image")
 	}
@@ -69,6 +87,16 @@ func (r Runtime) ComposeImageID(ctx context.Context, image string) (string, erro
 // PullComposeImage is used only before a new terminal service approval. The
 // reference is an argument, never a Docker option or shell fragment.
 func (r Runtime) PullComposeImage(image string) error {
+	if r.AppleReady() && r.composeDaemon != "" && dockerToken(image, 512) && !strings.HasPrefix(image, "-") {
+		if err := r.checkAppleBinding(context.Background()); err != nil {
+			return err
+		}
+		code, err := r.Run(nil, io.Discard, io.Discard, "image", "pull", image)
+		if code != 0 || err != nil {
+			return errors.Join(errors.New("pull Apple service image"), err)
+		}
+		return nil
+	}
 	if r.composeEndpoint == "" || r.composeDaemon == "" || !dockerToken(image, 512) || strings.HasPrefix(image, "-") {
 		return errors.New("invalid service image reference or unfrozen Docker daemon")
 	}

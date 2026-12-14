@@ -99,12 +99,16 @@ type ClosingCommit struct {
 }
 
 // TaskDecision is one question a task's decision.md asks, and the person's answer to it. Options are
-// the bullets under its Options label, each as one line of plain text.
+// the bullets under its Options label, each as one line of plain text that starts with its letter
+// ("A. Local disk: …") when the file letters it. Recommended is the letter the recommendation starts
+// with when an option carries that letter, and "" otherwise, as in a decision somebody wrote by hand
+// without letters: a reader offers that option as the recommended answer without reading the prose.
 type TaskDecision struct {
 	Question       string   `json:"question"`
 	Why            string   `json:"why"`
 	Options        []string `json:"options"`
 	Recommendation string   `json:"recommendation"`
+	Recommended    string   `json:"recommended"`
 	Answered       bool     `json:"answered"`
 	Answer         string   `json:"answer"`
 }
@@ -283,9 +287,27 @@ func queueSnapshotLabel(repo, root string) string {
 // ReadProjectSnapshot is the one read model for the canonical queue and every host-observed
 // sandbox. It never reads a fork's copied task tree: one assigned task is projected for execution,
 // while canonical folders and host-side records remain the lifecycle authority.
+//
+// A queue is read one state folder after another, with no lock against the loop that moves a task
+// between them. A task that moves during the read is then seen in no state or in two, and the box
+// working on it matches no task. Such a read is taken once more, and the second one is the answer:
+// a real mismatch is still there, and the move is over.
 func ReadProjectSnapshot(repo string, roots []string) ProjectSnapshot {
+	snapshot, unmatched := readProjectSnapshot(repo, roots)
+	if unmatched {
+		snapshot, _ = readProjectSnapshot(repo, roots)
+	}
+	return snapshot
+}
+
+// snapshotQueueRead reads one queue for a snapshot. A test replaces it to move a task mid-read.
+var snapshotQueueRead = ReadTaskTree
+
+// readProjectSnapshot is one reading. unmatched says a running box named a task the reading did
+// not find exactly once.
+func readProjectSnapshot(repo string, roots []string) (snapshot ProjectSnapshot, unmatched bool) {
 	repo = filepath.Clean(repo)
-	snapshot := ProjectSnapshot{Version: projectSnapshotVersion, Repository: repo, GeneratedAt: time.Now().UTC()}
+	snapshot = ProjectSnapshot{Version: projectSnapshotVersion, Repository: repo, GeneratedAt: time.Now().UTC()}
 
 	indexes, indexProblems := AllIndexedForkAssignments(repo)
 	for _, problem := range indexProblems {
@@ -360,7 +382,7 @@ func ReadProjectSnapshot(repo string, roots []string) ProjectSnapshot {
 	taskIndexesByDurableKey := map[string][]int{}
 	taskIndexesByReadableID := map[string][]int{}
 	for _, root := range queueRoots {
-		items, err := ReadTaskTree(root)
+		items, err := snapshotQueueRead(root)
 		queueError := ""
 		if err != nil {
 			appendSnapshotProblem(&snapshot, "queue "+root, err)
@@ -468,7 +490,13 @@ func ReadProjectSnapshot(repo string, roots []string) ProjectSnapshot {
 			candidates = taskIndexesByReadableID[ref.ID]
 		}
 		if len(candidates) != 1 {
-			appendSnapshotProblem(&snapshot, "execution "+observation.Record.ID, errors.New("task binding is missing or ambiguous"))
+			// The task's own ID tells a person which work this is; the execution ID is for a diagnosis.
+			problem := fmt.Errorf("no task in the queue matches %s", ref.ID)
+			if len(candidates) > 1 {
+				problem = fmt.Errorf("%d tasks in the queue match %s", len(candidates), ref.ID)
+			}
+			appendSnapshotProblem(&snapshot, "execution "+observation.Record.ID, problem)
+			unmatched = true
 			continue
 		}
 		view := &snapshot.Tasks[candidates[0]]
@@ -611,7 +639,7 @@ func ReadProjectSnapshot(repo string, roots []string) ProjectSnapshot {
 	snapshot.Tasks = nonNil(snapshot.Tasks)
 	snapshot.Executions = nonNil(snapshot.Executions)
 	snapshot.Forks = nonNil(snapshot.Forks)
-	return snapshot
+	return snapshot, unmatched
 }
 
 // loopFailureLimit bounds a recorded loop failure as forkctl writes it, so a note an agent rewrote

@@ -52,7 +52,7 @@ func (a *app) cmdUp(args []string) (int, error) {
 		return -1, err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err = startUses(ctx, repo, p)
+	err = a.startUses(ctx, repo, p)
 	stop()
 	if err != nil {
 		return 1, err
@@ -192,6 +192,8 @@ func failedServicesReason(failed []runtime.FailedService) string {
 	for _, f := range failed {
 		name := strconv.Quote(ui.SafeInline(f.Service))
 		switch {
+		case f.ExitCode < 0 && !f.Unhealthy:
+			fmt.Fprintf(&b, "Service %s failed to start.", name)
 		case f.Unhealthy:
 			fmt.Fprintf(&b, "Service %s failed its healthcheck.", name)
 		default:
@@ -294,6 +296,10 @@ func composeRefusal(headline, rel string, err error, retry string) error {
 		}
 		return reported(headline, fmt.Sprintf("Coop's private folder %s is inside a folder exposed to an agent.", ui.SafeInline(exposed.Dir)),
 			"Move it out of the agent's view, then run "+retry+" again.")
+	}
+	// The Compose file is right and the host lacks what it binds: every missing source gets its own line.
+	if missing := (*box.ServiceFilesMissing)(nil); errors.As(err, &missing) {
+		return reported(headline, strings.Join(missing.Rows(), "\n"), missing.Create()+", then run "+retry+" again.")
 	}
 	reason := sentence(firstLine(err))
 	// Every refused setting gets its own line, so one edit can fix them all.

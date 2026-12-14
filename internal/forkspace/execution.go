@@ -30,6 +30,7 @@ const (
 	projectLaunchLockName  = ".project-launch.lock"
 	serviceStartLockInfix  = ".service-start-"
 	serviceStartLockSuffix = ".lock"
+	servePublishLockName   = ".serve-publish.lock"
 )
 
 // TestExecutionRegistryRootEnv is the user-state fallback a test binary must name; production
@@ -357,6 +358,23 @@ func LockServiceStart(ctx context.Context, repo, project string, exclusive bool)
 		return nil, errors.New("service start lock needs a Compose project name")
 	}
 	return lockLaunch(ctx, repo, serviceStartLockInfix+project+serviceStartLockSuffix, exclusive)
+}
+
+// ClaimServePublish is one box's claim on a workspace's host ports, from the moment it finds them
+// free until Docker has bound them. It never waits: claimed is false while another launch in the
+// workspace holds the claim, and that launch's box gets the ports. Without it two boxes started
+// together both find a port free, and Docker refuses to start the second.
+func ClaimServePublish(repo string) (release func(), claimed bool, err error) {
+	once, cancel := context.WithCancel(context.Background())
+	cancel() // flockWaiting tries once before it looks at its context
+	release, err = lockLaunch(once, repo, servePublishLockName, true)
+	if errors.Is(err, context.Canceled) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return release, true, nil
 }
 
 func lockLaunch(ctx context.Context, repo, name string, exclusive bool) (func(), error) {

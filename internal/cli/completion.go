@@ -196,7 +196,7 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 		if len(prev) == 1 {
 			return tasks.TasksVerbs
 		}
-		if len(prev) == 2 && prev[1] == "claim" { // claim refuses blocked and done tasks
+		if len(prev) == 2 && (prev[1] == "claim" || prev[1] == "resume") { // both refuse blocked and done tasks
 			return a.taskIDs(tasks.StateTodo, tasks.StateInProgress)
 		}
 		if len(prev) == 2 && prev[1] == "reopen" { // reopen takes only a done task

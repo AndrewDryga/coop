@@ -231,7 +231,60 @@ func (f *filteredExecution) startHelper(ctx context.Context, role string) error 
 	if err := f.store.AuthorizeLaunch(ctx, f.runID(), role); err != nil {
 		return err
 	}
-	return f.docker.StartContainer(ctx, f.ref(role))
+	var ports []int
+	if role == "controller" {
+		for _, s := range f.servePlan {
+			if s.Published {
+				ports = append(ports, s.bound())
+			}
+		}
+	}
+	return refusedHelperStart("the network "+role, ports, f.docker.StartContainer(ctx, f.ref(role)))
+}
+
+// helperStartFailure is a failed start of a container coop runs beside the box, said as the
+// operation that failed and what to run next. The cause stays reachable for errors.Is.
+type helperStartFailure struct {
+	text  string
+	cause error
+}
+
+func (e *helperStartFailure) Error() string { return e.text }
+func (e *helperStartFailure) Unwrap() error { return e.cause }
+
+// refusedHelperStart names the helper whose start failed and says which of three things happened:
+// Docker refused it over a host port (ports are the ones this helper publishes, from coop's own
+// plan), Docker refused it for a reason coop does not repeat, or Docker never confirmed it. Docker's
+// own words stay out: a daemon error can hold secrets, and this text is saved where the agent can
+// read it. A stop by the person keeps its own error, and so does anything that failed before Docker
+// was asked, with the helper's name in front.
+func refusedHelperStart(what string, ports []int, err error) error {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return err
+	}
+	var lines []string
+	switch {
+	case errors.Is(err, runtime.ErrDockerStartRefused) && errors.Is(err, runtime.ErrDockerPortTaken) && len(ports) > 0:
+		names, check := make([]string, len(ports)), "lsof"
+		for i, port := range ports {
+			names[i] = fmt.Sprint(port)
+			check += fmt.Sprintf(" -iTCP:%d", port)
+		}
+		held := "Host port " + names[0] + " is already in use."
+		if len(names) > 1 {
+			held = "One of host ports " + strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1] + " is already in use."
+		}
+		lines = []string{"Docker refused to start " + what + ".", held + " Nothing started.",
+			"See what uses it: " + check + " -sTCP:LISTEN", "Then run the command again."}
+	case errors.Is(err, runtime.ErrDockerStartRefused):
+		lines = []string{"Docker refused to start " + what + ". Nothing started.", "Run the command again."}
+	case errors.Is(err, runtime.ErrDockerOutcomeUnknown):
+		lines = []string{"Docker did not confirm the start of " + what + ".",
+			"See what is running: coop net runs", "Remove what it left: coop net recover"}
+	default:
+		return fmt.Errorf("start %s: %w", what, err)
+	}
+	return &helperStartFailure{text: strings.Join(lines, "\n"), cause: err}
 }
 
 func (f *filteredExecution) helperOptions(role string) []string {
@@ -387,6 +440,10 @@ func (f *filteredExecution) prepareRuntime(ctx context.Context) error {
 		attach, stop := context.WithTimeout(ctx, filteredControlTimeout)
 		defer stop()
 		return f.docker.ConnectNetworkAt(attach, network, controller, address, aliases...)
+	}, func(network usesNetwork) bool {
+		read, stop := context.WithTimeout(ctx, filteredControlTimeout)
+		defer stop()
+		return ownServeAddressHeld(read, f.docker, network)
 	})
 	if len(failed) == 0 {
 		verify, stop := context.WithTimeout(ctx, filteredControlTimeout)
@@ -398,6 +455,7 @@ func (f *filteredExecution) prepareRuntime(ctx context.Context) error {
 	if len(failed) > 0 {
 		return errors.Join(append([]error{errors.New("a filtered box starts only on every uses: network its gateway admits, and this one could not join them")}, failed...)...)
 	}
+	f.uses.hold.start(f.docker, controller)
 	f.runtimePrepared = true
 	return nil
 }

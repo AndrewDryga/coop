@@ -12,7 +12,6 @@ import (
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/config"
-	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
 // An operator's shared MCP server is supposed to be REACHABLE by every client that can be asked, not
@@ -43,26 +42,8 @@ import (
 //
 // Needs the locked client image, which `coop net setup` builds; run it with `make mcp-e2e`.
 func TestRuntimeSharedMCPServersAreReachedByEveryProbeableClient(t *testing.T) {
-	rt, err := runtime.Detect(os.Getenv("COOP_RUNTIME"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	ctx := t.Context()
-	docker, err := runtime.BindDocker(ctx, rt, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer docker.Close()
-	binding := networkRuntimeBinding(docker.Info(), docker.Endpoint())
-	definition, _, _, err := lockedImageDefinition(agents.ClientPlatform{OS: binding.OS, Architecture: binding.Architecture, Libc: "glibc"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	imageID, _, err := docker.Image(ctx, definition.Tag)
-	if err != nil {
-		t.Fatalf("the locked client image %s is not on this daemon; run `coop net setup` first: %v", definition.Tag, err)
-	}
-	t.Logf("offline MCP clients: %s (%s), %s/%s", definition.Tag, imageID, binding.OS, binding.Architecture)
+	runner, imageID, binding := lockedFixture(t)
 	const (
 		boxHome   = "/tmp/h" // a throwaway HOME, so nothing of the operator's is in play
 		boxCwd    = "/tmp/w" // ...and a working directory outside it (see skills-e2e for why)
@@ -164,7 +145,7 @@ func TestRuntimeSharedMCPServersAreReachedByEveryProbeableClient(t *testing.T) {
 				script := `mkdir -p ` + boxHome + ` ` + boxCwd + ` && cp -R /src/. ` + boxHome + `/ && cd ` + boxCwd +
 					` && { ` + test.check + `; } 2>&1 | tail -6; echo '` + marker + `'; ` +
 					`test -e ` + boxTouch + ` && echo server-process-started; cat ` + boxLog + ` 2>/dev/null`
-				out, err := lockedClientProbe(ctx, docker, imageID, source, boxHome, script)
+				out, err := lockedClientProbe(ctx, runner, imageID, source, boxHome, script)
 				if err != nil {
 					t.Fatalf("native MCP probe: %v\n%s", err, out)
 				}

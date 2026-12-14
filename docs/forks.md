@@ -7,6 +7,28 @@ A fork's `origin` is your local project, not a remote server, so a `git push` fr
 reach GitHub or wherever you host the code. The fork starts from your last commit, so uncommitted
 and Git-ignored files aren't copied into it. Secrets already in Git history are.
 
+`coop init` commits nothing, so a fork made right after setup starts without `AGENTS.md`, the
+skills and the other files setup wrote. Commit them before the first fork:
+
+```bash
+coop init --commit  # lists the setup files that aren't committed, then asks
+```
+
+The commit holds only those files. Your `.tool-versions` is one of them only while its last lines
+are the ones `--pin-tools` added and your last commit lacks them. A `.tool-versions` you wrote and
+never committed is not: commit it yourself, because the box Dockerfile copies it and a fork's box
+cannot be built without it. `coop init --plan --json` has a notice with the command while that is
+so. Other staged changes stay staged, and co:op leaves your other
+changed, untracked and ignored files as they are. Your Git settings choose the author, and the
+commit is not signed. co:op refuses during a rebase, merge or cherry-pick, and when Git has no
+`user.name` and `user.email`. Without the commit, the fork's agent may write its own `AGENTS.md`,
+which then conflicts with yours at the merge.
+
+Commit hooks do not run for this commit, and co:op says so (`Hooks:  not run`). A hook is a
+program in the project, in a folder an agent's box can write, and co:op never runs a project's
+code outside a box. So the project's own commit checks did not see these files. To have them
+checked, commit the files yourself with `git commit`.
+
 Open a fork, let the agent work, review its changes, then merge them:
 
 ```bash
@@ -51,12 +73,15 @@ A new fork also gets a copy of your project's approvals:
 - service approvals
 - project-build approvals
 - file approvals from `coop approve --case-exposure`
+- [`uses:`](box.md#using-another-projects-dev-server) and [`mcp:`](integrations.md#project-mcp-servers) approvals, with
+  your `coop uses set` answers
 
 The copies have the same approved inputs and restrictions, so co:op can build the fork's own image
 from unchanged approved files without asking again. An approved service volume that is external or
 has its own `name:` is the same Docker volume in the fork and in your project.
 
-New network rules, a changed Compose file or changed build files need approval in the fork.
+New network rules, a changed Compose file, changed build files and changed `uses:` or `mcp:`
+entries need approval in the fork.
 Approvals you give your project later don't reach an existing fork. Approve the changes in the
 fork's folder:
 
@@ -155,6 +180,20 @@ coop fork api codex -d --stop-after-review  # a new fork, next task
 If you stop a loop during its final review, run `coop fork <name> --loop` again to finish the
 review. Until the review ends, the fork takes no new task and `coop fork merge` refuses to merge it.
 
+A fork stopped this way under co:op 17.1 or earlier can leave its task in progress with its
+commit at the fork's `HEAD`, and the fork's worker cannot close the task over that commit. Check
+the commit, stop the fork, and accept the commit from a terminal in the project:
+
+```bash
+coop fork stop api
+coop tasks unblock stripe-signatures
+coop fork api --loop -d
+```
+
+co:op accepts only the one commit with the task's `Coop-Task` trailer at the fork's `HEAD`, made
+after the fork took the task. The fork's next worker closes the task without a new commit, and the
+final review checks that commit as usual.
+
 A fork you keep after merging takes no new task. Its files stay so you can read them, and co:op
 refuses to run a loop in it. Recreate the fork with `--fresh`, or use a new fork.
 
@@ -216,6 +255,15 @@ use private storage or read-only sources.
 When you review an isolated fork, co:op copies the fork's committed history into private storage and
 rebases the copy onto the commit of your repo that it recorded. Your checkout, the fork's files and
 your repo's Git refs stay unchanged, so you can review while your checkout has uncommitted changes.
+
+The summary lists the fork's own commits, not the rebased copies. When that rebase conflicts, the
+review still prints the summary, exits 1 and names the two options in
+[When an isolated fork conflicts](#when-an-isolated-fork-conflicts). `--json` prints it with
+`checks.state` set to `conflict`, with or without `--gate`. With `--open` the review prints only
+the two options. If the conflict is of the fork's reviewed commits, `coop fork ls` then shows the
+fork as `conflicts with your branch`, as after a refused merge. When the rebase has no conflict, the
+review closes a conflict that an earlier merge or review recorded for those commits, and
+`coop fork <name> --loop` stops refusing to run because of it.
 
 `review --open` and `COOP_REVIEW_CMD` show a private copy of the committed files. co:op prints the
 copy's path and the command that removes it, and deleting the fork removes the copy too. Edits you
@@ -389,7 +437,8 @@ coop fork rm --gone
 
 The command lists the repositories that no longer exist, then asks before it removes their records
 and any record folders that hold only unused lock files. `--yes` skips the question, but the command
-still needs a terminal.
+still needs a terminal. co:op also removes unused lock files and record folders that hold only them
+once a day, when it starts a box; it never removes a record without this command.
 
 A repository counts as gone only when it and its forks folder are missing, while the folder that
 held the repository still holds other files and is on the same disk as the folder above it. co:op
@@ -424,8 +473,17 @@ Project checks will run when you merge.
 The summary has:
 
 - the commits
+- the reviewed commit, for a fork whose loop reviewed its tasks: the commit that passed review and
+  its round. A fork commit that is not that one is listed as not reviewed. After a
+  [conflict](#when-forks-conflict), the round is a rebase of the one before it: the summary names
+  the commit of your branch it was rebased onto and the checks the agent reported for the rebased
+  commit, or `none`. co:op did not run those checks. Later rounds that add commits on top keep
+  these lines, for example `Round 2 is round 1 rebased onto main at 1a2b3c4` under a round 3. The
+  summary shows only the latest rebase.
 - the agent's notes, labeled as the agent's own account of its work: the last 12 lines of each
-  task's `log.md`, under the task's title. A task with no notes is left out.
+  task's `log.md`, under the task's title. A task with no notes is left out. Notes of a task whose
+  record is unchanged since a round before that rebase are marked with the earliest such round, as
+  in `written for round 1, before the rebase`: they do not describe how the conflict was resolved.
 - what the merge policy flags, from the same scan that `coop fork merge` runs
 - the changed files: config and instructions first, then code ordered by the number of changed
   lines, then tests and docs
@@ -455,6 +513,17 @@ exits 1 when the checks fail or the rebase conflicts. Your repo's and the fork's
 files stay unchanged, and co:op always removes the temporary copy. You can combine `--gate` with
 `--stat` or `--tool`, but not with `--open`, because an editor can return before you close its
 window.
+
+When the rebase of a fork's reviewed commits conflicts, the review prints the same next step as a
+refused merge, and `coop fork ls` shows the fork as `conflicts with your branch`. See
+[When forks conflict](#when-forks-conflict). co:op knows that conflict only for the commits the
+review rebased. After your branch or the fork gets a new commit, `coop fork ls` shows the fork as
+it did before the review, and the next review or merge checks it again.
+
+When that rebase has no conflict, a conflict that an earlier `coop fork merge` recorded for the
+fork's reviewed commits is closed, and `coop fork ls` stops showing it. This happens only while no
+box of the fork runs, and only for the fork commit and the commit of your branch that the review
+rebased.
 
 To review in your editor's source control panel, run `coop fork open <name>`. co:op opens the fork's
 folder with the first of these that is set:
@@ -776,8 +845,10 @@ storage with your checkout.
 ### Shallow checkouts
 
 A shallow checkout needs its full history before its forks can run a loop or merge. co:op reads a
-fork's whole history to check its work, and a shallow clone lacks the oldest commits. co:op still
-creates a fork from a shallow checkout, with a warning, but refuses its loop and its merge.
+fork's whole history to check its work, and a shallow clone lacks the oldest commits. A fork loop
+started in a shallow checkout is refused before co:op makes the fork or takes a task. A fork that
+already exists and is shallow is refused the same way and stays as it was. Without `--loop`, co:op
+still creates a fork from a shallow checkout, with a warning, and refuses its merge.
 `coop fork ls` shows a reviewed ordinary fork as `changed after review`.
 
 Fetch the full history into your checkout first. For an ordinary fork, fetch it into the fork too:

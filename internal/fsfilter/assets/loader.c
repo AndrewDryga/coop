@@ -119,6 +119,9 @@ static int map_fd(const char *name) {
     return bpf_map__fd(map);
 }
 static int load_normalizer(const struct bpf_object_open_opts *options) {
+#ifdef FS_LINKED
+    return 0;
+#endif
     struct bpf_program *first = bpf_object__find_program_by_name(object, "guard_file_open");
     if (!first) { errno = EINVAL; return -1; }
     normalizer = bpf_object__open_file("/usr/local/libexec/coop-fs/normalize.o", options);

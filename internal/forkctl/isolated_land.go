@@ -456,6 +456,9 @@ func (c *Control) mergeIsolatedLocked(repo, img, name string, identity forkspace
 		if err := tasks.ValidateForkCandidateLocked(repo, taskCandidate, candidate.sourceHead, candidate.sourceTree); err != nil {
 			return mergeOutcome{}, err
 		}
+		if err := tasks.CheckForkCandidateTaskFiles(repo, taskCandidate); err != nil {
+			return mergeOutcome{}, fmt.Errorf("%s: %w", name, err)
+		}
 		// A round reviewed before Coop refused merge commits at review. An isolated source shares no
 		// history with the parent, so no rebase pass can straighten it.
 		merges, err := tasks.MergeCommitsOutside(forkspace.Workspace(repo, name), candidate.upstream, candidate.sourceHead)

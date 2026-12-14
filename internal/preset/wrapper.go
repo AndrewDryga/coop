@@ -235,13 +235,41 @@ load_target() {
 	esac
 }
 
+# A tracked file this box hides reads as modified although nothing changed it. Coop names those
+# paths in COOP_HIDDEN_TRACKED, one on a line, and the status leaves out exactly them: any other
+# line still stops a fallback, and so does a status that fails.
+tree_status() {
+	(
+		set -- ':(top)'
+		while IFS= read -r hidden; do
+			[ -z "$hidden" ] || set -- "$@" ":(top,exclude,literal)$hidden"
+		done <<COOP_HIDDEN_TRACKED_LIST
+${COOP_HIDDEN_TRACKED:-}
+COOP_HIDDEN_TRACKED_LIST
+		git status --porcelain --untracked-files=all -- "$@"
+	)
+}
+
 # .agent/runs is Coop's run ledger, which this wrapper and the run itself append to while a delegate
 # works: bookkeeping, never the delegate's change, so it must not stop a fallback.
+#
+# A tracked file the box hides cannot be read in some boxes, and no delegate can change it, so
+# the paths Coop names in COOP_HIDDEN_TRACKED are left out. A name tar would read as a pattern is
+# kept: where it cannot be read the snapshot fails, and the fallback stops.
 snapshot_tree() {
 	(
 		ulimit -f "$delegate_snapshot_blocks" || exit 1
-		timeout -k 30 30 tar --exclude='./.git' --exclude='./.git/*' \
-			--exclude='./.agent/runs' --exclude='./.agent/runs/*' -cf "$1" . 2>/dev/null
+		snapshot=$1
+		set -- --exclude='./.git' --exclude='./.git/*' --exclude='./.agent/runs' --exclude='./.agent/runs/*'
+		while IFS= read -r hidden; do
+			case $hidden in
+			'' | *[*?[\\]*) ;;
+			*) set -- "$@" "--exclude=./$hidden" ;;
+			esac
+		done <<COOP_HIDDEN_TRACKED_LIST
+${COOP_HIDDEN_TRACKED:-}
+COOP_HIDDEN_TRACKED_LIST
+		timeout -k 30 30 tar "$@" -cf "$snapshot" . 2>/dev/null
 	)
 }
 
@@ -481,7 +509,7 @@ reflog_head=$(git rev-parse --verify 'HEAD@{0}^{commit}' 2>/dev/null) || die "ca
 snapshot_history "$attempt_dir/before" || die "cannot verify Git refs and reflogs before delegate dispatch"
 baseline_state=unknown
 if [ "$total" -gt 1 ]; then
-	if baseline_status=$(git status --porcelain --untracked-files=all 2>/dev/null); then
+	if baseline_status=$(tree_status 2>/dev/null); then
 		if [ -n "$baseline_status" ]; then
 			baseline_state=dirty
 		elif snapshot_tree "$attempt_dir/tree-before.tar"; then
@@ -595,7 +623,7 @@ for target do
 		echo "[coop-delegate $role: $target $why, but fallback stopped because the initial Git status or filesystem snapshot could not be verified (snapshot size/time bounds apply)]" >&2
 		exit "$st"
 	fi
-	if ! post_status=$(git status --porcelain --untracked-files=all 2>/dev/null); then
+	if ! post_status=$(tree_status 2>/dev/null); then
 		echo "[coop-delegate $role: $target $why, but fallback stopped because Git status failed]" >&2
 		exit "$st"
 	fi

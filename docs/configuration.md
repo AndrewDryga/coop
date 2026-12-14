@@ -185,7 +185,8 @@ Records that belong to one machine are stored in `$XDG_STATE_HOME/coop`, or in
 `~/.local/state/coop` when `XDG_STATE_HOME` isn't set: each run's generated files, image records,
 usage caches, editor session traces, network approvals and Git views. They never need syncing. Of
 an account, only `agents/<agent>/credentials/<account>/authority.json` needs to sync. The account's
-other files are journals and locks for one machine. With Dropbox, write rules in
+other files are journals and locks for one machine, and each repository's provider folders
+(`agents/<agent>/native-homes/` and `acp-homes/`) belong to one machine too. With Dropbox, write rules in
 `rules.dropboxignore` at the Dropbox root that keep those files on each machine and let
 `authority.json` sync. `coop doctor` reports when that file has rules for the folder, but doesn't
 check them.
@@ -226,6 +227,7 @@ Reporting keys belong in host environment variables, not `coop.conf`, project fi
 | `serve:` | The dev server, and the ports co:op publishes for it. See [the dev server in your browser](box.md#dev-servers-in-your-browser). |
 | `provides:` | Values that are not secret, which projects that use this one can read. See [using another project's dev server](box.md#using-another-projects-dev-server). |
 | `uses:` | Other projects' dev servers this project uses, and the variables it takes from them. See [using another project's dev server](box.md#using-another-projects-dev-server). |
+| `mcp:` | MCP servers that only this project's boxes run, once you approve them. See [project MCP servers](integrations.md#project-mcp-servers). |
 | `box:` | The box's settings. See [box settings](#box-settings-box). |
 | `services:` | `require_real_files:`, the hidden files your services need to read. Listing a file grants no access. See [secret files in services](box.md#secret-files-in-services). |
 | `gate:` | The checks that `coop fork merge` runs in the box: one command, or check names with their commands. See [run your checks before a merge](forks.md#run-your-checks-before-a-merge). `COOP_GATE` overrides it. |
@@ -476,7 +478,8 @@ its own state folder, outside the fork, and removes it with the fork.
 | `commits` | The fork's own commits, each with `id` and `subject`. |
 | `insertions`, `deletions` | The size of the change. |
 | `files` | Each changed file: `status` (`A`, `M`, `D`, `R`…), `path`, `group` (`config`, `code`, `tests` or `docs`), and `insertions` and `deletions` unless it is binary. |
-| `notes` | The agent's notes for each task: `task_id`, `title`, `notes`. The agent wrote them. |
+| `notes` | The agent's notes for each task: `task_id`, `title`, `notes`. The agent wrote them. `before_rebase` is true when the task's record is unchanged since a round before the rebase in `reviewed`, and `written_for_round` is then the earliest such round. |
+| `reviewed` | The round that last passed review: `round` and `commit`. `unreviewed_fork_commit` is the fork's commit when it is another one. `rebase` is the latest rebase among that round and the rounds it builds on, present when one of them is the round before it rebased onto your branch: `round` and `commit` (the round the rebase made and its commit, which are the reviewed ones unless later rounds added commits), `from_round`, `onto` (the commit of your branch), `branch` and `reported_checks`, what the agent reported checking on the rebase's `commit`, empty when it reported nothing. co:op did not run those checks. Absent when no round passed review. |
 | `tasks` | Each done task of the work: `task_id`, `title`, `dir` (its folder in the fork's copy of the queue), `screenshots` (relative to `dir/screenshots`) and `artifacts` (relative to `dir/artifacts`). |
 | `attention` | `merge_blocked`: what the merge policy refuses. `review`: files to read before running commands that use them, with `path` and `reason`. |
 | `uncommitted` | The fork has work its commits leave out. |
@@ -494,7 +497,8 @@ is the same as without `--json`.
 `approved_rules` (in the form `box.egress_rules` takes), `approved_secrets` (names only),
 `approved_ssh` (`host`, `port`, `user`) and, when new runs wait for `coop approve`, `pending` with
 its `headline`, `reason`, `remedy`, `refused` (true when the request itself must change) and the
-rules it would `add` and `remove`.
+rules it would `add` and `remove`. `services_missing_files` lists each file the approved services
+need and the host does not have, with its `service` and its `path` in the repository.
 
 When a command run with `--json` fails, it prints one object on stdout,
 `{"error": {"headline", "cause", "rows", "exit_code"}}`, and exits with that code. `rows` are
@@ -525,7 +529,10 @@ Each task also has `priority` (`high`, `low`, or empty for a normal task), `labe
 (each with `done` and `text`), `updated_at` (the `updated:` time in its `task.md`, or the time
 `task.md` or `decision.md` last changed when it has none) and, when it is blocked, `decisions`:
 one entry per question in its `decision.md`, in order, with the `question`, `why`, `options` (a
-list of strings, one per option), `recommendation`, whether it is `answered`, and the `answer`. A
+list of strings, one per option, each starting with its letter, as in `A. Local disk: …`),
+`recommendation`, `recommended` (the letter of the option the recommendation starts with, or empty
+when it names none, as in a `decision.md` written by hand without letters), whether it is
+`answered`, and the `answer`. A
 task that was blocked has `blocked_periods`: one entry per time in `50_blocked/`, oldest first,
 with the `question` it waited on first (counting from 1), `since` and, once it was unblocked,
 `until`. They come from the lines co:op adds to the task's `log.md` as it moves the task into and
@@ -583,10 +590,19 @@ answer. When the runtime cannot be read, both are null and `problems` says why.
 have, newest first, each with `id`, `subject`, `signed` and `committed_at`. A commit counts as
 signed when it carries a signature, as `coop sign` decides.
 
+`box_build` is set while a box with restricted network access cannot start because the project's
+box Dockerfile is not built for the files as they are now: `reason` is the sentence a launch
+refuses with, and `command` is the command that builds it, as a list of arguments to run in the
+project's folder (`["coop", "build", "--egress", "filtered"]`). `refused` is true when Coop refused
+these exact files, and `reason` then says what to fix first. The field is left out when the image
+is built, when the project has no box Dockerfile or its boxes do not use restricted networking,
+and when Coop could not look, for example because the container runtime is stopped. Coop only
+reads to answer it: it hashes the files a build would read and asks the runtime about two images.
+
 With `--watch`, each line is a whole document, printed when anything in it changed. Every two
 seconds it checks the times of the task queue folders, each open task's `task.md`, `decision.md`
 and `screenshots/`, each backlog idea's `task.md`, the fork and running-box records, each fork's and the branch's Git log and refs,
-`.agent/project.yaml` and the project's network approval, and reads the project again when one moved. For changes no file time
+`.agent/project.yaml`, the box Dockerfile and the record of its last build, and the project's network approval, and reads the project again when one moved. For changes no file time
 shows, it also reads the project every 30 seconds while a box runs there, and every five minutes
 otherwise.
 

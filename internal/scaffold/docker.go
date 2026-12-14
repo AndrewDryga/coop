@@ -59,6 +59,14 @@ var toolchainSeed = map[string]string{
 	"elixir": `{ command -v mix >/dev/null 2>&1 && mix local.hex --force && mix local.rebar --force || true; }`,
 }
 
+// ToolchainDockerignore is the build context of the Dockerfile ToolchainDockerfile renders: the
+// one file that Dockerfile copies. Docker and Coop read it as .agent/Dockerfile.dockerignore, and
+// both keep the Dockerfile and this file in the context whatever it lists.
+const ToolchainDockerignore = "# The box image installs tools. The project's files are mounted into the running box.\n" +
+	"# List each file .agent/Dockerfile copies. A change to a listed file asks for another build.\n" +
+	"**\n" +
+	"!.tool-versions\n"
+
 // ToolchainDockerfile renders the box Dockerfile for the tools toolVersions pins, the one
 // `coop init --stack asdf` writes. Coop builds it itself for a project that has a .tool-versions
 // and no box Dockerfile, so the tools live in an image no box can change.

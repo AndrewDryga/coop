@@ -87,6 +87,8 @@ type Project struct {
 	// over this project's serve ports. Uses is the other projects' dev servers this one needs.
 	Provides map[string]string `yaml:"provides"`
 	Uses     map[string]Use    `yaml:"uses"`
+	// MCP is command servers this project's boxes run once a person approves them (mcp.go).
+	MCP map[string]MCPServer `yaml:"mcp"`
 }
 
 // Gate is gate:, the checks coop fork merge and coop fork review --gate run in the box: one command
@@ -473,7 +475,7 @@ func Parse(data []byte) (*Project, error) {
 		}
 		return nil, fmt.Errorf("%s must not contain more than one YAML document", File)
 	}
-	for _, check := range []func() error{p.Serve.validatePorts, p.Serve.validate, p.validateProvides, p.validateUses} {
+	for _, check := range []func() error{p.Serve.validatePorts, p.Serve.validate, p.validateProvides, p.validateUses, p.validateMCP} {
 		if err := check(); err != nil {
 			return nil, err
 		}

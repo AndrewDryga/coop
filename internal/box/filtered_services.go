@@ -74,6 +74,26 @@ func checkServicesHaveRules(cfg *config.Config, spec RunSpec, composeFile string
 	return nil
 }
 
+// checkServiceFilesExist is the *ServiceFilesMissing a start of the granted services would refuse with,
+// asked before anything is built, published or started, and shared by the launch and an editor session
+// asking early. It answers only that: a file it cannot read or that a start refuses for another reason
+// is left to the start, which words those refusals and checks the sources again. No grant starts no
+// service, so such a launch needs no source.
+func checkServiceFilesExist(spec RunSpec, composeFile string, approved []egress.Grant) error {
+	if len(approved) == 0 || composeFile == "" || spec.HandshakeOnly {
+		return nil
+	}
+	data, err := readValidatedCompose(composeFile, spec.Repo, spec.RepoReadOnly)
+	if err != nil {
+		return nil
+	}
+	var missing *ServiceFilesMissing
+	if errors.As(checkServiceBindSources(spec.Repo, composeFile, data, grantedServices(approved)), &missing) {
+		return missing
+	}
+	return nil
+}
+
 // servicesReviewCommand is the command that reviews the rules of the project this run's policy comes
 // from, for the person running coop here: plain `coop approve` for their own project, else the same
 // after a cd to the checkout, as the refusal of unapproved network access says it. A fork loop
@@ -888,6 +908,41 @@ func writeFilteredServiceOverride(workspace string, data []byte, exposedRoots ..
 		return "", nil, err
 	}
 	return path, cleanup, nil
+}
+
+// claimedPortFree is the free-port probe of a box that publishes on its workspace's stable host
+// ports, and the release of what the probe took. The first port it is asked about takes the
+// workspace's publish claim (forkspace.ClaimServePublish), which the box keeps until its cleanup.
+// While another box of the workspace holds the claim no port is free: that box found them free, and
+// Docker binds them only when its gateway starts. So of two boxes started together one publishes
+// and the other runs without the host link, as it would have had it started a minute later. A port
+// probed free is not yet a port Docker bound, which is why the probe alone cannot decide this. An
+// editor session's boxes bind private ports the session gave each of them, so they claim nothing.
+// A claim that cannot be asked for (no state folder) leaves the plain probe. release is safe to
+// call more than once.
+func claimedPortFree(spec RunSpec, free func(int) bool, claim func(repo string) (func(), bool, error)) (probe func(int) bool, release func()) {
+	if spec.ServeBinds != nil {
+		return free, func() {}
+	}
+	var held func()
+	asked, taken := false, false
+	probe = func(port int) bool {
+		if !asked {
+			asked = true
+			var claimed bool
+			var err error
+			held, claimed, err = claim(spec.Repo)
+			taken = err == nil && !claimed
+		}
+		return !taken && free(port)
+	}
+	release = func() {
+		if held != nil {
+			held()
+			held = nil
+		}
+	}
+	return probe, release
 }
 
 // filteredPublish is the `-p` set for the CONTROLLER container: it owns the

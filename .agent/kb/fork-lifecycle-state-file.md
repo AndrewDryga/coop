@@ -2,8 +2,8 @@
 name: fork-lifecycle-state-file
 description: one generation-bound owner-v2 file names a fork's detached worker by pid+start token; the parent writes it under the lock its child must take first; unreadable bytes stay held and only pid+start-token — never file age — may decide that worker is gone
 subsystem: fork
-sources: [internal/forkspace/state_root.go, internal/forkspace/request.go, internal/cli/fork_rework.go, internal/forkspace/loop_background.go, internal/forkspace/log_attempts.go, internal/forkctl/task_log.go, internal/cli/loop_background.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkspace/gitview.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkctl/gone_records.go, internal/forkspace/record_read.go, internal/tasks/pending_review.go, internal/tasks/pending_review_registry_test.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go]
-updated: 2026-12-12
+sources: [internal/forkspace/state_root.go, internal/forkspace/request.go, internal/cli/fork_rework.go, internal/forkspace/loop_background.go, internal/forkspace/log_attempts.go, internal/forkctl/task_log.go, internal/cli/loop_background.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkspace/gitview.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkspace/lock_sweep.go, internal/forkctl/gone_records.go, internal/forkspace/record_read.go, internal/tasks/pending_review.go, internal/tasks/pending_review_registry_test.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go]
+updated: 2026-12-14
 ---
 A fork's detached loop is recorded in ONE small file, `<name>.pid` in the project's fork records
 folder (`forkspace.StateDir`, `~/.local/state/coop/forks/<key>/`), read and
@@ -245,7 +245,7 @@ to a process or a container, or prints, it is supervision.
   no file and has not changed for a day, or one where a record names a path whose SHA-256 is the
   folder's name (or that path's `-forks` folder, from a fork's workspace) when neither the path nor
   its forks folder exists while its parent folder does, holds other entries and is on the same
-  device as the folder above it (`projectGone`; no list of mount places: a missing parent may be an
+  device as the folder above it (`ProjectGone`; no list of mount places: a missing parent may be an
   unconnected disk, an empty one a bare mount point, another device a mount root). That keeps 48 of
   the 49 measured /private/tmp folders, whose whole scratch parent was deleted. It needs a terminal
   even with `--yes` (`goneStdinIsTerminal`), lists, asks, and re-checks each folder at removal: an
@@ -258,7 +258,12 @@ to a process or a container, or prints, it is supervision.
   holding any other lock, such as the sessions service's `companion-snapshot-*` ones
   (`CompanionSnapshotLockPrefix`), whose long-running owner may predate the re-check below, is kept.
 - A lock file is unlinked only while its remover holds it: `RemoveLockLocked` at the end of
-  `coop fork rm`, the orphaned-state removal and merge's delete, and `--gone` above. Unlinking a
+  `coop fork rm`, the orphaned-state removal, merge's delete and a sessions-service discard
+  (`finishSessionWorkspaceDiscardLocked`; `forkspace.Destroy` keeps the lock for its caller, and
+  before 2026-12-14 the discard left one `remote-<hex>.lock` per session: 34,418 that day), `--gone`
+  above, and the daily pass (`SweepForkRecords`, from `cli.reapTemp`, bounded per pass). That pass
+  removes `--gone`'s Empty folders and, elsewhere, each unheld fork lock a day old whose fork has no
+  other `<name>.*` or `.<name>.*` file and no reservation; it never removes a record. Unlinking a
   lock file another process waits on would split the lock, so `LockStateContext` and `TryLockState`
   (`lockStateFile`) check after the flock that the path still names the file they hold, and lock the
   one there now if not, as `LockServiceLaunch` does for its sweep. A landed or discarded fork's
@@ -453,6 +458,9 @@ checkout), which is its pid+start token for `coop loop stop`, its row in `coop s
 The checkout lock (`loop.CheckCheckoutFree`, `lockLoopCheckout`) stays the authority.
 
 ## Changelog
+- 2026-12-14 — a sessions-service discard unlinks its fork's lock; the daily pass removes empty
+  records folders and unheld locks of forks with no record (task
+  2026-12-14-remove-a-discarded-session-fork-s-lock-and-sweep).
 - 2026-12-12 — `<name>.request.json`, a person's request for changes, for coop fork ls (task
   2026-12-09-send-a-person-s-review-comments-to-an-agent-reop).
 - 2026-12-12 — rm ends a gone fork's land journal (`endGoneForkLandLocked`; task

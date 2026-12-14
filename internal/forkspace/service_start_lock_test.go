@@ -48,6 +48,68 @@ func TestServiceStartLocksAreOnePerComposeProject(t *testing.T) {
 	}
 }
 
+// A workspace's publish claim goes to one box at a time and nobody waits for it: a second asker is
+// told at once that it is held. It is the workspace's own, so another workspace, a running box and a
+// service start are not in its way, and the sweep removes it with its repository.
+func TestServePublishClaimIsHeldByOneBoxAndNeverWaits(t *testing.T) {
+	t.Setenv(TestExecutionRegistryRootEnv, t.TempDir())
+	parent := t.TempDir()
+	repo, other := filepath.Join(parent, "repo"), filepath.Join(parent, "other")
+	for _, dir := range []string{repo, other} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	box, err := LockServiceLaunch(t.Context(), repo, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer box()
+	start, err := LockServiceStart(t.Context(), repo, "coop-repo-12345678", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer start()
+	release, claimed, err := ClaimServePublish(repo)
+	if err != nil || !claimed {
+		t.Fatalf("the first claim = %v, %v", claimed, err)
+	}
+	began := time.Now()
+	if again, claimed, err := ClaimServePublish(repo); err != nil || claimed || again != nil {
+		t.Fatalf("a second claim of a held workspace = %v, %v", claimed, err)
+	}
+	if waited := time.Since(began); waited > 5*time.Second {
+		t.Fatalf("the second claim waited %s", waited)
+	}
+	elsewhere, claimed, err := ClaimServePublish(other)
+	if err != nil || !claimed {
+		t.Fatalf("another workspace's claim = %v, %v", claimed, err)
+	}
+	elsewhere()
+	release()
+	release, claimed, err = ClaimServePublish(repo)
+	if err != nil || !claimed {
+		t.Fatalf("the claim after its release = %v, %v", claimed, err)
+	}
+	release()
+	if _, _, err := ClaimServePublish(filepath.Join(parent, "missing")); err == nil {
+		t.Fatal("a claim for a folder that does not exist was given")
+	}
+	path, err := launchLockPath(other, servePublishLockName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(other); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := sweepServiceLaunchLocks(filepath.Dir(path), 100, time.Now()); err != nil || removed != 1 {
+		t.Fatalf("sweep = %d, %v; want the gone workspace's publish claim", removed, err)
+	}
+	if _, err := os.Lstat(path); err == nil {
+		t.Fatal("the gone workspace's publish claim is still there")
+	}
+}
+
 // Every session has a Compose project of its own, so its start lock goes once nobody holds it and it
 // is a day old, even while the repository lives: the next start of that project makes it again. A
 // held one, and a fresh one, stay.

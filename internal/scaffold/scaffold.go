@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
@@ -49,8 +50,12 @@ func Init(repo, stack string, gateLangs, agentDirs []string, services ...string)
 	// A first init over the project's own AGENTS.md keeps it, so the instructions every agent reads
 	// lack Coop's contract unless the person adds it. Checked before anything is written; a re-init
 	// over the file init wrote, or the person's edit of it, says nothing.
-	_, statErr := os.Lstat(filepath.Join(repo, "AGENTS.md"))
+	agentsInfo, statErr := os.Lstat(filepath.Join(repo, "AGENTS.md"))
 	ownInstructions := statErr == nil && !Initialized(repo)
+	// A linked AGENTS.md is the project's own too, and is kept like a regular one: the link is
+	// never followed, written through or replaced, and ProposeInstructions gives the reason
+	// Coop's instructions cannot be added to it.
+	linkedInstructions := statErr == nil && agentsInfo.Mode()&os.ModeSymlink != 0
 	// A per-agent dir (.claude/.codex/.agents/.grok) is scaffolded only for agents in agentDirs — the ones
 	// you actually use. A repo that drops the others stays clean: a box synthesizes a missing agent's
 	// skills from the repo's shared source on demand (see box.synthSkillsMounts). agentDirs is the
@@ -105,16 +110,39 @@ func Init(repo, stack string, gateLangs, agentDirs []string, services ...string)
 		}
 	}
 	for _, f := range files {
+		if linkedInstructions && f.src == "templates/AGENTS.md" {
+			continue
+		}
 		if err := s.writeIfAbsent(f.dest, f.src, f.perm); err != nil {
 			return s.notices, err
 		}
 	}
-	if ownInstructions && !Stock(repo, "AGENTS.md") {
-		s.notices = append(s.notices, Notice{
-			Headline: "Coop kept your AGENTS.md",
-			Reason:   "It already existed, so it lacks Coop's agent contract: the task queue, the gate and one commit per task.",
-			Action:   "To add it, move your AGENTS.md aside, run coop init again, then copy your own instructions into the new file.",
-		})
+	if statErr == nil {
+		// A file that lacks the sections is said once, on the first init: an addition made in
+		// this run, or the file init wrote, says nothing. A section another Coop version added
+		// is said on every init until it is updated, since no other run reports it.
+		lacks := "It already existed, so it lacks Coop's instructions for agents: the task queue and one commit per task."
+		switch p := ProposeInstructions(repo); {
+		case p.Replaces != "":
+			s.notices = append(s.notices, Notice{
+				Headline: "Coop kept your AGENTS.md",
+				Reason:   "Its Coop instructions section was added by another Coop version, and this version's text differs.",
+				Action:   "To see the changed lines and update the section, run coop init --add-instructions.",
+			})
+		case !ownInstructions:
+		case p.Add:
+			s.notices = append(s.notices, Notice{
+				Headline: "Coop kept your AGENTS.md",
+				Reason:   lacks,
+				Action:   "To see them and add them below your own text, run coop init --add-instructions.",
+			})
+		case p.Reason != "":
+			s.notices = append(s.notices, Notice{
+				Headline: "Coop kept your AGENTS.md",
+				Reason:   lacks + " " + p.Reason,
+				Action:   "To see the text to add yourself, run coop init --add-instructions.",
+			})
+		}
 	}
 
 	// One brain, every agent: AGENTS.md is canonical and CLAUDE.md symlinks to it.
@@ -167,8 +195,19 @@ func Init(repo, stack string, gateLangs, agentDirs []string, services ...string)
 	}
 
 	if dockerfile != "" {
-		if err := s.writeContentIfAbsent(filepath.Join(repo, filepath.FromSlash(project.DefaultDockerfile)), dockerfile, 0o644); err != nil {
+		dest := filepath.Join(repo, filepath.FromSlash(project.DefaultDockerfile))
+		created, err := writeNewRepoFile(repo, dest, []byte(dockerfile), 0o644, writeAndSync)
+		if err != nil {
 			return s.notices, err
+		}
+		// The image copies one file, so its build context is that file. Without this, every
+		// file of the project is a build input and an edited test asks for another build. A
+		// Dockerfile a person wrote or changed copies what they chose, and gets no such file.
+		// A linked .tool-versions keeps the whole context, which holds the link's target.
+		if (created || Stock(repo, project.DefaultDockerfile)) && regularFile(repo, ".tool-versions") {
+			if err := s.writeContentIfAbsent(dest+".dockerignore", ToolchainDockerignore, 0o644); err != nil {
+				return s.notices, err
+			}
 		}
 	}
 
@@ -283,7 +322,23 @@ func writeAndSync(file *os.File, data []byte) error {
 	if _, err := file.Write(data); err != nil {
 		return err
 	}
+	if scratchRuns.Load() > 0 {
+		return nil
+	}
 	return file.Sync()
+}
+
+// scratchRuns counts the Scratch calls in progress.
+var scratchRuns atomic.Int32
+
+// Scratch runs setup in a temporary copy that is deleted afterwards, a preview's mirror, and
+// skips flushing each file it writes to the disk. A flush is what keeps a project's new files
+// across a power cut, and on a Mac it takes a few milliseconds per file, which is most of the
+// time a preview takes. Nothing reads a scratch copy after a crash.
+func Scratch(run func() error) error {
+	scratchRuns.Add(1)
+	defer scratchRuns.Add(-1)
+	return run()
 }
 
 // writeNewRepoFile is the one create-only boundary for scaffolded repository files. os.Root keeps

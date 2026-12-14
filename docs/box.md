@@ -23,7 +23,15 @@ box cannot change the modules another project's box uses. A fork shares its proj
 project's isolated forks share a separate one. Claude's MCP logs in `~/.cache/claude-cli-nodejs`
 are not in the volume: each run starts with an empty log folder.
 
-List these volumes, and remove one when you no longer need the project:
+co:op labels each cache volume with its project's folder. Once a day, co:op checks those folders.
+When one has been missing for 30 days, co:op removes the project's cache volume, its
+[private folder](#private-folders-boxprivate) volumes and the `<project>-filtered` and
+`coop-<folder>` images built from it, unless a container uses them, and the Docker networks its
+boxes used to reach dev servers, unless a box is on them. It never removes the volumes of
+the project's [services](#project-services), which hold its databases: `coop doctor` lists them
+with the `docker volume rm` command that removes them.
+
+A cache volume that an earlier co:op version created has no label, and stays until you remove it:
 
 ```bash
 docker volume ls --filter name=coop-cache-
@@ -66,8 +74,9 @@ These boxes have no private volumes and see the checkout's own folder: boxes sta
 trials. Project services don't get the volumes either. A service that mounts the checkout sees the
 folder on your computer, unless its Compose file mounts a volume of its own over it.
 
-co:op deletes a fork's volumes when it deletes the fork. List the volumes, and remove one you no
-longer need, or one the box can't write to because co:op stopped while creating it:
+co:op deletes a fork's volumes when it deletes the fork, and a project's volumes 30 days after its
+folder is gone. List the volumes, and remove one the box can't write to because co:op stopped while
+creating it:
 
 ```bash
 docker volume ls --filter label=coop=private-folder
@@ -142,6 +151,12 @@ coop build
 the file exists. Plain `coop init` does the same in a repo that has a `.tool-versions`. co:op reads
 only the `.tool-versions` at the repository root.
 
+Beside it, `coop init` writes `.agent/Dockerfile.dockerignore`, which limits the build to
+`.tool-versions`, the one file that Dockerfile copies. An edit to any other file, such as a test,
+asks for no new build. When you add a `COPY` to the Dockerfile, add a `!path` line for that file.
+`coop init` leaves an ignore file that exists as it is, and writes none beside a Dockerfile you
+wrote or changed.
+
 In a project without an `.agent/Dockerfile`, `coop init` prints these commands for each of those
 languages it finds unpinned, such as Go from a `go.mod`. Until the box has the language, the
 commit check skips its format check and prints a warning.
@@ -194,6 +209,35 @@ USER node
 ```
 
 After you change `.agent/Dockerfile` or `.tool-versions`, run `coop build`.
+
+### Check the tools in the box
+
+`coop init --check-tools` runs the version command of each language co:op detects in the project,
+such as `go version`, `node --version` and `cargo --version`. They run in one box of the project,
+started as `coop run --egress offline` starts it. The check runs nothing from the repository,
+builds no image and installs nothing.
+
+```bash
+coop init --check-tools         # one row per tool
+coop init --check-tools --json  # the same result as JSON
+```
+
+Each tool gets one of four states:
+
+| State | Meaning |
+| --- | --- |
+| `found` | The command ran. The row shows the first line it printed. |
+| `missing` | The command is not in the box. The row lists the commands that add it. |
+| `failed` | The command is in the box, and it exited with an error or gave no answer in 10 seconds. |
+| `unchecked` | No box ran. The row gives the reason, such as an image that is not built. |
+
+The command exits 0 when every tool is found and 1 otherwise. Run it again after a build. It
+checks the image that open and offline runs use, which `coop build --egress open` builds in a
+project with filtered networking.
+
+co:op saves the last result outside the repository. `coop init --plan --json` shows it as
+`tool_check` while the image, `.tool-versions`, the box Dockerfile and the detected languages are
+the ones that were checked.
 
 The Dockerfile must be a regular file inside the repo, not a symlink. The same applies to the
 ignore files a build reads: `.dockerignore` and the Dockerfile's own, such as
@@ -381,11 +425,15 @@ container references them:
 - its definition-tagged `coop-box`, `coop-clients`, `coop-network` and `coop-toolchain` images
 - `<project>-filtered` images, when you build the project's box
 
+A rebuild of a project's `coop-<folder>` image removes the image it replaced, when co:op built
+that image and no container references it. Once a day, co:op also removes `coop-filesystem` images
+under the same 14-day rule, and the records it keeps about images that no longer exist.
+
 Every launch records the image it used, so an older co:op version you still run keeps its base.
 co:op leaves alone:
 
 - every other tag in those repositories
-- a `<project>-filtered` image without co:op's label
+- a `<project>-filtered` or `coop-<folder>` image without co:op's label
 - your own `COOP_BASE_IMAGE`
 
 ### Reusing a devcontainer
@@ -517,8 +565,9 @@ same source files, so an edit is visible in each stack.
 If a loop or `coop run` is killed while its box runs, co:op removes the box and the run's services
 within seconds. An editor session's box is removed when the process that runs it dies. The next
 `coop acp`, loop or `coop down` in that checkout also removes anything else left behind, such as
-the services of a loop killed between tasks. That cleanup never removes the services of a session
-that is still running.
+the services of a loop killed between tasks. Once a day, co:op does the same in every checkout,
+such as a fork removed while its loop ran. That cleanup never removes the services of a session
+that is still running, or a run's services while one of its containers runs.
 
 Services need Docker Engine 26 or later, and a filtered box starts them only on Docker Engine 28
 or later. Docker mounts each project folder that a service binds through a volume bound to the
@@ -662,8 +711,10 @@ marks files added since your last approval.
 A new fork gets a copy of the listed files from the parent checkout, and of the regular files in
 the same folders that Compose binds, when they exist. The copy grants no service access. A listed
 file must be a regular file. co:op refuses to start services while a bind source is missing, so
-Compose can't create an empty directory in its place. Create the file or directory and retry.
-`coop down` still works when a source is missing.
+Compose can't create an empty directory in its place. `coop up` and a filtered box name each
+service and every missing path in the repository before anything starts. Create those files or
+directories on the host, then run the command again. `coop down` still works when a source is
+missing.
 
 ### One URL inside and out
 
@@ -793,7 +844,8 @@ Available on this host
 - Publishing needs networking: `filtered` (the default), which publishes the port on the run's
   gateway, or `open`. See [filtered networking](networking.md).
 - co:op skips a host port that is already in use. `COOP_SERVE_URL_<port>` still holds the
-  workspace's assigned URL.
+  workspace's assigned URL. When two boxes start in one workspace at the same moment, one gets the
+  host ports and the other starts without them.
 - An editor session takes a port only while a server in its box listens on it, so a server on
   your host can use the same port the rest of the time. If the port is in use when the box server
   starts, the thread says so and posts no link, and the session takes the port when it frees.
@@ -869,6 +921,38 @@ Your dev server reloads application code itself; `--watch` doesn't watch the sou
 Under `--watch`, the command gets no terminal input, so Ctrl-C reaches co:op. co:op stops the box
 as `coop stop` does and exits with status 130. The services keep running.
 
+### The dev server in the project's other boxes
+
+While `coop up --serve` runs, the project's other boxes, such as `coop claude`, `coop run`, a
+loop's or an editor session's, reach its dev server at the URL your browser uses, such as
+`http://localhost:42076`. An agent opens the page you see, with the same API calls, and checks its
+changes as the dev server reloads them, instead of starting a second dev server. Each of these
+boxes gets `COOP_SERVE_URL_<port>`, and its instructions say whether the dev server was running
+when the box started. The project needs no `uses:` entry and no approval: co:op forwards only the
+project's own `serve.ports`, and only to the box that holds their host ports, over the kind of
+private network [another project's dev server](#using-another-projects-dev-server) uses.
+
+- The box that holds any of the host ports is the one the others reach. Usually that is the box
+  `coop up --serve` runs, but a box that starts first takes the ports, as
+  [dev servers in your browser](#dev-servers-in-your-browser) says.
+- In another box, `localhost:<box port>`, such as `localhost:3000`, stays that box's own, so a test
+  server there still works. Use the URL in `COOP_SERVE_URL_<port>`.
+- A dev server that starts after the box answers at its URL without a box restart. The box's
+  instructions still say that it wasn't running.
+- A fork's boxes reach the dev server that `coop up --serve` runs in the fork's folder, at the
+  fork's own host ports, never the main checkout's.
+- A filtered box reaches the dev server only when it runs filtered too. A dev server with open
+  networking runs code the agent can change without network limits, so calling it would take a
+  filtered agent past its rules. A box with open networking reaches either.
+- An editor session's dev server is the one the other boxes reach while the session's link reaches
+  it: they follow the link to another of the session's boxes from their next request. The
+  session's other boxes start and wait without serving, and a session never takes the address
+  from a box that `coop up --serve` runs. A box started while no session box served has
+  instructions that say the dev server isn't running, but it reaches the dev server once it does.
+- It needs Docker Engine 28 or later. Otherwise the box's instructions say that it can't reach the
+  dev server. A dev server that an older co:op started reaches the other boxes after one restart;
+  until then their instructions say that they can't reach it, and the launch names the restart.
+
 ### Using another project's dev server
 
 One project can use another's dev server, such as a web app that calls an API kept in its own
@@ -897,6 +981,7 @@ provides:
 | `port` | The port the dev server listens on in the box. | required |
 | `name` | The name other projects use for the port: lowercase letters, digits and `_`, starting with a letter. | none: the port's number |
 | `ready` | What started means: `tcp` (the port accepts connections), or an HTTP path such as `/health` that answers with a 2xx or 3xx status. | `tcp` |
+| `ready_timeout` | How long a consumer's `coop up` waits for the port once the dev server starts, from `1s` to `1h`, such as `10m` for a first start that imports data. See [starting the producer](#starting-the-producer). | `2m` |
 | `scheme` | The scheme of the port's URL: `http`, `https`, `ws` or `wss`. | `http` |
 
 `provides:` values are text, or templates over the producer's own ports, such as
@@ -922,6 +1007,7 @@ uses:
 | `path` | A folder to look in first, relative to the consumer. | none |
 | `start` | `auto`: `coop up` starts the producer's dev server. `never`: only read its values. | `never` |
 | `optional` | `true`: a missing producer, or a name the producer's checkout doesn't offer yet, leaves those variables unset with a warning instead of stopping. | `false` |
+| `ready_timeout` | How long `coop up` waits for the producer once its dev server starts, from `1s` to `1h`. It replaces the producer ports' own `ready_timeout`. | the longest `ready_timeout` of the ports it waits for, or `2m` |
 | `in_loops` | What a loop or editor session uses: `shared`, the dev server you run, or `private`, one of its own, which co:op doesn't start yet. See [loops, editor sessions and forks](#loops-editor-sessions-and-forks). | `shared` |
 | `env` | The variables the consumer gets, each a port name, a `provides` name, or a template over them. | none |
 
@@ -964,10 +1050,24 @@ With `start: auto`, `coop up` in the consumer first checks each such dependency'
 is not running, co:op runs the producer's own `coop up --serve` in the producer's checkout, with
 the producer's settings, image and approvals, and waits until every port the consumer's variables
 name is ready, as its `ready:` key defines. When the variables name no port, it waits for all of
-the producer's ports. If a port is not ready after 2 minutes, or the producer's dev server stops
-first, `coop up` stops and prints the last lines of its output and the command to start it
-yourself. A producer that is not built or not approved stops that way too, with its own message:
-co:op never builds or approves another project for you.
+the producer's ports. At a terminal, `coop up` shows the producer's latest line of output while it
+waits.
+
+The wait has three limits:
+
+1. The ready timeout, 2 minutes unless `ready_timeout` sets another, counts from when the
+   producer's dev server starts. Setting up its box and starting its services don't count, so a
+   first start that pulls images is not cut short. The consumer's `uses:` entry wins over the
+   producer's port; with neither, the longest `ready_timeout` of the ports it waits for applies.
+2. Past the ready timeout, `coop up` keeps waiting while the producer writes output, such as a
+   migration or a seed import, and stops once it has written nothing for 1 minute.
+3. However busy the producer is, `coop up` stops waiting 15 minutes past the ready timeout, counted
+   from when it started the producer.
+
+When a limit ends the wait, or the producer's dev server stops first, `coop up` stops and prints
+the last lines of its output and the command to start it yourself. A producer that is not built or
+not approved stops that way too, with its own message: co:op never builds or approves another
+project for you.
 
 The producer's dev server keeps running when the consumer's `coop up` ends, and `coop down` in the
 consumer leaves it running. To stop it, run `coop down` in the producer's checkout, or
@@ -1001,7 +1101,10 @@ and a consumer reaches whatever the producer's dev server reaches or forwards.
 
 The producer's box joins the networks of the consumers approved when it starts. If it was already
 running when you approved a consumer's dependencies, restart it once with `coop up --serve`; each
-box the consumer starts says so until then. Withdrawing a dependency also takes effect when the
+box the consumer starts says so until then. When the consumer's `coop up` started that producer
+and `coop approve` changed the ports the consumer uses from it, `coop up` asks at a terminal
+whether to restart it. Without a terminal, it prints the command that does:
+`coop down --with-deps && coop up`. A producer you started yourself is never restarted. Withdrawing a dependency also takes effect when the
 producer's box restarts. An editor session's boxes don't hold the stable ports, so they don't serve
 consumers. `coop down` removes the networks that no box is on and no starting box is about to join.
 
@@ -1013,6 +1116,39 @@ give it yourself.
 When a dependency's dev server isn't running as a box starts, the variables are still set, and
 the box's instructions name the dependency.
 
+#### The projects that use a producer
+
+An API often needs its callers' URLs, such as the origins its CORS check allows. A consumer's URL is
+its own stable serve port, which depends on where it is checked out, so the producer can't write it
+down, and it should not list its consumers in `uses:` for that. Instead, the box and the services of
+a project with `serve.ports` get the URLs of the consumers whose approved `uses:` resolve to its
+checkout on this computer:
+
+| Variable | Value |
+| --- | --- |
+| `COOP_CONSUMER_URLS` | Every consumer serve URL, joined by commas: the form a CORS list takes. It is set, and empty, when no consumer is approved. |
+| `COOP_CONSUMER_<NAME>_<PORT>_URL` | One consumer port's URL. `<NAME>` is the consumer's folder name in upper case, with each character outside A-Z and 0-9 as `_`: `admin-web` serving port 3000 gives `COOP_CONSUMER_ADMIN_WEB_3000_URL`. |
+
+The producer adds the consumers to its own list:
+
+```bash
+# api/.agent/dev, the producer's dev server
+export CORS_ORIGINS="${CORS_ORIGINS:+$CORS_ORIGINS,}$COOP_CONSUMER_URLS"
+exec bin/server
+```
+
+A second web app, an admin app or a fork of the web app is allowed once its `uses:` are approved,
+with no change to the producer's repository. Only consumers you approved count, and the producer
+approves nothing: it reads the approvals its network join reads. Two checkouts with one folder name
+that serve one port, such as two clones named `web`, would give one variable name: the checkout
+whose path sorts first keeps it, and both URLs stay in `COOP_CONSUMER_URLS`. `coop uses` in the
+producer lists its consumers and the variables.
+
+The producer reads the list when its box starts, the same moment it joins the consumers' networks.
+A consumer approved while the producer runs appears after the producer restarts, as described
+above: each box the consumer starts says to restart it until then. A change to a consumer's own
+`serve.ports` also appears when the producer restarts, and nothing says so.
+
 #### Loops, editor sessions and forks
 
 A loop, a review or an editor session never starts a producer. With `in_loops: shared`, the
@@ -1022,9 +1158,11 @@ server of its own for each run. co:op doesn't start one yet, so such a run gets 
 dependency's variables, and its instructions say so. `coop up`, `coop run` and an agent you start
 in a terminal always use the shared one.
 
-A fork of the consumer uses the main checkout's dependencies: the same `coop uses set` answers, the
-same approval, and `path:` relative to the main checkout. A fork of the producer has ports of its
-own; to use it, point at it with `coop uses set <name> <fork folder>`.
+A new fork of the consumer gets a copy of the main checkout's `coop uses set` answers and approval
+when you create it; approvals you give the main checkout later don't reach it. Its `path:` is
+relative to the fork's folder, so a dependency that resolves to another checkout there needs
+`coop approve` in the fork. A fork of the producer has ports of its own; to use it, point at it with
+`coop uses set <name> <fork folder>`.
 
 #### Approving dependencies
 

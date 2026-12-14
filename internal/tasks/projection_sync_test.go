@@ -63,13 +63,44 @@ func TestSyncProjectionTreeRefusesBeforeWriting(t *testing.T) {
 		}
 	}
 	shown := filepath.Join("/fork", "tasks", StateInProgress, "task")
-	err := syncProjectionTree(src, dst, shown, false)
+	err := syncProjectionTree(src, dst, shown, false, false)
 	if err == nil || !strings.Contains(err.Error(), filepath.Join(shown, "gate.log")) ||
 		!strings.Contains(err.Error(), "move it into artifacts/ or delete it") {
 		t.Fatalf("syncProjectionTree = %v, want gate.log refused by its full path with the fix", err)
 	}
 	if entries, err := os.ReadDir(dst); err != nil || len(entries) != 0 {
 		t.Fatalf("refused sync wrote into the canonical folder: %v, %v", entries, err)
+	}
+}
+
+// A symbolic link in the fork's copy is refused wherever the sync meets it, at the top level before
+// anything is written and below it too, and the refusal says where such a tree belongs. A worker's
+// virtual environment in the task's tmp/ stopped a fork with only the link's name (2026-12-13).
+func TestSyncProjectionTreeRefusesASymbolicLinkWithTheWayOn(t *testing.T) {
+	const wayOn = "a task folder cannot hold symbolic links; move it outside the task folder (for example /tmp), then run the fork again"
+	shown := filepath.Join("/fork", "tasks", StateInProgress, "task")
+	for name, link := range map[string]string{
+		"at the top level": "spec.md",
+		"below tmp/":       filepath.Join("tmp", "venv", "bin", "python"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			src, dst := t.TempDir(), t.TempDir()
+			path := filepath.Join(src, link)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("/usr/bin/python3", path); err != nil {
+				t.Fatal(err)
+			}
+			err := syncProjectionTree(src, dst, shown, false, false)
+			if err == nil || !strings.Contains(err.Error(), "contains symlink") || !strings.Contains(err.Error(), filepath.Base(link)) ||
+				!strings.Contains(err.Error(), wayOn) {
+				t.Fatalf("syncProjectionTree = %v, want the link refused by name with the way on", err)
+			}
+			if _, err := os.Lstat(filepath.Join(dst, link)); err == nil {
+				t.Fatal("the refused link was copied into the canonical folder")
+			}
+		})
 	}
 }
 
@@ -401,7 +432,7 @@ func TestSyncProjectionTreeKeepsTheProjectsOwnLogLines(t *testing.T) {
 			}
 			// Twice: a fork hands the same task back after every pass, and once more when it lands.
 			for round := range 2 {
-				if err := syncProjectionTree(src, dst, filepath.Join("/fork", "tasks", StateInProgress, "task"), false); err != nil {
+				if err := syncProjectionTree(src, dst, filepath.Join("/fork", "tasks", StateInProgress, "task"), false, false); err != nil {
 					t.Fatal(err)
 				}
 				got, err := os.ReadFile(filepath.Join(dst, "log.md"))

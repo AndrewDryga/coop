@@ -45,7 +45,8 @@ func (r Runtime) MountSourcesByLabel(
 	key, value string,
 ) (map[string]MountHolder, error) {
 	if r.kind() == runtimeAppleContainer {
-		return nil, fmt.Errorf("mount inspection is unsupported by %s", r.Name)
+		_, holders, err := r.appleBindings(ctx, map[string]string{key: value}, true, false)
+		return holders, err
 	}
 	filter := "label=" + key + "=" + value
 	list := func() ([]string, error) { return r.containerIDsContext(ctx, true, filter) }
@@ -141,7 +142,8 @@ type BindMount struct {
 // Other runtimes cannot prove stopped custody and conservatively leave Stopped false.
 func (r Runtime) BindMountsByLabels(ctx context.Context, labels map[string]string, all, writable bool) ([]BindMount, error) {
 	if r.kind() == runtimeAppleContainer {
-		return nil, fmt.Errorf("mount inspection is unsupported by %s", r.Name)
+		binds, _, err := r.appleBindings(ctx, labels, all, writable)
+		return binds, err
 	}
 	var docker *Docker
 	if r.kind() == runtimeDocker && (r.composeEndpoint != "" || all) {

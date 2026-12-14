@@ -138,6 +138,124 @@ func TestFilteredPublishTargetsTheGatewayAndKeepsTheURL(t *testing.T) {
 	}
 }
 
+// Two boxes started together in one workspace both find its host ports free, and Docker binds them
+// only later, when a gateway starts. The first to ask takes the workspace's claim and publishes; the
+// other publishes nothing and still starts. The claim is given up once, and the next box is judged
+// by the port alone. No host port is bound here: the probe and the claim are both injected.
+func TestFilteredPublishGivesAWorkspacesPortsToOneBoxAtATime(t *testing.T) {
+	spec := RunSpec{Repo: t.TempDir(), Serve: true, servePorts: []int{3000, 4000}}
+	holder, claims, releases := "", 0, 0
+	claim := func(box string) func(string) (func(), bool, error) {
+		return func(repo string) (func(), bool, error) {
+			if claims++; repo != spec.Repo {
+				t.Fatalf("claimed %q, want the workspace", repo)
+			}
+			if holder != "" {
+				return nil, false, nil
+			}
+			holder = box
+			return func() { holder, releases = "", releases+1 }, true, nil
+		}
+	}
+	always := func(int) bool { return true }
+	firstFree, firstRelease := claimedPortFree(spec, always, claim("first"))
+	options, plan, _ := filteredPublish(&config.Config{}, spec, firstFree)
+	if len(options) != 4 || len(publishedServePorts(plan)) != 2 || holder != "first" || claims != 1 {
+		t.Fatalf("the first box published %v with %d claims held by %q", options, claims, holder)
+	}
+	secondFree, secondRelease := claimedPortFree(spec, always, claim("second"))
+	options, plan, env := filteredPublish(&config.Config{}, spec, secondFree)
+	if len(options) != 0 || len(publishedServePorts(plan)) != 0 || len(plan) != 2 || len(env) != 4 {
+		t.Fatalf("a box started beside the first published %v (plan %+v, env %v)", options, plan, env)
+	}
+	secondRelease()
+	if holder != "first" || releases != 0 {
+		t.Fatal("the box that lost the claim released the winner's")
+	}
+	firstRelease()
+	firstRelease()
+	if holder != "" || releases != 1 {
+		t.Fatalf("the claim was released %d times, holder %q", releases, holder)
+	}
+	// Later the claim is free again, and a port the first box's gateway still holds is simply taken.
+	thirdFree, thirdRelease := claimedPortFree(spec, func(port int) bool { return port != project.HostPort(spec.Repo, 3000) }, claim("third"))
+	defer thirdRelease()
+	if _, plan, _ = filteredPublish(&config.Config{}, spec, thirdFree); !slices.Equal(publishedServePorts(plan), []int{4000}) {
+		t.Fatalf("a later box published %v, want only the port that is free", publishedServePorts(plan))
+	}
+	// An editor session gave each of its boxes private ports, so they claim nothing.
+	private := spec
+	private.ServeBinds = map[int]int{3000: 41000, 4000: 41001}
+	sessionFree, _ := claimedPortFree(private, always, func(string) (func(), bool, error) {
+		t.Fatal("an editor session's box asked for the workspace's claim")
+		return nil, false, nil
+	})
+	if _, plan, _ = filteredPublish(&config.Config{}, private, sessionFree); len(publishedServePorts(plan)) != 2 {
+		t.Fatalf("an editor session's box published %v", publishedServePorts(plan))
+	}
+	// A claim that cannot be asked for leaves the probe to decide, as before.
+	brokenFree, _ := claimedPortFree(spec, always, func(string) (func(), bool, error) { return nil, false, errors.New("no state folder") })
+	if !brokenFree(1) {
+		t.Fatal("a claim that failed took the port away")
+	}
+}
+
+// An open box binds its host ports when its container starts, so two started together both found
+// them free and Docker refused the second. The launch plan takes the same claim as a filtered box:
+// one publishes, the other starts without the host link, and neither waits. A box that publishes
+// nothing gives the claim up at once, and a filtered launch's plan was decided with its own claim.
+func TestOpenLaunchPlanGivesAWorkspacesPortsToOneBoxAtATime(t *testing.T) {
+	cfg := &config.Config{Egress: "open"}
+	spec := RunSpec{Repo: t.TempDir(), Serve: true, servePorts: []int{3000}}
+	holder, releases := "", 0
+	claim := func(box string) func(string) (func(), bool, error) {
+		return func(string) (func(), bool, error) {
+			if holder != "" {
+				return nil, false, nil
+			}
+			holder = box
+			return func() { holder, releases = "", releases+1 }, true, nil
+		}
+	}
+	always := func(int) bool { return true }
+	first, firstRelease := claimedLaunchServePlan(cfg, spec, nil, always, claim("first"))
+	if len(publishedServePorts(first)) != 1 || holder != "first" {
+		t.Fatalf("the first box published %v, claim held by %q", publishedServePorts(first), holder)
+	}
+	second, secondRelease := claimedLaunchServePlan(cfg, spec, nil, always, claim("second"))
+	if len(second) != 1 || len(publishedServePorts(second)) != 0 {
+		t.Fatalf("a box started beside the first got the plan %+v", second)
+	}
+	secondRelease()
+	if holder != "first" || releases != 0 {
+		t.Fatal("the box that lost the claim released the winner's")
+	}
+	firstRelease()
+	if holder != "" || releases != 1 {
+		t.Fatalf("the claim was released %d times, holder %q", releases, holder)
+	}
+	// The port is taken by something else: this box publishes nothing and keeps no claim.
+	none, _ := claimedLaunchServePlan(cfg, spec, nil, func(int) bool { return false }, claim("third"))
+	if len(publishedServePorts(none)) != 0 || holder != "" || releases != 2 {
+		t.Fatalf("a box that published nothing kept the claim (holder %q, %d releases)", holder, releases)
+	}
+	// A launch that did not ask to publish probes and claims nothing.
+	quiet := spec
+	quiet.Serve = false
+	refuse := func(string) (func(), bool, error) {
+		t.Fatal("a launch with nothing to publish asked for the workspace's claim")
+		return nil, false, nil
+	}
+	if plan, _ := claimedLaunchServePlan(cfg, quiet, nil, always, refuse); plan != nil {
+		t.Fatalf("a launch without serve got the plan %+v", plan)
+	}
+	// A filtered launch keeps the plan it prepared.
+	prepared := &filteredExecution{servePlan: []servePublication{{Port: 3000, Published: true}}}
+	if plan, _ := claimedLaunchServePlan(cfg, spec, prepared, always, refuse); len(plan) != 1 || !plan[0].Published {
+		t.Fatalf("a filtered launch's plan changed to %+v", plan)
+	}
+}
+
 // A service grant needs this project's Compose file; without one the launch
 // says which services it could not resolve rather than dropping the grant.
 func TestServiceGrantsWithoutAComposeFileRefuseTheLaunch(t *testing.T) {
@@ -1007,6 +1125,132 @@ func TestFilteredServicesRefusalDraftsCompleteRules(t *testing.T) {
 		RunSpec{Repo: repo, Cmd: []string{"true"}}, capture, compose, nil, nil)
 	if err != nil && strings.Contains(err.Error(), "project services") {
 		t.Errorf("box.network: false still refused on services: %v", err)
+	}
+}
+
+// A file a granted service binds and the host lacks stops a filtered launch before the runtime is
+// touched: no image is selected and no port is announced for a box that cannot start. The refusal names
+// each service and file. Creating the files on the host is the whole remedy: the same launch then goes
+// on past this check. A launch whose rules grant no service starts none, so a missing source does not
+// stop it, and neither does one of a service no rule grants.
+func TestFilteredLaunchNamesMissingServiceFilesBeforeDocker(t *testing.T) {
+	store, err := networkstate.Open(filepath.Join(t.TempDir(), "network"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose := filepath.Join(repo, ".agent", "compose.yml")
+	if err := os.MkdirAll(filepath.Dir(compose), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(compose, []byte(`services:
+  keycloak:
+    image: example/keycloak:1
+    expose: ["8443"]
+    volumes:
+      - "../dev/certs/tls.crt:/certs/tls.crt:ro"
+      - "../dev/certs/tls.key:/certs/tls.key:ro"
+  other:
+    image: alpine
+    volumes: ["../dev/other:/other"]
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rules := []egress.Rule{{To: egress.Destination{Service: "keycloak"}, Protocol: "tcp", Ports: []int{8443}}}
+	services := map[string]string{"keycloak": strings.Repeat("a", 64)}
+	review, err := store.ReviewApproval(repo, egress.Filtered, rules, nil, services, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Approve(t.Context(), repo, egress.Filtered, rules, nil, services, nil, nil, review.Digest); err != nil {
+		t.Fatal(err)
+	}
+	granted, err := store.Admit(repo, networkstate.Admission{Requests: rules, Services: services})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Egress: "filtered", ConfigDir: t.TempDir(), RepoOverride: repo, AutoUp: true}
+	recorder := filepath.Join(t.TempDir(), "runtime.log")
+	launch := func(fingerprint string) error {
+		capture := &CapturedEgress{Store: store, Project: repo, Fingerprint: fingerprint}
+		_, err := prepareFilteredExecution(t.Context(), cfg, recorderRuntime(t, recorder),
+			RunSpec{Repo: repo, Cmd: []string{"true"}, Network: true}, capture, compose, nil, nil)
+		return err
+	}
+	const want = "Service keycloak needs dev/certs/tls.crt, which does not exist.\n" +
+		"Service keycloak needs dev/certs/tls.key, which does not exist.\n" +
+		"Create them on the host, then run the command again."
+	err = launch(granted.Fingerprint)
+	var missing *ServiceFilesMissing
+	if !errors.As(err, &missing) || err.Error() != want {
+		t.Fatalf("launch =\n%v\nwant:\n%s", err, want)
+	}
+	if _, err := os.Stat(recorder); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the refused launch reached the runtime")
+	}
+	// A box that only holds prompts starts no service, so it is not kept out.
+	if err := checkServiceFilesExist(RunSpec{Repo: repo, HandshakeOnly: true}, compose, serviceGrants(granted)); err != nil {
+		t.Fatalf("a holding box was refused for a service file: %v", err)
+	}
+	// The public certificate alone is not enough: the key is still named, and only the key.
+	if err := os.MkdirAll(filepath.Join(repo, "dev", "certs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "dev", "certs", "tls.crt"), []byte("certificate"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := launch(granted.Fingerprint); err == nil || err.Error() != "Service keycloak needs dev/certs/tls.key, which does not exist.\nCreate it on the host, then run the command again." {
+		t.Fatalf("launch with the certificate only = %v", err)
+	}
+	// With both files the launch goes on past this check, whatever stops this fixture later.
+	if err := os.WriteFile(filepath.Join(repo, "dev", "certs", "tls.key"), []byte("PRIVATE KEY"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := launch(granted.Fingerprint); errors.As(err, &missing) {
+		t.Fatalf("launch once the files exist = %v", err)
+	}
+	if err := checkServiceFilesExist(RunSpec{Repo: repo}, compose, serviceGrants(granted)); err != nil {
+		t.Fatalf("the check once the files exist = %v", err)
+	}
+}
+
+// A launch whose rules grant no service starts none, so a source its Compose file binds may be missing.
+func TestFilteredLaunchWithoutServiceGrantsNeedsNoServiceFile(t *testing.T) {
+	store, err := networkstate.Open(filepath.Join(t.TempDir(), "network"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose := filepath.Join(repo, ".agent", "compose.yml")
+	if err := os.MkdirAll(filepath.Dir(compose), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(compose, []byte("services:\n  keycloak:\n    image: example/keycloak:1\n    volumes: [\"../dev/tls.crt:/tls.crt:ro\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mode := egress.Filtered
+	policy, err := store.Admit(repo, networkstate.Admission{InvocationMode: &mode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture := &CapturedEgress{Store: store, Project: repo, Fingerprint: policy.Fingerprint}
+	// box.network: false, as a command that needs no service runs.
+	_, err = prepareFilteredExecution(t.Context(), &config.Config{Egress: "filtered", ConfigDir: t.TempDir(), RepoOverride: repo},
+		recorderRuntime(t, filepath.Join(t.TempDir(), "runtime.log")), RunSpec{Repo: repo, Cmd: []string{"true"}}, capture, compose, nil, nil)
+	var missing *ServiceFilesMissing
+	if errors.As(err, &missing) || (err != nil && strings.Contains(err.Error(), "does not exist")) {
+		t.Fatalf("a launch that starts no service was refused for a service file: %v", err)
+	}
+	if err := checkServiceFilesExist(RunSpec{Repo: repo}, compose, nil); err != nil {
+		t.Fatalf("no grant, and the check = %v", err)
 	}
 }
 

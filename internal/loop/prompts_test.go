@@ -676,3 +676,19 @@ func TestForkCandidateReviewPromptReviewsARebaseInFull(t *testing.T) {
 		}
 	}
 }
+
+// A box that hides tracked paths names them in the agent's instructions (box.hiddenTrackedNote). The
+// prompts that ask for Git checks point there, so a hidden path is not taken for an edit and a Git
+// command that fails is not taken for a clean tree.
+func TestGitCheckPromptsPointAtTheHiddenTrackedFilesNote(t *testing.T) {
+	work := LoopWorkPrompt("/repo", ".agent/tasks", "task-42", "claude", nil, nil, false)
+	if want := "If your instructions have a \"Hidden tracked files\" section, use its commands for these checks: the paths it names are hidden by Coop and are not edits, and a Git command that fails is a failed check, never a clean result."; !strings.Contains(work, want) {
+		t.Errorf("work prompt missing %q", want)
+	}
+	for _, changed := range []bool{false, true} {
+		rebase := forkRebasePrompt(RebaseSpec{Branch: "beta", Onto: "abc", ParentBranch: "main", Changed: changed})
+		if want := "A path your instructions name under \"Hidden tracked files\" is hidden by Coop, not uncommitted work: leave it as it is."; !strings.Contains(rebase, want) {
+			t.Errorf("changed=%v: rebase prompt missing %q", changed, want)
+		}
+	}
+}

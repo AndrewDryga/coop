@@ -46,6 +46,13 @@ co:op writes its defaults into a new provider folder once and doesn't overwrite 
 changes. A fork shares its parent repository's provider folders. Unrelated repositories never
 share one.
 
+When a repository's folder is deleted, co:op removes its provider folders, with their conversation
+history, once the folder has been missing and the provider folders unused for 30 days. The
+editor-session links for that repository go with the last of them. A repository on a disk that
+isn't attached keeps its folders, and so does one a running box still uses. Provider folders
+belong to one machine: if you sync `~/.config/coop`, keep `native-homes/` and `acp-homes/` out of
+the sync, as [Configuration](configuration.md) describes.
+
 ### Resume a session
 
 When an interactive agent exits, co:op prints the command that continues its session:
@@ -755,19 +762,36 @@ git reflog    # if history changed
 ## Instructions
 
 `coop init` writes one `AGENTS.md`, which Antigravity, Codex and Grok read, and links `CLAUDE.md`
-to it when it sets up Claude. Every agent it sets up gets the same project skills. `coop init` keeps an instruction file that is a regular file and replaces a symlink that
-points elsewhere.
+to it when it sets up Claude. Every agent it sets up gets the same project skills. `coop init` keeps an instruction file that is a regular file and replaces a `CLAUDE.md` symlink
+that points elsewhere. An `AGENTS.md` that is a symlink is kept as it is: co:op doesn't replace
+it and doesn't write to the file it names.
 
-A repo that already had its own `AGENTS.md` keeps it, so the file lacks co:op's agent contract:
-the task queue, the gate and one commit per task. To add the contract, move your `AGENTS.md`
-aside and run `coop init` again:
+A repo that already had its own `AGENTS.md` keeps it, so the file lacks co:op's instructions for
+agents: where to start, the task queue and one commit per task. To add them, run:
 
 ```bash
-mv AGENTS.md AGENTS.old.md
-coop init
+coop init --add-instructions
 ```
 
-Then copy your instructions from `AGENTS.old.md` into the new `AGENTS.md`.
+co:op prints the section it would add and asks before it writes. The default answer is no, and a
+no leaves the file as it is. On a yes it appends the section after the last line of your file,
+between a line that starts with `<!-- coop:instructions:start` and the line
+`<!-- coop:instructions:end -->`. Your own text keeps every byte, and `CLAUDE.md` and your Compose
+files are not touched. Running the command again adds nothing. The desktop app offers the same
+choice on its setup page and shows the file before and after.
+
+The first line of the section records a SHA-256 hash of the section's lines. When a later co:op
+version has a different text, `coop init` says so, and `coop init --add-instructions` prints the
+lines it would remove and add, then asks before it replaces the section. It offers this only while
+the section's lines still match the recorded hash, which means nobody edited them. The text
+outside the section stays as it is.
+
+co:op does not edit the file when it cannot tell that the addition is safe: `AGENTS.md` is a link,
+`.coopignore` hides it, it is larger than 1 MiB, it already has one of the section's headings, or
+it has a co:op section whose text was edited or whose first line has no hash. The command then
+changes nothing, says which of these it found, and prints the section for you to add yourself. If
+you save `AGENTS.md` between the preview and your yes, co:op also changes nothing; run the command
+again to see the new preview.
 
 ### Instructions that follow you
 

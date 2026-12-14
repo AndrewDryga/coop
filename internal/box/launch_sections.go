@@ -153,14 +153,19 @@ func (s *launchSections) box(nudges []string) {
 }
 
 // secrets is how many secret-looking paths the mount plan hid. The count is the exact plan's;
-// a checkout with nothing to hide says so instead of inventing one.
-func (s *launchSections) secrets(hidden int) {
+// a checkout with nothing to hide says so instead of inventing one. tracked is how many of them
+// Git tracks: Git in the box shows each of those as modified, so the person is told there are some.
+func (s *launchSections) secrets(hidden, tracked int) {
 	if !s.on {
 		return
 	}
 	s.prepareSecrets()
 	if hidden == 0 {
 		ui.Pass("No secret paths to hide")
+		return
+	}
+	if tracked > 0 {
+		ui.Pass("%s hidden from the box, %d tracked by Git", ui.Count(hidden, "secret path"), tracked)
 		return
 	}
 	ui.Pass("%s hidden from the box", ui.Count(hidden, "secret path"))

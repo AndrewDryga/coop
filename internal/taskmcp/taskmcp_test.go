@@ -632,13 +632,52 @@ func TestBlockTheAssignedTaskWritesItsDecision(t *testing.T) {
 	if err != nil {
 		t.Fatalf("task did not land in blocked with a decision: %v", err)
 	}
-	for _, want := range []string{"# Decision: Postgres or SQLite?\n\n**Blocks:** this task (t1).\n\n**Why it is blocked:** W\n", "- A — Postgres: ops cost", "- B — SQLite: single node", "**Recommendation:** A — scale matters", "**Resolution:** <!-- Human: write your answer here"} {
+	for _, want := range []string{"# Decision: Postgres or SQLite?\n\n**Blocks:** this task (t1).\n\n**Why it is blocked:** W\n", "**Options:**\n\n- **A.** Postgres: ops cost\n- **B.** SQLite: single node\n\n", "**Recommendation:** A — scale matters", "**Resolution:** <!-- Human: write your answer here"} {
 		if !strings.Contains(string(decision), want) {
 			t.Fatalf("decision.md lacks %q:\n%s", want, decision)
 		}
 	}
 	if code, err := tasks.CmdTasksFolder(root, root, []string{"lint"}); code != 0 || err != nil {
 		t.Fatalf("coop tasks lint = %d %v", code, err)
+	}
+}
+
+// The box's options get their letters from Coop, and the recommendation names one by its letter. One
+// that names no option is refused before the task moves, with the letters to choose from, so the
+// agent can ask again; the real decisions this came from recommended "Yes, once there is more free
+// disk" for the options "Yes, after you free disk space" and "No: you try it yourself".
+func TestBlockLettersTheOptionsAndRefusesARecommendationThatNamesNone(t *testing.T) {
+	root := queue(t, map[string]string{"t1": tasks.StateInProgress})
+	sess := newSession(t, newServer(t, root, "t1"))
+	args := func(recommendation string) map[string]any {
+		return map[string]any{"id": "t1", "question": "Test it on a Python project?", "why": "W",
+			"options":        []string{"Yes, after you free disk space.", "No: you try a Python project yourself."},
+			"recommendation": recommendation}
+	}
+	refusal := sess.mustRefuse("tasks_block", args("Yes, once there is more free disk: it is the only real check."))
+	if !strings.Contains(refusal, "the recommendation must start with the letter") || !strings.Contains(refusal, "(A or B)") {
+		t.Errorf("refusal = %q, want the letters to choose from", refusal)
+	}
+	if _, err := os.Stat(filepath.Join(root, tasks.StateInProgress, "t1", "task.md")); err != nil {
+		t.Errorf("the refused block moved the task: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, tasks.StateInProgress, "t1", "decision.md")); !os.IsNotExist(err) {
+		t.Errorf("the refused block wrote a decision: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, tasks.StateBlocked, "t1")); !os.IsNotExist(err) {
+		t.Errorf("the refused block left a blocked folder: %v", err)
+	}
+	sess.mustCall("tasks_block", args("A. It is the only real check."))
+	decision, err := os.ReadFile(filepath.Join(root, tasks.StateBlocked, "t1", "decision.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "- **A.** Yes, after you free disk space.\n- **B.** No: you try a Python project yourself.\n\n**Recommendation:** A. It is the only real check.\n"; !strings.Contains(string(decision), want) {
+		t.Errorf("decision.md lacks %q:\n%s", want, decision)
+	}
+	got, err := tasks.TaskDecisions(filepath.Join(root, tasks.StateBlocked, "t1"))
+	if err != nil || len(got) != 1 || got[0].Recommended != "A" || got[0].Options[0] != "A. Yes, after you free disk space." {
+		t.Errorf("decisions = %+v, %v; want option A recommended", got, err)
 	}
 }
 

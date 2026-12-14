@@ -304,6 +304,10 @@ func (b *credentialBroker) Serve(ctx context.Context, ready func()) error {
 	if err != nil {
 		return Failure("credential_broker_listener_unavailable")
 	}
+	return b.serveListener(ctx, ready, listener)
+}
+func (b *credentialBroker) serveListener(ctx context.Context, ready func(), listener net.Listener) error {
+	var err error
 	b.lifecycle = ctx
 	server := &http.Server{Handler: b.handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute,
 		MaxHeaderBytes: 1 << 20}

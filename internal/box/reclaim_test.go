@@ -432,11 +432,12 @@ func TestDerivedImagesCarryTheLabelTheReclaimAsksFor(t *testing.T) {
 	defer cleanup()
 	projectBuildEndpoint(t)
 	if _, err := buildStagedProjectOnBase(context.Background(), frozenProjectRuntime(t, script), dir, entries,
-		".agent/Dockerfile", tag, "coop-clients:"+strings.Repeat("f", 32), false, nil, nil); err != nil {
+		".agent/Dockerfile", repo, tag, "coop-clients:"+strings.Repeat("f", 32), false, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	// The tag comes only after the image's proofs (TestARefusedProjectBuildLeavesNoImageAndTheRunSaysWhy).
-	if built := string(mustReadFile(t, calls)); !strings.Contains(built, "--label coop.derived="+project+" -f ") || strings.Contains(built, " -t ") {
+	// The checkout label is what the daily pass removes the image by once the checkout is gone.
+	if built := string(mustReadFile(t, calls)); !strings.Contains(built, "--label coop.derived="+project+" --label "+LabelImageCheckout+"="+canonicalWorkspace(repo)+" -f ") || strings.Contains(built, " -t ") {
 		t.Errorf("the build does not mark the image as Coop's, or names it before its proofs: %q", built)
 	}
 	// A filtered launch runs this image by ID, so the tag is what it records — and a recorded use
@@ -444,9 +445,9 @@ func TestDerivedImagesCarryTheLabelTheReclaimAsksFor(t *testing.T) {
 	if !reclaimable(tag) {
 		t.Errorf("a launch would not record %q as used, so the next build would take it", tag)
 	}
-	// An ordinary project build takes no label, so `coop build` is byte-identical to before.
+	// The argument builder adds only the labels it is given.
 	if plain := strings.Join(projectBuildArgs("/ctx", ".agent/Dockerfile", "coop-app", "coop-box:x", true, false), " "); strings.Contains(plain, "--label") {
-		t.Errorf("an ordinary project build gained a label: %q", plain)
+		t.Errorf("a build given no label gained one: %q", plain)
 	}
 }
 

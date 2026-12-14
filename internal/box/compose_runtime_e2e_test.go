@@ -15,17 +15,31 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
-// Config resolution exercises real Compose semantics without launching services or publishing ports.
-func TestRuntimeComposeSnapshot(t *testing.T) {
-	t.Setenv("literal", "synthetic-host-value-must-not-be-imported")
-	t.Setenv("COOP_AUDIT_UNSET", "")
+func composeTestRuntime(t *testing.T) runtime.Runtime {
+	t.Helper()
 	rt, err := runtime.Detect(os.Getenv("COOP_RUNTIME"))
+	if rt.AppleReady() {
+		PrepareRuntimeState(t, rt, &config.Config{})
+		old := lifelineExecutable
+		lifelineExecutable = os.Executable
+		t.Cleanup(func() { lifelineExecutable = old })
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	return rt
+}
+
+// Config resolution does not start a service or publish a port.
+func TestRuntimeComposeSnapshot(t *testing.T) {
+	t.Setenv("literal", "synthetic-host-value-must-not-be-imported")
+	t.Setenv("COOP_AUDIT_UNSET", "")
+	rt := composeTestRuntime(t)
 	repo, source := writeCompose(t, `services:
   db:
     image: postgres:18
@@ -85,10 +99,7 @@ func TestRuntimeComposeSnapshot(t *testing.T) {
 // Real Compose merges the shadow override by target: a directory bind of the repo hands the sidecar
 // a decoy at .env, and a direct bind of .env is replaced by the decoy — the raw file never reaches it.
 func TestRuntimeComposeShadowsRepoSecretsIntoSidecars(t *testing.T) {
-	rt, err := runtime.Detect(os.Getenv("COOP_RUNTIME"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	rt := composeTestRuntime(t)
 	repo, source := writeCompose(t, `services:
   db:
     image: alpine
@@ -142,10 +153,7 @@ func TestRuntimeComposeShadowsRepoSecretsIntoSidecars(t *testing.T) {
 }
 
 func TestRuntimeComposeLogicalOwnersShareSourceButNotServices(t *testing.T) {
-	rt, err := runtime.Detect(os.Getenv("COOP_RUNTIME"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	rt := composeTestRuntime(t)
 	repo, source := writeCompose(t, `services:
   probe:
     image: alpine:3.24.4
@@ -207,10 +215,7 @@ volumes:
 // development project stays. The project's file plants a live supervisor; only coop's own override,
 // naming the dead one, can make the run's services removable.
 func TestRuntimeComposeReapOrphanServicesRemovesAKilledRunsProject(t *testing.T) {
-	rt, err := runtime.Detect(os.Getenv("COOP_RUNTIME"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	rt := composeTestRuntime(t)
 	repo, source := writeCompose(t, "")
 	body := `services:
   probe:
@@ -258,6 +263,17 @@ volumes:
 		{[]string{"volume", "ls", "-q", "--filter", "label=" + composeProjectLabel + "=" + run}, ""},
 		{[]string{"network", "ls", "-q", "--filter", "label=" + composeProjectLabel + "=" + run}, ""},
 	} {
+		if rt.AppleReady() {
+			kind := check.args[0]
+			if kind == "ps" {
+				kind = "container"
+			}
+			rows, err := rt.AppleResources(t.Context(), kind, true, map[string]string{composeProjectLabel: run})
+			if err != nil || len(rows) != 0 {
+				t.Errorf("orphan %s: %d resources remain (%v)", kind, len(rows), err)
+			}
+			continue
+		}
 		var out bytes.Buffer
 		if code, err := rt.Run(nil, &out, io.Discard, check.args...); err != nil || code != 0 {
 			t.Fatalf("%v: %d, %v", check.args, code, err)
@@ -280,10 +296,7 @@ volumes:
 // between the steps shows the loss. Each sweeps only its sibling's project here, by the same code as
 // the host-wide sweep, so the test leaves other projects' networks alone.
 func TestRuntimeComposeTwoWorkspacesStartTheirServicesTogether(t *testing.T) {
-	rt, err := runtime.Detect(os.Getenv("COOP_RUNTIME"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	rt := composeTestRuntime(t)
 	type workspace struct {
 		repo string
 		args []string
@@ -300,7 +313,15 @@ func TestRuntimeComposeTwoWorkspacesStartTheirServicesTogether(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(cleanup)
-		t.Cleanup(func() { _ = StopServicesForOwner(context.Background(), rt, repo, repo, "", true) })
+		t.Cleanup(func() {
+			if rt.AppleReady() {
+				cleanAppleProbe(t, rt, repo)
+				return
+			}
+			if err := StopServicesForOwner(context.Background(), rt, repo, repo, "", true); err != nil {
+				t.Error(err)
+			}
+		})
 		workspaces = append(workspaces, workspace{repo, args})
 	}
 	var prepared, swept sync.WaitGroup
@@ -312,7 +333,16 @@ func TestRuntimeComposeTwoWorkspacesStartTheirServicesTogether(t *testing.T) {
 		network := ComposeProject(w.repo) + "_default"
 		go func() {
 			var stderr bytes.Buffer
-			err := runCompose(rt, io.Discard, &stderr, "up --no-start", append(slices.Clone(w.args), "up", "--no-start"))
+			var err error
+			if rt.AppleReady() {
+				project := ComposeProject(w.repo)
+				stack := appleStack{rt: rt, project: project, stderr: &stderr}
+				if _, err = stack.resource(t.Context(), "network", network); err == nil {
+					err = stack.command(t.Context(), "create", "--network", network, "--name", project+"-probe", "--label", composeProjectLabel+"="+project, "--label", composeServiceLabel+"=probe", "alpine:3.24.4", "sleep", "300")
+				}
+			} else {
+				err = runCompose(rt, io.Discard, &stderr, "up --no-start", append(slices.Clone(w.args), "up", "--no-start"))
+			}
 			prepared.Done()
 			if err == nil {
 				// Both are prepared, and neither has started, before either sweeps.
@@ -329,6 +359,15 @@ func TestRuntimeComposeTwoWorkspacesStartTheirServicesTogether(t *testing.T) {
 				results <- fmt.Errorf("a sibling's sweep removed the prepared network %s: %d, %v", network, code, err)
 				return
 			}
+			if rt.AppleReady() {
+				code, err := rt.Run(nil, io.Discard, &stderr, "start", ComposeProject(w.repo)+"-probe")
+				if code != 0 || err != nil {
+					results <- fmt.Errorf("start prepared service: %w (%d): %s", err, code, stderr.String())
+					return
+				}
+				results <- nil
+				return
+			}
 			results <- runCompose(rt, io.Discard, &stderr, "up", append(slices.Clone(w.args), "up", "-d", "--wait"))
 		}()
 	}
@@ -341,6 +380,14 @@ func TestRuntimeComposeTwoWorkspacesStartTheirServicesTogether(t *testing.T) {
 
 func composeExec(t *testing.T, rt runtime.Runtime, repo, source, owner, command string) string {
 	t.Helper()
+	if rt.AppleReady() {
+		var stdout, stderr bytes.Buffer
+		code, err := rt.Run(nil, &stdout, &stderr, "exec", ComposeProjectFor(repo, owner)+"-probe", "sh", "-c", command)
+		if err != nil || code != 0 {
+			t.Fatalf("Apple service exec: %v (%d) %s", err, code, stderr.String())
+		}
+		return strings.TrimSpace(stdout.String())
+	}
 	args := []string{
 		"compose", "-p", ComposeProjectFor(repo, owner),
 		"--project-directory", filepath.Dir(source), "--env-file", os.DevNull, "-f", source,
@@ -351,4 +398,118 @@ func composeExec(t *testing.T, rt runtime.Runtime, repo, source, owner, command 
 		t.Fatalf("compose exec for owner %q: %v: %s", owner, err, stderr.String())
 	}
 	return strings.TrimSpace(stdout.String())
+}
+
+func TestRuntimeComposeAppleReviewedVolume(t *testing.T) {
+	t.Setenv(ServiceStateRootEnv, t.TempDir())
+	rt := composeTestRuntime(t)
+	if !rt.AppleReady() {
+		t.Skip("Apple volume generation test")
+	}
+	name := "coop-reviewed-" + newAppleLaunchID()
+	repo, file := writeCompose(t, fmt.Sprintf(`services:
+  store:
+    image: alpine:3.24.4
+    volumes: ["saved:/saved"]
+    command: ["sh","-ec","echo first > /saved/marker && exec sleep 300"]
+    healthcheck:
+      test: ["CMD","test","-s","/saved/marker"]
+      interval: 1s
+volumes:
+  saved:
+    name: %s
+`, name))
+	review, err := ReviewServiceStart(repo, file, rt, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !review.VolumeApprovalNeeded || !slices.Equal(review.NewVolumes, []string{name}) {
+		t.Fatal("unreviewed volume accepted")
+	}
+	if err = review.ApproveVolumes(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := DownServicesFile(rt, repo, file, false, io.Discard, os.Stderr); err != nil {
+			t.Error(err)
+		}
+		if !rt.Silent("volume", "rm", name) {
+			t.Error("could not release test volume")
+		}
+	})
+	start := func() error {
+		_, err := startServicesFileContext(t.Context(), rt, repo, file, "", "", nil, io.Discard, os.Stderr, false, false, review, nil)
+		return err
+	}
+	if err = start(); err != nil {
+		t.Fatal(err)
+	}
+	if err = DownServicesFile(rt, repo, file, false, io.Discard, os.Stderr); err != nil {
+		t.Fatal(err)
+	}
+	if !rt.Silent("volume", "rm", name) || !rt.Silent("volume", "create", name) {
+		t.Fatal("could not replace fixture volume")
+	}
+	if err = start(); err == nil || !strings.Contains(err.Error(), "changed") {
+		t.Fatalf("replaced disk did not invalidate approval: %v", err)
+	}
+}
+
+func TestRuntimeComposeSessionMigration(t *testing.T) {
+	t.Setenv(ServiceStateRootEnv, t.TempDir())
+	rt := composeTestRuntime(t)
+	repo, file := writeCompose(t, `services:
+  migrate:
+    image: alpine:3.24.4
+    command: ["sh","-c","exit 0"]
+  probe:
+    image: alpine:3.24.4
+    restart: "on-failure:2"
+    stop_grace_period: 4s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: ["sh","-c","if ! test -f /tmp/tried; then touch /tmp/tried; exit 17; fi; touch /tmp/ready; exec sleep 300"]
+    healthcheck:
+      test: ["CMD","test","-f","/tmp/ready"]
+      interval: 1s
+      timeout: 2s
+      retries: 12
+`)
+	const owner = "session-running"
+	t.Cleanup(func() {
+		if err := StopServicesForOwner(context.Background(), rt, repo, repo, owner, true); err != nil {
+			t.Error(err)
+		}
+	})
+	ctx := context.WithValue(t.Context(), markServiceDefinitionKey{}, true)
+	var stderr bytes.Buffer
+	if _, err := startServicesFileContext(ctx, rt, repo, file, owner, "", nil, io.Discard, &stderr, false, false, nil, nil); err != nil {
+		t.Fatalf("start: %v %s", err, stderr.String())
+	}
+	if _, ok := stackRunning(ctx, rt, repo, file, owner, false); !ok {
+		t.Fatal("did not join after a successful migration and service restart")
+	}
+	composeExec(t, rt, repo, file, owner, "rm /tmp/ready")
+	if rt.AppleReady() {
+		if _, ok := stackRunning(ctx, rt, repo, file, owner, false); ok {
+			t.Fatal("joined unhealthy session")
+		}
+	}
+}
+
+// These fixtures use a root-level file or a hand-built container. They
+// have no session working-directory label to use for owner cleanup.
+func cleanAppleProbe(t *testing.T, rt runtime.Runtime, repo string) {
+	t.Helper()
+	ctx := context.Background()
+	if err := StopDevelopmentServices(ctx, rt, repo, nil, io.Discard, io.Discard); err != nil {
+		t.Error(err)
+	}
+	for _, kind := range []string{"container", "network"} {
+		rows, err := rt.AppleResources(ctx, kind, true, map[string]string{composeProjectLabel: ComposeProject(repo)})
+		if err != nil || len(rows) != 0 {
+			t.Errorf("left %d Apple %s resources: %v", len(rows), kind, err)
+		}
+	}
 }

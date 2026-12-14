@@ -20,7 +20,7 @@ func TestPauseForkAssignmentsPreservesResumableWork(t *testing.T) {
 			if _, err := UpdateForkTaskAssignment(root, id, assignment.Owner, func(owner *ForkTaskOwner) error { owner.Phase = phase; return nil }); err != nil {
 				t.Fatal(err)
 			}
-			if err := PauseForkAssignments(repo, assignment.Owner.Fork); err != nil {
+			if _, err := PauseForkAssignments(repo, assignment.Owner.Fork); err != nil {
 				t.Fatal(err)
 			}
 			paused, owned, err := ReadTaskOwnerRecord(root, id)
@@ -46,7 +46,7 @@ func assertPausePreservesOwner(t *testing.T, repo, root, id string, identity for
 	if err != nil || !owned {
 		t.Fatalf("owner before pause: %+v %v", before, err)
 	}
-	if err := PauseForkAssignments(repo, identity); err != nil {
+	if _, err := PauseForkAssignments(repo, identity); err != nil {
 		t.Fatal(err)
 	}
 	after, owned, err := ReadTaskOwnerRecord(root, id)

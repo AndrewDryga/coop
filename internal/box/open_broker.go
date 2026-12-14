@@ -68,6 +68,25 @@ func planOpenBroker(cfg *config.Config, rt runtime.Runtime, spec RunSpec, snapsh
 	if err != nil {
 		return nil, nil, err
 	}
+	if rt.AppleReady() {
+		plan, err := planMCPRoutes(cfg, spec, snapshot, nil)
+		if err != nil || plan == nil {
+			return nil, nil, err
+		}
+		scrub, err := mcpScrub(cfg, spec)
+		if err != nil {
+			return nil, nil, err
+		}
+		broker = &openBroker{plan: plan, runID: randid.Hex(16), epoch: randid.Hex(16), scrub: scrub}
+		for _, route := range plan.mcp {
+			if extraEnvAssigns(cfg.ExtraRunArgs, route.variable) || extraEnvAssigns(spec.ExtraArgs, route.variable) {
+				return nil, nil, fmt.Errorf("%s holds an MCP token and cannot enter the box through -e", route.variable)
+			}
+			broker.scrub = appendNew(broker.scrub, route.variable)
+			broker.substitutes = append(broker.substitutes, randid.Hex(32))
+		}
+		return broker, nil, nil
+	}
 	if rt.IsApple() && (len(servers) != 0 || len(unbrokerable) != 0) {
 		return nil, nil, errors.New("MCP servers with secrets need the Docker credential helper")
 	}
@@ -289,13 +308,8 @@ func (b *openBroker) start(ctx context.Context, cfg *config.Config, rt runtime.R
 	if b.dir, err = privateTempDirUnder(artifactParent, repo, "coop-broker-", exposed...); err != nil {
 		return fmt.Errorf("prepare the MCP credential broker: %w", err)
 	}
-	routes := b.plan.gatewayRoutes()
-	secrets := networkgateway.CredentialBrokerSecrets{Version: 2, RunID: b.runID, Epoch: b.epoch}
-	for i, route := range routes {
-		secrets.Routes = append(secrets.Routes, networkgateway.CredentialBrokerSecret{Name: route.Name, Substitute: b.substitutes[i], Credential: b.plan.mcp[i].token})
-		b.plan.mcp[i].token = ""
-	}
-	configData, configErr := json.Marshal(networkgateway.OpenBrokerConfig{Version: 1, RunID: b.runID, Epoch: b.epoch, Brokers: routes})
+	plan, secrets := b.brokerConfig()
+	configData, configErr := json.Marshal(plan)
 	secretData, secretErr := json.Marshal(secrets)
 	secretData = append(secretData, '\n') // before the clear below, which must zero the buffer that is written
 	for i := range secrets.Routes {
@@ -479,4 +493,15 @@ func exitError(code int, err error) error {
 func lastLines(output string, n int) string {
 	lines := strings.Split(strings.TrimSpace(output), "\n")
 	return strings.Join(lines[max(0, len(lines)-n):], "\n")
+}
+
+func (b *openBroker) brokerConfig() (networkgateway.OpenBrokerConfig, networkgateway.CredentialBrokerSecrets) {
+	routes := b.plan.gatewayRoutes()
+	secrets := networkgateway.CredentialBrokerSecrets{Version: 2, RunID: b.runID, Epoch: b.epoch}
+	for i, route := range routes {
+		secrets.Routes = append(secrets.Routes, networkgateway.CredentialBrokerSecret{Name: route.Name, Substitute: b.substitutes[i], Credential: b.plan.mcp[i].token})
+		b.plan.mcp[i].token = ""
+	}
+
+	return networkgateway.OpenBrokerConfig{Version: 1, RunID: b.runID, Epoch: b.epoch, Brokers: routes}, secrets
 }

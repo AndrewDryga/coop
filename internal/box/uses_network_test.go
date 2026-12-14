@@ -42,6 +42,11 @@ func (d *usesDaemon) ConnectNetworkAt(_ context.Context, network string, ref run
 	return nil
 }
 
+func (d *usesDaemon) DisconnectNetwork(_ context.Context, network string, ref runtime.DockerRef) error {
+	d.joins = append(d.joins, "leave "+network+" "+ref.ID)
+	return nil
+}
+
 func (d *usesDaemon) Info() runtime.DockerInfo { return runtime.DockerInfo{ServerVersion: d.version} }
 
 func (d *usesDaemon) Networks(context.Context) ([]runtime.DockerNetwork, error) {
@@ -176,19 +181,20 @@ func TestPlanUsesLinks(t *testing.T) {
 		}
 	}
 	d := &usesDaemon{version: "29.1.0"}
-	links := planUsesLinks(ctx, d, UsesEnvironment{}, "/src/api", []int{8000, 8001})
+	links := planUsesLinks(ctx, d, UsesEnvironment{}, "/src/api", []int{8000, 8001}, ownServe{})
 	defer links.release()
-	if len(links.consumes) != 0 || len(links.serves) != 1 || links.serves[0].network.name != usesNetworkName("/src/web", "/src/api") ||
-		!reflect.DeepEqual(links.serves[0].ports, []int{8000}) {
+	// The first network serves the project's own other boxes (own_serve_test.go).
+	if len(links.consumes) != 0 || len(links.serves) != 2 || links.serves[1].network.name != usesNetworkName("/src/web", "/src/api") ||
+		!reflect.DeepEqual(links.serves[1].ports, []int{8000}) {
 		t.Fatalf("producer links = %+v", links)
 	}
-	if links := planUsesLinks(ctx, d, UsesEnvironment{}, "/src/api", nil); !links.empty() {
+	if links := planUsesLinks(ctx, d, UsesEnvironment{}, "/src/api", nil, ownServe{}); !links.empty() {
 		t.Errorf("a box that serves nothing on its stable ports serves consumers: %+v", links)
 	}
 
 	port := UsePort{ServePort: project.ServePort{Port: 8000, Name: "web"}, HostPort: mapped}
 	env := UsesEnvironment{Consumer: "/src/web", Reach: []UsesReach{{Name: "api", Producer: "/src/api", Ports: []UsePort{port}}}}
-	links = planUsesLinks(ctx, d, env, "/src/web", nil)
+	links = planUsesLinks(ctx, d, env, "/src/web", nil, ownServe{})
 	defer links.release()
 	if len(links.consumes) != 1 || links.consumes[0].network.name != usesNetworkName("/src/web", "/src/api") || len(links.serves) != 0 {
 		t.Fatalf("consumer links = %+v", links)
@@ -209,7 +215,7 @@ func TestRemoveUsesNetworksSparesHeldNetworks(t *testing.T) {
 	d := &usesDaemon{version: "29.1.0"}
 	port := UsePort{ServePort: project.ServePort{Port: 8000}, HostPort: 24000}
 	env := UsesEnvironment{Consumer: "/src/web", Reach: []UsesReach{{Name: "api", Producer: "/src/api", Ports: []UsePort{port}}}}
-	links := planUsesLinks(ctx, d, env, "/src/web", nil)
+	links := planUsesLinks(ctx, d, env, "/src/web", nil, ownServe{})
 	planned := usesNetworkName("/src/web", "/src/api")
 	if len(links.consumes) != 1 || len(links.locks) != 1 {
 		t.Fatalf("links = %+v", links)
@@ -342,7 +348,7 @@ func TestUsesLinksRoutesAndAttach(t *testing.T) {
 		failed := links.attach(func(network string, address netip.Addr, aliases ...string) error {
 			joins = append(joins, strings.Join(append([]string{network, address.String()}, aliases...), " "))
 			return errors.New("refused") // a refused join is returned, and the next one still runs
-		})
+		}, nil)
 		return joins, failed
 	}
 	// Two dependencies on one producer join its network once, at an address Docker picks.

@@ -40,11 +40,14 @@ const (
 // sshAccess is one run's SSH access: the grants its proxy enforces and how the box reaches it. A
 // run with only notes (offline, another runtime, a remote session) gets no agent.
 type sshAccess struct {
-	grants   []networkstate.SSHGrant
-	volume   string // the run's coop-ssh- channel volume; "" for no agent
-	filtered bool
-	upstream string   // the person's agent, the SSH_AUTH_SOCK of this coop process
-	notes    []string // launch cautions
+	grants         []networkstate.SSHGrant
+	apple          bool
+	appleSocketDir string
+	server         SSHAgentServer
+	volume         string // the run's coop-ssh- channel volume; "" for no agent
+	filtered       bool
+	upstream       string   // the person's agent, the SSH_AUTH_SOCK of this coop process
+	notes          []string // launch cautions
 	// knownHosts and config are the generated files the box mounts read-only.
 	knownHosts, config string
 	// probe is coop doctor's own agent server (RunSpec.SSHAgentProbe), served in place of a proxy
@@ -52,12 +55,12 @@ type sshAccess struct {
 	probe SSHAgentServer
 }
 
-func (a *sshAccess) active() bool { return a != nil && a.volume != "" }
+func (a *sshAccess) active() bool { return a != nil && (a.volume != "" || a.apple) }
 
 // ownVolumes is the mount allowlist's entry for this run's channel volume: the only coop-ssh-
 // volume a box of this run may mount (validateAuthorityMounts).
 func (a *sshAccess) ownVolumes() map[string]bool {
-	if !a.active() {
+	if !a.active() || a.apple {
 		return nil
 	}
 	return map[string]bool{a.volume: true}
@@ -99,8 +102,11 @@ func attachProjectSSH(cfg *config.Config, rt runtime.Runtime, spec RunSpec, p *p
 		return nil, nil
 	}
 	if spec.SSHAgentProbe != nil {
-		if !rt.SupportsRunLimits() {
+		if !rt.SupportsRunLimits() && !rt.AppleReady() {
 			return nil, fmt.Errorf("SSH access needs Docker; %s cannot run Coop's SSH agent helper", filepath.Base(rt.Name))
+		}
+		if rt.AppleReady() {
+			return &sshAccess{apple: true, server: spec.SSHAgentProbe, probe: spec.SSHAgentProbe}, nil
 		}
 		return &sshAccess{volume: NewSSHChannelVolume(), probe: spec.SSHAgentProbe}, nil
 	}
@@ -132,7 +138,7 @@ func attachProjectSSH(cfg *config.Config, rt runtime.Runtime, spec RunSpec, p *p
 		}
 		return &sshAccess{notes: []string{sshOfflineNote}}, nil
 	}
-	if !rt.SupportsRunLimits() {
+	if !rt.SupportsRunLimits() && !rt.AppleReady() {
 		if len(spec.OneRunSSH) != 0 {
 			return nil, fmt.Errorf("--ssh needs Docker; %s cannot run Coop's SSH agent helper. Set COOP_RUNTIME=docker, or leave out --ssh", filepath.Base(rt.Name))
 		}
@@ -153,6 +159,10 @@ func attachProjectSSH(cfg *config.Config, rt runtime.Runtime, spec RunSpec, p *p
 	}
 	access := &sshAccess{grants: grants, volume: NewSSHChannelVolume(), filtered: cfg.Egress == "filtered",
 		upstream: os.Getenv("SSH_AUTH_SOCK")}
+	if rt.AppleReady() {
+		access.apple = true
+		access.volume = ""
+	}
 	access.notes = append(access.notes, sshAgentNotes(access.upstream, grants)...)
 	return access, nil
 }
@@ -296,6 +306,9 @@ func (a *sshAccess) boxArgs() []string {
 		return nil
 	}
 	args := []string{"-v", sshChannelMount(a.volume), "-e", "SSH_AUTH_SOCK=" + networkgateway.SSHAgentSocketPath}
+	if a.apple {
+		args = []string{"-v", a.appleSocketDir + ":" + networkgateway.SSHAgentSocketDir + ":ro", "-e", "SSH_AUTH_SOCK=" + networkgateway.SSHAgentSocketPath}
+	}
 	if a.knownHosts != "" && a.config != "" {
 		args = append(args, "-v", a.knownHosts+":"+sshKnownHostsPath+":ro", "-v", a.config+":"+sshConfigPath+":ro")
 	}
@@ -324,6 +337,9 @@ func SSHRunLogDir() (string, error) {
 // grants and records every decision in it. logID is the filtered run's execution ID; an open run
 // gets a fresh one. projectPath is the project's folder, recorded with the log.
 func (a *sshAccess) start(ctx context.Context, rt runtime.Runtime, image, runID, owner, logID, projectPath string) (*helperChannel, *sshagent.RunLog, error) {
+	if a.apple && a.probe != nil {
+		return nil, nil, nil
+	}
 	if a.probe != nil {
 		channel, err := startSSHChannel(ctx, rt, image, a.volume, runID, owner, a.probe)
 		return channel, nil, err
@@ -351,6 +367,10 @@ func (a *sshAccess) startLogged(ctx context.Context, rt runtime.Runtime, image, 
 		return nil, nil, fmt.Errorf("SSH log: %w", err)
 	}
 	proxy, err := sshagent.New(SSHGrants(a.grants), a.dial, log)
+	if err == nil && a.apple {
+		a.server = proxy
+		return nil, log, nil
+	}
 	if err == nil {
 		var channel *helperChannel
 		if channel, err = startSSHChannel(ctx, rt, image, a.volume, runID, owner, proxy); err == nil {

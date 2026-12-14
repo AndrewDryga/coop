@@ -142,13 +142,53 @@ fn task_facts(text: &str) -> Option<Div> {
     any.then_some(row)
 }
 
-fn prose(text: &str) -> Div {
-    prose_under(text, false)
+/// One document of a task as it is drawn: each run of its text sits in a field of its own, so it
+/// can be selected and copied as an agent's message can. `slot` tells the document from every
+/// other one, and `next` counts the runs, so a run keeps its field from one frame to the next.
+struct Doc<'a> {
+    shell: &'a Shell,
+    kind: usize,
+    slot: usize,
+    next: std::cell::Cell<usize>,
+}
+
+impl<'a> Doc<'a> {
+    /// A document of the open task: `part` is which one, such as its description.
+    fn of_task(shell: &'a Shell, project: &str, id: &str, part: &str) -> Self {
+        shell.keep_doc_readers(project, id);
+        Doc { shell, kind: crate::ui::DOC_READERS, slot: Self::slot(&(project, id, part)), next: Default::default() }
+    }
+
+    /// A note in a conversation, which stays as long as the conversation's own messages do.
+    fn of_note(shell: &'a Shell, thread: usize, ix: usize) -> Self {
+        Doc { shell, kind: crate::ui::NOTE_READERS, slot: Self::slot(&(thread, ix)), next: Default::default() }
+    }
+
+    fn slot(of: &impl std::hash::Hash) -> usize {
+        use std::hash::Hasher;
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        of.hash(&mut hash);
+        hash.finish() as usize
+    }
+
+    fn read(&self, rich: &crate::markdown::Rich, cx: &mut Context<Shell>) -> gpui::Entity<crate::input::TextInput> {
+        let at = self.next.replace(self.next.get() + 1);
+        self.shell.reader((self.kind, self.slot, at), rich, cx)
+    }
+
+    /// A line of a task file with its marks taken out and what they marked set apart.
+    fn marked(&self, s: &str, cx: &mut Context<Shell>) -> gpui::Entity<crate::input::TextInput> {
+        self.read(&crate::markdown::line(s), cx)
+    }
+}
+
+fn prose(text: &str, doc: &Doc, cx: &mut Context<Shell>) -> Div {
+    prose_under(text, false, doc, cx)
 }
 
 /// `prose` for a task.md, whose "# Title" line repeats the title the panel already shows.
-fn task_prose(text: &str) -> Div {
-    prose_under(text, true)
+fn task_prose(text: &str, doc: &Doc, cx: &mut Context<Shell>) -> Div {
+    prose_under(text, true, doc, cx)
 }
 
 /// Whether a line starts something of its own, so it cannot carry on the line before it.
@@ -183,17 +223,17 @@ fn stacks(key: &str, value: &str) -> bool {
     key.chars().count() > 12 || value.chars().count() > 60
 }
 
-fn prose_under(text: &str, skip_title: bool) -> Div {
+fn prose_under(text: &str, skip_title: bool, doc: &Doc, cx: &mut Context<Shell>) -> Div {
     let text = &readable(text);
     let mut first_heading = true;
     let mut out = div().flex().flex_col();
     let mut para = String::new();
-    let flush = |out: Div, para: &mut String| {
+    let flush = |out: Div, para: &mut String, cx: &mut Context<Shell>| {
         if para.is_empty() {
             return out;
         }
         let p = std::mem::take(para);
-        out.child(div().mt(px(8.)).text_color(theme::body()).line_height(relative(1.6)).child(marked(&p)))
+        out.child(div().mt(px(8.)).text_color(theme::body()).line_height(relative(1.6)).child(doc.marked(&p, cx)))
     };
     let mut code = false;
     let all: Vec<&str> = text.lines().collect();
@@ -215,7 +255,7 @@ fn prose_under(text: &str, skip_title: bool) -> Div {
         let line = all[i].trim_end();
         i += 1;
         if line.trim_start().starts_with("```") {
-            out = flush(out, &mut para);
+            out = flush(out, &mut para, cx);
             code = !code;
             continue;
         }
@@ -228,14 +268,14 @@ fn prose_under(text: &str, skip_title: bool) -> Div {
                     .font_family(MONO)
                     .text_size(px(12.))
                     .text_color(theme::body())
-                    .child(line.to_string()),
+                    .child(doc.read(&crate::markdown::Rich::plain(line), cx)),
             );
             continue;
         }
         let trimmed = line.trim_start();
         // A table and a quote are drawn as an agent's reply draws them.
         if trimmed.contains('|') && all.get(i).is_some_and(|next| crate::markdown::is_table_rule(next)) {
-            out = flush(out, &mut para);
+            out = flush(out, &mut para, cx);
             let from = i - 1;
             while i < all.len() && all[i].contains('|') {
                 i += 1;
@@ -248,7 +288,7 @@ fn prose_under(text: &str, skip_title: bool) -> Div {
             continue;
         }
         if let Some(first) = trimmed.strip_prefix('>') {
-            out = flush(out, &mut para);
+            out = flush(out, &mut para, cx);
             let mut quote = first.trim().to_string();
             while i < all.len() && all[i].trim_start().starts_with('>') {
                 quote.push(' ');
@@ -261,52 +301,52 @@ fn prose_under(text: &str, skip_title: bool) -> Div {
                     .flex()
                     .gap(px(11.))
                     .child(div().w(px(3.)).flex_none().rounded(px(2.)).bg(theme::white(0.16)))
-                    .child(div().flex_1().min_w_0().line_height(relative(1.6)).text_color(theme::muted()).child(marked(&quote))),
+                    .child(div().flex_1().min_w_0().line_height(relative(1.6)).text_color(theme::muted()).child(doc.marked(&quote, cx))),
             );
             continue;
         }
         if trimmed.is_empty() {
-            out = flush(out, &mut para);
+            out = flush(out, &mut para, cx);
         } else if let Some(h) = trimmed.strip_prefix("# ") {
-            out = flush(out, &mut para);
+            out = flush(out, &mut para, cx);
             // The file's first heading is the task's title, which the panel shows above already.
             if skip_title && std::mem::take(&mut first_heading) {
                 continue;
             }
-            out = out
-                .child(div().mt(px(6.)).text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(marked(h)));
+            let h = doc.marked(h, cx);
+            out = out.child(div().mt(px(6.)).text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(h));
         } else if let Some(h) = trimmed.strip_prefix("## ").or_else(|| trimmed.strip_prefix("### ")) {
-            out = flush(out, &mut para);
-            out = out
-                .child(div().mt(px(18.)).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(marked(h)));
+            out = flush(out, &mut para, cx);
+            let h = doc.marked(h, cx);
+            out = out.child(div().mt(px(18.)).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(h));
         } else if let Some(rest) = trimmed.strip_prefix("- [x] ").or_else(|| trimmed.strip_prefix("- [X] ")) {
-            out = flush(out, &mut para);
-            out = out.child(check(true, &carried(rest, &all, &mut i)));
+            out = flush(out, &mut para, cx);
+            out = out.child(check(true, &carried(rest, &all, &mut i), doc, cx));
         } else if let Some(rest) = trimmed.strip_prefix("- [ ] ") {
-            out = flush(out, &mut para);
-            out = out.child(check(false, &carried(rest, &all, &mut i)));
+            out = flush(out, &mut para, cx);
+            out = out.child(check(false, &carried(rest, &all, &mut i), doc, cx));
         } else if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
-            out = flush(out, &mut para);
-            out = out.child(bullet(&carried(rest, &all, &mut i)));
+            out = flush(out, &mut para, cx);
+            out = out.child(bullet(&carried(rest, &all, &mut i), doc, cx));
         } else if let Some(heading) = trimmed.strip_suffix(':').filter(|h| h.len() < 40 && !h.contains(": ")) {
             // A line that is only "Options:" heads what follows.
-            out = flush(out, &mut para);
+            out = flush(out, &mut para, cx);
             out = out.child(
                 div()
                     .mt(px(14.))
                     .text_size(px(12.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::muted())
-                    .child(marked(heading.trim_matches('*'))),
+                    .child(doc.marked(heading.trim_matches('*'), cx)),
             );
         } else if let Some((key, value, bold)) = field_of(trimmed) {
             if !bold && !para.is_empty() {
                 // "Comment: …" on the line after its sentence: its own line of text, not a label.
-                out = flush(out, &mut para);
+                out = flush(out, &mut para, cx);
                 para.push_str(trimmed);
                 continue;
             }
-            out = flush(out, &mut para);
+            out = flush(out, &mut para, cx);
             // A short fact sits beside its key. Anything longer goes under it, at full width, so
             // "Context", "Acceptance criteria" and "Approach" read the same way.
             let value = carried(&value, &all, &mut i);
@@ -319,10 +359,13 @@ fn prose_under(text: &str, skip_title: bool) -> Div {
             let stacked = stacked || item.is_some();
             let label = div().flex_none().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(key.to_string());
             out = if stacked {
-                out.child(label.mt(px(14.))).when(!value.is_empty(), |d| {
-                    d.child(div().mt(px(4.)).text_color(theme::body()).line_height(relative(1.6)).child(marked(&value)))
-                })
-                .when_some(item, |d, item| d.child(bullet(&item)))
+                let value = (!value.is_empty()).then(|| doc.marked(&value, cx));
+                let item = item.map(|item| bullet(&item, doc, cx));
+                out.child(label.mt(px(14.)))
+                    .when_some(value, |d, value| {
+                        d.child(div().mt(px(4.)).text_color(theme::body()).line_height(relative(1.6)).child(value))
+                    })
+                    .when_some(item, |d, item| d.child(item))
             } else {
                 out.child(
                     div()
@@ -331,7 +374,7 @@ fn prose_under(text: &str, skip_title: bool) -> Div {
                         .items_baseline()
                         .gap(px(10.))
                         .child(label.w(px(96.)))
-                        .child(div().flex_1().min_w_0().text_color(theme::body()).line_height(relative(1.5)).child(marked(&value))),
+                        .child(div().flex_1().min_w_0().text_color(theme::body()).line_height(relative(1.5)).child(doc.marked(&value, cx))),
                 )
             };
         } else {
@@ -341,28 +384,24 @@ fn prose_under(text: &str, skip_title: bool) -> Div {
             para.push_str(trimmed);
         }
     }
-    flush(out, &mut para)
+    flush(out, &mut para, cx)
 }
 
-/// A line of a task file with its marks taken out and what they marked set apart.
-fn marked(s: &str) -> gpui::StyledText {
-    styled(&crate::markdown::line(s))
-}
 
-fn bullet(text: &str) -> Div {
+fn bullet(text: &str, doc: &Doc, cx: &mut Context<Shell>) -> Div {
     div()
         .mt(px(6.))
         .flex()
         .gap(px(9.))
         .child(div().mt(px(8.)).size(px(4.)).flex_none().rounded(px(2.)).bg(theme::white(0.35)))
-        .child(div().flex_1().min_w_0().text_color(theme::body()).line_height(relative(1.6)).child(marked(text)))
+        .child(div().flex_1().min_w_0().text_color(theme::body()).line_height(relative(1.6)).child(doc.marked(text, cx)))
 }
 
 fn clean(s: &str) -> String {
     s.replace("**", "").replace('`', "")
 }
 
-fn check(done: bool, text: &str) -> Div {
+fn check(done: bool, text: &str, doc: &Doc, cx: &mut Context<Shell>) -> Div {
     div()
         .mt(px(7.))
         .flex()
@@ -385,7 +424,7 @@ fn check(done: bool, text: &str) -> Div {
                 .min_w_0()
                 .line_height(relative(1.5))
                 .text_color(if done { theme::muted() } else { theme::body() })
-                .child(marked(text)),
+                .child(doc.marked(text, cx)),
         )
 }
 
@@ -639,21 +678,100 @@ fn sections(
         })
 }
 
-/// The option letters a decision file offers: a line that starts "- A." or "- **A.**".
-fn option_letters(decision: &str) -> Vec<String> {
-    let mut letters = Vec::new();
-    for line in decision.lines() {
-        let l = line.trim_start().trim_start_matches("- ").trim_start_matches("**");
-        let mut chars = l.chars();
-        if let (Some(c), Some('.')) = (chars.next(), chars.next())
-            && c.is_ascii_uppercase()
-            && line.trim_start().starts_with("- ")
-            && !letters.contains(&c.to_string())
-        {
-            letters.push(c.to_string());
+/// The answers a blocked task's open question offers, as coop read them from its decision file.
+#[derive(Default, Clone, PartialEq, Debug)]
+pub struct Choices {
+    pub options: Vec<String>,
+    pub recommendation: String,
+    /// The letter of the option the recommendation names, or nothing.
+    pub recommended: String,
+}
+
+/// The choices of the question being answered: the picked one in a task that asks several.
+pub fn choices(shell: &Shell, project: &str, t: &Task) -> Choices {
+    let Some(d) = t.more.decision.as_deref().filter(|_| t.state == TaskState::Blocked) else { return Choices::default() };
+    match d.current(shell.picked_question(project, &t.id)) {
+        Some(q) => Choices { options: q.options.clone(), recommendation: q.recommendation.clone(), recommended: q.recommended.clone() },
+        None => Choices { options: d.options.clone(), recommendation: d.recommendation.clone(), recommended: d.recommended.clone() },
+    }
+}
+
+/// A decision file's text without its options and its recommendation, which the card draws as
+/// answers to press: everything under an "Options" or "Recommendation" label up to the next label.
+fn without_choices(text: &str) -> String {
+    let label = |line: &str| {
+        let t = line.trim();
+        let heading = t.starts_with('#').then(|| t.trim_start_matches('#').trim().trim_end_matches(':').to_string());
+        heading.or_else(|| field_of(t).filter(|f| f.2).map(|f| f.0)).or_else(|| (t == "---").then(String::new))
+    };
+    let (mut out, mut skipping) = (Vec::new(), false);
+    for line in text.lines() {
+        if let Some(name) = label(line) {
+            skipping = name == "Options" || name == "Recommendation";
+        }
+        if !skipping {
+            out.push(line);
         }
     }
-    letters
+    while out.last().is_some_and(|l| l.trim().is_empty() || l.trim() == "---") {
+        out.pop();
+    }
+    out.join("\n")
+}
+
+/// A small heading inside the decision card.
+fn decision_label(text: &'static str) -> Div {
+    div().mt(px(14.)).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(text)
+}
+
+/// One option of a decision as a row to press: its letter, its text, and a mark on the one the
+/// recommendation names. Lit while the answer field holds exactly its text.
+fn option_row(ix: usize, option: &str, recommended: bool, on: bool) -> gpui::Stateful<Div> {
+    let (letter, text) = match crate::model::option_letter(option) {
+        Some((letter, text)) => (Some(letter.to_string()), text.to_string()),
+        None => (None, option.to_string()),
+    };
+    action(("option", ix))
+        .px(px(10.))
+        .py(px(7.))
+        .flex()
+        .items_start()
+        .gap(px(9.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(if on { alpha(theme::amber(), 0.75) } else { theme::white(0.12) })
+        .bg(if on { alpha(theme::amber(), 0.10) } else { theme::white(0.03) })
+        .hover(|s| s.bg(theme::white(0.07)))
+        .when_some(letter, |d, letter| {
+            d.child(
+                div()
+                    .w(px(18.))
+                    .flex_none()
+                    .text_size(px(12.5))
+                    .line_height(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(if on { theme::amber() } else { theme::muted() })
+                    .child(letter),
+            )
+        })
+        .child(div().flex_1().min_w_0().text_size(px(13.)).line_height(px(20.)).text_color(theme::text()).child(text))
+        .when(recommended, |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .mt(px(1.))
+                    .px(px(7.))
+                    .h(px(18.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(9.))
+                    .bg(alpha(theme::amber(), 0.14))
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::amber())
+                    .child("Recommended"),
+            )
+        })
 }
 
 fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Window, cx: &mut Context<Shell>) -> Div {
@@ -669,6 +787,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
     let id = t.id.clone();
     let color = state_color(t.state);
     let typed = shell.answer_input.read(cx).text().trim().to_string();
+    let offered = choices(shell, &project.name, t);
     let answer_focus = shell.answer_input.read(cx).focus_handle(cx);
     let thread = shell.open_thread();
     if let Some(th) = &thread {
@@ -709,7 +828,15 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                         .items_center()
                         .gap(px(8.))
                         .child(status(
-                            if t.more.backlog { "Backlog" } else { t.state.label() },
+                            // The board shows a task under investigation in Todo, where its
+                            // card can be found. It is filed in the backlog, and this says both.
+                            match (t.more.backlog, shell.investigating(&project.name, t)) {
+                                (true, Some(Investigating::Waits)) => "Backlog · waiting to be investigated",
+                                (true, Some(Investigating::Runs)) => "Backlog · an agent is describing it",
+                                (true, Some(Investigating::NeedsYou)) => "Backlog · the investigation stopped",
+                                (true, None) => "Backlog",
+                                (false, _) => t.state.label(),
+                            },
                             if t.more.backlog { theme::cyan() } else { color },
                         ))
                         .child(dot_sep())
@@ -717,6 +844,11 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                         .child(div().flex_1())
                         .child(icon_button("close-task", "x", "Close task").on_click(cx.listener(|this, _, _, cx| this.close_task(cx)))),
                 )
+                .when(t.more.backlog && shell.investigating(&project.name, t).is_some(), |d| {
+                    let says = "No loop takes this task while it is in the backlog. \
+                                Move to todo sends it to the loop as it is described now.";
+                    d.child(div().mt(px(6.)).text_size(px(12.)).line_height(px(17.)).text_color(theme::muted()).child(says))
+                })
                 .child(
                     div()
                         .mt(px(10.))
@@ -779,7 +911,9 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                             )
                         })
                         .when(!docs.decision.trim().is_empty() && t.state == TaskState::Blocked, |d| {
-                            let letters = option_letters(&docs.decision);
+                            let offered = offered.clone();
+                            let has_choices = !offered.options.is_empty() || !offered.recommendation.is_empty();
+                            let recommendation = offered.recommendation.trim().to_string();
                             d.child(
                                 div()
                                     .mt(px(4.))
@@ -802,7 +936,8 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                                 (_, d) => d.map(OpenDecision::label).unwrap_or_else(|| "Needs your answer".into()),
                                             }),
                                     )
-                                    .child(div().mt(px(4.)).child(prose(&{
+                                    .child(div().mt(px(4.)).child(prose(
+                                        &{
                                         // The answer goes under "Resolution": while it is empty the field below stands for it.
                                         let text = readable(&docs.decision);
                                         let kept: Vec<&str> = text.trim_end().lines().collect();
@@ -812,39 +947,58 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                                 l.trim().trim_start_matches('#').trim().trim_matches('*').trim_end_matches(':').to_string()
                                             })
                                             .unwrap_or_default();
-                                        if last == "Resolution" { kept[..kept.len() - 1].join("\n") } else { text }
-                                    })))
+                                        let text = if last == "Resolution" { kept[..kept.len() - 1].join("\n") } else { text };
+                                        // The options and the recommendation are the rows under this text.
+                                        if has_choices { without_choices(&text) } else { text }
+                                        },
+                                        &Doc::of_task(shell, &project.name, &t.id, "decision"),
+                                        cx,
+                                    )))
+                                    .when(!offered.options.is_empty(), |d| {
+                                        d.child(decision_label("Options")).child(div().mt(px(6.)).flex().flex_col().gap(px(6.)).children(
+                                            offered.options.iter().enumerate().map(|(i, option)| {
+                                                let marked = !offered.recommended.is_empty()
+                                                    && crate::model::option_letter(option).is_some_and(|(l, _)| l == offered.recommended);
+                                                let pick = option.clone();
+                                                // It fills the field and does not send: a mis-press is read before it goes.
+                                                option_row(i, option, marked, typed == option.trim())
+                                                    .on_click(cx.listener(move |this, _, window, cx| this.use_as_answer(&pick, window, cx)))
+                                            }),
+                                        ))
+                                    })
+                                    .when(!recommendation.is_empty(), |d| {
+                                        let doc = Doc::of_task(shell, &project.name, &t.id, "recommendation");
+                                        let said = doc.marked(&recommendation, cx);
+                                        d.child(decision_label("Recommendation"))
+                                            .child(div().mt(px(4.)).text_color(theme::body()).line_height(relative(1.6)).child(said))
+                                    })
+                                    .child(div().mt(px(12.)).child(shell.answer_input.clone()))
                                     .child(
                                         div()
-                                            .mt(px(12.))
+                                            .mt(px(10.))
                                             .flex()
-                                            // The letters stay beside the first line when the answer runs over several.
-                                            .items_start()
-                                            .gap(px(6.))
-                                            .children(letters.into_iter().enumerate().map(|(i, letter)| {
-                                                let on = typed == letter;
-                                                let pick = letter.clone();
-                                                toggle_chip(("option", i), letter, None, on, theme::amber()).mt(px(5.)).on_click(
-                                                    cx.listener(move |this, _, window, cx| {
-                                                        this.answer_input.update(cx, |input, cx| input.set_text(&pick, cx));
-                                                        let focus = this.answer_input.read(cx).focus_handle(cx);
-                                                        window.focus(&focus, cx);
-                                                        cx.notify();
-                                                    }),
-                                                )
-                                            }))
-                                            .child(div().flex_1().min_w_0().child(shell.answer_input.clone())),
-                                    )
-                                    .child(div().mt(px(10.)).flex().items_center().gap(px(10.)).child(div().flex_1()).child(
-                                        if shell.sending {
-                                            button("send-answer", "Sending…", false)
-                                        } else if typed.is_empty() {
-                                            idle_button("send-answer", "Send answer", "Type your answer first.")
-                                        } else {
-                                            button("send-answer", "Send answer", true)
-                                                .on_click(cx.listener(|this, _, _, cx| this.send_answer(cx)))
-                                        },
-                                    )),
+                                            .items_center()
+                                            .gap(px(10.))
+                                            .when(!recommendation.is_empty(), |d| {
+                                                let pick = recommendation.clone();
+                                                let on = typed == recommendation;
+                                                let press = cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                                                    this.use_as_answer(&pick, window, cx)
+                                                });
+                                                let chip =
+                                                    toggle_chip("use-recommendation", "Use recommendation", None, on, theme::amber());
+                                                d.child(chip.on_click(press))
+                                            })
+                                            .child(div().flex_1())
+                                            .child(if shell.sending {
+                                                button("send-answer", "Sending…", false)
+                                            } else if typed.is_empty() {
+                                                idle_button("send-answer", "Send answer", "Type your answer first.")
+                                            } else {
+                                                button("send-answer", "Send answer", true)
+                                                    .on_click(cx.listener(|this, _, _, cx| this.send_answer(cx)))
+                                            }),
+                                    ),
                             )
                         })
                         .into_any_element(),
@@ -870,11 +1024,14 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                     )
                     .child(label_field(shell, w, &t.more.labels, false, window, cx).mt(px(10.)))
                     .children(task_facts(&docs.task).map(|f| f.mt(px(10.))))
-                    .when(!task_text.trim().is_empty(), |d| d.child(task_prose(&task_text).mt(px(16.))))
+                    .when(!task_text.trim().is_empty(), |d| {
+                        d.child(task_prose(&task_text, &Doc::of_task(shell, &project.name, &t.id, "task"), cx).mt(px(16.)))
+                    })
                     .into_any_element(),
             ));
             if !subtasks.is_empty() {
-                parts.push(("Subtasks", "check", prose(&subtasks).into_any_element()));
+                let doc = Doc::of_task(shell, &project.name, &t.id, "subtasks");
+                parts.push(("Subtasks", "check", prose(&subtasks, &doc, cx).into_any_element()));
             }
             if !docs.shots.is_empty() && t.state != TaskState::Done {
                 parts.push(("Screenshots", "image", screenshots(&docs.shots, cx).into_any_element()));
@@ -883,10 +1040,12 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 parts.push(("Artifacts", "paperclip", artifacts(shell, &docs.files, cx).into_any_element()));
             }
             if !docs.decision.trim().is_empty() && t.state != TaskState::Blocked {
-                parts.push(("Decision, answered", "question", prose(&docs.decision).into_any_element()));
+                let doc = Doc::of_task(shell, &project.name, &t.id, "answered");
+                parts.push(("Decision, answered", "question", prose(&docs.decision, &doc, cx).into_any_element()));
             }
             if says_something(&docs.state) {
-                parts.push(("Where it stands", "gauge", prose(&docs.state).into_any_element()));
+                let doc = Doc::of_task(shell, &project.name, &t.id, "state");
+                parts.push(("Where it stands", "gauge", prose(&docs.state, &doc, cx).into_any_element()));
             }
             parts.push((
                 "Activity",
@@ -1843,9 +2002,6 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
     let one_project = projects.len() == 1;
     // Side panels can leave less space than a single card per column.
     let scroll_board = !by_state || (total > 0. && total < 160. * columns.len() as f32);
-    // A queue that never held a task offers a small first one, where the first task would be.
-    let first = by_state && !filtering && !shell.creating && drafts.is_empty() && columns.iter().all(|c| c.count == 0);
-    let todo = format!("s{}", TaskState::Todo.index());
     let board = columns.into_iter().enumerate().map(|(ci, col)| {
         let zone = match col.key.as_str() {
             "backlog" => Some(true),
@@ -1940,16 +2096,6 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                     }))
                     .when(col.tasks.is_empty() && col_drafts.is_empty() && !col.form, |d| {
                         d.child(div().h(px(64.)).flex_none().flex().items_center().justify_center().rounded(px(10.)).border_1().border_dashed().border_color(theme::white(0.10)).text_size(px(12.5)).text_color(theme::muted()).child(if filtering { "Nothing matches" } else { col.empty }))
-                    })
-                    .when(first && col.key == todo, |d| {
-                        let what = "Opens the new task form with a small task filled in: \
-                                    describe in AGENTS.md how this project is built, tested and run.";
-                        d.child(
-                            button("suggest-first-task", "Suggest a first task", false)
-                                .flex_none()
-                                .tooltip(tip(what))
-                                .on_click(cx.listener(|this, _, window, cx| this.suggest_first_task(window, cx))),
-                        )
                     })
                     .scrolled(&shell.scroll(&format!("column-{}",col.key))),
             )
@@ -2853,6 +2999,49 @@ pub fn screenshots(shots: &[String], cx: &mut Context<Shell>) -> Div {
     out
 }
 
+/// The host steps of a task that waits for the host, read from the project's state and not from
+/// the words of the agent's reason: a box to build, a network request to answer, and then the
+/// press that lets the task run again.
+fn host_steps(p: &Project, t: &Task, cx: &mut Context<Shell>) -> Div {
+    let build = p.box_build.as_ref();
+    let pending = p.policy.as_ref().is_some_and(|pol| pol.pending.is_some());
+    let line = |text: String| div().flex_1().min_w_0().text_size(px(12.5)).line_height(relative(1.5)).text_color(theme::body()).child(text);
+    let step = || div().flex().items_center().gap(px(8.));
+    let mut rows: Vec<Div> = Vec::new();
+    if let Some(b) = build {
+        let name = p.name.clone();
+        let press = match b.refused {
+            true => idle_button("host-build", "Build the box", "Coop refused the box's files as they are. Fix what the line says first."),
+            false => button("host-build", "Build the box", false)
+                .tooltip(tip(format!("Runs  {}  in a console.", shell_line(&b.command))))
+                .on_click(cx.listener(move |this, _, _, cx| this.build_box(&name, cx))),
+        };
+        let name = p.name.clone();
+        let show = button("host-dockerfile", "Show the Dockerfile", false)
+            .tooltip(tip("Opens .agent/Dockerfile, which the build runs."))
+            .on_click(cx.listener(move |this, _, _, cx| this.open_in_editor(&name, ".agent/Dockerfile", 1, cx)));
+        rows.push(step().child(line(b.reason.clone())).child(show.flex_none()).child(press.flex_none()));
+    }
+    if pending {
+        let name = p.name.clone();
+        let open = button("host-approve", "Approve network access", false)
+            .tooltip(tip("Opens the request, with what it adds and removes. Nothing is approved by this press."))
+            .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&name, cx)));
+        rows.push(step().child(line("The project asks for network rules you have not approved.".into())).child(open.flex_none()));
+    }
+    let says = "After the host step, let the task run again. A loop takes it on its next pass, or start it with Run.";
+    let resume = if build.is_some() || pending {
+        idle_button("host-resume", "Continue the task", "Available once the steps above are done.")
+    } else {
+        let (name, id) = (p.name.clone(), t.id.clone());
+        button("host-resume", "Continue the task", true)
+            .tooltip(tip("Runs  coop tasks resume  for this task: it removes the host wait and changes nothing else."))
+            .on_click(cx.listener(move |this, _, _, cx| this.continue_host_task(&name, &id, cx)))
+    };
+    rows.push(step().child(line(says.into())).child(resume.flex_none()));
+    div().p(px(10.)).flex().flex_col().gap(px(8.)).rounded(px(8.)).border_1().border_color(theme::rule()).children(rows)
+}
+
 /// What the open task offers to do next, and the facts that explain it: who works on it, why it
 /// is stuck, what it waits on, what it cost.
 fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<Shell>) -> Div {
@@ -2891,6 +3080,7 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
                     }),
             )
         })
+        .children(t.more.needs_host.as_ref().map(|_| host_steps(p, t, cx)))
         .when_some(run, |d, r| {
             d.child(
                 div()
@@ -5024,8 +5214,10 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                 // What coop asks to be run on this Mac gets a button that runs it, while it is the
                 // newest thing said: an older one may be settled already.
                 let fix = thread_command(w, &thread.spec, text).filter(|_| ix + 2 >= items.len());
+                let note = Doc::of_note(shell, std::sync::Arc::as_ptr(thread) as usize, ix);
+                let said = prose(text, &note, cx);
                 let mut card =
-                    div().px(px(10.)).pb(px(8.)).flex().flex_col().gap(px(8.)).rounded(px(8.)).bg(theme::white(0.03)).child(prose(text));
+                    div().px(px(10.)).pb(px(8.)).flex().flex_col().gap(px(8.)).rounded(px(8.)).bg(theme::white(0.03)).child(said);
                 if let Some((checkout, argv)) = fix {
                     let origin = thread.spec.dir.clone();
                     let dir = checkout.to_string();
@@ -5254,4 +5446,97 @@ fn activity(w: &World, p: &Project, t: &Task, log: &str, talking: bool, cx: &mut
             .when(!when.is_empty(), |d| d.child(num(when).flex_none().line_height(px(20.)).text_size(px(12.)).text_color(theme::muted())))
             .when_some(sha, |d, sha| d.on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx))))
     }))
+}
+
+#[cfg(test)]
+mod choice_tests {
+    #[test]
+    fn a_decision_text_is_drawn_without_the_choices_the_card_offers() {
+        let file = "# Decision: keep it?\n\n**Why it is blocked:** A hashed key cannot be shown.\n\n**Options:**\n\n\
+                    - **A.** Drop it.\n  It is small.\n- **B.** Keep it.\n\n**Recommendation:** A. Smallest.\n\n---";
+        assert_eq!(super::without_choices(file), "# Decision: keep it?\n\n**Why it is blocked:** A hashed key cannot be shown.");
+        let headed = "# Keep it?\n\n## Why it is blocked\n\nReason.\n\n## Options\n\n- A\n\n## Recommendation\n\nA.\n\n## Notes\n\nKept.";
+        assert_eq!(super::without_choices(headed), "# Keep it?\n\n## Why it is blocked\n\nReason.\n\n## Notes\n\nKept.");
+    }
+
+    #[test]
+    fn an_option_gives_its_letter_only_when_it_starts_with_one() {
+        assert_eq!(crate::model::option_letter("A. Drop the button"), Some(("A", "Drop the button")));
+        assert_eq!(crate::model::option_letter("Yes, after you free disk space. Then I run both."), None);
+        assert_eq!(crate::model::option_letter("No: you try it yourself."), None);
+    }
+}
+
+/// The question before a fork starts in a project whose setup files are not committed. It
+/// covers the window, so nothing else is pressed until it is answered.
+pub fn fork_ask(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful<Div>> {
+    let ask = shell.fork_ask.as_ref()?;
+    let n = ask.files.len();
+    let title = if n == 1 { "1 setup file is not committed".to_string() } else { format!("{n} setup files are not committed") };
+    let shown = 8;
+    let mut files: Vec<String> = ask.files.iter().take(shown).cloned().collect();
+    if n > shown {
+        files.push(format!("and {} more", n - shown));
+    }
+    let says = format!("A fork starts from the last commit of {}, so the task would run without these files:", ask.project);
+    let waits = "Wait for the commit to finish.";
+    let commits = "One commit named “Set up Coop” with only these files, then the fork starts. No commit hook runs.";
+    let press = |id: &'static str, label: &'static str, primary: bool| match ask.busy {
+        true => idle_button(id, label, waits),
+        false => button(id, label, primary),
+    };
+    let card = panel()
+        .id("fork-ask")
+        .occlude()
+        .w(px(520.))
+        .p(px(20.))
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title))
+        .child(div().text_size(px(13.)).line_height(px(19.)).text_color(theme::body()).child(says))
+        .child(
+            div()
+                .font_family(MONO)
+                .text_size(px(12.))
+                .line_height(px(18.))
+                .text_color(theme::muted())
+                .flex()
+                .flex_col()
+                .children(files.into_iter().map(|f| div().overflow_hidden().whitespace_nowrap().child(f))),
+        )
+        .children(ask.error.clone().map(|why| notice(Tone::Fail, "The setup files were not committed", why)))
+        .child(
+            div()
+                .pt(px(6.))
+                .flex()
+                .justify_end()
+                .gap(px(8.))
+                .child(press("fork-ask-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.cancel_fork_ask(cx))))
+                .child(
+                    press("fork-ask-start", "Start without them", false)
+                        .tooltip(tip("Starts the fork from the last commit. The setup files stay uncommitted in the project."))
+                        .on_click(cx.listener(|this, _, _, cx| this.answer_fork_ask(false, cx))),
+                )
+                .child(
+                    press("fork-ask-commit", if ask.busy { "Committing…" } else { "Commit them and start" }, true)
+                        .tooltip(tip(commits))
+                        .on_click(cx.listener(|this, _, _, cx| this.answer_fork_ask(true, cx))),
+                ),
+        );
+    Some(
+        div()
+            .id("fork-ask-scrim")
+            .occlude()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .bg(alpha(theme::bg(), 0.72))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(card),
+    )
 }

@@ -148,10 +148,10 @@ with a `decision.md`:
 
 **Options:**
 
-- A — Always ask: simplest, one more prompt.
-- B — Refresh first, ask if that fails: fewer prompts.
+- **A.** Always ask: simplest, one more prompt.
+- **B.** Refresh first, ask if that fails: fewer prompts.
 
-**Recommendation:** B — mobile users time out often.
+**Recommendation:** B. Mobile users time out often.
 
 ---
 
@@ -240,12 +240,47 @@ session. A worker in a box that reaches this point:
 3. records the reason with `tasks_update_state`, then stops, without completing or blocking the
    task
 
-Continue the task in a host session. Only the host removes `needs_host` from `task.md`, once the
-task can run in a box again. A fork keeps its assignment and its prepared changes: run the host
-check in the fork's workspace, record the results in the fork's copy of the task folder, then
-remove `needs_host` from both the project's `task.md` and the fork's copy. Notes added only to the
-project's copy don't reach the fork's. A newer reason in the fork's copy stays when you remove only
-the project's line.
+Continue the task in a host session. Once the task can run in a box again, end the wait on the
+host:
+
+```sh
+coop tasks resume 2026-12-01-describe-the-build
+```
+
+Coop removes the `needs_host` line, changes nothing else in `task.md`, and prints the path of each
+file it changed. It refuses, and changes nothing, while a box works on the task, while a running
+agent session other than yours holds its claim, and for a task with no `needs_host` line. A box
+has no `coop`, and its task tools cannot remove the line, so only the host ends the wait.
+
+A fork keeps its assignment and its prepared changes, and its task has two `task.md` files: the
+project's, and the copy the fork's agent reads. While the task waits, `coop fork <name>` prints the
+path of each:
+
+```text
+Fork docs needs a host session before it can resume 2026-12-01-describe-the-build.
+  Fetch the npm packages
+  Project task: /work/app/.agent/tasks/10_in_progress/2026-12-01-describe-the-build/task.md
+  Fork copy:    /work/app-forks/docs/.coop/task-executions/9b57…/9a78…/tasks/10_in_progress/2026-12-01-describe-the-build/task.md
+  Write the host results in either file.
+  Resume:    coop tasks resume 2026-12-01-describe-the-build
+  Continue:  coop fork docs claude --loop
+```
+
+Run the host check in the fork's workspace and write the results in either file. Then
+`coop tasks resume <id>` removes `needs_host` from both files and prints both paths. When the fork
+resumes, text you changed only in the project's file is
+copied into the fork's copy, and the fork says so. If the text of both files changed in different
+ways, the fork starts no box and names both files: make them the same, then run it again. The fork
+prints the same two paths when it hands the task back with both files changed, and so do
+`coop fork stop` and `coop fork rework` when they hand it back. A newer
+reason in the fork's copy stays when you remove only the project's line by hand. Other files, such as a
+log under `artifacts/`, go in the fork's copy of the task folder, next to its `task.md`.
+
+The `rank` line is always the project's: the order you set with `coop tasks edit` stays when the fork
+hands the task back. When the fork finishes the task, text you changed in the project's file stays
+too. `coop fork merge` keeps it if the checklist in the project's file is the one the fork ticked.
+If the checklist differs, the merge lands nothing and names both files: make the checklist lines in
+the project's file the same as in the fork's copy, then merge again.
 
 ## Exit codes
 
@@ -630,6 +665,10 @@ knowledge your agents share. Every agent reads it when it starts and after its c
 compacted. Git ignores the task queue and other local state, and tracks the knowledge and rules
 (`kb/`, including `kb/rules/`), workflows (`skills/`, `presets/`), fallback Claude settings
 (`claude/`), `project.yaml`, `loop.yaml`, `compose.yml`, `Dockerfile` and `tasks/README.md`.
+
+`coop init` commits none of the files it writes. `coop init --commit` lists the ones your last
+commit lacks and commits only those after you agree. A [fork](forks.md) starts from your last
+commit, so make this commit before your first fork.
 
 | Path | What it's for |
 |---|---|

@@ -123,6 +123,10 @@ func scaffoldAgentSet(cfg *config.Config) []string {
 }
 
 func (a *app) cmdInit(args []string) (int, error) {
+	// --check-tools sets nothing up: it is a command of its own, with its own options (init_tools.go).
+	if slices.Contains(args, "--check-tools") {
+		return a.cmdInitCheckTools(args)
+	}
 	stack := ""
 	var services []string
 	servicesSet, servicesChooser := false, false
@@ -146,6 +150,26 @@ func (a *app) cmdInit(args []string) (int, error) {
 			continue
 		case "--pin-tools":
 			preview.pinTools = true
+			continue
+		case "--add-instructions":
+			preview.addInstructions = true
+			continue
+		}
+		// --commit takes an optional digest, so it is read before the shared parser, as a bare
+		// --services is: --commit= is a missing value.
+		if args[i] == "--commit" {
+			preview.commit = true
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				preview.commitDigest = args[i+1]
+				i++
+			}
+			continue
+		}
+		if v, ok := strings.CutPrefix(args[i], "--commit="); ok {
+			if v == "" {
+				return 2, ui.MissingOptionValue("--commit", "coop init", "coop init --commit <digest> --json")
+			}
+			preview.commit, preview.commitDigest = true, v
 			continue
 		}
 		if v, n, ok, e := flagValue(args, i, "--apply"); ok {
@@ -204,23 +228,26 @@ func (a *app) cmdInit(args []string) (int, error) {
 		// silently ignoring it and acting as if a flag were never passed.
 		return 2, extraArgErr(args[i], "coop init", "coop init [<options>]", initOptions)
 	}
-	if err := preview.check(servicesChooser); err != nil {
+	if err := preview.check(servicesChooser, stack != "" || servicesSet || agentsSet); err != nil {
 		return 2, err
 	}
 	repo, err := box.ResolveRepo(a.cfg.RepoOverride)
 	if err != nil {
 		return -1, err
 	}
+	if preview.commit {
+		return a.initCommit(repo, preview.commitDigest, preview.json)
+	}
 	if preview.active() {
 		if !agentsSet {
 			agentDirs = scaffoldAgentSet(a.cfg)
 		}
-		return a.initPreview(repo, preview, initChoices{stack: stack, agentDirs: agentDirs, services: services, gitInit: preview.gitInit, pinTools: preview.pinTools})
+		return a.initPreview(repo, preview, initChoices{stack: stack, agentDirs: agentDirs, services: services, gitInit: preview.gitInit, pinTools: preview.pinTools, addInstructions: preview.addInstructions})
 	}
 	// `coop init --services` on its own is a request to ADD services to a project that already
 	// exists. It writes nothing else, asks nothing else, and starts nothing.
 	addToProject := servicesSet && scaffold.Initialized(repo)
-	if addToProject && stack == "" && !agentsSet {
+	if addToProject && stack == "" && !agentsSet && !preview.addInstructions {
 		return a.addServices(repo, services, servicesChooser)
 	}
 	// With --stack or --agents as well, the re-init below honors those, but every write it makes
@@ -269,6 +296,22 @@ func (a *app) cmdInit(args []string) (int, error) {
 	if servicesChooser && !atTerminal {
 		return 2, servicesNeedATerminal()
 	}
+	// --add-instructions is the one edit init makes to a file the project wrote, so the person
+	// sees the exact text and says yes first. A file Coop will not edit stops the run before it
+	// writes anything, with the reason and the text to add by hand.
+	var instructions scaffold.InstructionsProposal
+	if preview.addInstructions {
+		instructions = scaffold.ProposeInstructions(repo)
+		if instructions.Reason != "" {
+			return 1, instructionsRefused(instructions)
+		}
+		if instructions.Add && !atTerminal {
+			return 2, &ui.UsageError{
+				Headline: "Adding instructions to AGENTS.md requires a terminal",
+				Rows:     [][2]string{{"Preview:", "coop init --plan --json --add-instructions"}, {"Help:", ui.HelpCommand("coop init")}},
+			}
+		}
+	}
 	// Outside Git nothing Coop sets up can be used: the loop, forks and commit checks all need a
 	// repository. A terminal is asked whether to create one; without a terminal nobody can answer,
 	// so init stops before it writes anything instead of reporting a project nothing can run.
@@ -301,13 +344,23 @@ func (a *app) cmdInit(args []string) (int, error) {
 			services = promptServices(ask)
 		}
 	}
+	offeredInstructions := instructions.Add
+	replacedInstructions := instructions.Replaces != ""
+	addedInstructions := offeredInstructions && confirmInstructions(ask, instructions)
+	if !addedInstructions {
+		instructions = scaffold.InstructionsProposal{}
+	}
 	// Without an explicit --agents list, scaffold dirs for the signed-in agents. Others aren't
 	// clutter you delete later — a box synthesizes a missing agent's skills from the repo's shared
 	// source on demand.
 	if !agentsSet {
 		agentDirs = scaffoldAgentSet(a.cfg)
 	}
-	done, err := a.scaffoldProject(repo, initChoices{stack: stack, langs: langs, agentDirs: agentDirs, services: services})
+	done, err := a.scaffoldProject(repo, initChoices{stack: stack, langs: langs, agentDirs: agentDirs, services: services, instructions: instructions})
+	if errors.Is(err, scaffold.ErrInstructionsChanged) {
+		return 1, initFailed("Could not add Coop's instructions to AGENTS.md", "AGENTS.md changed after the preview.",
+			"Run coop init --add-instructions again to preview the file as it is now.", "AGENTS.md was not changed.")
+	}
 	if err != nil {
 		return 1, setupFailure(repo, err)
 	}
@@ -329,6 +382,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 			// terminal is shown escaped.
 			ui.Note("  Task queues registered: %s", ui.SafeInline(strings.Join(registered, ", ")))
 		}
+		reportInstructions(preview.addInstructions, offeredInstructions, addedInstructions, replacedInstructions)
 	} else {
 		// One blank line between the questions (or the header, when nobody was asked) and the
 		// result, so a first run reads as two paragraphs rather than one wall.
@@ -345,6 +399,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 		if len(services) > 0 {
 			ui.Note("  Services for agents to use: %s", strings.Join(services, ", "))
 		}
+		reportInstructions(preview.addInstructions, offeredInstructions, addedInstructions, replacedInstructions)
 		// Say once what a filtered box can reach, in the terms a newcomer arrives with: their
 		// agents keep working, everything else waits for them. New project files select filtered.
 		ui.Note("")
@@ -382,6 +437,95 @@ func (a *app) cmdInit(args []string) (int, error) {
 		return a.addServices(repo, requestedServices, servicesChooser)
 	}
 	return 0, nil
+}
+
+// confirmInstructions prints the section --add-instructions would append to AGENTS.md, every line
+// of it, and adds it only on an explicit yes. Enter, any other answer and a closed stdin all
+// decline, and a declined file is not touched. Where the file holds the section another Coop
+// version added, it prints that section against the new one, line by line, and asks to replace it.
+func confirmInstructions(ask *bufio.Scanner, p scaffold.InstructionsProposal) bool {
+	lines := strings.Split(strings.TrimRight(p.Text, "\n"), "\n")
+	ui.Note("")
+	ui.Note("%s", ui.Bold("Coop's instructions for AGENTS.md"))
+	if p.Replaces != "" {
+		diff, removed, added := lineDiff(strings.Split(p.Replaces, "\n"), lines)
+		ui.Note("  Placement: in place of the section another Coop version added")
+		ui.Note("  Your text: unchanged")
+		ui.Note("  Lines: %d removed (-), %d added (+)", removed, added)
+		ui.Note("")
+		for _, line := range diff {
+			// The old section is the project file's text, which a box can write.
+			ui.Note("%s", ui.SafeInline(line))
+		}
+		answer, ok := askOneOK(ask, "\nReplace the section in AGENTS.md? [y/N]: ")
+		return ok && ui.ConfirmationResponse(answer, false)
+	}
+	ui.Note("  Placement: after the last line of AGENTS.md")
+	ui.Note("  Your text: unchanged")
+	ui.Note("")
+	for _, line := range lines {
+		ui.Note("  %s", line)
+	}
+	answer, ok := askOneOK(ask, fmt.Sprintf("\nAdd these %d lines to AGENTS.md? [y/N]: ", len(lines)))
+	return ok && ui.ConfirmationResponse(answer, false)
+}
+
+// lineDiff is every line of was and now in order: two spaces before a line both hold, "- " before
+// one only was holds and "+ " before one only now holds, with the number of each. The lines both
+// hold are a longest common subsequence, so a changed sentence shows as that line and no other.
+func lineDiff(was, now []string) (out []string, removed, added int) {
+	// common[i][j] is how many lines was[i:] and now[j:] hold in common, in order.
+	common := make([][]int, len(was)+1)
+	for i := range common {
+		common[i] = make([]int, len(now)+1)
+	}
+	for i := len(was) - 1; i >= 0; i-- {
+		for j := len(now) - 1; j >= 0; j-- {
+			if was[i] == now[j] {
+				common[i][j] = common[i+1][j+1] + 1
+			} else {
+				common[i][j] = max(common[i+1][j], common[i][j+1])
+			}
+		}
+	}
+	i, j := 0, 0
+	for i < len(was) || j < len(now) {
+		switch {
+		case i < len(was) && j < len(now) && was[i] == now[j]:
+			out = append(out, "  "+was[i])
+			i, j = i+1, j+1
+		case i < len(was) && (j == len(now) || common[i+1][j] >= common[i][j+1]):
+			out = append(out, "- "+was[i])
+			i, removed = i+1, removed+1
+		default:
+			out = append(out, "+ "+now[j])
+			j, added = j+1, added+1
+		}
+	}
+	return out, removed, added
+}
+
+// reportInstructions is the result row of --add-instructions, under the result headline.
+func reportInstructions(asked, offered, added, replaced bool) {
+	switch {
+	case added && replaced:
+		ui.Note("  AGENTS.md: Coop's instructions updated")
+	case added:
+		ui.Note("  AGENTS.md: Coop's instructions added after your text")
+	case offered:
+		ui.Note("  AGENTS.md: not changed")
+	case asked:
+		ui.Note("  AGENTS.md: Coop's instructions already present")
+	}
+}
+
+// instructionsRefused stops coop init --add-instructions on an AGENTS.md Coop will not edit, before
+// anything is written: why, then the whole section for the person to review and add by hand.
+func instructionsRefused(p scaffold.InstructionsProposal) error {
+	actions := []string{"No files were changed.", "", "Text to review and add to AGENTS.md yourself:", ""}
+	actions = append(actions, strings.Split(strings.TrimRight(p.Text, "\n"), "\n")...)
+	// A reason can name a path .coopignore hides, which a box can choose.
+	return initFailed("Could not add Coop's instructions to AGENTS.md", ui.SafeInline(p.Reason), actions...)
 }
 
 // reportUnfilteredRuntime says up front when this machine's runtime cannot run the project's
@@ -717,8 +861,11 @@ func initActions(cfg *config.Config, repo string, langs, services, agentDirs []s
 func toolchainAction(missing []scaffold.Toolchain) initAction {
 	names := make([]string, 0, len(missing))
 	var actions []string
+	declared := ""
 	for _, tc := range missing {
 		names = append(names, tc.Name)
+		// The terminal prints the note as it is, so the code marks the plan's JSON carries go.
+		declared += strings.ReplaceAll(javaDeclared(tc), "`", "")
 		for _, pin := range tc.Pins {
 			actions = append(actions, fmt.Sprintf("echo %q >> .tool-versions", pin))
 		}
@@ -729,7 +876,7 @@ func toolchainAction(missing []scaffold.Toolchain) initAction {
 	}
 	return initAction{
 		title:   "Add " + ui.List(names, "and") + " to the box",
-		note:    fmt.Sprintf("The default box has no %s toolchain. Pin %s, then build this project's box:", ui.List(names, "or"), pronoun),
+		note:    fmt.Sprintf("The default box has no %s toolchain.%s Pin %s, then build this project's box:", ui.List(names, "or"), declared, pronoun),
 		actions: append(actions, "coop init --stack asdf", "coop build"),
 		// The commit hook skips a language whose formatter is not installed, and agents commit in
 		// the box.

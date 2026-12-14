@@ -1225,6 +1225,9 @@ func (a codexAgent) ActiveCredentialEnvKeys(_ string, markerPresent bool) []stri
 	return a.CredentialEnvKeys()
 }
 
+// NativeMCPFile is the file in the settings dir that holds the person's own MCP servers.
+func (codexAgent) NativeMCPFile() string { return "config.toml" }
+
 // MCP builds the config.toml mounted over the profile's own in every codex box — the direct CLI
 // and codex-acp read the same CODEX_HOME — so the managed-client defaults (no update check, no
 // analytics or OTEL export; see mcp.CodexManagedDefaults) apply without a host write, and the

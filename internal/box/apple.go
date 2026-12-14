@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/applevm"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/fsidentity"
@@ -133,6 +135,7 @@ type appleBridge struct {
 	addr       *net.UnixAddr
 	proxy      bool
 	tasks      TaskToolServer
+	routes     map[byte]func(net.Conn)
 	slots      chan struct{}
 	proxySlots chan struct{}
 	workers    sync.WaitGroup
@@ -166,6 +169,20 @@ func (b *appleBridge) Accept() (net.Conn, error) {
 			_, err = io.ReadFull(conn, kind[:])
 			stop()
 			if err == nil && b.ctx.Err() == nil {
+				if serve := b.routes[kind[0]]; serve != nil {
+					select {
+					case b.slots <- struct{}{}:
+						b.workers.Go(func() {
+							defer func() { <-b.slots }()
+							defer conn.Close()
+							stop := context.AfterFunc(b.ctx, func() { _ = conn.Close() })
+							defer stop()
+							serve(conn)
+						})
+						continue
+					default:
+					}
+				}
 				switch kind[0] {
 				case 'P':
 					if b.proxy {
@@ -207,9 +224,9 @@ func (b *appleBridge) Accept() (net.Conn, error) {
 // handling and exit status. The bridge lives until the VM stops.
 const appleStart = `set -eu
 ready=$(mktemp -d)/ready
-/usr/local/bin/node -e "$1" /tmp/coop-bridge.sock "$2" "$3" "$ready" </dev/null >&2 &
+/usr/local/bin/node -e "$1" /tmp/coop-bridge.sock "$2" "$3" "$4" "$ready" </dev/null >&2 &
 bridge=$!
-shift 3
+shift 4
 i=0
 while [ ! -f "$ready" ]; do
  kill -0 "$bridge" && [ "$i" -lt 600 ] || { echo "Coop socket bridge did not start" >&2; exit 1; }
@@ -218,7 +235,7 @@ while [ ! -f "$ready" ]; do
 done
 exec "$@"`
 
-func startAppleBridge(ctx context.Context, spec *RunSpec, policy *egress.Snapshot) (string, func(), error) {
+func startAppleBridge(ctx context.Context, spec *RunSpec, policy *egress.Snapshot, open *openBroker) (string, func(), error) {
 	// macOS Unix socket names have a 104-byte limit. The usual per-user
 	// temporary directory plus the launch ID is already longer than that.
 	dir, err := os.MkdirTemp("/private/tmp", "coop-socket-")
@@ -229,6 +246,53 @@ func startAppleBridge(ctx context.Context, spec *RunSpec, policy *egress.Snapsho
 	socket := filepath.Join(dir, "run.sock")
 	b := &appleBridge{ctx: ctx, cancel: cancel, addr: &net.UnixAddr{Name: socket, Net: "unix"}, tasks: spec.TaskTools, slots: make(chan struct{}, 32), proxySlots: make(chan struct{}, 128)}
 	var private, usage, task, port string
+	b.routes = make(map[byte]func(net.Conn))
+	routes := map[string]any{}
+	b.useRoutes(routes, spec.appleUses)
+	if policy != nil && len(policy.TLSPorts()) > 0 {
+		spec.ExtraArgs = append(spec.ExtraArgs, b.direct(dir, spec.appleMeter, "")...)
+	}
+	if spec.ssh.active() {
+		if spec.ssh.server == nil {
+			cancel()
+			_ = os.RemoveAll(dir)
+			return "", nil, errors.New("missing SSH agent proxy")
+		}
+		spec.ssh.appleSocketDir, err = os.MkdirTemp("", "coop-ssh-mount-")
+		if err != nil {
+			cancel()
+			os.RemoveAll(dir)
+			return "", nil, err
+		}
+		path := filepath.Join(dir, "ssh.sock")
+		spec.ExtraArgs = append(spec.ExtraArgs, "--publish-socket", path+":/.coop-ssh.sock")
+		ssh := &appleBridge{ctx: ctx, cancel: cancel, addr: &net.UnixAddr{Net: "unix", Name: path}, slots: make(chan struct{}, 32), routes: map[byte]func(net.Conn){
+			'S': func(c net.Conn) { _ = spec.ssh.server.Serve(ctx, c) },
+		}}
+		b.workers.Go(func() { _, _ = ssh.Accept(); ssh.workers.Wait() })
+		if hosts := spec.ssh.destinations(); len(hosts) > 0 {
+			routes["H"] = networkgateway.SSHProxyPort
+			b.routes['H'] = func(c net.Conn) { networkgateway.ServeAppleSSH(ctx, c, hosts, spec.appleMeter) }
+		}
+	}
+	channels := networkgateway.AppleChannels{Meter: spec.appleMeter}
+	if spec.native != nil {
+		if len(spec.native.pins) > 0 {
+			channels.Direct = b.listener(routes, 1, 443)
+		}
+		if spec.native.appleRelay != nil {
+			channels.Relay = spec.native.appleRelay.dial
+		}
+	}
+	if err := b.mcpListeners(routes, open, spec.appleMeter); err != nil {
+		if spec.ssh.active() {
+			_ = os.Remove(spec.ssh.appleSocketDir)
+		}
+		cancel()
+		_ = os.RemoveAll(dir)
+		return "", nil, err
+	}
+	routeJSON, _ := json.Marshal(routes)
 	if spec.native != nil {
 		private, usage = spec.native.dir, spec.native.usageDir
 	}
@@ -242,18 +306,21 @@ func startAppleBridge(ctx context.Context, spec *RunSpec, policy *egress.Snapsho
 		spec.ExtraArgs = append(spec.ExtraArgs, "--tmpfs", taskchannel.BoxSocketDir)
 	}
 	spec.ExtraArgs = append(spec.ExtraArgs, "--publish-socket", socket+":/tmp/coop-bridge.sock")
-	spec.Cmd = append([]string{"sh", "-c", appleStart, "coop-bridge", appleBridgeScript, task, port}, spec.Cmd...)
+	spec.Cmd = append([]string{"sh", "-c", appleStart, "coop-bridge", appleBridgeScript, task, port, string(routeJSON)}, spec.Cmd...)
 	ready := make(chan struct{})
 	done := make(chan struct{})
 	var serveErr error
 	go func() {
 		defer close(done)
-		serveErr = networkgateway.ServeAppleProxy(ctx, b, private, usage, policy, func() { close(ready) })
+		serveErr = networkgateway.ServeAppleProxy(ctx, b, private, usage, policy, channels, func() { close(ready) })
 	}()
 	cleanup := func() {
 		cancel()
 		<-done
 		b.workers.Wait()
+		if spec.ssh.active() {
+			_ = os.Remove(spec.ssh.appleSocketDir)
+		}
 		_ = os.RemoveAll(dir)
 	}
 	select {
@@ -265,9 +332,7 @@ func startAppleBridge(ctx context.Context, spec *RunSpec, policy *egress.Snapsho
 	}
 }
 
-// Apple Container has a private kernel per workload. Give that VM no
-// network interface, and forward only approved TLS connections through
-// the per-run listener. The host decides from the authenticated snapshot.
+// Bind the private kernel and host proxy to one authenticated snapshot.
 func applePolicy(cfg *config.Config, capture *CapturedEgress, spec RunSpec) (*egress.Snapshot, error) {
 	if capture == nil || capture.Store == nil || capture.HoldsOnly() && !spec.HandshakeOnly {
 		return nil, errors.New("this Apple Container launch needs an admitted policy")
@@ -309,17 +374,13 @@ func checkApplePolicy(p egress.Snapshot) error {
 	if err := p.RequireSupported(); err != nil {
 		return err
 	}
-	for _, grant := range p.Grants {
-		if grant.Rule.To.Domain == "" || grant.Rule.Protocol != "tls" {
-			return fmt.Errorf("only TLS domain rules are supported on Apple Container, grant %s needs Docker", grant.ID)
-		}
-	}
 	return nil
 }
 
 const appleSmokeScript = `set -eu
 test "$COOP_BOX" = 1
-test "$(ls /sys/class/net)" = lo
+curl -q --noproxy '*' -fsS --max-time 20 https://` + SmokeDomain + ` -o /tmp/direct.html || exit 31
+ test -s /tmp/direct.html || exit 32
 curl -q -fsS --max-time 20 https://` + SmokeDomain + ` -o /tmp/allowed.html || exit 31
 test -s /tmp/allowed.html || exit 32
 test "$(curl -q -s -w '%{http_connect}' --max-time 5 https://example.org -o /dev/null || true)" = 403 || exit 33
@@ -341,11 +402,14 @@ func setupAppleNetwork(ctx context.Context, cfg *config.Config, rt runtime.Runti
 	if baseID == "" {
 		return errors.New("cannot verify Coop's managed image in Apple Container")
 	}
+	if _, err := applevm.Ensure(ctx, rt, cfg.LocalDir, out); err != nil {
+		return err
+	}
 	policy, err := admitSetupSmoke(store, project)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(out, "Checking Apple Container with a private HTTPS proxy and loopback only")
+	fmt.Fprintln(out, "Checking Apple Container DNS, direct TLS and the private HTTPS proxy")
 	run, cancel := context.WithTimeout(ctx, smokeTimeout)
 	defer cancel()
 	code, err := Run(clean, rt, RunSpec{
@@ -363,4 +427,13 @@ func setupAppleNetwork(ctx context.Context, cfg *config.Config, rt runtime.Runti
 		err = store.ApproveProjectBuild("apple-smoke-"+appleBase(), baseDefHash(), baseID)
 	}
 	return writeSetupChecks(out, setupPalette(out), code, err)
+}
+
+func (b *appleBridge) direct(dir string, meter *networkgateway.AppleMeter, service string) []string {
+	path := filepath.Join(dir, "direct.sock")
+	l := &appleBridge{ctx: b.ctx, cancel: b.cancel, addr: &net.UnixAddr{Net: "unix", Name: path}, slots: make(chan struct{}, 128), routes: map[byte]func(net.Conn){
+		'D': func(c net.Conn) { meter.ServeAppleDirect(b.ctx, c, service) },
+	}}
+	b.workers.Go(func() { _, _ = l.Accept(); l.workers.Wait() })
+	return []string{"--publish-socket", path + ":/.coop-direct.sock"}
 }

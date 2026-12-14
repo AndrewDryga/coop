@@ -124,28 +124,49 @@ Where you set the mode decides which runs it applies to:
 
 ## Apple Container
 
-On [supported Macs](install.md#container-runtimes), `coop net setup` builds the managed image
-and runs a real filtered command. The VM has only loopback. A private socket connects its local
-HTTPS proxy to Coop on the Mac. The host checks the approved domain and TLS server name,
-resolves the exact name and rejects local, private and metadata addresses. The guest cannot
-make direct connections or resolve arbitrary names. Programs must honor `HTTPS_PROXY`.
-Try `coop run --allow-domain example.com -- curl -fsS https://example.com`.
+On [Apple silicon](install.md#container-runtimes), `coop net setup` builds the managed client
+image and a Linux kernel with the BPF filesystem hooks Coop needs. The first build takes
+several minutes. Coop verifies the kernel digest and the client and init images before use.
+Run `coop doctor` to check the installation. In a Coop source checkout,
+`make apple-runtime-e2e` runs the service, lifecycle, filesystem, SSH, task and
+client probes in real VMs. It needs the managed images from setup. The probes
+use temporary projects and test keys and make no calls to language models.
 
-The Apple backend supports TLS domain rules. Projects that require service or IP rules,
-SSH forwarding, direct secret listeners, remote model relays or MCP servers with secrets need
-Docker. Ordinary provider credentials stay on the host. The Apple backend uses mount-based
-secret protection and per-user process limits. Files created after launch can remain visible.
-Use `coop doctor` to check protections on your Mac.
+Each box boots its own VM. Before the entry point runs, Coop installs the filesystem policy,
+checks the mounted sources again and applies the process limit. This also protects files
+created after startup. The Mac keeps provider credentials, the task server and the SSH
+signing agent. A private socket carries requests to them.
 
-A project Dockerfile needs an explicit `coop build`. Review the build context first. Builds
-have network access. Coop checks the resulting layers and refuses changes to the locked client
-paths. Changed build inputs require a new build. The Docker gateway and its traffic records
-described below apply to Docker runs.
+With filtered access, Coop checks the TLS server name even when a client ignores
+`HTTPS_PROXY`. The guest redirects direct connections on approved TLS ports to
+the host over a private socket. Coop checks the original port and the name,
+resolves the name over HTTPS and refuses private addresses and host interfaces.
+Try `coop run --allow-domain example.com -- curl --noproxy '*' -fsS https://example.com`.
+
+A packet filter inside each VM blocks other traffic unless a rule grants a specific
+address, protocol and port. Service names resolve to the project's running instances.
+Coop reads the project's Compose file and starts those services with Apple Container.
+Use `coop up` and `coop down` as usual.
+
+Each filtered run starts its approved services on a private network. A service can
+reach approved HTTPS destinations directly or through its own proxy. The network
+log names the service that made the request. Services have no access to the
+agent's credentials. Coop tracks each launch separately so recovery can remove
+an interrupted run's services and network while preserving session data.
+
+Use `coop net runs` and `coop net inspect` to see host proxy activity and guest packet
+counts. If a VM exits before the final counters arrive, Coop keeps the measured totals
+and marks the record partial. `coop net recover` checks the installation, supervisor and
+run identity before removing an interrupted run.
+
+A project Dockerfile needs an explicit `coop build`. Review its context first. Builds
+have network access. Coop checks the resulting layers and refuses changes to the locked
+client paths. Changed inputs require a new build.
 
 ## Setting up a host
 
-Before your first filtered run, co:op runs five checks that Docker can enforce the network rules,
-and starts the run only if Docker is running and all five pass. Later runs skip the checks while
+Before your first filtered run, co:op runs five checks that the selected runtime can
+enforce the network rules. Runs start only after all five checks pass. Later runs skip the checks while
 the saved results are still valid. You still need to [approve](#asking-for-access) what each
 project can reach.
 
@@ -216,7 +237,7 @@ A rule has a destination under `to:`, a `protocol:`, and its `ports:` or, for IC
 | `to: {ip: "10.42.8.12"}` / `to: {cidr: "10.42.9.0/24"}` · `protocol: tcp\|udp` · `ports: [...]` | raw TCP or UDP to those IPv4 addresses on those ports | an nftables rule allows the traffic and keeps its own packet and byte counts |
 | `to: {ip: ...}` / `to: {cidr: ...}` · `protocol: icmp` · `types: [echo-request]` | IPv4 ping to those addresses | an nftables rule allows echo requests, and conntrack allows the replies |
 | `to: {service: "db"}` · `protocol: tcp` · `ports: [5432]` | one of this project's Compose services | co:op reads the service container's exact IP address from the runtime at launch |
-| `serve: {ports: [3000]}` in `.agent/project.yaml` | the host browser reaches the box's dev server | Docker publishes the port on the gateway, and the box shares the gateway's network namespace |
+| `serve: {ports: [3000]}` in `.agent/project.yaml` | the host browser, and the project's other filtered boxes, reach the box's dev server | Docker publishes the port on the gateway, and the box shares the gateway's network namespace; the other boxes connect over [a private network](#the-projects-own-dev-server) |
 
 In a filtered run, `COOP_RUN_ARGS` and extra runtime arguments accept only:
 
@@ -303,9 +324,9 @@ subscription accounts.
 The lead and the other agents in a box share one account per provider. Run agents in separate
 boxes if they shouldn't trust one another.
 
-Offline runs receive no provider keys and don't start a broker. Online provider runs need Docker
-with an ordinary bridge or a project services network. Host networking, arbitrary joins to another
-container's network, and Apple's `container` runtime don't support this setup.
+Offline runs receive no provider keys and don't start a broker. Online runs use a private
+socket on Apple Container. On Docker they need an ordinary bridge or a project services
+network. Host networking and arbitrary joins to another container's network prevent brokering.
 
 ### How the provider broker works
 
@@ -463,8 +484,8 @@ The following servers still run with their secrets inside the box, and the launc
 - a server whose secret is in two places, or whose secret header is anything other than literal
   text followed by one variable reference
 - a server whose URL isn't plain `https` on port 443
-- every server, when the box can't reach a helper: on Apple's `container` runtime, or with
-  `--network none` or `--network container:…` in your runtime arguments. This happens only when
+- every server when Docker cannot reach the helper because your runtime arguments include
+  `--network none` or `--network container:…`. This happens only when
   co:op has no sign-in or API key for the agent. With one, such a run doesn't start, because the
   [provider broker](#provider-credentials-stay-outside-the-box) needs the same network.
 
@@ -623,6 +644,31 @@ restarts. The producer's box joins the network of every consumer approved on thi
 whether or not one is running, so a consumer that starts later reaches it without a restart. Each
 network holds a subnet from Docker's address pool until `coop down` removes it.
 
+## The project's own dev server
+
+The project's other boxes reach [its own dev server](box.md#the-dev-server-in-the-projects-other-boxes)
+the same way, with no rule and no approval: the project's own `serve.ports` are the grant. co:op
+makes an internal network for each checkout and network mode. The checkout's boxes join it, and so
+does the box that holds the checkout's stable serve ports, at the fixed address. No other
+project's box, and no fork's, is on it. A filtered box allows the same two things as above: its
+connections to the serve box on the serve ports, and, in the serve box, connections from the other
+boxes on those ports.
+
+A filtered box joins only the network for filtered boxes, and only a filtered serve box joins that
+one. An open dev server runs code the agent can change with no network limits, so a filtered agent
+that could call it could reach whatever that code reaches. A filtered serve box also joins the
+network for open boxes, which gains them nothing they didn't have.
+
+Each box of an editor session joins these networks as a serve box would, at an address Docker
+picks, and its gateway allows the same connections in. The box that the session's link reaches,
+while its dev server runs, moves to the fixed address, and moves back when the link moves on. A
+box that can't join still starts: its gateway allows only connections in from the network, so
+being off it opens nothing.
+
+co:op removes such a network when its last box ends, unless another box is about to join it. The
+daily cleanup removes the empty networks, these and the ones for another project's dev server, of a
+checkout that has been missing for 30 days.
+
 ## TLS ports and localhost
 
 A `tls` rule isn't limited to port 443. The rule lists its ports, such as `[443]`, `[853]` or
@@ -709,7 +755,8 @@ requiring a rebuild, list the files this image doesn't build from in
 `box.dockerfile`. This file's rules take precedence over the root `.dockerignore`.
 
 For a toolchain-only image, exclude everything with `**` and add `!path/to/input` for each file
-the Dockerfile copies. This one is for a Dockerfile that copies only `.tool-versions`:
+the Dockerfile copies. This one is for a Dockerfile that copies only `.tool-versions`, and
+`coop init` writes it beside the Dockerfile it generates:
 
 ```text
 # .agent/Dockerfile.dockerignore
@@ -864,6 +911,9 @@ What the report shows depends on what co:op could record:
   [`coop net blocked`](#why-a-connection-was-blocked) explains.
 - A blocked DNS lookup doesn't record which port the program wanted, so `coop net blocked` shows a
   rule for TLS on the port you gave, or on 443, labeled as the likely fix.
+- In a run with no TLS rule, a blocked host name gets no rule from the gateway. When the program
+  asked for the name on port 443, as `npm` does through the box's proxy, `coop net blocked` shows a
+  rule for TLS on 443, labeled as the likely fix.
 - A direct connection to an address the run looked up is listed under the host name that resolved
   to it, with the address and port, so `coop net blocked <host>` finds it. Examples are `http://`
   to a host approved only for TLS and `https://` to a port its rule doesn't list. For each port
@@ -1126,6 +1176,7 @@ coop approve --digest <digest> --yes    # save that review
 | `ssh_not_approved` | each `box.ssh` host a yes leaves out, and why |
 | `needs_terminal` | why only `coop approve` in a terminal can answer this review; `--yes` refuses it |
 | `services_need_rules` | with nothing pending, why a filtered box can't start because its services have no rules |
+| `services_missing_files` | the files the approved services need and the host does not have, each with its `service` and its `path` in the repository; a filtered start is refused until they exist |
 | `digest` | a SHA-256 of everything a yes saves |
 
 `coop approve --digest <digest> --yes` saves the review only if its digest is still `<digest>`. If

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/networkstate"
@@ -115,7 +116,7 @@ func bindRecoveryDocker(rt runtime.Runtime) recoverConnect {
 // so an error there may be another workspace's.
 func RecoverWorkspaceRuns(ctx context.Context, rt runtime.Runtime, workspace string) (int, error) {
 	if workspace == "" {
-		return 0, nil // an empty workspace would mean every gone workspace to the filesystem recovery
+		return 0, nil // an empty workspace would mean every workspace to the filesystem recovery
 	}
 	_, _ = RecoverFilesystemAdmissions(ctx, rt, workspace)
 	root, err := NetworkStatePath()
@@ -316,7 +317,12 @@ func recoverNetworkRun(ctx context.Context, evidence *networkstate.Evidence, rec
 	// Only a resource still at the runtime needs its daemon. A supervisor that died after removing
 	// its containers and volumes leaves at most its files and its receipt, and neither needs it.
 	if slices.ContainsFunc(record.Resources, func(r networkstate.Resource) bool { return r.State != "gone" }) {
-		if record = recoverLeftovers(ctx, evidence, record, connect, now, &out); out.Skipped != "" {
+		if record.Runtime == "container" {
+			record = recoverAppleRun(ctx, evidence, record, &out)
+		} else {
+			record = recoverLeftovers(ctx, evidence, record, connect, now, &out)
+		}
+		if out.Skipped != "" {
 			return out
 		}
 	}
@@ -549,4 +555,80 @@ func appendError(list []error, err error) []error {
 		return list
 	}
 	return append(list, err)
+}
+
+// ReapRecordlessNetworkHelpers removes the gateway containers of filtered runs that no run record
+// names, then those runs' volumes, and reports how many containers went. Recovery removes only what
+// a record names, so a helper whose record is gone stayed for good, holding its volume and its
+// coop-network image. A run goes only when this host's supervisor of it, named by its own label, is
+// provably gone: a live or unreadable supervisor, another host's, a label with no host, a run a
+// record still names, and a run with any container still running keep everything. A state folder
+// or listing that cannot be read keeps everything too.
+func ReapRecordlessNetworkHelpers(ctx context.Context, rt runtime.Runtime) (int, error) {
+	root, err := NetworkStatePath()
+	if err != nil {
+		return 0, err
+	}
+	evidence, err := networkstate.OpenEvidence(root, nil)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil // no filtered run was ever recorded on this host
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer evidence.Close()
+	// The runs a record names, and below the runs a running container belongs to.
+	keep, err := evidence.ExecutionIDs()
+	if err != nil {
+		return 0, err
+	}
+	host, err := thisHost()
+	if err != nil {
+		return 0, err
+	}
+	containers, err := rt.ContainerLabels(ctx, LabelNetworkRun, "", LabelNetworkRun, LabelNetworkSupervisor)
+	if err != nil {
+		return 0, err
+	}
+	running, err := rt.RunningContainersLabeled(ctx, []string{LabelNetworkRun}, LabelNetworkRun)
+	if err != nil {
+		return 0, err
+	}
+	for _, c := range running {
+		keep = append(keep, c.Labels[LabelNetworkRun])
+	}
+	removed := 0
+	var failures []error
+	done := map[[2]string]bool{}
+	for _, c := range containers {
+		run, supervisor := c.Labels[LabelNetworkRun], c.Labels[LabelNetworkSupervisor]
+		owner := [2]string{run, supervisor}
+		if done[owner] || len(run) != 32 || strings.Trim(run, "0123456789abcdef") != "" || slices.Contains(keep, run) || !networkHelperSupervisorGone(supervisor, host) {
+			continue
+		}
+		done[owner] = true
+		n, err := rt.RemoveByLabels(ctx, map[string]string{LabelNetworkRun: run, LabelNetworkSupervisor: supervisor})
+		removed += n
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		// The runtime refuses a volume a container still mounts, so one another container holds stays.
+		if _, err := rt.RemoveVolumesByLabel(ctx, LabelNetworkRun, run); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return removed, errors.Join(failures...)
+}
+
+// networkHelperSupervisorGone reads a LabelNetworkSupervisor value, <pid>:<start token>:<host>, and
+// reports whether it names a process of this host that provably no longer runs.
+func networkHelperSupervisorGone(label, host string) bool {
+	pid, rest, ok := strings.Cut(label, ":")
+	cut := strings.LastIndex(rest, ":")
+	if !ok || cut < 0 || rest[cut+1:] == "" || rest[cut+1:] != host {
+		return false
+	}
+	n, err := strconv.Atoi(pid)
+	return err == nil && n > 0 && processidentity.Inspect(n, rest[:cut]).ProvesGone()
 }

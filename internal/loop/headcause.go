@@ -2,6 +2,8 @@ package loop
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/tasks"
@@ -33,6 +35,8 @@ func RequireHead(repo string) error {
 // RefuseShallowHistory refuses a loop in a shallow clone whose history the audit cannot read, before
 // any agent runs: every completion reads head's whole history from raw commits, so none could pass.
 // fork names the fork the loop works, "" for a local loop. It changes only when the refusal comes.
+//
+// A fork may hold work, so the ways on that keep it come first and removing the fork comes last.
 func RefuseShallowHistory(repo, head, fork string) error {
 	if !tasks.ShallowCheckout(repo) || tasks.HistoryReadable(repo, head) {
 		return nil
@@ -41,11 +45,42 @@ func RefuseShallowHistory(repo, head, fork string) error {
 		ui.Failure("Could not start the loop",
 			"This checkout is a shallow clone, and Coop reads the whole history to check an attempt, so no task could be completed here. No agent ran.",
 			[2]string{"Fetch the full history, then start the loop again:", "git fetch --unshallow"})
-	} else {
-		ui.Failure("Could not start the loop",
-			"Fork "+fork+" was made from a shallow clone, and Coop reads the whole history to check an attempt, so no task could be completed in it. No agent ran.",
-			[2]string{"Fetch the full history into your checkout:", "git fetch --unshallow"},
-			[2]string{"Then remove this fork and start a new one:", "coop fork rm " + fork + " --force"})
+		return ui.Reported(fmt.Errorf("%s is a shallow clone whose history the audit cannot read", repo))
 	}
+	cause := "Fork " + fork + " was made from a shallow clone, and Coop reads the whole history to check an attempt, so no task could be completed in it. No agent ran, and the fork was not changed."
+	fetch := [2]string{"Fetch the full history into your checkout:", "git fetch --unshallow"}
+	remove := [2]string{"Or remove the fork and its work:", "coop fork rm " + fork + " --force"}
+	if slices.Contains(strings.Fields(forkspace.GitOut(repo, "remote")), "origin") {
+		ui.Failure("Could not start the loop", cause, fetch,
+			[2]string{"Then into the fork, and start it again:", `git -C "$(coop fork path ` + fork + `)" fetch --unshallow`},
+			remove)
+	} else {
+		// No origin, as in an isolated fork: nothing can fetch the rest into it.
+		ui.Failure("Could not start the loop", cause, fetch,
+			[2]string{"", "Then start a fork with a new name. Fork " + fork + " has no origin to fetch the rest from."},
+			remove)
+	}
+	return ui.Reported(fmt.Errorf("%s is a shallow clone whose history the audit cannot read", repo))
+}
+
+// ShallowHistoryUnreadable reports that repo is a shallow clone whose history the audit cannot read,
+// so no task could be completed in it or in a fork of it. It only reads. A checkout whose HEAD
+// cannot be read is not one: it has no commit yet, which is said elsewhere.
+func ShallowHistoryUnreadable(repo string) bool {
+	head, err := forkspace.GitOutErr(repo, "rev-parse", "HEAD")
+	return err == nil && tasks.ShallowCheckout(repo) && !tasks.HistoryReadable(repo, head)
+}
+
+// RefuseShallowSource refuses a loop in a fork that is still to be made, when the checkout it would
+// be made from is a shallow clone the audit cannot read. The caller asks before it makes the fork
+// or takes a task, so the refusal leaves nothing behind. A checkout whose HEAD cannot be read is
+// not refused here: making the fork says that.
+func RefuseShallowSource(repo, fork string) error {
+	if !ShallowHistoryUnreadable(repo) {
+		return nil
+	}
+	ui.Failure("Could not start fork "+fork,
+		"This checkout is a shallow clone, and Coop reads the whole history to check an attempt, so no task could be completed in a fork of it. No fork was made and no agent ran.",
+		[2]string{"Fetch the full history, then start the fork again:", "git fetch --unshallow"})
 	return ui.Reported(fmt.Errorf("%s is a shallow clone whose history the audit cannot read", repo))
 }

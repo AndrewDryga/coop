@@ -333,6 +333,13 @@ func TestRecoverPendingReviewsDropsASubjectThatLeftTheArchive(t *testing.T) {
 	if err != nil || !strings.Contains(string(log), "final review could not resume") || !strings.Contains(string(log), "returned the task to todo") {
 		t.Fatalf("dropped subject log = %q, %v", log, err)
 	}
+	// The note is not a finding, and names the recovery for a task whose commit is in history.
+	for _, want := range []string{"No reviewer reported a problem with this task: this is not a review finding",
+		"follows case (a) of its resume instructions, a completion that was interrupted, and not case (b)"} {
+		if !strings.Contains(string(log), want) {
+			t.Errorf("dropped subject log lacks %q:\n%s", want, log)
+		}
+	}
 	// Nothing needs a manual edit: the next start, and every load after it, sees only the kept subject.
 	for _, load := range []func(string, []string) (PendingReviewCohort, error){RecoverPendingReviews, LoadPendingReviews} {
 		cohort, err = load(repo, []string{root})

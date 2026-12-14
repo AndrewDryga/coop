@@ -58,15 +58,15 @@ coop doctor
 coop codex
 ```
 
-The first setup builds Coop's Linux image and checks filtered HTTPS access. Sign in to your
+The first setup builds Coop's Linux kernel and image, then checks filtered HTTPS access. Sign in to your
 agent as usual. Each run gets a private VM. The Mac keeps the credentials and handles task
 requests. Concurrent boxes share a project cache. Each checkout has its own
 private folders. Apple stores both under `apple-cache` in Coop's local state folder.
 See [Apple networking](networking.md#apple-container) for the supported rules.
 
 Docker works on both macOS and Linux. If both engines are present, Coop prefers a running
-Docker daemon. Set `COOP_RUNTIME=container` to select Apple explicitly. Projects using Compose,
-SSH forwarding, or the Docker filesystem filter need Docker.
+Docker daemon. Set `COOP_RUNTIME=container` to select Apple explicitly. Coop reads the project's
+Compose file directly on Apple Container. Run `coop up` to start the project's services.
 
 On a Linux host with SELinux, such as Fedora or RHEL, co:op starts its containers with SELinux
 labels turned off (`label=disable`), so a box can read your project without relabeling your files.

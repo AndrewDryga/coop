@@ -532,7 +532,8 @@ signed out. Run <code>coop login</code> on that machine.</p>
 <code>~/.local/state/coop</code> when <code>XDG_STATE_HOME</code> isn&#39;t set: each run&#39;s generated files, image records,
 usage caches, editor session traces, network approvals and Git views. They never need syncing. Of
 an account, only <code>agents/&lt;agent&gt;/credentials/&lt;account&gt;/authority.json</code> needs to sync. The account&#39;s
-other files are journals and locks for one machine. With Dropbox, write rules in
+other files are journals and locks for one machine, and each repository&#39;s provider folders
+(<code>agents/&lt;agent&gt;/native-homes/</code> and <code>acp-homes/</code>) belong to one machine too. With Dropbox, write rules in
 <code>rules.dropboxignore</code> at the Dropbox root that keep those files on each machine and let
 <code>authority.json</code> sync. <code>coop doctor</code> reports when that file has rules for the folder, but doesn&#39;t
 check them.</p>
@@ -584,6 +585,10 @@ Reporting keys belong in host environment variables, not <code>coop.conf</code>,
 <tr>
 <td><code>uses:</code></td>
 <td>Other projects&#39; dev servers this project uses, and the variables it takes from them. See <a href="box.html#using-another-projects-dev-server">using another project&#39;s dev server</a>.</td>
+</tr>
+<tr>
+<td><code>mcp:</code></td>
+<td>MCP servers that only this project&#39;s boxes run, once you approve them. See <a href="integrations.html#project-mcp-servers">project MCP servers</a>.</td>
 </tr>
 <tr>
 <td><code>box:</code></td>
@@ -1054,7 +1059,11 @@ its own state folder, outside the fork, and removes it with the fork.</p>
 </tr>
 <tr>
 <td><code>notes</code></td>
-<td>The agent&#39;s notes for each task: <code>task_<wbr/>id</code>, <code>title</code>, <code>notes</code>. The agent wrote them.</td>
+<td>The agent&#39;s notes for each task: <code>task_<wbr/>id</code>, <code>title</code>, <code>notes</code>. The agent wrote them. <code>before_<wbr/>rebase</code> is true when the task&#39;s record is unchanged since a round before the rebase in <code>reviewed</code>, and <code>written_<wbr/>for_<wbr/>round</code> is then the earliest such round.</td>
+</tr>
+<tr>
+<td><code>reviewed</code></td>
+<td>The round that last passed review: <code>round</code> and <code>commit</code>. <code>unreviewed_<wbr/>fork_<wbr/>commit</code> is the fork&#39;s commit when it is another one. <code>rebase</code> is the latest rebase among that round and the rounds it builds on, present when one of them is the round before it rebased onto your branch: <code>round</code> and <code>commit</code> (the round the rebase made and its commit, which are the reviewed ones unless later rounds added commits), <code>from_<wbr/>round</code>, <code>onto</code> (the commit of your branch), <code>branch</code> and <code>reported_<wbr/>checks</code>, what the agent reported checking on the rebase&#39;s <code>commit</code>, empty when it reported nothing. co:op did not run those checks. Absent when no round passed review.</td>
 </tr>
 <tr>
 <td><code>tasks</code></td>
@@ -1094,7 +1103,8 @@ is the same as without <code>--json</code>.</p>
 <code>approved_rules</code> (in the form <code>box.egress_rules</code> takes), <code>approved_secrets</code> (names only),
 <code>approved_ssh</code> (<code>host</code>, <code>port</code>, <code>user</code>) and, when new runs wait for <code>coop approve</code>, <code>pending</code> with
 its <code>headline</code>, <code>reason</code>, <code>remedy</code>, <code>refused</code> (true when the request itself must change) and the
-rules it would <code>add</code> and <code>remove</code>.</p>
+rules it would <code>add</code> and <code>remove</code>. <code>services_missing_files</code> lists each file the approved services
+need and the host does not have, with its <code>service</code> and its <code>path</code> in the repository.</p>
 <p>When a command run with <code>--json</code> fails, it prints one object on stdout,
 <code>{&#34;error&#34;: {&#34;headline&#34;, &#34;cause&#34;, &#34;rows&#34;, &#34;exit_code&#34;}}</code>, and exits with that code. <code>rows</code> are
 <code>[label, command]</code> pairs. The message for a person still goes to stderr.</p>
@@ -1120,7 +1130,10 @@ has <code>&#34;version&#34;: 2</code>.</p>
 (each with <code>done</code> and <code>text</code>), <code>updated_at</code> (the <code>updated:</code> time in its <code>task.md</code>, or the time
 <code>task.md</code> or <code>decision.md</code> last changed when it has none) and, when it is blocked, <code>decisions</code>:
 one entry per question in its <code>decision.md</code>, in order, with the <code>question</code>, <code>why</code>, <code>options</code> (a
-list of strings, one per option), <code>recommendation</code>, whether it is <code>answered</code>, and the <code>answer</code>. A
+list of strings, one per option, each starting with its letter, as in <code>A. Local disk: …</code>),
+<code>recommendation</code>, <code>recommended</code> (the letter of the option the recommendation starts with, or empty
+when it names none, as in a <code>decision.md</code> written by hand without letters), whether it is
+<code>answered</code>, and the <code>answer</code>. A
 task that was blocked has <code>blocked_periods</code>: one entry per time in <code>50_blocked/</code>, oldest first,
 with the <code>question</code> it waited on first (counting from 1), <code>since</code> and, once it was unblocked,
 <code>until</code>. They come from the lines co:op adds to the task&#39;s <code>log.md</code> as it moves the task into and
@@ -1170,10 +1183,18 @@ answer. When the runtime cannot be read, both are null and <code>problems</code>
 <p><code>branch</code> is the checked-out branch, its <code>upstream</code>, and <code>ahead</code>: the commits the upstream does not
 have, newest first, each with <code>id</code>, <code>subject</code>, <code>signed</code> and <code>committed_at</code>. A commit counts as
 signed when it carries a signature, as <code>coop sign</code> decides.</p>
+<p><code>box_build</code> is set while a box with restricted network access cannot start because the project&#39;s
+box Dockerfile is not built for the files as they are now: <code>reason</code> is the sentence a launch
+refuses with, and <code>command</code> is the command that builds it, as a list of arguments to run in the
+project&#39;s folder (<code>[&#34;coop&#34;, &#34;build&#34;, &#34;--egress&#34;, &#34;filtered&#34;]</code>). <code>refused</code> is true when Coop refused
+these exact files, and <code>reason</code> then says what to fix first. The field is left out when the image
+is built, when the project has no box Dockerfile or its boxes do not use restricted networking,
+and when Coop could not look, for example because the container runtime is stopped. Coop only
+reads to answer it: it hashes the files a build would read and asks the runtime about two images.</p>
 <p>With <code>--watch</code>, each line is a whole document, printed when anything in it changed. Every two
 seconds it checks the times of the task queue folders, each open task&#39;s <code>task.md</code>, <code>decision.md</code>
 and <code>screenshots/</code>, each backlog idea&#39;s <code>task.md</code>, the fork and running-box records, each fork&#39;s and the branch&#39;s Git log and refs,
-<code>.agent/project.yaml</code> and the project&#39;s network approval, and reads the project again when one moved. For changes no file time
+<code>.agent/project.yaml</code>, the box Dockerfile and the record of its last build, and the project&#39;s network approval, and reads the project again when one moved. For changes no file time
 shows, it also reads the project every 30 seconds while a box runs there, and every five minutes
 otherwise.</p>
 <p>With <code>--all-projects</code>, the document is <code>version</code>, <code>generated_at</code> and <code>projects</code>: the status

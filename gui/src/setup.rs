@@ -16,6 +16,8 @@ pub struct Choices {
     pub git_init: bool,
     /// Add the project's languages to .tool-versions, so the agents' box can build them.
     pub pin_tools: bool,
+    /// Add coop's instructions after the project's own text in its AGENTS.md.
+    pub add_instructions: bool,
 }
 
 impl Choices {
@@ -33,6 +35,9 @@ impl Choices {
         if self.pin_tools {
             out.push("--pin-tools".into());
         }
+        if self.add_instructions {
+            out.push("--add-instructions".into());
+        }
         out
     }
 }
@@ -49,12 +54,66 @@ pub struct Change {
     pub after: Option<String>,
 }
 
+/// Coop's instructions for agents, which a project's own AGENTS.md lacks.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Instructions {
+    /// Coop can add the section after the project's text. Otherwise `reason` says why not.
+    pub available: bool,
+    /// The plan adds it: AGENTS.md is among the plan's changes.
+    pub selected: bool,
+    pub reason: String,
+    /// The section, for a person who adds it by hand.
+    pub text: String,
+    /// The file holds an unedited section from another Coop version: the offer replaces it.
+    pub update: bool,
+}
+
+/// One tool of a detected language, as `coop init --check-tools` found it in the box.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Tool {
+    pub name: String,
+    /// found, missing, failed or unchecked
+    pub state: String,
+    /// The first line the version command printed.
+    pub output: String,
+    pub reason: String,
+    /// The `.tool-versions` lines that add a missing tool.
+    pub pins: Vec<String>,
+    /// The box Dockerfile to add it to, where `.tool-versions` does not decide.
+    pub dockerfile: String,
+    /// The commands to run next, in order.
+    pub next: Vec<String>,
+}
+
+/// The last check of the project's tools in its box.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct ToolCheck {
+    pub ok: bool,
+    pub tools: Vec<Tool>,
+}
+
+impl ToolCheck {
+    /// No command ran: the image is not built, or the runtime is not there.
+    pub fn unchecked(&self) -> bool {
+        !self.tools.is_empty() && self.tools.iter().all(|t| t.state == "unchecked")
+    }
+}
+
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Plan {
     pub root: String,
     pub initialized: bool,
     pub ready: bool,
     pub git_repository: bool,
+    /// A shallow clone whose history coop cannot read to check an attempt: no task runs there
+    /// until the full history is fetched.
+    pub history_unreadable: bool,
+    /// The setup files the last commit does not hold as they are now, and the digest that names
+    /// them to `coop init --commit`. A fork starts from the last commit, so it lacks these.
+    pub uncommitted: Vec<String>,
+    pub uncommitted_digest: String,
+    /// The last tool check, while the image and the tool list it saw are unchanged.
+    pub tool_check: Option<ToolCheck>,
     pub stacks: Vec<String>,
     pub tool_versions: bool,
     /// Headline and detail of coop's offer to add the project's languages to the agents' box.
@@ -64,6 +123,8 @@ pub struct Plan {
     pub agents: Vec<String>,
     pub services_available: Vec<String>,
     pub services: Vec<String>,
+    /// Set while the project's own AGENTS.md lacks coop's instructions.
+    pub instructions: Option<Instructions>,
     /// Headline and detail of each thing coop kept as it was and what to do about it.
     pub notices: Vec<(String, String)>,
     pub changes: Vec<Change>,
@@ -132,6 +193,10 @@ pub fn parse_plan(v: &Value) -> Option<Plan> {
         initialized: v["initialized"].as_bool().unwrap_or(false),
         ready: v["ready"].as_bool().unwrap_or(false),
         git_repository: v["git"]["repository"].as_bool().unwrap_or(false),
+        history_unreadable: v["git"]["history_unreadable"].as_bool().unwrap_or(false),
+        uncommitted: strings(&v["git"]["uncommitted"]),
+        uncommitted_digest: text(&v["git"]["uncommitted_digest"]),
+        tool_check: parse_tool_check(&v["tool_check"]),
         // Every language coop recognized; a coop from before it listed them names its stacks.
         stacks: Some(strings(&v["detected"]["languages"])).filter(|l| !l.is_empty()).unwrap_or_else(|| strings(&v["detected"]["stacks"])),
         tool_versions: v["detected"]["tool_versions"].as_bool().unwrap_or(false),
@@ -144,6 +209,13 @@ pub fn parse_plan(v: &Value) -> Option<Plan> {
         agents: strings(&v["choices"]["agents"]["selected"]),
         services_available: strings(&v["choices"]["services"]["available"]),
         services: strings(&v["choices"]["services"]["selected"]),
+        instructions: Some(&v["choices"]["instructions"]).filter(|i| i.is_object()).map(|i| Instructions {
+            available: i["available"].as_bool().unwrap_or(false),
+            selected: i["selected"].as_bool().unwrap_or(false),
+            reason: text(&i["reason"]),
+            text: text(&i["text"]),
+            update: i["replaces"].as_str().is_some_and(|old| !old.is_empty()),
+        }),
         notices: v["notices"]
             .as_array()
             .map(|a| {
@@ -174,6 +246,25 @@ pub fn parse_plan(v: &Value) -> Option<Plan> {
             .unwrap_or_default(),
         effects: v["effects"].as_array().map(|a| a.iter().map(|e| text(&e["detail"])).collect()).unwrap_or_default(),
         digest,
+    })
+}
+
+pub fn parse_tool_check(v: &Value) -> Option<ToolCheck> {
+    let tools = v["tools"].as_array()?;
+    Some(ToolCheck {
+        ok: v["ok"].as_bool().unwrap_or(false),
+        tools: tools
+            .iter()
+            .map(|t| Tool {
+                name: text(&t["name"]),
+                state: text(&t["state"]),
+                output: text(&t["output"]),
+                reason: text(&t["reason"]),
+                pins: strings(&t["pins"]),
+                dockerfile: text(&t["dockerfile"]),
+                next: strings(&t["next"]),
+            })
+            .collect(),
     })
 }
 
@@ -257,6 +348,33 @@ pub fn clients_image_built(check: &Check) -> Option<bool> {
 pub fn check(dir: &str) -> Result<Check, String> {
     let (v, _) = init_json(dir, &["--check".to_string(), "--json".into()])?;
     parse_check(&v).ok_or_else(|| "coop printed a check this app cannot read. Update the app.".to_string())
+}
+
+/// Runs each detected language's version command in the project's box, with no network. Coop
+/// builds no image and changes no project file for it.
+pub fn check_tools(dir: &str) -> Result<ToolCheck, String> {
+    let (v, _) = init_json(dir, &["--check-tools".to_string(), "--json".into()])?;
+    parse_tool_check(&v).ok_or_else(|| "coop printed a tool check this app cannot read. Update the app.".to_string())
+}
+
+pub enum Committed {
+    /// The commit holds this many setup files.
+    Done(usize),
+    /// The setup files changed since the plan listed them: nothing was committed.
+    Stale,
+}
+
+/// Commits the setup files the plan listed under this digest, and nothing else. Coop runs no
+/// commit hook for it.
+pub fn commit(dir: &str, digest: &str) -> Result<Committed, String> {
+    let (v, _) = init_json(dir, &["--commit".to_string(), digest.to_string(), "--json".into()])?;
+    if v["stale"].as_bool() == Some(true) {
+        return Ok(Committed::Stale);
+    }
+    if v["committed"].as_bool() != Some(true) {
+        return Err("coop did not commit the setup files and gave no reason.".into());
+    }
+    Ok(Committed::Done(strings(&v["paths"]).len()))
 }
 
 pub enum Applied {
@@ -495,6 +613,25 @@ mod tests {
         })
     }
 
+    /// The offer is read only when coop sends it, with the reason it gives when it will not edit.
+    #[test]
+    fn the_offer_to_add_instructions_is_read_from_the_choices() {
+        assert_eq!(parse_plan(&sample()).unwrap().instructions, None);
+        let mut v = sample();
+        v["choices"]["instructions"] =
+            json!({"path": "AGENTS.md", "available": true, "selected": false, "option": "--add-instructions", "text": "<!-- start -->\n"});
+        let offer = parse_plan(&v).unwrap().instructions.unwrap();
+        assert!(!offer.update);
+        v["choices"]["instructions"]["replaces"] = json!("<!-- old -->");
+        assert!(parse_plan(&v).unwrap().instructions.unwrap().update);
+        v["choices"]["instructions"].as_object_mut().unwrap().remove("replaces");
+        assert_eq!((offer.available, offer.selected, offer.reason.as_str(), offer.text.as_str()), (true, false, "", "<!-- start -->\n"));
+        v["choices"]["instructions"] =
+            json!({"path": "AGENTS.md", "available": false, "selected": false, "reason": "AGENTS.md is a link.", "text": "t"});
+        let refused = parse_plan(&v).unwrap().instructions.unwrap();
+        assert_eq!((refused.available, refused.reason.as_str()), (false, "AGENTS.md is a link."));
+    }
+
     #[test]
     fn a_plan_is_read_with_its_changes_and_choices() {
         let plan = parse_plan(&sample()).unwrap();
@@ -514,6 +651,35 @@ mod tests {
         assert!(!again.set_up());
         // An error object is not a plan.
         assert!(parse_plan(&json!({"error": {"headline": "no"}})).is_none());
+    }
+
+    #[test]
+    fn a_plan_lists_the_setup_files_that_are_not_committed_and_the_last_tool_check() {
+        let plan = parse_plan(&sample()).unwrap();
+        assert!(plan.uncommitted.is_empty() && plan.tool_check.is_none());
+        let mut v = sample();
+        v["git"]["uncommitted"] = json!(["AGENTS.md", ".agent/project.yaml"]);
+        v["git"]["uncommitted_digest"] = json!("abc");
+        v["tool_check"] = json!({"ok": false, "tools": [
+            {"name": "go", "state": "found", "output": "go version go1.27.5 linux/arm64", "next": []},
+            {"name": "cargo", "state": "missing", "pins": ["rust 1.90.0"], "next": ["coop build"]},
+        ]});
+        let plan = parse_plan(&v).unwrap();
+        assert_eq!((plan.uncommitted.len(), plan.uncommitted_digest.as_str()), (2, "abc"));
+        let check = plan.tool_check.unwrap();
+        assert!(!check.ok && !check.unchecked());
+        assert_eq!(check.tools[1].pins, ["rust 1.90.0"]);
+        let none = json!({"ok": false, "tools": [{"name": "go", "state": "unchecked", "reason": "Image x is not built."}]});
+        assert!(parse_tool_check(&none).unwrap().unchecked());
+    }
+
+    #[test]
+    fn a_plan_says_when_no_task_can_run_in_a_shallow_clone() {
+        assert!(!parse_plan(&sample()).unwrap().history_unreadable);
+        let mut shallow = sample();
+        shallow["git"] = json!({"repository": true, "init": false, "history_unreadable": true});
+        let plan = parse_plan(&shallow).unwrap();
+        assert!(plan.git_repository && plan.history_unreadable);
     }
 
     #[test]
@@ -584,8 +750,14 @@ mod tests {
     #[test]
     fn choices_become_the_options_coop_takes() {
         assert!(Choices::default().args().is_empty());
-        let c = Choices { agents: Some(vec!["claude".into(), "codex".into()]), services: vec!["postgres".into()], git_init: true, pin_tools: true };
-        assert_eq!(c.args(), ["--agents", "claude,codex", "--services", "postgres", "--git-init", "--pin-tools"]);
+        let c = Choices {
+            agents: Some(vec!["claude".into(), "codex".into()]),
+            services: vec!["postgres".into()],
+            git_init: true,
+            pin_tools: true,
+            add_instructions: true,
+        };
+        assert_eq!(c.args(), ["--agents", "claude,codex", "--services", "postgres", "--git-init", "--pin-tools", "--add-instructions"]);
         // An empty agent list is left to coop, which refuses an empty --agents value.
         assert!(Choices { agents: Some(Vec::new()), ..Default::default() }.args().is_empty());
     }

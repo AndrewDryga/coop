@@ -28,6 +28,7 @@ func TestRuntimeEntrypointDescendantSupervision(t *testing.T) {
 	image := buildRuntimeEntrypointImage(t, rt)
 	repo := runtimeInitTestRepo(t)
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none"}
+	PrepareRuntimeState(t, rt, cfg)
 
 	run := func(command string, extra ...string) (int, error) {
 		t.Helper()
@@ -137,11 +138,21 @@ func TestRuntimeEntrypointDescendantSupervision(t *testing.T) {
 
 	t.Run("forwarder does not delay a failed provider", func(t *testing.T) {
 		start := time.Now()
-		code, err := run("exit 7", "-e", "COOP_FORWARD=45678:missing:45678", "-e", "COOP_DESCENDANT_TIMEOUT=1")
+		command := "exit 7"
+		if rt.AppleReady() {
+			command = "date +%s.%N > /workspace/forward-exit; exit 7"
+		}
+		code, err := run(command, "-e", "COOP_FORWARD=45678:missing:45678", "-e", "COOP_DESCENDANT_TIMEOUT=1")
 		if err != nil || code != 7 {
 			t.Fatalf("failed provider with forwarder = exit %d, err %v; want exit 7, nil", code, err)
 		}
-		if elapsed := time.Since(start); elapsed > 3*time.Second {
+		elapsed := time.Since(start)
+		// The forwarder cannot affect VM boot. Measure from the provider's
+		// exit stamp, with the same deadline as the Docker fixture.
+		if rt.AppleReady() {
+			elapsed = runtimeInitPhaseSince(t, filepath.Join(repo, "forward-exit"), time.Now())
+		}
+		if elapsed > 3*time.Second {
 			t.Fatalf("forwarder delayed failed provider for %s", elapsed)
 		}
 	})
@@ -174,9 +185,24 @@ func TestRuntimeEntrypointDescendantSupervision(t *testing.T) {
 				command = "setsid setsid sh -c " + "'" + strings.ReplaceAll(command, "'", "'\\''") + "' &"
 			}
 			var output strings.Builder
-			code, err := rt.Run(nil, &output, &output, "run", "-d", "--init", "--name", name, "-e", "COOP_SUPERVISE_DESCENDANTS=1", "-e", "COOP_DESCENDANT_TIMEOUT=120", "-v", work+":/workspace", image, "sh", "-c", command)
-			if code != 0 || err != nil {
-				t.Fatalf("start signal fixture: %d, %v: %s", code, err, output.String())
+			var attached chan error
+			if rt.AppleReady() {
+				// Apple exposes the process result on the attached run only.
+				attached = make(chan error, 1)
+				go func() {
+					code, err := rt.Run(nil, &output, &output, "run", "--init", "--name", name, "-e", "COOP_SUPERVISE_DESCENDANTS=1", "-e", "COOP_DESCENDANT_TIMEOUT=120", "-v", work+":/workspace", image, "sh", "-c", command)
+
+					if code != 143 || err != nil {
+						attached <- fmt.Errorf("expected exit 143, got %d: %v: %s", code, err, output.String())
+						return
+					}
+					attached <- nil
+				}()
+			} else {
+				code, err := rt.Run(nil, &output, &output, "run", "-d", "--init", "--name", name, "-e", "COOP_SUPERVISE_DESCENDANTS=1", "-e", "COOP_DESCENDANT_TIMEOUT=120", "-v", work+":/workspace", image, "sh", "-c", command)
+				if code != 0 || err != nil {
+					t.Fatalf("start signal fixture: %d, %v: %s", code, err, output.String())
+				}
 			}
 			awaitRuntimeInitMarker(t, filepath.Join(work, "ready"), "ready\n")
 			if drain {
@@ -190,6 +216,17 @@ func TestRuntimeEntrypointDescendantSupervision(t *testing.T) {
 				t.Fatalf("signal: %d, %v", code, err)
 			}
 			awaitRuntimeInitMarker(t, filepath.Join(work, "terminated"), "terminated\n")
+			if attached != nil {
+				select {
+				case err := <-attached:
+					if err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(20 * time.Second):
+					t.Fatal("Apple VM still running after termination")
+				}
+				return
+			}
 			var result strings.Builder
 			if code, err := rt.Run(nil, &result, &result, "wait", name); code != 0 || err != nil || strings.TrimSpace(result.String()) != "143" {
 				t.Fatalf("wait: %d, %v: %s", code, err, result.String())
@@ -204,6 +241,7 @@ func TestRuntimeInitReapsKilledOrphan(t *testing.T) {
 	helper := buildRuntimeInitProbe(t, rt)
 	repo := runtimeInitTestRepo(t)
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none"}
+	PrepareRuntimeState(t, rt, cfg)
 
 	var stderr strings.Builder
 	code, err := Run(cfg, rt, RunSpec{
@@ -242,10 +280,15 @@ func testRuntimeInitForwardsTerminationSignal(t *testing.T, delayedInventory boo
 		seen := quote(filepath.Join(dir, "queried"))
 		shim := filepath.Join(dir, "docker")
 		script := "#!/bin/sh\nset -eu\nif [ \"$1\" = ps ] && [ ! -f " + seen + " ]; then\n  touch " + seen + "\n  exit 0\nfi\nexec " + quote(realRuntime) + " \"$@\"\n"
+		if rt.AppleReady() {
+			shim = filepath.Join(dir, "container")
+			script = strings.Replace(script, "= ps", "= list", 1)
+			script = strings.Replace(script, "exit 0", "echo '[]'; exit 0", 1)
+		}
 		if err := os.WriteFile(shim, []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		inventory = runtime.Runtime{Name: shim}
+		inventory.Name = shim
 	}
 	helper := buildRuntimeInitProbe(t, rt)
 	repo := runtimeInitTestRepo(t)
@@ -260,6 +303,7 @@ func testRuntimeInitForwardsTerminationSignal(t *testing.T, delayedInventory boo
 		}
 	}
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none"}
+	PrepareRuntimeState(t, rt, cfg)
 	runID := fmt.Sprintf("runtime-init-%d-%d", os.Getpid(), time.Now().UnixNano())
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -421,7 +465,13 @@ func buildRuntimeEntrypointImage(t *testing.T, rt runtime.Runtime) string {
 		t.Fatal(err)
 	}
 	image := fmt.Sprintf("coop-entry-runtime-test-%d", time.Now().UnixNano())
-	t.Cleanup(func() { _, _ = rt.Run(nil, nil, nil, "image", "rm", "-f", image) })
+	t.Cleanup(func() {
+		if rt.AppleReady() {
+			_ = rt.RemoveImage(context.Background(), image)
+		} else {
+			_, _ = rt.Run(nil, nil, nil, "image", "rm", "-f", image)
+		}
+	})
 	var stdout, stderr strings.Builder
 	code, err := rt.Run(nil, &stdout, &stderr, "build", "-t", image, dir)
 	if err != nil || code != 0 {
@@ -432,6 +482,14 @@ func buildRuntimeEntrypointImage(t *testing.T, rt runtime.Runtime) string {
 
 func runtimeInitTestImageArchitecture(t *testing.T, rt runtime.Runtime) string {
 	t.Helper()
+	if rt.AppleReady() {
+		if rt.ImageID(runtimeInitTestImage) == "" {
+			if code, err := rt.Run(nil, nil, nil, "image", "pull", runtimeInitTestImage); err != nil || code != 0 {
+				t.Fatalf("pull Apple test image: %v (%d)", err, code)
+			}
+		}
+		return "arm64"
+	}
 	inspect := func() (int, string, string, error) {
 		var stdout, stderr strings.Builder
 		code, err := rt.Run(nil, &stdout, &stderr,

@@ -56,6 +56,9 @@ func sweepServiceLaunchLocks(dir string, limit int, now time.Time) (int, error) 
 		if !ok {
 			key, ok = strings.CutSuffix(name, projectLaunchLockName)
 		}
+		if !ok {
+			key, ok = strings.CutSuffix(name, servePublishLockName)
+		}
 		// A start lock is per Compose project, and every editor session has one of its own, so one
 		// that nobody holds goes after a day too: the next start of that project only makes it again.
 		start := false

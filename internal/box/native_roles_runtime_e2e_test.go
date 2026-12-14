@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
-	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
 // Codex checks the rendered user-level role directory through rejected parser canaries, and Grok
@@ -17,25 +16,8 @@ import (
 // role directory explicitly: it proves the file parses, not automatic discovery by a lead.
 // Needs the locked client image from `coop net setup`.
 func TestRuntimeNativeRolesAreCheckedByPinnedClients(t *testing.T) {
-	rt, err := runtime.Detect(os.Getenv("COOP_RUNTIME"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	ctx := t.Context()
-	docker, err := runtime.BindDocker(ctx, rt, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer docker.Close()
-	binding := networkRuntimeBinding(docker.Info(), docker.Endpoint())
-	definition, _, _, err := lockedImageDefinition(agents.ClientPlatform{OS: binding.OS, Architecture: binding.Architecture, Libc: "glibc"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	imageID, _, err := docker.Image(ctx, definition.Tag)
-	if err != nil {
-		t.Fatalf("the locked client image %s is not on this daemon; run `coop net setup` first: %v", definition.Tag, err)
-	}
+	runner, imageID, _ := lockedFixture(t)
 	for _, test := range []struct {
 		provider, model, check string
 		canaries               map[string]string // siblings the client must reject by name, proving it validates that directory
@@ -83,7 +65,7 @@ func TestRuntimeNativeRolesAreCheckedByPinnedClients(t *testing.T) {
 			// <cwd>/.<agent>/agents as project-scope roles, so a run from $HOME would keep passing for
 			// a client that had dropped the user-level root entirely — the regression this catches.
 			script := `mkdir -p /tmp/h /tmp/w && cp -R /src/. /tmp/h/ && cd /tmp/w && ` + test.check + ` 2>&1`
-			out, err := lockedClientProbe(ctx, docker, imageID, source, "/tmp/h", script)
+			out, err := lockedClientProbe(ctx, runner, imageID, source, "/tmp/h", script)
 			if err != nil {
 				t.Fatalf("native role probe: %v\n%s", err, out)
 			}

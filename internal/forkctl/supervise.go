@@ -555,7 +555,9 @@ func (c *Control) forkStop(args []string, continueHint bool) (int, error) {
 			c.settleForkRuns(name, forkspace.Workspace(repo, name))
 		}
 		if hasGeneration && (needsWorkerReap || len(stale) > 0) {
-			if err := tasks.PauseForkAssignments(repo, forkIdentity); err != nil {
+			handed, err := tasks.PauseForkAssignments(repo, forkIdentity)
+			PrintForkTaskCopiesDiffer(name, handed...)
+			if err != nil {
 				return 1, fmt.Errorf("fork %s stopped, but pausing its task assignment failed: %w", name, err)
 			}
 		}
@@ -692,7 +694,9 @@ func (c *Control) forkStop(args []string, continueHint bool) (int, error) {
 	}
 	_ = forkspace.RemoveWorkerContinue(repo, name)
 	if hasGeneration {
-		if err := tasks.PauseForkAssignments(repo, forkIdentity); err != nil {
+		handed, err := tasks.PauseForkAssignments(repo, forkIdentity)
+		PrintForkTaskCopiesDiffer(name, handed...)
+		if err != nil {
 			return 1, fmt.Errorf("fork %s worker and box stopped, but pausing its task assignment failed: %w", name, err)
 		}
 	}

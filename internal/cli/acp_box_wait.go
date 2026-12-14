@@ -422,8 +422,9 @@ func (w *acpBoxWait) refresh(ctx context.Context) error {
 	err := w.check(ctx)
 	var required *box.ProjectBuildRequired
 	var services *box.ServicesNeedRules
+	var files *box.ServiceFilesMissing
 	var busy *box.ServiceLaunchBusy
-	if err != nil && !errors.As(err, &required) && !errors.As(err, &services) && !errors.As(err, &busy) && acpHeldAnswer(err) == nil && !errors.Is(err, box.ErrProjectNotAdmitted) {
+	if err != nil && !errors.As(err, &required) && !errors.As(err, &services) && !errors.As(err, &files) && !errors.As(err, &busy) && acpHeldAnswer(err) == nil && !errors.Is(err, box.ErrProjectNotAdmitted) {
 		w.mu.Lock()
 		w.checked, w.seen = w.now(), stamp // not again until something changes: it costs a large project a second
 		w.mu.Unlock()
@@ -540,6 +541,7 @@ func acpBoxWaitText(blocked error, required *box.ProjectBuildRequired, failed bo
 	var broken *box.BrokenProjectFile
 	var pending *networkstate.PendingApproval
 	var services *box.ServicesNeedRules
+	var files *box.ServiceFilesMissing
 	var busy *box.ServiceLaunchBusy
 	switch {
 	case blocked == nil:
@@ -579,6 +581,11 @@ func acpBoxWaitText(blocked error, required *box.ProjectBuildRequired, failed bo
 			Command: required.BuildCommand(), Purpose: "in this project, on the host"})
 	case errors.As(blocked, &services):
 		return acpServicesWaitText(services, waits)
+	case errors.As(blocked, &files):
+		// The session's change stamp (box.EditorBoxStamp) does not cover these files, so the wait ends
+		// at the next whole check (acpBoxWaitRecheck) after they exist.
+		return acpctl.ProblemText(acpctl.Problem{Title: "This project's services need files that do not exist.",
+			Detail: strings.Join(files.Rows(), " ") + " " + files.Create() + ". " + waits})
 	default: // refresh lets nothing else through, and only Coop's own words may reach a thread
 		return acpctl.ProblemText(acpctl.Problem{Title: acpBoxNotStarting, Detail: "The reason is in the agent log. " + waits})
 	}

@@ -2345,6 +2345,19 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
             let (project_r, name_r, agent) = (project.name.clone(), f.name.clone(), f.agent.clone());
             d.child(if busy { idle_button("fork-restart", "Restart loop", "Another command is running. Wait for it to finish.") } else { button("fork-restart", "Restart loop", true).tooltip(tip("The agent works through the fork's tasks again in the background.")).on_click(cx.listener(move |this, _, _, cx| this.restart_fork(&project_r, &name_r, &agent, cx))) })
         })
+        // A fork whose reviewed commits conflict with the project branch: its own agent rebases
+        // it. An isolated fork cannot rebase, so it gets no such button.
+        .when(f.state == "conflict" && !f.isolated && !f.running && !f.detached, |d| {
+            let (project_r, name_r, agent) = (project.name.clone(), f.name.clone(), f.agent.clone());
+            let starts = "Starts the fork's own agent in the background.";
+            let says = format!("{starts} It rebases the fork onto {into}, runs the checks, and the result is reviewed again.");
+            d.child(match busy {
+                true => idle_button("fork-rebase", "Rebase the fork", "Another command is running. Wait for it to finish."),
+                false => button("fork-rebase", "Rebase the fork", true)
+                    .tooltip(tip(says))
+                    .on_click(cx.listener(move |this, _, _, cx| this.restart_fork(&project_r, &name_r, &agent, cx))),
+            })
+        })
         .when(!broken, |d| {
             d.child(match held("merge") {
                 Some(why) => idle_button("fork-merge", "Merge", why).into_any_element(),
@@ -2665,6 +2678,16 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                                 .gap(px(12.))
                                 .child(mono(sha.chars().take(8).collect::<String>()).flex_none().text_color(theme::muted()))
                                 .child(div().min_w_0().truncate().text_color(theme::text()).child(subject.clone()))
+                        })),
+                    ))
+                })
+                .when(!r.reviewed.is_empty(), |d| {
+                    d.child(block(
+                        "Reviewed commit",
+                        None,
+                        div().flex().flex_col().gap(px(5.)).children(r.reviewed.iter().map(|line| match line.strip_prefix("- ") {
+                            Some(check) => mono(check.to_string()).pl(px(13.)).text_color(theme::muted()),
+                            None => div().text_color(theme::body()).child(line.clone()),
                         })),
                     ))
                 })

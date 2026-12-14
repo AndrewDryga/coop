@@ -177,8 +177,8 @@ func writeReviewBlockDecision(dir, id, title string, rounds, others int) error {
 			"Fix the underlying issue, then unblock the task.",
 			"Split or redefine the task, then unblock it.",
 		},
-		Recommendation: "Read the review's reopen notes in this task's log.md, fix the underlying " +
-			fmt.Sprintf("issue (or split/redefine the task), then `coop tasks unblock %s`.", id),
+		Recommendation: "A. Read the review's reopen notes in this task's log.md and fix the underlying " +
+			fmt.Sprintf("issue, or choose B when the task itself needs to be split or redefined. Then `coop tasks unblock %s`.", id),
 	})
 	return err
 }

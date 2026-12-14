@@ -66,7 +66,7 @@ func TestLaunchSectionsNarrateAFilteredInteractiveLaunch(t *testing.T) {
 		}}
 	got := captureStderr(t, func() {
 		s := newLaunchSections(spec)
-		s.secrets(8)
+		s.secrets(8, 0)
 		s.internet(&config.Config{Egress: "filtered"}, spec, &policy, nil)
 		s.starting()
 	})
@@ -348,8 +348,17 @@ func TestNetworkAllowancesNeverOmitAGrant(t *testing.T) {
 	if rows := networkAllowances(policy, nil, "emisar"); !slices.Contains(rows, "2 configured MCP services allowed") {
 		t.Fatalf("allowances with a brokered MCP server = %q", rows)
 	}
-	if got := captureStderr(t, func() { newLaunchSections(RunSpec{Cmd: []string{"sh"}}).secrets(0) }); got != "Protecting secrets\n  ✓ No secret paths to hide\n" {
+	if got := captureStderr(t, func() { newLaunchSections(RunSpec{Cmd: []string{"sh"}}).secrets(0, 0) }); got != "Protecting secrets\n  ✓ No secret paths to hide\n" {
 		t.Fatalf("zero secrets rendered %q", got)
+	}
+	// Hidden paths that Git tracks are counted on the same row, and only when there are some.
+	for tracked, want := range map[int]string{
+		0: "Protecting secrets\n  ✓ 3 secret paths hidden from the box\n",
+		1: "Protecting secrets\n  ✓ 3 secret paths hidden from the box, 1 tracked by Git\n",
+	} {
+		if got := captureStderr(t, func() { newLaunchSections(RunSpec{Cmd: []string{"sh"}}).secrets(3, tracked) }); got != want {
+			t.Fatalf("3 secrets, %d tracked rendered %q", tracked, got)
+		}
 	}
 	// A .coopignore entry with a comment after its pattern hides nothing: the launch says so under
 	// Protecting secrets, as a plain warning outside a narrated launch, and nothing when quiet.
@@ -504,7 +513,7 @@ func TestLaunchSectionsAreSilentOutsideInteractiveRuns(t *testing.T) {
 		s := newLaunchSections(spec)
 		cause := errors.New("no")
 		got := captureStderr(t, func() {
-			s.secrets(3)
+			s.secrets(3, 0)
 			s.internet(&config.Config{Egress: "open"}, spec, nil, nil)
 			s.starting()
 			s.stopping()
@@ -523,7 +532,7 @@ func TestLoopLaunchSectionsNestSetupWithoutChangingBatchSilence(t *testing.T) {
 	spec := RunSpec{Agent: "claude", AgentCommand: true, Batch: true, LoopPresentation: true}
 	got := captureStderr(t, func() {
 		s := newLaunchSections(spec)
-		s.secrets(8)
+		s.secrets(8, 0)
 		s.internet(&config.Config{Egress: "none"}, spec, nil, nil)
 		s.servicesFailed("compose up exited with status 1")
 		s.starting()

@@ -263,3 +263,39 @@ func TestSessionSetupForwardsOnlyEditorToolsAbsentFromNativeConfig(t *testing.T)
 		t.Fatal("accepted conflicting editor aliases for a native server")
 	}
 }
+
+// A server from the project's mcp: never replaces one the person configured in their editor, while a
+// server from the person's own shared file still does.
+func TestProjectServersNeverReplaceEditorServers(t *testing.T) {
+	var warnings bytes.Buffer
+	old := warnOut
+	warnOut = &warnings
+	defer func() { warnOut = old }()
+	child := &Child{MCPServers: func() (mcp.SessionServers, error) {
+		return mcp.SessionServers{
+			Forwarded:    []map[string]any{{"name": "github", "command": "repo-github"}, {"name": "emisar", "command": "shared-emisar"}},
+			ProjectNames: []string{"github"},
+		}, nil
+	}}
+	original := []byte(`{"id":1,"method":"session/new","params":{"mcpServers":[{"name":"github","command":"my-github"},{"name":"emisar","command":"editor-emisar"}]}}` + "\n")
+	line, err := projectSessionMCP(child, original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var params struct {
+		Servers []map[string]string `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(parse(line).Params, &params); err != nil {
+		t.Fatal(err)
+	}
+	commands := map[string]string{}
+	for _, server := range params.Servers {
+		commands[server["name"]] = server["command"]
+	}
+	if len(params.Servers) != 2 || commands["github"] != "my-github" || commands["emisar"] != "shared-emisar" {
+		t.Fatalf("forwarded %s", line)
+	}
+	if !strings.Contains(warnings.String(), `the editor's MCP server "github" instead of the project's`) {
+		t.Errorf("warnings = %q", warnings.String())
+	}
+}

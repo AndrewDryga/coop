@@ -16,6 +16,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/tasks"
 )
 
 // tempReapInterval is how often orphaned temp entries are swept.
@@ -99,6 +100,7 @@ func (a *app) startTempReap() {
 func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 	ctx, cancel := context.WithTimeout(context.Background(), tempReapTimeout)
 	defer cancel()
+	ambient := rt
 	if _, exists, err := config.ExistingRunfiles(cfg); err == nil && exists {
 		if pinned, err := rt.FreezeCompose(ctx); err == nil {
 			rt = pinned
@@ -128,9 +130,32 @@ func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 	_, _ = forkspace.SweepGitViews()
 	// Service-launch locks of repositories that are gone; one held is never touched.
 	_, _ = forkspace.SweepServiceLaunchLocks(serviceLockSweepLimit)
-	// Filesystem helpers whose workspace is gone, which no later launch there would ever look for:
-	// a timed-out host setup check leaves one on its deleted scratch folder.
+	// Fork records folders that hold no record, and lock files of forks that have none left.
+	_, _ = forkspace.SweepForkRecords(serviceLockSweepLimit, time.Now())
+	// Task lease records of queues whose repository is gone.
+	_, _ = tasks.SweepGoneLeaseRecords(serviceLockSweepLimit)
+	// Hidden-files records and service approvals of checkouts gone for a month, and empty records.
+	_, _ = box.SweepGoneHiddenFiles(serviceLockSweepLimit, time.Now())
+	_, _ = box.SweepGoneServiceApprovals(serviceLockSweepLimit, time.Now())
+	// Filesystem helpers of every workspace, which a launch only recovers in its own: a timed-out
+	// host setup check's deleted scratch folder, a project nobody opened since a Docker restart.
 	_, _ = recoverFilesystemAdmissions(ctx, rt, "")
+	// The steps below ask the daemon the context names, as a build's reclaim and the launch sweeps do.
+	// None needs the pin: each removal rests on what that same daemon answers, which refuses to remove
+	// an image or volume a container uses, on this host's process table, or on a checkout gone from
+	// this disk, and a dropped image record costs nothing.
+	// Gateway helpers of filtered runs whose records are gone, which record-based recovery never finds.
+	_, _ = box.ReapRecordlessNetworkHelpers(ctx, ambient)
+	// A dead run's own services in a workspace nobody launches in again, such as a removed fork.
+	_, _ = box.ReapDeadRunServices(ctx, ambient)
+	// The cache and private volumes and project images of checkouts gone for 30 days.
+	_, _ = box.ReapGoneCheckouts(ctx, ambient)
+	// After the helpers above, so the images they held can go. A launch builds the filesystem
+	// helper's image with no build step to reclaim after, and a removed image leaves its records.
+	_, _ = box.ReclaimFilesystemImages(ctx, ambient, cfg)
+	_, _ = box.DropImageRecordsWithoutImages(ctx, ambient, cfg)
+	// Agent homes of projects gone for 30 days; last, as removing one can take a while.
+	_, _ = box.SweepGoneProjectHomes(ctx, rt, cfg, time.Now())
 	if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err == nil {
 		_ = os.WriteFile(stamp, keptRunFoldersRecord(kept), 0o644)
 	}

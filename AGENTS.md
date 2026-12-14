@@ -100,6 +100,8 @@ churn.
   resumable scratch work (including temporary worktrees and patches) in `tmp/`; it follows todo,
   in-progress, and blocked moves, then Coop removes it when the task reaches done. Promote evidence
   worth retaining to `artifacts/` before completion; artifacts remain with the archived task.
+  A task folder cannot hold symbolic links: create virtual environments, node_modules and similar
+  link-heavy trees under /tmp, not the task's tmp/.
 - `tmp/attachments/` — directly under `.agent/`, not a task's `tmp/`: the files a person hands to an
   agent with a message, such as a screenshot or a log. The message names each one by its path from
   the checkout's folder, so read it there. They are not part of the work: never commit one, and copy

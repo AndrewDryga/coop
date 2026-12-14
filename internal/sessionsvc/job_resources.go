@@ -18,7 +18,7 @@ func AdmitJobResources(cfg *config.Config, rt runtime.Runtime, requested workerp
 	if cfg == nil || !requested.Valid() {
 		return nil, errors.New("controller job has invalid resource limits")
 	}
-	if !rt.SupportsRunLimits() {
+	if !rt.SupportsRunLimits() && !rt.AppleReady() {
 		return nil, errors.New("worker runtime cannot enforce controller job resource limits")
 	}
 	if cfg.CPUs != "" {

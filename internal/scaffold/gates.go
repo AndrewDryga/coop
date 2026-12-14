@@ -1,7 +1,9 @@
 package scaffold
 
 import (
+	"bytes"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,6 +13,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/AndrewDryga/coop/internal/project"
 )
 
 // GateLangs is the ordered set of stacks coop can scaffold a commit format gate for. It's
@@ -23,16 +27,17 @@ var GateLangs = []string{"go", "terraform", "elixir", "rust"}
 // toolchains, so each also names the asdf tools that install it.
 var knownStacks = []struct {
 	lang    string
-	name    string                   // the language as coop init names it
-	markers []string                 // files at the repo root that imply this stack
-	tools   []string                 // .tool-versions tool names (lowercased)
-	pins    []string                 // the asdf tools that install it, in install order
-	version func(repo string) string // the version the repository names for its one pin, or ""
+	name    string                             // the language as coop init names it
+	markers []string                           // files at the repo root that imply this stack
+	tools   []string                           // .tool-versions tool names (lowercased)
+	pins    []string                           // the asdf tools that install it, in install order
+	version func(repo string) (string, string) // the version the repository names for its one pin and where, or ""
+	probe   []string                           // the fixed command that prints the toolchain's version (toolprobe.go)
 }{
-	{"go", "Go", []string{"go.mod"}, []string{"go", "golang"}, []string{"golang"}, goVersion},
-	{"terraform", "Terraform", nil, []string{"terraform", "opentofu", "tofu"}, []string{"terraform"}, nil},
-	{"elixir", "Elixir", []string{"mix.exs"}, []string{"elixir"}, []string{"erlang", "elixir"}, nil},
-	{"rust", "Rust", []string{"Cargo.toml"}, []string{"rust"}, []string{"rust"}, nil},
+	{"go", "Go", []string{"go.mod"}, []string{"go", "golang"}, []string{"golang"}, goVersion, []string{"go", "version"}},
+	{"terraform", "Terraform", nil, []string{"terraform", "opentofu", "tofu"}, []string{"terraform"}, nil, []string{"terraform", "version"}},
+	{"elixir", "Elixir", []string{"mix.exs"}, []string{"elixir"}, []string{"erlang", "elixir"}, nil, []string{"mix", "--version"}},
+	{"rust", "Rust", []string{"Cargo.toml"}, []string{"rust"}, []string{"rust"}, nil, []string{"cargo", "--version"}},
 }
 
 // otherLanguages are the languages setup recognizes and writes no commit format check for. A
@@ -48,13 +53,14 @@ var otherLanguages = []struct {
 	tools   []string                   // .tool-versions tool names that already pin it
 	pins    func(repo string) []string // the asdf tools that install it; nil when the box has it
 	version func(repo string) string   // the version the repository names for its first pin, or ""
+	probe   []string                   // the fixed command that prints the toolchain's version (toolprobe.go)
 }{
-	{"javascript", "JavaScript", []string{"package.json"}, nil, []string{"nodejs"}, nil, nil},
-	{"python", "Python", []string{"pyproject.toml", "requirements.txt", "setup.py", "Pipfile"}, nil, []string{"python"}, pin("python"), versionFile(".python-version", "")},
-	{"ruby", "Ruby", []string{"Gemfile"}, nil, []string{"ruby"}, pin("ruby"), versionFile(".ruby-version", "ruby-")},
-	{"java", "Java", []string{"pom.xml", "build.gradle", "build.gradle.kts"}, nil, []string{"java"}, javaPins, nil},
-	{"php", "PHP", []string{"composer.json"}, nil, []string{"php"}, pin("php"), nil},
-	{"dotnet", ".NET", []string{"global.json"}, []string{"*.sln", "*.csproj", "*.fsproj"}, []string{"dotnet", "dotnet-core"}, pin("dotnet"), dotnetVersion},
+	{"javascript", "JavaScript", []string{"package.json"}, nil, []string{"nodejs"}, nil, nil, []string{"node", "--version"}},
+	{"python", "Python", []string{"pyproject.toml", "requirements.txt", "setup.py", "Pipfile"}, nil, []string{"python"}, pin("python"), versionFile(".python-version", ""), []string{"python3", "--version"}},
+	{"ruby", "Ruby", []string{"Gemfile"}, nil, []string{"ruby"}, pin("ruby"), versionFile(".ruby-version", "ruby-"), []string{"ruby", "--version"}},
+	{"java", "Java", []string{"pom.xml", "build.gradle", "build.gradle.kts"}, nil, []string{"java"}, javaPins, nil, []string{"java", "-version"}},
+	{"php", "PHP", []string{"composer.json"}, nil, []string{"php"}, pin("php"), nil, []string{"php", "--version"}},
+	{"dotnet", ".NET", []string{"global.json"}, []string{"*.sln", "*.csproj", "*.fsproj"}, []string{"dotnet", "dotnet-core"}, pin("dotnet"), dotnetVersion, []string{"dotnet", "--version"}},
 }
 
 func pin(tools ...string) func(string) []string {
@@ -68,6 +74,112 @@ func javaPins(repo string) []string {
 		return []string{"java", "maven"}
 	}
 	return []string{"java"}
+}
+
+// javaMajor is the Java major version the project's build files declare, and the files that
+// declare one. It is a requirement and not a pin: asdf installs a distribution and a patch
+// release, which no build file names. The files are read and never run, so a version a property
+// reference or a variable computes is not known, and neither is one two declarations disagree on:
+// then major is "" and files still names where the declarations are.
+func javaMajor(repo string) (major string, files []string) {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return "", nil
+	}
+	defer root.Close()
+	known := true
+	for _, name := range []string{"pom.xml", "build.gradle", "build.gradle.kts"} {
+		data, err := readRegular(root, name, name)
+		if err != nil {
+			continue
+		}
+		declared := gradleJava(string(data))
+		if name == "pom.xml" {
+			declared = mavenJava(data)
+		}
+		if len(declared) == 0 {
+			continue
+		}
+		files = append(files, name)
+		for _, value := range declared {
+			switch m := javaRelease.FindStringSubmatch(value); {
+			case m == nil:
+				known = false
+			case major == "":
+				major = m[1]
+			case m[1] != major:
+				known = false
+			}
+		}
+	}
+	if !known {
+		major = ""
+	}
+	return major, files
+}
+
+// javaRelease is a Java major version as build files write it: 17, or 1.8 for Java 8.
+var javaRelease = regexp.MustCompile(`^(?:1\.)?([1-9][0-9]?)$`)
+
+// mavenJava lists the values of the properties that set a Maven build's Java version, in the
+// project and in its profiles. A pom.xml that is not XML declares nothing.
+func mavenJava(data []byte) []string {
+	type properties struct {
+		Java    []string `xml:"java.version"`
+		Release []string `xml:"maven.compiler.release"`
+		Source  []string `xml:"maven.compiler.source"`
+		Target  []string `xml:"maven.compiler.target"`
+	}
+	var pom struct {
+		Properties properties   `xml:"properties"`
+		Profiles   []properties `xml:"profiles>profile>properties"`
+	}
+	if xml.Unmarshal(data, &pom) != nil {
+		return nil
+	}
+	var out []string
+	for _, p := range append([]properties{pom.Properties}, pom.Profiles...) {
+		for _, value := range slices.Concat(p.Java, p.Release, p.Source, p.Target) {
+			out = append(out, strings.TrimSpace(value))
+		}
+	}
+	return out
+}
+
+var (
+	gradleComment   = regexp.MustCompile(`(?s)/\*.*?\*/|//[^\n]*`)
+	gradleToolchain = regexp.MustCompile(`JavaLanguageVersion\.of\(([^)\n]*)\)`)
+	gradleSource    = regexp.MustCompile(`\bsourceCompatibility\b[ \t]*=?[ \t]*([^\n;}]*)`)
+)
+
+// gradleJava lists what a Gradle build script writes as its Java version: the toolchain's
+// JavaLanguageVersion.of(17) and sourceCompatibility, as a number, a quoted number or
+// JavaVersion.VERSION_17. Anything else comes back as written, which is not a release.
+func gradleJava(script string) []string {
+	script = gradleComment.ReplaceAllString(script, "")
+	var out []string
+	for _, m := range gradleToolchain.FindAllStringSubmatch(script, -1) {
+		out = append(out, unquote(m[1]))
+	}
+	for _, m := range gradleSource.FindAllStringSubmatch(script, -1) {
+		value := unquote(m[1])
+		if enum, ok := strings.CutPrefix(value, "JavaVersion.VERSION_"); ok {
+			value = strings.ReplaceAll(enum, "_", ".")
+		}
+		out = append(out, value)
+	}
+	return out
+}
+
+// unquote drops the spaces around a value and one pair of quotes.
+func unquote(value string) string {
+	value = strings.TrimSpace(value)
+	for _, q := range []string{`"`, `'`} {
+		if len(value) >= 2 && strings.HasPrefix(value, q) && strings.HasSuffix(value, q) {
+			return value[1 : len(value)-1]
+		}
+	}
+	return value
 }
 
 func regularFile(repo, name string) bool {
@@ -147,7 +259,23 @@ func DetectLanguages(repo string) []string {
 type Toolchain struct {
 	Name string   // "Go"
 	Pins []string // "golang 1.26.5", or "<version>" where the repository names none
+	// Source is where a Go version comes from: GoDirective or ToolchainDirective. It is "" for
+	// every other language and for a go.mod that names no version.
+	Source string
+	// Major is the Java major version the project's build files declare, such as "17", when every
+	// declaration is a plain number and they agree. MajorFiles are the build files that declare
+	// one. With MajorFiles and no Major, the declarations differ or are computed.
+	Major      string
+	MajorFiles []string
 }
+
+// The go.mod lines a Go version comes from. The go directive is the oldest release the module
+// supports, so files and tests with a newer build constraint are left out on it. The toolchain
+// directive is the release the project chose to build with.
+const (
+	GoDirective        = "go_directive"
+	ToolchainDirective = "toolchain_directive"
+)
 
 // Toolchains are the toolchains langs and the repo's other languages need that Coop's default box
 // lacks and .tool-versions does not pin, in GateLangs order and then otherLanguages order. On that box agents cannot build those languages, and the commit
@@ -155,6 +283,11 @@ type Toolchain struct {
 func Toolchains(repo string, langs []string) []Toolchain {
 	// An unreadable .tool-versions pins nothing; init refuses it before getting here.
 	pinned, _ := toolVersions(repo)
+	return toolchainsLacking(repo, langs, pinned)
+}
+
+// toolchainsLacking is Toolchains for a .tool-versions that pins the tools in pinned.
+func toolchainsLacking(repo string, langs []string, pinned map[string]bool) []Toolchain {
 	var out []Toolchain
 	for _, st := range knownStacks {
 		if !slices.Contains(langs, st.lang) || slices.ContainsFunc(st.tools, func(t string) bool { return pinned[t] }) {
@@ -164,7 +297,7 @@ func Toolchains(repo string, langs []string) []Toolchain {
 		for _, tool := range st.pins {
 			version := ""
 			if st.version != nil && len(st.pins) == 1 {
-				version = st.version(repo)
+				version, tc.Source = st.version(repo)
 			}
 			if version == "" {
 				version = "<version>"
@@ -178,6 +311,9 @@ func Toolchains(repo string, langs []string) []Toolchain {
 			continue
 		}
 		tc := Toolchain{Name: l.name}
+		if l.lang == "java" {
+			tc.Major, tc.MajorFiles = javaMajor(repo)
+		}
 		for i, tool := range l.pins(repo) {
 			version := "<version>"
 			if l.version != nil && i == 0 {
@@ -193,13 +329,18 @@ func Toolchains(repo string, langs []string) []Toolchain {
 }
 
 // PinTools adds pins, lines such as "golang 1.26.5", to the project's .tool-versions, creating
-// the file when there is none. The write stays inside repo.
+// the file when there is none. The write stays inside repo. A linked .tool-versions is refused:
+// the write would change the link's target, a file the project did not name, and Git holds the
+// link, so no commit of .tool-versions would carry the pins.
 func PinTools(repo string, pins []string) error {
 	root, err := os.OpenRoot(repo)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
+	if linked(root, ".tool-versions") {
+		return linkedFile{".tool-versions"}
+	}
 	old, err := readRegular(root, ".tool-versions", ".tool-versions")
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -212,6 +353,13 @@ func PinTools(repo string, pins []string) error {
 	if err != nil {
 		return err
 	}
+	// os.Root follows a link that stays inside it, so a link put there since the check above is
+	// found by comparing the opened file with the named entry, before anything is written.
+	info, err := file.Stat()
+	if named, statErr := root.Lstat(".tool-versions"); err != nil || statErr != nil || !os.SameFile(info, named) {
+		file.Close()
+		return linkedFile{".tool-versions"}
+	}
 	if _, err := file.WriteString(text); err != nil {
 		file.Close()
 		return err
@@ -219,18 +367,112 @@ func PinTools(repo string, pins []string) error {
 	return file.Close()
 }
 
-// goVersion is the Go release go.mod names, the way asdf installs it: its toolchain line, else
-// its go line. Go 1.21 and later number every release x.y.z, so a bare "go 1.26" there means
-// 1.26.0. A box can write go.mod, so anything but plain digits and dots names nothing.
-func goVersion(repo string) string {
+// ToolVersionsLinked reports whether the project's .tool-versions is a link, which PinTools
+// refuses to write through.
+func ToolVersionsLinked(repo string) bool {
 	root, err := os.OpenRoot(repo)
 	if err != nil {
-		return ""
+		return false
+	}
+	defer root.Close()
+	return linked(root, ".tool-versions")
+}
+
+func linked(root *os.Root, name string) bool {
+	info, err := root.Lstat(name)
+	return err == nil && info.Mode()&os.ModeSymlink != 0
+}
+
+// linkedFile refuses a link where coop would add to a project's file. It answers
+// errors.Is(err, ErrNotRegular), so coop init gives the remedy it gives any entry in the way.
+type linkedFile struct{ file string }
+
+func (e linkedFile) Error() string        { return e.file + " is a link, and Coop edits only a regular file" }
+func (e linkedFile) Is(target error) bool { return target == ErrNotRegular }
+
+// BoxCopiesToolVersions reports whether the project's box Dockerfile has a COPY or ADD line that
+// names .tool-versions as a source, as the Dockerfile setup writes does. A build of that image
+// fails in a checkout that lacks the file.
+func BoxCopiesToolVersions(repo string) bool {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	rel := project.DockerfilePath(repo)
+	data, err := readRegular(root, filepath.FromSlash(rel), rel)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 3 || (!strings.EqualFold(f[0], "COPY") && !strings.EqualFold(f[0], "ADD")) {
+			continue
+		}
+		// The last field is where the file goes in the image.
+		if sources := f[1 : len(f)-1]; slices.Contains(sources, ".tool-versions") || slices.Contains(sources, "./.tool-versions") {
+			return true
+		}
+	}
+	return false
+}
+
+// maxSetupPins bounds how many last lines of .tool-versions SetupPinnedTools reads as pins. Setup
+// adds at most two lines for a language.
+const maxSetupPins = 32
+
+// SetupPinnedTools reports whether the project's .tool-versions ends with exactly the lines
+// PinTools adds for the lines before them. It is how a later command knows that setup wrote to a
+// file the project owns, read from the file and never from a record of a run. committed is the
+// file in the last commit, and tracked whether that commit has it: when it does, the lines before
+// the pins must be that file, so an edit a person made is not read as setup's.
+func SetupPinnedTools(repo string, langs []string, committed []byte, tracked bool) bool {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	// PinTools refuses a link, and Git holds the link, never the file it names.
+	if info, err := root.Lstat(".tool-versions"); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	now, err := readRegular(root, ".tool-versions", ".tool-versions")
+	if err != nil || !bytes.HasSuffix(now, []byte("\n")) {
+		return false
+	}
+	lines := strings.SplitAfter(string(now), "\n")
+	lines = lines[:len(lines)-1] // SplitAfter ends with "" after the last line end
+	for added := 1; added <= min(len(lines), maxSetupPins); added++ {
+		before := strings.Join(lines[:len(lines)-added], "")
+		// PinTools ends a last line that has no line end before it adds its own.
+		if tracked && before != string(committed) && before != string(committed)+"\n" {
+			continue
+		}
+		var pins []string
+		for _, tc := range toolchainsLacking(repo, langs, parseToolVersions([]byte(before))) {
+			pins = append(pins, tc.Pins...)
+		}
+		if len(pins) == added && strings.Join(pins, "\n")+"\n" == strings.Join(lines[len(lines)-added:], "") &&
+			!strings.Contains(strings.Join(pins, ""), "<version>") {
+			return true
+		}
+	}
+	return false
+}
+
+// goVersion is the Go release go.mod names, the way asdf installs it, and the line it is from:
+// its toolchain line, else its go line. Go 1.21 and later number every release x.y.z, so a bare
+// "go 1.26" there means 1.26.0. A box can write go.mod, so anything but plain digits and dots
+// names nothing.
+func goVersion(repo string) (version, source string) {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return "", ""
 	}
 	defer root.Close()
 	data, err := readRegular(root, "go.mod", "go.mod")
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	var goLine, toolchain string
 	for _, line := range strings.Split(string(data), "\n") {
@@ -242,17 +484,17 @@ func goVersion(repo string) string {
 		}
 	}
 	if goRelease.MatchString(toolchain) {
-		return toolchain
+		return toolchain, ToolchainDirective
 	}
 	if !goRelease.MatchString(goLine) {
-		return ""
+		return "", ""
 	}
 	if parts := strings.Split(goLine, "."); len(parts) == 2 {
 		if minor, err := strconv.Atoi(parts[1]); err == nil && parts[0] == "1" && minor >= 21 {
-			return goLine + ".0"
+			return goLine + ".0", GoDirective
 		}
 	}
-	return goLine
+	return goLine, GoDirective
 }
 
 // goRelease is a Go release number as go.mod and asdf write it: 1.26 or 1.26.5.

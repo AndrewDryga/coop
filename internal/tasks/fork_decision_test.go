@@ -332,7 +332,7 @@ func TestForkStopCarriesAQuestionTheForkJustParked(t *testing.T) {
 	}
 	stop := func() {
 		t.Helper()
-		if err := PauseForkAssignments(repo, assignment.Owner.Fork); err != nil {
+		if _, err := PauseForkAssignments(repo, assignment.Owner.Fork); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -423,7 +423,7 @@ func assertAnsweredTaskUntouched(t *testing.T, root, answered string) {
 // accepting that copy wrote the box's decision.md over the person's answer before it refused todo.
 func TestForkStopLeavesATaskAnsweredWhileStoppedAlone(t *testing.T) {
 	repo, root, assignment, answered := answeredWhileStopped(t, "decision-answered")
-	if err := PauseForkAssignments(repo, assignment.Owner.Fork); err != nil {
+	if _, err := PauseForkAssignments(repo, assignment.Owner.Fork); err != nil {
 		t.Fatalf("stop over an answered task = %v", err)
 	}
 	assertAnsweredTaskUntouched(t, root, answered)

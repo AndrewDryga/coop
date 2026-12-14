@@ -115,7 +115,9 @@ func (a *app) forkRework(args []string) (int, error) {
 		if status, ok, err := tasks.ReadForkCandidateRoundStatus(repo, identity); err == nil && ok {
 			round = status.CurrentRound
 		}
-		sent, err = tasks.RequestForkCandidateChanges(repo, identity, req.feedback, req.only, time.Now())
+		var reopened []tasks.ProjectionResult
+		sent, reopened, err = tasks.RequestForkCandidateChanges(repo, identity, req.feedback, req.only, time.Now())
+		printForkTaskCopiesDiffer(name, reopened...)
 		if err != nil && len(sent) == 0 {
 			return refuse(ui.SafeInline(err.Error()) + ".")
 		}
@@ -268,6 +270,7 @@ func (a *app) newForkReworkTask(repo string, identity forkspace.Identity, feedba
 			Provider: "coop", Target: "coop fork rework",
 		},
 	}, repo, feedback, time.Now())
+	printForkTaskCopiesDiffer(identity.Name, assignment.TaskCopiesDiffer...)
 	if err != nil {
 		return tasks.ForkFeedback{}, err
 	}

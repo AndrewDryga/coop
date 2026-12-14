@@ -840,6 +840,86 @@ func TestDelegateWrapperStopsFallbackFromDirtyBaseline(t *testing.T) {
 	}
 }
 
+// A box that hides a tracked file shows it as modified, and in some boxes the file cannot be read.
+// The fallback checks leave out exactly the paths Coop names, and still stop on another dirty file,
+// on a status that fails, and on a file the snapshot cannot read.
+func TestDelegateWrapperFallbackLeavesOutOnlyTheHiddenTrackedPaths(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads a file with no permissions")
+	}
+	prepare := func(t *testing.T, names ...string) (*delegateHarness, string) {
+		h := newDelegateHarness(t)
+		calls := filepath.Join(h.dir, "calls")
+		for _, name := range names {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(h.repo, name)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(h.repo, name), []byte("token=1\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, cmd := range [][]string{{"git", "add", "-A"}, {"git", "commit", "-qm", "track the private files"}} {
+			c := exec.Command(cmd[0], cmd[1:]...)
+			c.Dir, c.Env = h.repo, h.env
+			if out, err := c.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %v\n%s", cmd, err, out)
+			}
+		}
+		// As in a box that denies the hidden files: nothing can read them.
+		for _, name := range names {
+			file := filepath.Join(h.repo, name)
+			if err := os.Chmod(file, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(file, 0o644) })
+		}
+		h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex antigravity")
+		h.stub("codex", "echo codex >>"+calls+"; echo 'rate limit exceeded' >&2; exit 6")
+		h.stub("antigravity", "echo antigravity >>"+calls)
+		return h, calls
+	}
+	stopped := func(t *testing.T, what string, h *delegateHarness, calls string) {
+		t.Helper()
+		out, code := h.run("fast", "task")
+		if got, _ := os.ReadFile(calls); code != 6 || string(got) != "codex\n" || strings.Contains(out, "trying fallback") {
+			t.Fatalf("%s = (exit %d, calls %q), want the fallback stopped:\n%s", what, code, got, out)
+		}
+	}
+	const hidden = "COOP_HIDDEN_TRACKED=.npmrc\nconfig/local.env"
+
+	h, calls := prepare(t, ".npmrc", "config/local.env")
+	stopped(t, "without the list", h, calls)
+
+	h, calls = prepare(t, ".npmrc", "config/local.env")
+	h.env = append(h.env, hidden)
+	out, code := h.run("fast", "task")
+	if got, _ := os.ReadFile(calls); code != 0 || string(got) != "codex\nantigravity\n" {
+		t.Fatalf("with the hidden paths named = (exit %d, calls %q), want the fallback:\n%s", code, got, out)
+	}
+
+	h, calls = prepare(t, ".npmrc", "config/local.env")
+	h.env = append(h.env, hidden)
+	if err := os.WriteFile(filepath.Join(h.repo, "existing.txt"), []byte("dirty"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stopped(t, "another dirty file", h, calls)
+
+	h, calls = prepare(t, ".npmrc", "config/local.env")
+	h.env = append(h.env, "COOP_HIDDEN_TRACKED=.npmrc")
+	stopped(t, "a path the list does not name", h, calls)
+
+	// The delegate breaks the index, so the status after it fails.
+	h, calls = prepare(t, ".npmrc", "config/local.env")
+	h.env = append(h.env, hidden)
+	h.stub("codex", "echo codex >>"+calls+"; printf broken > .git/index; echo 'rate limit exceeded' >&2; exit 6")
+	stopped(t, "a failed status", h, calls)
+
+	// tar would read this name as a pattern, so the snapshot keeps the file and cannot read it.
+	h, calls = prepare(t, "config/[local].env")
+	h.env = append(h.env, "COOP_HIDDEN_TRACKED=config/[local].env")
+	stopped(t, "a hidden name that is a tar pattern", h, calls)
+}
+
 func TestDelegateWrapperFallbackDecisionMatrix(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

@@ -240,6 +240,16 @@ func pinAppleImage(ctx context.Context, rt runtime.Runtime, spec *RunSpec, launc
 		return nil, errors.New("the approved image changed after preflight")
 	}
 	alias := "coop-apple-run:" + launch
+	remove, err := pinAppleTag(ctx, rt, tag, alias, id)
+	if err != nil {
+		return nil, err
+	}
+	spec.Image = alias
+	spec.ExpectedImageID = id
+	return remove, nil
+}
+
+func pinAppleTag(ctx context.Context, rt runtime.Runtime, tag, alias, id string) (func() error, error) {
 	remove := func() error {
 		clean, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -262,7 +272,6 @@ func pinAppleImage(ctx context.Context, rt runtime.Runtime, spec *RunSpec, launc
 	if actual != id {
 		return nil, errors.Join(errors.New("the Apple Container image changed at launch"), remove())
 	}
-	spec.Image = alias
 	return remove, nil
 }
 

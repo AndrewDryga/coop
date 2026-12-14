@@ -1,7 +1,10 @@
 package box
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -11,7 +14,42 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
+
+// MissingServiceFile is one bind source a service needs and the host does not have.
+type MissingServiceFile struct {
+	Service string
+	Path    string // relative to the repository, with forward slashes
+}
+
+// ServiceFilesMissing is a start refused because bind sources of the services it starts do not exist.
+// It lists every one, so a person creates them all before the next try. Only the host can: a box
+// cannot create a file for a service that runs outside it.
+type ServiceFilesMissing struct {
+	Missing []MissingServiceFile
+}
+
+// Rows is one sentence per missing source, safe to print.
+func (e *ServiceFilesMissing) Rows() []string {
+	rows := make([]string, len(e.Missing))
+	for i, missing := range e.Missing {
+		rows[i] = fmt.Sprintf("Service %s needs %s, which does not exist.", ui.SafeInline(missing.Service), ui.SafeInline(missing.Path))
+	}
+	return rows
+}
+
+// Create is what to do about it, without the retry: "Create it on the host".
+func (e *ServiceFilesMissing) Create() string {
+	if len(e.Missing) == 1 {
+		return "Create it on the host"
+	}
+	return "Create them on the host"
+}
+
+func (e *ServiceFilesMissing) Error() string {
+	return strings.Join(e.Rows(), "\n") + "\n" + e.Create() + ", then run the command again."
+}
 
 func serviceBindPath(file, source string) string {
 	if filepath.IsAbs(source) {
@@ -22,7 +60,8 @@ func serviceBindPath(file, source string) string {
 
 // Inspecting and stopping services must still work after a bind source disappears, or when one is
 // spelled where a start cannot mount it. Starts alone require sources, including dependencies of the
-// selected services, and their spelling, before contacting Compose.
+// selected services, and their spelling, before contacting Compose. Every missing source is named at
+// once (*ServiceFilesMissing), and only by a stat: nothing here opens a source.
 func checkServiceBindSources(workspace, file string, data []byte, selected []string) error {
 	var doc composeDoc
 	if err := yaml.Unmarshal(data, &doc); err != nil {
@@ -36,6 +75,7 @@ func checkServiceBindSources(workspace, file string, data []byte, selected []str
 		return err
 	}
 	var p *project.Project
+	var missing []MissingServiceFile
 	for _, name := range names {
 		for _, volume := range doc.Services[name].Volumes {
 			source, _ := bindSourceTarget(volume)
@@ -44,8 +84,19 @@ func checkServiceBindSources(workspace, file string, data []byte, selected []str
 			}
 			path := serviceBindPath(file, source)
 			info, err := os.Stat(path)
+			if errors.Is(err, fs.ErrNotExist) {
+				row := MissingServiceFile{Service: name, Path: serviceBindRepoPath(workspace, path, source)}
+				if !slices.Contains(missing, row) {
+					missing = append(missing, row)
+				}
+				continue
+			}
 			if err != nil {
-				return fmt.Errorf("service %q: bind source %q must already exist — create it before starting services: %w", name, source, err)
+				// The cause alone: the whole error also names the absolute host path.
+				if failed := (*fs.PathError)(nil); errors.As(err, &failed) {
+					err = failed.Err
+				}
+				return fmt.Errorf("service %q: bind source %q cannot be checked: %w", name, source, err)
 			}
 			if info.Mode().IsRegular() {
 				continue
@@ -71,7 +122,24 @@ func checkServiceBindSources(workspace, file string, data []byte, selected []str
 			}
 		}
 	}
+	if len(missing) != 0 {
+		slices.SortFunc(missing, func(a, b MissingServiceFile) int {
+			return cmp.Or(cmp.Compare(a.Service, b.Service), cmp.Compare(a.Path, b.Path))
+		})
+		return &ServiceFilesMissing{Missing: missing}
+	}
 	return nil
+}
+
+// serviceBindRepoPath is how a refusal names a bind source: by its place in the repository, which a
+// person can create from the project's folder, and never by the absolute host path. A source with no
+// place there keeps the spelling the Compose file gives it.
+func serviceBindRepoPath(workspace, path, source string) string {
+	rel, err := RepoRelative(workspace, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return source
+	}
+	return filepath.ToSlash(rel)
 }
 
 // bindByAnotherPath refuses a bind source that is in the repo but not written as a path inside it, and

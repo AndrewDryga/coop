@@ -2,8 +2,8 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/controls.rs, gui/src/input.rs, gui/src/main.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/tasks.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go]
-updated: 2026-12-13
+sources: [gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go]
+updated: 2026-12-14
 ---
 
 The desktop app has its own Rust build. From `gui/`, `cargo test --locked` exercises
@@ -98,7 +98,67 @@ picks the agent in memory, where `pick_run` would write the person's saved choic
 `then-as=`, `then-say=` and `then-wait=` change the agent and send a message after that
 wait, for a first agent that could not start.
 
+A commit mark on the timeline shows `Shipped::card` in its tooltip. The history reader
+in `watch_project` reads HEAD with `git rev-parse HEAD --tags --remotes --symbolic-full-name
+HEAD`; the last line is HEAD's branch. That output is
+the cache key for where each commit went. When it changes, `release_states` runs one
+`git name-rev --tags` and one `git rev-list @{upstream}..HEAD` for all listed commits.
+`name-rev` names the nearest tag that contains a commit, such as `v1.2.0~3`. With
+`--no-undefined` it would fail the whole call when one commit has no tag. A screenshot
+can open a tooltip with `hover=<x>x<y>` in `COOP_GUI_TASKS`. The self-test finds a
+mark through `timeline_marks` and reads the shown card back from `commit_card`.
+
+A commit's filled mark sits where it reached main, and a ring where it was written.
+Git does not record when a commit joined a branch, so `Landings` walks main's reflog
+(`git log -g --date=unix`; `%ct` is the commit's time, not the move's, which is in `%gd`).
+A change keeps one landing across new shas: re-signs, rebases and cherry-picks follow its
+`git patch-id --stable`, and a move that takes a patch id off and puts it back keeps its
+time. A commit, cherry-pick or amend move needs no `rev-list`; any other move gets one
+`rev-list --left-right`, and the patch ids of all touched commits come in one batch. Each
+reflog line is read once: `Landings::last` holds the newest. An empty commit has no patch
+id and goes by its sha. A symbolic origin/HEAD whose target ref is missing is not listed by
+`for-each-ref`, so `main_branch` then falls back to the local main.
+
+A fork's workspace is a clone with its own objects, and its base is the clone's
+origin/HEAD, which `coop fork merge` moves to the landed commit. `ForkCommits` reads each
+listed fork with one `git rev-parse HEAD origin/HEAD` a pass; only when that moves does it
+run `load_commits` over `<base>..<HEAD>` and one patch-id listing there. main's task
+commits in the 15-day window get one patch-id listing in the checkout, again only when
+main's tip moves (`Landings::tip`, the newest reflog line). The two sides meet by patch id
+in the app, so nothing is fetched between them. A fork commit whose change main or the
+checkout's branch has is not drawn; main's copy says "from fork". `seen` keeps each fork
+patch id for the session, because after the merge the fork's range is empty. Fork commits
+go to `World::unlanded`, never `shipped`, so the figures count only landed work. A fork
+workspace that git cannot read is left out without a message.
+
+A release is a tag named as a semantic version. `Releases` in `watch_project` runs one `git
+for-each-ref refs/tags` only when the `rev-parse` refs output moves, and parses nothing when that
+listing is unchanged. for-each-ref takes `%1f`, not log's `%x1f`. An annotated tag's time is its
+tagger date and its commit is `%(*objectname)`; a lightweight tag uses the commit's own. Each
+release in the last 180 days gets one `rev-list --format` for its commits and distinct Coop-Task
+trailers since the release before it, kept by that pair of commits. The timeline draws a release
+line in the `under` layer from below its project's header row to its last row, and the labels in
+the header row merge with `merge_labels` when they would overlap. The self-test reads them from
+`timeline_releases` and the hovered tooltip from `release_card`.
+
+`housekeeping::daily` runs once a day in live mode only (the self-test and the demo never sweep),
+stamped by `~/.cache/coop-gui/housekeeping`. It goes by modification time: the lightbox rewrites a
+diff mask on each compare, and `thumbnail` dates a reused picture as used. A thread file is named
+`<FNV-1a of the project folder>-<task id>.json`; the saved status files give each project's folder
+and queue roots, so a project with no saved status, or a queue that cannot be read, keeps its
+conversations. A project's own and a fork's conversation files are never removed.
+The same sweep removes a file in a known project's `.agent/tmp/attachments` older than 7 days whose
+name appears in no thread file and not in `drafts.json`, searched as written and as unescaped JSON
+strings. When any of those exists but cannot be read, it removes no attachment. A fork's folder is
+left to its checkout.
+
 ## Changelog
+- 2026-12-14 — the unused-attachment cleanup and its fail-closed read of conversations and drafts.
+- 2026-12-14 — the daily cache and thread cleanup, and what it keeps.
+- 2026-12-14 — release lines: the tag reader, the per-pair counts, and the merged header labels.
+- 2026-12-14 — fork commits: the per-fork reader cached by HEAD and base, the patch-id match with main, and the dashed ring.
+- 2026-12-14 — landing on main: the reflog walk by patch id, and the ring, line and dot.
+- 2026-12-14 — commit tooltips: the cached release reader, the card and the hover check.
 - 2026-12-13 — ran an investigation with a real agent in a disposable project: a queue task, a half-written backlog idea, and a first agent that could not start.
 - 2026-12-12 — traced sticky file headers and the local network history reader.
 - 2026-12-12 — exercised diff navigation, paused output and same-ID creation across queues in a disposable project.

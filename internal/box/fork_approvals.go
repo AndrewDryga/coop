@@ -67,6 +67,14 @@ func SnapshotForkApprovals(ctx context.Context, cfg *config.Config, parent, fork
 			err = errors.Join(err, undo())
 		}
 	}()
+	if err := snapshotForkUses(parent, fork); err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, retireForkUses(fork))
+		}
+	}()
 	if store == nil {
 		return nil
 	}
@@ -77,8 +85,8 @@ func SnapshotForkApprovals(ctx context.Context, cfg *config.Config, parent, fork
 }
 
 // RetireForkApprovals retires the host approvals a fork checkout holds, before Coop deletes it:
-// its service and case-exposure approvals with their private anchor, and its network, build and
-// image grants. Only what the checkout's own markers prove against their private anchors goes, so
+// its service and case-exposure approvals with their private anchor, its uses: record, and its
+// network, build and image grants. Only what the checkout's own markers prove against their private anchors goes, so
 // the parent's grants and any network withdrawal at the path stay. The caller holds the fork's
 // lifecycle lock and has stopped its boxes and services. A failure keeps the checkout, whose
 // markers are what a retry proves ownership with.
@@ -116,6 +124,9 @@ func RetireForkApprovals(ctx context.Context, parent, fork string, exposedRoots 
 	if err := retireHiddenFiles(fork); err != nil {
 		return err
 	}
+	if err := retireForkUses(fork); err != nil {
+		return err
+	}
 	root, err := NetworkStatePath()
 	if err != nil {
 		return err
@@ -129,6 +140,50 @@ func RetireForkApprovals(ctx context.Context, parent, fork string, exposedRoots 
 	}
 	defer store.Close()
 	return store.RetireForkApprovals(ctx, fork, ComposeProject(fork)+"-filtered")
+}
+
+// snapshotForkUses copies the parent's uses: record to the fork: its overrides, its uses: grants with
+// the times their ports were approved, and its mcp: digest. The digest and grants cover what was
+// reviewed, so a fork whose project.yaml differs still asks. The producers coop up started stay the
+// parent's to stop. A parent with no record leaves the fork none, so a reused fork pathname does not
+// keep an earlier fork's.
+func snapshotForkUses(parent, fork string) error {
+	parent, err := ResolveRepo(parent)
+	if err != nil {
+		return err
+	}
+	if fork, err = ResolveRepo(fork); err != nil {
+		return err
+	}
+	state, err := loadUsesState(parent)
+	if err != nil {
+		return err
+	}
+	state.Path, state.Started = fork, nil
+	if state.Overrides == nil && state.Approved == nil && state.PortsApproved == nil && state.MCP == "" {
+		return retireForkUses(fork)
+	}
+	if err := saveUsesState(state); err != nil {
+		return fmt.Errorf("snapshot fork uses: and mcp: approvals: %w", err)
+	}
+	return nil
+}
+
+// retireForkUses removes a fork checkout's uses: record: its overrides and its uses: and mcp:
+// approvals.
+func retireForkUses(fork string) error {
+	fork, err := ResolveRepo(fork)
+	if err != nil {
+		return err
+	}
+	file, err := usesStateFile(fork)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // retireHiddenFiles removes the record of what launches hid in a checkout, and its lock, so they do

@@ -329,6 +329,9 @@ func (antigravityAgent) CredentialBroker() CredentialBrokerSpec {
 	}
 }
 
+// NativeMCPFile is the file in the settings dir that holds the person's own MCP servers.
+func (antigravityAgent) NativeMCPFile() string { return filepath.Join("config", "mcp_config.json") }
+
 // MCP mounts agy's mcp_config.json. agy sends header values as written — it expands no ${VAR} — so
 // the host fills each referenced variable from the run's environment into a file that exists only
 // for the run and never enters the account's home.

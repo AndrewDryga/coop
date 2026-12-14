@@ -252,16 +252,15 @@ func (r Runtime) IsApple() bool { return r.kind() == runtimeAppleContainer }
 func (r Runtime) AppleReady() bool { return r.IsApple() && r.appleReady }
 
 // SupportsFilteredNetwork reports whether this runtime can enforce a policy.
-// Apple uses a networkless VM. Docker uses a qualified gateway.
+// Apple enforces rules inside each VM. Docker uses a qualified gateway.
 func (r Runtime) SupportsFilteredNetwork() bool {
 	return r.kind() == runtimeDocker || r.AppleReady()
 }
 
-// SupportsCompose reports whether this runtime can run `compose`. Stated as a denial rather than a
-// Docker-only allow: Compose is a Docker CLI plugin, so a docker-compatible wrapper selected
-// through COOP_RUNTIME carries it too, while Apple's `container` has no compose at all.
+// SupportsCompose covers Coop project services. Apple executes the validated
+// plan with native operations. Docker delegates it to the Compose plugin.
 func (r Runtime) SupportsCompose() bool {
-	return r.kind() != runtimeAppleContainer
+	return r.kind() != runtimeAppleContainer || r.AppleReady()
 }
 
 // SupportsInit reports whether the runtime's run command has Docker's --init contract: install a
@@ -615,6 +614,9 @@ func (r Runtime) ImageIDContext(parent context.Context, image string) string {
 // none: coop builds no image there through this path. A query failure is an error, never an empty
 // list — a caller that removes what it does not see must not read a broken runtime as "nothing".
 func (r Runtime) ImageTags(ctx context.Context, repository string) ([]string, error) {
+	if repository != "" && r.AppleReady() {
+		return r.appleTags(ctx, repository)
+	}
 	if r.kind() == runtimeAppleContainer || repository == "" || strings.HasPrefix(repository, "-") {
 		return nil, nil
 	}
@@ -632,6 +634,90 @@ func (r Runtime) ImageTags(ctx context.Context, repository string) ([]string, er
 		}
 	}
 	return tags, nil
+}
+
+// LocalImageTags lists every tag the daemon holds, as `repository:tag`. Unlike ImageTags, Apple
+// container is an error: a caller that drops what is not listed must not read "cannot list" as none.
+func (r Runtime) LocalImageTags(ctx context.Context) ([]string, error) {
+	if r.AppleReady() {
+		return r.appleTags(ctx, "")
+	}
+	if r.kind() == runtimeAppleContainer {
+		return nil, errors.New("image listing is unsupported by Apple container")
+	}
+	out, err := contextCommand(ctx, r.Name, "image", "ls", "--format", "{{.Repository}}:{{.Tag}}").Output()
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("run: %s image ls: %w", r.Name, commandOutputError(err, nil))
+	}
+	var tags []string
+	for _, line := range strings.Fields(string(out)) {
+		if !strings.HasSuffix(line, ":<none>") {
+			tags = append(tags, line)
+		}
+	}
+	return tags, nil
+}
+
+// LabeledImage is one image carrying a label: its ID, its tags and that label's value.
+type LabeledImage struct {
+	ID    string
+	Tags  []string
+	Value string
+}
+
+// ImagesLabeled lists every image carrying key, with its tags and key's value, in two runtime calls:
+// `image ls` cannot print a label. A listing it cannot read is an error, never an empty list.
+func (r Runtime) ImagesLabeled(ctx context.Context, key string) ([]LabeledImage, error) {
+	if key != "" && r.AppleReady() {
+		return r.appleImages(ctx, key)
+	}
+	if r.kind() == runtimeAppleContainer {
+		return nil, errors.New("label inspection is unsupported by Apple container")
+	}
+	if key == "" || strings.ContainsAny(key, "=\"{}") {
+		return nil, errors.New("an image label key is required")
+	}
+	out, err := contextCommand(ctx, r.Name, "image", "ls", "-q", "--no-trunc", "--filter", "label="+key).Output()
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("run: %s image ls: %w", r.Name, commandOutputError(err, nil))
+	}
+	var ids []string
+	for _, id := range strings.Fields(string(out)) {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	format := `[{{json .Id}},{{json .RepoTags}},{{json (index .Config.Labels "` + key + `")}}]`
+	out, err = contextCommand(ctx, r.Name, append([]string{"image", "inspect", "--format", format}, ids...)...).Output()
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("run: %s image inspect: %w", r.Name, commandOutputError(err, nil))
+	}
+	var images []LabeledImage
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var image LabeledImage
+		var fields []json.RawMessage
+		if json.Unmarshal([]byte(line), &fields) != nil || len(fields) != 3 || json.Unmarshal(fields[0], &image.ID) != nil ||
+			json.Unmarshal(fields[1], &image.Tags) != nil || json.Unmarshal(fields[2], &image.Value) != nil || image.ID == "" {
+			return nil, fmt.Errorf("unreadable image listing from %s image inspect", r.Name)
+		}
+		images = append(images, image)
+	}
+	return images, nil
 }
 
 // ImageTagsLabeled is ImageTags narrowed to the images carrying one exact `key=value` label. A
@@ -716,9 +802,11 @@ type Network struct {
 // each with its full id, its name and the values of the named labels, in one runtime call: a sweep
 // that inspected each network for its label paid one call per network on the host, other
 // projects' included. Each line is a JSON array, so no label value can forge another network; a
-// line it cannot read fails the whole listing. Apple container has no compose and no networks coop
-// creates, so it reads as none. A query failure stays an error, never an empty list.
+// line it cannot read fails the whole listing. A query failure stays an error, never an empty list.
 func (r Runtime) Networks(ctx context.Context, filters []string, names ...string) ([]Network, error) {
+	if r.AppleReady() {
+		return r.appleNetworks(ctx, filters, names)
+	}
 	if r.kind() == runtimeAppleContainer {
 		return nil, nil
 	}
@@ -765,6 +853,9 @@ func (r Runtime) Networks(ctx context.Context, filters []string, names ...string
 // just prepared with `compose up --no-start`, and that launch failed (2026-11-05). The network
 // comes from a Networks listing, which already carries its name.
 func (r Runtime) ContainerIDsOnNetwork(ctx context.Context, network Network) ([]string, error) {
+	if r.AppleReady() {
+		return r.appleNetworkUsers(ctx, network)
+	}
 	// Two filters on one key match either: the id finds a container that ran, the name one that did not.
 	filters := []string{"network=" + network.ID, "network=" + network.Name}
 	if r.composeEndpoint != "" {
@@ -866,6 +957,9 @@ func (r Runtime) containerIDsContext(ctx context.Context, all bool, filters ...s
 }
 
 func (r Runtime) appleContainers(ctx context.Context, all bool) ([]Container, error) {
+	if err := r.checkAppleBinding(ctx); err != nil {
+		return nil, err
+	}
 	type item struct {
 		ID            string `json:"id"`
 		Configuration struct {
@@ -1007,6 +1101,18 @@ func (r Runtime) ContainerLabels(ctx context.Context, key, value string, names .
 // ID says which image the container really runs. A container that stops between the listing and
 // its inspection is skipped, but only once the same listing, run again, no longer shows it.
 func (r Runtime) RunningContainerImages(ctx context.Context, key, value string, names ...string) ([]Container, error) {
+	if r.AppleReady() {
+		rows, err := r.AppleResources(ctx, "container", false, map[string]string{key: value})
+		var out []Container
+		for _, row := range rows {
+			digest := row.Configuration.Image.Descriptor.Digest
+			if len(digest) != 71 || !strings.HasPrefix(digest, "sha256:") {
+				return nil, errors.New("unknown Apple Container image identity")
+			}
+			out = append(out, Container{ID: row.ID, Image: digest, Labels: appleLabels(Container{Labels: row.Configuration.Labels}, names)})
+		}
+		return out, err
+	}
 	if r.kind() == runtimeAppleContainer {
 		return nil, errors.New("image inspection is unsupported by Apple container")
 	}
@@ -1123,12 +1229,39 @@ func (r Runtime) removeByLabels(ctx context.Context, labels map[string]string, a
 	for _, key := range keys {
 		filters = append(filters, "label="+key+"="+labels[key])
 	}
-	ids, err := r.containerIDsContext(ctx, true, filters...)
-	if err != nil {
-		return 0, fmt.Errorf("list matching containers: %w", err)
+	var ids []string
+	grace := map[string]string{}
+	if r.AppleReady() {
+		rows, err := r.AppleResources(ctx, "container", true, labels)
+		if err != nil {
+			return 0, err
+		}
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+			if stop := row.Configuration.Labels[AppleStopSeconds]; row.Status.State == "running" && stop != "" && dockerHexID(row.Configuration.Labels[AppleInstance]) {
+				if _, err := strconv.ParseUint(stop, 10, 32); err != nil {
+					return 0, errors.New("invalid Apple service stop interval")
+				}
+				grace[row.ID] = stop
+			}
+		}
+	} else {
+		var err error
+		ids, err = r.containerIDsContext(ctx, true, filters...)
+		if err != nil {
+			return 0, fmt.Errorf("list matching containers: %w", err)
+		}
 	}
 	n := 0
 	for _, id := range ids {
+		if seconds, ok := grace[id]; ok {
+			if out, err := contextCommand(ctx, r.Name, "stop", "--time", seconds, id).CombinedOutput(); err != nil {
+				remaining, e := r.AppleResources(ctx, "container", false, labels)
+				if e != nil || slices.ContainsFunc(remaining, func(row AppleResource) bool { return row.ID == id }) {
+					return n, errors.Join(commandOutputError(err, out), e)
+				}
+			}
+		}
 		args := []string{"rm", "-f"}
 		if anonymousVolumes && !r.IsApple() {
 			args = append(args, "--volumes")
@@ -1168,6 +1301,9 @@ func (r Runtime) RemoveVolumesByLabel(ctx context.Context, key, value string) (i
 	if key == "" || value == "" {
 		return 0, errors.New("a volume label key and value are required")
 	}
+	if r.AppleReady() {
+		return r.RemoveAppleResources(ctx, "volume", map[string]string{key: value})
+	}
 	args := []string{"volume", "ls", "-q", "--filter", "label=" + key + "=" + value}
 	out, err := contextCommand(ctx, r.Name, args...).Output()
 	if err != nil {
@@ -1195,6 +1331,14 @@ type Volume struct {
 // VolumeLabels lists every volume labeled key (=value, when value is set), each with the named
 // labels it carries — the volume counterpart of ContainerLabels.
 func (r Runtime) VolumeLabels(ctx context.Context, key, value string, names ...string) ([]Volume, error) {
+	if r.AppleReady() {
+		rows, err := r.AppleResources(ctx, "volume", true, map[string]string{key: value})
+		var out []Volume
+		for _, row := range rows {
+			out = append(out, Volume{Name: row.ID, Labels: appleLabels(Container{Labels: row.Configuration.Labels}, names)})
+		}
+		return out, err
+	}
 	if r.kind() == runtimeAppleContainer {
 		return nil, errors.New("label inspection is unsupported by Apple container")
 	}

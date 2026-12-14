@@ -99,7 +99,7 @@ func TestInteractiveSessionAppliesAnAnswerToABlockedTask(t *testing.T) {
 	sess := newSession(t, newSessionServer(t, root, sessionActor(t, "codex", os.Getpid())))
 	id := map[string]any{"id": "picked"}
 	sess.mustCall("tasks_claim", id)
-	sess.mustCall("tasks_block", map[string]any{"id": "picked", "question": "Which store?", "why": "The choice changes persistence.", "options": []string{"SQLite", "Postgres"}, "recommendation": "SQLite"})
+	sess.mustCall("tasks_block", map[string]any{"id": "picked", "question": "Which store?", "why": "The choice changes persistence.", "options": []string{"SQLite", "Postgres"}, "recommendation": "A. SQLite is enough for one node."})
 	for _, answer := range []string{"", "pending owner direction", "one\ntwo"} {
 		sess.mustRefuse("tasks_unblock", map[string]any{"id": "picked", "answer": answer})
 	}

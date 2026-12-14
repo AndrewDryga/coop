@@ -75,6 +75,10 @@ type AuditReopenRecord struct {
 	// SHA-256 of the feedback round it recorded (taskFeedbackRecord). The prompt quotes that round
 	// from the host registry, never from task.md, which a box can edit.
 	Feedback string `json:"feedback,omitempty"`
+	// Interrupted marks authority the host granted when it took back a completion it had accepted
+	// and whose final review gave no verdict (interruptedCompletionReopen), rather than a review's
+	// reopen: no finding exists, and the commit it names is the one the host accepted.
+	Interrupted bool `json:"interrupted,omitempty"`
 	// TaggedRepair is the exact pair a person's unblock accepted, never inferred from trailers.
 	TaggedRepair *AcceptedTaskRepair `json:"tagged_repair,omitempty"`
 }
@@ -257,19 +261,28 @@ func (l *TaskLease) Release() error {
 }
 
 func LeaseAuthorityKey(root, id string) (string, error) {
+	key, _, err := leaseAuthorityKey(root, id)
+	return key, err
+}
+
+// leaseAuthorityKey is LeaseAuthorityKey and the resolved queue root it hashes.
+func leaseAuthorityKey(root, id string) (key, canonical string, err error) {
 	resolved, pinned := pinnedCanonical(root)
 	if !pinned {
-		var err error
 		if resolved, err = evalSymlinksOfGone(root); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
 	abs, err := filepath.Abs(resolved)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	sum := sha256.Sum256([]byte(filepath.Clean(abs) + "\x00" + id))
-	return fmt.Sprintf("%x", sum), nil
+	canonical = filepath.Clean(abs)
+	return leaseKeyOf(canonical, id), canonical, nil
+}
+
+func leaseKeyOf(canonical, id string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(canonical+"\x00"+id)))
 }
 
 // evalSymlinksOfGone is filepath.EvalSymlinks, except that names at the end of path that do not
@@ -339,22 +352,57 @@ func readLeaseRecord(name string, v any) (bool, error) {
 	return config.ReadRecord(filepath.Join(dir, name), v)
 }
 
+// leaseRelinkAttempts bounds how often a lock is taken again because its file was unlinked meanwhile.
+const leaseRelinkAttempts = 100
+
 // lockLeaseAuthorityWith opens the registry lock file for id and takes the caller's kernel lock on
-// it. flock binds to an inode, not a name, so this is exclusive only while nobody unlinks a lock
-// file someone may hold or be opening; removeLeaseAuthorityLock keeps that true.
+// it. flock binds to an inode, not a name, and the daily sweep unlinks the locks of gone queues
+// while it holds them (SweepGoneLeaseRecords), so once locked the name must still be the file
+// locked; otherwise the lock is taken again on the file there now. A lock it may create also gets
+// its identity record (writeLeaseIdentity), which is what lets that sweep judge it.
 func lockLeaseAuthorityWith(root, id string, create bool, lock func(*os.File) error) (*os.File, error) {
-	key, err := LeaseAuthorityKey(root, id)
+	key, canonical, err := leaseAuthorityKey(root, id)
 	if err != nil {
 		return nil, err
 	}
-	file, err := openLeaseAuthorityRecord(key+".lock", create)
+	for range leaseRelinkAttempts {
+		file, err := openLeaseAuthorityRecord(key+".lock", create)
+		if err != nil {
+			return nil, err
+		}
+		if err := lock(file); err != nil {
+			return nil, errors.Join(err, file.Close())
+		}
+		if leaseLockStillLinked(key+".lock", file) {
+			if create {
+				writeLeaseIdentity(key, canonical, id)
+			}
+			return file, nil
+		}
+		if err := unlockLeaseFile(file); err != nil {
+			return nil, err
+		}
+	}
+	return nil, fmt.Errorf("task %s: its lock file kept being removed while Coop waited for it", id)
+}
+
+// leaseLockStillLinked says whether the registry's name is still the file locked. Only a name that is
+// gone or names another file says no: one Coop cannot look at keeps the lock as before the check.
+func leaseLockStillLinked(name string, file *os.File) bool {
+	held, err := file.Stat()
 	if err != nil {
-		return nil, err
+		return true
 	}
-	if err := lock(file); err != nil {
-		return nil, errors.Join(err, file.Close())
+	registry, err := OpenLeaseAuthorityRoot()
+	if err != nil {
+		return true
 	}
-	return file, nil
+	defer registry.Close()
+	linked, err := registry.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	return err != nil || os.SameFile(held, linked)
 }
 
 func lockLeaseAuthority(root, id string, create bool, how int) (*os.File, error) {
@@ -396,16 +444,23 @@ func openLeaseAuthorityRecord(name string, create bool) (*os.File, error) {
 		return nil, err
 	}
 	defer registry.Close()
-	file, err := registry.OpenFile(name, os.O_RDWR, 0)
-	if errors.Is(err, os.ErrNotExist) && create {
+	for range leaseRelinkAttempts {
+		file, err := registry.OpenFile(name, os.O_RDWR, 0)
+		if !errors.Is(err, os.ErrNotExist) || !create {
+			return file, err
+		}
 		// Elect one creator, then open the inode it made: os.Root's plain O_CREATE can report
 		// "no such file" to a process that races another creator.
 		file, err = registry.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, os.ErrExist) {
 			file, err = registry.OpenFile(name, os.O_RDWR, 0)
 		}
+		// The sweep can unlink the file between the election and the open: elect again.
+		if !errors.Is(err, os.ErrNotExist) {
+			return file, err
+		}
 	}
-	return file, err
+	return nil, fmt.Errorf("lease lock %s kept being removed while Coop opened it", name)
 }
 
 func completionReceiptFor(taskDir string) (leaseCompletionReceipt, error) {
@@ -580,6 +635,9 @@ func validateAuditReopenRecord(record AuditReopenRecord, id string) error {
 	if record.Feedback != "" && (record.Answered || !validFeedbackDigest(record.Feedback)) {
 		return errors.New("invalid audit reopen feedback")
 	}
+	if record.Interrupted && (record.Answered || record.Feedback != "") {
+		return errors.New("invalid interrupted-completion authority")
+	}
 	if record.DisputedReceipt != "" && (record.Finding == "" || !durableIdentityRE.MatchString(record.DisputedReceipt)) {
 		return errors.New("invalid audit dispute receipt")
 	}
@@ -625,7 +683,7 @@ func AuditReopenRecordsEqual(a, b AuditReopenRecord) bool {
 		a.BaselineHead == b.BaselineHead && a.ReviewedHead == b.ReviewedHead && a.Subject == b.Subject &&
 		slices.Equal(a.History, b.History) && a.UnblockPending == b.UnblockPending &&
 		a.Finding == b.Finding && a.DisputedReceipt == b.DisputedReceipt && a.Repaired == b.Repaired &&
-		a.Answered == b.Answered && a.Feedback == b.Feedback && acceptedTaskRepairsEqual(a.TaggedRepair, b.TaggedRepair)
+		a.Answered == b.Answered && a.Feedback == b.Feedback && a.Interrupted == b.Interrupted && acceptedTaskRepairsEqual(a.TaggedRepair, b.TaggedRepair)
 }
 
 func ReadAuditReopenRecord(root, id string) (AuditReopenRecord, bool, error) {
@@ -939,12 +997,11 @@ func removeLeaseAuthorityMetadata(root, id string) error {
 	return nil
 }
 
-// removeLeaseAuthorityLock unlinks a completion-window lock, the only lock file coop ever removes.
-// It runs only once the window's id has left the completion-window index (or never reached it),
-// and every other acquire of that lock happens under the index lock while the id is listed, so no
-// process can still hold or be opening the old inode when the name goes. A cleaner that unlinks
-// other lock files would let two processes lock different inodes under one name: it must bring
-// back an inode re-check after each flock.
+// removeLeaseAuthorityLock unlinks a completion-window lock. It runs only once the window's id has
+// left the completion-window index (or never reached it), and every other acquire of that lock
+// happens under the index lock while the id is listed, so no process can still hold or be opening
+// the old inode when the name goes. The only other lock files coop unlinks are a gone queue's, by
+// the daily sweep while it holds them; lockLeaseAuthorityWith re-checks the inode after each flock.
 func removeLeaseAuthorityLock(root, id string) error {
 	key, err := LeaseAuthorityKey(root, id)
 	if err != nil {

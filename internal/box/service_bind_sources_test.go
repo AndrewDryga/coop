@@ -255,22 +255,31 @@ func TestTheRunningCheckUsesAStartsSnapshot(t *testing.T) {
 // form binds a host path even when its source is a bare word, which the short form reads as a
 // volume's name.
 func TestAMissingBindSourceIsNamedBeforeComposeRuns(t *testing.T) {
-	for name, tc := range map[string]struct{ source, volume string }{
-		"short":           {"../missing", "\"../missing:/data\""},
-		"long":            {"../missing", "{type: bind, source: ../missing, target: /data, read_only: true}"},
-		"long, bare word": {"missing", "{type: bind, source: missing, target: /data}"},
+	for name, tc := range map[string]struct{ source, path, volume string }{
+		"short":           {"../missing", "missing", "\"../missing:/data\""},
+		"long":            {"../missing", "missing", "{type: bind, source: ../missing, target: /data, read_only: true}"},
+		"long, bare word": {"missing", ".agent/missing", "{type: bind, source: missing, target: /data}"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo, file := writeCompose(t, "services:\n  db:\n    image: postgres:18\n    volumes: ["+tc.volume+"]\n")
-			want := fmt.Sprintf(`service "db": bind source %q must already exist — create it before starting services`, tc.source)
+			// The path is the source's place in the repository, not its spelling in the Compose file.
+			want := "Service db needs " + tc.path + ", which does not exist.\nCreate it on the host, then run the command again."
+			named := func(err error) bool {
+				var missing *ServiceFilesMissing
+				return errors.As(err, &missing) && missing.Error() == want &&
+					slices.Equal(missing.Missing, []MissingServiceFile{{Service: "db", Path: tc.path}})
+			}
 			recorder := filepath.Join(t.TempDir(), "runtime.log")
-			if _, err := ReviewServiceStart(repo, file, recorderRuntime(t, recorder), true); err == nil || !strings.Contains(err.Error(), want) {
+			if _, err := ReviewServiceStart(repo, file, recorderRuntime(t, recorder), true); !named(err) {
 				t.Fatalf("review = %v\nwant %s", err, want)
 			}
 			_, err := startAutomaticTestServices(recorderRuntime(t, recorder), repo, file, io.Discard, io.Discard)
 			var refused *ComposeRefused
-			if !errors.As(err, &refused) || !strings.Contains(refused.Err.Error(), want) {
+			if !errors.As(err, &refused) || !named(refused.Err) {
 				t.Fatalf("start = %v\nwant a refusal: %s", err, want)
+			}
+			if strings.Contains(err.Error(), repo) {
+				t.Fatalf("the refusal names the absolute host path: %v", err)
 			}
 			if calls, _ := os.ReadFile(recorder); strings.Contains(string(calls), "compose ") {
 				t.Fatalf("Compose ran before the refusal:\n%s", calls)
@@ -285,6 +294,89 @@ func TestAMissingBindSourceIsNamedBeforeComposeRuns(t *testing.T) {
 				t.Fatalf("Compose down did not run:\n%s", calls)
 			}
 		})
+	}
+}
+
+// Every missing source of the services a start selects is named at once, by service and by its place in
+// the repository, so one round of preparation on the host is enough. A source that exists, and one of a
+// service the start leaves out, are not named. Nothing in the refusal is an absolute host path or a
+// stat error, and a source is never opened: a file nobody may read counts as present.
+func TestEveryMissingBindSourceIsNamedAtOnce(t *testing.T) {
+	repo, file := writeCompose(t, `services:
+  web:
+    image: nginx:1.29
+    depends_on: [keycloak]
+    volumes: ["../web/site.conf:/etc/nginx/site.conf:ro"]
+  keycloak:
+    image: example/keycloak:1
+    volumes:
+      - "../dev/certs/tls.key:/certs/tls.key:ro"
+      - "../dev/certs/tls.crt:/certs/tls.crt:ro"
+      - "../dev/realm.json:/realm.json:ro"
+      - "../dev/certs/tls.crt:/other/tls.crt:ro"
+  unused:
+    image: alpine
+    volumes: ["../unused/gone:/gone"]
+`)
+	if err := os.MkdirAll(filepath.Join(repo, "dev"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "dev", "realm.json"), []byte("secret"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	data, err := readValidatedCompose(file, repo, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = checkServiceBindSources(repo, file, data, []string{"web"})
+	var missing *ServiceFilesMissing
+	if !errors.As(err, &missing) {
+		t.Fatalf("check = %v, want the missing files", err)
+	}
+	const want = "Service keycloak needs dev/certs/tls.crt, which does not exist.\n" +
+		"Service keycloak needs dev/certs/tls.key, which does not exist.\n" +
+		"Service web needs web/site.conf, which does not exist.\n" +
+		"Create them on the host, then run the command again."
+	if err.Error() != want {
+		t.Fatalf("refusal =\n%v\nwant:\n%s", err, want)
+	}
+	if strings.Contains(err.Error(), repo) || strings.Contains(err.Error(), "no such file") || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("the refusal carries a host path, a stat error or a file's content:\n%v", err)
+	}
+	// Preparing on the host settles it, and the same check then passes.
+	for _, path := range []string{"dev/certs/tls.crt", "dev/certs/tls.key", "web/site.conf"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, path)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, path), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := checkServiceBindSources(repo, file, data, []string{"web"}); err != nil {
+		t.Fatalf("check once the files exist = %v", err)
+	}
+}
+
+// A source Coop cannot look at is not called missing, and the refusal leaves out the absolute host
+// path the system's error carries.
+func TestABindSourceThatCannotBeCheckedIsNotCalledMissing(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every folder")
+	}
+	repo, file := writeCompose(t, "services:\n  db:\n    image: postgres:18\n    volumes: [\"../locked/data:/data\"]\n")
+	locked := filepath.Join(repo, "locked")
+	if err := os.Mkdir(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = checkServiceBindSources(repo, file, data, nil)
+	const want = `service "db": bind source "../locked/data" cannot be checked: permission denied`
+	if err == nil || err.Error() != want {
+		t.Fatalf("check = %v\nwant %s", err, want)
 	}
 }
 
@@ -323,8 +415,9 @@ func TestAStartNeedsBindSourcesOnlyOfTheServicesItStarts(t *testing.T) {
 				}
 				return
 			}
-			want := fmt.Sprintf(`service %q: bind source "../missing" must already exist`, tc.refused)
-			if err == nil || !strings.Contains(err.Error(), want) {
+			want := fmt.Sprintf("Service %s needs missing, which does not exist.", tc.refused)
+			var missing *ServiceFilesMissing
+			if !errors.As(err, &missing) || len(missing.Missing) != 1 || !strings.Contains(err.Error(), want) {
 				t.Fatalf("start = %v\nwant %s", err, want)
 			}
 		})
@@ -356,7 +449,7 @@ func TestValidateComposeNamesABindThatFollowsADanglingLink(t *testing.T) {
 				if err != nil {
 					t.Fatalf("validation = %v, want the file accepted", err)
 				}
-				if err := checkServiceBindSources(repo, file, data, nil); err == nil || !strings.Contains(err.Error(), `service "db": bind source "../gone" must already exist`) {
+				if err := checkServiceBindSources(repo, file, data, nil); err == nil || !strings.Contains(err.Error(), "Service db needs gone, which does not exist.") {
 					t.Fatalf("start check = %v, want the source named as missing", err)
 				}
 				return

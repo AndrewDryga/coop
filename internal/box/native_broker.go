@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -29,6 +30,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/safefile"
+	"go.yaml.in/yaml/v3"
 	"golang.org/x/sys/unix"
 )
 
@@ -52,6 +54,7 @@ type nativeRunAccount struct {
 type nativeRun struct {
 	source        *ControllerModels
 	relay         *http.Server
+	appleRelay    *appleListener
 	cfg           *config.Config
 	runID         string
 	accounts      []*nativeRunAccount
@@ -70,6 +73,9 @@ type nativeRun struct {
 	usageDir   string
 	usageMu    sync.Mutex
 	merged     map[string]networkgateway.SecretUsage
+	// services are the project's Compose service names, which bypass the proxy: the box reaches
+	// them directly by name, and the proxy only brokers credentials, so it refuses them.
+	services []string
 }
 
 func planNativeRun(ctx context.Context, cfg *config.Config, rt runtime.Runtime, spec RunSpec) (*nativeRun, error) {
@@ -577,11 +583,24 @@ func (r *nativeRun) agentArgs(artifacts compositionArtifactOps, apple bool) ([]s
 		return []string{"--mount", networkMount("bind", source, target, true)}
 	}
 	args := publicBind(r.publicCA, networkgateway.NativePublicCA)
+	noProxy := strings.Join(append([]string{"localhost", "127.0.0.1", "::1"}, r.services...), ",")
 	for _, value := range []string{"HTTPS_PROXY=http://" + networkgateway.NativeProxyAddress, "HTTP_PROXY=http://" + networkgateway.NativeProxyAddress,
 		"https_proxy=http://" + networkgateway.NativeProxyAddress, "http_proxy=http://" + networkgateway.NativeProxyAddress,
-		"NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1", "NODE_EXTRA_CA_CERTS=" + networkgateway.NativePublicCA,
+		"NO_PROXY=" + noProxy, "no_proxy=" + noProxy, "NODE_EXTRA_CA_CERTS=" + networkgateway.NativePublicCA,
 		"SSL_CERT_FILE=" + networkgateway.NativePublicCA} {
 		args = append(args, "-e", value)
+	}
+	if apple && len(r.pins) > 0 {
+		hosts := "127.0.0.1 localhost\n::1 localhost\n"
+		for _, pin := range r.pins {
+			hosts += "127.0.0.1 " + pin + "\n"
+		}
+		path, err := artifacts.writeFile(artifacts.parent, hosts)
+		if err != nil {
+			return nil, err
+		}
+		r.publicFiles = append(r.publicFiles, path)
+		args = append(args, "--kernel-arg", "sysctl.net.ipv4.ip_unprivileged_port_start=0", "-v", path+":/etc/hosts:ro")
 	}
 	for _, account := range r.accounts {
 		keys := make([]string, 0, len(account.seed.Env))
@@ -1024,4 +1043,28 @@ func nativeLeafCertificate(ca *x509.Certificate, authority *ecdsa.PrivateKey, ho
 	}
 	private, err := x509.MarshalPKCS8PrivateKey(key)
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private}), err
+}
+
+// composeServiceHost is a Compose service name usable as a host name; others stay out of NO_PROXY.
+var composeServiceHost = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// composeServiceNames lists the service names in the Compose file at path, sorted; none when it
+// cannot be read, as the services then do not start either.
+func composeServiceNames(path string) []string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var doc composeDoc
+	if yaml.Unmarshal(data, &doc) != nil {
+		return nil
+	}
+	var names []string
+	for name := range doc.Services {
+		if composeServiceHost.MatchString(name) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }

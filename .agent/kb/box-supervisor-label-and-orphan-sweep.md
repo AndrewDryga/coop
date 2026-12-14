@@ -2,8 +2,8 @@
 name: box-supervisor-label-and-orphan-sweep
 description: Every box records the host process supervising it, and only a provably dead one authorizes a reap — scoped to the workspace that launched it
 subsystem: box
-sources: [internal/cli/acp_cmd.go, internal/cli/build_cmd.go, internal/cli/modelscache.go, internal/config/runfiles.go, internal/testutil/dockersock/dockersock.go, internal/box/sweep.go, internal/box/services_owner.go, internal/box/services.go, internal/box/filtered_services.go, internal/forkctl/rm.go, internal/box/run.go, internal/box/open_broker.go, internal/box/reap.go, internal/box/mcp_broker.go, internal/cli/boxsweep.go, internal/cli/tempreap.go, internal/cli/doctor.go, internal/runtime/runtime.go, internal/runtime/mounts.go, internal/runtime/docker.go, internal/box/native_open.go, internal/cli/testdata/providerfixture/main.go, internal/runtime/compose.go, internal/box/hostid.go, internal/box/main_test.go, internal/processidentity/identity.go, internal/box/network_recover.go, internal/box/lifeline.go, main.go]
-updated: 2026-11-30
+sources: [internal/box/gone_checkouts.go, internal/cli/acp_cmd.go, internal/cli/build_cmd.go, internal/cli/modelscache.go, internal/config/runfiles.go, internal/testutil/dockersock/dockersock.go, internal/box/sweep.go, internal/box/services_owner.go, internal/box/services.go, internal/box/filtered_services.go, internal/forkctl/rm.go, internal/box/run.go, internal/box/open_broker.go, internal/box/reap.go, internal/box/mcp_broker.go, internal/cli/boxsweep.go, internal/cli/tempreap.go, internal/cli/doctor.go, internal/runtime/runtime.go, internal/runtime/mounts.go, internal/runtime/docker.go, internal/box/native_open.go, internal/cli/testdata/providerfixture/main.go, internal/runtime/compose.go, internal/box/hostid.go, internal/box/main_test.go, internal/processidentity/identity.go, internal/box/network_recover.go, internal/box/lifeline.go, main.go]
+updated: 2026-12-14
 ---
 A box outlives the coop that started it whenever that coop dies by SIGKILL: `--rm` is the docker
 CLIENT's promise, no Go `defer` runs, and no PID 1 inside the box can help (that limit, and why a
@@ -148,8 +148,8 @@ doctor probes, eval trials and fork merge gates launch boxes without it. It stam
 one that did not): a goroutine dies with its process, stamping first let a short command use up the
 day, and a pass that could not list removed nothing, so the next launch retries it.
 `MountSourcesByLabel` skips a box removed between `ps` and its inspect only when the same listing,
-run again, no longer shows its id. The pass then asks filesystem recovery about workspaces that are
-gone ([[filesystem-enforcement]]). It reports nothing, and the pass counts for the day either way.
+run again, no longer shows its id. The pass then asks filesystem recovery about every workspace's
+custody, each judged by its own proof ([[filesystem-enforcement]]). It reports nothing, and the pass counts for the day either way.
 
 A listing is one daemon's word. The runtime CLI follows DOCKER_HOST or the current docker context,
 and another daemon's boxes are simply missing from it, so after `docker context use other` their
@@ -258,8 +258,11 @@ the project's file planted is replaced, with an empty host when the process has 
 forge a line) and removes a project only when its label's scope is this workspace, its supervisor is
 provably dead and its name is exactly one of this workspace's per-run names (`runProject`), by exact
 labels, then the project's volumes; `ReapOrphanNetworks` takes the network once nothing is attached.
-Each sweep step has its own time budget. `coop fork rm` runs the same reap for the fork's workspace,
-which no later sweep reaches. Coop never labels the development project `coop up` runs, and the
+Each sweep step has its own time budget. `coop fork rm` runs the same reap for the fork's workspace.
+The daily pass runs it for every workspace (`ReapDeadRunServices`, gone_checkouts.go): it cannot
+name the workspace, so a project counts as the label's workspace when its 8-hex digest is the first
+8 hex of the label's scope (`runProjectOfScope`; both come from the same sha256), and it also keeps
+a project any of whose containers still runs. Coop never labels the development project `coop up` runs, and the
 sweep never takes it, whatever its file plants, even when a checkout's name makes its project name
 look like a run's. Coop never puts a Compose label on a box, so `SurveyOrphanBoxes` reports a
 `coop=box` container that carries one instead of reaping it: a development service whose file
@@ -313,6 +316,10 @@ Traps:
   point at a fresh temp root.
 
 ## Changelog
+- 2026-12-14 — the daily pass reaps dead per-run services of every workspace (`ReapDeadRunServices`)
+  (task 2026-12-14-remove-docker-volumes-images-and-per-run-service).
+- 2026-12-14 — the daily pass recovers filesystem custody of every workspace, not only gone ones
+  (task 2026-12-14-clear-filesystem-helpers-stuck-behind-stopped-se).
 - 2026-11-30 — the daily pass records why it kept a leftover run folder in its stamp and doctor
   shows it (task 2026-11-30-let-the-daily-cleanup-remove-leftover-run-folder); checked reap.go,
   tempreap.go, doctor.go, mounts.go.

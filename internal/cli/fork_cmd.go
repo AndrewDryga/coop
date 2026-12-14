@@ -608,6 +608,13 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 			}
 		}
 	}
+	// A loop in a shallow clone can complete no task, so refuse it here: before --fresh destroys
+	// anything, a fork is made, a task is taken or a start is reported.
+	if fa.loop {
+		if err := refuseShallowForkLoop(repo, ws, fa.name, existed && !fa.fresh); err != nil {
+			return 1, err
+		}
+	}
 	// An interactive fork opens the agent's session, which needs a terminal (see
 	// refuseSessionWithoutTerminal). Refuse before --fresh destroys anything or a box starts.
 	if !fa.loop && fa.agent != "" && !sessionInputIsTerminal() {
@@ -1742,6 +1749,19 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 				// The branch already has a task's commit: no rebase keeps it, so no agent runs.
 				return 1, forkctl.SkippedCommitError(ws, name, candidate, rebase, nil, " No agent ran, and nothing was reviewed or merged.", head != candidate.Head)
 			} else if requested && forkctl.CheckRebase(ws, name, rebase.Onto) == forkctl.RebaseUnfinished {
+				// A gated review found this conflict, for the commits the fork and the parent were on
+				// then. The rebase pass moves the fork's branch, so the request is first made a conflict
+				// request, which succeeds only while both are still on those commits.
+				if rebase.Cause == tasks.RebaseCauseReviewConflict {
+					confirmed, err := tasks.ConfirmForkReviewConflict(repo, candidate)
+					if err != nil {
+						return 1, err
+					}
+					if !confirmed {
+						continue // one of them moved since the read above: read the fork's state again
+					}
+					rebase.Cause = tasks.RebaseCauseConflict
+				}
 				if code, err := a.rebaseForkCandidate(repo, ws, name, candidate, rebase, passSpec); err != nil || code != 0 {
 					return code, err
 				}
@@ -1801,15 +1821,27 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 			StopAfterReview: stopAfterReview,
 			Only:            only,
 		})
+		// A blocked task or a rework that this call handed back first, also when it then failed.
+		printForkTaskCopiesDiffer(name, assignment.TaskCopiesDiffer...)
+		var differ *tasks.TaskCopiesDifferError
+		if errors.As(err, &differ) {
+			ui.Note("Fork %s cannot resume %s: task.md changed in the project and in the fork.", name, ui.SafeInline(differ.ID))
+			ui.Note("  Project task: %s", differ.Project)
+			ui.Note("  Fork copy:    %s", differ.Fork)
+			ui.Note("  Make the two files the same.")
+			ui.Note("  Continue:  %s", continueCmd)
+			return 1, nil
+		}
 		if err != nil {
 			return 1, err
+		}
+		if assignment.ProjectTaskCopied {
+			ui.Note("Fork %s took the project's task.md for %s.", name, ui.SafeInline(assignment.Task.Item.ID))
 		}
 		switch assignment.Outcome {
 		case tasks.ForkAssignmentUnavailable:
 			if assignment.Task.Item.NeedsHost != "" {
-				ui.Note("Fork %s needs a host session before it can resume %s.", name, assignment.Task.Item.ID)
-				ui.Note("  %s", assignment.Task.Item.NeedsHost)
-				ui.Note("  Record host results in the retained fork task copy, then remove needs_host from both canonical and projected task.md when the task can resume.")
+				printForkHostWait(repo, name, assignment.Task, continueCmd)
 				return 1, nil
 			}
 			ui.Note("No task is available for fork %s.", name)
@@ -1906,7 +1938,9 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 				})
 				var findings *loop.CandidateReviewFindings
 				if errors.As(runErr, &findings) {
-					if err := tasks.ReworkForkCandidate(repo, identity, review.Candidate.ID, findings.Tasks); err != nil {
+					reworked, err := tasks.ReworkForkCandidate(repo, identity, review.Candidate.ID, findings.Tasks)
+					printForkTaskCopiesDiffer(name, reworked...)
+					if err != nil {
 						return 1, fmt.Errorf("record candidate rework: %w", err)
 					}
 					ids := make([]string, 0, len(findings.Tasks))
@@ -1985,7 +2019,16 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 			prepareErr := tasks.RestoreFailedForkProjection(repo, assignment.Task.Root, assignment.Task.Item.ID, assignment.Owner)
 			var acceptErr error
 			if prepareErr == nil {
-				_, acceptErr = tasks.AcceptForkProjection(repo, assignment.Task.Root, assignment.Task.Item.ID, assignment.Owner)
+				var accepted tasks.ProjectionResult
+				accepted, acceptErr = tasks.AcceptForkProjection(repo, assignment.Task.Root, assignment.Task.Item.ID, assignment.Owner)
+				printForkTaskCopiesDiffer(name, accepted)
+			}
+			// The pass may have stopped because its agent asked for a host session. The loop's own
+			// report knows one task.md; the task has two.
+			if runErr == nil && prepareErr == nil && acceptErr == nil {
+				if current, ok, err := tasks.CurrentTask(assignment.Task.Root, assignment.Task.Item.ID); err == nil && ok && current.NeedsHost != "" {
+					printForkHostWait(repo, name, tasks.QueuedTask{Root: assignment.Task.Root, Item: current}, continueCmd)
+				}
 			}
 			return code, errors.Join(runErr, prepareErr, acceptErr)
 		}
@@ -1995,6 +2038,7 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 		if acceptErr != nil {
 			return 1, acceptErr
 		}
+		printForkTaskCopiesDiffer(name, result)
 		if parked && result.State != tasks.StateBlocked {
 			return 1, fmt.Errorf("fork %s stopped for a decision, but task %s is %s, not blocked", name, assignment.Task.Item.ID, result.State)
 		}
@@ -2013,6 +2057,33 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 			return 0, nil
 		}
 	}
+}
+
+// printForkTaskCopiesDiffer is forkctl.PrintForkTaskCopiesDiffer, which coop fork stop prints too.
+func printForkTaskCopiesDiffer(name string, results ...tasks.ProjectionResult) {
+	forkctl.PrintForkTaskCopiesDiffer(name, results...)
+}
+
+// printForkHostWait says a fork's task waits for a host session, and names the two task.md files the
+// person may write host results in, the project's and the copy the fork's agent reads, then the
+// command that removes needs_host from both. The copy is named from the task's checked assignment,
+// never from a folder that happens to be in the fork.
+func printForkHostWait(repo, name string, task tasks.QueuedTask, continueCmd string) {
+	ui.Note("Fork %s needs a host session before it can resume %s.", name, ui.SafeInline(task.Item.ID))
+	ui.Note("  %s", ui.SafeInline(task.Item.NeedsHost))
+	project, fork, err := tasks.ForkTaskFiles(repo, task.Root, task.Item.ID)
+	if project == "" {
+		project = filepath.Join(task.Item.Dir, "task.md")
+	}
+	ui.Note("  Project task: %s", project)
+	if err != nil {
+		ui.Note("  Fork copy:    not readable: %s", ui.SafeInline(err.Error()))
+	} else {
+		ui.Note("  Fork copy:    %s", fork)
+	}
+	ui.Note("  Write the host results in either file.")
+	ui.Note("  Resume:    coop tasks resume %s", ui.SafeInline(task.Item.ID))
+	ui.Note("  Continue:  %s", continueCmd)
 }
 
 // loopDecisionExit is coop loop's documented exit status for a run that stopped with its work

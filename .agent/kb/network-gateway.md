@@ -2,8 +2,8 @@
 name: network-gateway
 description: the two helper containers that enforce a filtered run — controller (nftables) and guard (SNI/DNS) — how the helper image is built, what observation actually measures, and how cleanup seals a receipt
 subsystem: networking
-sources: [internal/runtime/docker.go, internal/runtime/docker_objects.go, internal/networkstate/execution_transitions.go, internal/runtime/docker_volume.go, internal/runtime/volume_exposure.go, internal/networkgateway/native_broker.go, internal/networkgateway/open_broker.go, internal/networkgateway/controller.go, internal/networkgateway/guard.go, internal/networkgateway/hello.go, internal/networkgateway/destination_linux.go, internal/networkgateway/resolver.go, internal/networkgateway/envoy.go, internal/networkgateway/proxy.go, internal/networkgateway/service.go, internal/networkgateway/credential_broker.go, internal/networkgateway/ssh_route.go, internal/networkgateway/collector.go, internal/networkgateway/kernel_events.go, internal/networkgateway/clock.go, internal/networkgateway/clock_linux.go, internal/networkgateway/control.go, internal/networkgateway/identity.go, internal/networkgateway/observe.go, internal/networkgateway/alerts.go, internal/gatewayimage/image.go, internal/gatewayimage/image_test.go, internal/gatewayimage/Dockerfile, tools/gennetimage/main.go, cmd/coop-net/main.go, internal/box/filtered_launch.go, internal/box/filtered_cleanup.go, internal/box/launch_sections.go, internal/runtime/docker_lifecycle.go, internal/box/network_setup.go, internal/box/network_recover.go, internal/cli/boxsweep.go, internal/cli/net_cmd.go, internal/forkctl/host.go, internal/box/native_account.go, internal/cli/project_build.go, internal/networkgateway/sockets.go, internal/networkgateway/uses_routes.go]
-updated: 2026-12-12
+sources: [internal/runtime/docker.go, internal/runtime/docker_objects.go, internal/networkstate/execution_transitions.go, internal/runtime/docker_volume.go, internal/runtime/volume_exposure.go, internal/networkgateway/native_broker.go, internal/networkgateway/open_broker.go, internal/networkgateway/controller.go, internal/networkgateway/guard.go, internal/networkgateway/hello.go, internal/networkgateway/destination_linux.go, internal/networkgateway/resolver.go, internal/networkgateway/envoy.go, internal/networkgateway/proxy.go, internal/networkgateway/service.go, internal/networkgateway/credential_broker.go, internal/networkgateway/ssh_route.go, internal/networkgateway/collector.go, internal/networkgateway/kernel_events.go, internal/networkgateway/clock.go, internal/networkgateway/clock_linux.go, internal/networkgateway/control.go, internal/networkgateway/identity.go, internal/networkgateway/observe.go, internal/networkgateway/alerts.go, internal/gatewayimage/image.go, internal/gatewayimage/image_test.go, internal/gatewayimage/Dockerfile, tools/gennetimage/main.go, cmd/coop-net/main.go, internal/box/filtered_launch.go, internal/box/filtered_cleanup.go, internal/box/launch_sections.go, internal/runtime/docker_lifecycle.go, internal/box/network_setup.go, internal/box/network_recover.go, internal/cli/boxsweep.go, internal/cli/net_cmd.go, internal/forkctl/host.go, internal/box/native_account.go, internal/cli/project_build.go, internal/networkgateway/sockets.go, internal/networkgateway/uses_routes.go, internal/cli/tempreap.go]
+updated: 2026-12-14
 ---
 
 A filtered run adds two helper containers from one pinned image, both running `coop-net`
@@ -357,7 +357,14 @@ record. Recovery takes its absence as proof only `unfinishedCreateSettle` (10 mi
 and reports it meanwhile as `NetworkRecovery.StillCreating`. Before removing a volume, recovery looks
 up every container the record calls gone and removes any Docker created late
 (`removeLateContainers`). Whether a supervisor is
-gone is judged from its record, never from a label. `NetworkRecovery.Sealed` means THIS pass wrote the
+gone is judged from its record, never from a label, with one exception: a run no record names any
+more. Its helpers were out of every recovery's reach (one controller and its ipc volume stayed five
+weeks), so the daily pass (`ReapRecordlessNetworkHelpers`, from `cli.reapTemp`) reads the
+`coop.network.supervisor` label (`<pid>:<start token>:<host>`) of each `coop.network.run`
+container and removes a run's containers by both labels, then its volumes by the run label, only
+when no record names the run, none of its containers runs, and the label names this host and a
+process provably gone. A label with no host, another host's, a live or unreadable supervisor, and an
+unreadable state folder keep everything. `NetworkRecovery.Sealed` means THIS pass wrote the
 receipt, never an earlier one. A record names its supervisor's host (`Supervisor.Host`, the
 supervisor labels' host field), and the pass judges only a supervisor recorded here
 (`supervisorRecordedHere`): another host's run is left alone with `Elsewhere` set, and a record with
@@ -503,6 +510,9 @@ largest block of a start. `markReady` now wakes the collector (`Collector.Wake`,
 pattern), so readiness is published when it happens: start p50 3.97 s → 3.00 s.
 
 ## Changelog
+- 2026-12-14 — the daily pass removes recordless gateway helpers of a provably dead supervisor (task
+  2026-12-14-reclaim-the-image-network-helper-and-image-recor); checked network_recover.go,
+  filtered.go createRef, tempreap.go.
 - 2026-12-12 — the socket inventory accounts for the agent's connection to an approved service
   (`boundary.serviceGranted`: the launch's `ServiceBinding` address on a TCP port of that rule). A
   service rule names no address, so `policy.Address` never matched it, and every filtered run with

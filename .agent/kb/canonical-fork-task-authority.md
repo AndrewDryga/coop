@@ -2,8 +2,8 @@
 name: canonical-fork-task-authority
 description: the project owns one Markdown task; a fork owns only an exact-generation execution projection and reviewed candidate
 subsystem: tasks
-sources: [internal/tasks/identity.go, internal/tasks/landed_fork.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/registry_file.go, internal/tasks/proposal_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/snapshot.go, internal/tasks/channel.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/watch.go, internal/tasks/discard.go, internal/tasks/proposal.go, internal/tasks/audit.go, internal/tasks/lease.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkctl/land.go, internal/forkctl/merge.go, internal/cli/fork_cmd.go, internal/loop/prompts.go, internal/tasks/fork_feedback.go]
-updated: 2026-12-12
+sources: [internal/tasks/identity.go, internal/tasks/landed_fork.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/registry_file.go, internal/tasks/proposal_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/snapshot.go, internal/tasks/channel.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/watch.go, internal/tasks/discard.go, internal/tasks/proposal.go, internal/tasks/audit.go, internal/tasks/lease.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkctl/land.go, internal/forkctl/merge.go, internal/cli/fork_cmd.go, internal/loop/prompts.go, internal/tasks/fork_feedback.go, internal/tasks/interrupted_completion.go, internal/tasks/task_text.go]
+updated: 2026-12-14
 ---
 
 The canonical queue is the task database. Fork work never creates a second authority: the host
@@ -80,7 +80,40 @@ log holds such a note. A rewrite in turn quotes only lines the log does not quot
 lines whatever Status and Next action its caller sets, so the old text is quoted once. Any other
 note of Coop's over several lines keeps only its first line at a hand-back. A hand edit
 to the canonical log.md of a task a fork holds is replaced like the task's other files, a Coop note
-the fork's agent removed comes back, and a canonical log.md stays when the projection has none. The
+the fork's agent removed comes back, and a canonical log.md stays when the projection has none.
+task.md is the one file a person's edit survives in: the owner record's `TaskTextDigest` is the
+digest (`taskTextDigest`, internal/tasks/task_text.go; without the `needs_host` and `rank` lines,
+which Coop rewrites on one copy alone) of the text both copies last held, set when the projection is
+made, at each hand-back that copies the fork's file, and at a resume. A resume
+(`resumeProjectedTaskFile`) copies text only the project changed into the projection, keeping the
+projection's own `needs_host` line, and refuses with `TaskCopiesDifferError` when both changed
+differently. A hand-back whose project text changed keeps the project's file
+and takes only the fork's `needs_host` line (`syncProjectionHostWait`), so the next resume copies
+or refuses; when the two files cannot both stand it also returns their paths
+(`ProjectionResult.TaskCopiesDiffer`), named after the blocked move so the project's path is the
+folder the task now sits in. Every caller of acceptance prints it
+(`forkctl.PrintForkTaskCopiesDiffer`): `coop fork` for its own hand-backs and for the ones
+`AssignForkTask` finishes first (`ForkAssignment.TaskCopiesDiffer`: blocking recovery and a
+replayed rework, set with an error too, because a hand-back is made once), `coop fork stop` for a
+parked copy (`PauseForkAssignments`), and a rework (`ReworkForkCandidate`,
+`RequestForkCandidateChanges`). A feedback round sent to a stopped fork
+(`AddFeedbackToForkTask`) is Coop's own write into both files, so it moves `TaskTextDigest` with
+it (`taskTextBaseAfterCoopWrite`: the copy that held the base text holds it with the round) and
+`ProjectionDigest` when the copy was as its hand-back left it. Without that the resume read the
+round as a person's edit and stopped whenever the agent had changed its copy before
+`coop fork stop`, which pauses a task at work with no hand-back; it also kept a `needs_host` line
+the person had removed. A ready fork's rework writes the round into the projection alone and its
+hand-back copies it. Any other hand-back writes the fork's file with the project's `rank` line
+(`syncProjectionTaskFile`): rank is the project's field, set by `coop tasks edit` and renumbered
+there alone. A finished task is checked against the projection's ticked checklist
+(`snapshotForkProjection`), never the canonical file, and the projection cannot change after its
+review. So the land (`landKeepsProjectTaskText`, base-free and therefore the same on replay) takes
+the fork's file when the texts match, keeps a canonical edit whose checklist equals the
+projection's (`sameChecklist`), and otherwise refuses with `TaskChecklistDiffersError`:
+`CheckForkCandidateTaskFiles` before the land intent is written (internal/forkctl/merge.go,
+isolated_land.go), and `FinalizeForkCandidateTask` again before its first write, for an edit made
+in between. A finished hand-back that kept canonical text leaves `TaskTextDigest` as it was, and
+the canonical checklist unticked until a person ticks it. See [[task-host-handoff]]. The
 resumed restore repeats the
 unblock's copy for an unblock that stopped
 before it, but only over a copy that lacks the answer to its own question: a worker that died after
@@ -204,7 +237,75 @@ log.md where a host lock does not reach. If log.md must never lose a Coop note, 
 Coop only ever adds to it (a hand-back appends what the fork added, a rollback takes out its own
 notes), which needs a spec. Do not make the append re-read until its note is there.
 
+`prepareForkProjection` takes a done projection back to in progress when the run ended before the
+final review gave a verdict. That move alone leaves the task's commit at HEAD with nothing able to
+close over it: a new binding needs a new commit, an outcome is refused for a commit at HEAD, and the
+next loop start drops the review as one that left the archive. So the move grants the review-reopen
+authority a verification-only re-close uses (`restoreInterruptedProjection`,
+internal/tasks/interrupted_completion.go, `AuditReopenRecord.Interrupted`), and only from host
+records: the completion receipt is the one the pending-review record names for this task instance,
+that review is neither reopened nor half-published, no other reopen record exists, the workspace's
+HEAD is the record's `EndHead`, that commit is the task's one binding, and it is the commit the
+completion was accepted at (`PendingReviewRecord.Accepted`, written once by `MarkCompletedForReview`:
+the task's change, author and message, and the checkout's tree, all of which signing keeps).
+`EndHead` alone is not that proof: a writable review pins it to wherever the reviewer left HEAD, also
+when the host then refuses that history (`runReviewVerdict`, internal/loop/review.go). Anything else
+restores with no authority, as before. `EndHead` is empty while a work attempt or a writable reviewer runs
+(`CheckpointPendingReviewEnd`, `OpenPendingReviewRange`), so a kill in that span grants nothing.
+The folder moves before the record is written, under the projection task's authority lock taken
+without waiting; a stop in between is the old state.
+
+The loop's own restore of an archive that changed during a review (`restoreChangedReviewArchive`,
+reached only from `FinishReview` of a live review, never from crash replay) grants the same
+authority on the same conditions (`changedArchiveCompletionReopen`). The audit removes the receipt
+before that restore (`invalidateStaleCandidateReceipts`), so the receipt itself cannot be read: the
+audit hands on the nonce it read on the authority file for that folder and removed, and the restore,
+which takes the task's lock again, requires the authority file to be still empty. The workspace is
+the one in the review window's own plan, so a window without a plan (preflight, rebase, a review
+with no pending cohort) grants nothing, and neither does a receipt removed by anything else. A
+writable review's range is open (`EndHead` empty) while its audit runs, so only a review that
+could not write the repository can earn the grant. The granted task's note and the review's error
+send the reader to the loop, not to `coop tasks done`, which a fork-owned task refuses. Without the
+grant the note still names `coop tasks done`.
+
+A task stuck before that grant existed has a pending-review record with no `Accepted`, so neither
+restore grants it anything. Host `coop tasks unblock` on a fork's in-progress task is the person's
+way on (`unblockForkHead`, internal/tasks/cmd.go; `acceptForkHeadCommit`,
+interrupted_completion.go): it refuses without a terminal (`stdinIsTerminal`, the check `done
+--force` and `--from-fork` make) and takes no answer. Under the fork's lifecycle lock it needs the
+fork stopped with nothing pending (`landedForkAssignment`), then under the task's authority lock on
+the fork's queue, taken without waiting (a lease refuses): the fork's copy in progress, no reopen
+record in either queue, no `Accepted` record (the loop closes over that one itself), and HEAD the
+task's one binding (raw walk and `captureReviewReopen`) and not reachable from the assignment's
+`BaselineHead`. It writes the same `AuditReopenRecord` with `Interrupted` the restore writes, so the
+lease, the close and the final review take their existing path. A box cannot reach it: it has no
+`coop`, its shell has no terminal, and its `tasks_unblock` (`unblockOrdinaryTask`) refuses a
+fork's task and any task not blocked.
+
 ## Changelog
+- 2026-12-14 — host `coop tasks unblock` at a terminal accepts the commit at a stopped fork's HEAD
+  for its in-progress task stuck before the interrupted-completion grant, writing the same
+  `Interrupted` reopen record (task 2026-12-14-let-a-person-release-a-fork-task-stuck-on-its-ow).
+  Verified against interrupted_completion.go, cmd.go, landed_fork.go and session_claim.go.
+- 2026-12-14 — `coop fork stop`, a rework and blocking recovery print both task.md paths; a
+  blocked hand-back names the project's file in its blocked folder; a feedback round to a stopped
+  fork moves the owner record's digests (task 2026-12-14-print-both-task-md-paths-from-fork-stop-rework-a).
+  Verified against projection.go, assignment.go, candidate_rework.go, fork_feedback.go,
+  task_text.go, forkctl/supervise.go and fork_cmd.go.
+- 2026-12-14 — a hand-back keeps the project's `rank` line and names both task.md files when both
+  changed; a finished task and the land keep a canonical edit with the fork's checklist and refuse
+  any other (task 2026-12-14-keep-a-person-s-task-md-edits-and-queue-order-wh). Verified against
+  projection.go, task_text.go, candidate.go, merge.go and fork_cmd.go.
+- 2026-12-14 — the review audit's restore of a changed archive grants the same re-close authority
+  from the receipt it removed; it had granted nothing, so a fork's worker could only rewrite the
+  accepted commit (task 2026-12-14-give-the-second-review-restore-path-the-interrup). Checked
+  completion.go, audit.go and interrupted_completion.go: `FinishReview` is the path's one caller.
+- 2026-12-13 — a person's edit to the project's task.md of a fork-held task is copied into the
+  projection at the next resume, or stops it when both copies changed; recorded as `TaskTextDigest`
+  (task 2026-12-13-preserve-host-edits-and-name-both-task-copies-wh).
+- 2026-12-13 — a restored done projection whose accepted commit is HEAD gets single-use re-close
+  authority from the receipt and pending-review record; symlink refusals name the way on (task
+  2026-12-13-recover-task-completion-after-a-rejected-project).
 - 2026-12-12 — the fork restart note starts with `cd <project> &&` instead of `COOP_REPO=<project>` (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
 - 2026-12-12 — `coop fork rework` makes and assigns a fork's new task under one held lock (task
   2026-12-09-send-a-person-s-review-comments-to-an-agent-reop).

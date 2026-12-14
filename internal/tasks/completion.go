@@ -391,7 +391,11 @@ func OnlyBaselineMutations(err error) []string {
 	return slices.Compact(slices.Sorted(slices.Values(ids)))
 }
 
-func invalidateStaleCandidateReceipts(root string, baseline map[string]CompletionFingerprint, candidates []QueuedTask) error {
+// invalidateStaleCandidateReceipts removes the receipt of each archived task whose folder changed
+// since the window began, and returns the nonce of every receipt it removed, by task id: the one
+// proof left that the host had accepted that completion (changedArchiveCompletionReopen).
+func invalidateStaleCandidateReceipts(root string, baseline map[string]CompletionFingerprint, candidates []QueuedTask) (map[string]string, error) {
+	cleared := map[string]string{}
 	var errs []error
 	for _, candidate := range candidates {
 		if candidate.Root != root {
@@ -407,11 +411,14 @@ func invalidateStaleCandidateReceipts(root string, baseline map[string]Completio
 			continue
 		}
 		if !before.sameArchive(current) && current.Receipt == before.Receipt && !current.ReceiptBusy {
-			_, clearErr := clearTaskCompletionReceiptIfMatches(root, candidate.Item, before.Receipt)
+			removed, clearErr := clearTaskCompletionReceiptIfMatches(root, candidate.Item, before.Receipt)
+			if removed && clearErr == nil {
+				cleared[candidate.Item.ID] = before.Receipt
+			}
 			errs = append(errs, clearErr)
 		}
 	}
-	return errors.Join(errs...)
+	return cleared, errors.Join(errs...)
 }
 
 func completionWindowAllowsDoneDeparture(record CompletionWindowRecord, id string) bool {
@@ -649,12 +656,27 @@ func (s *CompletionWindowSet) auditDoneCandidates(assigned QueuedTask, changedAr
 	if err != nil {
 		return nil, nil, err
 	}
+	cleared := map[[2]string]string{} // by queue root and task id
 	for _, window := range s.windows {
-		if err := invalidateStaleCandidateReceipts(window.root, window.record.Baseline, candidates); err != nil {
+		removed, err := invalidateStaleCandidateReceipts(window.root, window.record.Baseline, candidates)
+		if err != nil {
 			return candidates, nil, err
 		}
+		for id, nonce := range removed {
+			cleared[[2]string{window.root, id}] = nonce
+		}
 	}
-	rejected, err := rejectUnownedCompletions(candidates, assigned, changedArchive, outside)
+	// A changed archive whose receipt this audit just removed may be a completion the host accepted
+	// at the commit still at HEAD. Only a review that carries its cohort's plan knows the checkout
+	// that commit is in; any other window grants nothing.
+	var accepted func(QueuedTask, *os.File) (AuditReopenRecord, bool)
+	if plan, planned, err := s.pendingReviewPlan(); err == nil && planned {
+		accepted = func(task QueuedTask, authority *os.File) (AuditReopenRecord, bool) {
+			nonce := cleared[[2]string{task.Root, task.Item.ID}]
+			return changedArchiveCompletionReopen(plan.Workspace, task.Root, task.Item.ID, nonce, authority)
+		}
+	}
+	rejected, err := rejectUnownedCompletions(candidates, assigned, changedArchive, outside, accepted)
 	return candidates, rejected, err
 }
 
@@ -1011,12 +1033,17 @@ func (s *CompletionWindowSet) auditReview(hosts, subjectIDs []string, subjectSco
 	// appended to its log.md is enough, since the completion fingerprint binds ctime. Nobody needs
 	// to have moved it, so it is reported once as the archive change it is, not also as an unleased
 	// completion and a lifecycle change.
-	var restored, folders, unowned []string
+	var restored, folders, reclosable, unowned []string
 	for _, candidate := range candidates {
 		switch id := candidate.Item.ID; {
 		case !slices.Contains(rejected, id):
 		case changedArchive(candidate):
 			restored, folders = append(restored, id), append(folders, candidate.Item.Dir)
+			// The restore gave it the authority to close again over its accepted commit
+			// (changedArchiveCompletionReopen), so the loop closes it and a person need not.
+			if record, ok, err := ReadAuditReopenRecord(candidate.Root, id); err == nil && ok && record.Interrupted {
+				reclosable = append(reclosable, id)
+			}
 		case outside != nil && outside(candidate):
 			moved = append(moved, id)
 		default:
@@ -1030,7 +1057,14 @@ func (s *CompletionWindowSet) auditReview(hosts, subjectIDs []string, subjectSco
 	}
 	var archiveErr error
 	if len(folders) > 0 {
-		archiveErr = fmt.Errorf("the archive changed during the review: task folder(s) %s changed after it started. The loop fails closed and restored their completions to in_progress. Verify the tasks are finished, close each again from the host with `coop tasks done <id>` while no loop is running, then run `coop loop`", strings.Join(folders, ", "))
+		way := "Verify the tasks are finished, close each again from the host with `coop tasks done <id>` while no loop is running, then run `coop loop`"
+		switch {
+		case len(reclosable) == len(folders):
+			way = "Coop had accepted each task's commit, which is still HEAD: run the loop again, and its worker verifies that commit and closes the task again without a new commit"
+		case len(reclosable) > 0:
+			way += ". Leave " + strings.Join(reclosable, ", ") + " to the loop: Coop had accepted its commit, which is still HEAD, and the loop's worker closes it again without a new commit"
+		}
+		archiveErr = fmt.Errorf("the archive changed during the review: task folder(s) %s changed after it started. The loop fails closed and restored their completions to in_progress. %s", strings.Join(folders, ", "), way)
 	}
 	var changedErr error
 	if changed := others(changed); len(changed) > 0 {

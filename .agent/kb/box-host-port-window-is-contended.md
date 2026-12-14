@@ -2,8 +2,8 @@
 name: box-host-port-window-is-contended
 description: coop's deterministic serve host ports sit inside the OS ephemeral range, so any process can be holding one — publishing is best-effort, and a test must never claim one for real
 subsystem: box
-sources: [internal/project/project.go, internal/cli/acp_serve.go, internal/cli/acp_serve_watch.go, internal/box/run.go, internal/box/services_note.go, internal/box/filtered_services.go, internal/box/publish_test.go]
-updated: 2026-11-27
+sources: [internal/project/project.go, internal/cli/acp_serve.go, internal/cli/acp_serve_watch.go, internal/box/run.go, internal/box/services_note.go, internal/box/filtered_services.go, internal/box/filtered_launch.go, internal/forkspace/execution.go, internal/runtime/docker_lifecycle.go, internal/box/publish_test.go]
+updated: 2026-12-13
 ---
 
 `project.HostPortFor` hashes repo+key into `[hostPortBase, hostPortBase+hostPortSpan)` = **[20000,
@@ -27,6 +27,23 @@ Run writes that note (`filteredServicesNote`) into every agent's instruction fil
 lead's included, before the filtered branch mounts them; the open path appends `servicesNote` later,
 once its sidecars started.
 
+A port probed free is not a port Docker bound. A filtered box probes while it plans and Docker binds
+the port only when the gateway controller starts, after service preparation that can wait on another
+command. Two `coop run` started together in one checkout both probed free, and Docker answered the
+second controller's start with a 500 (`Bind for 127.0.0.1:N failed: port is already allocated`,
+container still `created`), which coop printed as `Docker container mutation failed; outcome
+unknown`. So the probe of a filtered box takes the workspace's publish claim first
+(`claimedPortFree` over `forkspace.ClaimServePublish`, a lock that never waits) and the box keeps it
+until its cleanup: while one box holds it, another box of that workspace publishes nothing and
+starts anyway. Editor-session boxes (`ServeBinds`) claim nothing. An open box (`appendPublish`,
+`docker run -p`) takes no claim; Docker's client prints its own refusal there. When Docker still
+refuses a helper's start, `runtime.StartContainer` returns `ErrDockerStartRefused` (with
+`ErrDockerPortTaken` when the reply said so) only after it observed the container never ran, and
+`refusedHelperStart` words it with the ports from coop's plan; Docker's text is never printed. On
+OrbStack a port held by a host process does NOT make the start fail (measured 2026-12-13: the
+container starts and the forward is simply absent), so only another container's port produces the
+refusal there.
+
 **The trap:** never claim an assigned host port for real in a test. `servePublicationPlan` and
 `appendPublish` take the probe as a parameter (`free func(int) bool`, `hostPortFree` in production)
 exactly so the publish decision is testable without binding anything; `hostPortFree` itself is
@@ -46,6 +63,8 @@ thread with no link, and the 5 s retry runs only while the box still serves. The
 to the box port, because a dev server would log that.
 
 ## Changelog
+- 2026-12-13 — two filtered boxes started together no longer both publish: the probe takes a
+  workspace claim held until cleanup, and a refused helper start names the helper and the port.
 - 2026-11-27 — an editor session takes a stable port only while its live box serves it, so an idle
   session no longer blocks a host server on that port.
 - 2026-11-17 — the filtered note is now actually written (it was only reached from tests), and the

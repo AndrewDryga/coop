@@ -205,6 +205,8 @@ func stackRunning(ctx context.Context, rt runtime.Runtime, repo, file, owner str
 		published := slices.DeleteFunc(slices.Clone(ports), func(port ServicePort) bool { return port.Service != service })
 		switch {
 		case container.Completed && oneShots[service] && len(published) == 0: // a one-shot step that did its work: `up` would only run it again
+		case bound.AppleReady() && !appleServiceHealthy(ctx, bound, labels, container.ID, data):
+			return startedServices{}, false
 		case !serviceContainerUp(container) || len(eligibleObservedServicePorts(container, "", published)) != len(published):
 			return startedServices{}, false
 		}

@@ -53,6 +53,7 @@ type sharedFilePasses struct {
 	works                   int                 // work passes run
 	lastQueue               string              // the projected queue the last work pass finished its task in
 	reviewWantsRebaseChecks bool
+	note                    string // what a work pass writes in its task's log.md, when set
 	rebases                 []loop.RebaseSpec
 	checks                  []loop.RebaseSpec
 	reviews                 []loop.CandidateReviewSpec
@@ -196,6 +197,12 @@ func (p *sharedFilePasses) run(spec loop.RunSpec) (int, error) {
 			return 1, nil
 		}
 		git(t, spec.Repo, "commit", "-qam", "Do "+id+"\n\nCoop-Task: "+id)
+		if p.note != "" {
+			if err := os.WriteFile(filepath.Join(dir, "log.md"), append(log, []byte("\n"+p.note+"\n")...), 0o644); err != nil {
+				t.Error(err)
+				return 1, nil
+			}
+		}
 	}
 	if err := os.Rename(dir, filepath.Join(queue, tasks.StateDone, id)); err != nil {
 		t.Error(err)
@@ -304,6 +311,12 @@ type conflictingForks struct {
 
 func setUpConflictingForks(t *testing.T) conflictingForks {
 	t.Helper()
+	return setUpConflictingForksWith(t, sharedFilePasses{})
+}
+
+// setUpConflictingForksWith is setUpConflictingForks with the forks' passes set up as passes.
+func setUpConflictingForksWith(t *testing.T, passes sharedFilePasses) conflictingForks {
+	t.Helper()
 	repo := initRepo(t)
 	ignoreTheQueue(t, repo)
 	commitOnMain(t, repo, "shared.txt", "base\n")
@@ -311,7 +324,8 @@ func setUpConflictingForks(t *testing.T) conflictingForks {
 	seedForkDecisionTask(t, repo, f.first)
 	seedForkDecisionTask(t, repo, f.second)
 	f.a = forkNetworkPreflightApp(t, repo)
-	f.passes = &sharedFilePasses{t: t}
+	passes.t = t
+	f.passes = &passes
 	f.a.forkLoopRun = f.passes.run
 	wsA, alpha := setUpForkForDecision(t, repo, "alpha")
 	f.ws, f.beta = setUpForkForDecision(t, repo, "beta")

@@ -470,6 +470,8 @@ var diagnosticReasons = map[string]string{
 	"observation_limit":                       "A network record was larger than Coop allows.",
 	"observation_storage_unavailable":         "The network observer could not write its records.",
 	"observer_end_after_workload_unproven":    "Coop could not prove the network observer outlived the workload.",
+	"outside_host_proxy":                      "The Apple Container host proxy cannot measure activity inside the guest.",
+	"counter_saturated":                       "An activity counter reached its reporting limit.",
 	"socket_inventory_invalid":                "The list of open connections could not be understood.",
 	"terminal_clock_unavailable":              "Coop could not read the clock for the run's final record.",
 	"terminal_observation_unavailable":        "The run's final network record is unavailable.",

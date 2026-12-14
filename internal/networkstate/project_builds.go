@@ -256,6 +256,12 @@ func (s *Store) ProjectBuildReviewStamp(project string) string {
 	return fmt.Sprintf("%d/%d", info.ModTime().UnixNano(), info.Size())
 }
 
+// ProjectBuildReviewFile is the file ProjectBuildReviewStamp reads, in the state root at path, for a
+// watcher that holds no store open.
+func ProjectBuildReviewFile(path, project string) string {
+	return filepath.Join(path, projectBuildReviewName(projectBuildReviewID(project)))
+}
+
 // LockProjectBuild runs one build of a project at a time across processes: two editor windows, a loop
 // and a person's own `coop build` can all find the same image missing, and a project image can take
 // many minutes to build. waiting, if set, is called once before a wait longer than a moment. The flock

@@ -1,0 +1,223 @@
+package box
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/AndrewDryga/coop/internal/applevm"
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/fsfilter"
+	"github.com/AndrewDryga/coop/internal/runtime"
+)
+
+// Apple boots a dedicated kernel. The owner, pinned hooks and admission
+// disappear together when that VM stops, including on client cancellation.
+type appleAdmission struct {
+	filesystemAdmission
+	appleBoundary
+	execution     *appleExecution
+	reviewVolumes func(context.Context) error
+	dir           string
+	options       []string
+	initID        string
+	release       func() error
+}
+
+var appleUnicode = sync.OnceValues(fsfilter.UnicodeData)
+
+func prepareAppleAdmission(ctx context.Context, rt runtime.Runtime, cfg *config.Config, parent string, mounts []Mount, progress func(string)) (*appleAdmission, error) {
+	return prepareAppleGuest(ctx, rt, cfg, parent, mounts, progress, "", false, nil)
+}
+
+func prepareAppleGuest(ctx context.Context, rt runtime.Runtime, cfg *config.Config, parent string, mounts []Mount, progress func(string), rules string, service bool, grants []string) (*appleAdmission, error) {
+	boot, err := applevm.Ensure(ctx, rt, cfg.LocalDir, io.Discard)
+	if err != nil {
+		return nil, fmt.Errorf("prepare Apple Container protection: %w", err)
+	}
+	var sources, targets []string
+	for _, m := range mounts {
+		if m.Kind == Bind {
+			sources = append(sources, m.Source)
+			targets = append(targets, m.Target)
+		}
+	}
+	if len(sources) == 0 && !service {
+		return nil, errors.New("missing Apple Container workload root")
+	}
+	if err = nonoverlappingFilesystemRoots(sources); err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp(parent, "apple-admission-")
+	if err != nil {
+		return nil, err
+	}
+	a := &appleAdmission{dir: dir}
+	ok := false
+	defer func() {
+		if !ok {
+			os.RemoveAll(dir)
+		}
+	}()
+	progress("Preparing Apple Container filesystem protection")
+	var policies []fsfilter.Policy
+	for _, root := range sources {
+		profile, err := filesystemVolumeProfile(root, dir)
+		if err != nil {
+			return nil, err
+		}
+		snapshot, err := captureRememberedFilesystemSnapshot(ctx, root, profile, grants)
+		if err != nil {
+			return nil, err
+		}
+		a.snapshots = append(a.snapshots, snapshot)
+		policies = append(policies, snapshot.policy)
+	}
+	table, err := appleUnicode()
+	if err != nil {
+		return nil, err
+	}
+	var filter bytes.Buffer
+	if len(policies) > 0 {
+		if err = fsfilter.WriteKernelPolicies(&filter, policies, table); err != nil {
+			return nil, err
+		}
+	}
+	pids := cfg.Pids
+	if pids == "0" || pids == "unlimited" {
+		pids = ""
+	}
+	var memory, cpu string
+	if cfg.Memory != "" {
+		n, ok := memoryBytes(cfg.Memory)
+		if !ok || n <= 0 {
+			return nil, errors.New("invalid Apple memory limit")
+		}
+		memory = strconv.FormatInt(n, 10)
+	}
+	if cfg.CPUs != "" {
+		n, e := strconv.ParseFloat(cfg.CPUs, 64)
+		if e != nil || math.IsNaN(n) || n < 0.01 || n > 10000 {
+			return nil, errors.New("invalid Apple CPU limit")
+		}
+		cpu = fmt.Sprintf("%.0f 100000", n*100000)
+	}
+	body, err := json.Marshal(struct {
+		Targets     []string
+		Filter      []byte
+		Pids        string
+		Rules       string
+		Memory, CPU string
+	}{targets, filter.Bytes(), pids, rules, memory, cpu})
+	if err != nil {
+		return nil, err
+	}
+	if err = os.WriteFile(filepath.Join(dir, "policy"), body, 0600); err != nil {
+		return nil, err
+	}
+	alias := "coop-apple-init:" + newAppleLaunchID()
+	a.release, err = pinAppleTag(ctx, rt, boot.Image, alias, boot.ImageID)
+	if err != nil {
+		return nil, err
+	}
+	a.initID = boot.ImageID
+	a.options = []string{"--kernel", boot.Kernel, "--kernel-arg", "lsm=lockdown,capability,landlock,yama,apparmor,bpf", "--kernel-arg", fmt.Sprintf("coop.policy=%x", sha256.Sum256(body)), "--init-image", alias, "-v", dir + ":/run/coop-admission"}
+	ok = true
+	return a, nil
+}
+
+// Only the trusted init can see the control share. Recheck after the
+// guest holds its O_PATH pins, before any code from the workload starts.
+func (a *appleAdmission) admit(ctx context.Context) error {
+	poll := time.NewTicker(15 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-poll.C:
+			if _, err := os.Stat(filepath.Join(a.dir, "ready")); err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
+				return err
+			}
+			for _, s := range a.snapshots {
+				if err := s.revalidateFull(); err != nil {
+					return err
+				}
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if a.reviewVolumes != nil {
+				if err := a.reviewVolumes(ctx); err != nil {
+					return err
+				}
+			}
+			if a.execution != nil {
+				if err := a.execution.start(ctx); err != nil {
+					return err
+				}
+			}
+			return os.WriteFile(filepath.Join(a.dir, "admit"), nil, 0600)
+		}
+	}
+}
+
+func (a *appleAdmission) run(ctx context.Context, run func(context.Context) (int, error)) (int, error) {
+	if a == nil {
+		return run(ctx)
+	}
+	child, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		err := a.admit(child)
+		if err != nil {
+			cancel()
+		}
+		done <- err
+	}()
+	code, err := run(child)
+	cancel()
+	if check := <-done; check != nil && ctx.Err() == nil {
+		if errors.Is(check, context.Canceled) {
+			check = errors.New("the Apple VM exited before filesystem admission")
+			if refusal, _ := os.ReadFile(filepath.Join(a.dir, "refusal")); string(refusal) == "service_subpath" {
+				check = errors.New("service path escapes its workspace or changed during admission")
+			}
+		}
+		return -1, errors.Join(check, err)
+	}
+	return code, err
+}
+
+// VM allocation includes the guest kernel. Fractional limits are applied
+// to the workload cgroup, since the Apple CLI allocates whole vCPUs.
+func appleVMResources(memory, cpus string) []string {
+	var args []string
+	if memory != "" {
+		if n, ok := memoryBytes(memory); ok && n < 256<<20 {
+			memory = "256M"
+		}
+		args = append(args, "--memory", memory)
+	}
+	if cpus != "" {
+		if n, err := strconv.ParseFloat(cpus, 64); err == nil {
+			cpus = fmt.Sprintf("%.0f", math.Ceil(n))
+		}
+		args = append(args, "--cpus", cpus)
+	}
+	return args
+}

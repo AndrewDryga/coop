@@ -120,6 +120,7 @@ type filteredExecution struct {
 	serveEnv            []string           // COOP_SERVE_URL_* the agent container still gets
 	serviceEnv          []string           // COOP_SERVICE_<NAME>_URL for the approved services (filteredServiceEnv)
 	servePlan           []servePublication // each serve port's outcome behind publish, for the agent's note
+	releasePublish      func()             // gives up the workspace's publish claim (claimedPortFree); nil when none was asked for
 	servicesNet         string             // the Compose network the controller joins, if any
 	services            []networkgateway.ServiceBinding
 	serviceProxyClients []networkgateway.ServiceProxyClient
@@ -192,6 +193,7 @@ type filteredDocker interface {
 	ExistingNamedVolumeExposure(context.Context, []string) (runtime.VolumeExposure, error)
 	ConnectNetwork(context.Context, string, runtime.DockerRef, ...string) error
 	ConnectNetworkAt(context.Context, string, runtime.DockerRef, netip.Addr, ...string) error
+	DisconnectNetwork(context.Context, string, runtime.DockerRef) error
 	NetworkMembers(context.Context, string) (map[string]netip.Addr, error)
 	Networks(context.Context) ([]runtime.DockerNetwork, error)
 	ComposeServiceID(context.Context, string, string) (string, error)
@@ -299,6 +301,14 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 			return nil, err
 		}
 	}
+	// A file a granted service needs is named here, before Docker does any work for the run. An editor
+	// session's box may join running services, which opens no bind source: the session asks early with
+	// the daemon at hand (EditorBoxReadiness), and the start itself still checks.
+	if !sessionMayJoinServices(spec) {
+		if err := checkServiceFilesExist(spec, composeFile, approvedServices); err != nil {
+			return nil, err
+		}
+	}
 	exposed := []string{spec.Repo, project}
 	exposed = append(exposed, ConfigExposureRoots(cfg)...)
 	for _, companion := range spec.CompanionRepositories {
@@ -364,7 +374,14 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 	if err := f.selectImage(ctx, rt, cfg, spec, candidate, smoke == nil); err != nil {
 		return f, err
 	}
-	f.publish, f.servePlan, f.serveEnv = filteredPublish(cfg, spec, hostPortFree)
+	// The claim outlives the probe: the ports are bound only when the controller starts, well after
+	// this, and a second box started in between would find them free too. Cleanup gives it up.
+	var free func(int) bool
+	free, f.releasePublish = claimedPortFree(spec, hostPortFree, forkspace.ClaimServePublish)
+	f.publish, f.servePlan, f.serveEnv = filteredPublish(cfg, spec, free)
+	if len(f.publish) == 0 {
+		f.releasePublish() // this box binds no host port, so it keeps none from the next one
+	}
 	servePorts = publishedServePorts(f.servePlan)
 	if len(approvedServices) != 0 {
 		privateRoots := append(ConfigExposureRoots(cfg), project)
@@ -386,7 +403,10 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 	// The uses: networks exist before the envelope below is read, so their subnets are protected and
 	// the gateway's uses: routes are the only way across them.
 	if !spec.HandshakeOnly && !spec.ControllerJob {
-		f.uses = planUsesLinks(ctx, docker, spec.usesEnv, spec.Repo, stableServePorts(f.servePlan))
+		served := stableServePorts(f.servePlan)
+		own := ownServeFor(spec.Repo, spec.servePorts, f.servePlan, true, spec.Serve)
+		own.session = spec.SupervisorID
+		f.uses = planUsesLinks(ctx, docker, spec.usesEnv, spec.Repo, served, own)
 		var forwards []string
 		f.usesEnv, forwards = usesRunArgs(spec.usesEnv, f.uses)
 		if len(forwards) > 0 {

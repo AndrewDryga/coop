@@ -666,6 +666,7 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 	// A per-supervisor id, stamped on this supervisor's boxes (coop.sup=<id>) so it can
 	// kill exactly its own box(es) on teardown — not other agents' supervised boxes.
 	superID := newSupervisorID()
+	a.acpServe.holdFor(superID)
 
 	// SIGHUP → a graceful reload (re-exec the freshly-built binary in place). SIGTERM/SIGINT stay
 	// STOP (below), so coop is always stoppable. A reloaded process starts with SIGHUP ignored
@@ -850,6 +851,7 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 			}
 		}
 		a.acpServe.setLive(child.ServeBinds)
+		a.acpServe.setLivePID(child.ServePID)
 		a.acpServe.follow(child.ServeContainer)
 		rebalance(child.Provider)
 		return child, nil
@@ -911,6 +913,7 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 		if sweepErr == nil {
 			a.removeACPServices(repo, superID)
 		}
+		_ = box.SetOwnServeHolder(superID, 0) // the exec skips the router's Close, and the next generation names its own
 		path, werr := acpctl.WriteResumeState(acpctl.ResumeState{Proxy: *snap, Ctrl: ctrl.Snapshot(), PriorSupervisor: prior})
 		if werr != nil {
 			return 1, fmt.Errorf("acp reload: %w", werr)
@@ -1598,6 +1601,7 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 		child.WaitsForLock = func() bool { return a.acpBoxWait.waitsForLock(child) }
 	}
 	if len(serveBinds) > 0 && activityRepo != "" {
+		child.ServePID = pid
 		child.ServeContainer = func(ctx context.Context) (string, error) {
 			observations, problems := forkspace.Executions(activityRepo)
 			if len(problems) > 0 {

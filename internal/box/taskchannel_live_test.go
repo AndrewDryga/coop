@@ -31,6 +31,7 @@ func TestTaskChannelLiveInARealBox(t *testing.T) {
 		t.Fatalf("no runtime: %v", err)
 	}
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none", BaseImage: box.ManagedBaseRepository}
+	box.PrepareRuntimeState(t, rt, cfg)
 	box.ResolveBaseImage(cfg) // coop-box:<definition>, as every launch names it
 	if !box.ImageExists(rt, cfg.BaseImage) {
 		t.Fatalf("the box image %s is not built (run make build, then ./coop build --egress open)", cfg.BaseImage)

@@ -50,9 +50,12 @@ type ForkTaskOwner struct {
 	Projection       string              `json:"projection"`
 	BaselineHead     string              `json:"baseline_head"`
 	ProjectionDigest string              `json:"projection_digest,omitempty"`
-	CandidateID      string              `json:"candidate_id,omitempty"`
-	AssignedAt       time.Time           `json:"assigned_at"`
-	UpdatedAt        time.Time           `json:"updated_at"`
+	// TaskTextDigest is taskTextDigest of the task.md text the project and the fork's copy last
+	// both held. A copy whose text still matches it has not been edited since.
+	TaskTextDigest string    `json:"task_text_digest,omitempty"`
+	CandidateID    string    `json:"candidate_id,omitempty"`
+	AssignedAt     time.Time `json:"assigned_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // TaskOwnerRecord keeps the human fields flat beside a typed owner and exact task instance. An older
@@ -183,7 +186,7 @@ func validateTaskOwnerRecord(record TaskOwnerRecord, id string) error {
 				!forkspace.ValidGeneration(owner.Fork.Generation) || !validAssignmentID(owner.AssignmentID) ||
 				!validForkPhase(owner.Phase) || !filepath.IsAbs(owner.Projection) ||
 				filepath.Clean(owner.Projection) != owner.Projection || !validCommitID(owner.BaselineHead) ||
-				!validDigest(owner.ProjectionDigest) || owner.AssignedAt.IsZero() || owner.UpdatedAt.IsZero() ||
+				!validDigest(owner.ProjectionDigest) || !validDigest(owner.TaskTextDigest) || owner.AssignedAt.IsZero() || owner.UpdatedAt.IsZero() ||
 				owner.UpdatedAt.Before(owner.AssignedAt) {
 				return errors.New("invalid fork task owner record")
 			}

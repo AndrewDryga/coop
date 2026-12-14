@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -41,7 +42,7 @@ func TestDockerContainerMutationsUseBoundAPI(t *testing.T) {
 
 func TestDockerContainerMutationUnknownOutcomes(t *testing.T) {
 	for _, operation := range []string{"start", "stop", "remove"} {
-		for _, fault := range []string{"rejected", "redirect", "oversized", "truncated", "cancelled", "unchanged", "daemon-replaced", "lost-reply", "lost-stop-reply"} {
+		for _, fault := range []string{"rejected", "port-taken", "redirect", "oversized", "truncated", "cancelled", "unchanged", "daemon-replaced", "lost-reply", "lost-stop-reply"} {
 			if fault == "lost-stop-reply" && operation != "stop" {
 				continue
 			}
@@ -75,6 +76,10 @@ func TestDockerContainerMutationUnknownOutcomes(t *testing.T) {
 					switch fault {
 					case "rejected":
 						http.Error(w, "private-daemon-error", 500)
+					case "port-taken":
+						// The reply a real daemon gave for a second container publishing one host port.
+						w.WriteHeader(500)
+						fmt.Fprint(w, `{"message":"failed to set up container networking: driver failed programming external connectivity on endpoint private-daemon-error (03c0): Bind for 127.0.0.1:47391 failed: port is already allocated"}`)
 					case "redirect":
 						http.Redirect(w, r, "http://wrong-daemon/", http.StatusTemporaryRedirect)
 					case "oversized":
@@ -131,8 +136,20 @@ func TestDockerContainerMutationUnknownOutcomes(t *testing.T) {
 				if (err == nil) != wantSuccess {
 					t.Fatalf("success=%v error=%v", wantSuccess, err)
 				}
-				if err != nil && strings.Contains(err.Error(), "private-daemon-error") {
+				if err != nil && (strings.Contains(err.Error(), "private-daemon-error") || strings.Contains(err.Error(), "47391")) {
 					t.Fatal("daemon response leaked")
+				}
+				// Only a start Docker answered with an error, on a container still never started, is a
+				// refusal. Every other fault leaves the outcome open, and so does any stop or removal.
+				refused := operation == "start" && (fault == "rejected" || fault == "port-taken")
+				if errors.Is(err, ErrDockerStartRefused) != refused || errors.Is(err, ErrDockerPortTaken) != (refused && fault == "port-taken") {
+					t.Fatalf("refused=%v port taken=%v for %v", errors.Is(err, ErrDockerStartRefused), errors.Is(err, ErrDockerPortTaken), err)
+				}
+				if refused && errors.Is(err, ErrDockerOutcomeUnknown) {
+					t.Fatalf("a refused start reads as an unknown outcome: %v", err)
+				}
+				if operation == "start" && !refused && !errors.Is(err, ErrDockerOutcomeUnknown) && fault != "daemon-replaced" {
+					t.Fatalf("an unsettled start does not read as an unknown outcome: %v", err)
 				}
 				if !mutated.Load() {
 					t.Fatal("mutation was not exercised")

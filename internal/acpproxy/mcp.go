@@ -49,6 +49,10 @@ func projectSessionMCP(child *Child, line []byte) ([]byte, error) {
 	for _, name := range shared.NativeNames {
 		nativeNames[name] = true
 	}
+	projectNames := make(map[string]bool, len(shared.ProjectNames))
+	for _, name := range shared.ProjectNames {
+		projectNames[shared.WireName(name)] = true
+	}
 	seen := map[string][]byte{}
 	positions := map[string]int{}
 	sharedNames := map[string]bool{}
@@ -74,6 +78,12 @@ func projectSessionMCP(child *Child, line []byte) ([]byte, error) {
 			if !bytes.Equal(prior, canonical) {
 				if !isShared || sharedNames[wireName] {
 					return nil, fmt.Errorf("MCP server %q has conflicting definitions; use unique names in editor and Coop shared configuration, then reconnect", name)
+				}
+				if projectNames[wireName] {
+					// A server from the project's mcp: never replaces one the person configured.
+					fmt.Fprintf(warnOut, "Coop is using the editor's MCP server %q instead of the project's.\n", name)
+					Trace("editor MCP server %q replaces the project definition", name)
+					continue
 				}
 				// Shared tools carry the child's broker endpoints and credential stand-ins.
 				// An editor's host command must not replace that authority or block startup.

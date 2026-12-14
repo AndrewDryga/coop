@@ -79,7 +79,7 @@ func TestApprovedNetPosture(t *testing.T) {
 	} {
 		t.Run(fixture, func(t *testing.T) {
 			var b bytes.Buffer
-			writeNetAccess(&b, ui.Palette{}, access, nil)
+			writeNetAccess(&b, ui.Palette{}, access, nil, nil)
 			assertApprovedOutput(t, fixture, b.String())
 		})
 	}
@@ -93,7 +93,7 @@ func TestNetPostureShowsAWideningToOpen(t *testing.T) {
 		RequestedMode: egress.Open, Remove: []egress.Rule{netApprovedRule("github.com")},
 		Pending: &networkstate.PendingApproval{Cause: ".agent/project.yaml requests unrestricted internet access."}}
 	var b bytes.Buffer
-	writeNetAccess(&b, ui.Palette{}, widening, nil)
+	writeNetAccess(&b, ui.Palette{}, widening, nil, nil)
 	want := "⚠ New runs need your approval\n\n" +
 		"      .agent/project.yaml requests unrestricted internet access.\n\n" +
 		"  - Filtered: only approved network traffic is allowed.\n" +
@@ -103,6 +103,30 @@ func TestNetPostureShowsAWideningToOpen(t *testing.T) {
 		"  Review changes: coop approve\n"
 	if b.String() != want {
 		t.Errorf("widening access:\n%s\nwant:\n%s", b.String(), want)
+	}
+}
+
+// coop net and coop status name every file the approved services need and the host lacks: one row
+// each with the service and the path, then what to do. Neither says anything when none is missing.
+func TestNetNamesMissingServiceFiles(t *testing.T) {
+	access := box.NetworkAccess{Mode: egress.Filtered, Approval: &networkstate.Approval{Posture: egress.Filtered}}
+	missing := []box.MissingServiceFile{{Service: "keycloak", Path: "dev/certs/tls.crt"}, {Service: "keycloak", Path: "dev/certs/tls.key"}}
+	var b bytes.Buffer
+	writeNetAccess(&b, ui.Palette{}, access, nil, missing)
+	want := "\n⚠ Service keycloak needs dev/certs/tls.crt, which does not exist.\n" +
+		"⚠ Service keycloak needs dev/certs/tls.key, which does not exist.\n\n" +
+		"  Create them on the host.\n"
+	if !strings.Contains(b.String(), want) {
+		t.Errorf("coop net:\n%s\nwant it to contain:\n%s", b.String(), want)
+	}
+	doc := netAccessDocument("/repo", access, nil, missing)
+	if len(doc.ServicesMissingFiles) != 2 || doc.ServicesMissingFiles[1] != (netMissingServiceFileJSON{Service: "keycloak", Path: "dev/certs/tls.key"}) {
+		t.Errorf("services_missing_files = %+v", doc.ServicesMissingFiles)
+	}
+	b.Reset()
+	writeNetAccess(&b, ui.Palette{}, access, nil, nil)
+	if strings.Contains(b.String(), "does not exist") || netAccessDocument("/repo", access, nil, nil).ServicesMissingFiles != nil {
+		t.Errorf("nothing missing still reads as missing:\n%s", b.String())
 	}
 }
 
@@ -116,7 +140,7 @@ func TestNetPendingListsRequestedSecretLines(t *testing.T) {
 		ApprovedSecrets: map[string][]string{"FAKE_TOKEN": {"GET https://httpbin.org/headers"}, "OLD": {"GET https://old.example/x"}},
 		Secrets:         map[string][]string{"FAKE_TOKEN": {"GET https://httpbin.org/basic-auth/**", "GET https://httpbin.org/headers"}}}
 	var b bytes.Buffer
-	writeNetAccess(&b, ui.Palette{}, access, nil)
+	writeNetAccess(&b, ui.Palette{}, access, nil, nil)
 	want := "⚠ " + netPendingHeadline + "\n\n" +
 		"      .agent/project.yaml requests changes to how its secrets may be used.\n\n" +
 		"  Secrets:\n" +
@@ -136,7 +160,7 @@ func TestNetPostureWarnsWhenCOOPEgressWidensTheProject(t *testing.T) {
 	notice := "COOP_EGRESS=open overrides box.egress: offline in .agent/project.yaml. For one run, use --egress offline."
 	access := box.NetworkAccess{Mode: egress.Open, Source: box.AccessFromHost, Widening: notice, RequestedMode: egress.None}
 	var b bytes.Buffer
-	writeNetAccess(&b, ui.Palette{}, access, nil)
+	writeNetAccess(&b, ui.Palette{}, access, nil, nil)
 	want := "As COOP_EGRESS sets, new runs have unrestricted internet access.\n" +
 		"⚠ " + notice + "\n\n" +
 		"For more details see:\n  coop help net\n"

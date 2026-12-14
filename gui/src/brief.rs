@@ -20,6 +20,7 @@ fn need_word(kind: NeedKind) -> &'static str {
         NeedKind::Blocked => "blocked host",
         NeedKind::Approval => "approval",
         NeedKind::Unsigned => "unsigned commits",
+        NeedKind::Files => "missing file",
         NeedKind::Reply => "reply",
     }
 }

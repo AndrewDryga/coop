@@ -287,6 +287,12 @@ type AgentQuestion = ((usize, usize, usize), String, Vec<String>);
 type Drafts = HashMap<String, (String, Vec<(String, String)>)>;
 type MentionTargets = HashMap<String, Rc<Vec<(String, String, bool)>>>;
 type Readers = HashMap<(usize, usize, usize), (gpui::Entity<crate::input::TextInput>, usize)>;
+
+/// The first part of a reader's key for the documents of the open task. A conversation's
+/// readers start with the address of their thread, which is never this high.
+pub const DOC_READERS: usize = usize::MAX - 1;
+/// And for a note in a conversation that is drawn as a task document is.
+pub const NOTE_READERS: usize = usize::MAX - 2;
 type ParsedMessages = HashMap<(usize, usize), (usize, Rc<Vec<crate::markdown::Block>>)>;
 type Snippet = (Vec<(u32, String, bool)>, Option<usize>);
 type Mentions = HashMap<(usize, usize), (u64, Rc<crate::markdown::Rich>)>;
@@ -453,6 +459,8 @@ pub struct Shell {
     pub approval: Option<String>,
     /// The blocked host open beside the Network page, as (project, host), and what coop said.
     pub blocked: Option<(String, String)>,
+    /// The fork whose box was refused, when it was not the project's own checkout.
+    pub blocked_fork: Option<String>,
     pub blocked_info: Option<(String, String, Arc<Blocked>)>,
     /// The `coop approve` that runs behind that panel and waits for the person's answer.
     pub approve: Option<Arc<crate::approve::Session>>,
@@ -489,6 +497,10 @@ pub struct Shell {
     pub docs: Option<TaskDocs>,
     docs_version: Option<(String, Option<std::time::SystemTime>, TaskState)>,
     pub toast: Option<Toast>,
+    /// A fork start that waits for an answer: the project's setup files are not committed.
+    pub fork_ask: Option<ForkAsk>,
+    /// The next fork start was asked about already, or needs no question.
+    fork_checked: bool,
     /// The window keeps its page, project, filters and place between starts. Off for a start with
     /// arguments, such as a screenshot or a test.
     /// Rows drawn in each long list, by the list's scroll name: see `rows_shown`.
@@ -569,6 +581,18 @@ pub struct Shell {
     /// The timeline's zoom on top of that range, and how many days it is moved from now.
     pub timeline_scale: f64,
     pub timeline_pan: f64,
+    /// Where each queued task's bar starts on the timeline as last drawn, by project and task.
+    pub timeline_starts: RefCell<HashMap<(String, String), f32>>,
+    /// Where each commit's marks sit on the timeline as last drawn: its row, the middle of the
+    /// filled mark when it is on main, the middle of the ring when one is drawn, and whether it waits in a fork.
+    pub timeline_marks: RefCell<Vec<(usize, Option<f32>, Option<f32>, bool)>>,
+    /// The card the last commit tooltip showed.
+    pub commit_card: Rc<RefCell<Option<CommitCard>>>,
+    /// Each release label on the timeline as last drawn: its project's header row, where its line
+    /// is, and the newest tag with how many more it holds.
+    pub timeline_releases: RefCell<Vec<(usize, f32, String, usize)>>,
+    /// The lines the last release tooltip showed.
+    pub release_card: Rc<RefCell<Option<Vec<String>>>>,
     /// Where the timeline's chart is on screen, as last drawn.
     pub timeline_box: Rc<Cell<Bounds<Pixels>>>,
     /// A drag over the chart: where it began, the pan it began from, and where the pointer last was.
@@ -587,6 +611,13 @@ pub struct Shell {
     pick_forced: bool,
     /// What a place starts from before anything was picked in it.
     pick_default: (String, RunChoices),
+    /// The agents with an account signed in, as coop names them, from the last frame's accounts.
+    /// Empty until the accounts are read.
+    signed_in: Vec<String>,
+    /// A saved pick named an agent that is signed out now: what to tell the person, once.
+    pick_switched: Option<String>,
+    /// The window's starting agent is one the person chose before, not the built-in one.
+    pick_saved: bool,
     pub run_target: String,
     /// The account, model and effort for that agent. None is the agent's own default.
     pub run_account: Option<String>,
@@ -670,6 +701,8 @@ pub struct Shell {
     /// A field that shows each agent message as text to select and copy, by conversation and
     /// place in it, with a hash of the last text, formatting and link targets.
     readers: RefCell<Readers>,
+    /// The task whose documents the readers under DOC_READERS hold.
+    doc_readers_of: RefCell<(String, String)>,
     parsed: RefCell<ParsedMessages>,
     said: RefCell<Mentions>,
     /// Where each of the person's messages in the open task's conversation was drawn last, down
@@ -1055,6 +1088,7 @@ impl Shell {
             }
             _ => ("claude".to_string(), (None, None, None)),
         };
+        let pick_saved = mode == Mode::Live && read_run_choices().0.is_some();
         let pick_default = (run_target.clone(), (run_account.clone(), run_model.clone(), run_effort.clone()));
         let picks = if mode == Mode::Live { read_picks() } else { HashMap::new() };
         Shell {
@@ -1062,6 +1096,9 @@ impl Shell {
             pick_scope: String::new(),
             pick_forced: false,
             pick_default,
+            signed_in: Vec::new(),
+            pick_switched: None,
+            pick_saved,
             review_ask,
             auto_review_open: false,
             auto_review_shut: 0.0,
@@ -1078,6 +1115,11 @@ impl Shell {
             agent_last: None,
             timeline_scale: 1.0,
             timeline_pan: 0.0,
+            timeline_starts: RefCell::new(HashMap::new()),
+            timeline_marks: RefCell::new(Vec::new()),
+            commit_card: Rc::new(RefCell::new(None)),
+            timeline_releases: RefCell::new(Vec::new()),
+            release_card: Rc::new(RefCell::new(None)),
             timeline_box: Rc::new(Cell::new(Bounds::default())),
             timeline_drag: None,
             timeline_moved: false,
@@ -1111,6 +1153,7 @@ impl Shell {
             delete_armed: None,
             steps_open: RefCell::new(std::collections::HashSet::new()),
             readers: RefCell::new(HashMap::new()),
+            doc_readers_of: RefCell::default(),
             shot_input,
             project_threads: HashMap::new(),
             agent_open: None,
@@ -1206,6 +1249,7 @@ impl Shell {
             run_preset_agents: HashMap::new(),
             preset_agents_cache: HashMap::new(),
             blocked: None,
+            blocked_fork: None,
             blocked_info: None,
             models: HashMap::new(),
             live,
@@ -1224,6 +1268,8 @@ impl Shell {
             docs: None,
             docs_version: None,
             toast: None,
+            fork_ask: None,
+            fork_checked: false,
             shown: RefCell::new(HashMap::new()),
             remember: false,
             saved_state: String::new(),
@@ -3657,7 +3703,7 @@ impl Shell {
         // A box's log follows in a tab at the bottom, as every other command's output does.
         if self.mode == Mode::Live {
             let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
-            let argv: Vec<String> = ["docker", "logs", "--follow", "--tail", "300", container].map(String::from).to_vec();
+            let argv = live::container_log_args(self.live.apple_container.load(Ordering::Relaxed), container);
             return self.console(&format!("Log · {role} · {}", short_container(container)), &home, &argv, true, cx);
         }
         let tail = Arc::new(LogTail { container: container.to_string(), role: role.to_string(), ..Default::default() });
@@ -3669,8 +3715,9 @@ impl Shell {
             }
         } else {
             std::thread::spawn(move || {
-                let mut command = std::process::Command::new(live::find("docker"));
-                command.args(["logs", "--follow", "--tail", "300", &tail.container]);
+                let args = live::container_log_args(false, &tail.container);
+                let mut command = std::process::Command::new(&args[0]);
+                command.args(&args[1..]);
                 live::follow_log(command, &tail, 300);
             });
         }
@@ -3941,9 +3988,10 @@ impl Shell {
         Some(format!("The task moved. Its folder is now {now}. Read it there from now on."))
     }
 
-    /// Sends what is typed under the open task to its agent.
-    /// The folder of the open task that holds what goes out with a message. coop removes it
-    /// when the task is done.
+    /// The checkout and the folder that hold what goes out with a message. A task's is its
+    /// tmp/attachments, which coop removes when the task is done. The project conversation's is
+    /// the project's .agent/tmp/attachments, where the window's daily cleanup removes a file older
+    /// than a week that no saved conversation or draft names. A fork's goes with its checkout.
     fn message_folder(&self, to: u8) -> Option<(String, String)> {
         // A task can be handed over to its fork agent. Use the checkout reported
         // by Coop, including a fork whose location differs from the usual sibling.
@@ -4202,6 +4250,16 @@ impl Shell {
     }
 
     /// Puts a message from the conversation in the answer field of a blocked task.
+    /// The answers the open task's decision card offers to press.
+    pub fn open_choices(&self) -> crate::views::tasks::Choices {
+        let Some((project, id)) = self.task.clone() else { return Default::default() };
+        let task = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            world.project(&project).and_then(|p| p.tasks.iter().find(|t| t.id == id)).cloned()
+        };
+        task.map(|t| crate::views::tasks::choices(self, &project, &t)).unwrap_or_default()
+    }
+
     pub fn use_as_answer(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.answer_input.update(cx, |i, cx| i.set_text(text.trim(), cx));
         let focus = self.answer_input.read(cx).focus_handle(cx);
@@ -5312,6 +5370,20 @@ impl Shell {
         field.clone()
     }
 
+    /// Says which task's documents are drawn, and drops the fields that held another task's.
+    pub fn keep_doc_readers(&self, project: &str, id: &str) {
+        let mut of = self.doc_readers_of.borrow_mut();
+        if of.0 != project || of.1 != id {
+            *of = (project.to_string(), id.to_string());
+            self.readers.borrow_mut().retain(|key, _| key.0 != DOC_READERS);
+        }
+    }
+
+    /// The text of every field that holds a run of the open task's documents.
+    pub fn doc_reader_texts(&self, cx: &App) -> Vec<String> {
+        self.readers.borrow().iter().filter(|(key, _)| key.0 == DOC_READERS).map(|(_, (field, _))| field.read(cx).text()).collect()
+    }
+
     /// A person's message as it is read, with the files it names as tags. Kept per message.
     pub fn said_rich(&self, key: (usize, usize), text: &str, dir: &str) -> Rc<crate::markdown::Rich> {
         if !text.contains("[@") && !text.contains("\n\nAttached files:\n") {
@@ -5917,6 +5989,10 @@ impl Shell {
     /// Starts one new fork whose loop takes the named todo tasks one after another, with the
     /// agent picked for a project's task runs. False when it did not start.
     pub fn run_group(&mut self, project: &str, fork: &str, ids: &[String], cx: &mut Context<Self>) -> bool {
+        // The question is the answer for now: the fork starts from the person's press.
+        if !self.fork_may_start(project, ForkStart::Group(fork.to_string(), ids.to_vec()), cx) {
+            return true;
+        }
         self.use_picks_of(0, project);
         let target = self.run_spec();
         let count = ids.len();
@@ -6479,6 +6555,7 @@ impl Shell {
             live::pin_record(None);
         }
         self.blocked = None;
+        self.blocked_fork = None;
         self.blocked_info = None;
         self.approval = None;
         self.approve = None;
@@ -7591,6 +7668,7 @@ impl Shell {
                 .await;
             let review = Arc::new(match text {
                 Ok(out) if out.status.success() => parse_review_json(&String::from_utf8_lossy(&out.stdout)),
+                Ok(out) if let Some(review) = conflict_review_json(&String::from_utf8_lossy(&out.stdout)) => review,
                 // coop says why on stderr, after its ✗ mark.
                 Ok(out) => ForkReview {
                     failed: plain_line(
@@ -8254,12 +8332,15 @@ impl Shell {
     }
 
     /// Opens why a box was refused a host beside the Network page: `coop net blocked <host> --json`.
-    pub fn open_blocked(&mut self, project: &str, host: &str, cx: &mut Context<Self>) {
+    /// `fork` names the fork whose box was refused: its folder has its own project file and its
+    /// own approval, so the record is read there and the rule goes there.
+    pub fn open_blocked(&mut self, project: &str, host: &str, fork: Option<&str>, cx: &mut Context<Self>) {
         self.activity.open = false;
         self.page = Page::Network;
         self.set_scope(Some(project.to_string()), None, cx);
         let key = (project.to_string(), host.to_string());
         self.blocked = Some(key.clone());
+        self.blocked_fork = fork.map(String::from);
         self.blocked_info = None;
         cx.notify();
         if self.mode == Mode::Demo {
@@ -8272,13 +8353,19 @@ impl Shell {
             let info = Blocked {
                 host: host.to_string(),
                 causes: vec![(0, "This run had no approved rule for this destination.".into())],
+                how: "DNS lookup".into(),
+                port: None,
                 fix: Some(fix),
                 failed: String::new(),
             };
             self.blocked_info = Some((key.0, key.1, Arc::new(info)));
             return;
         }
-        let Some(dir) = self.project_path(project) else { return };
+        let Some(dir) = self.blocked_dir() else {
+            let gone = Blocked { failed: "That folder is not here any more.".into(), ..Blocked::default() };
+            self.blocked_info = Some((key.0, key.1, Arc::new(gone)));
+            return;
+        };
         cx.spawn(async move |this, cx| {
             let host = key.1.clone();
             let out = cx
@@ -8312,8 +8399,31 @@ impl Shell {
         .detach();
     }
 
+    /// The folder of the checkout the open blocked host was asked from: the fork's, or the project's.
+    pub fn blocked_dir(&self) -> Option<String> {
+        let (project, _) = self.blocked.as_ref()?;
+        let dir = match &self.blocked_fork {
+            Some(fork) => {
+                let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                world.project(project).and_then(|p| p.forks.iter().find(|f| f.name == *fork)).map(|f| f.path.clone())
+            }
+            None => self.project_path(project),
+        };
+        dir.filter(|d| !d.is_empty())
+    }
+
+    /// Opens the project file of that checkout, where the rule goes.
+    pub fn open_blocked_file(&mut self, file: &str, cx: &mut Context<Self>) {
+        match self.blocked_dir() {
+            Some(dir) => self.open_file(&dir, file, 1, cx),
+            None if self.mode == Mode::Demo => self.open_file("", file, 1, cx),
+            None => self.warn("That folder is not here any more.", cx),
+        }
+    }
+
     pub fn close_blocked(&mut self, cx: &mut Context<Self>) {
         self.blocked = None;
+        self.blocked_fork = None;
         cx.notify();
     }
 
@@ -9459,6 +9569,27 @@ impl Shell {
     }
 
     /// Frees a task whose claim a session left behind (`coop tasks release <id>`).
+    /// Builds the project's box in a console, with the command coop named for it.
+    pub fn build_box(&mut self, project: &str, cx: &mut Context<Self>) {
+        let argv = {
+            let shared = self.shared().clone();
+            let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            world.project(project).and_then(|p| p.box_build.as_ref()).map(|b| b.command.clone()).filter(|argv| !argv.is_empty())
+        };
+        let (Some(argv), Some(dir)) = (argv, self.project_path(project)) else { return self.warn("The box needs no build now.", cx) };
+        self.console(&format!("Build the box · {project}"), &dir, &argv, true, cx);
+    }
+
+    /// Lets a task that waited for the host run again, after the person did the host step.
+    pub fn continue_host_task(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
+        let argv: Vec<String> = ["coop", "tasks", "resume", task_target(id).1].map(String::from).to_vec();
+        if self.mode == Mode::Demo {
+            return self.say(format!("Simulated data. On this Mac it would run  {}", shell_line(&argv)), cx);
+        }
+        let Some(dir) = self.project_path(project) else { return };
+        self.run_quiet(dir, argv, "The task can run again: a loop takes it on its next pass, or start it with Run.".into(), cx);
+    }
+
     pub fn release(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
         if self.mode == Mode::Demo {
             self.demo.update(|w| {
@@ -9495,7 +9626,105 @@ impl Shell {
         self.jump_section(0, true, cx);
     }
 
+    /// Whether a fork may start in the project now. When it is false, coop is asked which setup
+    /// files the last commit lacks, and the start runs again from the answer: at once when there
+    /// are none, and from the person's press when there are some.
+    fn fork_may_start(&mut self, project: &str, start: ForkStart, cx: &mut Context<Self>) -> bool {
+        if std::mem::take(&mut self.fork_checked) || self.mode == Mode::Demo {
+            return true;
+        }
+        let Some(dir) = self.project_path(project) else { return true };
+        let (project, at) = (project.to_string(), dir.clone());
+        cx.spawn(async move |this, cx| {
+            let plan = cx.background_executor().spawn(async move { crate::setup::plan(&at, &crate::setup::Choices::default()) }).await;
+            let _ = this.update(cx, |this, cx| match plan {
+                Ok(plan) if !plan.uncommitted.is_empty() => {
+                    let (files, digest) = (plan.uncommitted, plan.uncommitted_digest);
+                    this.fork_ask = Some(ForkAsk { project, dir, files, digest, start, busy: false, error: None });
+                    cx.notify();
+                }
+                // No list, as from a coop that prints none, never holds a fork back.
+                _ => this.start_fork(&project, start, cx),
+            });
+        })
+        .detach();
+        false
+    }
+
+    /// Runs a fork start that was asked about.
+    fn start_fork(&mut self, project: &str, start: ForkStart, cx: &mut Context<Self>) {
+        self.fork_checked = true;
+        match start {
+            ForkStart::Task(id) => self.run_task(project, &id, true, cx),
+            ForkStart::Group(fork, ids) => drop(self.run_group(project, &fork, &ids, cx)),
+            ForkStart::Picked => self.run_picked(true, cx),
+        }
+        self.fork_checked = false;
+    }
+
+    /// The answer to the question before a fork starts. `commit` makes the commit of the setup
+    /// files first, and starts nothing when it is refused. Without it the fork starts as asked.
+    pub fn answer_fork_ask(&mut self, commit: bool, cx: &mut Context<Self>) {
+        let Some(ask) = self.fork_ask.as_mut().filter(|a| !a.busy) else { return };
+        if !commit {
+            let Some(ask) = self.fork_ask.take() else { return };
+            return self.start_fork(&ask.project, ask.start, cx);
+        }
+        (ask.busy, ask.error) = (true, None);
+        let (dir, digest) = (ask.dir.clone(), ask.digest.clone());
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_executor().spawn(async move { crate::setup::commit(&dir, &digest) }).await;
+            let _ = this.update(cx, |this, cx| {
+                match done {
+                    Ok(crate::setup::Committed::Done(_)) => {
+                        if let Some(ask) = this.fork_ask.take() {
+                            this.start_fork(&ask.project, ask.start, cx);
+                        }
+                    }
+                    Ok(crate::setup::Committed::Stale) => {
+                        let why = "The setup files changed since they were listed, so nothing was committed and no fork started.";
+                        this.fork_ask = None;
+                        this.warn(why, cx);
+                    }
+                    Err(why) => {
+                        if let Some(ask) = this.fork_ask.as_mut() {
+                            (ask.busy, ask.error) = (false, Some(why));
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// A screenshot or test asked for the question, as for a project just set up.
+    pub fn stage_fork_ask(&mut self, project: &str) {
+        let files = [".agent/project.yaml", ".agent/tasks/README.md", ".githooks/pre-commit", ".gitignore", "AGENTS.md"];
+        self.fork_ask = Some(ForkAsk {
+            project: project.to_string(),
+            dir: String::new(),
+            files: files.map(String::from).to_vec(),
+            digest: String::new(),
+            start: ForkStart::Picked,
+            busy: false,
+            error: None,
+        });
+    }
+
+    /// Closes the question. No commit is made and no fork starts.
+    pub fn cancel_fork_ask(&mut self, cx: &mut Context<Self>) {
+        if self.fork_ask.as_ref().is_some_and(|a| !a.busy) {
+            self.fork_ask = None;
+            cx.notify();
+        }
+    }
+
     pub fn run_task(&mut self, project: &str, id: &str, in_fork: bool, cx: &mut Context<Self>) {
+        if in_fork && !self.fork_may_start(project, ForkStart::Task(id.to_string()), cx) {
+            return;
+        }
         self.use_picks_of(0, project);
         let target = self.run_spec();
         if self.mode == Mode::Demo {
@@ -9562,7 +9791,9 @@ impl Shell {
 
     /// Escape dismisses one layer, starting at the front.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
-        if self.lightbox.is_some() {
+        if self.fork_ask.is_some() {
+            self.cancel_fork_ask(cx)
+        } else if self.lightbox.is_some() {
             self.close_lightbox(cx)
         } else if self.run_menu.is_some() {
             self.shut_run_menu(cx)
@@ -9694,19 +9925,43 @@ impl Shell {
     /// own pickers show. A place nothing was picked in starts from the window's default.
     pub fn use_picks(&mut self, at: u8, dir: &str) {
         let key = format!("{at}\t{dir}");
-        if self.pick_scope == key {
-            return;
+        if self.pick_scope != key {
+            if !self.pick_scope.is_empty() {
+                self.picks.insert(
+                    self.pick_scope.clone(),
+                    (self.run_target.clone(), (self.run_account.clone(), self.run_model.clone(), self.run_effort.clone())),
+                );
+            }
+            let picked = self.picks.get(&key).filter(|_| !self.pick_forced).cloned();
+            let (target, (account, model, effort)) = picked.unwrap_or_else(|| self.pick_default.clone());
+            (self.run_target, self.run_account, self.run_model, self.run_effort) = (target, account, model, effort);
+            self.pick_scope = key.clone();
         }
-        if !self.pick_scope.is_empty() {
-            self.picks.insert(
-                self.pick_scope.clone(),
-                (self.run_target.clone(), (self.run_account.clone(), self.run_model.clone(), self.run_effort.clone())),
-            );
+        // The accounts may have been read, or one signed out, since this place was last used.
+        let Some(agent) = self.usable_agent(&self.run_target, dir) else { return };
+        // Only a choice the person made is worth a sentence: the built-in start is not theirs.
+        if self.picks.contains_key(&key) || self.pick_saved {
+            let (was, now) = (crate::setup::agent_name(&self.run_target), crate::setup::agent_name(&agent));
+            self.pick_switched = Some(format!("{was} has no account signed in here, so this uses {now}."));
         }
-        let picked = self.picks.get(&key).filter(|_| !self.pick_forced).cloned();
-        let (target, (account, model, effort)) = picked.unwrap_or_else(|| self.pick_default.clone());
-        (self.run_target, self.run_account, self.run_model, self.run_effort) = (target, account, model, effort);
-        self.pick_scope = key;
+        (self.run_account, self.run_model, self.run_effort) = read_run_choices().1.remove(&agent).unwrap_or_default();
+        self.run_target = agent;
+    }
+
+    /// The agent to use in place of `target` when `target` cannot run: an agent with no account
+    /// signed in, or a preset that names one. `None` when it can run, and when no account is
+    /// signed in at all, where the pickers lead to the sign-in instead.
+    fn usable_agent(&self, target: &str, dir: &str) -> Option<String> {
+        if self.pick_forced {
+            return None;
+        }
+        let needs = self.preset_agents_cache.get(dir).and_then(|presets| presets.get(target));
+        usable_agent(target, self.run_presets.iter().any(|p| p == target), needs.map(Vec::as_slice), &self.signed_in)
+    }
+
+    /// For a check: the agents that count as signed in until the next frame reads the accounts.
+    pub fn signed_in_for_check(&mut self, agents: &[&str]) {
+        self.signed_in = agents.iter().map(|a| a.to_string()).collect();
     }
 
     /// The same for a project by its name.
@@ -9729,10 +9984,19 @@ impl Shell {
     /// What one place's pickers show: its own picks, in use or not.
     pub fn pick_of(&self, at: u8, dir: &str) -> (String, RunChoices) {
         let key = format!("{at}\t{dir}");
-        if self.pick_scope == key {
-            return (self.run_target.clone(), (self.run_account.clone(), self.run_model.clone(), self.run_effort.clone()));
+        let pick = if self.pick_scope == key {
+            (self.run_target.clone(), (self.run_account.clone(), self.run_model.clone(), self.run_effort.clone()))
+        } else {
+            self.picks.get(&key).filter(|_| !self.pick_forced).cloned().unwrap_or_else(|| self.pick_default.clone())
+        };
+        // Shown as it will start: `use_picks` makes the same change when this place is used.
+        match self.usable_agent(&pick.0, dir) {
+            Some(agent) => {
+                let choices = read_run_choices().1.remove(&agent).unwrap_or_default();
+                (agent, choices)
+            }
+            None => pick,
         }
-        self.picks.get(&key).filter(|_| !self.pick_forced).cloned().unwrap_or_else(|| self.pick_default.clone())
     }
 
     /// A press landed outside the automatic review's card: it closes, unless the press was in
@@ -9789,6 +10053,12 @@ impl Shell {
     /// Starts one agent on every picked task in the background, named with `--task` in the order
     /// picked: the project's loop, or one fork.
     pub fn run_picked(&mut self, in_fork: bool, cx: &mut Context<Self>) {
+        if in_fork
+            && let Some((project, _)) = self.picked.first().cloned()
+            && !self.fork_may_start(&project, ForkStart::Picked, cx)
+        {
+            return;
+        }
         if let Some((project, _)) = self.picked.first().cloned() {
             self.use_picks_of(3, &project);
         }
@@ -9962,6 +10232,7 @@ impl Shell {
         self.label_input.update(cx, |i, cx| i.set_text("", cx));
         self.task = None;
         self.docs = None;
+        self.keep_doc_readers("", "");
         cx.notify();
     }
 
@@ -10501,6 +10772,10 @@ impl Render for Shell {
         let shared = self.shared().clone();
         let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
         let w: &World = &world;
+        self.signed_in = w.providers.iter().filter(|p| p.accounts.iter().any(|a| a.ok)).map(|p| p.name.to_lowercase()).collect();
+        if let Some(text) = self.pick_switched.take() {
+            self.say(text, cx);
+        }
         if self.offer_facts.borrow().revision != Some(w.revision) {
             self.note_names(w);
             self.note_offers(w);
@@ -10651,6 +10926,7 @@ impl Render for Shell {
                     .children(views::network::blocked_panel(self, w, cx).map(|panel| framed("blocked-panel").child(panel)))
                     .children(views::network::record_panel(self, w, cx).map(|panel| framed("record-panel").child(panel)))
             })
+            .children(views::tasks::fork_ask(self, cx))
             .when_some(self.toast.clone(), |d, toast| {
                 let age = (now() - toast.at) as f32;
                 let fade = if self.toast_held {
@@ -10797,6 +11073,28 @@ pub struct Toast {
     pub fix: Option<Fix>,
     /// What the command made, opened on a press.
     pub open: Option<Made>,
+}
+
+/// The fork start a person asked for, kept while a question about it is open.
+#[derive(Clone)]
+pub enum ForkStart {
+    Task(String),
+    Group(String, Vec<String>),
+    Picked,
+}
+
+/// The question before a fork starts in a project whose setup files are not in its last commit.
+/// A fork starts from that commit, so it would run without them.
+pub struct ForkAsk {
+    pub project: String,
+    dir: String,
+    pub files: Vec<String>,
+    digest: String,
+    start: ForkStart,
+    /// The commit is being made.
+    pub busy: bool,
+    /// Why the commit was not made.
+    pub error: Option<String>,
 }
 
 /// What an alert reports as made.
@@ -10985,6 +11283,8 @@ fn thumbnail(path: &str) -> Option<std::path::PathBuf> {
         .join(format!("{:016x}", key.finish()));
     let out = dir.join(format!("{}.png", std::path::Path::new(path).file_name()?.to_string_lossy()));
     if out.is_file() {
+        // Dated as used, so the daily cleanup keeps a thumbnail that is still shown.
+        let _ = std::fs::File::options().write(true).open(&out).and_then(|f| f.set_modified(std::time::SystemTime::now()));
         return Some(out);
     }
     std::fs::create_dir_all(&dir).ok()?;
@@ -11096,28 +11396,32 @@ pub fn notice(tone: Tone, title: impl Into<SharedString>, detail: impl Into<Shar
 
 struct Tip(SharedString);
 
+/// The raised card every tooltip is drawn on.
+fn tip_frame() -> Div {
+    div()
+        .max_w(px(340.))
+        .px(px(10.))
+        .py(px(7.))
+        .rounded(px(8.))
+        .bg(theme::raised())
+        .border_1()
+        .border_color(theme::white(0.14))
+        .shadow(vec![gpui::BoxShadow {
+            color: gpui::black().opacity(0.5),
+            offset: gpui::point(px(0.), px(6.)),
+            blur_radius: px(18.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
+        .font_family(SANS)
+        .text_size(px(12.5))
+        .line_height(relative(1.45))
+        .text_color(theme::text())
+}
+
 impl Render for Tip {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .max_w(px(340.))
-            .px(px(10.))
-            .py(px(7.))
-            .rounded(px(8.))
-            .bg(theme::raised())
-            .border_1()
-            .border_color(theme::white(0.14))
-            .shadow(vec![gpui::BoxShadow {
-                color: gpui::black().opacity(0.5),
-                offset: gpui::point(px(0.), px(6.)),
-                blur_radius: px(18.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
-            .font_family(SANS)
-            .text_size(px(12.5))
-            .line_height(relative(1.45))
-            .text_color(theme::text())
-            .child(self.0.clone())
+        tip_frame().child(self.0.clone())
     }
 }
 
@@ -11125,6 +11429,63 @@ impl Render for Tip {
 pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text: SharedString = text.into();
     move |_, cx| cx.new(|_| Tip(text.clone())).into()
+}
+
+struct CommitTip(SharedString, CommitCard);
+
+impl Render for CommitTip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let CommitTip(subject, card) = self;
+        let line = |text: String| div().text_color(theme::muted()).child(text);
+        tip_frame()
+            .max_w(px(380.))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(div().pb(px(2.)).child(subject.clone()))
+            .child(line(card.written.clone()))
+            .children(card.files.clone().map(line))
+            .children(card.rows.iter().map(|(path_text, counts)| {
+                let path = div().flex_1().min_w_0().truncate().font_family(MONO).text_size(px(11.5)).text_color(theme::body());
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .text_color(theme::muted())
+                    .child(path.child(path_text.clone()))
+                    .child(div().flex_none().font_features(tnum()).child(counts.clone()))
+            }))
+            .children(card.more.clone().map(line))
+            .children(card.who.clone().map(line))
+            .when(!card.shipped.is_empty(), |d| d.child(line(card.shipped.join(" · "))))
+    }
+}
+
+/// What to pass to `.tooltip(..)` for a commit: its subject over the facts of `Shipped::card`,
+/// read when the pointer arrives. `seen` keeps the card for the window's self-test.
+pub fn commit_tip(c: &Shipped, seen: Rc<RefCell<Option<CommitCard>>>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let (subject, c) = (SharedString::from(c.subject.clone()), c.clone());
+    move |_, cx| {
+        let card = c.card();
+        *seen.borrow_mut() = Some(card.clone());
+        cx.new(|_| CommitTip(subject.clone(), card)).into()
+    }
+}
+
+struct LinesTip(Vec<String>);
+
+impl Render for LinesTip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        tip_frame().max_w(px(420.)).flex().flex_col().children(self.0.iter().map(|l| div().whitespace_nowrap().child(l.clone())))
+    }
+}
+
+/// What to pass to `.tooltip(..)` for a few lines of plain text. `seen` keeps them for the
+/// window's self-test.
+pub fn lines_tip(lines: Vec<String>, seen: Rc<RefCell<Option<Vec<String>>>>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |_, cx| {
+        *seen.borrow_mut() = Some(lines.clone());
+        cx.new(|_| LinesTip(lines.clone())).into()
+    }
 }
 
 /// One pill made of sections. Facts that belong together share one outline
@@ -11490,6 +11851,7 @@ pub fn need_look(kind: NeedKind) -> (&'static str, Hsla) {
         NeedKind::Blocked => ("ban", theme::danger()),
         NeedKind::Approval => ("lock", theme::cyan()),
         NeedKind::Unsigned => ("commit", theme::text()),
+        NeedKind::Files => ("alert", theme::amber()),
         NeedKind::Reply => ("comment", theme::cyan()),
     }
 }
@@ -11534,6 +11896,7 @@ pub fn need_row(ix: usize, n: &Need, wide: bool, cx: &mut Context<Shell>) -> Sta
         (Some(_), _, _) => "Opens the task. You answer it there.".to_string(),
         (_, Some(_), _) => "Opens the fork on the Review page.".to_string(),
         (_, _, NeedKind::Unsigned) => "Opens the branch on the Review page, where you sign and push.".to_string(),
+        (_, _, NeedKind::Files) => "Shows the project's folder in Finder. Coop does not create the file.".to_string(),
         (_, _, NeedKind::Approval) if n.action == "Add rules" => {
             "Runs coop approve in the console. It drafts a rule for each service and asks before it adds them.".to_string()
         }
@@ -11550,6 +11913,7 @@ pub fn need_row(ix: usize, n: &Need, wide: bool, cx: &mut Context<Shell>) -> Sta
                 this.open_task(&project, id, cx);
                 this.thread_follow.set(true);
             }
+            (_, fork, NeedKind::Blocked) => this.open_blocked(&project, argv.last().map(String::as_str).unwrap_or(""), fork.as_deref(), cx),
             (_, Some(name), NeedKind::Reply) => {
                 this.open_fork(&project, name, cx);
                 this.tab = Tab::Activity;
@@ -11557,9 +11921,12 @@ pub fn need_row(ix: usize, n: &Need, wide: bool, cx: &mut Context<Shell>) -> Sta
             (Some(id), _, _) => this.open_task(&project, id, cx),
             (_, Some(name), _) => this.open_fork(&project, name, cx),
             (_, _, NeedKind::Unsigned) => this.open_branch(&project, cx),
+            (_, _, NeedKind::Files) => match this.project_path(&project) {
+                Some(path) => this.reveal(&path, cx),
+                None => this.warn("Coop does not know this project's folder", cx),
+            },
             (_, _, NeedKind::Approval) if adds_rules => this.add_service_rules(&project, cx),
             (_, _, NeedKind::Approval) => this.open_approval(&project, cx),
-            (_, _, NeedKind::Blocked) => this.open_blocked(&project, argv.last().map(String::as_str).unwrap_or(""), cx),
             (_, _, NeedKind::SignIn) if argv.is_empty() => this.go(Page::Accounts, cx),
             _ => this.run_in_terminal(&project, &argv, cx),
         })
@@ -11741,6 +12108,20 @@ fn run_logged(op: &Op, step: &Step, nth: usize) -> i32 {
 }
 
 pub type RunChoices = (Option<String>, Option<String>, Option<String>);
+
+/// The agent to start in place of `target`, when `target` has no account signed in: the first
+/// agent that has one. `needs` is the agents a preset runs, when they are known. `None` leaves
+/// the pick as it is: it can run, or nothing is signed in and a sign-in comes first.
+fn usable_agent(target: &str, preset: bool, needs: Option<&[String]>, signed_in: &[String]) -> Option<String> {
+    let first = signed_in.first()?;
+    let runs = match (preset, needs) {
+        (true, Some(needs)) => needs.iter().all(|agent| signed_in.contains(agent)),
+        // A preset whose agents are not read yet is left alone.
+        (true, None) => true,
+        (false, _) => signed_in.iter().any(|agent| agent == target),
+    };
+    (!runs).then(|| first.clone())
+}
 
 fn run_choices_file() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".cache/coop-gui/run.txt")
@@ -12195,6 +12576,28 @@ fn color_or(color: Hsla, plain: Hsla) -> Hsla {
 fn short_container(name: &str) -> String {
     let name = name.strip_prefix("coop-").unwrap_or(name);
     name.split('-').map(|part| if part.len() > 12 && part.chars().all(|c| c.is_ascii_hexdigit()) { &part[..8] } else { part }).collect::<Vec<_>>().join("-")
+}
+
+#[cfg(test)]
+mod pick_tests {
+    use super::usable_agent;
+
+    #[test]
+    fn a_pick_without_an_account_becomes_a_signed_in_agent() {
+        let only_codex = ["codex".to_string()];
+        let both = ["claude".to_string(), "codex".to_string()];
+        // The built-in start, or a saved choice whose account is gone.
+        assert_eq!(usable_agent("claude", false, None, &only_codex), Some("codex".into()));
+        // A pick that can run stays, also when it is not the first one signed in.
+        assert_eq!(usable_agent("codex", false, None, &both), None);
+        // With no account at all there is nothing to change to: the sign-in comes first.
+        assert_eq!(usable_agent("claude", false, None, &[]), None);
+        // A preset runs only when every agent it names is signed in.
+        let needs = ["codex".to_string(), "claude".to_string()];
+        assert_eq!(usable_agent("frontier", true, Some(&needs), &only_codex), Some("codex".into()));
+        assert_eq!(usable_agent("frontier", true, Some(&needs), &both), None);
+        assert_eq!(usable_agent("frontier", true, None, &only_codex), None);
+    }
 }
 
 #[cfg(test)]

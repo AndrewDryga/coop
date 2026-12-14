@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -18,13 +19,14 @@ import (
 // is decided on the host (internal/cli uses).
 
 // ServePort is one serve.ports entry: a container port, the name other projects use it by, what
-// "ready" means for them, and the scheme of its URL. The integer form has no name; other projects
-// address it by its number.
+// "ready" means for them and how long it may take, and the scheme of its URL. The integer form has
+// no name; other projects address it by its number.
 type ServePort struct {
-	Port   int
-	Name   string
-	Ready  string // "tcp" (also when empty) or an HTTP path that answers 2xx or 3xx
-	Scheme string // http (also when empty), https, ws or wss
+	Port         int
+	Name         string
+	Ready        string        // "tcp" (also when empty) or an HTTP path that answers 2xx or 3xx
+	ReadyTimeout time.Duration // 0: the consumer's choice, or the default
+	Scheme       string        // http (also when empty), https, ws or wss
 }
 
 // URLScheme is the scheme of the port's URL.
@@ -43,6 +45,9 @@ type Use struct {
 	Optional bool              `yaml:"optional"` // a missing checkout leaves the variables unset
 	InLoops  string            `yaml:"in_loops"` // shared (the default) or private
 	Env      map[string]string `yaml:"env"`      // variable → a port or provides name, or a template
+	// ReadyTimeout is how long coop up gives a producer it started to be ready. It wins over the
+	// producer's serve.ports ready_timeout: the consumer is the one waiting. 0: that one, or the default.
+	ReadyTimeout time.Duration `yaml:"ready_timeout"`
 }
 
 // Start policies and loop modes.
@@ -57,6 +62,9 @@ const (
 	maxValueBytes = 1024
 	maxReadyBytes = 256
 	maxNameBytes  = 32
+	// A ready_timeout is a wait a person sits through, so it is seconds to an hour.
+	minReadyTimeout = time.Second
+	maxReadyTimeout = time.Hour
 )
 
 var (
@@ -211,10 +219,16 @@ func (s *Serve) decodePorts(node *yaml.Node, refuse func(int, string, ...any) er
 					port.Name = value.Value
 				case "ready":
 					port.Ready = value.Value
+				case "ready_timeout":
+					d, err := time.ParseDuration(value.Value)
+					if err != nil {
+						return refuse(value.Line, "serve.ports ready_timeout %q should be a duration such as 5m", value.Value)
+					}
+					port.ReadyTimeout = d
 				case "scheme":
 					port.Scheme = value.Value
 				default:
-					return refuse(key.Line, "serve.ports takes port, name, ready and scheme, not %q", key.Value)
+					return refuse(key.Line, "serve.ports takes port, name, ready, ready_timeout and scheme, not %q", key.Value)
 				}
 			}
 			if port.Port == 0 {
@@ -252,6 +266,9 @@ func (s *Serve) validatePorts() error {
 		}
 		if port.Ready != "" && port.Ready != "tcp" && (!readyPath.MatchString(port.Ready) || len(port.Ready) > maxReadyBytes) {
 			return fmt.Errorf("%s: serve port %d ready: %q must be tcp or an HTTP path such as /health", File, port.Port, port.Ready)
+		}
+		if port.ReadyTimeout != 0 && !validReadyTimeout(port.ReadyTimeout) {
+			return fmt.Errorf("%s: serve port %d ready_timeout: %s must be from 1s to 1h", File, port.Port, port.ReadyTimeout)
 		}
 		switch port.Scheme {
 		case "", "http", "https", "ws", "wss":
@@ -355,6 +372,9 @@ func (p *Project) validateUses() error {
 		default:
 			return fmt.Errorf("%s: %s.in_loops %q must be shared or private", File, where, use.InLoops)
 		}
+		if use.ReadyTimeout != 0 && !validReadyTimeout(use.ReadyTimeout) {
+			return fmt.Errorf("%s: %s.ready_timeout: %s must be from 1s to 1h", File, where, use.ReadyTimeout)
+		}
 		if len(use.Env) > maxUseEnv {
 			return fmt.Errorf("%s: %s.env lists more than %d variables", File, where, maxUseEnv)
 		}
@@ -370,3 +390,5 @@ func (p *Project) validateUses() error {
 	}
 	return nil
 }
+
+func validReadyTimeout(d time.Duration) bool { return d >= minReadyTimeout && d <= maxReadyTimeout }

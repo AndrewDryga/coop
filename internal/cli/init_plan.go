@@ -19,6 +19,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/loop"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/scaffold"
@@ -46,6 +47,10 @@ type initChoices struct {
 	// .tool-versions, worked out from the project and never from the mirror.
 	pinTools bool
 	pins     []string
+	// instructions is the section --add-instructions appends to the project's own AGENTS.md,
+	// worked out from the project and shown to the person before anything is written.
+	instructions    scaffold.InstructionsProposal
+	addInstructions bool
 }
 
 // initDone is what setup wrote that its report names.
@@ -57,6 +62,10 @@ type initDone struct {
 // scaffoldProject makes every change `coop init` makes inside the project folder.
 func (a *app) scaffoldProject(repo string, c initChoices) (initDone, error) {
 	var done initDone
+	// First, so a file that changed since the person saw the addition stops setup before it writes.
+	if err := scaffold.AddInstructions(repo, c.instructions); err != nil {
+		return done, err
+	}
 	if len(c.pins) > 0 {
 		if err := scaffold.PinTools(repo, c.pins); err != nil {
 			return done, err
@@ -110,18 +119,31 @@ type initPreview struct {
 	plan      bool
 	readiness bool
 	apply     string
-	json      bool
-	gitInit   bool
-	pinTools  bool
+	// commit is --commit, and commitDigest the digest that may follow it.
+	commit       bool
+	commitDigest string
+	json         bool
+	gitInit      bool
+	pinTools     bool
+	// addInstructions is --add-instructions, which a plain coop init takes too.
+	addInstructions bool
 }
 
 func (p initPreview) active() bool { return p.plan || p.readiness || p.apply != "" }
 
-func (p initPreview) check(servicesChooser bool) error {
+// check refuses options that do not go together. choices is whether --stack, --agents or
+// --services was passed.
+func (p initPreview) check(servicesChooser, choices bool) error {
 	usage := func(headline, fix string) error {
 		return &ui.UsageError{Headline: headline, Rows: [][2]string{{"Fix:", fix}, {"Preview setup:", "coop init --plan --json"}}}
 	}
 	switch {
+	case p.commit && p.active():
+		return usage("--plan, --apply, --check and --commit cannot be used together", "Use one of them.")
+	case p.commit && (p.gitInit || p.pinTools || p.addInstructions || choices):
+		return &ui.UsageError{Headline: "--commit takes only a digest and --json", Rows: [][2]string{{"Fix:", "Remove the other options."}, {"Example:", "coop init --commit"}}}
+	case p.commit:
+		return nil
 	case !p.active() && (p.json || p.gitInit || p.pinTools):
 		return usage("--json, --git-init and --pin-tools work only with --plan or --apply", "Add --plan, or remove the option.")
 	case !p.active():
@@ -130,6 +152,8 @@ func (p initPreview) check(servicesChooser bool) error {
 		return usage("--plan, --apply and --check cannot be used together", "Use one of them.")
 	case p.readiness && (p.gitInit || p.pinTools):
 		return usage("--git-init and --pin-tools work only with --plan or --apply", "Remove the option.")
+	case p.readiness && p.addInstructions:
+		return usage("--add-instructions cannot be used with --check", "Remove the option.")
 	case !p.json:
 		return usage("--plan, --apply and --check print JSON", "Add --json.")
 	case servicesChooser:
@@ -141,9 +165,17 @@ func (p initPreview) check(servicesChooser bool) error {
 // initPlanJSON is coop init --plan --json.
 type initPlanJSON struct {
 	// pins are the .tool-versions lines applying adds, set when --pin-tools said yes.
-	pins    []string
-	Version int    `json:"version"`
-	Root    string `json:"root"`
+	pins []string
+	// boxCopiesToolVersions is whether the box Dockerfile, as setup leaves it, copies
+	// .tool-versions into the image.
+	boxCopiesToolVersions bool
+	// setupFiles are the paths setup can write in this project, worked out from the plan's
+	// mirror when the project can have setup files that are not committed.
+	setupFiles []string
+	// instructions is the addition to AGENTS.md applying makes, set when --add-instructions said yes.
+	instructions scaffold.InstructionsProposal
+	Version      int    `json:"version"`
+	Root         string `json:"root"`
 	// Initialized is a project Coop already set up: the changes add only what is missing.
 	Initialized bool `json:"initialized"`
 	// Ready is false while a question is open; then there are no changes to apply.
@@ -157,12 +189,24 @@ type initPlanJSON struct {
 	// Effects are changes outside the project's files.
 	Effects []initEffectJSON `json:"effects"`
 	Digest  string           `json:"digest"`
+	// ToolCheck is the last coop init --check-tools result, present only while the image and the
+	// project's requirements are the ones it was checked against. The digest does not cover it.
+	ToolCheck *toolCheckJSON `json:"tool_check,omitempty"`
 }
 
 type initPlanGitJSON struct {
 	Repository bool `json:"repository"`
 	// Init is true when applying creates the repository, which only --git-init asks for.
 	Init bool `json:"init"`
+	// HistoryUnreadable is true in a shallow clone whose history Coop cannot read to check an
+	// attempt: setup works there, and no loop or fork loop starts until git fetch --unshallow.
+	HistoryUnreadable bool `json:"history_unreadable"`
+	// Uncommitted are the files setup manages that exist and are untracked or differ from the
+	// last commit, which is where a fork starts. UncommittedDigest names them with what they
+	// hold now, for coop init --commit, and is empty when there are none. Neither is part of
+	// the plan's digest.
+	Uncommitted       []string `json:"uncommitted"`
+	UncommittedDigest string   `json:"uncommitted_digest"`
 }
 
 type initDetectedJSON struct {
@@ -183,12 +227,45 @@ type initToolchainJSON struct {
 	// Pins are the .tool-versions lines that add it; "<version>" stands where the project
 	// names no version.
 	Pins []string `json:"pins"`
+	// Source is where a Go version comes from: go_directive, the oldest release the module
+	// supports, or toolchain_directive, the release go.mod chose to build with.
+	Source string `json:"source,omitempty"`
+	// Major is the Java major version the build files declare, such as "17", and MajorFiles are
+	// the files that declare one. It is not a pin: the distribution and patch release are the
+	// person's to choose. With MajorFiles and no Major, the declarations differ or are computed.
+	Major      string   `json:"major,omitempty"`
+	MajorFiles []string `json:"major_files,omitempty"`
 }
 
 type initChoicesJSON struct {
 	Agents   initChoiceJSON `json:"agents"`
 	Services initChoiceJSON `json:"services"`
 	Stack    string         `json:"stack,omitempty"`
+	// Instructions is present when the project's own AGENTS.md lacks Coop's instructions, or
+	// holds the section another Coop version added.
+	Instructions *initInstructionsJSON `json:"instructions,omitempty"`
+}
+
+// initInstructionsJSON is the choice to add Coop's instructions to the project's own AGENTS.md.
+// Nothing is added unless Option is passed. Then the AGENTS.md entry in changes holds the file
+// before and after, and the digest covers both.
+type initInstructionsJSON struct {
+	Path string `json:"path"`
+	// Available is true when Coop can add Text to the end of the file, or put it in place of
+	// Replaces. When it is false, Reason says why Coop will not edit the file, and Text is for
+	// the person to add by hand.
+	Available bool `json:"available"`
+	// Selected is true when Option was passed.
+	Selected bool `json:"selected"`
+	// Option is what to add to the command to choose the addition.
+	Option string `json:"option"`
+	Reason string `json:"reason,omitempty"`
+	// Text is the delimited section, exactly as it is appended after the project's own text.
+	Text string `json:"text"`
+	// Replaces is set when the file holds the section another Coop version added and nobody
+	// edited since: that section, without its last line end, which Option replaces with Text
+	// instead of appending.
+	Replaces string `json:"replaces,omitempty"`
 }
 
 type initChoiceJSON struct {
@@ -242,6 +319,12 @@ type initApplyJSON struct {
 	// Differences are paths that do not hold what the plan said after applying it.
 	Differences []string         `json:"differences"`
 	Notices     []initNoticeJSON `json:"notices"`
+	// Uncommitted and UncommittedDigest are the plan's git.uncommitted and
+	// git.uncommitted_digest once the changes are made. Commit is the command that commits those
+	// files, present when there are any.
+	Uncommitted       []string `json:"uncommitted"`
+	UncommittedDigest string   `json:"uncommitted_digest"`
+	Commit            []string `json:"commit,omitempty"`
 }
 
 // initCheckJSON is coop init --check --json: what this Mac still needs before an agent can run
@@ -382,7 +465,7 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 	if p.plan {
 		return 0, printInitJSON(plan)
 	}
-	out := initApplyJSON{Version: 1, Differences: []string{}, Notices: []initNoticeJSON{}}
+	out := initApplyJSON{Version: 1, Differences: []string{}, Notices: []initNoticeJSON{}, Uncommitted: []string{}}
 	if !plan.Ready {
 		// The digest can match a plan that still asks a question: nothing is stale, and
 		// nothing can be written until the question has its answer.
@@ -410,8 +493,20 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 	if err != nil {
 		return 1, setupFailure(repo, err)
 	}
-	c.langs, c.pins = plan.Detected.Stacks, plan.pins
+	c.langs, c.pins, c.instructions = plan.Detected.Stacks, plan.pins, plan.instructions
 	done, err := a.scaffoldProject(repo, c)
+	if errors.Is(err, scaffold.ErrInstructionsChanged) {
+		// AGENTS.md changed between the plan worked out above and the write: nothing was written
+		// to it, and the plan of the file as it is now is the one to show.
+		if out.Plan, err = a.initPlan(repo, c); err != nil {
+			return 1, err
+		}
+		out.Stale = true
+		if err := printInitJSON(out); err != nil {
+			return 1, err
+		}
+		return 1, nil
+	}
 	if err != nil {
 		return 1, setupFailure(repo, err)
 	}
@@ -429,6 +524,12 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 		return 1, setupFailure(repo, err)
 	}
 	out.Differences = append(out.Differences, unplanned(before, after, plan.Changes, out.Differences)...)
+	// The changes are made whether or not this list can be read, and the plan reports a list it
+	// cannot read.
+	if setup, err := a.uncommittedSetupFiles(repo); err == nil && len(setup.paths) > 0 {
+		out.Uncommitted, out.UncommittedDigest = setup.paths, setup.digest
+		out.Commit = []string{"coop", "init", "--commit", setup.digest, "--json"}
+	}
 	if err := printInitJSON(out); err != nil {
 		return 1, err
 	}
@@ -473,7 +574,7 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 		Version:     1,
 		Root:        repo,
 		Initialized: scaffold.Initialized(repo),
-		Git:         initPlanGitJSON{Repository: inGit, Init: !inGit && c.gitInit},
+		Git:         initPlanGitJSON{Repository: inGit, Init: !inGit && c.gitInit, HistoryUnreadable: inGit && loop.ShallowHistoryUnreadable(repo), Uncommitted: []string{}},
 		Questions:   []initQuestionJSON{},
 		Notices:     []initNoticeJSON{},
 		Changes:     []initChangeJSON{},
@@ -509,14 +610,34 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 		return plan, nil
 	}
 	plan.Ready = true
+	if p := scaffold.ProposeInstructions(repo); p.Add || p.Reason != "" {
+		plan.Choices.Instructions = &initInstructionsJSON{
+			Path: "AGENTS.md", Available: p.Add, Selected: c.addInstructions, Option: "--add-instructions", Reason: p.Reason, Text: p.Text, Replaces: p.Replaces,
+		}
+		if p.Add && c.addInstructions {
+			c.instructions, plan.instructions = p, p
+		}
+	}
 	unpinned := a.planToolchains(repo, plan, &c)
 	if err := a.planChanges(repo, plan, c); err != nil {
 		return nil, err
 	}
+	setup, err := uncommittedAmong(repo, plan.setupFiles)
+	if err != nil {
+		return nil, initFailed("Could not list the setup files that are not committed", sentence(ui.SafeInline(firstLine(err))), "No files were changed.")
+	}
+	// A .tool-versions listed above is committed by coop init --commit, and needs no notice.
+	if plan.boxCopiesToolVersions && !slices.Contains(setup.paths, toolVersionsFile) {
+		if notice := toolVersionsNeverCommitted(repo); notice != nil {
+			plan.Notices = append(plan.Notices, *notice)
+		}
+	}
 	if unpinned != nil {
 		plan.Notices = append(plan.Notices, *unpinned)
 	}
+	plan.Git.Uncommitted, plan.Git.UncommittedDigest = orEmpty(setup.paths), setup.digest
 	plan.Digest = plan.digest(c)
+	plan.ToolCheck = a.currentToolCheck(repo)
 	return plan, nil
 }
 
@@ -531,10 +652,12 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 		return nil
 	}
 	var names, pins []string
-	known := true
+	known, source, declared := true, "", ""
 	for _, tc := range scaffold.Toolchains(repo, c.langs) {
-		plan.Detected.Toolchains = append(plan.Detected.Toolchains, initToolchainJSON{Name: tc.Name, Pins: tc.Pins})
+		plan.Detected.Toolchains = append(plan.Detected.Toolchains, initToolchainJSON{Name: tc.Name, Pins: tc.Pins, Source: tc.Source, Major: tc.Major, MajorFiles: tc.MajorFiles})
 		names = append(names, tc.Name)
+		source += goPinSource(tc)
+		declared += javaDeclared(tc)
 		for _, pin := range tc.Pins {
 			pins = append(pins, pin)
 			known = known && !strings.Contains(pin, "<version>")
@@ -547,8 +670,16 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 	case !known:
 		return &initNoticeJSON{
 			Headline: "Agents cannot build " + ui.List(names, "or") + " in this project's box",
-			Reason:   "The box has no " + ui.List(names, "or") + " toolchain, and the project does not name the version to install.",
+			Reason:   "The box has no " + ui.List(names, "or") + " toolchain, and the project does not name the exact version to install." + declared,
 			Action:   "Add " + lines + " to .tool-versions with the versions you use, then set the project up again.",
+		}
+	case scaffold.ToolVersionsLinked(repo):
+		// Setup adds lines only to a regular file, with or without --pin-tools: a write through
+		// the link would change a file the project did not name.
+		return &initNoticeJSON{
+			Headline: "Agents cannot build " + ui.List(names, "or") + " in this project's box",
+			Reason:   "The box has no " + ui.List(names, "or") + " toolchain, and .tool-versions is a link, which Coop does not write through.",
+			Action:   "Add " + lines + " to the file .tool-versions links to, then set the project up again.",
 		}
 	case c.pinTools:
 		c.pins, plan.pins = pins, pins
@@ -556,11 +687,42 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 		plan.Questions = append(plan.Questions, initQuestionJSON{
 			ID:       "tools",
 			Headline: "Agents cannot build " + ui.List(names, "or") + " in this project's box",
-			Detail:   "The box has no " + ui.List(names, "or") + " toolchain. Coop can add " + lines + " to .tool-versions and write the box's Dockerfile, which coop build then builds.",
+			Detail:   "The box has no " + ui.List(names, "or") + " toolchain. Coop can add " + lines + " to .tool-versions and write the box's Dockerfile, which coop build then builds." + source,
 			Option:   "--pin-tools",
 		})
 	}
 	return nil
+}
+
+// goPinSource says which go.mod line a proposed Go version comes from and how to choose another,
+// so the oldest release a module supports is not read as the release the project builds with.
+func goPinSource(tc scaffold.Toolchain) string {
+	if tc.Source == "" || len(tc.Pins) != 1 {
+		return ""
+	}
+	version := strings.TrimPrefix(tc.Pins[0], "golang ")
+	from := " Go " + version + " comes from the toolchain directive in go.mod."
+	if tc.Source == scaffold.GoDirective {
+		from = " Go " + version + " comes from the go directive in go.mod, the oldest release the module supports. A newer release also builds the files and runs the tests that require it."
+	}
+	return from + " To use another release, add a `golang` line with it to .tool-versions before you apply this plan."
+}
+
+// javaDeclared says which Java major version the project's build files declare and what is still
+// to choose, or that the files do not settle one. A project that declares none adds nothing.
+func javaDeclared(tc scaffold.Toolchain) string {
+	files := ui.List(tc.MajorFiles, "and")
+	switch {
+	case len(tc.MajorFiles) == 0:
+		return ""
+	case tc.Major == "":
+		return " The Java versions declared in " + files + " differ or are computed, so the Java version is not known."
+	case len(tc.MajorFiles) == 1:
+		files += " declares"
+	default:
+		files += " declare"
+	}
+	return " " + files + " Java " + tc.Major + ". The distribution and patch release for the `java` line are still to choose."
 }
 
 func orEmpty(list []string) []string {
@@ -589,6 +751,12 @@ func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error 
 		}
 		return setupFailure(repo, err)
 	}
+	// From the mirror as copied, before setup runs in it.
+	if setupFilesApply(repo) {
+		if plan.setupFiles, err = a.setupFiles(repo, mirror); err != nil {
+			return initFailed("Could not list the setup files that are not committed", sentence(ui.SafeInline(firstLine(err))), "No files were changed.")
+		}
+	}
 	// The hooks path decides whether setup points Git at .githooks. An empty template keeps
 	// Git's sample hooks, and anything a person put in their own template, out of the mirror.
 	hooksBefore := ""
@@ -607,7 +775,11 @@ func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error 
 	if err != nil {
 		return err
 	}
-	done, err := a.scaffoldProject(mirror, c)
+	var done initDone
+	err = scaffold.Scratch(func() (err error) {
+		done, err = a.scaffoldProject(mirror, c)
+		return err
+	})
 	if err != nil {
 		// Setup would stop here. The reason names the mirror's copy of the file, so the mirror's
 		// folder is replaced by the project's, in both forms macOS gives a temporary path.
@@ -625,6 +797,7 @@ func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error 
 		return err
 	}
 	plan.Notices = noticesJSON(done.notices)
+	plan.boxCopiesToolVersions = scaffold.BoxCopiesToolVersions(mirror)
 	paths := make([]string, 0, len(after))
 	for p := range after {
 		paths = append(paths, p)
@@ -667,6 +840,9 @@ func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error 
 // File text is left out, because the sums already cover it.
 func (p *initPlanJSON) digest(c initChoices) string {
 	type change struct{ Path, Action, Kind, Mode, Target, Before, After string }
+	// Whether the setup files are committed changes nothing setup writes.
+	git := p.Git
+	git.Uncommitted, git.UncommittedDigest = nil, ""
 	changes := []change{}
 	for _, ch := range p.Changes {
 		changes = append(changes, change{ch.Path, ch.Action, ch.Kind, ch.Mode, ch.Target, ch.BeforeSum, ch.AfterSum})
@@ -684,7 +860,7 @@ func (p *initPlanJSON) digest(c initChoices) string {
 		Effects   []initEffectJSON
 		Questions []initQuestionJSON
 		Pins      []string
-	}{p.Version, p.Root, p.Ready, p.Git, c.stack, c.langs, c.agentDirs, c.services, changes, p.Effects, p.Questions, c.pins})
+	}{p.Version, p.Root, p.Ready, git, c.stack, c.langs, c.agentDirs, c.services, changes, p.Effects, p.Questions, c.pins})
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:])
 }

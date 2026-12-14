@@ -257,6 +257,12 @@ it in the box at the same path. This page calls the copy a provider folder.</p>
 <p>co:op writes its defaults into a new provider folder once and doesn&#39;t overwrite your later
 changes. A fork shares its parent repository&#39;s provider folders. Unrelated repositories never
 share one.</p>
+<p>When a repository&#39;s folder is deleted, co:op removes its provider folders, with their conversation
+history, once the folder has been missing and the provider folders unused for 30 days. The
+editor-session links for that repository go with the last of them. A repository on a disk that
+isn&#39;t attached keeps its folders, and so does one a running box still uses. Provider folders
+belong to one machine: if you sync <code>~/.config/coop</code>, keep <code>native-homes/</code> and <code>acp-homes/</code> out of
+the sync, as <a href="configuration.html">Configuration</a> describes.</p>
 <h3 id="resume-a-session">Resume a session</h3>
 <p>When an interactive agent exits, co:op prints the command that continues its session:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Resume a session code example" tabindex="0"><code class="language-text">Resume this session with Coop:
@@ -966,15 +972,30 @@ git reflog    # if history changed
 </code></pre></div>
 </section><section class="doc-section reference-section" id="instructions"><h2>Instructions</h2>
 <p><code>coop init</code> writes one <code>AGENTS.md</code>, which Antigravity, Codex and Grok read, and links <code>CLAUDE.md</code>
-to it when it sets up Claude. Every agent it sets up gets the same project skills. <code>coop init</code> keeps an instruction file that is a regular file and replaces a symlink that
-points elsewhere.</p>
-<p>A repo that already had its own <code>AGENTS.md</code> keeps it, so the file lacks co:op&#39;s agent contract:
-the task queue, the gate and one commit per task. To add the contract, move your <code>AGENTS.md</code>
-aside and run <code>coop init</code> again:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Instructions code example" tabindex="0"><code class="language-bash">mv AGENTS.md AGENTS.old.md
-coop init
+to it when it sets up Claude. Every agent it sets up gets the same project skills. <code>coop init</code> keeps an instruction file that is a regular file and replaces a <code>CLAUDE.md</code> symlink
+that points elsewhere. An <code>AGENTS.md</code> that is a symlink is kept as it is: co:op doesn&#39;t replace
+it and doesn&#39;t write to the file it names.</p>
+<p>A repo that already had its own <code>AGENTS.md</code> keeps it, so the file lacks co:op&#39;s instructions for
+agents: where to start, the task queue and one commit per task. To add them, run:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Instructions code example" tabindex="0"><code class="language-bash">coop init --add-instructions
 </code></pre></div>
-<p>Then copy your instructions from <code>AGENTS.old.md</code> into the new <code>AGENTS.md</code>.</p>
+<p>co:op prints the section it would add and asks before it writes. The default answer is no, and a
+no leaves the file as it is. On a yes it appends the section after the last line of your file,
+between a line that starts with <code>&lt;!-- coop:instructions:start</code> and the line
+<code>&lt;!-- coop:instructions:end --&gt;</code>. Your own text keeps every byte, and <code>CLAUDE.md</code> and your Compose
+files are not touched. Running the command again adds nothing. The desktop app offers the same
+choice on its setup page and shows the file before and after.</p>
+<p>The first line of the section records a SHA-256 hash of the section&#39;s lines. When a later co:op
+version has a different text, <code>coop init</code> says so, and <code>coop init --add-instructions</code> prints the
+lines it would remove and add, then asks before it replaces the section. It offers this only while
+the section&#39;s lines still match the recorded hash, which means nobody edited them. The text
+outside the section stays as it is.</p>
+<p>co:op does not edit the file when it cannot tell that the addition is safe: <code>AGENTS.md</code> is a link,
+<code>.coopignore</code> hides it, it is larger than 1 MiB, it already has one of the section&#39;s headings, or
+it has a co:op section whose text was edited or whose first line has no hash. The command then
+changes nothing, says which of these it found, and prints the section for you to add yourself. If
+you save <code>AGENTS.md</code> between the preview and your yes, co:op also changes nothing; run the command
+again to see the new preview.</p>
 <h3 id="instructions-that-follow-you">Instructions that follow you</h3>
 <p>Put instructions for all your repositories in <code>~/.config/coop/agents/INSTRUCTIONS.md</code>, and
 project-specific rules in that repo&#39;s <code>AGENTS.md</code>. For example, <code>INSTRUCTIONS.md</code> can hold your own

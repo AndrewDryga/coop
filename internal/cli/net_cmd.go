@@ -359,11 +359,12 @@ func (a *app) netAccess(asJSON bool) (int, error) {
 			return 1, err
 		}
 	}
+	missing := box.ServiceFilesMissingUnder(a.cfg, repo, access)
 	if asJSON {
-		return 0, printNetAccessJSON(repo, access, services)
+		return 0, printNetAccessJSON(repo, access, services, missing)
 	}
 	p := ui.For(os.Stdout)
-	return 0, netRender(os.Stdout, func(b *bytes.Buffer) { writeNetAccess(b, p, access, services) })
+	return 0, netRender(os.Stdout, func(b *bytes.Buffer) { writeNetAccess(b, p, access, services, missing) })
 }
 
 // netPendingNotice is what `coop init` adds after its scaffold, and only when
@@ -426,7 +427,7 @@ func netPendingWords(access box.NetworkAccess) (string, string) {
 // the project's mode, the approved network rules when there are any, and where
 // to read more. No project header, no path, no setup or run history: a
 // launch sets the host up itself, and `coop net runs` owns history.
-func writeNetAccess(w io.Writer, p ui.Palette, access box.NetworkAccess, services *box.ServicesNeedRules) {
+func writeNetAccess(w io.Writer, p ui.Palette, access box.NetworkAccess, services *box.ServicesNeedRules, missing []box.MissingServiceFile) {
 	if access.Pending != nil {
 		writeNetPending(w, p, access)
 		return
@@ -438,6 +439,14 @@ func writeNetAccess(w io.Writer, p ui.Palette, access box.NetworkAccess, service
 	writeApprovedAccess(w, p, access)
 	if services != nil {
 		fmt.Fprintf(w, "\n%s %s\n\n  %s\n", p.Yellow("⚠"), p.Yellow(services.Headline()), services.TerminalRemedy())
+	}
+	if len(missing) != 0 {
+		files := &box.ServiceFilesMissing{Missing: missing}
+		fmt.Fprintln(w)
+		for _, row := range files.Rows() {
+			fmt.Fprintf(w, "%s %s\n", p.Yellow("⚠"), row)
+		}
+		fmt.Fprintf(w, "\n  %s.\n", files.Create())
 	}
 	fmt.Fprintf(w, "\nFor more details see:\n  %s\n", p.Cyan("coop help net"))
 }

@@ -120,6 +120,12 @@ type ACPTurnErrorReporter interface {
 
 // HomeDirer is the optional capability for an adapter whose client keeps its home under a folder
 // other than "." + Name(): Antigravity CLI always uses ~/.gemini.
+// NativeMCPFiler is an agent whose own config file, at this path in its settings dir, holds MCP
+// servers. A project server never takes a name the person gave a server there.
+type NativeMCPFiler interface {
+	NativeMCPFile() string
+}
+
 type HomeDirer interface {
 	HomeDir() string
 }

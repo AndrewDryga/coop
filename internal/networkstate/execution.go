@@ -103,6 +103,8 @@ type Execution struct {
 	// before that refusal. Keeping both lets a later `why` say what the run
 	// really enforced instead of re-deriving today's interfaces and containers.
 	Protected             []netip.Prefix       `json:"protected,omitempty"`
+	AppleLaunch           string               `json:"apple_launch,omitempty"`
+	AppleProject          string               `json:"apple_project,omitempty"`
 	Services              []ServiceAddress     `json:"services,omitempty"`
 	Artifact              Artifact             `json:"artifact"`
 	Snapshot              networkview.Snapshot `json:"snapshot"`
@@ -126,6 +128,7 @@ type ExecutionSpec struct {
 	JobDigest                                                             string
 	QualificationID, ClientImage, ProjectImage                            string
 	Protected                                                             []netip.Prefix
+	AppleLaunch, AppleProject                                             string
 	Services                                                              []ServiceAddress
 }
 
@@ -164,10 +167,34 @@ func lowerHex(value string, size int) bool {
 }
 
 func (s *Store) CreateExecution(ctx context.Context, spec ExecutionSpec) (Execution, error) {
-	return s.createExecution(ctx, spec, nil)
+	return s.createExecution(ctx, spec, nil, false)
 }
 
-func (s *Store) createExecution(ctx context.Context, spec ExecutionSpec, smoke *QualificationSmoke) (Execution, error) {
+// CreateAppleExecution binds a host proxy to the inspected Apple VM image
+// qualified by setup. It has no detached controller, guard or IPC volumes.
+func (s *Store) CreateAppleExecution(ctx context.Context, spec ExecutionSpec, baseTag, inputs string) (Execution, error) {
+	if spec.Runtime != "container" || spec.ClientImage == "" || s.ApprovedProjectBuild("apple-smoke-"+baseTag, inputs) != spec.ClientImage {
+		return Execution{}, errors.New("the Apple Container client has not passed network setup")
+	}
+	spec.QualificationID = strings.TrimPrefix(spec.ClientImage, "sha256:")
+	return s.createExecution(ctx, spec, nil, true)
+}
+
+func executionRoles(rt string) []string {
+	if rt == "container" {
+		return []string{"agent"}
+	}
+	return []string{"controller", "guard", "agent", "ipc", "observations"}
+}
+
+func executionEndpoint(rt, endpoint string) bool {
+	if rt == "container" {
+		return filepath.IsAbs(endpoint) && filepath.Clean(endpoint) == endpoint && endpoint != "/" && !strings.ContainsAny(endpoint, "\x00\r\n")
+	}
+	return rt == "docker" && localEndpoint(endpoint)
+}
+
+func (s *Store) createExecution(ctx context.Context, spec ExecutionSpec, smoke *QualificationSmoke, apple bool) (Execution, error) {
 	if err := s.authorityAvailable(); err != nil {
 		return Execution{}, err
 	}
@@ -187,32 +214,34 @@ func (s *Store) createExecution(ctx context.Context, spec ExecutionSpec, smoke *
 	if err := policy.RequireSupported(); err != nil {
 		return Execution{}, err
 	}
-	var candidate CandidateSpec
-	if smoke == nil {
-		qualification, err := s.Qualification(spec.QualificationID)
-		if err != nil {
-			return Execution{}, err
+	if !apple {
+		var candidate CandidateSpec
+		if smoke == nil {
+			qualification, err := s.Qualification(spec.QualificationID)
+			if err != nil {
+				return Execution{}, err
+			}
+			if err := qualification.RequireLaunch(policy); err != nil {
+				return Execution{}, err
+			}
+			candidate = qualification.Candidate
+		} else {
+			candidate = smoke.candidate
 		}
-		if err := qualification.RequireLaunch(policy); err != nil {
-			return Execution{}, err
+		if spec.DaemonID != candidate.Runtime.DaemonID || spec.Endpoint != candidate.Runtime.Endpoint ||
+			spec.GatewayImage != candidate.GatewayImage || spec.ClientImage != candidate.ClientImage ||
+			// The preflight qualifies the client image itself, so it may never run a
+			// project's layers on top of one.
+			smoke != nil && spec.ProjectImage != "" {
+			return Execution{}, errors.New("network execution differs from its exact candidate image pair or runtime")
 		}
-		candidate = qualification.Candidate
-	} else {
-		candidate = smoke.candidate
-	}
-	if spec.DaemonID != candidate.Runtime.DaemonID || spec.Endpoint != candidate.Runtime.Endpoint ||
-		spec.GatewayImage != candidate.GatewayImage || spec.ClientImage != candidate.ClientImage ||
-		// The preflight qualifies the client image itself, so it may never run a
-		// project's layers on top of one.
-		smoke != nil && spec.ProjectImage != "" {
-		return Execution{}, errors.New("network execution differs from its exact candidate image pair or runtime")
 	}
 	project, err := canonicalPath(spec.Project)
 	if err != nil {
 		return Execution{}, err
 	}
-	if spec.Runtime != "docker" || spec.DaemonID == "" || len(spec.DaemonID) > 128 || !localEndpoint(spec.Endpoint) || !strings.HasPrefix(spec.GatewayImage, "sha256:") || !lowerHex(strings.TrimPrefix(spec.GatewayImage, "sha256:"), 64) {
-		return Execution{}, errors.New("network execution requires exact Docker daemon and helper image identity")
+	if (!apple && spec.Runtime != "docker") || spec.DaemonID == "" || len(spec.DaemonID) > 128 || !executionEndpoint(spec.Runtime, spec.Endpoint) || !strings.HasPrefix(spec.GatewayImage, "sha256:") || !lowerHex(strings.TrimPrefix(spec.GatewayImage, "sha256:"), 64) {
+		return Execution{}, errors.New("network execution requires exact daemon and helper image identity")
 	}
 	id := randomExecutionID()
 	epoch := randomExecutionID()
@@ -223,7 +252,7 @@ func (s *Store) createExecution(ctx context.Context, spec ExecutionSpec, smoke *
 	now := time.Now().UTC()
 	record := Execution{Version: ExecutionVersion, Revision: 1, ID: id, Epoch: epoch, Project: project, Scope: policy.Scope,
 		Supervisor: owner, Runtime: spec.Runtime, DaemonID: spec.DaemonID, Endpoint: spec.Endpoint, GatewayImage: spec.GatewayImage, SessionID: spec.SessionID,
-		LaunchAgent: spec.LaunchAgent, AttemptID: spec.AttemptID, StartedAt: now, Protected: slices.Clone(spec.Protected), Services: slices.Clone(spec.Services),
+		LaunchAgent: spec.LaunchAgent, AttemptID: spec.AttemptID, StartedAt: now, Protected: slices.Clone(spec.Protected), Services: slices.Clone(spec.Services), AppleLaunch: spec.AppleLaunch, AppleProject: spec.AppleProject,
 		Purpose:               "workload",
 		ClientImage:           spec.ClientImage,
 		ProjectImage:          spec.ProjectImage,
@@ -235,7 +264,11 @@ func (s *Store) createExecution(ctx context.Context, spec ExecutionSpec, smoke *
 	if smoke != nil {
 		record.Purpose = "qualification"
 	}
-	for _, role := range []string{"controller", "guard", "agent", "ipc", "observations"} {
+	if apple {
+		record.Artifact.State = "gone"
+		record.QualificationContract = "apple-v1"
+	}
+	for _, role := range executionRoles(record.Runtime) {
 		kind := "container"
 		if role == "ipc" || role == "observations" {
 			kind = "volume"
@@ -293,10 +326,10 @@ func validExecution(record Execution) error {
 	}
 	if record.Version != ExecutionVersion || !lowerHex(record.ID, 32) || !lowerHex(record.Epoch, 32) || record.Revision == 0 ||
 		!lowerHex(record.Scope, 64) || !filepath.IsAbs(record.Project) || filepath.Clean(record.Project) != record.Project ||
-		record.Supervisor.PID <= 1 || !processidentity.Stable(record.Supervisor.StartToken) || record.StartedAt.IsZero() || record.Runtime != "docker" ||
-		!safeRecordToken(record.DaemonID, 128) || !localEndpoint(record.Endpoint) || !strings.HasPrefix(record.GatewayImage, "sha256:") || !lowerHex(strings.TrimPrefix(record.GatewayImage, "sha256:"), 64) ||
+		record.Supervisor.PID <= 1 || !processidentity.Stable(record.Supervisor.StartToken) || record.StartedAt.IsZero() ||
+		!safeRecordToken(record.DaemonID, 128) || !executionEndpoint(record.Runtime, record.Endpoint) || !strings.HasPrefix(record.GatewayImage, "sha256:") || !lowerHex(strings.TrimPrefix(record.GatewayImage, "sha256:"), 64) ||
 		record.Snapshot.Version != networkview.Version || record.Snapshot.RunID != record.ID || record.Snapshot.Epoch != record.Epoch || record.Snapshot.Mode != egress.Filtered ||
-		!lowerHex(record.Snapshot.PolicyFingerprint, 64) || len(record.Resources) != 5 || len(record.BundleReferences) > egress.MaxGrants ||
+		!lowerHex(record.Snapshot.PolicyFingerprint, 64) || len(record.Resources) != len(executionRoles(record.Runtime)) || len(record.BundleReferences) > egress.MaxGrants ||
 		record.LaunchAgent != "" && !safeRecordToken(record.LaunchAgent, 128) ||
 		record.SessionID != "" && !safeRecordToken(record.SessionID, 128) || record.AttemptID != "" && !safeRecordToken(record.AttemptID, 128) {
 		return errors.New("invalid network execution identity")
@@ -317,6 +350,11 @@ func validExecution(record Execution) error {
 	}
 	// The shape the gateway's launch check accepts: one IPv4 address outside the
 	// fixed permanent denials for each approved rule.
+	if record.AppleLaunch != "" || record.AppleProject != "" {
+		if record.Runtime != "container" || !lowerHex(record.AppleLaunch, 32) || !safeRecordToken(record.AppleProject, 255) || len(record.Services) == 0 {
+			return errors.New("invalid Apple service launch")
+		}
+	}
 	if len(record.Services) > egress.MaxGrants {
 		return errors.New("invalid network execution service binding")
 	}
@@ -344,7 +382,10 @@ func validExecution(record Execution) error {
 	if err := validArtifact(record); err != nil {
 		return err
 	}
-	for i, role := range []string{"controller", "guard", "agent", "ipc", "observations"} {
+	if record.Runtime == "container" && (record.QualificationContract != "apple-v1" || "sha256:"+record.QualificationID != record.ClientImage || record.Artifact.State != "gone" || record.Purpose != "workload") {
+		return errors.New("invalid Apple execution binding")
+	}
+	for i, role := range executionRoles(record.Runtime) {
 		resource := record.Resources[i]
 		kind := "container"
 		if i >= 3 {

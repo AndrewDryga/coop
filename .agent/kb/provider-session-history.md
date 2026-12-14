@@ -2,8 +2,8 @@
 name: provider-session-history
 description: Native session layouts, lookup bounds, and the large-history regression contract; the pre-v11 import is gone
 subsystem: testing
-sources: [internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_sessions.go, internal/agent/grok.go, internal/agent/session_history_large_test.go, internal/agent/session_watch.go, internal/box/native_home.go, internal/box/history.go, internal/cli/resume_note.go, internal/agent/agent.go, internal/box/usage.go]
-updated: 2026-12-05
+sources: [internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_sessions.go, internal/agent/grok.go, internal/agent/session_history_large_test.go, internal/agent/session_watch.go, internal/box/native_home.go, internal/box/history.go, internal/cli/resume_note.go, internal/agent/agent.go, internal/box/usage.go, internal/box/home_sweep.go, internal/cli/tempreap.go]
+updated: 2026-12-14
 ---
 
 Resume is exact by provider, account, cwd, and canonical UUID. Claude checks one
@@ -33,7 +33,22 @@ descriptor closure for every registered provider. `BenchmarkSessionLookupLargeHi
 time and allocations diagnostically; it has no machine-sensitive threshold. Do not add a secondary
 index or cache unless this evidence first demonstrates a real bound the adapters cannot meet.
 
+Homes of gone projects: the daily housekeeping pass (`cli.reapTemp`) runs
+`box.SweepGoneProjectHomes`, which removes a `native-homes/<account>/<key>` or `acp-homes/<key>`
+folder, and `acp-threads/<key>` once no provider keeps an ACP home of that key. A home goes only
+when its `owner.json` reads and matches its folder (provider, account, ACP, and the key
+`historyKeyOf` gives its project), the project path does not exist and its nearest existing folder
+is not a volume root (`/Volumes`, `/media`, `/mnt`, `/run/media`, or a user folder right under one),
+`owner.json` and `home/` are both older than 30 days, and no box the frozen runtime lists mounts the
+folder by its own or its real path. Every launch of a published home stamps `owner.json`'s time
+(`prepareNativeHome`); the key folder's own time is useless, because taking its custody lock
+creates `.authority.lock`. Removal holds `LockAccountHomesForRemoval` (native) and the home's custody
+lock, judges again, then `os.RemoveAll`; at most 1000 homes per pass. Homes are per machine and never
+synced (docs/configuration.md); a synced home would let one machine delete another's history.
+
 ## Changelog
+- 2026-12-14 — added the gone-project home sweep and the launch's use stamp on `owner.json` (task
+  2026-12-14-remove-agent-homes-of-projects-that-have-been-go).
 - 2026-12-05 — Gemini CLI replaced by Antigravity CLI: replaced the Gemini bucket scan with agy's
   conversation index copy and `last_conversations.json` (`antigravity_sessions.go`); dropped
   history_json.go from sources, which now has no production caller.

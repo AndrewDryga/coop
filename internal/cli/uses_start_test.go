@@ -5,7 +5,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -15,6 +17,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/processidentity"
 	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // approvedPair is usesPair with the consumer's dependencies approved and start: auto.
@@ -46,12 +49,29 @@ func fakeProducer(t *testing.T, script string) *[]string {
 	return &dirs
 }
 
-func shortReadyWait(t *testing.T, timeout time.Duration) {
+// shortReadyWait sets the ready timeout, and the quiet period and upper bound past it.
+func shortReadyWait(t *testing.T, timeout, quiet, limit time.Duration) {
 	t.Helper()
-	oldTimeout, oldPoll := usesReadyTimeout, usesReadyPoll
-	usesReadyTimeout, usesReadyPoll = timeout, 20*time.Millisecond
-	t.Cleanup(func() { usesReadyTimeout, usesReadyPoll = oldTimeout, oldPoll })
+	oldTimeout, oldQuiet, oldLimit, oldPoll := usesReadyTimeout, usesQuietPeriod, usesReadyLimit, usesReadyPoll
+	usesReadyTimeout, usesQuietPeriod, usesReadyLimit, usesReadyPoll = timeout, quiet, limit, 20*time.Millisecond
+	t.Cleanup(func() {
+		usesReadyTimeout, usesQuietPeriod, usesReadyLimit, usesReadyPoll = oldTimeout, oldQuiet, oldLimit, oldPoll
+	})
 }
+
+// killStarted kills every producer the consumer's coop up recorded, at the end of the test.
+func killStarted(t *testing.T, consumer string) {
+	t.Helper()
+	t.Cleanup(func() {
+		started, _ := box.StartedProducers(consumer)
+		for _, s := range started {
+			_ = syscall.Kill(-s.PID, syscall.SIGKILL)
+		}
+	})
+}
+
+// launched is a producer script's line that says its dev server started, as its box's start does.
+const launched = `touch "$COOP_USES_LAUNCHED"; `
 
 // listen opens the producer's host ports as its dev server would, after delay.
 func listen(t *testing.T, delay time.Duration, ports ...int) {
@@ -87,9 +107,9 @@ func TestStartUsesStartsAnAutoProducerAndWaitsForItsPorts(t *testing.T) {
 		t.Fatal(err)
 	}
 	dirs := fakeProducer(t, "exec sleep 30")
-	shortReadyWait(t, 5*time.Second)
+	shortReadyWait(t, 5*time.Second, 5*time.Second, 5*time.Second)
 	listen(t, 200*time.Millisecond, project.HostPort(producer, 5173), project.HostPort(producer, 9000))
-	if err := startUses(context.Background(), consumer, mustLoad(t, consumer)); err != nil {
+	if err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer)); err != nil {
 		t.Fatal(err)
 	}
 	if len(*dirs) != 1 || (*dirs)[0] != producer {
@@ -100,7 +120,7 @@ func TestStartUsesStartsAnAutoProducerAndWaitsForItsPorts(t *testing.T) {
 		t.Fatalf("recorded %+v, %v", started, err)
 	}
 	// Running already: a second coop up starts nothing.
-	if err := startUses(context.Background(), consumer, mustLoad(t, consumer)); err != nil || len(*dirs) != 1 {
+	if err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer)); err != nil || len(*dirs) != 1 {
 		t.Fatalf("second start = %v, started %d times", err, len(*dirs))
 	}
 	// coop down --with-deps stops it and runs coop down in its checkout.
@@ -130,7 +150,7 @@ func TestStartUsesFailuresNameTheFix(t *testing.T) {
 	t.Run("not approved", func(t *testing.T) {
 		consumer, _ := usesPair(t, webUsesAPI+"    start: auto\n")
 		fakeProducer(t, "exit 0")
-		err := startUses(context.Background(), consumer, mustLoad(t, consumer))
+		err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer))
 		if err == nil || !strings.Contains(err.Error(), "have not been approved") || !strings.Contains(err.Error(), "coop approve") {
 			t.Fatalf("err = %v", err)
 		}
@@ -138,8 +158,8 @@ func TestStartUsesFailuresNameTheFix(t *testing.T) {
 	t.Run("the producer stops before it is ready", func(t *testing.T) {
 		consumer, producer := approvedPair(t, "    start: auto\n")
 		fakeProducer(t, "echo 'This project asks for network access that has not been approved'; exit 1")
-		shortReadyWait(t, 5*time.Second)
-		err := startUses(context.Background(), consumer, mustLoad(t, consumer))
+		shortReadyWait(t, 5*time.Second, 5*time.Second, 5*time.Second)
+		err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer))
 		if err == nil || !strings.Contains(err.Error(), "stopped before it was ready") || !strings.Contains(err.Error(), "has not been approved") || !strings.Contains(err.Error(), "cd "+producer+" && coop up --serve") {
 			t.Fatalf("err = %v", err)
 		}
@@ -147,23 +167,34 @@ func TestStartUsesFailuresNameTheFix(t *testing.T) {
 			t.Errorf("a producer that stopped stays recorded: %+v", started)
 		}
 	})
-	t.Run("readiness times out", func(t *testing.T) {
+	t.Run("a quiet producer fails with its log", func(t *testing.T) {
 		consumer, _ := approvedPair(t, "    start: auto\n")
-		fakeProducer(t, "echo starting; exec sleep 30")
-		shortReadyWait(t, 300*time.Millisecond)
-		err := startUses(context.Background(), consumer, mustLoad(t, consumer))
-		if err == nil || !strings.Contains(err.Error(), "was not ready after 300ms") || !strings.Contains(err.Error(), "starting") {
+		killStarted(t, consumer)
+		fakeProducer(t, launched+"echo migrating; exec sleep 30")
+		shortReadyWait(t, 100*time.Millisecond, 200*time.Millisecond, 5*time.Second)
+		begun := time.Now()
+		err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer))
+		if err == nil || !strings.Contains(err.Error(), "has written nothing for") || !strings.Contains(err.Error(), "migrating") {
 			t.Fatalf("err = %v", err)
 		}
-		started, _ := box.StartedProducers(consumer)
-		for _, s := range started {
-			_ = syscall.Kill(-s.PID, syscall.SIGKILL)
+		if took := time.Since(begun); took > 2*time.Second {
+			t.Errorf("a quiet producer failed after %s, not after its quiet period", took)
+		}
+	})
+	t.Run("the upper bound ends a busy wait", func(t *testing.T) {
+		consumer, _ := approvedPair(t, "    start: auto\n")
+		killStarted(t, consumer)
+		fakeProducer(t, launched+"while :; do echo migrating; sleep 0.05; done")
+		shortReadyWait(t, 100*time.Millisecond, time.Second, 300*time.Millisecond)
+		err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer))
+		if err == nil || !strings.Contains(err.Error(), "after Coop started it") || !strings.Contains(err.Error(), "migrating") {
+			t.Fatalf("err = %v", err)
 		}
 	})
 	t.Run("start: never is only reported", func(t *testing.T) {
 		consumer, _ := approvedPair(t, "")
 		dirs := fakeProducer(t, "exit 1")
-		if err := startUses(context.Background(), consumer, mustLoad(t, consumer)); err != nil || len(*dirs) != 0 {
+		if err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer)); err != nil || len(*dirs) != 0 {
 			t.Fatalf("start: never = %v, started %v", err, *dirs)
 		}
 	})
@@ -174,7 +205,7 @@ func TestStartUsesFailuresNameTheFix(t *testing.T) {
 		review, _ := box.ReviewUses(context.Background(), consumer, mustLoad(t, consumer))
 		_ = review.Approve()
 		dirs := fakeProducer(t, "exit 1")
-		err := startUses(context.Background(), consumer, mustLoad(t, consumer))
+		err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer))
 		if err == nil || !strings.Contains(err.Error(), "forms a cycle: web → api → web") || len(*dirs) != 0 {
 			t.Fatalf("cycle = %v, started %v", err, *dirs)
 		}
@@ -226,5 +257,303 @@ func TestPortsReadyChecksTheHTTPPath(t *testing.T) {
 	status = http.StatusOK
 	if portsReady(context.Background(), ready) {
 		t.Error("a 404 counts as ready")
+	}
+}
+
+// tcpPair is approvedPair with start: auto and a producer whose ports are ready when they accept a
+// connection, so listen can stand in for its dev server.
+func tcpPair(t *testing.T) (consumer, producer string) {
+	t.Helper()
+	consumer, producer = approvedPair(t, "    start: auto\n")
+	writeProjectYAML(t, producer, "serve:\n  ports:\n    - {port: 5173, name: api}\n    - 9000\nprovides:\n  realm: dev\n  base: '{api.url}/v2'\n")
+	review, err := box.ReviewUses(context.Background(), consumer, mustLoad(t, consumer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := review.Approve(); err != nil {
+		t.Fatal(err)
+	}
+	killStarted(t, consumer)
+	return consumer, producer
+}
+
+func TestProducerWaitCountsFromTheDevServerAndFollowsItsOutput(t *testing.T) {
+	oldQuiet, oldLimit := usesQuietPeriod, usesReadyLimit
+	usesQuietPeriod, usesReadyLimit = time.Minute, 15*time.Minute
+	t.Cleanup(func() { usesQuietPeriod, usesReadyLimit = oldQuiet, oldLimit })
+	begun := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) time.Time { return begun.Add(d) }
+
+	// Box setup: no ready timeout yet, however long it takes and however quiet it is.
+	wait := producerWait{timeout: 2 * time.Minute, begun: begun, output: begun}
+	if why := wait.over(at(10 * time.Minute)); why != "" {
+		t.Errorf("before the dev server started: %q", why)
+	}
+	if why := wait.over(at(17 * time.Minute)); !strings.Contains(why, "not ready 17m after Coop started it") {
+		t.Errorf("the upper bound before the dev server started: %q", why)
+	}
+
+	// The dev server started at 2m: its ready timeout runs to 4m.
+	wait.launched = at(2 * time.Minute)
+	if why := wait.over(at(3*time.Minute + 59*time.Second)); why != "" {
+		t.Errorf("inside the ready timeout: %q", why)
+	}
+	if why := wait.over(at(4 * time.Minute)); !strings.Contains(why, "not ready after 2m and has written nothing for 4m") {
+		t.Errorf("a quiet producer past its ready timeout: %q", why)
+	}
+
+	// Output keeps it going past the ready timeout, until it stops for the quiet period.
+	wait.output = at(9 * time.Minute)
+	if why := wait.over(at(9*time.Minute + 59*time.Second)); why != "" {
+		t.Errorf("a producer that wrote 59s ago: %q", why)
+	}
+	if why := wait.over(at(10 * time.Minute)); !strings.Contains(why, "has written nothing for 1m") {
+		t.Errorf("a producer quiet for the quiet period: %q", why)
+	}
+
+	// The upper bound holds however busy it is.
+	wait.output = at(17 * time.Minute)
+	if why := wait.over(at(17 * time.Minute)); !strings.Contains(why, "not ready 17m after Coop started it") {
+		t.Errorf("a busy producer at the upper bound: %q", why)
+	}
+}
+
+func TestReadyTimeoutPrefersTheConsumer(t *testing.T) {
+	old := usesReadyTimeout
+	usesReadyTimeout = 2 * time.Minute
+	t.Cleanup(func() { usesReadyTimeout = old })
+	ports := []box.UsePort{
+		{ServePort: project.ServePort{Port: 80, ReadyTimeout: 5 * time.Minute}},
+		{ServePort: project.ServePort{Port: 81, ReadyTimeout: 8 * time.Minute}},
+		{ServePort: project.ServePort{Port: 82}},
+	}
+	for _, c := range []struct {
+		consumer time.Duration
+		ports    []box.UsePort
+		want     time.Duration
+	}{
+		{0, nil, 2 * time.Minute},
+		{0, ports[2:], 2 * time.Minute},
+		{0, ports, 8 * time.Minute},
+		{3 * time.Minute, ports, 3 * time.Minute},
+		{3 * time.Minute, nil, 3 * time.Minute},
+	} {
+		use := box.ResolvedUse{Use: project.Use{ReadyTimeout: c.consumer}, Ports: c.ports}
+		if got := readyTimeout(use); got != c.want {
+			t.Errorf("consumer %s, ports %+v: %s, want %s", c.consumer, c.ports, got, c.want)
+		}
+	}
+}
+
+func TestStartUsesCountsFromTheDevServerStart(t *testing.T) {
+	consumer, producer := tcpPair(t)
+	// Box setup takes 400ms, longer than the ready timeout, and writes nothing.
+	fakeProducer(t, "sleep 0.4; "+launched+"exec sleep 30")
+	shortReadyWait(t, 300*time.Millisecond, 100*time.Millisecond, 5*time.Second)
+	listen(t, 550*time.Millisecond, project.HostPort(producer, 5173), project.HostPort(producer, 9000))
+	if err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer)); err != nil {
+		t.Fatalf("a producer whose box took longer than its ready timeout: %v", err)
+	}
+}
+
+func TestStartUsesWaitsForABusyProducer(t *testing.T) {
+	consumer, producer := tcpPair(t)
+	fakeProducer(t, launched+"while :; do echo migrating; sleep 0.05; done")
+	shortReadyWait(t, 100*time.Millisecond, 200*time.Millisecond, 5*time.Second)
+	listen(t, 700*time.Millisecond, project.HostPort(producer, 5173), project.HostPort(producer, 9000))
+	if err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer)); err != nil {
+		t.Fatalf("a producer that keeps writing past its ready timeout: %v", err)
+	}
+}
+
+func TestLastLogLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log")
+	for body, want := range map[string]string{
+		"":                                   "",
+		"one\ntwo\n\n  \n":                   "two",
+		"pulling 10%\rpulling 50%\r\n":       "pulling 50%",
+		strings.Repeat("x", 9000) + "\nlast": "last",
+		"bell \a here\n":                     `bell \u0007 here`,
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := lastLogLine(path); got != want {
+			t.Errorf("lastLogLine(%.20q) = %q, want %q", body, got, want)
+		}
+	}
+}
+
+func TestUsesReportLaunchWritesTheFileAtTheLaunch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "launched")
+	spec := box.RunSpec{}
+	usesReportLaunch(&spec)
+	if spec.OnRuntimeLaunch != nil {
+		t.Fatal("a run no consumer started reports its launch")
+	}
+	t.Setenv(usesLaunchedEnv, path)
+	earlier := false
+	spec.OnRuntimeLaunch = func() { earlier = true }
+	usesReportLaunch(&spec)
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("the file exists before the launch")
+	}
+	spec.OnRuntimeLaunch()
+	if _, err := os.Stat(path); err != nil || !earlier {
+		t.Errorf("after the launch: %v, the earlier hook ran: %v", err, earlier)
+	}
+}
+
+func TestApproveRecordsWhenTheUsedPortsChanged(t *testing.T) {
+	consumer, _ := approvedPair(t, "    start: auto\n")
+	first, err := box.PortsApprovedAt(consumer, "api")
+	if err != nil || first.IsZero() {
+		t.Fatalf("a first approval: %v, %v", first, err)
+	}
+	approve := func() time.Time {
+		t.Helper()
+		review, err := box.ReviewUses(context.Background(), consumer, mustLoad(t, consumer))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := review.Approve(); err != nil {
+			t.Fatal(err)
+		}
+		at, err := box.PortsApprovedAt(consumer, "api")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	time.Sleep(10 * time.Millisecond)
+	writeProjectYAML(t, consumer, strings.Replace(webUsesAPI, "    path: ../api\n", "    path: ../api\n    start: auto\n    in_loops: private\n", 1))
+	if again := approve(); !again.Equal(first) {
+		t.Errorf("a change that keeps the ports moved the time: %v, then %v", first, again)
+	}
+	writeProjectYAML(t, consumer, strings.Replace(webUsesAPI, "      PORT: '{9000.port}'\n", "", 1))
+	if changed := approve(); !changed.After(first) {
+		t.Errorf("a change of ports kept the time: %v, then %v", first, changed)
+	}
+}
+
+// runningProducer is a process standing in for a producer that has run since an hour ago, with its
+// ports open. record says whether coop up recorded it as one it started.
+func runningProducer(t *testing.T, consumer, producer string, record bool, startedAt time.Time) *exec.Cmd {
+	t.Helper()
+	sleeper := exec.Command("sleep", "30")
+	sleeper.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := sleeper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = sleeper.Wait() }()
+	t.Cleanup(func() { _ = syscall.Kill(-sleeper.Process.Pid, syscall.SIGKILL) })
+	if record {
+		pid := sleeper.Process.Pid
+		if err := box.RecordStartedProducer(consumer, box.StartedProducer{Name: "api", Path: producer, PID: pid, Start: processidentity.StartToken(pid), StartedAt: startedAt}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listen(t, 0, project.HostPort(producer, 5173), project.HostPort(producer, 9000))
+	time.Sleep(50 * time.Millisecond)
+	return sleeper
+}
+
+func alive(cmd *exec.Cmd) bool {
+	return processidentity.StartToken(cmd.Process.Pid) != "" && syscall.Kill(cmd.Process.Pid, 0) == nil
+}
+
+func TestStartUsesOffersToRestartAProducerOlderThanItsApproval(t *testing.T) {
+	hourAgo := time.Now().Add(-time.Hour)
+	answer := func(t *testing.T, text string) {
+		t.Helper()
+		t.Cleanup(ui.AnswerConfirmationsFrom(strings.NewReader(text)))
+	}
+	t.Run("yes restarts the producer coop up started", func(t *testing.T) {
+		consumer, producer := tcpPair(t)
+		old := runningProducer(t, consumer, producer, true, hourAgo)
+		dirs := fakeProducer(t, "exec sleep 30")
+		shortReadyWait(t, 5*time.Second, 5*time.Second, 5*time.Second)
+		answer(t, "y\n")
+		out := captureStderr(t, func() {
+			if err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer)); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if !strings.Contains(out, "uses.api has been running since before coop approve changed its ports.") || !strings.Contains(out, "Restart uses.api? [y/N]") {
+			t.Errorf("output:\n%s", out)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for alive(old) && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+		}
+		if alive(old) || len(*dirs) != 1 {
+			t.Fatalf("old producer alive = %v, started %v", alive(old), *dirs)
+		}
+		if started, _ := box.StartedProducers(consumer); len(started) != 1 || started[0].PID == old.Process.Pid {
+			t.Errorf("records after the restart: %+v", started)
+		}
+	})
+	t.Run("no keeps it", func(t *testing.T) {
+		consumer, producer := tcpPair(t)
+		old := runningProducer(t, consumer, producer, true, hourAgo)
+		dirs := fakeProducer(t, "exec sleep 30")
+		answer(t, "\n")
+		if err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer)); err != nil || len(*dirs) != 0 || !alive(old) {
+			t.Fatalf("err = %v, started %v, alive %v", err, *dirs, alive(old))
+		}
+	})
+	t.Run("without a terminal it prints the command and restarts nothing", func(t *testing.T) {
+		consumer, producer := tcpPair(t)
+		old := runningProducer(t, consumer, producer, true, hourAgo)
+		dirs := fakeProducer(t, "exec sleep 30")
+		devNull, err := os.Open(os.DevNull)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { devNull.Close() })
+		stdin := os.Stdin
+		os.Stdin = devNull
+		t.Cleanup(func() { os.Stdin = stdin })
+		out := captureStderr(t, func() {
+			if err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer)); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if want := "uses.api has been running since before coop approve changed its ports. Restart it: coop down --with-deps && coop up"; !strings.Contains(out, want) {
+			t.Errorf("output:\n%s\nwant %q", out, want)
+		}
+		if len(*dirs) != 0 || !alive(old) {
+			t.Errorf("started %v, old producer alive %v", *dirs, alive(old))
+		}
+	})
+	for _, c := range []struct {
+		name      string
+		record    bool
+		startedAt time.Time
+		token     string
+	}{
+		{"a producer someone else started is not offered", false, hourAgo, ""},
+		{"a recorded PID that is another process now is not offered", true, hourAgo, "not-its-start"},
+		{"a producer started after the approval is not offered", true, time.Now().Add(time.Minute), ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			consumer, producer := tcpPair(t)
+			old := runningProducer(t, consumer, producer, c.record, c.startedAt)
+			if c.token != "" {
+				if err := box.RecordStartedProducer(consumer, box.StartedProducer{Name: "api", Path: producer, PID: old.Process.Pid, Start: c.token, StartedAt: c.startedAt}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dirs := fakeProducer(t, "exec sleep 30")
+			answer(t, "y\n")
+			out := captureStderr(t, func() {
+				if err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer)); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if len(*dirs) != 0 || !alive(old) || strings.Contains(out, "Restart") {
+				t.Errorf("started %v, old producer alive %v, output:\n%s", *dirs, alive(old), out)
+			}
+		})
 	}
 }

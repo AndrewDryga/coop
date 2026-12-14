@@ -133,6 +133,7 @@
 <li><a href="#coop-tasks-park-set-a-todo-or-blocked-task-aside-in-the-backlog">coop tasks park</a></li>
 <li><a href="#coop-tasks-done-move-completed-work-to-the-archive">coop tasks done</a></li>
 <li><a href="#coop-tasks-reopen-return-a-done-task-to-todo-with-your-feedback">coop tasks reopen</a></li>
+<li><a href="#coop-tasks-resume-end-a-tasks-wait-for-a-host-session">coop tasks resume</a></li>
 <li><a href="#coop-tasks-edit-set-a-tasks-priority-place-in-the-queue-and-labels">coop tasks edit</a></li>
 <li><a href="#coop-tasks-path-print-a-tasks-folder-path">coop tasks path</a></li>
 <li><a href="#coop-tasks-queues-print-task-queue-paths">coop tasks queues</a></li>
@@ -696,6 +697,7 @@ WORK
   park &lt;id&gt; [&#34;&lt;reason&gt;&#34;]     set a todo or blocked task aside in the backlog
   done &lt;id&gt;                  move completed work to the archive
   reopen &lt;id&gt; &#34;&lt;feedback&gt;&#34;   return a done task to todo with your feedback
+  resume &lt;id&gt;                end a task&#39;s wait for a host session
   edit &lt;id&gt;                  set a task&#39;s priority and labels
 
 REVIEW
@@ -736,9 +738,9 @@ FOR AI AGENTS
   coop tasks block choose-storage \
     --question &#34;Where should uploads be stored?&#34; \
     --why &#34;Uploads outgrew one disk, and moving them later means a migration.&#34; \
-    --option &#34;A — Local disk: simplest, tied to one machine.&#34; \
-    --option &#34;B — Object storage: shared across machines.&#34; \
-    --recommendation &#34;B — production runs on more than one machine.&#34;
+    --option &#34;Local disk: simplest, tied to one machine.&#34; \
+    --option &#34;Object storage: shared across machines.&#34; \
+    --recommendation &#34;B. Production runs on more than one machine.&#34;
 
   Get its folder without parsing a listing: coop tasks path &lt;id&gt;
   Before releasing a task, update its state.md with a complete handoff.
@@ -853,12 +855,15 @@ OPTIONS
   --question &lt;text&gt;        ask the question that needs an answer, on one line
   --why &lt;text&gt;             say what happened and why the task cannot go on
   --option &lt;text&gt;          describe a choice and its tradeoff; repeat for
-                           more choices
-  --recommendation &lt;text&gt;  recommend a choice and explain why
+                           more choices, lettered A, B, C in that order
+  --recommendation &lt;text&gt;  start with the letter of the choice you
+                           recommend, then explain why: &#34;B. &lt;why&gt;&#34;
 
   Without these options, creates decision.md for you to fill in.
   If you use any of them, include a question, why, at least one option, and a
   recommendation. Existing answers and decision notes are never overwritten.
+  Write each option without a letter. A recommendation that starts with no
+  option&#39;s letter is refused, and the task stays where it is.
   The text cannot hold a Markdown heading line or an HTML comment marker.
   On a blocked task, the question is added to the open ones in decision.md,
   and the task returns to todo only once each has an answer. When every
@@ -869,9 +874,9 @@ FOR AI AGENTS
   coop tasks block choose-storage \
     --question &#34;Where should uploads be stored?&#34; \
     --why &#34;Uploads outgrew one disk, and moving them later means a migration.&#34; \
-    --option &#34;A — Local disk: simplest, tied to one machine.&#34; \
-    --option &#34;B — Object storage: shared across machines.&#34; \
-    --recommendation &#34;B — production runs on more than one machine.&#34;
+    --option &#34;Local disk: simplest, tied to one machine.&#34; \
+    --option &#34;Object storage: shared across machines.&#34; \
+    --recommendation &#34;B. Production runs on more than one machine.&#34;
 
 ANSWER A QUESTION
   coop tasks unblock choose-storage &#34;Use object storage.&#34;</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-unblock-record-a-decision-and-return-a-task-to-todo"><h2>coop tasks unblock: record a decision and return a task to todo</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks unblock: record a decision and return a task to todo code example" tabindex="0"><code>Usage: coop tasks unblock &lt;id&gt; [&#34;&lt;answer&gt;&#34;] [--tasks &lt;path&gt;]... [&lt;options&gt;]
@@ -887,6 +892,9 @@ OPTIONS
   Coop keeps the decision with the task so the next agent can continue.
   Without --tasks, it also looks in the queues your forks work from.
   In a fork&#39;s own checkout, it answers the task in the fork&#39;s project.
+  On a fork&#39;s task in progress, it accepts the commit at the fork&#39;s HEAD as
+  the task&#39;s work: only at a terminal, with the fork stopped, and only when
+  that commit is the task&#39;s one commit and nothing else reopened the task.
 
 EXAMPLES
   coop tasks unblock login-retries &#34;Return to sign-in after the first failure.&#34;
@@ -966,7 +974,29 @@ OPTIONS
 
 EXAMPLES
   coop tasks reopen login-retries &#34;Stop retrying after a 401.&#34;
-  coop tasks reopen login-retries &#34;$(cat review.md)&#34; --json</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-edit-set-a-tasks-priority-place-in-the-queue-and-labels"><h2>coop tasks edit: set a task&#39;s priority, place in the queue and labels</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks edit: set a task&#39;s priority, place in the queue and labels code example" tabindex="0"><code>Usage: coop tasks edit &lt;id&gt; [--tasks &lt;path&gt;]... [&lt;options&gt;]
+  coop tasks reopen login-retries &#34;$(cat review.md)&#34; --json</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-resume-end-a-tasks-wait-for-a-host-session"><h2>coop tasks resume: end a task&#39;s wait for a host session</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks resume: end a task&#39;s wait for a host session code example" tabindex="0"><code>Usage: coop tasks resume &lt;id&gt; [--tasks &lt;path&gt;]... [--json]
+
+OPTIONS
+  --json  print the task&#39;s ID and each task.md Coop changed as JSON
+
+  An agent in a box sets needs_host in a task&#39;s task.md when its next step
+  needs access only the host has. The loop and forks skip the task until
+  the line is gone.
+
+  Run this after the host step is done. Coop removes the needs_host line and
+  prints the path of each task.md it changed. No other line changes, and the
+  task stays in todo or in progress.
+
+  A task a fork holds has two task.md files: the project&#39;s, and the copy the
+  fork&#39;s agent reads. Coop removes the line from both.
+
+  Coop refuses, and changes nothing, while a box works on the task, while a
+  running agent session other than yours holds its claim, and for a task
+  with no needs_host line.
+
+EXAMPLES
+  coop tasks resume describe-the-build
+  coop tasks resume describe-the-build --json</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-edit-set-a-tasks-priority-place-in-the-queue-and-labels"><h2>coop tasks edit: set a task&#39;s priority, place in the queue and labels</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks edit: set a task&#39;s priority, place in the queue and labels code example" tabindex="0"><code>Usage: coop tasks edit &lt;id&gt; [--tasks &lt;path&gt;]... [&lt;options&gt;]
 
 OPTIONS
   --priority &lt;level&gt;  high, normal or low; normal removes the priority line
@@ -1635,9 +1665,12 @@ EXAMPLES
   Compose support.
 
   First, for each uses: entry with start: auto whose dev server is not
-  running, it runs coop up --serve in that project&#39;s checkout and waits up to
-  2 minutes for its ports. That dev server keeps running after this one
-  stops. See coop help uses.
+  running, it runs coop up --serve in that project&#39;s checkout and waits for
+  its ports: 2 minutes, or its ready_timeout, from when that dev server
+  starts, and longer while it keeps writing output. That dev server keeps
+  running after this one stops. When coop approve changed the ports used
+  from a dev server coop up started, it offers to restart it. See coop help
+  uses.
 
 OPTIONS
   --serve  then run serve.command in a box, as coop run -- &lt;command&gt; does,
@@ -1700,6 +1733,8 @@ Start again: coop up</code></pre></div></section><section class="doc-section ref
 
   Lists each uses: entry in .agent/project.yaml: the checkout or URL it
   resolved to, whether its ports answer, and the value of each variable.
+  In a project with serve.ports, also lists the projects approved on this
+  computer that use it, with the URLs in COOP_CONSUMER_URLS.
 
   Coop looks for a dependency in the folder its path: names, when that
   checkout has a remote that matches repo:, then among the projects Coop
@@ -1756,6 +1791,11 @@ Guide:   https://coop.dryga.com/box.html#using-another-projects-dev-server</code
   For uses:, it lists each project this one uses: its repository, the
   checkout or URL it resolved to, its start and in_loops policy and the host
   ports a box may reach, and asks once for all of them.
+
+  For mcp:, it lists each server&#39;s command line and environment, and each
+  name your own mcp.json or agent config also has, whose server runs
+  instead. Changed servers are asked about again; until then boxes start
+  without them. A new fork starts with the approvals this checkout has.
 
 OPTIONS
   --case-exposure    additionally review file exposure with mount protection
@@ -2043,22 +2083,49 @@ OPTIONS
 
   --stack asdf          install tools from .tool-versions in the Coop box
 
+  --add-instructions    show Coop&#39;s instructions for agents, then ask before
+                        adding them after your own text in AGENTS.md, or
+                        before updating the section another version added
+
+  --check-tools         run each detected language&#39;s version command in this
+                        project&#39;s box, with no network, and list the tools
+                        as found, missing, failed or unchecked
+                        builds no image and changes no project file
+                        exit status 0 when every tool is found, 1 otherwise
+                        add --json to print the result as JSON
+
+  --commit              list the setup files that are not committed, then ask
+                        before committing them as &#34;Set up Coop&#34;
+
   Without options, Coop detects what it can and asks before initializing Git,
   adding formatting checks, or adding Postgres or Redis.
 
-PREVIEW, FOR ANOTHER PROGRAM
-  --plan --json            print the changes setup would make; writes nothing
-  --apply &lt;digest&gt; --json  make the changes of the plan with that digest
-  --git-init               with --plan or --apply: create the Git repository
-  --pin-tools              with --plan or --apply: add the project&#39;s languages
-                           to .tool-versions, for the box coop build builds
-  --check --json           print whether Git, the container runtime and the
-                           box image are ready; changes nothing
+  --commit commits only the setup files. Other staged changes stay staged.
+  Git&#39;s own settings choose the author. Commit hooks do not run: a hook is
+  code in the project, and Coop runs none of that outside a box.
+  A fork starts from your last commit, so it has the setup files after this.
 
-  Pass the same --agents, --services, --stack, --git-init and --pin-tools to
-  --apply as to --plan.
+PREVIEW, FOR ANOTHER PROGRAM
+  --plan --json             print the changes setup would make; writes nothing
+  --apply &lt;digest&gt; --json   make the changes of the plan with that digest
+  --commit &lt;digest&gt; --json  commit the setup files the plan lists under
+                            git.uncommitted, without asking; the digest is
+                            the plan&#39;s git.uncommitted_digest
+  --git-init                with --plan or --apply: create the Git repository
+  --pin-tools               with --plan or --apply: add the project&#39;s languages
+                            to .tool-versions, for the box coop build builds
+  --add-instructions        with --plan or --apply: add Coop&#39;s instructions to
+                            AGENTS.md, or update the section another version
+                            added; the plan lists the change
+  --check --json            print whether Git, the container runtime and the
+                            box image are ready; changes nothing
+
+  Pass the same --agents, --services, --stack, --git-init, --pin-tools and
+  --add-instructions to --apply as to --plan.
   If the project or the options changed since the plan, --apply writes
-  nothing and prints the new plan.</code></pre></div></section><section class="doc-section reference-section" id="coop-build-build-the-coop-box-image"><h2>coop build: build the Coop box image</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop build: build the Coop box image code example" tabindex="0"><code>Usage:
+  nothing and prints the new plan.
+  If a setup file changed since the plan, --commit commits nothing and
+  prints the files as they are now.</code></pre></div></section><section class="doc-section reference-section" id="coop-build-build-the-coop-box-image"><h2>coop build: build the Coop box image</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop build: build the Coop box image code example" tabindex="0"><code>Usage:
   coop build [--egress &lt;mode&gt;]
 
   Builds the shared image, or this project&#39;s image when it has a box
@@ -2384,8 +2451,9 @@ OPTIONS
   The state is the project&#39;s task queues and tasks, its forks, the boxes
   running now and who works in each, its background loop (coop loop -d)
   and how it ended, the branch&#39;s unpushed commits, what new
-  runs may reach, the command a merge runs as the project&#39;s checks, and the
-  accounts. Each part has the fields of that command&#39;s own --json form.
+  runs may reach, whether the project&#39;s box image has to be built, the
+  command a merge runs as the project&#39;s checks, and the accounts. Each part
+  has the fields of that command&#39;s own --json form.
   Account usage is not included, because reading it takes seconds: use
   coop usage --json.
 

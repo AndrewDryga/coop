@@ -97,7 +97,12 @@ type usesState struct {
 	Path      string                  `json:"path"`
 	Overrides map[string]UsesOverride `json:"overrides,omitempty"`
 	Approved  *[]UseGrant             `json:"approved,omitempty"` // nil: never reviewed
-	Started   []StartedProducer       `json:"started,omitempty"`
+	// PortsApproved is when coop approve last changed each dependency's ports: a producer that was
+	// already running joins the networks and routes for them only when it starts again.
+	PortsApproved map[string]time.Time `json:"ports_approved,omitempty"`
+	Started       []StartedProducer    `json:"started,omitempty"`
+	// MCP is the digest of the mcp: servers a person approved (project_mcp.go), "" when none.
+	MCP string `json:"mcp,omitempty"`
 }
 
 // StartedProducer is a producer `coop up` started for this consumer, which `coop down --with-deps`
@@ -107,7 +112,15 @@ type StartedProducer struct {
 	Path string `json:"path"`
 	PID  int    `json:"pid"`
 	// Start is the process's start token, so a PID the system reused is never signalled.
-	Start string `json:"start"`
+	Start     string    `json:"start"`
+	StartedAt time.Time `json:"started_at"`
+}
+
+// PortsApprovedAt is when coop approve last changed the ports consumer uses from dependency name,
+// or the zero time when it never recorded one.
+func PortsApprovedAt(consumer, name string) (time.Time, error) {
+	state, err := loadUsesState(consumer)
+	return state.PortsApproved[name], err
 }
 
 func usesStateFile(consumer string) (string, error) {
@@ -487,11 +500,24 @@ func (r UsesReview) Approve() error {
 	if err != nil {
 		return err
 	}
+	var before []UseGrant
+	if state.Approved != nil {
+		before = *state.Approved
+	}
+	changed := map[string]time.Time{}
 	grants := make([]UseGrant, len(r.Uses))
 	for i, use := range r.Uses {
 		grants[i] = use.Grant()
+		at := state.PortsApproved[use.Name]
+		old := slices.IndexFunc(before, func(g UseGrant) bool { return g.Name == use.Name })
+		if old < 0 || !slices.Equal(before[old].Ports, grants[i].Ports) || !slices.Equal(before[old].ServePorts, grants[i].ServePorts) {
+			at = time.Now()
+		}
+		if !at.IsZero() {
+			changed[use.Name] = at
+		}
 	}
-	state.Approved = &grants
+	state.Approved, state.PortsApproved = &grants, changed
 	return saveUsesState(state)
 }
 

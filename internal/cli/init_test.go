@@ -254,7 +254,7 @@ func TestInitWithNobodySignedInSaysToRunInitAgain(t *testing.T) {
 }
 
 // A first init in a repository that already has its own AGENTS.md keeps it and says so, with the
-// way to add Coop's contract; with no --agents it sets up every agent that has any signed-in
+// command that previews adding Coop's instructions; with no --agents it sets up every agent that has any signed-in
 // account, not only those whose default account is.
 func TestInitOverOwnInstructionsSaysTheyWereKept(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -278,7 +278,7 @@ func TestInitOverOwnInstructionsSaysTheyWereKept(t *testing.T) {
 		"✓ Coop project created",
 		"Claude has instructions, skills, and one task queue.",
 		"Coop kept your AGENTS.md",
-		"move your AGENTS.md aside, run coop init again",
+		"run coop init --add-instructions.",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("init over an own AGENTS.md is missing %q:\n%s", want, out)

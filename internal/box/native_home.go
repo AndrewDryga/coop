@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/config"
@@ -127,6 +128,10 @@ func prepareNativeHome(ctx context.Context, cfg *config.Config, provider, accoun
 		if err := privateAccountDirectory(child); err != nil {
 			return "", err
 		}
+		// The owner record's time says when a launch last used this home: the gone-project sweep
+		// keeps a home used in the last 30 days (SweepGoneProjectHomes). Best effort.
+		now := time.Now()
+		_ = os.Chtimes(filepath.Join(root.path, "owner.json"), now, now)
 		if refresh != nil {
 			if err := refresh(home); err != nil {
 				return "", fmt.Errorf("refresh native home defaults at %s: %w", home, err)

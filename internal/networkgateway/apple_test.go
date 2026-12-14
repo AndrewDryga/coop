@@ -33,7 +33,7 @@ func TestAppleProxyRefusesUnapprovedTraffic(t *testing.T) {
 	done := make(chan error, 1)
 	ready := make(chan struct{})
 	go func() {
-		done <- ServeAppleProxy(ctx, l, "", "", &egress.Snapshot{Mode: egress.Filtered}, func() { close(ready) })
+		done <- ServeAppleProxy(ctx, l, "", "", &egress.Snapshot{Mode: egress.Filtered}, AppleChannels{}, func() { close(ready) })
 	}()
 	select {
 	case <-ready:

@@ -3652,7 +3652,7 @@ func TestEachProjectHasItsOwnCacheVolume(t *testing.T) {
 	a, b := t.TempDir(), t.TempDir()
 	volumeOf := func(spec RunSpec) string {
 		t.Helper()
-		volume, err := projectCacheVolume(spec)
+		volume, _, err := projectCacheVolume(spec)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -3670,7 +3670,7 @@ func TestEachProjectHasItsOwnCacheVolume(t *testing.T) {
 	if got := volumeOf(RunSpec{Repo: b, IsolatedParent: a}); got != isolated || got == first {
 		t.Errorf("an isolated fork of a uses %q, want %q", got, isolated)
 	}
-	if _, err := projectCacheVolume(RunSpec{}); err == nil {
+	if _, _, err := projectCacheVolume(RunSpec{}); err == nil {
 		t.Error("a cache with no project got a volume")
 	}
 	cfg := &config.Config{HomeInBox: "/home/node", BaseImage: "coop-box", ConfigDir: t.TempDir()}

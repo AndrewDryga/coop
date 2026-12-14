@@ -222,7 +222,11 @@ func prepareBoundFilesystemAdmission(ctx context.Context, roots []string, grants
 		if saveErr := a.persist(); err != nil || saveErr != nil {
 			return errors.Join(err, saveErr)
 		}
-		return docker.StartContainer(ctx, a.record.Helper)
+		// Named, because this start overlaps the gateway's and a bare Docker error says neither.
+		if err = docker.StartContainer(ctx, a.record.Helper); err != nil && !errors.Is(err, context.Canceled) {
+			err = fmt.Errorf("start the filesystem protection helper: %w", err)
+		}
+		return err
 	}
 	capture := func() error {
 		for i, root := range roots {

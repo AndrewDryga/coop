@@ -148,3 +148,80 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
+
+  cask:
+    needs: publish
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    concurrency: homebrew-cask
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Read the published checksum and the current Homebrew cask
+        run: |
+          gh release download "$RELEASE_TAG" -p "co-op-$RELEASE_TAG-macos-arm64.dmg.sha256" -O checksum
+          gh api repos/ProtectorateHQ/homebrew-tap/contents/Casks/coop-app.rb > cask.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+      - name: Prepare the version and checksum change without executing tap code
+        shell: python
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          import base64, json, os, re
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"]
+          version = r"[0-9]+\.[0-9]+\.[0-9]+"
+          if not re.fullmatch("v" + version, tag):
+              raise SystemExit("Expected a vX.Y.Z tag")
+          image = f"co-op-{tag}-macos-arm64.dmg"
+          checksum = Path("checksum").read_text()
+          match = re.fullmatch(r"([0-9a-f]{64})  " + re.escape(image) + r"\n?", checksum)
+          if not match:
+              raise SystemExit(f"Expected one SHA-256 for {image}")
+
+          blob = json.loads(Path("cask.json").read_text())
+          cask = base64.b64decode(blob["content"]).decode()
+          versions = re.compile(r'^  version "(' + version + r')"$', re.M)
+          hashes = re.compile(r'^  sha256 "[0-9a-f]{64}"$', re.M)
+          if len(versions.findall(cask)) != 1 or len(hashes.findall(cask)) != 1:
+              raise SystemExit("Expected one version and one SHA-256 in coop-app.rb")
+          old = versions.search(cask)[1]
+          new = tag[1:]
+          if tuple(map(int, new.split("."))) < tuple(map(int, old.split("."))):
+              print(f"Keeping newer cask {old}")
+              raise SystemExit(0)
+          updated = versions.sub(f'  version "{new}"', cask)
+          updated = hashes.sub(f'  sha256 "{match[1]}"', updated)
+          if updated != cask:
+              Path("update.json").write_text(json.dumps({
+                  "message": f"Update coop-app to {new}",
+                  "sha": blob["sha"],
+                  "content": base64.b64encode(updated.encode()).decode(),
+              }))
+      # The original blob SHA makes a concurrent edit fail instead of overwriting it.
+      - name: Commit only the desktop cask to the tap
+        run: |
+          if [ -f update.json ]; then
+            gh api --method PUT repos/ProtectorateHQ/homebrew-tap/contents/Casks/coop-app.rb --input update.json --silent
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+
+  # Homebrew evaluates tap Ruby. Keep it off the runner with the write token.
+  audit-cask:
+    needs: cask
+    runs-on: macos-15
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - name: Audit the published desktop cask
+        run: |
+          brew tap protectoratehq/tap
+          brew trust --cask protectoratehq/tap/coop-app
+          brew audit --cask --strict --online protectoratehq/tap/coop-app

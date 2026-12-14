@@ -196,7 +196,8 @@ show which account made an old request. Provider subtotals and the total count u
 once.</p>
 <p>co:op caches the token records it parses under <code>usage-cache</code> in <code>~/.local/state/coop</code>, so later
 checks read only the changed files. The cache holds no conversation text. A finished check of every
-provider removes the records of deleted files.</p>
+provider removes everything in the cache it did not use: the records of deleted files, empty
+folders, and any file or folder co:op did not write there.</p>
 </section><section class="doc-section reference-section" id="account-limits"><h2>Account limits</h2>
 <p>Unlike the estimate, limits come from the provider and cover the whole account. Claude and Codex
 also show available resets and their reported expiry dates when the provider supplies them.

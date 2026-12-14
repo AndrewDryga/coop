@@ -61,7 +61,7 @@ func (e *ProjectBuildRequired) Error() string {
 // BuildCommand is the command a person runs on the host to build these files.
 func (e *ProjectBuildRequired) BuildCommand() string {
 	if e.Command == "" {
-		return "coop build --egress filtered"
+		return projectBuildCommandLine
 	}
 	return e.Command
 }
@@ -412,10 +412,10 @@ func (b *PreparedProjectBuild) Build(ctx context.Context, rt runtime.Runtime, cf
 }
 
 // EditorBoxReadiness says whether a filtered editor session's next box can start: nil, or the
-// *BrokenProjectFile, *ProjectBuildRequired, *ServicesNeedRules, *networkstate.PendingApproval,
-// ErrProjectNotAdmitted or *ServiceLaunchBusy a person or a rebuild has to settle first. Any other error
-// is a failure to look, and proves nothing either way. It runs the checks the launch itself will, and
-// grants nothing: the launch still makes them.
+// *BrokenProjectFile, *ProjectBuildRequired, *ServicesNeedRules, *ServiceFilesMissing,
+// *networkstate.PendingApproval, ErrProjectNotAdmitted or *ServiceLaunchBusy a person or a rebuild has
+// to settle first. Any other error is a failure to look, and proves nothing either way. It runs the
+// checks the launch itself will, and grants nothing: the launch still makes them.
 func EditorBoxReadiness(ctx context.Context, cfg *config.Config, rt runtime.Runtime, capture *CapturedEgress, spec RunSpec) error {
 	if capture == nil || capture.Store == nil {
 		return errors.New("editor box readiness requires a host capture")
@@ -472,7 +472,27 @@ func EditorBoxReadiness(ctx context.Context, cfg *config.Config, rt runtime.Runt
 	if err != nil {
 		return err
 	}
-	return editorFilteredLaunchBusy(ctx, docker, rt, spec, ComposeFileAt(spec.Repo, p.ComposeRel()), approval, grants)
+	file := ComposeFileAt(spec.Repo, p.ComposeRel())
+	joins := func() bool {
+		child := spec
+		child.ActivitySource = spec.SupervisorID
+		return sessionServicesRunning(ctx, docker, rt, child, file, approval, grants) != nil
+	}
+	if err := editorServiceFilesReadiness(spec, file, grants, joins); err != nil {
+		return err
+	}
+	return editorFilteredLaunchBusy(ctx, docker, rt, spec, file, approval, grants)
+}
+
+// editorServiceFilesReadiness is prepareFilteredExecution's missing-files refusal, asked early. A box
+// that would join the session's running services opens no bind source, so a file removed since they
+// started does not keep it out. joins is asked only when a file is missing: it costs daemon calls.
+func editorServiceFilesReadiness(spec RunSpec, file string, grants []egress.Grant, joins func() bool) error {
+	err := checkServiceFilesExist(spec, file, grants)
+	if err != nil && joins() {
+		return nil
+	}
+	return err
 }
 
 // CheckProjectBuild asks, ahead of a launch and only reading, whether its project build is ready: nil
@@ -567,6 +587,31 @@ func ServicesRefusalUnder(cfg *config.Config, repo string, access NetworkAccess)
 		return refused, nil
 	}
 	return nil, err
+}
+
+// ServiceFilesMissingUnder is every file the services approved under access need and the host does not
+// have, for a view that shows a project's readiness before a first run. A filtered start of the project
+// refuses with the same list (checkServiceFilesExist). It only stats the sources: no source is opened
+// and Docker is not asked. A project it cannot read, and one with no approved service, has none.
+func ServiceFilesMissingUnder(cfg *config.Config, repo string, access NetworkAccess) []MissingServiceFile {
+	if access.Mode != egress.Filtered || access.Approval == nil {
+		return nil
+	}
+	var approved egress.Snapshot
+	for _, rule := range access.Approval.Envelope {
+		approved.Grants = append(approved.Grants, egress.Grant{Rule: rule})
+	}
+	p, err := project.Load(repo)
+	if err != nil {
+		return nil
+	}
+	spec := RunSpec{Repo: repo, Network: cfg.Network}
+	applyProjectPolicy(cfg, p, &spec)
+	var missing *ServiceFilesMissing
+	if errors.As(checkServiceFilesExist(spec, ComposeFileAt(spec.Repo, p.ComposeRel()), serviceGrants(approved)), &missing) {
+		return missing.Missing
+	}
+	return nil
 }
 
 // EditorBoxStamp changes when a person may have settled what EditorBoxReadiness reported: a project

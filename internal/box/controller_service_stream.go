@@ -36,6 +36,38 @@ func (p ControllerProject) ForwardService(ctx context.Context, rt runtime.Runtim
 	if err := confirm(); err != nil {
 		return err
 	}
+	if bound.AppleReady() {
+		conn, err := bound.DialAppleService(ctx, labels, container, port)
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+		defer stop()
+		sent := make(chan error, 1)
+		go func() {
+			_, err := io.Copy(conn, input)
+			if err == nil {
+				err = conn.(interface{ CloseWrite() error }).CloseWrite()
+			}
+			if err != nil {
+				_ = conn.Close()
+			}
+			sent <- err
+		}()
+		if _, err = io.Copy(output, conn); err != nil {
+			return err
+		}
+		if err = halfClose(); err != nil {
+			return err
+		}
+		select {
+		case err := <-sent:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	endpoint, daemon := bound.ComposeBinding()
 	docker, err := runtime.BindDockerForSetup(ctx, bound, endpoint, daemon)
 	if err != nil {

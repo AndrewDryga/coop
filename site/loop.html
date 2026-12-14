@@ -311,10 +311,10 @@ with a <code>decision.md</code>:</p>
 
 **Options:**
 
-- A — Always ask: simplest, one more prompt.
-- B — Refresh first, ask if that fails: fewer prompts.
+- **A.** Always ask: simplest, one more prompt.
+- **B.** Refresh first, ask if that fails: fewer prompts.
 
-**Recommendation:** B — mobile users time out often.
+**Recommendation:** B. Mobile users time out often.
 
 ---
 
@@ -404,12 +404,39 @@ and leaves unrelated edits in the checkout unchanged</li>
 <li>records the reason with <code>tasks_update_state</code>, then stops, without completing or blocking the
 task</li>
 </ol>
-<p>Continue the task in a host session. Only the host removes <code>needs_host</code> from <code>task.md</code>, once the
-task can run in a box again. A fork keeps its assignment and its prepared changes: run the host
-check in the fork&#39;s workspace, record the results in the fork&#39;s copy of the task folder, then
-remove <code>needs_host</code> from both the project&#39;s <code>task.md</code> and the fork&#39;s copy. Notes added only to the
-project&#39;s copy don&#39;t reach the fork&#39;s. A newer reason in the fork&#39;s copy stays when you remove only
-the project&#39;s line.</p>
+<p>Continue the task in a host session. Once the task can run in a box again, end the wait on the
+host:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Tasks that wait code example" tabindex="0"><code class="language-sh">coop tasks resume 2026-12-01-describe-the-build
+</code></pre></div>
+<p>Coop removes the <code>needs_host</code> line, changes nothing else in <code>task.md</code>, and prints the path of each
+file it changed. It refuses, and changes nothing, while a box works on the task, while a running
+agent session other than yours holds its claim, and for a task with no <code>needs_host</code> line. A box
+has no <code>coop</code>, and its task tools cannot remove the line, so only the host ends the wait.</p>
+<p>A fork keeps its assignment and its prepared changes, and its task has two <code>task.md</code> files: the
+project&#39;s, and the copy the fork&#39;s agent reads. While the task waits, <code>coop fork &lt;name&gt;</code> prints the
+path of each:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Tasks that wait code example" tabindex="0"><code class="language-text">Fork docs needs a host session before it can resume 2026-12-01-describe-the-build.
+  Fetch the npm packages
+  Project task: /work/app/.agent/tasks/10_in_progress/2026-12-01-describe-the-build/task.md
+  Fork copy:    /work/app-forks/docs/.coop/task-executions/9b57…/9a78…/tasks/10_in_progress/2026-12-01-describe-the-build/task.md
+  Write the host results in either file.
+  Resume:    coop tasks resume 2026-12-01-describe-the-build
+  Continue:  coop fork docs claude --loop
+</code></pre></div>
+<p>Run the host check in the fork&#39;s workspace and write the results in either file. Then
+<code>coop tasks resume &lt;id&gt;</code> removes <code>needs_host</code> from both files and prints both paths. When the fork
+resumes, text you changed only in the project&#39;s file is
+copied into the fork&#39;s copy, and the fork says so. If the text of both files changed in different
+ways, the fork starts no box and names both files: make them the same, then run it again. The fork
+prints the same two paths when it hands the task back with both files changed, and so do
+<code>coop fork stop</code> and <code>coop fork rework</code> when they hand it back. A newer
+reason in the fork&#39;s copy stays when you remove only the project&#39;s line by hand. Other files, such as a
+log under <code>artifacts/</code>, go in the fork&#39;s copy of the task folder, next to its <code>task.md</code>.</p>
+<p>The <code>rank</code> line is always the project&#39;s: the order you set with <code>coop tasks edit</code> stays when the fork
+hands the task back. When the fork finishes the task, text you changed in the project&#39;s file stays
+too. <code>coop fork merge</code> keeps it if the checklist in the project&#39;s file is the one the fork ticked.
+If the checklist differs, the merge lands nothing and names both files: make the checklist lines in
+the project&#39;s file the same as in the fork&#39;s copy, then merge again.</p>
 </section><section class="doc-section reference-section" id="exit-codes"><h2>Exit codes</h2>
 <p>A cron job or CI can act on the loop&#39;s exit code without parsing its output:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Exit codes table"><table class="ref">
@@ -899,6 +926,9 @@ knowledge your agents share. Every agent reads it when it starts and after its c
 compacted. Git ignores the task queue and other local state, and tracks the knowledge and rules
 (<code>kb/</code>, including <code>kb/rules/</code>), workflows (<code>skills/</code>, <code>presets/</code>), fallback Claude settings
 (<code>claude/</code>), <code>project.yaml</code>, <code>loop.yaml</code>, <code>compose.yml</code>, <code>Dockerfile</code> and <code>tasks/README.md</code>.</p>
+<p><code>coop init</code> commits none of the files it writes. <code>coop init --commit</code> lists the ones your last
+commit lacks and commits only those after you agree. A <a href="forks.html">fork</a> starts from your last
+commit, so make this commit before your first fork.</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="The .agent/ folder table"><table class="ref">
 <thead>
 <tr>

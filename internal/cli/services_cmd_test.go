@@ -58,6 +58,35 @@ func TestUpNamesEveryRefusedComposeSetting(t *testing.T) {
 	}
 }
 
+// coop up names every file its services bind and the host lacks, each on its own line by service and
+// repository path, and says to create them: the Compose file is not what to fix. It starts nothing.
+func TestUpNamesEveryMissingServiceFile(t *testing.T) {
+	t.Setenv(box.ServiceStateRootEnv, t.TempDir())
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "services:\n  keycloak:\n    image: example/keycloak:1\n    volumes:\n" +
+		"      - \"../dev/certs/tls.crt:/certs/tls.crt:ro\"\n      - \"../dev/certs/tls.key:/certs/tls.key:ro\"\n"
+	if err := os.WriteFile(filepath.Join(repo, ".agent", "compose.yml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(t.TempDir(), "runtime.log")
+	a := &app{cfg: &config.Config{RepoOverride: repo}, rt: composeShim{services: []string{"keycloak"}, log: log}.build(t), rtSet: true}
+	var code int
+	out := captureTerminal(t, func() { code, _ = a.cmdUp(nil) })
+	want := "✗ Could not start services from .agent/compose.yml\n\n" +
+		"      Service keycloak needs dev/certs/tls.crt, which does not exist.\n" +
+		"      Service keycloak needs dev/certs/tls.key, which does not exist.\n\n" +
+		"  Create them on the host, then run coop up again.\n"
+	if code != 1 || !strings.Contains(out, want) || strings.Contains(out, repo) || strings.Contains(out, "Starting services") {
+		t.Fatalf("missing files = %d:\n%s\nwant, with no absolute path:\n%s", code, out, want)
+	}
+	if calls, _ := os.ReadFile(log); strings.Contains(string(calls), "compose ") {
+		t.Fatalf("coop up ran Compose with files missing:\n%s", calls)
+	}
+}
+
 // An agent can break or delete the Compose file after coop up. coop down still stops the project's
 // containers, by the Compose project label coop derived from the workspace path, and runs nothing
 // from the file: no Compose command at all. With --delete-volumes it deletes the reviewed volumes.

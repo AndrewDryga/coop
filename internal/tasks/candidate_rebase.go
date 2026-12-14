@@ -44,6 +44,12 @@ const (
 	// not land exactly the reviewed change. Like an isolated conflict it only records the refusal for
 	// ls: the loop runs no rebase for it and the fence admits nothing new.
 	RebaseCauseIsolatedChanged = "isolated-changed"
+	// RebaseCauseReviewConflict: coop fork review --gate rebased a temporary copy of the reviewed
+	// commits onto the parent commit and they conflicted. No merge refused them, so the request holds
+	// only for what that copy held: the fork on its reviewed commit and the parent on Onto. Once
+	// either moves it reads as none (reviewConflictHolds). The loop that starts the rebase from
+	// exactly those commits makes it a conflict request (ConfirmForkReviewConflict).
+	RebaseCauseReviewConflict = "review-conflict"
 )
 
 // IsolatedRebaseCause reports whether cause is an isolated fork's merge refusal, which only records
@@ -58,8 +64,8 @@ func IsolatedRebaseCause(cause string) bool {
 // round. It is open only while the round it names is the manifest's current one in a live phase:
 // publishing the next round, a land or a discard closes it without touching the file. It lives
 // beside the manifest rather than in it, so a build that predates it reads the manifest unchanged.
-// Only the host writes it: the merge that conflicted or would have landed a different change, and
-// the fork's loop, whose rebase pass moves Onto to where Branch is when the pass starts, and which
+// Only the host writes it: the merge that conflicted or would have landed a different change, a
+// gated review whose temporary rebase conflicted (RebaseCauseReviewConflict), and the fork's loop, whose rebase pass moves Onto to where Branch is when the pass starts, and which
 // keeps what its rebase or check pass reported checking.
 type forkCandidateRebase struct {
 	Version     int                `json:"version"`
@@ -96,7 +102,7 @@ func validRebaseRequest(rebase forkCandidateRebase, identity forkspace.Identity)
 	return rebase.Version == forkCandidateRebaseVersion && rebase.Fork == identity && validAssignmentID(rebase.CandidateID) &&
 		rebase.Onto != "" && validCommitID(rebase.Onto) &&
 		rebase.Branch != "" && ValidTaskText(rebase.Branch, false, forkCandidateBranchLimit) && !rebase.CreatedAt.IsZero() &&
-		(rebase.Cause == RebaseCauseConflict || rebase.Cause == RebaseCauseChanged || rebase.Cause == RebaseCauseSkipped || rebase.Cause == RebaseCauseMerges || IsolatedRebaseCause(rebase.Cause)) &&
+		(rebase.Cause == RebaseCauseConflict || rebase.Cause == RebaseCauseChanged || rebase.Cause == RebaseCauseSkipped || rebase.Cause == RebaseCauseMerges || rebase.Cause == RebaseCauseReviewConflict || IsolatedRebaseCause(rebase.Cause)) &&
 		(rebase.Verification == "") == (rebase.VerifiedTree == "") && validCommitID(rebase.VerifiedTree) &&
 		(rebase.Verification == "" || ValidTaskText(rebase.Verification, true, forkRebaseVerificationLimit))
 }
@@ -107,7 +113,20 @@ func openForkCandidateRebase(repo string, manifest forkCandidateManifest) (*fork
 	if manifest.Current == nil || manifest.Phase == forkCandidateLanded || manifest.Phase == forkCandidateDiscarded {
 		return nil, nil
 	}
-	data, exists, err := readForkControlFile(forkspace.ByPath{}, forkCandidateRebasePath(repo, manifest.Fork), "fork candidate rebase request", forkCandidateLimit)
+	rebase, err := readForkCandidateRebaseFile(repo, manifest.Fork)
+	if err != nil || rebase == nil || rebase.CandidateID != manifest.Current.ID {
+		return nil, err
+	}
+	if rebase.Cause == RebaseCauseReviewConflict && !reviewConflictHolds(repo, manifest, *rebase) {
+		return nil, nil
+	}
+	return rebase, nil
+}
+
+// readForkCandidateRebaseFile returns the fork's last rebase request, open or closed, or nil when it
+// has none. A malformed request refuses rather than reading as none.
+func readForkCandidateRebaseFile(repo string, identity forkspace.Identity) (*forkCandidateRebase, error) {
+	data, exists, err := readForkControlFile(forkspace.ByPath{}, forkCandidateRebasePath(repo, identity), "fork candidate rebase request", forkCandidateLimit)
 	if err != nil || !exists {
 		return nil, err
 	}
@@ -115,13 +134,149 @@ func openForkCandidateRebase(repo string, manifest forkCandidateManifest) (*fork
 	if err := decodeStrictTaskJSON(bytes.NewReader(data), &rebase, "fork candidate rebase request"); err != nil {
 		return nil, err
 	}
-	if !validRebaseRequest(rebase, manifest.Fork) {
+	if !validRebaseRequest(rebase, identity) {
 		return nil, errors.New("invalid fork candidate rebase request")
 	}
-	if rebase.CandidateID != manifest.Current.ID {
-		return nil, nil
-	}
 	return &rebase, nil
+}
+
+// publishingRoundRecord is the round record a publishing manifest's reviewed pending candidate is
+// published as. It keeps the rebase request the superseded round was under, if any, since a later
+// request replaces the file. Every request writer needs an active manifest, so a replay of a
+// publication reads the same request and writes the same record.
+func publishingRoundRecord(repo string, manifest forkCandidateManifest) (forkCandidateRoundRecord, error) {
+	candidate := *manifest.Pending
+	record := forkCandidateRoundRecord{
+		Version: forkCandidateRoundVersion, Round: pendingRound(manifest), Candidate: candidate, CreatedAt: candidate.CreatedAt,
+	}
+	if manifest.Current == nil {
+		return record, nil
+	}
+	record.Supersedes = manifest.Current.ID
+	request, err := readForkCandidateRebaseFile(repo, manifest.Fork)
+	if err != nil || request == nil || request.CandidateID != record.Supersedes || IsolatedRebaseCause(request.Cause) {
+		return record, err
+	}
+	record.Rebase = &forkCandidateRoundRebase{Onto: request.Onto, Branch: request.Branch}
+	if request.VerifiedTree == candidate.Tree {
+		record.Rebase.ReportedChecks = request.Verification // checks of any other tree are not this round's
+	}
+	return record, nil
+}
+
+// ForkReviewedRound is the round of a fork that last passed its review, as Coop's records name it.
+type ForkReviewedRound struct {
+	Round uint64
+	Head  string
+	// Rebase is the latest rebase among this round and the rounds before it that the records hold: the
+	// rebase that made this round, or one an earlier round came from.
+	Rebase *ForkRoundRebase
+}
+
+// ForkRoundRebase is what the records hold of a rebase that made a reviewed round.
+type ForkRoundRebase struct {
+	Round        uint64 // the round the rebase made
+	Head         string // that round's commit
+	FromRound    uint64 // the round that was rebased
+	Onto, Branch string // the parent commit it was rebased onto, and the parent's branch
+	// Checks is what the loop's rebase or check pass reported checking on exactly the tree of Round,
+	// "" when no pass reported for it. The agent claims them; Coop did not run them.
+	Checks string
+	// WrittenFor holds, for each task whose record in the fork, its log.md included, is byte for byte
+	// what a round before Round reviewed, the earliest round it has been that since: nothing in it was
+	// written during or after the rebase. A task whose record changed at Round or later is absent.
+	WrittenFor map[string]uint64
+}
+
+// ReadForkReviewedRound returns the fork's current reviewed round, and the latest rebase among it and
+// the rounds before it when the records show one: a round kept the rebase request it was published
+// under, its commits build on the request's parent commit and no longer on the superseded round's,
+// and the current round's commits build on its. It follows the predecessor each round record names,
+// back to the round the rebase made and on to the earliest round a task's record is unchanged since.
+// It reads the rounds only, never the request file, which a later request replaces; a round
+// published before rounds kept their request has no rebase. A landed or discarded fork has no round.
+func ReadForkReviewedRound(repo string, identity forkspace.Identity) (ForkReviewedRound, bool, error) {
+	state, exists, err := readForkCandidateState(repo, identity)
+	if err != nil || !exists || state.manifest.Current == nil || !forkCandidateManifestActive(*state.manifest) {
+		return ForkReviewedRound{}, false, err
+	}
+	record, err := readForkCandidateRound(repo, identity, *state.manifest.Current)
+	if err != nil {
+		return ForkReviewedRound{}, false, err
+	}
+	round := ForkReviewedRound{Round: record.Round, Head: record.Candidate.Head}
+	workspace := forkspace.Workspace(repo, identity.Name)
+	// since is the earliest round each of the current round's task records is unchanged from; a task
+	// stays in unchanged while every round walked so far reviewed exactly that record.
+	digest, taskID := map[string]string{}, map[string]string{}
+	since, unchanged := map[string]uint64{}, map[string]bool{}
+	for _, assignment := range record.Candidate.Assignments {
+		id := assignment.Index.AssignmentID
+		digest[id], taskID[id], since[id], unchanged[id] = assignment.ProjectionDigest, assignment.Index.Task.Ref.ID, record.Round, true
+	}
+	var made, before *forkCandidateRoundRecord
+	for at := record; at.Round >= 2 && (made == nil || len(unchanged) > 0); {
+		previous, err := readForkCandidateRound(repo, identity, forkCandidateRef{Round: at.Round - 1, ID: at.Supersedes})
+		if err != nil {
+			return ForkReviewedRound{}, false, err
+		}
+		if made == nil && at.Rebase != nil && rebasedRound(workspace, at, previous, round.Head) {
+			rebased, superseded := at, previous // at moves on with the walk
+			made, before = &rebased, &superseded
+		}
+		still := map[string]bool{}
+		for _, assignment := range previous.Candidate.Assignments {
+			if id := assignment.Index.AssignmentID; unchanged[id] && assignment.ProjectionDigest == digest[id] {
+				since[id], still[id] = previous.Round, true
+			}
+		}
+		unchanged, at = still, previous
+	}
+	if made == nil {
+		return round, true, nil
+	}
+	rebase := ForkRoundRebase{
+		Round: made.Round, Head: made.Candidate.Head, FromRound: before.Round, Onto: made.Rebase.Onto, Branch: made.Rebase.Branch,
+		Checks: made.Rebase.ReportedChecks, WrittenFor: map[string]uint64{},
+	}
+	for id, first := range since {
+		if first < made.Round {
+			rebase.WrittenFor[taskID[id]] = first
+		}
+	}
+	round.Rebase = &rebase
+	return round, true, nil
+}
+
+// rebasedRound reports whether made, a round published under a rebase request, is a rebase of the
+// round it superseded that the current round's commit head still builds on. A round published while
+// a request was open may instead have added commits on top of the superseded one.
+func rebasedRound(workspace string, made, superseded forkCandidateRoundRecord, head string) bool {
+	if _, err := forkspace.GitOutErr(workspace, "merge-base", "--is-ancestor", made.Rebase.Onto, made.Candidate.Head); err != nil {
+		return false
+	}
+	if _, err := forkspace.GitOutErr(workspace, "merge-base", "--is-ancestor", superseded.Candidate.Head, made.Candidate.Head); err == nil {
+		return false // new commits on top of the reviewed ones, not a rebase of them
+	}
+	_, err := forkspace.GitOutErr(workspace, "merge-base", "--is-ancestor", made.Candidate.Head, head)
+	return err == nil
+}
+
+// reviewConflictHolds reports whether a review's conflict is still about the commits it was found
+// for: the fork is on the reviewed commit the request names, and the parent, both its checked-out
+// commit (what a merge meets) and the branch the request names (what the loop rebases onto), is on
+// Onto. The fork's identity and candidate are checked by the caller. Anything unreadable does not
+// hold: a conflict nobody can tie to the current commits starts no rebase.
+func reviewConflictHolds(repo string, manifest forkCandidateManifest, rebase forkCandidateRebase) bool {
+	candidate, err := candidateFromManifest(repo, manifest)
+	if err != nil || forkspace.GitOut(forkspace.Workspace(repo, manifest.Fork.Name), "rev-parse", "HEAD") != candidate.Head {
+		return false
+	}
+	if forkspace.GitOut(repo, "rev-parse", "HEAD") != rebase.Onto {
+		return false
+	}
+	return rebase.Branch == "HEAD" ||
+		forkspace.GitOut(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+rebase.Branch+"^{commit}") == rebase.Onto
 }
 
 // buildsOnReviewedRound is the ancestry fence for the next review round: HEAD descends from the
@@ -136,7 +291,9 @@ func buildsOnReviewedRound(repo string, manifest forkCandidateManifest, reviewed
 	}
 	rebase, err := openForkCandidateRebase(repo, manifest)
 	// A skipped commit's request waits for a person, not a rebase, so nothing may build on its onto.
-	if err != nil || rebase == nil || rebase.Cause == RebaseCauseSkipped || IsolatedRebaseCause(rebase.Cause) || head == rebase.Onto {
+	// Nor on a review conflict's, until the loop confirms it for the commits it rebases.
+	if err != nil || rebase == nil || rebase.Cause == RebaseCauseSkipped || rebase.Cause == RebaseCauseReviewConflict ||
+		IsolatedRebaseCause(rebase.Cause) || head == rebase.Onto {
 		return false, err
 	}
 	if _, err := forkspace.GitOutErr(workspace, "merge-base", "--is-ancestor", rebase.Onto, head); err != nil {
@@ -224,6 +381,61 @@ func RequestForkCandidateRebaseLocked(repo string, candidate ForkCandidate, onto
 	return writeForkCandidateRebase(repo, newForkCandidateRebase(candidate.Fork, candidate.ID, onto, branch, cause))
 }
 
+// RecordForkReviewConflict records that a review's temporary rebase of the fork's commit forkHead
+// onto the parent commit onto, the head of branch, conflicted, so coop fork ls and the fork's loop
+// know it without a refused merge. It records only for the active reviewed candidate at exactly
+// forkHead, and never over an open request, whose merge or loop knows more. It reports whether it
+// recorded one. Nothing in the fork or the parent checkout changes, and what may land does not.
+func RecordForkReviewConflict(repo string, identity forkspace.Identity, forkHead, onto, branch string) (bool, error) {
+	unlock, err := forkspace.LockState(repo, identity.Name)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	state, exists, err := readForkCandidateState(repo, identity)
+	if err != nil || !exists {
+		return false, err
+	}
+	manifest := *state.manifest
+	if manifest.Phase != forkCandidateActive || manifest.Current == nil {
+		return false, nil
+	}
+	candidate, err := candidateFromManifest(repo, manifest)
+	if err != nil || candidate.Head != forkHead {
+		return false, err
+	}
+	if open, err := openForkCandidateRebase(repo, manifest); err != nil || open != nil {
+		return false, err
+	}
+	if err := writeForkCandidateRebase(repo, newForkCandidateRebase(identity, candidate.ID, onto, branch, RebaseCauseReviewConflict)); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// ConfirmForkReviewConflict makes the active candidate's open review conflict a conflict request,
+// which the loop's rebase pass may then move the fork's branch under. It reports false, and changes
+// nothing, when no review conflict is open: the fork or the parent moved since the loop read it, so
+// the conflict is no longer known and no rebase starts for it.
+func ConfirmForkReviewConflict(repo string, candidate ForkCandidate) (bool, error) {
+	unlock, err := forkspace.LockState(repo, candidate.Fork.Name)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	manifest, err := activeRebaseManifest(repo, candidate)
+	if err != nil {
+		return false, err
+	}
+	open, err := openForkCandidateRebase(repo, manifest)
+	if err != nil || open == nil || open.Cause != RebaseCauseReviewConflict {
+		return false, err
+	}
+	next := *open
+	next.Cause = RebaseCauseConflict
+	return true, writeForkCandidateRebase(repo, next)
+}
+
 // CloseForkCandidateRebaseLocked removes the active candidate's open rebase request, if it has one:
 // a later land of exactly the reviewed commits got past the land checks, so whatever the request
 // said (a conflict, a changed land, a skipped commit) is no longer true. Only fewer HEADs pass the
@@ -243,6 +455,44 @@ func CloseForkCandidateRebaseLocked(repo string, candidate ForkCandidate) error 
 	}
 	defer root.Close()
 	return root.Remove(filepath.Base(forkCandidateRebasePath(repo, candidate.Fork)))
+}
+
+// CloseForkCandidateConflictAfterReview removes the active candidate's open conflict request after a
+// review rebased a temporary copy of the fork's commit forkHead onto the parent commit onto with no
+// conflict: the conflict an earlier merge met was with another parent commit, or is gone. It closes
+// only what that copy checked, read again under the fork's lifecycle lock: forkHead is the reviewed
+// commit and the fork is on it, and the parent's HEAD is onto. A request of any other cause stays:
+// a clean rebase does not show that a changed land, a skipped commit or a merge commit is gone, and
+// a review's own conflict already lapses with its commits. A request also stays while a box of the
+// fork is registered: its loop may be about to rebase by it. It reports whether it closed one.
+func CloseForkCandidateConflictAfterReview(repo string, identity forkspace.Identity, forkHead, onto string) (bool, error) {
+	unlock, err := forkspace.LockState(repo, identity.Name)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	state, exists, err := readForkCandidateState(repo, identity)
+	if err != nil || !exists {
+		return false, err
+	}
+	manifest := *state.manifest
+	if manifest.Phase != forkCandidateActive || manifest.Current == nil {
+		return false, nil
+	}
+	candidate, err := candidateFromManifest(repo, manifest)
+	if err != nil || candidate.Head != forkHead {
+		return false, err
+	}
+	if open, err := openForkCandidateRebase(repo, manifest); err != nil || open == nil || open.Cause != RebaseCauseConflict {
+		return false, err
+	}
+	if forkspace.GitOut(forkspace.Workspace(repo, identity.Name), "rev-parse", "HEAD") != forkHead || forkspace.GitOut(repo, "rev-parse", "HEAD") != onto {
+		return false, nil
+	}
+	if forkspace.RequireNoForkExecutionsLocked(repo, identity) != nil {
+		return false, nil
+	}
+	return true, CloseForkCandidateRebaseLocked(repo, candidate)
 }
 
 // MarkForkCandidateRebaseSkipped records that the open request's rebase skipped a task's commit,
