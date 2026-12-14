@@ -408,10 +408,10 @@ func (b *PreparedProjectBuild) Build(ctx context.Context, rt runtime.Runtime, cf
 }
 
 // EditorBoxReadiness says whether a filtered editor session's next box can start: nil, or the
-// *BrokenProjectFile, *ProjectBuildRequired, *ServicesNeedRules, *networkstate.PendingApproval,
-// ErrProjectNotAdmitted or *ServiceLaunchBusy a person or a rebuild has to settle first. Any other error
-// is a failure to look, and proves nothing either way. It runs the checks the launch itself will, and
-// grants nothing: the launch still makes them.
+// *BrokenProjectFile, *ProjectBuildRequired, *ServicesNeedRules, *ServiceFilesMissing,
+// *networkstate.PendingApproval, ErrProjectNotAdmitted or *ServiceLaunchBusy a person or a rebuild has
+// to settle first. Any other error is a failure to look, and proves nothing either way. It runs the
+// checks the launch itself will, and grants nothing: the launch still makes them.
 func EditorBoxReadiness(ctx context.Context, cfg *config.Config, rt runtime.Runtime, capture *CapturedEgress, spec RunSpec) error {
 	if capture == nil || capture.Store == nil {
 		return errors.New("editor box readiness requires a host capture")
@@ -455,7 +455,27 @@ func EditorBoxReadiness(ctx context.Context, cfg *config.Config, rt runtime.Runt
 	if err != nil {
 		return err
 	}
-	return editorFilteredLaunchBusy(ctx, docker, rt, spec, ComposeFileAt(spec.Repo, p.ComposeRel()), approval, grants)
+	file := ComposeFileAt(spec.Repo, p.ComposeRel())
+	joins := func() bool {
+		child := spec
+		child.ActivitySource = spec.SupervisorID
+		return sessionServicesRunning(ctx, docker, rt, child, file, approval, grants) != nil
+	}
+	if err := editorServiceFilesReadiness(spec, file, grants, joins); err != nil {
+		return err
+	}
+	return editorFilteredLaunchBusy(ctx, docker, rt, spec, file, approval, grants)
+}
+
+// editorServiceFilesReadiness is prepareFilteredExecution's missing-files refusal, asked early. A box
+// that would join the session's running services opens no bind source, so a file removed since they
+// started does not keep it out. joins is asked only when a file is missing: it costs daemon calls.
+func editorServiceFilesReadiness(spec RunSpec, file string, grants []egress.Grant, joins func() bool) error {
+	err := checkServiceFilesExist(spec, file, grants)
+	if err != nil && joins() {
+		return nil
+	}
+	return err
 }
 
 // CheckProjectBuild asks, ahead of a launch and only reading, whether its project build is ready: nil

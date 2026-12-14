@@ -295,6 +295,10 @@ func composeRefusal(headline, rel string, err error, retry string) error {
 		return reported(headline, fmt.Sprintf("Coop's private folder %s is inside a folder exposed to an agent.", ui.SafeInline(exposed.Dir)),
 			"Move it out of the agent's view, then run "+retry+" again.")
 	}
+	// The Compose file is right and the host lacks what it binds: every missing source gets its own line.
+	if missing := (*box.ServiceFilesMissing)(nil); errors.As(err, &missing) {
+		return reported(headline, strings.Join(missing.Rows(), "\n"), missing.Create()+", then run "+retry+" again.")
+	}
 	reason := sentence(firstLine(err))
 	// Every refused setting gets its own line, so one edit can fix them all.
 	if rejected := (*box.RejectedComposeSettings)(nil); errors.As(err, &rejected) {

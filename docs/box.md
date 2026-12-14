@@ -668,8 +668,10 @@ marks files added since your last approval.
 A new fork gets a copy of the listed files from the parent checkout, and of the regular files in
 the same folders that Compose binds, when they exist. The copy grants no service access. A listed
 file must be a regular file. co:op refuses to start services while a bind source is missing, so
-Compose can't create an empty directory in its place. Create the file or directory and retry.
-`coop down` still works when a source is missing.
+Compose can't create an empty directory in its place. `coop up` and a filtered box name each
+service and every missing path in the repository before anything starts. Create those files or
+directories on the host, then run the command again. `coop down` still works when a source is
+missing.
 
 ### One URL inside and out
 

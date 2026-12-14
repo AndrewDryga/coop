@@ -74,6 +74,26 @@ func checkServicesHaveRules(cfg *config.Config, spec RunSpec, composeFile string
 	return nil
 }
 
+// checkServiceFilesExist is the *ServiceFilesMissing a start of the granted services would refuse with,
+// asked before anything is built, published or started, and shared by the launch and an editor session
+// asking early. It answers only that: a file it cannot read or that a start refuses for another reason
+// is left to the start, which words those refusals and checks the sources again. No grant starts no
+// service, so such a launch needs no source.
+func checkServiceFilesExist(spec RunSpec, composeFile string, approved []egress.Grant) error {
+	if len(approved) == 0 || composeFile == "" || spec.HandshakeOnly {
+		return nil
+	}
+	data, err := readValidatedCompose(composeFile, spec.Repo, spec.RepoReadOnly)
+	if err != nil {
+		return nil
+	}
+	var missing *ServiceFilesMissing
+	if errors.As(checkServiceBindSources(spec.Repo, composeFile, data, grantedServices(approved)), &missing) {
+		return missing
+	}
+	return nil
+}
+
 // servicesReviewCommand is the command that reviews the rules of the project this run's policy comes
 // from, for the person running coop here: plain `coop approve` for their own project, else the same
 // after a cd to the checkout, as the refusal of unapproved network access says it. A fork loop

@@ -298,6 +298,14 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 			return nil, err
 		}
 	}
+	// A file a granted service needs is named here, before Docker does any work for the run. An editor
+	// session's box may join running services, which opens no bind source: the session asks early with
+	// the daemon at hand (EditorBoxReadiness), and the start itself still checks.
+	if !sessionMayJoinServices(spec) {
+		if err := checkServiceFilesExist(spec, composeFile, approvedServices); err != nil {
+			return nil, err
+		}
+	}
 	exposed := []string{spec.Repo, project}
 	exposed = append(exposed, ConfigExposureRoots(cfg)...)
 	for _, companion := range spec.CompanionRepositories {
