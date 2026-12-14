@@ -90,6 +90,25 @@ func launchServePlan(cfg *config.Config, spec RunSpec, filtered *filteredExecuti
 	return requestedServePublicationPlan(cfg, spec, free)
 }
 
+// claimedLaunchServePlan is launchServePlan for a launch that binds its own host ports, with the
+// release of the workspace's publish claim it took (claimedPortFree). A filtered launch decided its
+// plan, and took its claim, when it was prepared. An open box binds its ports when its container
+// starts, well after this probe, so without the claim two open boxes started together both find a
+// port free and Docker refuses to start the second. A box that publishes nothing keeps no claim.
+func claimedLaunchServePlan(cfg *config.Config, spec RunSpec, filtered *filteredExecution, free func(int) bool,
+	claim func(repo string) (func(), bool, error),
+) (plan []servePublication, release func()) {
+	if filtered != nil {
+		return filtered.servePlan, func() {}
+	}
+	free, release = claimedPortFree(spec, free, claim)
+	plan = requestedServePublicationPlan(cfg, spec, free)
+	if len(publishedServePorts(plan)) == 0 {
+		release()
+	}
+	return plan, release
+}
+
 // publishedServePorts are the box ports a plan actually bound on the host.
 func publishedServePorts(plan []servePublication) []int {
 	var ports []int

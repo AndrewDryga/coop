@@ -2085,7 +2085,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	// Decide each serve port ONCE, so the note below and the publish arguments agree, then tell the
 	// agent what this box actually got. The instruction files exist but are not mounted yet; the
 	// sidecars simply start after they are assembled, so their facts are appended here.
-	spec.servePlan = launchServePlan(cfg, spec, filtered, hostPortFree)
+	var releaseServePublish func()
+	spec.servePlan, releaseServePublish = claimedLaunchServePlan(cfg, spec, filtered, hostPortFree, forkspace.ClaimServePublish)
+	defer releaseServePublish() // after the box is gone, and with it the host ports it bound
 	// uses: variables, and a forwarder per producer port over the pair networks (uses_network.go), so
 	// the box reaches another project's dev server at the localhost URL the host browser uses. The box
 	// joins them below, where each kind of open launch can.

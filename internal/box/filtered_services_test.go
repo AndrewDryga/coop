@@ -200,6 +200,62 @@ func TestFilteredPublishGivesAWorkspacesPortsToOneBoxAtATime(t *testing.T) {
 	}
 }
 
+// An open box binds its host ports when its container starts, so two started together both found
+// them free and Docker refused the second. The launch plan takes the same claim as a filtered box:
+// one publishes, the other starts without the host link, and neither waits. A box that publishes
+// nothing gives the claim up at once, and a filtered launch's plan was decided with its own claim.
+func TestOpenLaunchPlanGivesAWorkspacesPortsToOneBoxAtATime(t *testing.T) {
+	cfg := &config.Config{Egress: "open"}
+	spec := RunSpec{Repo: t.TempDir(), Serve: true, servePorts: []int{3000}}
+	holder, releases := "", 0
+	claim := func(box string) func(string) (func(), bool, error) {
+		return func(string) (func(), bool, error) {
+			if holder != "" {
+				return nil, false, nil
+			}
+			holder = box
+			return func() { holder, releases = "", releases+1 }, true, nil
+		}
+	}
+	always := func(int) bool { return true }
+	first, firstRelease := claimedLaunchServePlan(cfg, spec, nil, always, claim("first"))
+	if len(publishedServePorts(first)) != 1 || holder != "first" {
+		t.Fatalf("the first box published %v, claim held by %q", publishedServePorts(first), holder)
+	}
+	second, secondRelease := claimedLaunchServePlan(cfg, spec, nil, always, claim("second"))
+	if len(second) != 1 || len(publishedServePorts(second)) != 0 {
+		t.Fatalf("a box started beside the first got the plan %+v", second)
+	}
+	secondRelease()
+	if holder != "first" || releases != 0 {
+		t.Fatal("the box that lost the claim released the winner's")
+	}
+	firstRelease()
+	if holder != "" || releases != 1 {
+		t.Fatalf("the claim was released %d times, holder %q", releases, holder)
+	}
+	// The port is taken by something else: this box publishes nothing and keeps no claim.
+	none, _ := claimedLaunchServePlan(cfg, spec, nil, func(int) bool { return false }, claim("third"))
+	if len(publishedServePorts(none)) != 0 || holder != "" || releases != 2 {
+		t.Fatalf("a box that published nothing kept the claim (holder %q, %d releases)", holder, releases)
+	}
+	// A launch that did not ask to publish probes and claims nothing.
+	quiet := spec
+	quiet.Serve = false
+	refuse := func(string) (func(), bool, error) {
+		t.Fatal("a launch with nothing to publish asked for the workspace's claim")
+		return nil, false, nil
+	}
+	if plan, _ := claimedLaunchServePlan(cfg, quiet, nil, always, refuse); plan != nil {
+		t.Fatalf("a launch without serve got the plan %+v", plan)
+	}
+	// A filtered launch keeps the plan it prepared.
+	prepared := &filteredExecution{servePlan: []servePublication{{Port: 3000, Published: true}}}
+	if plan, _ := claimedLaunchServePlan(cfg, spec, prepared, always, refuse); len(plan) != 1 || !plan[0].Published {
+		t.Fatalf("a filtered launch's plan changed to %+v", plan)
+	}
+}
+
 // A service grant needs this project's Compose file; without one the launch
 // says which services it could not resolve rather than dropping the grant.
 func TestServiceGrantsWithoutAComposeFileRefuseTheLaunch(t *testing.T) {
