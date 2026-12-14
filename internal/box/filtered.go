@@ -192,6 +192,7 @@ type filteredDocker interface {
 	ExistingNamedVolumeExposure(context.Context, []string) (runtime.VolumeExposure, error)
 	ConnectNetwork(context.Context, string, runtime.DockerRef, ...string) error
 	ConnectNetworkAt(context.Context, string, runtime.DockerRef, netip.Addr, ...string) error
+	DisconnectNetwork(context.Context, string, runtime.DockerRef) error
 	NetworkMembers(context.Context, string) (map[string]netip.Addr, error)
 	Networks(context.Context) ([]runtime.DockerNetwork, error)
 	ComposeServiceID(context.Context, string, string) (string, error)
@@ -402,7 +403,9 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 	// the gateway's uses: routes are the only way across them.
 	if !spec.HandshakeOnly && !spec.ControllerJob {
 		served := stableServePorts(f.servePlan)
-		f.uses = planUsesLinks(ctx, docker, spec.usesEnv, spec.Repo, served, ownServeFor(spec.Repo, spec.servePorts, f.servePlan, true, spec.Serve))
+		own := ownServeFor(spec.Repo, spec.servePorts, f.servePlan, true, spec.Serve)
+		own.session = spec.SupervisorID
+		f.uses = planUsesLinks(ctx, docker, spec.usesEnv, spec.Repo, served, own)
 		var forwards []string
 		f.usesEnv, forwards = usesRunArgs(spec.usesEnv, f.uses)
 		if len(forwards) > 0 {

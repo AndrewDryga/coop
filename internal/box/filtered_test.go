@@ -127,6 +127,14 @@ func (d *filteredDaemonFixture) ConnectNetworkAt(_ context.Context, network stri
 	return nil
 }
 
+func (d *filteredDaemonFixture) DisconnectNetwork(_ context.Context, network string, ref runtime.DockerRef) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.log = append(d.log, "disconnect:"+ref.Labels["coop.network.role"])
+	delete(d.joined[network], ref.ID)
+	return nil
+}
+
 // Networks is the daemon's own topology: one bridge, and the compose network
 // the fixture's approved sidecars sit on.
 func (d *filteredDaemonFixture) Networks(context.Context) ([]runtime.DockerNetwork, error) {

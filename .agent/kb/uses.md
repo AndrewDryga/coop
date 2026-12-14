@@ -2,7 +2,7 @@
 name: uses
 description: how uses: resolves another project's dev server on the host, where its per-machine state lives, what coop approve records for it, how a project's other boxes reach its own serve box, and how a producer learns its consumers' URLs
 subsystem: box/services
-sources: [internal/box/own_serve.go, internal/box/gone_checkouts.go, internal/box/filtered_cleanup.go, internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go, internal/box/uses_network.go, internal/networkgateway/uses_routes.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/filesystem_execution.go, internal/box/project_mcp.go, internal/box/fork_approvals.go, internal/box/uses_consumers.go]
+sources: [internal/box/own_serve.go, internal/cli/acp_serve.go, internal/box/gone_checkouts.go, internal/box/filtered_cleanup.go, internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go, internal/box/uses_network.go, internal/networkgateway/uses_routes.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/filesystem_execution.go, internal/box/project_mcp.go, internal/box/fork_approvals.go, internal/box/uses_consumers.go]
 updated: 2026-12-14
 ---
 `uses:` (consumer) and named `serve.ports` / `provides:` (producer) are parsed in
@@ -112,12 +112,29 @@ checkout's other boxes, with no `uses:` entry or approval. `ownServeFor(spec.Rep
 plan, filtered, spec.Serve)` gives a box that holds none of them `reach` = every declared serve port
 at `project.HostPort(spec.Repo, port)` (the workspace, not policyRepo, so a fork reaches its own
 serve box, as the publish side hashes). "Holds" includes an editor session's box whose private bind
-the session forwards the stable port to (Published, Bind != 0, !HostTaken): it reaches nothing, but
-it does NOT serve at the fixed address, because a session's warm boxes all publish private ports at
-once and would race for that one address (a filtered box fails closed on a failed join), and the
-session moves its link between them. Other boxes then see the host port answer with no serve box on
-the network: `answering` (`ownServeAnswers`, a host dial) makes the note say "answers on the host
-… can't reach it" and the launch warn with the restart, as for a serve box an older Coop started.
+the session forwards the stable port to (Published, Bind != 0, !HostTaken): it reaches nothing and
+is on STANDBY (task 2026-12-14-let-an-editor-session-s-dev-server-be-reached-fr). A session's warm
+boxes all publish private ports at once and the session moves its link between them, so none joins
+at the fixed address at launch: `own.standby` (its bound ports) + `own.session` (spec.SupervisorID)
+make `planUsesLinks` plan the own-serve networks as a serve box would (`usesServedLink.standby`:
+gateway consumer routes included) but `attach` joins them at a Docker-picked address, warns on
+failure instead of returning it, and `verifyJoined` skips them, so a filtered warm box never fails
+closed on them (its gateway only admits connections in from that range and established replies;
+the mutation check is TestFilteredStandbyJoinNeverStopsTheBox). The supervisor's `acpServeRouter`
+names the holder: `nameHolder` writes the live box's pid (`acpproxy.Child.ServePID`, the inner coop
+process = the box.Run process) to `$XDG_STATE_HOME/coop/uses/serve-holders/<superID>`
+(`SetOwnServeHolder`) while it holds any stable listener, and 0 (file removed) when it holds none,
+on `follow`, and on Close/reload. So holder ⊆ stable-port holder: a `coop up --serve` box that got
+the stable port finds the address free. Each standby box's `ownServeHold` (started by `join` /
+the filtered launch after verify, ended first in `release`) polls the file every 2s and, when named,
+`docker network disconnect` + `connect --ip <fixed>` (Docker cannot change an address in place);
+when unnamed, back to a dynamic address. It never moves on a network it is not on (a failed join),
+and never takes an address another member holds. Consumers dial the fixed address per connection,
+so they follow on their next request; a consumer that started while nothing held still gets the
+"not running … no restart" note. When the host port answers with no serve box on the network (a
+serve box an older Coop started, or a session box not yet moved), `answering` (`ownServeAnswers`, a
+host dial) makes the note say "answers on the host … can't reach it" and the launch warn with the
+restart.
 The note lists `ownForwarded()` (route-granted ports, no 53), not every declared port. It rides `planUsesLinks` as a nameless
 `usesConsumerLink` (planned first, so `MaxUsesRoutes` counts it), so routes, forwards, joins and
 `verifyJoined` are the uses: ones; `usesJoin.serve`, not an empty dependency, marks the serving
@@ -167,6 +184,8 @@ under `uses` on every workspace (forkctl `usesValues`), only when `services` is 
 runs git on each producer.
 
 ## Changelog
+- 2026-12-14 — editor-session boxes wait on the own-serve networks on standby; the session names the
+  live serving box in a holder file and that box moves to the fixed address (ownServeHold).
 - 2026-12-14 — a serving project's boxes get COOP_CONSUMER_URLS and COOP_CONSUMER_<NAME>_<PORT>_URL
   from the approved consumers (uses_consumers.go); coop uses lists them.
 - 2026-12-14 — review fixes: own-serve networks removed at release and by the gone-checkout pass;

@@ -53,6 +53,7 @@ type Child struct {
 	ServeBinds map[int]int
 	// ServeContainer names the container this box's servers run in, once it has one.
 	ServeContainer func(context.Context) (string, error)
+	ServePID       int    // the coop process that runs this box, which names it to serve the project's other boxes
 	Provider       string // native session ids are scoped to this provider
 	Account        string // successful authentication is scoped to this concrete credential too
 	Image          string // the box image it started from, when known; a warm box is reused only on it

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/acpctl"
+	"github.com/AndrewDryga/coop/internal/acpproxy"
+	"github.com/AndrewDryga/coop/internal/box"
 	containerruntime "github.com/AndrewDryga/coop/internal/runtime"
 )
 
@@ -44,6 +46,12 @@ type acpServeRouter struct {
 	conns     map[net.Conn]int     // → the box port it came in on
 	stopWatch context.CancelFunc
 	closed    bool
+	// holder names the box, by the coop process that runs it, that serves the project's other boxes
+	// at their own-serve address (box.SetOwnServeHolder): the live one, livePID, while the session
+	// holds a stable port for it, so the address follows the browser link. named is the last pid it
+	// named; a failed write leaves it, so the next change writes again.
+	holder         func(pid int) error
+	livePID, named int
 }
 
 // startACPServeRouter listens on nothing yet: a stable port is taken once the live box serves it.
@@ -131,7 +139,46 @@ func (r *acpServeRouter) listen(index int) bool {
 	r.listeners[port.Box] = listener
 	r.wg.Add(1)
 	go r.accept(listener, port.Box)
+	r.nameHolder()
 	return true
+}
+
+// nameHolder tells the session's boxes which of them serves the project's other boxes now, under r.mu.
+func (r *acpServeRouter) nameHolder() {
+	pid := 0
+	if len(r.listeners) > 0 && !r.closed {
+		pid = r.livePID
+	}
+	if r.holder != nil && pid != r.named && r.holder(pid) == nil {
+		r.named = pid
+	}
+}
+
+// holdFor has the router name its session's serving box in supervisor's holder file.
+func (r *acpServeRouter) holdFor(supervisor string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.holder = func(pid int) error {
+		err := box.SetOwnServeHolder(supervisor, pid)
+		if err != nil {
+			acpproxy.Trace("serve holder: %v", err)
+		}
+		return err
+	}
+}
+
+// setLivePID names the coop process of the box the thread now uses. follow, next, gives back the
+// stable ports the box before it served, and its holder name with them.
+func (r *acpServeRouter) setLivePID(pid int) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.livePID = pid
 }
 
 // release gives a stable port back and ends its connections, under r.mu.
@@ -150,6 +197,7 @@ func (r *acpServeRouter) release(boxPort int) {
 			r.ports[i].Taken = false // taken means a box server waits for it, and none does now
 		}
 	}
+	r.nameHolder()
 }
 
 func (r *acpServeRouter) releaseAll() {
@@ -350,6 +398,7 @@ func (r *acpServeRouter) Close() {
 	for conn := range r.conns {
 		_ = conn.Close()
 	}
+	r.nameHolder()
 	r.mu.Unlock()
 	r.wg.Wait()
 }

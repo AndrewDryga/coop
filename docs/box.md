@@ -944,9 +944,11 @@ private network [another project's dev server](#using-another-projects-dev-serve
 - A filtered box reaches the dev server only when it runs filtered too. A dev server with open
   networking runs code the agent can change without network limits, so calling it would take a
   filtered agent past its rules. A box with open networking reaches either.
-- An editor session's box that serves the ports is a dev server itself and reaches none. The other
-  boxes don't reach it: the session moves its link between its boxes. Their instructions say that
-  the dev server answers on your computer but that they can't reach it.
+- An editor session's dev server is the one the other boxes reach while the session's link reaches
+  it: they follow the link to another of the session's boxes from their next request. The
+  session's other boxes start and wait without serving, and a session never takes the address
+  from a box that `coop up --serve` runs. A box started while no session box served has
+  instructions that say the dev server isn't running, but it reaches the dev server once it does.
 - It needs Docker Engine 28 or later. Otherwise the box's instructions say that it can't reach the
   dev server. A dev server that an older co:op started reaches the other boxes after one restart;
   until then their instructions say that they can't reach it, and the launch names the restart.

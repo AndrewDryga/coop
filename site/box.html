@@ -1041,9 +1041,11 @@ fork&#39;s own host ports, never the main checkout&#39;s.</li>
 <li>A filtered box reaches the dev server only when it runs filtered too. A dev server with open
 networking runs code the agent can change without network limits, so calling it would take a
 filtered agent past its rules. A box with open networking reaches either.</li>
-<li>An editor session&#39;s box that serves the ports is a dev server itself and reaches none. The other
-boxes don&#39;t reach it: the session moves its link between its boxes. Their instructions say that
-the dev server answers on your computer but that they can&#39;t reach it.</li>
+<li>An editor session&#39;s dev server is the one the other boxes reach while the session&#39;s link reaches
+it: they follow the link to another of the session&#39;s boxes from their next request. The
+session&#39;s other boxes start and wait without serving, and a session never takes the address
+from a box that <code>coop up --serve</code> runs. A box started while no session box served has
+instructions that say the dev server isn&#39;t running, but it reaches the dev server once it does.</li>
 <li>It needs Docker Engine 28 or later. Otherwise the box&#39;s instructions say that it can&#39;t reach the
 dev server. A dev server that an older co:op started reaches the other boxes after one restart;
 until then their instructions say that they can&#39;t reach it, and the launch names the restart.</li>

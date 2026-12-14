@@ -275,6 +275,24 @@ func (d *Docker) connectNetwork(ctx context.Context, network string, ref DockerR
 	return err
 }
 
+// DisconnectNetwork detaches ONE exactly-owned container from one network, so it can join again
+// at another address.
+func (d *Docker) DisconnectNetwork(ctx context.Context, network string, ref DockerRef) error {
+	if !dockerNetworkName(network) || !ref.valid(false) || ref.ID == "" {
+		return errors.New("invalid exact Docker network detachment")
+	}
+	if err := d.VerifyLaunch(ctx); err != nil {
+		return err
+	}
+	if _, present, err := d.InspectContainer(ctx, ref); err != nil || !present {
+		return errors.Join(errors.New("network detachment target is not this run's container"), err)
+	}
+	if _, err := d.output(ctx, 4096, "network", "disconnect", network, ref.ID); err != nil {
+		return errors.Join(errors.New("cannot detach the container from network "+network), err)
+	}
+	return nil
+}
+
 // CreateIsolatedNetwork creates one internal IPv4-only bridge network that gives the host no address
 // on it (IsolatedGatewayOption), so nothing on it reaches the internet or the host's listeners. IPv6
 // stays off even where the daemon's default-network-opts turn it on. A valid subnet is declared with

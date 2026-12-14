@@ -2114,9 +2114,10 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	var usesBinding *runtime.Docker
 	if cfg.Egress == "open" && !spec.HandshakeOnly && !spec.ControllerJob {
 		uses.own = ownServeFor(spec.Repo, spec.servePorts, spec.servePlan, false, spec.Serve)
+		uses.own.session = spec.SupervisorID
 	}
 	if cfg.Egress == "open" && rt.IsDocker() && !spec.HandshakeOnly && !spec.ControllerJob &&
-		(len(usesEnv.Reach) > 0 || len(stableServePorts(spec.servePlan)) > 0 || len(uses.own.reach) > 0) {
+		(len(usesEnv.Reach) > 0 || len(stableServePorts(spec.servePlan)) > 0 || len(uses.own.reach) > 0 || len(uses.own.standby) > 0) {
 		planCtx, stopPlan := context.WithTimeout(serviceCtx, time.Minute)
 		endpoint, daemon := rt.ComposeBinding()
 		if usesBinding, err = runtime.BindDockerForSetup(planCtx, rt, endpoint, daemon); err != nil {

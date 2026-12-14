@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -393,5 +396,207 @@ func TestOwnServeCountsAgainstMaxUsesRoutes(t *testing.T) {
 	defer serving.release()
 	if _, consumers := serving.routes(); len(serving.serves) != networkgateway.MaxUsesRoutes || len(consumers) != networkgateway.MaxUsesRoutes {
 		t.Fatalf("serve side: %d links, %d routes", len(serving.serves), len(consumers))
+	}
+}
+
+// editorPlan is the serve plan of an editor session's box: private binds the session forwards to.
+func editorPlan(ports ...int) []servePublication {
+	var plan []servePublication
+	for i, port := range ports {
+		plan = append(plan, servePublication{Port: port, Published: true, Bind: 41000 + i})
+	}
+	return plan
+}
+
+// An editor session's box plans its own-serve networks as a serve box does, with the gateway's
+// routes for a filtered one, but waits on them at an address Docker picks, and a join that fails
+// only warns, so each of the session's warm boxes starts, open or filtered, while another box holds
+// the fixed address.
+func TestOwnServeEditorBoxWaitsOnStandby(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	quietHost(t, false)
+	ctx := context.Background()
+	d := &usesDaemon{version: "29.1.0"}
+	ownServeBox(t, d, "/src/web", []int{3000}, true) // coop up --serve's box holds the address
+	for _, filtered := range []bool{false, true} {
+		own := ownServeFor("/src/web", []int{3000}, editorPlan(3000), filtered, true)
+		own.session = "sup1"
+		links := planUsesLinks(ctx, d, UsesEnvironment{}, "/src/web", nil, own)
+		defer links.locksOnly().release()
+		if len(links.consumes) != 0 || len(links.serves) != len(ownServeModes(filtered)) || links.hold == nil || len(links.hold.networks) != len(links.serves) {
+			t.Fatalf("filtered=%v: links %+v", filtered, links)
+		}
+		if _, consumers := links.routes(); len(consumers) != len(links.serves) {
+			t.Errorf("filtered=%v: a standby box's gateway admits %+v", filtered, consumers)
+		}
+		var joined []string
+		var failed []error
+		out := captureStderr(t, func() {
+			failed = links.attach(func(network string, address netip.Addr, aliases ...string) error {
+				joined = append(joined, address.String())
+				return errors.New("address already in use")
+			})
+		})
+		if len(failed) != 0 || !slices.Equal(joined, slices.Repeat([]string{"invalid IP"}, len(links.serves))) || !strings.Contains(out, "other boxes can't reach this box") {
+			t.Errorf("filtered=%v: joins at %q, failed %v, stderr %q", filtered, joined, failed, out)
+		}
+		if err := links.verifyJoined(ctx, d, strings.Repeat("c", 64)); err != nil {
+			t.Errorf("filtered=%v: a standby join that failed stopped the box: %v", filtered, err)
+		}
+	}
+	// A box no session supervises has no one to name it, so it waits on nothing.
+	if links := planUsesLinks(ctx, d, UsesEnvironment{}, "/src/web", nil, ownServeFor("/src/web", []int{3000}, editorPlan(3000), false, true)); len(links.serves) != 0 {
+		t.Errorf("an unsupervised editor box planned %+v", links.serves)
+	}
+}
+
+// A filtered editor box whose standby join fails still starts: the join is no route out of it.
+func TestFilteredStandbyJoinNeverStopsTheBox(t *testing.T) {
+	f, d := filteredFixture(t)
+	network := usesNetwork{name: "coop-uses-own", subnet: netip.MustParsePrefix("172.30.3.0/24")}
+	f.uses = usesLinks{serves: []usesServedLink{{network: network, ports: []int{3000}, standby: true}}}
+	d.connectAtErr = errors.New("network coop-uses-own not found")
+	var code int
+	var err error
+	captureStderr(t, func() {
+		code, err = f.launch(t.Context(), RunSpec{Cmd: []string{"fixture"}}, nil, nil, io.Discard, io.Discard)
+	})
+	_, _ = f.cleanup("exited")
+	if err != nil || code != 7 {
+		t.Fatalf("launch = (%d, %v), want the box to start", code, err)
+	}
+}
+
+// holdDaemon is a Docker whose network members follow each join and leave.
+type holdDaemon struct {
+	mu      sync.Mutex
+	members map[string]map[string]netip.Addr
+	moves   []string
+	refuse  bool // refuse a join at a fixed address
+}
+
+func (d *holdDaemon) ConnectNetworkAt(_ context.Context, network string, ref runtime.DockerRef, address netip.Addr, _ ...string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if address.IsValid() && d.refuse {
+		return errors.New("address already in use")
+	}
+	if !address.IsValid() {
+		address = netip.MustParseAddr("172.30.3.5")
+	}
+	d.members[network][ref.ID] = address
+	d.moves = append(d.moves, "join "+address.String())
+	return nil
+}
+
+func (d *holdDaemon) DisconnectNetwork(_ context.Context, network string, ref runtime.DockerRef) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.members[network], ref.ID)
+	d.moves = append(d.moves, "leave")
+	return nil
+}
+
+func (d *holdDaemon) NetworkMembers(_ context.Context, network string) (map[string]netip.Addr, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return maps.Clone(d.members[network]), nil
+}
+
+func (d *holdDaemon) address(network, id string) netip.Addr {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.members[network][id]
+}
+
+// The box the session names moves to the fixed address, and back to one Docker picks once the
+// session names another; it never takes the address from a box that holds it, and never moves on a
+// network it is not on.
+func TestOwnServeHoldFollowsTheSession(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	was := ownServeHoldPoll
+	ownServeHoldPoll = 5 * time.Millisecond
+	t.Cleanup(func() { ownServeHoldPoll = was })
+	network := usesNetwork{name: "coop-uses-own", subnet: netip.MustParsePrefix("172.30.3.0/24")}
+	box := runtime.DockerRef{ID: strings.Repeat("c", 64)}
+	standby := netip.MustParseAddr("172.30.3.5")
+	d := &holdDaemon{members: map[string]map[string]netip.Addr{network.name: {box.ID: standby}}}
+	hold := &ownServeHold{session: "sup1", networks: []usesNetwork{network}}
+	hold.start(d, box)
+	defer hold.end()
+	until := func(want netip.Addr) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); d.address(network.name, box.ID) != want; {
+			if time.Now().After(deadline) {
+				t.Fatalf("the box is at %s, want %s", d.address(network.name, box.ID), want)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	if err := SetOwnServeHolder("sup1", os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	until(network.producer())
+	if err := SetOwnServeHolder("sup1", os.Getpid()+1); err != nil {
+		t.Fatal(err)
+	}
+	until(standby)
+	hold.end()
+
+	// Another box holds the address: the named box waits and reports the move unfinished, so the
+	// next poll tries again; one whose fixed join is refused goes back to standby.
+	other := map[string]netip.Addr{box.ID: standby, "serve-box": network.producer()}
+	d = &holdDaemon{members: map[string]map[string]netip.Addr{network.name: other}}
+	if hold.move(context.Background(), d, box, true, map[string]bool{}) || len(d.moves) != 0 {
+		t.Errorf("took the address from another box: %v", d.moves)
+	}
+	d = &holdDaemon{members: map[string]map[string]netip.Addr{network.name: {box.ID: standby}}, refuse: true}
+	if hold.move(context.Background(), d, box, true, map[string]bool{}) || d.address(network.name, box.ID) != standby {
+		t.Errorf("a refused move left the box at %s: %v", d.address(network.name, box.ID), d.moves)
+	}
+	d = &holdDaemon{members: map[string]map[string]netip.Addr{network.name: {}}}
+	if !hold.move(context.Background(), d, box, true, map[string]bool{}) || len(d.moves) != 0 {
+		t.Errorf("moved a box onto a network it never joined: %v", d.moves)
+	}
+	// A box that fell off a network it had joined joins it again at standby.
+	if hold.move(context.Background(), d, box, false, map[string]bool{network.name: true}); !d.address(network.name, box.ID).IsValid() {
+		t.Errorf("a box off a network it joined stayed off: %v", d.moves)
+	}
+}
+
+// A box on two networks that takes the address on one while the old holder still leaves the other
+// keeps trying until it holds both.
+func TestOwnServeHoldFinishesAHalfMove(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	was := ownServeHoldPoll
+	ownServeHoldPoll = 5 * time.Millisecond
+	t.Cleanup(func() { ownServeHoldPoll = was })
+	open := usesNetwork{name: "coop-serve-open", subnet: netip.MustParsePrefix("172.30.4.0/24")}
+	filtered := usesNetwork{name: "coop-serve-filtered", subnet: netip.MustParsePrefix("172.30.5.0/24")}
+	box := runtime.DockerRef{ID: strings.Repeat("d", 64)}
+	d := &holdDaemon{members: map[string]map[string]netip.Addr{
+		open.name:     {box.ID: netip.MustParseAddr("172.30.4.5")},
+		filtered.name: {box.ID: netip.MustParseAddr("172.30.5.5"), "old-holder": filtered.producer()},
+	}}
+	if err := SetOwnServeHolder("sup2", os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	hold := &ownServeHold{session: "sup2", networks: []usesNetwork{open, filtered}}
+	hold.start(d, box)
+	defer hold.end()
+	for deadline := time.Now().Add(5 * time.Second); d.address(open.name, box.ID) != open.producer(); {
+		if time.Now().After(deadline) {
+			t.Fatal("the named box never took the free address")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	d.mu.Lock()
+	delete(d.members[filtered.name], "old-holder")
+	d.mu.Unlock()
+	for deadline := time.Now().Add(5 * time.Second); d.address(filtered.name, box.ID) != filtered.producer(); {
+		if time.Now().After(deadline) {
+			t.Fatalf("the box never took the address the old holder left: %s", d.address(filtered.name, box.ID))
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

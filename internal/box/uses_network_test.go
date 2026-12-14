@@ -42,6 +42,11 @@ func (d *usesDaemon) ConnectNetworkAt(_ context.Context, network string, ref run
 	return nil
 }
 
+func (d *usesDaemon) DisconnectNetwork(_ context.Context, network string, ref runtime.DockerRef) error {
+	d.joins = append(d.joins, "leave "+network+" "+ref.ID)
+	return nil
+}
+
 func (d *usesDaemon) Info() runtime.DockerInfo { return runtime.DockerInfo{ServerVersion: d.version} }
 
 func (d *usesDaemon) Networks(context.Context) ([]runtime.DockerNetwork, error) {

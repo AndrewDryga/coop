@@ -627,6 +627,12 @@ one. An open dev server runs code the agent can change with no network limits, s
 that could call it could reach whatever that code reaches. A filtered serve box also joins the
 network for open boxes, which gains them nothing they didn't have.
 
+Each box of an editor session joins these networks as a serve box would, at an address Docker
+picks, and its gateway allows the same connections in. The box that the session's link reaches,
+while its dev server runs, moves to the fixed address, and moves back when the link moves on. A
+box that can't join still starts: its gateway allows only connections in from the network, so
+being off it opens nothing.
+
 co:op removes such a network when its last box ends, unless another box is about to join it. The
 daily cleanup removes the empty networks, these and the ones for another project's dev server, of a
 checkout that has been missing for 30 days.

@@ -429,3 +429,51 @@ func TestSpawnedBoxesPublishOnPrivatePorts(t *testing.T) {
 		t.Errorf("boxes did not get ports of their own: %v", seen)
 	}
 }
+
+// The box that serves the project's other boxes is the one the browser link reaches: the live box,
+// named only while the session holds a stable port for it, so the address moves with the link and
+// is free when nothing serves, for a coop up --serve box to take.
+func TestEditorServeNamesTheBoxTheLinkReaches(t *testing.T) {
+	router := startACPServeRouter([]acpctl.ServePort{{Box: 4000, Host: freeLoopbackPort(t)}})
+	defer router.Close()
+	var named []int
+	router.mu.Lock()
+	router.holder = func(pid int) error { named = append(named, pid); return nil }
+	router.mu.Unlock()
+	router.setLive(map[int]int{4000: fakeBoxPort(t, "first")})
+	router.setLivePID(101)
+	if len(named) != 0 {
+		t.Fatalf("named %v before the box served", named)
+	}
+	serves(router, 4000, true)
+	router.setLive(map[int]int{4000: fakeBoxPort(t, "second")})
+	router.setLivePID(202)
+	router.follow(nil) // the thread moved: the first box's servers no longer hold the link
+	serves(router, 4000, true)
+	serves(router, 4000, false)
+	serves(router, 4000, true)
+	router.Close()
+	if want := []int{101, 0, 202, 0, 202, 0}; !slices.Equal(named, want) {
+		t.Fatalf("named %v, want %v", named, want)
+	}
+}
+
+// The holder file the router writes is the one the session's boxes read, and the session's end
+// removes it.
+func TestEditorServeHolderFile(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	router := startACPServeRouter([]acpctl.ServePort{{Box: 4000, Host: freeLoopbackPort(t)}})
+	router.holdFor("abc123")
+	router.setLive(map[int]int{4000: fakeBoxPort(t, "box")})
+	router.setLivePID(4242)
+	serves(router, 4000, true)
+	path := filepath.Join(state, "coop", "uses", "serve-holders", "abc123")
+	if data, err := os.ReadFile(path); err != nil || string(data) != "4242\n" {
+		t.Fatalf("holder file = %q, %v", data, err)
+	}
+	router.Close()
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the holder file outlived the session: %v", err)
+	}
+}

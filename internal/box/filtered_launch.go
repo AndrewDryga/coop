@@ -451,6 +451,7 @@ func (f *filteredExecution) prepareRuntime(ctx context.Context) error {
 	if len(failed) > 0 {
 		return errors.Join(append([]error{errors.New("a filtered box starts only on every uses: network its gateway admits, and this one could not join them")}, failed...)...)
 	}
+	f.uses.hold.start(f.docker, controller)
 	f.runtimePrepared = true
 	return nil
 }

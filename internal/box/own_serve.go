@@ -1,15 +1,24 @@
 package box
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/networkgateway"
 	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
 // A project's other boxes reach its own dev server, the one in the box that holds its stable serve
@@ -34,6 +43,11 @@ type ownServe struct {
 	// urls sets COOP_SERVE_URL_<port> for reach: a box that publishes nothing has no serve plan to
 	// set them.
 	urls bool
+	// standby is each serve port an editor session's box publishes on a private bind, and session
+	// that session's supervisor: the box serves the other boxes only while the session names it
+	// (ownServeHold).
+	standby []int
+	session string
 	// reached is whether planUsesLinks planned the network; running, whether the serve box was on
 	// it when this box started; answering, whether, when it was not, something on the host answered
 	// at the URL: a dev server this box can't reach.
@@ -46,12 +60,18 @@ type ownServe struct {
 //
 // A box that holds a port reaches none: on its stable host port it is the serve box, and in an
 // editor session that holds the stable port for it, it is the dev server the session's link
-// reaches. Such an editor box does not serve the other boxes: a session's warm boxes all publish
-// at once and would race for the one fixed address, which a filtered box refuses to start without,
-// and the session moves its link between them.
+// reaches. Such an editor box is on standby: a session's warm boxes all publish at once and would
+// race for the one fixed address, and the session moves its link between them, so each waits on
+// the networks at an address Docker picks, and the session moves the fixed one to the box its link
+// points at (ownServeHold).
 func ownServeFor(repo string, ports []int, plan []servePublication, filtered, serve bool) ownServe {
 	own := ownServe{filtered: filtered, urls: !serve}
 	if slices.ContainsFunc(plan, func(s servePublication) bool { return s.Published && (s.Bind == 0 || !s.HostTaken) }) {
+		for _, s := range plan {
+			if s.Published && s.Bind != 0 {
+				own.standby = append(own.standby, s.Port)
+			}
+		}
 		return own
 	}
 	for _, port := range ports {
@@ -151,4 +171,166 @@ func ownServeModes(filtered bool) []bool {
 		return []bool{false, true}
 	}
 	return []bool{false}
+}
+
+// An editor session's boxes take turns at the fixed address. The session's supervisor knows which
+// box its browser link reaches while that box serves, and names it, by the process that runs it, in
+// a file only Coop on the host writes (SetOwnServeHolder). Each box on standby polls that file,
+// moves itself to the fixed address while it is named, and back to one Docker picks once it is not.
+// A box never takes the address from another box, such as coop up --serve's: it waits for it.
+
+// ownServeHoldPoll is how often a box on standby reads whether its session names it.
+var ownServeHoldPoll = 2 * time.Second
+
+// ownServeHolderPath is the file that names the box of supervisor's session that holds the address.
+func ownServeHolderPath(supervisor string) (string, error) {
+	if supervisor == "" || strings.ContainsAny(supervisor, `/\.`) {
+		return "", errors.New("invalid editor session id")
+	}
+	state, err := config.StateHome()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(state, "coop", "uses", "serve-holders", supervisor), nil
+}
+
+// SetOwnServeHolder names the box, by the pid of the coop process that runs it, that serves this
+// editor session's project to its other boxes; 0 names none and removes the file.
+func SetOwnServeHolder(supervisor string, pid int) error {
+	path, err := ownServeHolderPath(supervisor)
+	if err != nil {
+		return err
+	}
+	if pid == 0 {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return config.WriteFileAtomicMode(path, []byte(strconv.Itoa(pid)+"\n"), 0o600)
+}
+
+// ownServeNamed reports whether supervisor's session names this process's box.
+func ownServeNamed(supervisor string) bool {
+	path, err := ownServeHolderPath(supervisor)
+	if err != nil {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	return err == nil && pid == os.Getpid()
+}
+
+// ownServeHold moves a standby box to its own-serve networks' fixed address while its session
+// names it. It starts once the box has joined them, and release ends it.
+type ownServeHold struct {
+	session  string
+	networks []usesNetwork
+
+	mu   sync.Mutex
+	stop context.CancelFunc
+	done chan struct{}
+}
+
+// start follows the session's choice for the box whose network namespace ref owns, through d.
+func (h *ownServeHold) start(d usesConnector, ref runtime.DockerRef) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.done != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	h.stop, h.done = cancel, make(chan struct{})
+	go func() {
+		defer close(h.done)
+		tick := time.NewTicker(ownServeHoldPoll)
+		defer tick.Stop()
+		held, settled := false, true
+		joined := map[string]bool{}
+		for {
+			if named := ownServeNamed(h.session); named != held || !settled {
+				held, settled = named, h.move(ctx, d, ref, named, joined)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+}
+
+// end stops following, once the box has ended.
+func (h *ownServeHold) end() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	stop, done := h.stop, h.done
+	h.mu.Unlock()
+	if stop != nil {
+		stop()
+		<-done
+	}
+}
+
+// move puts the box at each network's fixed address (hold) or at one Docker picks, and reports
+// whether every network is as asked, so a move cut short (another box still leaving the address,
+// or a failed Docker call) is tried again on the next poll. joined holds the networks the box has
+// been seen on: a network it never joined is left alone, since only a network it planned and joined
+// is one its gateway's routes name, but one it fell off in a failed move is joined again. Docker
+// cannot change a container's address on a network, so the box leaves the network and joins again.
+func (h *ownServeHold) move(ctx context.Context, d usesConnector, ref runtime.DockerRef, hold bool, joined map[string]bool) bool {
+	settled := true
+	for _, network := range h.networks {
+		members, err := d.NetworkMembers(ctx, network.name)
+		if err != nil {
+			settled = false
+			continue
+		}
+		address, on := members[ref.ID]
+		switch {
+		case !on && !joined[network.name]:
+			continue
+		case !on:
+			if d.ConnectNetworkAt(ctx, network.name, ref, netip.Addr{}) != nil {
+				settled = false
+			} else if hold {
+				settled = false // at a standby address now; the next poll moves it
+			}
+			continue
+		case (address == network.producer()) == hold:
+			joined[network.name] = true
+			continue
+		case hold && slices.Contains(slices.Collect(maps.Values(members)), network.producer()):
+			joined[network.name] = true
+			settled = false // another box still serves here
+			continue
+		}
+		joined[network.name] = true
+		if err := d.DisconnectNetwork(ctx, network.name, ref); err != nil {
+			settled = false
+			continue
+		}
+		at, aliases := netip.Addr{}, []string(nil)
+		if hold {
+			at, aliases = network.producer(), []string{usesProducerAlias}
+		}
+		if err := d.ConnectNetworkAt(ctx, network.name, ref, at, aliases...); err != nil {
+			settled = false
+			if hold {
+				_ = d.ConnectNetworkAt(ctx, network.name, ref, netip.Addr{}) // back to standby
+			}
+		}
+	}
+	return settled
 }
