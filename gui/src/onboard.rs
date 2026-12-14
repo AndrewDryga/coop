@@ -195,6 +195,9 @@ impl Shell {
                     match plan {
                         Ok(plan) if plan.done() => this.add_ready_project(&plan.root, cx),
                         Ok(plan) => this.open_setup(plan, choices, cx),
+                        // Coop could not work out what setup would change, which it does for a
+                        // large project. One it set up before needs no setup, so it is added.
+                        Err(_) if live::has_tasks(&dir) => this.add_ready_project(&dir, cx),
                         Err(why) => this.warn(format!("{}: {why}", folder_name(&dir)), cx),
                     }
                     cx.notify();

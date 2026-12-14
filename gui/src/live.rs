@@ -969,7 +969,7 @@ fn publish(parts: &Parts, w: &mut World) {
 
 // ---- projects ----
 
-fn has_tasks(path: &str) -> bool {
+pub fn has_tasks(path: &str) -> bool {
     let agent = Path::new(path).join(".agent");
     agent.join("tasks").is_dir() || agent.join("project.yaml").is_file()
 }
