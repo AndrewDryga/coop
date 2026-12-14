@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -44,7 +46,7 @@ func TestSecretsAddListRemove(t *testing.T) {
 			t.Fatalf("list = %d, %v", code, err)
 		}
 	})
-	if !strings.Contains(listing, "GH_TOKEN  api.github.com, github.com") || strings.Contains(listing, "ghp_fixture") {
+	if !strings.Contains(listing, "GH_TOKEN  api.github.com, github.com") || strings.Contains(listing, "ghp_fixture") || strings.Contains(listing, "more") {
 		t.Fatalf("listing:\n%s", listing)
 	}
 	removed := captureStderr(t, func() {
@@ -134,9 +136,58 @@ func TestSecretsRemoveAsksBeforeDeleting(t *testing.T) {
 	}
 }
 
+// A secret with many hosts names two and counts the rest, so it widens no row; --json lists every
+// host, and a leading --json is the listing's.
+func TestSecretsListNamesTwoHostsAndJSONListsEvery(t *testing.T) {
+	a, _ := secretsApp(t, "ghp_fixture_value_1", true)
+	var hosts []string
+	for i := range 32 { // the most a secret may have
+		hosts = append(hosts, fmt.Sprintf("api%02d.example.com", i))
+	}
+	captureStderr(t, func() {
+		for _, args := range [][]string{append([]string{"add", "MANY"}, hosts...), {"add", "ONE", "api.github.com"}} {
+			if code, err := a.cmdSecrets(args); code != 0 || err != nil {
+				t.Fatalf("add = %d, %v", code, err)
+			}
+		}
+	})
+	listing := captureStdout(t, func() {
+		if code, err := a.cmdSecrets([]string{"ls"}); code != 0 || err != nil {
+			t.Fatalf("list = %d, %v", code, err)
+		}
+	})
+	for _, want := range []string{
+		"  MANY  api00.example.com, api01.example.com +30 more  never used\n",
+		"  ONE   api.github.com                                 never used\n",
+		"\nEvery host: coop secrets ls --json\n",
+	} {
+		if !strings.Contains(listing, want) {
+			t.Errorf("missing %q in:\n%s", want, listing)
+		}
+	}
+	for _, line := range strings.Split(listing, "\n") {
+		if len(line) > 80 {
+			t.Errorf("a row is %d columns: %q", len(line), line)
+		}
+	}
+	for _, args := range [][]string{{"ls", "--json"}, {"--json"}} {
+		var doc secretsJSON
+		if err := json.Unmarshal([]byte(captureStdout(t, func() {
+			if code, err := a.cmdSecrets(args); code != 0 || err != nil {
+				t.Fatalf("secrets %q = %d, %v", args, code, err)
+			}
+		})), &doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc.Version != 1 || len(doc.Secrets) != 2 || doc.Secrets[0].Name != "MANY" || !slices.Equal(doc.Secrets[0].Hosts, hosts) {
+			t.Errorf("secrets %q = %+v", args, doc)
+		}
+	}
+}
+
 func TestSecretsRefusesUnknownVerbsAndArguments(t *testing.T) {
 	a, _ := secretsApp(t, "x", true)
-	for _, args := range [][]string{{"remove"}, {"--all"}, {"ls", "extra"}, {"rm"}, {"rm", "A", "B"}, {"rm", "--force"}, {"rm", "A", "--force"}, {"find", "extra"}, {"find", "--bogus"}} {
+	for _, args := range [][]string{{"remove"}, {"--all"}, {"ls", "extra"}, {"ls", "--json", "extra"}, {"--jsn"}, {"rm"}, {"rm", "A", "B"}, {"rm", "--force"}, {"rm", "A", "--force"}, {"find", "extra"}, {"find", "--bogus"}} {
 		if code, err := a.cmdSecrets(args); code != 2 || err == nil {
 			t.Errorf("secrets %q = %d, %v; want a usage error", args, code, err)
 		}

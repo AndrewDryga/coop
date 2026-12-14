@@ -417,8 +417,9 @@ coop secrets rm GH_TOKEN
 ```
 
 `coop secrets` shows each secret's hosts, never its value, and how runs on this machine used it:
-how many requests carried it, when the last one did, and how many requests co:op refused. Saving
-a name again replaces its value and hosts.
+how many requests carried it, when the last one did, and how many requests co:op refused. A secret
+with more than two hosts shows the first two and how many more; `coop secrets ls --json` lists
+every host. Saving a name again replaces its value and hosts.
 
 `coop secrets rm` asks first, because co:op can't show or restore the value. Running boxes keep
 the value until they stop. A project that still lists the secret in `box.secrets` doesn't start

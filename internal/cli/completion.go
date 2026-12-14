@@ -287,6 +287,9 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 		if len(prev) == 2 && prev[1] == "rm" {
 			return box.SecretNames(a.cfg)
 		}
+		if len(prev) == 2 && prev[1] == "ls" {
+			return []string{"--json"}
+		}
 		return nil
 	case "net":
 		if len(prev) == 1 {

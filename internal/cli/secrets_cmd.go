@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -22,48 +23,94 @@ var (
 // project files: a bare `coop secrets` lists the saved ones, since there is nothing else to show first.
 func (a *app) cmdSecrets(args []string) (int, error) {
 	if len(args) == 0 {
-		return a.listSecrets()
+		return a.listSecrets(false)
+	}
+	if strings.HasPrefix(args[0], "-") {
+		args = append([]string{"ls"}, args...) // a leading flag is the default listing's
 	}
 	verb, rest := args[0], args[1:]
 	switch verb {
 	case "find":
 		return a.findSecrets(rest)
 	case "ls":
-		if err := rejectArgs("secrets ls", rest); err != nil {
-			return 2, err
+		asJSON := len(rest) == 1 && rest[0] == "--json"
+		if !asJSON && len(rest) != 0 {
+			return 2, extraArgErr(rest[0], "coop secrets ls", "coop secrets ls [--json]", []string{"--json"})
 		}
-		return a.listSecrets()
+		return a.listSecrets(asJSON)
 	case "add":
 		return a.addSecret(rest)
 	case "rm":
 		return a.removeSecret(rest)
 	default:
-		if strings.HasPrefix(verb, "-") {
-			return 2, unknownOptionErr(verb, "coop secrets", nil)
-		}
 		return 2, unknownSubcommandErr("secrets", verb, secretsCommands)
 	}
 }
 
-func (a *app) listSecrets() (int, error) {
+// secretHostsShown is how many of a secret's hosts its row names: one secret with many hosts would
+// otherwise widen every row past the terminal.
+const secretHostsShown = 2
+
+func (a *app) listSecrets(asJSON bool) (int, error) {
 	secrets, err := box.ListSecrets(a.cfg)
 	if err != nil {
 		return -1, err
+	}
+	if asJSON {
+		return 0, printSecretsJSON(secrets)
 	}
 	if len(secrets) == 0 {
 		ui.Note("No secrets saved.\n\nSave one:\n  coop secrets add GH_TOKEN api.github.com")
 		return 0, nil
 	}
-	nameWidth, hostWidth := 0, 0
+	nameWidth, hostWidth, capped := 0, 0, false
 	for _, secret := range secrets {
 		nameWidth = max(nameWidth, len(secret.Name))
-		hostWidth = max(hostWidth, len(strings.Join(secret.Hosts, ", ")))
+		hostWidth = max(hostWidth, len(secretHosts(secret.Hosts)))
+		capped = capped || len(secret.Hosts) > secretHostsShown
 	}
 	fmt.Println("Secrets")
 	for _, secret := range secrets {
-		fmt.Printf("  %s  %s  %s\n", padRight(secret.Name, nameWidth), padRight(strings.Join(secret.Hosts, ", "), hostWidth), usageText(secret.Usage))
+		fmt.Printf("  %s  %s  %s\n", padRight(secret.Name, nameWidth), padRight(secretHosts(secret.Hosts), hostWidth), usageText(secret.Usage))
+	}
+	if capped {
+		fmt.Println("\nEvery host: coop secrets ls --json")
 	}
 	return 0, nil
+}
+
+// secretHosts is a row's hosts column: the first secretHostsShown, then how many more there are.
+func secretHosts(hosts []string) string {
+	if len(hosts) <= secretHostsShown {
+		return strings.Join(hosts, ", ")
+	}
+	return strings.Join(hosts[:secretHostsShown], ", ") + " +" + strconv.Itoa(len(hosts)-secretHostsShown) + " more"
+}
+
+// secretsJSON is coop secrets ls --json: every saved secret with every host it may be sent to and
+// its use on this machine. Never a value.
+type secretsJSON struct {
+	Version int                `json:"version"`
+	Secrets []secretJSONRecord `json:"secrets"`
+}
+
+type secretJSONRecord struct {
+	Name  string        `json:"name"`
+	Hosts []string      `json:"hosts"`
+	Usage box.SecretUse `json:"usage"`
+}
+
+func printSecretsJSON(secrets []box.SecretSummary) error {
+	doc := secretsJSON{Version: 1, Secrets: []secretJSONRecord{}}
+	for _, secret := range secrets {
+		doc.Secrets = append(doc.Secrets, secretJSONRecord{Name: secret.Name, Hosts: secret.Hosts, Usage: secret.Usage})
+	}
+	body, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Println(string(body))
+	return err
 }
 
 // usageText is a secret's use on this machine in a few words: how often its value went out, when it

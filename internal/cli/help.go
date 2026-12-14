@@ -1846,14 +1846,19 @@ Command options: coop help secrets <command>`,
 
 	"secrets ls": `coop secrets ls: list saved secrets
 
-Usage: coop secrets ls
+Usage: coop secrets ls [--json]
+
+OPTIONS
+  --json  print every secret and all of its hosts for scripts
 
   Shows each secret's name, the hosts it may be sent to and how runs on this
   machine used it: how many requests carried it, when the last one did, and
-  any request Coop refused. Never its value.
+  any request Coop refused. Never its value. A secret with more than two
+  hosts shows the first two and how many more.
 
 EXAMPLES
-  coop secrets ls`,
+  coop secrets ls
+  coop secrets ls --json`,
 
 	"secrets add": `coop secrets add: save a secret for the hosts it may be sent to
 
