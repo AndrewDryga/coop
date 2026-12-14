@@ -892,6 +892,9 @@ OPTIONS
   Coop keeps the decision with the task so the next agent can continue.
   Without --tasks, it also looks in the queues your forks work from.
   In a fork&#39;s own checkout, it answers the task in the fork&#39;s project.
+  On a fork&#39;s task in progress, it accepts the commit at the fork&#39;s HEAD as
+  the task&#39;s work: only at a terminal, with the fork stopped, and only when
+  that commit is the task&#39;s one commit and nothing else reopened the task.
 
 EXAMPLES
   coop tasks unblock login-retries &#34;Return to sign-in after the first failure.&#34;

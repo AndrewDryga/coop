@@ -2,9 +2,12 @@ package tasks
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"syscall"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // A fork's loop can accept a task's completion and then stop before its final review gives a
@@ -146,4 +149,100 @@ func restoreInterruptedProjection(projection *os.Root, workspace, queue, id stri
 		return nil, err
 	}
 	return &reopen, nil
+}
+
+// A task stuck before that fix has no accepted commit in its pending-review record
+// (PendingReviewRecord.Accepted), so the restore never grants it anything. A person who checked the
+// commit at the fork's HEAD vouches for it instead, through coop tasks unblock at a terminal, and the
+// fork's copy gets the same record the restore writes. The next attempt then closes over that commit
+// and its final review runs as for any other close.
+
+// errAcceptForkHeadNeedsTerminal keeps that acceptance a person's tool, as errFromForkNeedsTerminal
+// keeps done --from-fork one.
+var errAcceptForkHeadNeedsTerminal = &ui.UsageError{
+	Headline: "coop tasks unblock on a fork's task in progress needs a person at a terminal",
+	Cause:    "It accepts the commit at the fork's HEAD as the task's work.\nAn agent leaves a fork's tasks to the fork.",
+}
+
+// acceptForkHeadCommit records a person's acceptance of the commit at the HEAD of the fork that holds
+// task, which is in progress, and returns that commit. It refuses unless the fork is stopped with
+// nothing pending (landedForkAssignment), its copy of the task is in progress with no lease, no
+// reopen record and no accepted completion, and HEAD is the task's one binding, made after the fork
+// took the task.
+func acceptForkHeadCommit(project, root string, task Item, owner ForkTaskOwner) (string, error) {
+	id, name := ui.SafeInline(task.ID), owner.Fork.Name
+	refused := func(cause string, rows ...[2]string) error {
+		return ui.CommandFailed("Could not accept fork "+name+"'s commit for "+id, cause, rows...)
+	}
+	unlock, locked := forkspace.TryLockState(project, name)
+	if !locked {
+		return "", refused("Another Coop command is using the fork.", [2]string{"Try again when it finishes:", "coop tasks unblock " + id})
+	}
+	defer unlock()
+	if _, err := landedForkAssignment(project, owner, refused); err != nil {
+		return "", err
+	}
+	queue, err := forkProjectionQueue(project, owner)
+	if err != nil {
+		return "", err
+	}
+	authority, err := lockLeaseAuthorityExclusive(queue, task.ID, false)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return "", refused("Coop has no record of fork " + name + " working on the task.")
+	case errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN):
+		return "", refused("A worker holds the fork's copy of the task.")
+	case err != nil:
+		return "", err
+	}
+	commit, err := acceptForkHeadLocked(project, root, queue, task.ID, owner, refused)
+	return commit, errors.Join(err, unlockLeaseFile(authority))
+}
+
+// acceptForkHeadLocked is acceptForkHeadCommit's checks and write, under the fork's lifecycle lock
+// and the task's authority lock on the fork's queue.
+func acceptForkHeadLocked(project, root, queue, id string, owner ForkTaskOwner, refused func(string, ...[2]string) error) (string, error) {
+	if current, ok, err := CurrentTask(queue, id); err != nil {
+		return "", err
+	} else if !ok || current.State != StateInProgress {
+		return "", refused("The fork's copy of the task is not in progress.")
+	}
+	for _, q := range []string{root, queue} {
+		if _, exists, err := ReadAuditReopenRecord(q, id); err != nil {
+			return "", err
+		} else if exists {
+			return "", refused("A review or a person already reopened the task, and the fork's loop goes on from that.")
+		}
+	}
+	if review, ok, err := readPendingReviewRecord(queue, id); err != nil {
+		return "", err
+	} else if ok && review.Accepted != nil {
+		return "", refused("Coop recorded the commit it accepted for the task, and the fork's loop closes over that commit.",
+			[2]string{"Resume it:", "coop fork " + owner.Fork.Name + " --loop -d"})
+	}
+	workspace := forkspace.Workspace(project, owner.Fork.Name)
+	head := forkspace.GitOut(workspace, "rev-parse", "--verify", "HEAD^{commit}")
+	if !validAuditReopenHead(head) {
+		return "", refused("Coop could not read the fork's HEAD.")
+	}
+	bindings, ok := rawTaskBindings(workspace, head)
+	if !ok {
+		return "", refused("Coop could not read the fork's history.")
+	}
+	trailer := CoopTaskTrailer + ": " + id
+	if shas := bindings[id]; len(shas) != 1 || shas[0] != head {
+		return "", refused(fmt.Sprintf("The fork's HEAD %s is not the one commit carrying %q.", shortCommit(head), trailer))
+	}
+	// A commit the fork was handed with the task is not one this task made in the fork.
+	if started, ok := reachableCommits(workspace, owner.BaselineHead); !ok {
+		return "", refused("Coop could not read the fork's history.")
+	} else if started[head] {
+		return "", refused(fmt.Sprintf("The fork's HEAD %s was already there when the fork took the task.", shortCommit(head)))
+	}
+	reopen, err := captureReviewReopen(workspace, id)
+	if err != nil || reopen.BaselineHead != head || reopen.ReviewedHead != "" || len(reopen.History) != 0 {
+		return "", refused(fmt.Sprintf("The fork's HEAD %s is not the one commit carrying %q.", shortCommit(head), trailer))
+	}
+	reopen.Interrupted = true
+	return head, WriteAuditReopenRecord(queue, reopen)
 }

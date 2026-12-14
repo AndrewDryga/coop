@@ -1931,6 +1931,13 @@ func tasksFolderUnblock(project, root string, args []string) (int, error) {
 			return 0, nil
 		}
 	}
+	if t.State == StateInProgress {
+		if record, owned, err := ReadTaskOwnerRecord(root, t.ID); err != nil {
+			return -1, err
+		} else if owned && record.Kind == TaskOwnerFork && record.Fork != nil {
+			return unblockForkHead(project, root, t, *record.Fork, req)
+		}
+	}
 	if t.State != StateBlocked {
 		return 1, fmt.Errorf("%s is not blocked (it's %s) — nothing to unblock", t.ID, StateLabel(t.State))
 	}
@@ -1988,6 +1995,34 @@ func tasksFolderUnblock(project, root string, args []string) (int, error) {
 	}
 	noteClaimedTask(project, root, t.ID)
 	noteForkResume(project, fork)
+	return 0, nil
+}
+
+// unblockForkHead is unblock on a task a fork holds in progress: a person at a terminal accepts the
+// commit at the fork's HEAD as the task's work (acceptForkHeadCommit). It takes no answer, since no
+// question is open.
+func unblockForkHead(project, root string, t Item, owner ForkTaskOwner, req unblockRequest) (int, error) {
+	if !stdinIsTerminal() {
+		return 2, errAcceptForkHeadNeedsTerminal
+	}
+	id := ui.SafeInline(t.ID)
+	if req.answer != "" || req.question != 0 {
+		return 2, &ui.UsageError{
+			Headline: fmt.Sprintf("Task %q is in progress in fork %s and takes no answer", t.ID, owner.Fork.Name),
+			Rows:     [][2]string{{"Accept the fork's commit:", "coop tasks unblock " + id}, {"Help:", "coop help tasks unblock"}},
+		}
+	}
+	commit, err := acceptForkHeadCommit(project, root, t, owner)
+	if err != nil {
+		var refusal *ui.UsageError
+		if errors.As(err, &refusal) {
+			return 1, err
+		}
+		return -1, err
+	}
+	ui.OK("Accepted the fork's commit for task: %s", t.Title)
+	ui.Note("%s\n  %s", closesWithoutACommitNote, commit)
+	noteForkResume(project, owner.Fork.Name)
 	return 0, nil
 }
 

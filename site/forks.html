@@ -322,6 +322,16 @@ coop fork api codex -d --stop-after-review  # a new fork, next task
 </code></pre></div>
 <p>If you stop a loop during its final review, run <code>coop fork &lt;name&gt; --loop</code> again to finish the
 review. Until the review ends, the fork takes no new task and <code>coop fork merge</code> refuses to merge it.</p>
+<p>A fork stopped this way under co:op 17.1 or earlier can leave its task in progress with its
+commit at the fork&#39;s <code>HEAD</code>, and the fork&#39;s worker cannot close the task over that commit. Check
+the commit, stop the fork, and accept the commit from a terminal in the project:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Merge each task as it passes review code example" tabindex="0"><code class="language-bash">coop fork stop api
+coop tasks unblock stripe-signatures
+coop fork api --loop -d
+</code></pre></div>
+<p>co:op accepts only the one commit with the task&#39;s <code>Coop-Task</code> trailer at the fork&#39;s <code>HEAD</code>, made
+after the fork took the task. The fork&#39;s next worker closes the task without a new commit, and the
+final review checks that commit as usual.</p>
 <p>A fork you keep after merging takes no new task. Its files stay so you can read them, and co:op
 refuses to run a loop in it. Recreate the fork with <code>--fresh</code>, or use a new fork.</p>
 </section><section class="doc-section reference-section" id="isolated-write-forks"><h2>Isolated-write forks</h2>

@@ -268,7 +268,25 @@ could not write the repository can earn the grant. The granted task's note and t
 send the reader to the loop, not to `coop tasks done`, which a fork-owned task refuses. Without the
 grant the note still names `coop tasks done`.
 
+A task stuck before that grant existed has a pending-review record with no `Accepted`, so neither
+restore grants it anything. Host `coop tasks unblock` on a fork's in-progress task is the person's
+way on (`unblockForkHead`, internal/tasks/cmd.go; `acceptForkHeadCommit`,
+interrupted_completion.go): it refuses without a terminal (`stdinIsTerminal`, the check `done
+--force` and `--from-fork` make) and takes no answer. Under the fork's lifecycle lock it needs the
+fork stopped with nothing pending (`landedForkAssignment`), then under the task's authority lock on
+the fork's queue, taken without waiting (a lease refuses): the fork's copy in progress, no reopen
+record in either queue, no `Accepted` record (the loop closes over that one itself), and HEAD the
+task's one binding (raw walk and `captureReviewReopen`) and not reachable from the assignment's
+`BaselineHead`. It writes the same `AuditReopenRecord` with `Interrupted` the restore writes, so the
+lease, the close and the final review take their existing path. A box cannot reach it: it has no
+`coop`, its shell has no terminal, and its `tasks_unblock` (`unblockOrdinaryTask`) refuses a
+fork's task and any task not blocked.
+
 ## Changelog
+- 2026-12-14 — host `coop tasks unblock` at a terminal accepts the commit at a stopped fork's HEAD
+  for its in-progress task stuck before the interrupted-completion grant, writing the same
+  `Interrupted` reopen record (task 2026-12-14-let-a-person-release-a-fork-task-stuck-on-its-ow).
+  Verified against interrupted_completion.go, cmd.go, landed_fork.go and session_claim.go.
 - 2026-12-14 — `coop fork stop`, a rework and blocking recovery print both task.md paths; a
   blocked hand-back names the project's file in its blocked folder; a feedback round to a stopped
   fork moves the owner record's digests (task 2026-12-14-print-both-task-md-paths-from-fork-stop-rework-a).

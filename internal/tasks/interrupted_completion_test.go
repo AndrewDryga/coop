@@ -731,3 +731,156 @@ func TestInterruptedForkCompletionKeepsARepeatedFinding(t *testing.T) {
 		t.Fatalf("the repeated finding = %+v, %v; want it disputed for a person", repeated, err)
 	}
 }
+
+// stuckFork is a fork whose run ended after Coop accepted its task's commit, before 7149ad404: the
+// pending review records no accepted commit, so the restore left the fork's copy in progress with
+// no authority. It returns the review as the host recorded it, accepted commit included.
+func stuckFork(t *testing.T) (*acceptedFork, PendingReviewRecord) {
+	t.Helper()
+	f := newAcceptedFork(t)
+	review, ok, err := readPendingReviewRecord(f.queue, f.id)
+	if err != nil || !ok || review.Accepted == nil {
+		t.Fatalf("read the pending review: %+v, ok=%v err=%v", review, ok, err)
+	}
+	stuck := review
+	stuck.Accepted = nil
+	if err := writePendingReviewRecord(f.queue, stuck); err != nil {
+		t.Fatal(err)
+	}
+	f.prepare(t)
+	if record := f.granted(t); record != nil {
+		t.Fatalf("the restore granted authority %+v to a review with no accepted commit", *record)
+	}
+	return f, review
+}
+
+// unblock is a person's coop tasks unblock of the task in the project, at a terminal or not.
+func (f *acceptedFork) unblock(t *testing.T, terminal bool, args ...string) (int, error) {
+	t.Helper()
+	old := stdinIsTerminal
+	stdinIsTerminal = func() bool { return terminal }
+	t.Cleanup(func() { stdinIsTerminal = old })
+	return tasksFolderUnblock(f.repo, f.root, append([]string{f.id}, args...))
+}
+
+// Owner decision, 2026-12-14: a fork task stuck on its own accepted commit before the recovery fix
+// has no record Coop could vouch from, so a person at a terminal vouches for the commit at the
+// fork's HEAD with coop tasks unblock. The fork's copy gets the record the restore writes, and the
+// next worker closes over that commit with no new one and goes to the final review.
+func TestUnblockAcceptsAForkTasksStuckCommit(t *testing.T) {
+	f, _ := stuckFork(t)
+	if code, err := f.unblock(t, true); code != 0 || err != nil {
+		t.Fatalf("unblock = %d, %v", code, err)
+	}
+	record := f.granted(t)
+	if record == nil || !record.Interrupted || !auditReopenRecordActive(*record) || record.BaselineHead != f.accepted ||
+		record.ReviewedHead != "" || len(record.History) != 0 {
+		t.Fatalf("unblock left authority %+v, want the commit %s alone", record, f.accepted)
+	}
+	if code, err := f.unblock(t, true); code != 1 || err == nil || !strings.Contains(err.Error(), "already reopened") {
+		t.Fatalf("a second unblock = %d, %v; want it refused", code, err)
+	}
+	f.prepare(t)
+	f.loopStart(t)
+	lease := f.lease(t)
+	if lease.Reopen == nil || !lease.Reopen.Interrupted {
+		t.Fatalf("the next lease carries %+v, want the interrupted-completion authority", lease.Reopen)
+	}
+	if missing, _ := CompletionUnbindableTasks(f.workspace, f.accepted, f.accepted, []string{f.id}, lease.Reopen, nil); len(missing) != 0 {
+		t.Fatalf("a close with no new commit was refused: %v", missing)
+	}
+	f.close(t, lease, true)
+	review, ok, err := readPendingReviewRecord(f.queue, f.id)
+	if err != nil || !ok || review.Phase != PendingReviewSignoff || review.EndHead != f.accepted {
+		t.Fatalf("the re-close left review %+v, ok=%v err=%v; want it awaiting signoff at %s", review, ok, err, f.accepted)
+	}
+	if f.granted(t) != nil {
+		t.Fatal("the re-close left its authority behind")
+	}
+}
+
+// Only a person at a terminal accepts the commit, only the commit this task made at HEAD, and only
+// while nothing else holds authority over the task. Each refusal writes nothing.
+func TestUnblockRefusesToAcceptAForkCommitItCannotVouchFor(t *testing.T) {
+	for name, c := range map[string]struct {
+		terminal bool
+		args     []string
+		change   func(t *testing.T, f *acceptedFork, accepted PendingReviewRecord)
+		want     string
+	}{
+		"no terminal": {false, nil, nil, "needs a person at a terminal"},
+		"an answer":   {true, []string{"accept this commit"}, nil, "takes no answer"},
+		"HEAD carries another task's trailer": {true, nil, func(t *testing.T, f *acceptedFork, _ PendingReviewRecord) {
+			f.commit(t, "other.txt", "other\n", "Other work\n\n"+CoopTaskTrailer+": another-task")
+		}, "is not the one commit carrying"},
+		"HEAD is a commit the task did not make": {true, nil, func(t *testing.T, f *acceptedFork, _ PendingReviewRecord) {
+			f.commit(t, "other.txt", "other\n", "Untagged work")
+		}, "is not the one commit carrying"},
+		"HEAD was there when the fork took the task": {true, nil, func(t *testing.T, f *acceptedFork, _ PendingReviewRecord) {
+			record, ok, err := ReadTaskOwnerRecord(f.root, f.id)
+			if err != nil || !ok || record.Fork == nil {
+				t.Fatalf("read the owner record: %+v, %v, %v", record, ok, err)
+			}
+			record.Fork.BaselineHead = f.accepted
+			writeOwnerRecordForTest(t, f.root, record)
+		}, "already there when the fork took the task"},
+		"an accepted completion": {true, nil, func(t *testing.T, f *acceptedFork, accepted PendingReviewRecord) {
+			if err := writePendingReviewRecord(f.queue, accepted); err != nil {
+				t.Fatal(err)
+			}
+		}, "Coop recorded the commit it accepted"},
+		"a reopen record": {true, nil, func(t *testing.T, f *acceptedFork, _ PendingReviewRecord) {
+			existing, err := CaptureAuditReopen(f.workspace, f.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			existing.Finding = "the parser accepts an empty version"
+			if err := WriteAuditReopenRecord(f.queue, existing); err != nil {
+				t.Fatal(err)
+			}
+		}, "already reopened"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, accepted := stuckFork(t)
+			if c.change != nil {
+				c.change(t, f, accepted)
+			}
+			before := f.granted(t)
+			code, err := f.unblock(t, c.terminal, c.args...)
+			if code == 0 || err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("unblock = %d, %v; want a refusal saying %q", code, err, c.want)
+			}
+			if after := f.granted(t); (before == nil) != (after == nil) || (after != nil && !AuditReopenRecordsEqual(*before, *after)) {
+				t.Fatalf("the refusal changed the authority from %+v to %+v", before, after)
+			}
+		})
+	}
+	t.Run("a lease", func(t *testing.T) {
+		f, _ := stuckFork(t)
+		lease := f.lease(t)
+		defer lease.Release()
+		if code, err := f.unblock(t, true); code != 1 || err == nil || !strings.Contains(err.Error(), "A worker holds") {
+			t.Fatalf("unblock under a lease = %d, %v; want it refused", code, err)
+		}
+		if f.granted(t) != nil {
+			t.Fatal("unblock under a lease granted authority")
+		}
+	})
+	// A box has no coop command and its shell no terminal ("no terminal" above); its task tools are
+	// the way it unblocks, and they grant nothing on either copy of the task.
+	t.Run("the box's task tools", func(t *testing.T) {
+		f, _ := stuckFork(t)
+		for _, root := range []string{f.queue, f.root} {
+			item, ok := mustCurrentTask(t, root, f.id)
+			if !ok {
+				t.Fatalf("no task in %s", root)
+			}
+			if _, err := UnblockSessionTask(root, item, selfActor(t, "claude"), 0, "Accept the commit."); err == nil {
+				t.Fatalf("the box's tasks_unblock on %s succeeded", root)
+			}
+		}
+		if f.granted(t) != nil {
+			t.Fatal("the box's task tools granted authority")
+		}
+	})
+}
