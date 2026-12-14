@@ -91,6 +91,10 @@ type forkReviewGate struct {
 	// rebase says the conflict is of the fork's reviewed commits, and its loop rebases them and
 	// reviews the result (recordReviewConflict).
 	rebase bool
+	// isolated says the fork is an isolated one, whose conflict no loop rebases; conflictFiles is the
+	// files its private rebase stopped on.
+	isolated      bool
+	conflictFiles []string
 }
 
 // checkLines says how each named check ended, one line each, led by the given marks. The
@@ -741,6 +745,12 @@ func (b forkBrief) print() {
 			"They ran on a temporary copy rebased onto "+into+" and "+changedFilesPhrase(gate.changed)+"."+gate.checkCause()+"\n"+
 				"Make them only read files, or commit what they write, then review again.",
 			[2]string{"Open the fork:", "coop fork open " + name}))
+	case gate.outcome == forkReviewGateConflict && gate.isolated:
+		// No agent may rebase an isolated fork, so the ways on are the two its refused merge names.
+		say("%s", ui.FailureBlock(p, "Fork "+name+" conflicts with "+into,
+			"Its commits conflict in "+conflictFilesWords(gate.conflictFiles)+". Project checks did not run.",
+			[2]string{"Change " + into + " until the fork's commits apply, then merge:", "coop fork merge " + name},
+			[2]string{"Or discard its work and start a new isolated fork from " + into + ":", "coop fork rm " + name + " --force"}))
 	case gate.outcome == forkReviewGateConflict && gate.rebase:
 		say("%s", ui.FailureBlock(p, "Fork "+name+" conflicts with "+into,
 			"Project checks did not run.",

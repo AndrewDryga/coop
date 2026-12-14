@@ -28,6 +28,9 @@ type isolatedCandidate struct {
 	upstream   string
 	head       string
 	tree       string
+	// conflict is the files a review's private rebase stopped on. Then nothing was rebased: head and
+	// tree are empty, and the copy holds the fork's own commits, not applied to the parent.
+	conflict []string
 }
 
 func isolatedForkIdentity(repo, name string) (forkspace.Identity, bool, error) {
@@ -76,6 +79,9 @@ func prepareIsolatedCandidate(repo, name string, identity forkspace.Identity, si
 	return captureIsolatedCandidate(repo, name, identity, sign, false)
 }
 
+// captureIsolatedCandidate rebases the fork's unpublished commits onto the parent in a private copy.
+// A conflict is isolatedConflictError for a merge. A review gets the copy back instead, with the
+// rebase aborted and the conflicting files in conflict, so it can still say what the fork changes.
 func captureIsolatedCandidate(repo, name string, identity forkspace.Identity, sign, review bool) (_ isolatedCandidate, err error) {
 	ws := forkspace.Workspace(repo, name)
 	if err := forkspace.ValidateGenerationWorkspace(repo, identity); err != nil {
@@ -169,7 +175,21 @@ func captureIsolatedCandidate(repo, name string, identity forkspace.Identity, si
 	}
 	if output, rebaseErr := command.CombinedOutput(); rebaseErr != nil {
 		if files := isolatedConflictFiles(ctx, dir); len(files) > 0 {
-			return isolatedCandidate{}, &isolatedConflictError{name: name, branch: gitBranch(repo), files: files}
+			if !review {
+				return isolatedCandidate{}, &isolatedConflictError{name: name, branch: gitBranch(repo), files: files}
+			}
+			abort, abortErr := forkspace.GitCommandWithEnv(ctx, dir, forkspace.IndependentGitEnv(), "rebase", "--abort")
+			if abortErr == nil {
+				abortErr = abort.Run()
+			}
+			if abortErr != nil {
+				return isolatedCandidate{}, fmt.Errorf("isolated private rebase conflicted and its abort failed: %w", abortErr)
+			}
+			if err = candidate.validateSource(repo); err != nil {
+				return isolatedCandidate{}, err
+			}
+			candidate.conflict = files
+			return candidate, nil
 		}
 		return isolatedCandidate{}, fmt.Errorf("isolated private rebase failed; source and parent remain unchanged: %w\n"+
 			"Retained source: %s\nPublished source boundary: %s\n"+
@@ -326,8 +346,9 @@ func (e *isolatedConflictError) Unwrap() error { return e.refusal() }
 
 func (e *isolatedConflictError) Error() string { return e.refusal().Error() }
 
-func (e *isolatedConflictError) refusal() error {
-	files := slices.Clone(e.files)
+// conflictFilesWords names up to five of the files a private rebase stopped on.
+func conflictFilesWords(conflicting []string) string {
+	files := slices.Clone(conflicting)
 	more := ""
 	if len(files) > 5 {
 		files, more = files[:5], " and more"
@@ -335,9 +356,13 @@ func (e *isolatedConflictError) refusal() error {
 	for i := range files {
 		files[i] = ui.SafeInline(files[i])
 	}
+	return strings.Join(files, ", ") + more
+}
+
+func (e *isolatedConflictError) refusal() error {
 	branch := parentBranchWords(e.branch)
 	return ui.CommandFailed("Fork "+e.name+"'s reviewed commits conflict with "+branch,
-		"They conflict in "+strings.Join(files, ", ")+more+", so nothing merged. It is an isolated fork: it holds the repository's branches only as they were when it was created, and nothing of "+
+		"They conflict in "+conflictFilesWords(e.files)+", so nothing merged. It is an isolated fork: it holds the repository's branches only as they were when it was created, and nothing of "+
 			branch+" may enter its box later, so no agent can rebase it.",
 		[2]string{"Change " + branch + " until the fork's commits apply, then merge again:", "coop fork merge " + e.name},
 		[2]string{"Or discard its work and start a new isolated fork from " + branch + ":", "coop fork rm " + e.name + " --force"})

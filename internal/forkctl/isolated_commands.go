@@ -182,13 +182,28 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 		return 1, err
 	}
 	defer func() { candidate.cleanup() }()
+	conflict := len(candidate.conflict) > 0
+	if conflict {
+		recordIsolatedReviewConflict(repo, candidate)
+		if !gate {
+			return 1, &isolatedConflictError{name: name, branch: gitBranch(repo), files: candidate.conflict}
+		}
+	} else {
+		closeIsolatedReviewedConflict(repo, candidate)
+	}
 	checks, err := c.gateFor(repo)
 	if err != nil {
 		return 1, err
 	}
 	outcome := forkReviewGateUnchecked
 	var results []checkResult
-	if gate {
+	// The dossier is the diff HEAD...ref in the copy: the rebased commits against the parent's commit,
+	// or, when the rebase conflicted, the fork's own commits against where its published work ends.
+	base, tip := candidate.parent.Head, candidate.head
+	if conflict {
+		outcome = forkReviewGateConflict
+		base, tip = candidate.upstream, candidate.sourceHead
+	} else if gate {
 		img, err := c.MergeGate(repo)
 		if err != nil {
 			return 1, err
@@ -206,10 +221,10 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 		}
 	}
 	ref := "refs/heads/" + name
-	if err := forkspace.GitRefCommand(context.Background(), candidate.dir, "update-ref", ref, candidate.head).Run(); err != nil {
+	if err := forkspace.GitRefCommand(context.Background(), candidate.dir, "update-ref", ref, tip).Run(); err != nil {
 		return 1, err
 	}
-	if err := forkspace.CheckoutIndependent(context.Background(), candidate.dir, candidate.parent.Head, ""); err != nil {
+	if err := forkspace.CheckoutIndependent(context.Background(), candidate.dir, base, ""); err != nil {
 		return 1, err
 	}
 	ui.Note("The review uses a private copy of the committed files in %s. Your project's Git refs and the agent's workspace are unchanged.", candidate.dir)
@@ -217,7 +232,7 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 	if into == "" {
 		into = "detached parent " + candidate.parent.Head
 	}
-	gateState := forkReviewGate{outcome: outcome, configured: len(checks) > 0, checks: checks, results: results}
+	gateState := forkReviewGate{outcome: outcome, configured: len(checks) > 0, checks: checks, results: results, isolated: true, conflictFiles: candidate.conflict}
 	if asJSON {
 		brief, err := readForkBrief(candidate.dir, repo, into, "HEAD.."+ref, name, ref, gateState)
 		if err != nil {
@@ -262,11 +277,16 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 		return c.openInEditor(preview, name)
 	case tool:
 		if t := gitGlobalOut("diff.tool"); t != "" {
-			return 0, gitInteractive(candidate.dir, "-c", "diff.tool="+t, "-c", "difftool."+t+".cmd="+gitGlobalOut("difftool."+t+".cmd"), "difftool", "HEAD..."+ref)
+			if err := gitInteractive(candidate.dir, "-c", "diff.tool="+t, "-c", "difftool."+t+".cmd="+gitGlobalOut("difftool."+t+".cmd"), "difftool", "HEAD..."+ref); err != nil {
+				return 0, err
+			}
+			return outcome.exitCode(), nil
 		}
 		ui.Note("No global Git diff tool is configured. Showing the diff here.")
 	case stat:
-		return 0, nil
+		return outcome.exitCode(), nil
+	case conflict:
+		// A review command gets the files as they will merge, and a conflict has none: the diff below.
 	case c.cfg.ReviewCmd != "":
 		preview, err := candidate.committedPreview(repo)
 		if err != nil {
@@ -278,7 +298,44 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 		ui.Note("Neither copy is ever merged. Deleting the fork removes both.%s", removeSooner("both", preview, comparison))
 		return c.runReviewCmd(comparison, preview, name, ref)
 	}
-	return 0, gitInteractive(candidate.dir, "diff", "--no-ext-diff", "HEAD..."+ref)
+	if err := gitInteractive(candidate.dir, "diff", "--no-ext-diff", "HEAD..."+ref); err != nil {
+		return 0, err
+	}
+	return outcome.exitCode(), nil
+}
+
+// recordIsolatedReviewConflict keeps the conflict a review's private rebase found, as a refused merge
+// does, so coop fork ls shows it. It records for the fork's reviewed commit only, with the parent
+// still on the commit the copy rebased onto; a fork with no reviewed work, or with commits newer than
+// its review, gets no record. The caller holds the fork's lifecycle lock. A record that cannot be
+// written leaves the review as it was without one: it still reports the conflict.
+func recordIsolatedReviewConflict(repo string, candidate isolatedCandidate) {
+	reviewed, ok, err := tasks.ReadForkCandidate(repo, candidate.identity)
+	if err != nil || !ok || reviewed.Head != candidate.sourceHead || forkspace.GitOut(repo, "rev-parse", "HEAD") != candidate.parent.Head {
+		return
+	}
+	// The same record again would only change its time.
+	open, requested, err := tasks.ReadForkCandidateRebase(repo, candidate.identity)
+	if err != nil || requested && open.Cause == tasks.RebaseCauseIsolatedConflict && open.Onto == candidate.parent.Head {
+		return
+	}
+	_ = tasks.RequestForkCandidateRebaseLocked(repo, reviewed, candidate.parent.Head, gitBranch(repo), tasks.RebaseCauseIsolatedConflict)
+}
+
+// closeIsolatedReviewedConflict is recordIsolatedReviewConflict's other half: the private rebase had
+// no conflict, so the conflict an earlier merge or review recorded for the fork's reviewed commit no
+// longer holds on the parent commit the copy rebased onto. A record that the change would land
+// changed stays: a clean rebase shows nothing about it. The caller holds the fork's lifecycle lock,
+// which it got only with no box of the fork registered.
+func closeIsolatedReviewedConflict(repo string, candidate isolatedCandidate) {
+	reviewed, ok, err := tasks.ReadForkCandidate(repo, candidate.identity)
+	if err != nil || !ok || reviewed.Head != candidate.sourceHead || forkspace.GitOut(repo, "rev-parse", "HEAD") != candidate.parent.Head {
+		return
+	}
+	if open, requested, err := tasks.ReadForkCandidateRebase(repo, candidate.identity); err != nil || !requested || open.Cause != tasks.RebaseCauseIsolatedConflict {
+		return
+	}
+	_ = tasks.CloseForkCandidateRebaseLocked(repo, reviewed)
 }
 
 // removeSooner ends a note about private copies a review keeps with the command that removes them

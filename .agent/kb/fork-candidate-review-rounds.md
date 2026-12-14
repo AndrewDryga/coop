@@ -122,7 +122,16 @@ cause, which ls shows as `changed`; `tasks.IsolatedRebaseCause` is the one test 
 drift site uses for both. ls reads either record only while the parent's HEAD is still its `onto`,
 the commit that merge met, so a changed branch shows ready until the next merge decides; the loop
 still refuses on the record alone (exit 1, no agent), but then says the branch changed since and
-names `coop fork merge`. The publish header names
+names `coop fork merge`. An isolated fork's review runs the same private rebase
+(`captureIsolatedCandidate` with `review`), under the lifecycle lock, with or without `--gate`. On a
+conflict it writes the same `isolated-conflict` record for the reviewed commit and the parent commit
+it rebased onto (`recordIsolatedReviewConflict`, never the `review-conflict` cause, which a loop
+confirms into a rebase), and leaves an identical record as it is. With `--gate` the copy comes back
+with the rebase aborted, so the dossier is the fork's own commits against the published boundary
+(`HEAD` at `upstream`, the ref at the source head) and the conflict block names merge and discard,
+never the loop; without `--gate` it returns the merge's refusal as before. A clean private rebase
+closes an `isolated-conflict` record (`closeIsolatedReviewedConflict`) and leaves `isolated-changed`.
+The publish header names
 the fork's own commit and the new commit it publishes as, rebased onto the branch.
 The private rebase's join commits keep it from replaying published
 source but not from skipping a source commit whose patch the parent gained since the boundary, so a
@@ -252,6 +261,11 @@ that digest (Coop writes the finding into the log) and the tree, so both read as
 direct predecessor is read: a later round on top of a rebased one shows neither.
 
 ## Changelog
+- 2026-12-14 — an isolated fork's review whose private rebase conflicted failed with the merge's
+  refusal and no dossier, recorded nothing (ls said "ready to merge"), and a clean one left a merge's
+  conflict record for the loop to refuse on. It now records and closes the `isolated-conflict` record
+  and, with `--gate`, prints the fork's own counts with ways on that work for an isolated fork (task
+  2026-12-14-give-an-isolated-fork-s-gated-review-the-conflic).
 - 2026-12-14 — a conflict a merge recorded stayed in ls after the branch changed and a gated review
   rebased the fork cleanly; that review now closes it for the exact pair it checked (task
   2026-12-14-close-a-stale-merge-recorded-conflict-when-a-gat).
