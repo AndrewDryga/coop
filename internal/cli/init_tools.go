@@ -283,6 +283,10 @@ func (a *app) checkTools(ctx context.Context, repo string, tb toolBox) *toolChec
 		case r.code == 124 || r.code == 137 || r.code == 143:
 			row.State, row.Output = toolFailed, r.line
 			row.Reason = fmt.Sprintf("No answer within %d seconds.", int(toolCommandLimit.Seconds()))
+		case strings.HasPrefix(r.line, "No version is set for command") && !advice.override:
+			// asdf's shim: .tool-versions names a version this image was not built with.
+			row.State, row.Output = toolFailed, r.line
+			row.Reason, row.Next = "The image was built before .tool-versions named this version.", []string{build}
 		default:
 			row.State, row.Output = toolFailed, r.line
 			row.Reason = fmt.Sprintf("Exit status %d.", r.code)

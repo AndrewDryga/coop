@@ -369,3 +369,15 @@ func (f *changingToolBox) run(ctx context.Context, repo, image, script string) (
 	f.anyID = "sha256:two"
 	return f.fakeToolBox.run(ctx, repo, image, script)
 }
+
+// A pin the image was not built with fails through asdf's shim; the row says why and gives the build.
+func TestCheckToolsSendsAStalePinToTheBuild(t *testing.T) {
+	fake := &fakeToolBox{anyID: "sha256:one", stdout: "RESULT go 126 No version is set for command go\n"}
+	a, _ := toolProject(t, fake, map[string]string{"go.mod": goAndNode["go.mod"], ".tool-versions": "golang 1.22.0\n"})
+	out, code := checkToolsJSON(t, a)
+	row := rowOf(t, out, "go")
+	if code != 1 || row.State != toolFailed || row.Reason != "The image was built before .tool-versions named this version." ||
+		!slices.Equal(row.Next, []string{"coop build --egress open"}) {
+		t.Fatalf("stale pin row = %+v (exit %d)", row, code)
+	}
+}
