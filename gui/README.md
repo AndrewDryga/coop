@@ -320,6 +320,10 @@ one fork go together.
 A normal launch keeps fork review threads and message drafts in `drafts.json` beside
 the GUI state file. Comments on a landed commit stay in the current window.
 
+Each agent conversation is saved in `~/.local/state/coop-gui/threads` as it changes, so it
+reopens after a restart. The file keeps every message. Of what the steps ran and returned, it
+keeps the newest 1 MB, so after a restart an older step shows its title alone.
+
 ## What it changes
 
 - **Send answer** uses `coop tasks unblock` in that project. The app sends the active

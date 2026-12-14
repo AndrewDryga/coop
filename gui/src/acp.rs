@@ -300,8 +300,12 @@ pub struct Thread {
     session: Mutex<String>,
     wire: Mutex<Option<Wire>>,
     closing: AtomicBool,
-    // A handover waits for an in-flight save before taking ownership of the file.
-    retired: Mutex<bool>,
+    /// Handed to another thread, which owns the file from then on.
+    retired: AtomicBool,
+    /// Held while a save runs, so saves run one at a time and a handover waits for the last.
+    saving: Mutex<()>,
+    /// Saves started on a thread of their own that have not finished.
+    saves: std::sync::atomic::AtomicUsize,
     /// The message that waits for the session to open.
     pending: Mutex<Option<String>>,
     /// The id of the prompt the agent is answering.
@@ -348,6 +352,17 @@ fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Saves of any conversation that have not finished, for a quit to wait for.
+static SAVES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Waits up to `limit` for the conversations' saves in progress to finish.
+pub fn finish_saves(limit: std::time::Duration) {
+    let until = std::time::Instant::now() + limit;
+    while SAVES.load(Ordering::Acquire) > 0 && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 /// The checkout's tracked and untracked changes and its commit, as text to compare.
 fn checkout(dir: &str) -> Option<String> {
     let git = |args: &[&str]| {
@@ -381,6 +396,10 @@ const RESULT_MARK: &str = "**Result**";
 
 /// The most of a step's input or result that is kept.
 const DETAIL_MAX: usize = 16_000;
+
+/// The most characters of steps' details a saved conversation keeps, the newest steps first: what
+/// was said stays whole, so the file grows with the messages and not with every command's output.
+const SAVED_DETAILS: usize = 1_000_000;
 
 /// A fenced block that cannot be closed by what is inside it.
 fn fenced(lang: &str, text: &str) -> String {
@@ -561,7 +580,9 @@ impl Thread {
             session: Mutex::new(session),
             wire: Mutex::new(None),
             closing: AtomicBool::new(false),
-            retired: Mutex::new(false),
+            retired: AtomicBool::new(false),
+            saving: Mutex::new(()),
+            saves: std::sync::atomic::AtomicUsize::new(0),
             pending: Mutex::new(None),
             turn: Mutex::new(None),
             before: Mutex::new(None),
@@ -695,7 +716,7 @@ impl Thread {
     /// The same conversation with another agent answering: the earlier agent ends, what was
     /// said stays on screen, and the new agent gets it with its first message.
     pub fn hand_over(old: &Arc<Thread>, spec: Spec, who: &str) -> Arc<Thread> {
-        *locked(&old.retired) = true;
+        old.retired.store(true, Ordering::Release);
         old.close();
         let fresh = Thread::open(spec);
         *locked(&fresh.items) = old.items();
@@ -704,7 +725,9 @@ impl Thread {
         *locked(&fresh.usage) = Default::default();
         *locked(&fresh.handed) = None;
         fresh.push(Item::Coop(format!("{who} answers from here.")));
-        fresh.keep();
+        // The earlier thread may be writing the file now: the new one writes after it.
+        let earlier = old.clone();
+        fresh.save_after(move || drop(locked(&earlier.saving)));
         fresh
     }
 
@@ -742,13 +765,50 @@ impl Thread {
         self.touch();
     }
 
-    fn keep(&self) {
-        let retired = locked(&self.retired);
-        if *retired || self.spec.file.is_empty() {
+    /// `keep` on a thread of its own, for a caller on the window's thread.
+    fn save(self: &Arc<Self>) {
+        self.save_after(|| {});
+    }
+
+    /// `save` once `first` has returned.
+    fn save_after(self: &Arc<Self>, first: impl FnOnce() + Send + 'static) {
+        if self.spec.file.is_empty() {
             return;
         }
-        let details = locked(&self.details).clone();
-        let items: Vec<Value> = locked(&self.items)
+        self.saves.fetch_add(1, Ordering::AcqRel);
+        SAVES.fetch_add(1, Ordering::AcqRel);
+        let this = self.clone();
+        std::thread::spawn(move || {
+            first();
+            this.keep();
+            this.saves.fetch_sub(1, Ordering::AcqRel);
+            SAVES.fetch_sub(1, Ordering::AcqRel);
+        });
+    }
+
+    /// Writes the conversation to `spec.file`, as it is when the write starts. Saves run one at a
+    /// time, so the last to run writes the newest.
+    fn keep(&self) {
+        let _one_at_a_time = locked(&self.saving);
+        if self.retired.load(Ordering::Acquire) || self.spec.file.is_empty() {
+            return;
+        }
+        let items = locked(&self.items).clone();
+        let details = {
+            let all = locked(&self.details);
+            let mut kept = std::collections::HashMap::new();
+            let mut size = 0;
+            for at in (0..items.len()).rev() {
+                let Some(detail) = all.get(&at) else { continue };
+                size += detail.len();
+                if size > SAVED_DETAILS {
+                    break;
+                }
+                kept.insert(at, detail.clone());
+            }
+            kept
+        };
+        let items: Vec<Value> = items
             .iter()
             .enumerate()
             .map(|(at, i)| match i {
@@ -788,7 +848,7 @@ impl Thread {
     /// Sends `text` to the agent and puts `shown` in the conversation in its place: for a message
     /// the app writes, where the person only pressed a button.
     pub fn send_as(self: &Arc<Self>, text: String, shown: Item) {
-        if self.busy() || *locked(&self.retired) {
+        if self.busy() || self.retired.load(Ordering::Acquire) {
             return;
         }
         self.away.store(false, Ordering::Relaxed);
@@ -798,7 +858,7 @@ impl Thread {
         *locked(&self.decision) = None;
         self.push(shown);
         *locked(&self.asked) = std::time::Instant::now();
-        self.keep();
+        self.save();
         {
             let wire = locked(&self.wire);
             if let Some(wire) = wire.as_ref().filter(|_| self.state() == State::Waiting) {
@@ -817,13 +877,14 @@ impl Thread {
             let mut wire = locked(&this.wire);
             *wire = None;
             *locked(&this.turn) = None;
+            // Saved before it reads as ended, so a window that lets it go reads this back.
+            this.keep();
             match end {
                 Err(why) => this.set(State::Failed(why)),
                 Ok(()) => this.set(State::Off),
             }
             this.closing.store(false, Ordering::Release);
             drop(wire);
-            this.keep();
         });
     }
 
@@ -1275,5 +1336,51 @@ mod tests {
         assert_eq!(t.items().len(), 2_001);
         assert!(matches!(t.last_item(), Some(Item::Tool(_))));
         assert!(!Thread::shown(vec![Item::Agent("hi".into())], State::Waiting).has_you());
+    }
+
+    #[test]
+    fn a_saved_conversation_keeps_every_message_and_only_the_newest_details() {
+        let dir = std::env::temp_dir().join(format!("coop-gui-keep-{}", std::process::id()));
+        let file = dir.join("thread.json").to_string_lossy().to_string();
+        let t = Thread::open(Spec { file: file.clone(), ..Default::default() });
+        let output = "o".repeat(DETAIL_MAX);
+        for n in 0..1_000 {
+            t.push(Item::You(format!("message {n}")));
+            t.push(Item::Agent(format!("reply {n}")));
+            t.set_detail(t.items().len(), &output);
+            t.push(Item::Tool(format!("step {n}")));
+        }
+        t.keep();
+        let size = std::fs::metadata(&file).map(|m| m.len() as usize).unwrap_or(0);
+        let back = Thread::open(Spec { file, ..Default::default() });
+        let _ = std::fs::remove_dir_all(&dir);
+        // 16 MB of output went in; about the budget of it and the messages came out.
+        assert!(size > SAVED_DETAILS / 2 && size < SAVED_DETAILS + 200_000, "saved {size} bytes");
+        let items = back.items();
+        assert_eq!(items.len(), 3_000);
+        assert!(items.contains(&Item::You("message 0".into())) && items.contains(&Item::Agent("reply 0".into())));
+        assert!(items[2_999] == Item::Tool("step 999".into()));
+        assert!(back.has_detail(2_999), "the newest step keeps what it ran");
+        assert!(!back.has_detail(2), "the oldest step keeps only its title");
+    }
+
+    #[test]
+    fn a_save_on_its_own_thread_lands_before_a_quit_ends() {
+        let dir = std::env::temp_dir().join(format!("coop-gui-save-{}", std::process::id()));
+        let file = dir.join("thread.json").to_string_lossy().to_string();
+        let t = Thread::open(Spec { file: file.clone(), ..Default::default() });
+        t.push(Item::You("the newest message".into()));
+        t.save();
+        finish_saves(std::time::Duration::from_secs(10));
+        let saved = std::fs::read_to_string(&file).unwrap_or_default();
+        // A conversation handed to another agent writes nothing more.
+        t.retired.store(true, Ordering::Release);
+        t.push(Item::You("after the handover".into()));
+        t.keep();
+        let after = std::fs::read_to_string(&file).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(saved.contains("the newest message"));
+        assert_eq!(saved, after);
+        assert_eq!(t.saves.load(Ordering::Acquire), 0);
     }
 }

@@ -952,6 +952,8 @@ impl Shell {
         // is what the window costs in CPU.
         cx.on_app_quit(|this: &mut Shell, cx| {
             this.keep_state(cx);
+            // A message sent just now is in a save of its own: the file gets it before the app ends.
+            crate::acp::finish_saves(Duration::from_secs(5));
             std::future::ready(())
         })
         .detach();

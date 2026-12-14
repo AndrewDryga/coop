@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Sending to an agent no longer hitches, and saved conversations stay small.** The desktop app saves a conversation in the background, waits for those saves when it quits, and keeps every message, but only the newest 1 MB of what its commands ran and returned.
 - **Long agent conversations no longer slow every frame.** The desktop app stopped copying a whole conversation each time it redraws.
 - **The desktop Review page shows a fetch or a push while it runs.** Fetch and rebase and Push show a pulsing dot and say what they are doing until they finish. Fetch and rebase pulls every project in view at once and reports them in one message, with git's reason for each project it could not rebase, such as a branch the remote no longer has, instead of git's fetch output. The Shipped list ends with a row of changing characters while older commits are still to load.
 - **A fork whose project tracks a hidden file can be rebased.** When a fork's reviewed commits need a rebase and its box hides a file Git tracks, such as a committed `.npmrc`, the fork's loop now rebases it on your machine, because Git in the box refuses to. No agent runs for it, the fork's hooks and Git drivers do not run, and the box still cannot read the hidden file. A clean rebase gets the check pass and the full review; on a conflict the rebase is aborted, the fork is left unchanged, and Coop prints the conflicting files and the `git rebase` command to resolve them yourself.
