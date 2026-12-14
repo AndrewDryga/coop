@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+
 ## 17.1.0
 
 - A session API job can give each Compose service its own memory cap: with a worker that advertises `project-service-memory:1`, set `runtime.service_memory_bytes`, from 6 MiB through the box limit. The job is then charged the box's memory once plus that cap for each service. Without the field, every container is charged the box limit as before.
