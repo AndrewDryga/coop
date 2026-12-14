@@ -789,7 +789,7 @@ func (s *Server) updateState(_ context.Context, args json.RawMessage) *toolResul
 		return r
 	}
 	if in.NeedsHost.present {
-		return textResult(fmt.Sprintf("%s needs a host session: %s — stop working this task now. Resume the task in a host session, then remove needs_host from task.md when it can run in a box again", loc.item.ID, strings.TrimSpace(in.NeedsHost.value)))
+		return textResult(fmt.Sprintf("%s needs a host session: %s — stop working this task now. A person continues it in a host session, then runs coop tasks resume on the host when it can run in a box again", loc.item.ID, strings.TrimSpace(in.NeedsHost.value)))
 	}
 	return textResult(fmt.Sprintf("state.md of %s updated", loc.item.ID))
 }

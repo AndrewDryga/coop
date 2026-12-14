@@ -141,10 +141,11 @@ tasks; `coop tasks ls` and `coop tasks watch` show the reason. An interactive bo
 refuses the marker, while a person may still use `coop tasks claim <id>` on the host. A box worker
 records the marker with `tasks_update_state` after preserving the prepared candidate and evidence,
 the exact pending checks in `state.md`, and the next action. It then stops without claiming
-completion or filing a human decision. Resume in a host session; only the host removes the line
-when the task can run in a box again. A run that stops because only host work remains reports the reason and exits `1`.
-For a fork, record host results in its retained projected task folder, then remove `needs_host`
-from both canonical and projected task.md; canonical notes are not copied into an existing fork.
+completion or filing a human decision. Resume in a host session. When the task can run in a box
+again, a person runs `coop tasks resume <id>` on the host: it removes the line from `task.md`, and
+from the fork's copy when a fork holds the task. A run that stops because only host work remains
+reports the reason and exits `1`. For a fork, record host results in its retained projected task
+folder first; canonical notes are not copied into an existing fork.
 
 ---
 
