@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Needs you stays on the `coop tasks watch` board with many forks.** The forks and problems listed under the board show a few lines each, then how many more, so a long list no longer pushes the tasks waiting for you off the screen.
 - **`coop stop` tells boxes apart.** Its list of running boxes now shows each box's age, fork and task in aligned columns, cut to the terminal width.
 - **`coop eval runs` shows the 10 newest runs.** With more, it says how many and points to `coop eval runs --all`, which lists every run.
 - **`coop secrets ls` fits the terminal.** A secret with many hosts shows the first two and how many more; the new `coop secrets ls --json` lists every host, never a value.

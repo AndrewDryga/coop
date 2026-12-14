@@ -1775,3 +1775,52 @@ func TestChangedSinceSeesAMoveIntoDone(t *testing.T) {
 		t.Error("a folder counted as changed after a threshold in the future")
 	}
 }
+
+// Thirty forks between tasks and several problems on a 40-row terminal leave Needs you on the
+// screen: the forks and the problems show a few each, then how many more. A terminal too short for
+// even that keeps the sections and only the counts. A few forks all show, as they always did.
+func TestTaskWatchCapsTheForksAndProblemsUnderTheSections(t *testing.T) {
+	merged := []mergedTask{{Item: inProgress("now", "Busy", 0, 1), lease: TaskLeaseObservation{State: leaseBusy, Provider: "codex"}}}
+	for i := range 4 {
+		merged = append(merged,
+			mergedTask{Item: Item{ID: fmt.Sprintf("ask-%d", i), Title: fmt.Sprintf("Ask %d", i), State: StateBlocked}},
+			mergedTask{Item: Item{ID: fmt.Sprintf("todo-%d", i), Title: fmt.Sprintf("Todo %d", i), State: StateTodo}})
+	}
+	var snapshot ProjectSnapshot
+	for i := range 30 {
+		snapshot.Forks = append(snapshot.Forks, ProjectForkSnapshot{Name: fmt.Sprintf("fork-%02d", i), DetachedRunning: true})
+	}
+	for i := range 6 {
+		snapshot.Problems = append(snapshot.Problems, fmt.Sprintf("problem %d", i))
+	}
+	board := boardRead{snapshot: snapshot, merged: merged}
+
+	frame, _ := liveFrame(board, 0, 80, 40)
+	joined := strings.Join(frame, "\n")
+	if len(frame) > 40 {
+		t.Errorf("frame has %d lines:\n%s", len(frame), joined)
+	}
+	for _, want := range []string{
+		"Needs you (4) · answer them: coop tasks decisions -i\n  ⚑ Ask",
+		"Up next (4)\n",
+		"forks\n  fork-00 · detached loop running\n  fork-01 · detached loop running\n  fork-02 · detached loop running\n  + 27 more forks",
+		"problems\n  problem 0\n  problem 1\n  problem 2\n  + 3 more problems",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("40 rows: board is missing %q:\n%s", want, joined)
+		}
+	}
+
+	frame, _ = liveFrame(board, 0, 80, 20)
+	joined = strings.Join(frame, "\n")
+	if len(frame) > 20 || !strings.Contains(joined, "Needs you (4)") || !strings.Contains(joined, "forks\n  + 30 more forks") ||
+		!strings.Contains(joined, "problems\n  + 6 more problems") {
+		t.Errorf("20 rows: want Needs you and only the counts of the forks and problems:\n%s", joined)
+	}
+
+	board.snapshot.Forks, board.snapshot.Problems = board.snapshot.Forks[:4], board.snapshot.Problems[:1]
+	joined = strings.Join(tasksWatchFrame(board, 0, 80, 0), "\n")
+	if !strings.Contains(joined, "  fork-03 · detached loop running\n\nproblems\n  problem 0") || strings.Contains(joined, "more forks") {
+		t.Errorf("a few forks should all show:\n%s", joined)
+	}
+}

@@ -689,7 +689,7 @@ const watchExitFooter = "Press Ctrl-C to leave this view."
 
 // tasksWatchFrame renders the board: the progress header (and one line per queue when there are
 // several), then Now, Stopped, Needs you and Up next, each left out when empty, then the forks with
-// no row of their own and the problems the snapshot found. The board is about TASKS: a box or
+// no row of their own and the problems the snapshot found, a few of each and then their count. The board is about TASKS: a box or
 // session running without a task of its own is execution data the JSON snapshot still carries (and
 // activity accounting and auto-exit still read), not a second inventory on screen. height is how
 // many rows the board may use, and it never uses more (see sectionShown). Without one (0: a pipe, or
@@ -707,13 +707,21 @@ func tasksWatchFrame(board boardRead, spin, width, height int) []string {
 			out = append(out, sourceLine(p, s.label, w, s.counts))
 		}
 	}
-	tail := boardTail(board, width)
 	sections := boardSections(p, board.merged, board.merges, spin, width)
-	budget := -1 // a pipe has no height to fill
-	if height > 0 {
-		budget = max(height-len(out)-len(tail), 0)
+	// The forks and problems take at most tailLimit lines each, and a section they would push off
+	// the screen wins over all but their count.
+	var tail []string
+	var shown []int
+	for limit := tailLimit; ; limit = 1 {
+		tail = boardTail(board, width, limit)
+		budget := -1 // a pipe has no height to fill
+		if height > 0 {
+			budget = max(height-len(out)-len(tail), 0)
+		}
+		if shown = sectionShown(sections, budget); limit == 1 || !slices.Contains(shown, -1) {
+			break
+		}
 	}
-	shown := sectionShown(sections, budget)
 	for i, section := range sections {
 		if shown[i] < 0 {
 			continue // not even its header and count fit
@@ -742,9 +750,13 @@ func liveFrame(board boardRead, spin, width, termHeight int) (frame, final []str
 	return slices.Concat(final, []string{"", watchExitFooter}), final
 }
 
+// tailLimit is how many lines the forks and the problems each take under the sections at most.
+const tailLimit = 4
+
 // boardTail is what follows the sections: a fork with no row on the board (cleaning up, or between
-// tasks) gets a line of its own, and every problem the snapshot found is listed.
-func boardTail(board boardRead, width int) []string {
+// tasks) gets a line of its own, and so does each problem the snapshot found. Each list takes at
+// most limit lines, the last of them counting the rest.
+func boardTail(board boardRead, width, limit int) []string {
 	onBoard := map[string]bool{}
 	for _, m := range board.merged {
 		if m.fork != "" && m.State != StateTodo && m.State != StateDone {
@@ -762,7 +774,8 @@ func boardTail(board boardRead, width int) []string {
 	if len(visibleForks) > 0 {
 		out = append(out, "", "forks")
 	}
-	for _, fork := range visibleForks {
+	forksShown := tailShown(len(visibleForks), limit)
+	for _, fork := range visibleForks[:forksShown] {
 		state := "idle"
 		switch {
 		case fork.DetachedRunning:
@@ -782,13 +795,28 @@ func boardTail(board boardRead, width int) []string {
 		}
 		out = append(out, "  "+fork.Name+" · "+state)
 	}
-	if len(board.snapshot.Problems) > 0 {
+	if more := len(visibleForks) - forksShown; more > 0 {
+		out = append(out, fmt.Sprintf("  + %d more forks", more))
+	}
+	if problems := board.snapshot.Problems; len(problems) > 0 {
 		out = append(out, "", "problems")
-		for _, problem := range board.snapshot.Problems {
+		n := tailShown(len(problems), limit)
+		for _, problem := range problems[:n] {
 			out = append(out, "  "+truncate(oneLineTitle(problem), width-3))
+		}
+		if more := len(problems) - n; more > 0 {
+			out = append(out, fmt.Sprintf("  + %d more problems", more))
 		}
 	}
 	return out
+}
+
+// tailShown is how many of n lines show within limit lines, one of them saying how many more.
+func tailShown(n, limit int) int {
+	if n <= limit {
+		return n
+	}
+	return limit - 1
 }
 
 // mergedCounts tallies the deduped task set — each task counted once, by its winning state.
