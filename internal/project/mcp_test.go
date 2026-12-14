@@ -35,7 +35,7 @@ func TestMCPRefusesURLServersSecretsAndBadShapes(t *testing.T) {
 		"mcp:\n  web: {url: 'https://mcp.example.com/mcp'}\n":                              "mcp.web is a URL server",
 		"mcp:\n  web: {type: http, command: x}\n":                                          "mcp.web is a URL server",
 		"mcp:\n  web: {command: x, headers: {A: b}}\n":                                     "mcp.web is a URL server",
-		"mcp:\n  web: {args: [x]}\n":                                                       "mcp.web needs command:",
+		"mcp:\n  web: {args: [x]}\n":                                                       "mcp.web.command is required",
 		"mcp:\n  web: {command: x, bearer_token_env_var: TOKEN}\n":                         `unknown setting "bearer_token_env_var"`,
 		"mcp:\n  web: npx\n":                                                               "should be",
 		"mcp:\n  web: {command: x, args: '--a'}\n":                                         "should be",

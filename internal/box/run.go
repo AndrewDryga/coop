@@ -911,7 +911,6 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		return -1, errors.New("required project services need an open Compose-capable runtime")
 	}
 	var mcpSnapshot []byte
-	mcpPresent := false
 	if spec.Homes && !spec.Login && !spec.FormatCorrection {
 		mcpSource := cfg.MCPFile
 		if cfg.MCPFile != "" {
@@ -922,7 +921,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			}
 		}
 		var err error
-		mcpSnapshot, mcpPresent, err = mcp.ReadValidatedSnapshot(mcpSource)
+		mcpSnapshot, _, err = mcp.ReadValidatedSnapshot(mcpSource)
 		if err != nil {
 			return -1, fmt.Errorf("mcp.json: %w", err)
 		}
@@ -930,7 +929,6 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if mcpSnapshot, spec.projectMCPNames, err = projectMCPForRun(cfg, spec, policyRepo, p, mcpSnapshot); err != nil {
 			return -1, fmt.Errorf("mcp: in %s: %w", project.File, err)
 		}
-		mcpPresent = len(mcpSnapshot) > 0
 	}
 	if spec.TaskTools != nil {
 		volume := NewTaskChannelVolume()
@@ -948,9 +946,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			if err != nil {
 				return -1, fmt.Errorf("task channel: %w", err)
 			}
-			mcpPresent = true
 		}
 	}
+	mcpPresent := len(mcpSnapshot) > 0
 	spec.mcpSnapshot = mcpSnapshot
 	// Before secret protection reads the checkout, which then holds any private folder Coop made.
 	privateMounts, err := privateFolderMounts(spec, p.Box.Private, workdir)

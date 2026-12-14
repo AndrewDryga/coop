@@ -55,10 +55,10 @@ func (p *Project) validateMCP() error {
 		}
 		seen[client] = name
 		if server.URL != "" || len(server.Headers) > 0 || server.Type != "" && server.Type != "stdio" {
-			return fmt.Errorf("%s: %s is a URL server; a project runs only command servers in its box: give it command:", File, where)
+			return fmt.Errorf("%s: %s is a URL server. Set command to a program the project can run in its box", File, where)
 		}
 		if server.Command == "" {
-			return fmt.Errorf("%s: %s needs command:", File, where)
+			return fmt.Errorf("%s: %s.command is required", File, where)
 		}
 		if err := mcpValue(where+".command", server.Command); err != nil {
 			return err
