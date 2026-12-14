@@ -115,7 +115,7 @@ func bindRecoveryDocker(rt runtime.Runtime) recoverConnect {
 // so an error there may be another workspace's.
 func RecoverWorkspaceRuns(ctx context.Context, rt runtime.Runtime, workspace string) (int, error) {
 	if workspace == "" {
-		return 0, nil // an empty workspace would mean every gone workspace to the filesystem recovery
+		return 0, nil // an empty workspace would mean every workspace to the filesystem recovery
 	}
 	_, _ = RecoverFilesystemAdmissions(ctx, rt, workspace)
 	root, err := NetworkStatePath()

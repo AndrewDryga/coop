@@ -3,7 +3,7 @@ name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
 sources: [internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
-updated: 2026-12-12
+updated: 2026-12-14
 ---
 
 ## Selection and policy
@@ -340,12 +340,20 @@ sibling. Resolve private state-root aliases before comparing control mounts (`/v
 scan and lease acquisition; absence means continue, other errors remain errors.
 
 Recovery is per workspace (`RecoverFilesystemAdmissions`, from a service start or stop), so custody
-on a workspace that is gone was out of reach: a host setup check's scratch folder, a deleted
-worktree. The daily sweep (`cli.reapTemp`) now asks with no workspace, which selects only records
-whose `Workspace` reports "no such file" (`filesystemWorkspaceGone`); a path it cannot check stays.
-The usual rules still apply: this host's supervisor, a free lease, a supervisor provably gone for a
-run or every consumer absent for services. A helper whose workspace exists is never that pass's,
-even with a dead supervisor. A `Pending` create proves nothing while Docker may still finish it, so
+of a workspace nobody launches in again was out of reach: a host setup check's scratch folder, a
+deleted worktree, a project last used before a Docker restart (26 stopped helpers, service and
+controller containers of three workspaces on 2026-12-14). The daily sweep (`cli.reapTemp`) asks
+with no workspace, which selects every record and judges each by its own proof: this host's
+supervisor and a free lease always; a run's supervisor provably gone (`supervisorProvablyDead`),
+whether its workspace exists or not. A service record's supervisor is the `coop up` that returned,
+so it proves nothing alone (`serviceCustodyUnused`): the record retires when every consumer is
+absent, or when every consumer left is stopped (created, exited, dead), its helper is absent or
+stopped, and its supervisor is provably gone or its `Workspace` reports "no such file"
+(`filesystemWorkspaceGone`; a path it cannot check counts as there). Closing then removes those
+stopped consumers, then the helper, then the record, and the controllers follow. A stopped
+service whose helper still runs stays: `coop up` reuses it (`reuseLockedServiceFilesystem` needs
+the same running helper). A running consumer keeps everything, and so does a live supervisor of a
+workspace that exists. A `Pending` create proves nothing while Docker may still finish it, so
 removal keeps reporting it until `unfinishedCreateSettle` after the record's last write
 (`pendingCreateSettled`), then treats the absence as a create that never landed. A create Docker
 refused (`runtime.DockerCreateLeftNothing`) clears `Pending` at once, so the failed launch removes
@@ -401,6 +409,10 @@ is its proof; a missing stop line on an offline or open run points here first.
 
 ## Changelog
 
+- 2026-12-14 — the daily pass judges every workspace's custody, and a service record whose
+  consumers are all stopped retires with them once its helper is stopped and its supervisor or
+  workspace is gone (task 2026-12-14-clear-filesystem-helpers-stuck-behind-stopped-se); checked
+  filesystem_recover.go, filesystem_services.go reuse, tempreap.go.
 - 2026-12-12 — The folder swap is an accepted, documented gap, and the launch rule that refuses a
   secret-named link leading outside the project stays (owner decision; task
   2026-12-11-stop-a-box-from-swapping-a-project-folder-for-a).

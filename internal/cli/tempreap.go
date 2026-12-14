@@ -136,8 +136,8 @@ func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 	// Hidden-files records and service approvals of checkouts gone for a month, and empty records.
 	_, _ = box.SweepGoneHiddenFiles(serviceLockSweepLimit, time.Now())
 	_, _ = box.SweepGoneServiceApprovals(serviceLockSweepLimit, time.Now())
-	// Filesystem helpers whose workspace is gone, which no later launch there would ever look for:
-	// a timed-out host setup check leaves one on its deleted scratch folder.
+	// Filesystem helpers of every workspace, which a launch only recovers in its own: a timed-out
+	// host setup check's deleted scratch folder, a project nobody opened since a Docker restart.
 	_, _ = recoverFilesystemAdmissions(ctx, rt, "")
 	// Agent homes of projects gone for 30 days; last, as removing one can take a while.
 	_, _ = box.SweepGoneProjectHomes(ctx, rt, cfg, time.Now())

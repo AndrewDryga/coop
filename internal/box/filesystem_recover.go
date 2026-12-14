@@ -147,12 +147,12 @@ func pendingCreateSettled(dir string) bool {
 }
 
 // RecoverFilesystemAdmissions retires only this host's provably orphaned
-// admissions. Service protection remains until every restartable consumer is
-// absent; a successful process exit alone never authorizes removing it.
+// admissions. Service protection remains until no consumer can run again
+// (serviceCustodyUnused); a successful process exit alone never authorizes removing it.
 //
-// A workspace selects its own admissions. An empty one selects what no workspace's recovery can
-// reach, the admissions whose workspace no longer exists: a host setup check's scratch folder, or a
-// deleted worktree. The helper of a workspace that still exists is never that pass's to touch.
+// A workspace selects its own admissions. An empty one, the daily pass, selects every workspace's,
+// each judged by its own proof: a workspace nobody returns to (a deleted worktree, a project last
+// used before a Docker restart) is otherwise never recovered.
 func RecoverFilesystemAdmissions(ctx context.Context, rt runtime.Runtime, workspace string) (int, error) {
 	return recoverFilesystem(ctx, rt, workspace, recoverFilesystemAdmissions)
 }
@@ -243,8 +243,11 @@ func recoverFilesystemAdmission(ctx context.Context, rt runtime.Runtime, dir str
 		return false, err
 	}
 	supervisor, _ := parseSupervisorLabel(record.Supervisor)
-	selected := workspace != "" && workspaceScope(workspace) == supervisor.scope || workspace == "" && filesystemWorkspaceGone(record.Workspace)
-	if !selected || supervisor.origin(host) != originHere || !record.Services && !supervisorProvablyDead(supervisor, host) {
+	if workspace != "" && workspaceScope(workspace) != supervisor.scope || supervisor.origin(host) != originHere {
+		return false, nil
+	}
+	dead := supervisorProvablyDead(supervisor, host)
+	if !record.Services && !dead {
 		return false, nil
 	}
 	// Recovery must start a release-owned cleanup helper to reconcile VM pins.
@@ -255,11 +258,8 @@ func recoverFilesystemAdmission(ctx context.Context, rt runtime.Runtime, dir str
 	}
 	defer docker.Close()
 	if record.Services {
-		for _, ref := range record.Consumers {
-			_, present, err := docker.InspectContainer(ctx, ref)
-			if err != nil || present {
-				return false, err
-			}
+		if retire, err := serviceCustodyUnused(ctx, docker, record, dead || filesystemWorkspaceGone(record.Workspace)); err != nil || !retire {
+			return false, err
 		}
 	}
 	a := &filesystemAdmission{docker: docker, dir: dir, record: record, lease: lease}
@@ -271,4 +271,48 @@ func recoverFilesystemAdmission(ctx context.Context, rt runtime.Runtime, dir str
 	}
 	err = a.closeContext(ctx)
 	return err == nil, err
+}
+
+// serviceCustodyUnused reports whether a service admission's custody may retire. A service record
+// outlives the process that started it (coop up returns), so its supervisor alone proves nothing.
+// It retires when every consumer is gone, or when every one left is stopped and nothing can start
+// it again under this admission: its helper no longer runs, so no coop up reuses it, and its
+// supervisor is provably gone or its workspace is (abandoned). Closing then removes those stopped
+// consumers. A running consumer or helper keeps everything.
+func serviceCustodyUnused(ctx context.Context, docker *runtime.Docker, record filesystemRecord, abandoned bool) (bool, error) {
+	stopped := false
+	for _, ref := range record.Consumers {
+		consumer, present, err := docker.InspectContainer(ctx, ref)
+		if err != nil {
+			return false, err
+		}
+		if !present {
+			continue
+		}
+		if !containerStopped(consumer) {
+			return false, nil
+		}
+		stopped = true
+	}
+	if !stopped {
+		return true, nil
+	}
+	if !abandoned {
+		return false, nil
+	}
+	helper, present, err := docker.InspectContainer(ctx, record.Helper)
+	if err != nil {
+		return false, err
+	}
+	return !present || containerStopped(helper), nil
+}
+
+// containerStopped reports whether a container can be running nothing: created and never started,
+// exited, or dead. Paused, restarting and removing count as in use.
+func containerStopped(c runtime.DockerContainer) bool {
+	switch c.State.Status {
+	case "created", "exited", "dead":
+		return !c.State.Running
+	}
+	return false
 }
