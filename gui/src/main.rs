@@ -3782,6 +3782,30 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             })
             .unwrap_or((false, false, None))
     };
+    // A project that kept its own AGENTS.md gets the offer to add Coop's instructions, and the
+    // change is among the files to read once the person asked for it.
+    let offer = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |s, _, _| {
+                let setup = s.setup.as_ref()?;
+                let plan = setup.plan.as_ref()?;
+                let change = plan.files().any(|c| c.path == "AGENTS.md" && c.changes);
+                Some((plan.instructions.as_ref()?.available, setup.choices.add_instructions, change, setup.open_file.clone()))
+            })
+            .ok()
+            .flatten()
+    };
+    stage(cx, "instructions");
+    let offered = offer(cx);
+    stage(cx, "instructions-added");
+    let asked = offer(cx);
+    send(cx, vec![]);
+    snap(cx, "setup-instructions-added");
+    check(
+        "a kept AGENTS.md gets the offer of Coop's instructions, and the change shows once asked for",
+        offered == Some((true, false, false, Some(".agent/claude/hooks/commit-gate.sh".into())))
+            && asked == Some((true, true, true, Some("AGENTS.md".into()))),
+    );
     // The setup task is filed for a project that got its first Coop files on this page, and
     // for no other: not before the files are written, and not for a project that had them.
     let files_task = |cx: &mut gpui::AsyncApp, written: bool| {

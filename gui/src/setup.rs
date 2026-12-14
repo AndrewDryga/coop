@@ -16,6 +16,8 @@ pub struct Choices {
     pub git_init: bool,
     /// Add the project's languages to .tool-versions, so the agents' box can build them.
     pub pin_tools: bool,
+    /// Add coop's instructions after the project's own text in its AGENTS.md.
+    pub add_instructions: bool,
 }
 
 impl Choices {
@@ -33,6 +35,9 @@ impl Choices {
         if self.pin_tools {
             out.push("--pin-tools".into());
         }
+        if self.add_instructions {
+            out.push("--add-instructions".into());
+        }
         out
     }
 }
@@ -47,6 +52,18 @@ pub struct Change {
     pub target: String,
     pub before: Option<String>,
     pub after: Option<String>,
+}
+
+/// Coop's instructions for agents, which a project's own AGENTS.md lacks.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Instructions {
+    /// Coop can add the section after the project's text. Otherwise `reason` says why not.
+    pub available: bool,
+    /// The plan adds it: AGENTS.md is among the plan's changes.
+    pub selected: bool,
+    pub reason: String,
+    /// The section, for a person who adds it by hand.
+    pub text: String,
 }
 
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -67,6 +84,8 @@ pub struct Plan {
     pub agents: Vec<String>,
     pub services_available: Vec<String>,
     pub services: Vec<String>,
+    /// Set while the project's own AGENTS.md lacks coop's instructions.
+    pub instructions: Option<Instructions>,
     /// Headline and detail of each thing coop kept as it was and what to do about it.
     pub notices: Vec<(String, String)>,
     pub changes: Vec<Change>,
@@ -148,6 +167,12 @@ pub fn parse_plan(v: &Value) -> Option<Plan> {
         agents: strings(&v["choices"]["agents"]["selected"]),
         services_available: strings(&v["choices"]["services"]["available"]),
         services: strings(&v["choices"]["services"]["selected"]),
+        instructions: Some(&v["choices"]["instructions"]).filter(|i| i.is_object()).map(|i| Instructions {
+            available: i["available"].as_bool().unwrap_or(false),
+            selected: i["selected"].as_bool().unwrap_or(false),
+            reason: text(&i["reason"]),
+            text: text(&i["text"]),
+        }),
         notices: v["notices"]
             .as_array()
             .map(|a| {
@@ -498,6 +523,21 @@ mod tests {
         })
     }
 
+    /// The offer is read only when coop sends it, with the reason it gives when it will not edit.
+    #[test]
+    fn the_offer_to_add_instructions_is_read_from_the_choices() {
+        assert_eq!(parse_plan(&sample()).unwrap().instructions, None);
+        let mut v = sample();
+        v["choices"]["instructions"] =
+            json!({"path": "AGENTS.md", "available": true, "selected": false, "option": "--add-instructions", "text": "<!-- start -->\n"});
+        let offer = parse_plan(&v).unwrap().instructions.unwrap();
+        assert_eq!((offer.available, offer.selected, offer.reason.as_str(), offer.text.as_str()), (true, false, "", "<!-- start -->\n"));
+        v["choices"]["instructions"] =
+            json!({"path": "AGENTS.md", "available": false, "selected": false, "reason": "AGENTS.md is a link.", "text": "t"});
+        let refused = parse_plan(&v).unwrap().instructions.unwrap();
+        assert_eq!((refused.available, refused.reason.as_str()), (false, "AGENTS.md is a link."));
+    }
+
     #[test]
     fn a_plan_is_read_with_its_changes_and_choices() {
         let plan = parse_plan(&sample()).unwrap();
@@ -590,8 +630,14 @@ mod tests {
     #[test]
     fn choices_become_the_options_coop_takes() {
         assert!(Choices::default().args().is_empty());
-        let c = Choices { agents: Some(vec!["claude".into(), "codex".into()]), services: vec!["postgres".into()], git_init: true, pin_tools: true };
-        assert_eq!(c.args(), ["--agents", "claude,codex", "--services", "postgres", "--git-init", "--pin-tools"]);
+        let c = Choices {
+            agents: Some(vec!["claude".into(), "codex".into()]),
+            services: vec!["postgres".into()],
+            git_init: true,
+            pin_tools: true,
+            add_instructions: true,
+        };
+        assert_eq!(c.args(), ["--agents", "claude,codex", "--services", "postgres", "--git-init", "--pin-tools", "--add-instructions"]);
         // An empty agent list is left to coop, which refuses an empty --agents value.
         assert!(Choices { agents: Some(Vec::new()), ..Default::default() }.args().is_empty());
     }

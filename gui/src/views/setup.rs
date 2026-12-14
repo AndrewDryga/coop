@@ -401,6 +401,32 @@ fn tools_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     Some(row(Mark::Todo, title, detail, vec![add.into_any_element()]))
 }
 
+/// Coop's offer to add its instructions to an AGENTS.md the project already had. Nothing is
+/// written by the press: the change joins the files to look at and write. `None` when the file
+/// is coop's own or already has the section.
+fn instructions_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
+    let offer = s.plan.as_ref()?.instructions.as_ref()?;
+    let lacks = "Agents read AGENTS.md first. Yours does not tell them about the task queue and one commit per task.";
+    if s.choices.add_instructions || offer.selected {
+        let detail = "A marked section goes after your own text when the files are written. Your text stays as it is.";
+        let undo = button("setup-keep-instructions", "Leave AGENTS.md as it is", false)
+            .on_click(cx.listener(|this, _, _, cx| this.setup_add_instructions(false, cx)));
+        return Some(row(Mark::Todo, "Coop's instructions will be added to AGENTS.md", detail, vec![undo.into_any_element()]));
+    }
+    if !offer.available {
+        let detail = format!("{lacks} {}", offer.reason);
+        let copy = button("setup-copy-instructions", "Copy the section", false)
+            .tooltip(tip("Copies Coop's instructions, to paste into AGENTS.md yourself."))
+            .on_click(cx.listener(|this, _, _, cx| this.copy_setup_instructions(cx)));
+        return Some(row(Mark::Problem, "Your AGENTS.md lacks Coop's instructions", detail, vec![copy.into_any_element()]));
+    }
+    let detail = format!("{lacks} Coop can add a marked section after your own text, which stays as it is.");
+    let add = button("setup-add-instructions", "Show the change", false)
+        .tooltip(tip("Adds the section to the files below, where you can read it before anything is written."))
+        .on_click(cx.listener(|this, _, _, cx| this.setup_add_instructions(true, cx)));
+    Some(row(Mark::Todo, "Your AGENTS.md lacks Coop's instructions", detail, vec![add.into_any_element()]))
+}
+
 /// Coop's own box image, which this page builds by itself on a Mac that has none. A sign-in runs
 /// in it, so its line is above the sign-in's. `None` when the Mac had the image already.
 fn image_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
@@ -642,6 +668,8 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                 plan.notices
                     .iter()
                     .filter(|(title, _)| !title.starts_with("Agents cannot build"))
+                    // The offer for the kept AGENTS.md has its own line there too, with a button.
+                    .filter(|(title, _)| !(plan.instructions.is_some() && title == "Coop kept your AGENTS.md"))
                     .map(|(title, detail)| notice(Tone::Warn, title.clone(), detail.clone())),
             )
             .child(panel().h(px(380.)).overflow_hidden().flex().child(list).child(div().flex_1().min_w_0().h_full().child(content))),
@@ -862,6 +890,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .child(divider())
                 .child(files_row(s, cx))
                 .children(tools_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
+                .children(instructions_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .child(divider())
                 .child(sandbox_row(s, w, cx)),
         )
