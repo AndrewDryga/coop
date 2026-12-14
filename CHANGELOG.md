@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- When the container runtime is slow to list a project's containers, as it can be for a moment after the Mac wakes, the desktop app says so in a sentence. Before, it showed `containers: context deadline exceeded`.
 - The desktop app's Homebrew cask is `coop-app`: `brew install --cask protectoratehq/tap/coop-app`. The old name, `co-op`, still works. `brew install protectoratehq/tap/coop` installs only `coop`, on macOS or Linux, with its man page and Bash and Zsh completions. Install one of the two: both link `coop` into Homebrew's `bin`.
 - `coop update` leaves a `coop` that Homebrew installed as it is, says to run `brew upgrade coop`, and still rebuilds the box image. The daily update notice skips it, as it skips the desktop app's `coop`. `coop update --check` says `Run brew upgrade coop to update Coop.` for it, and `Update the app to update Coop.` for the desktop app's `coop`. Before, it offered `coop update` for the desktop app's `coop`, which `coop update` does not replace.
 - The Zsh completion that releases ship as `completions/_coop` completes on the first Tab when Zsh loads it from `fpath`, as Homebrew installs it. Before, the first Tab completed nothing. Sourcing it from `~/.zshrc` works as before.

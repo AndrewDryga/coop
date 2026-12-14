@@ -253,6 +253,19 @@ fn plain_notes(notes: &[(&'static str, String)]) -> (bool, Vec<String>) {
     (down, notes.iter().filter(|(source, _)| !(down && matches!(*source, "docker" | "stats"))).map(|n| n.1.clone()).collect())
 }
 
+/// One of coop's status problems as a sentence. coop names the part it could not read and
+/// gives the error as it got it, such as `containers: context deadline exceeded`.
+fn plain_problem(project: &str, problem: &str) -> String {
+    match problem.split_once(": ") {
+        // The runtime answers slowly for a moment after the Mac wakes. The next read clears it.
+        Some(("containers", why)) if why.contains("deadline exceeded") => {
+            format!("{project} · The container runtime took too long to list this project's containers. Coop asks again by itself.")
+        }
+        Some(("containers", why)) => format!("{project} · Coop could not list this project's containers: {why}"),
+        _ => format!("{project} · {problem}"),
+    }
+}
+
 struct Live {
     shared: Arc<Shared>,
     parts: Mutex<Parts>,
@@ -427,7 +440,7 @@ fn publish(parts: &Parts, w: &mut World) {
     for p in &parts.projects {
         // coop's own container listing fails for the same reason, with Docker's words.
         let said = p.project.status_problems.iter().filter(|problem| !(w.runtime_down && problem.starts_with("containers:")));
-        w.notes.extend(said.map(|problem| format!("{} · {problem}", p.project.name)));
+        w.notes.extend(said.map(|problem| plain_problem(&p.project.name, problem)));
         if p.history_stale {
             w.notes.push(format!("{} · Git history unavailable. Showing the last successful read.", p.project.name));
         }
@@ -3649,6 +3662,15 @@ pub fn round_diff(dir: &str, since: &str, fork: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slow_container_listing_is_said_in_a_sentence() {
+        let slow = plain_problem("coop", "containers: context deadline exceeded");
+        assert_eq!(slow, "coop · The container runtime took too long to list this project's containers. Coop asks again by itself.");
+        let other = plain_problem("coop", "containers: permission denied");
+        assert_eq!(other, "coop · Coop could not list this project's containers: permission denied");
+        assert_eq!(plain_problem("coop", "tasks: unreadable"), "coop · tasks: unreadable");
+    }
 
     #[test]
     fn a_first_launch_is_one_with_no_folder_to_show() {
