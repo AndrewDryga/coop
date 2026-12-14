@@ -147,8 +147,13 @@ diff mask on each compare, and `thumbnail` dates a reused picture as used. A thr
 `<FNV-1a of the project folder>-<task id>.json`; the saved status files give each project's folder
 and queue roots, so a project with no saved status, or a queue that cannot be read, keeps its
 conversations. A project's own and a fork's conversation files are never removed.
+The same sweep removes a file in a known project's `.agent/tmp/attachments` older than 7 days whose
+name appears in no thread file and not in `drafts.json`, searched as written and as unescaped JSON
+strings. When any of those exists but cannot be read, it removes no attachment. A fork's folder is
+left to its checkout.
 
 ## Changelog
+- 2026-12-14 — the unused-attachment cleanup and its fail-closed read of conversations and drafts.
 - 2026-12-14 — the daily cache and thread cleanup, and what it keeps.
 - 2026-12-14 — release lines: the tag reader, the per-pair counts, and the merged header labels.
 - 2026-12-14 — fork commits: the per-fork reader cached by HEAD and base, the patch-id match with main, and the dashed ring.

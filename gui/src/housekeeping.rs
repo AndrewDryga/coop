@@ -1,5 +1,6 @@
-//! Once a day the window removes what its own caches and saved conversations no longer need.
-//! It removes only regular files, never follows a link, and leaves anything it cannot read.
+//! Once a day the window removes what its own caches, saved conversations and message
+//! attachments no longer need. It removes only regular files, never follows a link, and leaves
+//! anything it cannot read.
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,9 +9,12 @@ use std::time::{Duration, SystemTime};
 const DAY: Duration = Duration::from_secs(86_400);
 /// How long a cached file may go unused before it is removed.
 const UNUSED: Duration = Duration::from_secs(30 * 86_400);
+/// How old a message attachment nothing names any more must be before it is removed.
+const ATTACHED: Duration = Duration::from_secs(7 * 86_400);
 
-/// At most once a day, on a thread of its own, sweeps `~/.cache/coop-gui` and the saved
-/// conversations in `~/.local/state/coop-gui/threads`, where the window writes them.
+/// At most once a day, on a thread of its own, sweeps `~/.cache/coop-gui`, the saved
+/// conversations in `~/.local/state/coop-gui/threads`, where the window writes them, and each
+/// known project's `.agent/tmp/attachments`.
 pub fn daily() {
     let home = std::env::var("HOME").unwrap_or_default();
     if home.is_empty() {
@@ -18,6 +22,7 @@ pub fn daily() {
     }
     let cache = PathBuf::from(&home).join(".cache/coop-gui");
     let threads = PathBuf::from(&home).join(".local/state/coop-gui/threads");
+    let drafts = crate::live::state_dir().join("drafts.json");
     std::thread::spawn(move || {
         let stamp = cache.join("housekeeping");
         let now = SystemTime::now();
@@ -28,19 +33,21 @@ pub fn daily() {
         if fs::create_dir_all(&cache).and_then(|_| fs::write(&stamp, "")).is_err() {
             return;
         }
-        sweep(&cache, &threads, now);
+        sweep(&cache, &threads, &drafts, now);
     });
 }
 
 /// Removes files in `diff`, `thumbs` and `run` unused for 30 days, status files whose project
-/// is gone or that were unused for 30 days, and thread files whose task folder is in none of
-/// its project's queues.
-fn sweep(cache: &Path, threads: &Path, now: SystemTime) {
+/// is gone or that were unused for 30 days, thread files whose task folder is in none of its
+/// project's queues, and then the attachments no remaining conversation or draft names.
+fn sweep(cache: &Path, threads: &Path, drafts: &Path, now: SystemTime) {
     for name in ["diff", "thumbs", "run"] {
         remove_unused(&cache.join(name), now, 2);
     }
     let projects = statuses(&cache.join("status"), now);
     remove_finished_threads(threads, &projects);
+    let folders: Vec<&String> = projects.values().map(|p| &p.0).collect();
+    remove_unmentioned_attachments(&folders, threads, drafts, now);
 }
 
 fn modified(path: &Path) -> Option<SystemTime> {
@@ -73,9 +80,9 @@ fn remove_unused(dir: &Path, now: SystemTime, depth: usize) {
 }
 
 /// Removes the saved project states whose project is gone or that were not written for 30
-/// days. The projects that still exist, by the hash their thread files carry, with the roots
-/// of their queues.
-fn statuses(dir: &Path, now: SystemTime) -> HashMap<String, Vec<PathBuf>> {
+/// days. The projects that still exist, by the hash their thread files carry: their folder and
+/// the roots of their queues.
+fn statuses(dir: &Path, now: SystemTime) -> HashMap<String, (String, Vec<PathBuf>)> {
     let mut projects = HashMap::new();
     let Ok(entries) = fs::read_dir(dir) else { return projects };
     for entry in entries.flatten() {
@@ -91,7 +98,7 @@ fn statuses(dir: &Path, now: SystemTime) -> HashMap<String, Vec<PathBuf>> {
         }
         if let (Some(project), Some(v), false) = (project, &saved, gone) {
             let roots = v["queues"].as_array().into_iter().flatten().filter_map(|q| q["root"].as_str()).map(PathBuf::from);
-            projects.insert(format!("{:016x}", project_hash(project)), roots.collect());
+            projects.insert(format!("{:016x}", project_hash(project)), (project.to_string(), roots.collect()));
         }
     }
     projects
@@ -107,7 +114,7 @@ fn project_hash(dir: &str) -> u64 {
 /// folder of its project's queues: not in todo, in progress, blocked, done or the backlog. A
 /// project's own conversation and a fork's stay, and so does every file of a project whose
 /// queues cannot all be read.
-fn remove_finished_threads(dir: &Path, projects: &HashMap<String, Vec<PathBuf>>) {
+fn remove_finished_threads(dir: &Path, projects: &HashMap<String, (String, Vec<PathBuf>)>) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         if !entry.file_type().is_ok_and(|k| k.is_file()) {
@@ -118,7 +125,7 @@ fn remove_finished_threads(dir: &Path, projects: &HashMap<String, Vec<PathBuf>>)
         if id == "project" || id.starts_with("fork-") || id.is_empty() {
             continue;
         }
-        let Some(roots) = projects.get(hash).filter(|r| !r.is_empty()) else { continue };
+        let Some((_, roots)) = projects.get(hash).filter(|p| !p.1.is_empty()) else { continue };
         // Each queue's folders, as they are now. A queue that cannot be read keeps everything.
         let Some(folders) = roots.iter().map(|root| folders_of(root)).collect::<Option<Vec<_>>>() else { continue };
         if !folders.iter().flatten().any(|state| state.join(id).symlink_metadata().is_ok()) {
@@ -131,6 +138,69 @@ fn remove_finished_threads(dir: &Path, projects: &HashMap<String, Vec<PathBuf>>)
 fn folders_of(root: &Path) -> Option<Vec<PathBuf>> {
     let entries = fs::read_dir(root).ok()?;
     Some(entries.flatten().filter(|e| e.file_type().is_ok_and(|k| k.is_dir())).map(|e| e.path()).collect())
+}
+
+/// Removes the files in each project's `.agent/tmp/attachments` older than 7 days whose name no
+/// saved conversation or draft holds. A fork's folder goes with its checkout and is not swept.
+/// Nothing is removed when a conversation or the drafts cannot be read.
+fn remove_unmentioned_attachments(projects: &[&String], threads: &Path, drafts: &Path, now: SystemTime) {
+    let mut said = String::new();
+    if !mentions(drafts, &mut said, 0) || !mentions(threads, &mut said, 6) {
+        return;
+    }
+    for project in projects {
+        // Each folder on the way must be a real one, so a link cannot point the sweep elsewhere.
+        let mut folder = PathBuf::from(project);
+        let real = [".agent", "tmp", "attachments"].iter().all(|part| {
+            folder.push(part);
+            folder.symlink_metadata().is_ok_and(|m| m.is_dir())
+        });
+        let Some(entries) = real.then(|| fs::read_dir(&folder).ok()).flatten() else { continue };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let at = entry.metadata().ok().and_then(|m| m.modified().ok());
+            let old = at.is_some_and(|at| now.duration_since(at).is_ok_and(|d| d > ATTACHED));
+            if entry.file_type().is_ok_and(|k| k.is_file()) && old && !said.contains(&name) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+/// Adds the text of a saved file, or of every file in a folder and its real subfolders `depth`
+/// levels down, to `said`: as written, and each JSON string unescaped. False when something
+/// that exists cannot be read.
+fn mentions(path: &Path, said: &mut String, depth: usize) -> bool {
+    let meta = match path.symlink_metadata() {
+        Ok(meta) => meta,
+        // Nothing saved yet is nothing to keep.
+        Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
+    };
+    if meta.is_dir() && depth > 0 {
+        let Ok(entries) = fs::read_dir(path) else { return false };
+        return entries.into_iter().all(|e| e.is_ok_and(|e| mentions(&e.path(), said, depth - 1)));
+    }
+    if !meta.is_file() {
+        return true;
+    }
+    let Ok(bytes) = fs::read(path) else { return false };
+    said.push_str(&String::from_utf8_lossy(&bytes));
+    if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+        strings(&v, said);
+    }
+    true
+}
+
+fn strings(v: &serde_json::Value, said: &mut String) {
+    match v {
+        serde_json::Value::String(s) => {
+            said.push('\n');
+            said.push_str(s);
+        }
+        serde_json::Value::Array(items) => items.iter().for_each(|i| strings(i, said)),
+        serde_json::Value::Object(map) => map.values().for_each(|i| strings(i, said)),
+        _ => {}
+    }
 }
 
 #[cfg(test)]
@@ -172,7 +242,7 @@ mod tests {
         file(&root.join("elsewhere/kept.png"), "", 90, now);
         std::os::unix::fs::symlink(root.join("elsewhere"), cache.join("thumbs/link")).unwrap();
         std::os::unix::fs::symlink(root.join("elsewhere/kept.png"), cache.join("diff/link.png")).unwrap();
-        sweep(&cache, &root.join("threads"), now);
+        sweep(&cache, &root.join("threads"), &root.join("drafts.json"), now);
         let there = |p: &str| cache.join(p).symlink_metadata().is_ok();
         assert!(!there("diff/old.png") && there("diff/new.png"));
         assert!(!there("run/merge-1-1.log") && there("run/coop-2.command"));
@@ -192,9 +262,59 @@ mod tests {
         file(&cache.join("status/2.json"), &saved(&root.join("gone")), 1, now);
         file(&cache.join("status/3.json"), &saved(&project), 31, now);
         file(&cache.join("status/projects.txt"), "", 60, now);
-        sweep(&cache, &root.join("threads"), now);
+        sweep(&cache, &root.join("threads"), &root.join("drafts.json"), now);
         let there = |p: &str| cache.join("status").join(p).exists();
         assert!(there("1.json") && !there("2.json") && !there("3.json") && there("projects.txt"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The names in a folder, sorted.
+    fn listing(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn an_attachment_goes_a_week_after_no_conversation_or_draft_names_it() {
+        let root = scratch("attachments");
+        let (cache, threads, drafts, now) = (root.join("cache"), root.join("threads"), root.join("drafts.json"), SystemTime::now());
+        let project = root.join("project");
+        let folder = project.join(".agent/tmp/attachments");
+        let text = format!(r#"{{"project":"{}","queues":[]}}"#, project.display());
+        file(&cache.join("status/a.json"), &text, 1, now);
+        // A name JSON has to escape is still found.
+        let drafted = "drafted \"one\".png";
+        file(&folder.join("named.png"), "", 10, now);
+        file(&folder.join(drafted), "", 10, now);
+        file(&folder.join("unnamed.png"), "", 10, now);
+        file(&folder.join("today.png"), "", 0, now);
+        // Outside the attachments folder nothing is touched, and a link is never removed.
+        file(&project.join(".agent/tmp/other.png"), "", 30, now);
+        std::os::unix::fs::symlink(project.join(".agent/tmp/other.png"), folder.join("link.png")).unwrap();
+        let said = "Look at [@named.png](.agent/tmp/attachments/named.png)";
+        file(&threads.join("00000000000000aa-project.json"), &serde_json::json!({"items": [said]}).to_string(), 0, now);
+        let draft = serde_json::json!({"drafts": [{"files": [[drafted, folder.join(drafted)]]}]});
+        file(&drafts, &draft.to_string(), 0, now);
+        let before = listing(&folder);
+        sweep(&cache, &threads, &drafts, now);
+        let after = listing(&folder);
+        println!("before: {before:?}\nafter:  {after:?}");
+        assert_eq!(before, [drafted, "link.png", "named.png", "today.png", "unnamed.png"]);
+        assert_eq!(after, [drafted, "link.png", "named.png", "today.png"]);
+        assert!(project.join(".agent/tmp/other.png").is_file());
+        // A conversation that cannot be read keeps every attachment.
+        file(&folder.join("unnamed.png"), "", 10, now);
+        fs::remove_file(&drafts).unwrap();
+        fs::create_dir_all(threads.join("nested")).unwrap();
+        fs::write(threads.join("nested/a.json"), "{}").unwrap();
+        fs::set_permissions(threads.join("nested/a.json"), std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+        sweep(&cache, &threads, &drafts, now);
+        assert!(folder.join("unnamed.png").is_file() && folder.join(drafted).is_file());
+        // Once it can be read, what nothing names goes, now the draft that named one is gone too.
+        fs::remove_file(threads.join("nested/a.json")).unwrap();
+        sweep(&cache, &threads, &drafts, now);
+        assert_eq!(listing(&folder), ["link.png", "named.png", "today.png"]);
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -217,7 +337,7 @@ mod tests {
         }
         // A project the window has no saved state for keeps its conversations.
         file(&threads.join("00000000000000ff-2026-12-04-unknown.json"), "{}", 0, now);
-        sweep(&cache, &threads, now);
+        sweep(&cache, &threads, &root.join("drafts.json"), now);
         let there = |name: &str| threads.join(name).exists();
         assert!(there(&format!("{hash}-2026-12-01-done.json")) && there(&format!("{hash}-2026-12-02-idea.json")));
         assert!(!there(&format!("{hash}-2026-12-03-removed.json")));
@@ -226,7 +346,7 @@ mod tests {
         // A queue that cannot be read removes nothing.
         file(&threads.join(format!("{hash}-2026-12-05-later.json")), "{}", 0, now);
         fs::rename(&queue, project.join(".agent/moved")).unwrap();
-        sweep(&cache, &threads, now);
+        sweep(&cache, &threads, &root.join("drafts.json"), now);
         assert!(there(&format!("{hash}-2026-12-05-later.json")));
         let _ = fs::remove_dir_all(&root);
     }

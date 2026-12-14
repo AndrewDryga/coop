@@ -3987,9 +3987,10 @@ impl Shell {
         Some(format!("The task moved. Its folder is now {now}. Read it there from now on."))
     }
 
-    /// Sends what is typed under the open task to its agent.
-    /// The folder of the open task that holds what goes out with a message. coop removes it
-    /// when the task is done.
+    /// The checkout and the folder that hold what goes out with a message. A task's is its
+    /// tmp/attachments, which coop removes when the task is done. The project conversation's is
+    /// the project's .agent/tmp/attachments, where the window's daily cleanup removes a file older
+    /// than a week that no saved conversation or draft names. A fork's goes with its checkout.
     fn message_folder(&self, to: u8) -> Option<(String, String)> {
         // A task can be handed over to its fork agent. Use the checkout reported
         // by Coop, including a fork whose location differs from the usual sibling.

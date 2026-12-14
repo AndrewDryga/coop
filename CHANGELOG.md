@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **The desktop app removes unused message attachments.** Files attached to a project conversation are removed once they are a week old and no saved conversation or draft names them.
 - **The desktop app cleans its own caches.** Once a day it removes cache files unused for 30 days, saved status of projects that are gone, and conversations of tasks that no longer exist.
 - **The desktop timeline marks each release.** A line at each release tag runs through its project's rows, labelled in the project's header row; close releases share one label, and its tooltip gives each tag's date and time and its commits and tasks since the previous release.
 - **Coop removes task-lease records of deleted repositories.** Once a day, the task-lease records of task queues whose repository has been deleted are removed.
