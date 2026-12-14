@@ -1897,6 +1897,8 @@ pub struct World {
     pub demo: bool,
     pub version: String,
     pub projects: Vec<Project>,
+    /// The folders of projects past the number the list follows, which a person can add to it.
+    pub more_projects: Vec<String>,
     pub runs: Vec<Run>,
     pub needs: Vec<Need>,
     pub net: Net,

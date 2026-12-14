@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **The desktop app no longer hides projects past 40.** Projects you added and projects with a box running always appear, recently used ones come next, and the rest are listed under "N more projects" at the foot of the sidebar, where a click adds one.
 - **The desktop app stays light while boxes run.** It rebuilds its project data only when a project changes, not on every network or container update, so many live boxes no longer slow the window.
 - **A console line with no end no longer slows the desktop app.** Output with no newline is kept to its last 16 KB, marked where it was cut.
 - **A `--task` run whose task waits for the host says so.** When the worker hands a requested task to a host session, `coop loop --task` now closes with "Waiting for a host session", the task file and its `coop tasks resume` command, instead of "None of the requested tasks could start". It exits 1, like any run that ends on a host wait.

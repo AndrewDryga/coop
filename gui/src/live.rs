@@ -14,6 +14,8 @@ use serde_json::Value;
 
 use crate::model::*;
 
+/// How many projects the list follows. Each one has a reader of its own that runs git now and
+/// then, and coop lists every folder it ever ran in. The rest are listed apart, to be added.
 const MAX_PROJECTS: usize = 40;
 
 // ---- running commands ----
@@ -236,6 +238,8 @@ struct Parts {
     /// The projects coop lists: every one it was run in on this Mac.
     known_paths: Vec<String>,
     projects: Vec<ProjectPart>,
+    /// The folders past the number of projects the list follows, the one used last first.
+    more_projects: Vec<String>,
     provider_rules: Vec<Rule>,
     providers: Vec<Provider>,
     total: Option<String>,
@@ -433,6 +437,7 @@ fn build_projects(parts: &mut Parts, w: &mut World, now: SystemTime) -> Built {
             project
         })
         .collect();
+    w.more_projects = parts.more_projects.clone();
     let needs = project_needs(parts);
 
     // What shipped: commits that name the task they close.
@@ -1991,6 +1996,37 @@ fn project_name(path: &str) -> String {
     Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string())
 }
 
+/// The projects the list follows, and the ones past `MAX_PROJECTS` it leaves out, from the ones
+/// coop was run in (the one used last first) and the ones added by hand. Every project added by
+/// hand and every one with a box running is followed. The others go by when coop last ran in
+/// them, so a new one is not the one left out. Two folders with one name would be told apart
+/// nowhere: the one first in the saved order is kept, the same one after every start.
+fn pick_projects(
+    known: &[String],
+    added: &[String],
+    running: &[String],
+    hidden: &[String],
+    order: &[String],
+    exists: impl Fn(&str) -> bool,
+) -> (Vec<String>, Vec<String>) {
+    let place: HashMap<&str, usize> = order.iter().enumerate().map(|(i, o)| (o.as_str(), i)).collect();
+    let mut candidates: Vec<&String> = known.iter().chain(added).collect();
+    candidates.sort_by_key(|c| place.get(c.as_str()).copied().unwrap_or(usize::MAX));
+    let mut names = HashSet::new();
+    let mut all: Vec<&String> = Vec::new();
+    for path in candidates {
+        if !hidden.contains(path) && exists(path) && names.insert(project_name(path)) {
+            all.push(path);
+        }
+    }
+    let used: HashMap<&str, usize> = known.iter().enumerate().map(|(i, k)| (k.as_str(), i)).collect();
+    let always: HashSet<&str> = added.iter().chain(running).map(String::as_str).collect();
+    all.sort_by_key(|p| (!always.contains(p.as_str()), used.get(p.as_str()).copied().unwrap_or(usize::MAX)));
+    let kept = MAX_PROJECTS.max(all.iter().filter(|p| always.contains(p.as_str())).count()).min(all.len());
+    let more = all.split_off(kept);
+    (all.into_iter().cloned().collect(), more.into_iter().cloned().collect())
+}
+
 fn projects_loop(live: Arc<Live>) {
     let mut provider_asked: Option<Instant> = None;
     let mut watching = HashMap::<String, Arc<AtomicBool>>::new();
@@ -2021,28 +2057,18 @@ fn projects_loop(live: Arc<Live>) {
             }
         }
         // Agree on the project list: the paths given, or the ones coop ran in lately.
-        let wanted: Vec<String> = {
+        let (wanted, more): (Vec<String>, Vec<String>) = {
             let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
             if parts.fixed_paths.is_empty() {
-                // The ones coop was run in, then the ones added by hand. Two folders with
-                // one name would be told apart nowhere: the first is kept.
                 let (added, hidden) = chosen();
                 let order = order();
-                // coop lists the project used last first, so the saved order decides which of two
-                // folders with one name is kept: the same one after every start.
-                let mut candidates: Vec<&String> = parts.known_paths.iter().chain(added.iter()).collect();
-                candidates.sort_by_key(|c| order.iter().position(|o| o == *c).unwrap_or(usize::MAX));
-                let mut wanted: Vec<String> = Vec::new();
-                for path in candidates {
-                    // A folder that is gone, such as a worktree that was removed, is not listed.
-                    if wanted.len() < MAX_PROJECTS
-                        && !hidden.contains(path)
-                        && Path::new(path).is_dir()
-                        && !wanted.iter().any(|w| project_name(w) == project_name(path))
-                    {
-                        wanted.push(path.clone());
-                    }
-                }
+                // A folder that is gone, such as a worktree that was removed, is not listed.
+                // A project with a box running is followed, so its box and what waits in it show.
+                let mut running: Vec<String> =
+                    parts.runs.iter().filter(|r| r.live).filter_map(|r| parts.run_paths.get(&r.id)).cloned().collect();
+                running.extend(parts.projects.iter().filter(|p| !p.running.is_empty()).map(|p| p.project.path.clone()));
+                let (mut wanted, more) =
+                    pick_projects(&parts.known_paths, &added, &running, &hidden, &order, |p| Path::new(p).is_dir());
                 // The order the list was dragged into. A project it does not name is new and
                 // goes first; the order is then saved with it, so it stays where it first showed.
                 wanted.sort_by_key(|w| order.iter().position(|o| o == w).map_or(0, |i| i + 1));
@@ -2051,15 +2077,19 @@ fn projects_loop(live: Arc<Live>) {
                     kept.extend(order.iter().filter(|o| !wanted.contains(o)).cloned());
                     save_order(kept);
                 }
-                wanted
+                (wanted, more)
             } else {
-                parts.fixed_paths.clone()
+                (parts.fixed_paths.clone(), Vec::new())
             }
         };
         // Nearly always the list shown already, which is then not rebuilt.
-        let same = live.parts.lock().unwrap_or_else(|e| e.into_inner()).projects.iter().map(|p| &p.project.path).eq(wanted.iter());
+        let same = {
+            let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
+            parts.more_projects == more && parts.projects.iter().map(|p| &p.project.path).eq(wanted.iter())
+        };
         if !same {
             live.update(|parts| {
+                parts.more_projects = more;
                 parts.projects.retain(|p| wanted.contains(&p.project.path));
                 for path in &wanted {
                     if !parts.projects.iter().any(|p| &p.project.path == path) {
@@ -3884,6 +3914,16 @@ fn read_once(live: &Live, path: &str) {
     }
 }
 
+/// Puts a project coop names into the list of the ones it ran in. The first listing is in coop's
+/// order, the one used last first. A project that joins later was used just now: it goes first.
+fn joined(seen: &mut Vec<String>, path: String, later: bool) {
+    if later {
+        seen.insert(0, path);
+    } else {
+        seen.push(path);
+    }
+}
+
 /// Follows every project coop was run in through one `coop status --watch --all-projects`:
 /// each line is one project's state, printed when that project changed. The projects it names
 /// are the window's list.
@@ -3902,7 +3942,7 @@ fn follow_all(live: Arc<Live>) {
             .spawn();
         if let Ok(mut child) = child {
             // The first lines are every project, the one used last first; later ones join.
-            let mut seen: Vec<String> = Vec::new();
+            let (mut seen, started) = (Vec::new(), Instant::now());
             if let Some(out) = child.stdout.take() {
                 for line in BufReader::new(out).lines().map_while(Result::ok) {
                     let Ok(doc) = serde_json::from_str::<Value>(&line) else { continue };
@@ -3912,7 +3952,7 @@ fn follow_all(live: Arc<Live>) {
                     }
                     // Discovery starts a watcher which immediately consumes the cache.
                     if !seen.contains(&path) {
-                        seen.push(path.clone());
+                        joined(&mut seen, path.clone(), started.elapsed() > Duration::from_secs(10));
                         let known = seen.clone();
                         let _ = std::fs::write(&list, known.join("\n"));
                         live.update(|parts| {
@@ -5273,6 +5313,40 @@ mod tests {
         parts.built.as_mut().unwrap().until = Some(now);
         publish(&mut parts, &mut w);
         assert_eq!(w.shipped.len(), 7999);
+    }
+
+    #[test]
+    fn projects_past_the_limit_are_listed_and_new_ones_are_kept() {
+        // coop lists 45 projects, the one used last first. The saved order names the 40 oldest,
+        // and one more was added by hand.
+        let known: Vec<String> = (0..45).map(|i| format!("/p/{i}")).collect();
+        let order: Vec<String> = known[5..].to_vec();
+        let added = vec!["/mine/added".to_string()];
+        let (shown, more) = pick_projects(&known, &added, &[], &[], &order, |_| true);
+        assert_eq!(shown.len(), MAX_PROJECTS);
+        assert!(shown.contains(&added[0]) && shown.contains(&known[0]));
+        assert_eq!(more, known[39..]);
+        // One with a box running is followed whatever its place, and so is one that coop named
+        // after the first listing: it joins coop's list at the front.
+        let running = vec![known[44].clone()];
+        let (shown, more) = pick_projects(&known, &added, &running, &[], &order, |_| true);
+        assert!(shown.contains(&known[44]) && !more.contains(&known[44]) && more.len() == 6);
+        let mut seen = known.clone();
+        joined(&mut seen, "/p/new".into(), true);
+        let (shown, _) = pick_projects(&seen, &added, &[], &[], &order, |_| true);
+        assert!(shown.contains(&"/p/new".to_string()));
+        joined(&mut seen, "/p/late".into(), false);
+        assert_eq!(seen.last().map(String::as_str), Some("/p/late"));
+        // A hidden folder, one that is gone and a second folder of one name are in neither list.
+        let hidden = vec![known[0].clone()];
+        let twin = vec!["/q/7".to_string()];
+        let (shown, more) = pick_projects(&known, &twin, &[], &hidden, &order, |p| p != "/p/1");
+        let both: Vec<&String> = shown.iter().chain(&more).collect();
+        assert_eq!(both.len(), 43);
+        assert!(!both.contains(&&known[0]) && !both.contains(&&known[1]) && !both.contains(&&twin[0]));
+        // Every project added by hand is followed, past the limit too.
+        let (shown, more) = pick_projects(&[], &known, &[], &[], &order, |_| true);
+        assert_eq!((shown.len(), more.len()), (45, 0));
     }
 
     #[test]

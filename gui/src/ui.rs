@@ -477,6 +477,8 @@ pub struct Shell {
     pub staged_bare: bool,
     /// A project was opened in this window, so the welcome page is behind it for good.
     pub opened_project: bool,
+    /// The rail lists the projects past the number it follows.
+    pub more_projects_open: bool,
     /// The folder being read before its setup page or project opens.
     pub opening: Option<String>,
     pub page: Page,
@@ -1261,6 +1263,7 @@ impl Shell {
             visiting_demo: false,
             staged_bare: false,
             opened_project: false,
+            more_projects_open: false,
             opening: None,
             page,
             scope: Scope::default(),
@@ -8944,6 +8947,16 @@ impl Shell {
         cx.notify();
     }
 
+    /// Puts a project the list did not follow on it, as one added by hand, so it stays.
+    pub fn show_project(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo {
+            return self.say("Simulated: the list of projects stays as it is", cx);
+        }
+        live::add_project(path);
+        self.live.poke.store(true, Ordering::Relaxed);
+        self.say(format!("Added {} to the list", path.rsplit('/').next().unwrap_or(path)), cx);
+    }
+
     pub fn remove_project(&mut self, name: &str, cx: &mut Context<Self>) {
         if self.mode == Mode::Demo {
             return self.say("Simulated: the list of projects stays as it is", cx);
@@ -10537,6 +10550,54 @@ impl Shell {
                                     })),
                             )
                         })
+                        .into_any_element(),
+                );
+            }
+        }
+        // The projects past the number the list follows: one row that opens them, and a click on
+        // one puts it on the list for good.
+        if !w.more_projects.is_empty() {
+            let (open, n) = (self.more_projects_open, w.more_projects.len());
+            tree.push(
+                interactive(row(false).id("more-projects"))
+                    .h(px(30.))
+                    .mt(px(2.))
+                    .tooltip(tip("Projects coop has run in that this list does not follow. Click one to add it."))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.more_projects_open = !this.more_projects_open;
+                        cx.notify();
+                    }))
+                    .child(div().size(px(16.)).flex_none().flex().items_center().justify_center().child(icon(
+                        if open { "chevron-up" } else { "chevron-down" },
+                        12.,
+                        theme::muted(),
+                    )))
+                    .child(div().flex_1().min_w_0().truncate().text_color(theme::muted()).child(if n == 1 {
+                        "1 more project".to_string()
+                    } else {
+                        format!("{n} more projects")
+                    }))
+                    .into_any_element(),
+            );
+            for (k, path) in w.more_projects.iter().enumerate().filter(|_| open) {
+                let folder = path.clone();
+                tree.push(
+                    interactive(row(false).id(("more-project", k)))
+                        .group("more-project")
+                        .h(px(26.))
+                        .pl(px(36.))
+                        .tooltip(tip(format!("{path}\nAdd to this list")))
+                        .on_click(cx.listener(move |this, _, _, cx| this.show_project(&folder, cx)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(12.5))
+                                .text_color(theme::body())
+                                .child(path.rsplit('/').next().unwrap_or(path).to_string()),
+                        )
+                        .child(div().opacity(0.).group_hover("more-project", |s| s.opacity(1.)).child(icon("plus", 12., theme::muted())))
                         .into_any_element(),
                 );
             }

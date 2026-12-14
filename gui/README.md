@@ -29,9 +29,13 @@ and skips the real project, account, network and Docker readers.
 | cmd-=, cmd-minus, cmd-0 | Zoom in, zoom out or fit a screenshot |
 | cmd-w, cmd-q | Close the window and quit |
 
-The rail lists every project and, under each one, the agents running in it. Click a project or an
+The rail lists the projects and, under each one, the agents running in it. Click a project or an
 agent to narrow every page except Accounts to it. "All projects", or the × beside the name in the
 header, widens it again. On the Network page a click on a box in the diagram narrows to that box.
+
+The rail follows up to 40 projects: every project you added, then the ones coop ran in most
+recently. The others are under **more projects** at the foot of the list. Click one there to
+add it. A project you added, or one with a box running, is followed even past 40.
 
 Switching pages restores a maximized conversation to its usual height. Changing projects
 clears selections and pending confirmations from the previous project. A hidden New Task
