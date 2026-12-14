@@ -41,8 +41,6 @@ pub struct Setup {
     pub prepare_failed: bool,
     /// The page started the preparation by itself once: after that it is the person's to start.
     pub prepare_started: bool,
-    /// The project's files were written from this page, after the person saw them.
-    pub wrote: bool,
     /// The build of the box image every agent starts from, which the page starts by itself.
     pub base: Option<Arc<Console>>,
     pub base_failed: bool,
@@ -214,8 +212,8 @@ impl Shell {
 
     /// Opens again the setup page the last window was closed on. Its lines are read from the
     /// folder and this Mac as they are now, so what was finished shows as done, and a build the
-    /// quit stopped starts again. `wrote` is whether that page wrote the project's files.
-    pub fn resume_setup(&mut self, dir: String, wrote: bool, cx: &mut Context<Self>) {
+    /// quit stopped starts again.
+    pub fn resume_setup(&mut self, dir: String, cx: &mut Context<Self>) {
         if self.mode == Mode::Demo || !std::path::Path::new(&dir).is_dir() {
             return;
         }
@@ -228,9 +226,6 @@ impl Shell {
                 // the welcome page or the list of projects is where they continue.
                 if let (Ok(plan), None) = (plan, this.setup.as_ref()) {
                     this.open_setup(plan, Choices::default(), cx);
-                    if let Some(s) = this.setup.as_mut() {
-                        s.wrote = wrote;
-                    }
                 }
                 cx.notify();
             });
@@ -281,7 +276,6 @@ impl Shell {
             prepared: false,
             prepare_failed: false,
             prepare_started: false,
-            wrote: false,
             base: None,
             base_failed: false,
             base_started: false,
@@ -321,7 +315,6 @@ impl Shell {
             prepared: false,
             prepare_failed: false,
             prepare_started: false,
-            wrote: false,
             base: None,
             base_failed: false,
             base_started: false,
@@ -460,14 +453,12 @@ impl Shell {
                     if net_only && clients == Some(true) && s.check.as_ref().is_some_and(|c| c.rebuild == Some(false)) {
                         s.prepared = true;
                     }
-                    // The project's own images are built as soon as its files are there. A
-                    // Dockerfile is run by that build, so it starts by itself only for files
-                    // this page wrote, which the person saw first. Another project's Dockerfile
-                    // waits for Prepare now.
+                    // The project's own images are built as soon as its files are there and
+                    // Coop's image, which they start from, is built. The person chose this folder
+                    // and its files are the project's own, so the build needs no press.
                     let prepare = !s.prepare_started
                         && !s.prepared
                         && !net_only
-                        && s.wrote
                         && s.prepare.is_none()
                         && s.base.is_none()
                         && ready
@@ -591,7 +582,6 @@ impl Shell {
                 match done {
                     Ok(Applied::Done) => {
                         s.reviewing = false;
-                        s.wrote = true;
                         // The repository exists now, so the choice is spent.
                         s.choices.git_init = false;
                         s.choices.pin_tools = false;

@@ -435,18 +435,19 @@ fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         );
     }
     let title = if s.prepare_failed { "The sandbox was not prepared" } else { "Project sandbox" };
-    let own = s.check.as_ref().is_some_and(|c| c.prepare.get(1).is_some_and(|w| w == "build"));
     let detail = if s.prepare_failed {
         "The panel below says why. You can try again, or continue: the first task prepares it too."
-    } else if own && !s.wrote {
-        "This project has its own Dockerfile. The build runs it with open networking, so it starts when you press Prepare now."
+    } else if s.base.is_some() {
+        "Starts by itself when the sandbox image above is built."
     } else {
         "Coop builds the images agents run in. The first time downloads several gigabytes and can take 15 minutes or more."
     };
     let label = if s.prepare_failed { "Try again" } else { "Prepare now" };
+    // The build needs the runtime and the project's files. It does not need an account.
     let why = match s.step(w) {
-        Step::Prepare | Step::Open => None,
         Step::GetRuntime | Step::StartRuntime => Some("Needs the container runtime to be running."),
+        _ if s.base.is_some() => Some("Starts by itself when the sandbox image above is built."),
+        _ if s.plan.as_ref().is_some_and(|p| p.set_up()) => None,
         _ => Some("Available once the project files are written."),
     };
     let press = match why {

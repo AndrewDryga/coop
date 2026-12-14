@@ -1842,9 +1842,9 @@ impl Shell {
         let needs = self.needs_kind.and_then(|kind| views::needs::KINDS.iter().find(|k| k.0 == kind)).map(|k| k.1).unwrap_or("");
         // A setup left unfinished is opened again by the next window. A tab or a line break in
         // a folder's name would break the file's lines, so such a folder is not kept.
-        let setup = self.setup.as_ref().filter(|s| !s.dir.contains(['\n', '\t'])).map(|s| (s.dir.as_str(), s.wrote)).unwrap_or(("", false));
+        let setup = self.setup.as_ref().filter(|s| !s.dir.contains(['\n', '\t'])).map(|s| s.dir.as_str()).unwrap_or("");
         format!(
-            "list={}\npage={:?}\nproject={project}\ngroup={:?}\nbacklog={}\ndays={}\nzoom={}\nneeds={needs}\nlabels={}\nhelpers={}\nboxes={}\nwindow={x:.0},{y:.0},{w:.0},{h:.0}\ndock={:.0}\nsetup={}\nsetup_wrote={}\n",
+            "list={}\npage={:?}\nproject={project}\ngroup={:?}\nbacklog={}\ndays={}\nzoom={}\nneeds={needs}\nlabels={}\nhelpers={}\nboxes={}\nwindow={x:.0},{y:.0},{w:.0},{h:.0}\ndock={:.0}\nsetup={setup}\n",
             if self.wide_diff { "hidden" } else { "shown" },
             self.page,
             self.task_group,
@@ -1855,8 +1855,6 @@ impl Shell {
             self.show_helpers,
             boxes.join("\t"),
             self.dock_h,
-            setup.0,
-            setup.1,
         )
     }
 
@@ -2068,9 +2066,8 @@ impl Shell {
         self.remember = true;
         self.restore_drafts(cx);
         let text = std::fs::read_to_string(live::state_file()).unwrap_or_default();
-        let field = |name: &str| text.lines().filter_map(|l| l.split_once('=')).find(|(key, _)| *key == name).map(|(_, v)| v.to_string());
-        if let Some(dir) = field("setup").filter(|dir| !dir.is_empty()) {
-            self.resume_setup(dir, field("setup_wrote").as_deref() == Some("true"), cx);
+        if let Some(dir) = text.lines().find_map(|l| l.strip_prefix("setup=")).filter(|dir| !dir.is_empty()) {
+            self.resume_setup(dir.to_string(), cx);
         }
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
             match key {

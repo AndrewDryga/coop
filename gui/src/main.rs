@@ -706,7 +706,7 @@ fn main() {
                     }
                     ("autoreview", _) => shell.first_read(cx),
                     // A setup the last window was closed on, as the next window opens it again.
-                    ("resume", dir) => shell.resume_setup(dir.to_string(), false, cx),
+                    ("resume", dir) => shell.resume_setup(dir.to_string(), cx),
                     // The sample project as the welcome page opens it, with its way back.
                     ("visit", _) => {
                         shell.visiting_demo = true;
