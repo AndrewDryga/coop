@@ -52,15 +52,16 @@ func named(review *ProjectNetworkApproval, offer *ServicesNeedRules) string {
 // included, is named; a field this table does not know fails until BeyondOffer compares it.
 func TestBeyondOfferNamesEveryFieldTheOfferDidNotShow(t *testing.T) {
 	names := map[string]string{
-		"version":        networkstate.ProjectApprovalMarker,
-		"project_id":     networkstate.ProjectApprovalMarker,
-		"project_anchor": networkstate.ProjectApprovalMarker,
-		"posture":        "box.egress",
-		"envelope":       "box.egress_rules",
-		"features":       "box.egress_rules",
-		"services":       `Compose service "x"`,
-		"secrets":        "box.secrets",
-		"ssh":            "box.ssh",
+		"version":          networkstate.ProjectApprovalMarker,
+		"project_id":       networkstate.ProjectApprovalMarker,
+		"project_anchor":   networkstate.ProjectApprovalMarker,
+		"posture":          "box.egress",
+		"envelope":         "box.egress_rules",
+		"features":         "box.egress_rules",
+		"services":         `Compose service "x"`,
+		"secrets":          "box.secrets",
+		"optional_secrets": "box.secrets",
+		"ssh":              "box.ssh",
 	}
 	docs, err := egress.NormalizeRules([]egress.Rule{{To: egress.Destination{Domain: "docs.example.com"}, Protocol: "tls", Ports: []int{443}}})
 	if err != nil {
