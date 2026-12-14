@@ -2675,6 +2675,27 @@ pub fn approval_json(w: &World, project: &str) -> Option<serde_json::Value> {
     Some(doc.clone())
 }
 
+/// What `coop approve --json` would print in one of a project's forks, whose own project.yaml added
+/// the host its box was refused.
+pub fn fork_approval_json(w: &World, project: &str, fork: &str) -> Option<serde_json::Value> {
+    use serde_json::json;
+    let p = w.project(project)?;
+    let f = p.forks.iter().find(|f| f.name == fork)?;
+    let rule = |r: &Rule| json!({"to": {"domain": r.host}, "protocol": r.proto, "ports": [r.port]});
+    let approved: Vec<serde_json::Value> = p.policy.iter().flat_map(|pol| pol.rules.iter().filter(|r| !r.pending)).map(rule).collect();
+    let mut approve = approved.clone();
+    approve.push(json!({"to": {"domain": "registry.yarnpkg.com"}, "protocol": "tls", "ports": [443]}));
+    Some(json!({
+        "version": 2,
+        "project": f.path,
+        "pending": true,
+        "why": "Network rules changed since your last approval.",
+        "approved": {"mode": "filtered", "rules": approved},
+        "approve": {"mode": "filtered", "rules": approve},
+        "digest": "c2f9a41e07b3",
+    }))
+}
+
 fn network_approval_json(w: &World, project: &str) -> Option<serde_json::Value> {
     use serde_json::json;
     let policy = w.project(project).and_then(|p| p.policy.as_ref())?;

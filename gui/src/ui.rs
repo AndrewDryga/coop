@@ -492,6 +492,9 @@ pub struct Shell {
     pub activity: views::activity::Activity,
     /// The project whose access request is open in the side panel of the Network page.
     pub approval: Option<String>,
+    /// The fork whose own request that is, as (name, folder); none for the project's checkout. A fork
+    /// keeps approvals of its own, so its review runs in its folder.
+    pub approval_fork: Option<(String, String)>,
     /// The blocked host open beside the Network page, as (project, host), and what coop said.
     pub blocked: Option<(String, String)>,
     /// The fork whose box was refused, when it was not the project's own checkout.
@@ -1303,6 +1306,7 @@ impl Shell {
             scrolls: RefCell::new(HashMap::new()),
             activity: views::activity::Activity::new(cx),
             approval: None,
+            approval_fork: None,
             approve: None,
             subtask_input,
             create_subtasks: Vec::new(),
@@ -2705,10 +2709,18 @@ impl Shell {
         if approve && dir == origin {
             return self.open_approval(&project, cx);
         }
-        // The approval panel only knows parent projects. A fork must be
-        // reviewed by Coop in that checkout, just like a fork build.
-        let label = if approve { "Review access" } else { "Build" };
-        self.console(&format!("{label} · {project}"), dir, argv, false, cx);
+        // A fork is reviewed by coop in that checkout, in the same panel.
+        if approve {
+            let fork = {
+                let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                world.project(&project).and_then(|p| p.forks.iter().find(|f| f.path == dir)).map(|f| f.name.clone())
+            };
+            return match fork {
+                Some(fork) => self.open_fork_approval(&project, &fork, dir, cx),
+                None => self.warn("That checkout is no longer available.", cx),
+            };
+        }
+        self.console(&format!("Build · {project}"), dir, argv, false, cx);
     }
 
     /// Runs a command in the window's console. It has a terminal of its own, so coop asks what
@@ -6822,6 +6834,7 @@ impl Shell {
         self.blocked_fork = None;
         self.blocked_info = None;
         self.approval = None;
+        self.approval_fork = None;
         self.approve = None;
     }
 
@@ -8851,13 +8864,21 @@ impl Shell {
     /// (`needs_terminal`): SSH host keys read after the yes, a new client key, a path JSON cannot
     /// carry. Every other approval is answered in the panel.
     pub fn approve_in_console(&mut self, project: &str, cx: &mut Context<Self>) {
-        let Some(dir) = self.project_path(project) else { return };
+        let Some(dir) = self.approval_dir(project) else { return };
         self.console(&format!("Network rules · {project}"), &dir, &words("coop approve"), false, cx);
+    }
+
+    /// The folder the open review runs in: the fork's, when it is a fork's own request.
+    fn approval_dir(&self, project: &str) -> Option<String> {
+        match &self.approval_fork {
+            Some((_, dir)) if self.approval.as_deref() == Some(project) => Some(dir.clone()),
+            _ => self.project_path(project),
+        }
     }
 
     /// Opens the project's `.agent/project.yaml` in the editor, for a rule only the person can write.
     pub fn edit_project_file(&mut self, project: &str, cx: &mut Context<Self>) {
-        let Some(dir) = self.project_path(project) else { return };
+        let Some(dir) = self.approval_dir(project) else { return };
         if self.mode == Mode::Live && !std::path::Path::new(&dir).join(crate::approve::PROJECT_FILE).is_file() {
             // A project can have services before it has this file: show where it goes.
             return self.reveal(&format!("{dir}/.agent"), cx);
@@ -8867,13 +8888,24 @@ impl Shell {
 
     /// Opens a project's waiting access request beside its Network page.
     pub fn open_approval(&mut self, project: &str, cx: &mut Context<Self>) {
+        self.open_review(project, None, cx);
+    }
+
+    /// Opens a fork's own access request in the same panel, reviewed in the fork's folder.
+    pub fn open_fork_approval(&mut self, project: &str, fork: &str, dir: &str, cx: &mut Context<Self>) {
+        self.open_review(project, Some((fork.to_string(), dir.to_string())), cx);
+    }
+
+    fn open_review(&mut self, project: &str, fork: Option<(String, String)>, cx: &mut Context<Self>) {
         self.activity.open = false;
         self.page = Page::Network;
-        if self.approval.as_deref() == Some(project) && self.approve.as_ref().is_some_and(|s| s.done().is_none()) {
+        let same = self.approval.as_deref() == Some(project) && self.approval_fork == fork;
+        if same && self.approve.as_ref().is_some_and(|s| s.done().is_none()) {
             return;
         }
         self.set_scope(Some(project.to_string()), None, cx);
         self.approval = Some(project.to_string());
+        self.approval_fork = fork;
         self.review_approval(cx);
         cx.notify();
     }
@@ -8887,9 +8919,13 @@ impl Shell {
             Mode::Demo => {
                 let shared = self.shared().clone();
                 let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
-                crate::approve::Session::simulated(&project, demo::approval_json(&world, &project))
+                let doc = match &self.approval_fork {
+                    Some((fork, _)) => demo::fork_approval_json(&world, &project, fork),
+                    None => demo::approval_json(&world, &project),
+                };
+                crate::approve::Session::simulated(&project, doc)
             }
-            Mode::Live => match self.project_path(&project) {
+            Mode::Live => match self.approval_dir(&project) {
                 Some(dir) => crate::approve::Session::start(&project, &dir),
                 None => return,
             },
@@ -8907,6 +8943,7 @@ impl Shell {
 
     pub fn close_approval(&mut self, cx: &mut Context<Self>) {
         self.approval = None;
+        self.approval_fork = None;
         self.approve = None;
         cx.notify();
     }
@@ -8925,6 +8962,8 @@ impl Shell {
             let line =
                 session.review().after.last().map(|l| l.trim_start_matches('✓').trim().to_string()).unwrap_or_else(|| "Approved".into());
             match self.mode {
+                // A fork's approval is its own: the project's request stays as it is.
+                Mode::Demo if self.approval_fork.is_some() => {}
                 Mode::Demo => self.demo.update(|w| demo::approve(w, &project)),
                 Mode::Live => self.live.poke.store(true, Ordering::Relaxed),
             }

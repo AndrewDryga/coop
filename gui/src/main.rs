@@ -1246,6 +1246,18 @@ fn main() {
                                 shell.demo.update(|w| demo::unapproved(w, project));
                                 shell.open_approval(project, cx);
                             }
+                            // "approval-fork=<project>:<fork>": a fork's own request, as its
+                            // refused box's Review access button opens it.
+                            ("approval-fork", at) => {
+                                let (project, fork) = at.split_once(':').unwrap_or((at, ""));
+                                let dirs = shell.shared().world.lock().ok().and_then(|w| {
+                                    let p = w.project(project)?;
+                                    Some((p.path.clone(), p.forks.iter().find(|f| f.name == fork)?.path.clone()))
+                                });
+                                if let Some((origin, dir)) = dirs {
+                                    shell.run_coop_fix(&origin, &dir, &["coop".into(), "approve".into()], cx);
+                                }
+                            }
                             // A review coop answers only at a terminal.
                             ("approval-terminal", project) => {
                                 shell.open_approval(project, cx);
@@ -2060,6 +2072,43 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     let _ = window.update(cx, |shell, _, cx| shell.answer_approval(true, cx));
     cx.background_executor().timer(Duration::from_millis(300)).await;
     check("approving them in the panel settles them", !unapproved(cx));
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_approval(cx);
+        shell.scope = Default::default();
+    });
+
+    // A fork's own request opens in the same panel, reviewed in the fork's folder, never a console.
+    let parent_request = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |shell, _, _| {
+                let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                world.project("orbit-web").and_then(|p| p.policy.as_ref()).map(|p| p.pending.is_some())
+            })
+            .ok()
+            .flatten()
+    };
+    let before = parent_request(cx);
+    let fork = window
+        .update(cx, |shell, _, cx| {
+            let dirs = {
+                let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                world.project("orbit-web").and_then(|p| Some((p.path.clone(), p.forks.iter().find(|f| f.name == "calendar")?.path.clone())))
+            };
+            let (origin, dir) = dirs?;
+            let consoles = shell.consoles.len();
+            shell.run_coop_fix(&origin, &dir, &["coop".into(), "approve".into()], cx);
+            let review = shell.approve.as_ref().map(|s| s.review()).unwrap_or_default();
+            Some((shell.approval_fork.clone() == Some(("calendar".into(), dir)), review.question, shell.consoles.len() == consoles))
+        })
+        .ok()
+        .flatten();
+    check(
+        "a fork's access request opens in the panel for the fork's folder",
+        fork.as_ref().is_some_and(|(dir, question, no_console)| *dir && question.is_some() && *no_console),
+    );
+    let _ = window.update(cx, |shell, _, cx| shell.answer_approval(true, cx));
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    check("approving a fork leaves the project's own request as it was", parent_request(cx) == before);
     let _ = window.update(cx, |shell, _, cx| {
         shell.close_approval(cx);
         shell.scope = Default::default();

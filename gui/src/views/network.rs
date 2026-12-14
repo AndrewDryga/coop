@@ -771,7 +771,7 @@ fn waiting_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
         .iter()
         .filter(|p| shell.scope.has_project(&p.name))
         // The request open beside the page is already shown there.
-        .filter(|p| !(approval_open(shell, w) && shell.approval.as_deref() == Some(p.name.as_str())))
+        .filter(|p| !(approval_open(shell, w) && shell.approval_fork.is_none() && shell.approval.as_deref() == Some(p.name.as_str())))
         .filter_map(|p| match p.policy.as_ref().and_then(|policy| policy.pending.as_ref()) {
             Some(pending) => Some((p.name.as_str(), pending.clone(), true)),
             // Only MCP servers or dependencies wait: the same row, in the app's words.
@@ -846,11 +846,14 @@ fn waiting_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
     )
 }
 
-/// Whether a project's waiting request is open beside the page.
+/// Whether a project's waiting request is open beside the page. A fork's request is not in the
+/// project's status, so its review stays open until the person closes it.
 fn approval_open(shell: &Shell, w: &World) -> bool {
     shell.approval.as_ref().is_some_and(|name| {
         shell.scope.project.as_ref() == Some(name)
-            && w.project(name).is_some_and(|p| p.waits_for_approval() || p.policy.as_ref().is_some_and(|p| p.services_need_rules))
+            && w.project(name).is_some_and(|p| {
+                shell.approval_fork.is_some() || p.waits_for_approval() || p.policy.as_ref().is_some_and(|p| p.services_need_rules)
+            })
     })
 }
 
@@ -937,7 +940,9 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
     let name = shell.approval.clone()?;
     let project = w.project(&name)?;
     // No policy when coop net could not be read: MCP servers or dependencies can still wait.
-    let policy = project.policy.as_ref();
+    // A fork's review is its own: nothing the project's status says about the project's request.
+    let fork = shell.approval_fork.as_ref().map(|(fork, _)| fork.clone());
+    let policy = project.policy.as_ref().filter(|_| fork.is_none());
     let pending = policy.and_then(|p| p.pending.as_ref());
     let mut review = shell.approve.as_ref().filter(|s| s.project == name).map(|s| s.review()).unwrap_or_default();
     if let Some((policy, pending)) = policy.zip(pending).filter(|_| review.parts.is_empty()) {
@@ -965,10 +970,13 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             review.parts.push(Part { title: "Network rules".into(), legend: String::new(), rows });
         }
     }
-    let headline = pending
-        .map(|p| p.headline.clone())
-        .or_else(|| project.unapproved_words().map(|(headline, _)| headline))
-        .unwrap_or_else(|| "Services need network rules".into());
+    let headline = match &fork {
+        Some(fork) => format!("Fork {fork} needs your approval"),
+        None => pending
+            .map(|p| p.headline.clone())
+            .or_else(|| project.unapproved_words().map(|(headline, _)| headline))
+            .unwrap_or_else(|| "Services need network rules".into()),
+    };
     let (label, color) = match (review.done, pending.is_some_and(|p| p.refused)) {
         (Some(true), _) => ("Approved", theme::success()),
         (_, true) => ("Cannot start", theme::danger()),

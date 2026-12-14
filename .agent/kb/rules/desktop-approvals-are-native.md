@@ -46,3 +46,7 @@ in the self-test (`--selftest`) that the button opens the panel and a yes settle
   log views also use the console. They ask for no approval and are out of scope. Gated by
   `make desktop-test`: its self-test opens each approval from its button and settles it in the
   panel, so a button sent back to the console fails.
+- 2026-12-14 — `mcp:` and `uses:` reviews joined `coop approve --json` and the panel
+  (2026-12-14-approve-a-project-s-mcp-servers-and-uses-depende). A fork's access review opens in
+  the panel for the fork's folder (2026-12-14-review-a-fork-s-access-request-in-the-desktop-ap).
+  Two remain: `coop up`'s questions and `box.ssh` keys.
