@@ -2765,7 +2765,9 @@ impl Shell {
     /// project's agent: a press opens its conversation. Then the tabs of that project's consoles;
     /// with no project selected, every project's. Tabs of other projects stay behind a count.
     fn console_tabs(&self, w: &World, cx: &mut Context<Self>) -> Option<Div> {
-        let line = self.line_project(w);
+        // The welcome and a project's setup show only the tabs of what they started: a project's
+        // agent has no place there, and its panel does not open beside those pages.
+        let line = self.line_project(w).filter(|_| !self.bare(w));
         if line.is_none() && self.consoles.is_empty() && self.project_threads.is_empty() {
             return None;
         }
