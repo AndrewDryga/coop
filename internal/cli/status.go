@@ -52,11 +52,41 @@ type statusJSON struct {
 	Worktree *statusWorktree `json:"worktree,omitempty"`
 	// Network is coop net --json's.
 	Network *netAccessJSON `json:"network,omitempty"`
-	Checks  statusChecks   `json:"checks"`
+	// BoxBuild is set while a box with restricted network access cannot start because the project's
+	// box Dockerfile is not built for the files as they are now. Absent also says Coop could not
+	// look, as with a stopped container runtime, which Problems reports under containers.
+	BoxBuild *statusBoxBuild `json:"box_build,omitempty"`
+	Checks   statusChecks    `json:"checks"`
 	// Accounts is coop credentials --json's.
 	Accounts credentialsJSON `json:"accounts"`
 	// Problems are the parts that could not be read; the rest of the document still stands.
 	Problems []string `json:"problems,omitempty"`
+}
+
+// statusBoxBuild is why the project's box image has to be built, in the words a launch refuses with,
+// and the command a person runs in the project to build it.
+type statusBoxBuild struct {
+	Reason  string   `json:"reason"`
+	Command []string `json:"command"`
+	// Refused: Coop refused these exact files, and Reason says what to fix before building again.
+	Refused bool `json:"refused,omitempty"`
+}
+
+// statusBoxBuildTimeout bounds the box build question. It reads the files a build would read and
+// asks the runtime about two images, and a status document does not wait long for either.
+const statusBoxBuildTimeout = 8 * time.Second
+
+// statusBoxBuildOf asks what a launch asks before it starts a box (box.CheckProjectBuild). It only
+// reads. A project with no box Dockerfile, or one whose boxes are not network-restricted, costs a
+// file check and no call to the runtime.
+func (a *app) statusBoxBuildOf(repo string, rt runtime.Runtime) *statusBoxBuild {
+	ctx, cancel := context.WithTimeout(context.Background(), statusBoxBuildTimeout)
+	defer cancel()
+	var required *box.ProjectBuildRequired
+	if !errors.As(box.CheckProjectBuild(a.cfg.Clone(), rt, box.RunSpec{Repo: repo, Ctx: ctx}, a.network.admission()), &required) {
+		return nil // built, not needed, or a failure to look, which says nothing either way
+	}
+	return &statusBoxBuild{Reason: sentence(required.Reason), Command: box.ProjectBuildArgv(), Refused: required.Refused}
 }
 
 // statusRun is one running box: what kind it is, what it works on, and who works in it.
@@ -390,8 +420,9 @@ const (
 // folders (a task added or moved), each open task's task.md and decision.md (a ticked subtask, an
 // answer), the fork records and running-box folders (a fork or box starting or ending), each
 // fork's own Git log (its commits), the branch's Git refs and log (a commit, a sign, a push), the
-// project file (its checks and network rules) and the project's network approval records (an
-// approve or a forget, which change no file in the project but its marker). Only a reader starts
+// project file (its checks and network rules), the box Dockerfile and the record of its last build
+// (box_build), and the project's network approval records (an approve or a forget, which change no
+// file in the project but its marker). Only a reader starts
 // Git, even when the last lookup failed and gitDir is empty.
 func statusStamp(repo string, roots []string, gitDir string) string {
 	var b strings.Builder
@@ -403,7 +434,7 @@ func statusStamp(repo string, roots []string, gitDir string) string {
 		}
 	}
 	state := forkspace.StateDir(repo)
-	for _, path := range []string{state, filepath.Join(state, "executions"), filepath.Join(state, "execution-facts"), forkspace.Home(repo), filepath.Join(repo, ".agent", "project.yaml")} {
+	for _, path := range append([]string{state, filepath.Join(state, "executions"), filepath.Join(state, "execution-facts"), forkspace.Home(repo), filepath.Join(repo, ".agent", "project.yaml")}, box.ProjectBuildChangeFiles(repo)...) {
 		stamp(path)
 	}
 	for _, path := range box.NetworkApprovalFiles(repo) {
@@ -494,6 +525,12 @@ func (a *app) statusDocument(repo string) statusJSON {
 		network := netAccessDocument(repo, access, services, box.ServiceFilesMissingUnder(a.cfg, repo, access))
 		return statusNetworkPart{&network, nil}
 	})
+	boxBuild := statusInBackground(func() *statusBoxBuild {
+		if rtErr != nil {
+			return nil
+		}
+		return a.statusBoxBuildOf(repo, rt)
+	})
 
 	if _, err := tasks.TaskQueues(a.cfg, repo, nil); err != nil {
 		problem("tasks", err)
@@ -552,6 +589,7 @@ func (a *app) statusDocument(repo string) statusJSON {
 	} else {
 		doc.Network = read.network
 	}
+	doc.BoxBuild = boxBuild()
 	doc.Checks.List = []statusCheckItem{}
 	if checks, err := a.forkctl().MergeChecks(repo); err != nil {
 		problem("checks", err)

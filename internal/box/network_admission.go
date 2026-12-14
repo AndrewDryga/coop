@@ -399,8 +399,14 @@ func ApproveCommand(here, folder string) string { return CommandIn(here, folder,
 // BuildCommand is ApproveCommand for `coop build --egress filtered`, which builds the checkout it
 // runs in: a fork's build files, like its approvals, are its own.
 func BuildCommand(here, folder string) string {
-	return CommandIn(here, folder, "coop build --egress filtered")
+	return CommandIn(here, folder, projectBuildCommandLine)
 }
+
+// projectBuildCommandLine builds a project's box Dockerfile for boxes with restricted network access.
+const projectBuildCommandLine = "coop build --egress filtered"
+
+// ProjectBuildArgv is that command as arguments, for a program that runs it in the project's folder.
+func ProjectBuildArgv() []string { return strings.Fields(projectBuildCommandLine) }
 
 // CommandIn is command for the project in folder, run by a person in the project here: as it is when
 // that is the same folder, else after a cd to folder. Coop works on the project of the folder it
@@ -504,6 +510,22 @@ func NetworkApprovalFiles(repo string) []string {
 		return nil
 	}
 	return append(networkstate.ApprovalChangeFiles(root, canonical), filepath.Join(canonical, networkstate.ProjectApprovalMarker))
+}
+
+// ProjectBuildChangeFiles are the files whose modification time moves when the answer of
+// CheckProjectBuild for repo may have changed: its box Dockerfile, and the record a finished build of
+// it writes. A change to another file the build copies moves neither; a watcher asks again in time.
+func ProjectBuildChangeFiles(repo string) []string {
+	files := []string{filepath.Join(repo, project.DockerfilePath(repo))}
+	root, err := NetworkStatePath()
+	if err != nil {
+		return files
+	}
+	canonical, err := canonicalProjectDir(repo)
+	if err != nil {
+		return files
+	}
+	return append(files, networkstate.ProjectBuildReviewFile(root, canonical))
 }
 
 // ignoredHostEgress names a COOP_EGRESS a saved approval outranked. Someone who set offline must not

@@ -404,8 +404,14 @@ and leaves unrelated edits in the checkout unchanged</li>
 <li>records the reason with <code>tasks_update_state</code>, then stops, without completing or blocking the
 task</li>
 </ol>
-<p>Continue the task in a host session. Only the host removes <code>needs_host</code> from <code>task.md</code>, once the
-task can run in a box again.</p>
+<p>Continue the task in a host session. Once the task can run in a box again, end the wait on the
+host:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Tasks that wait code example" tabindex="0"><code class="language-sh">coop tasks resume 2026-12-01-describe-the-build
+</code></pre></div>
+<p>Coop removes the <code>needs_host</code> line, changes nothing else in <code>task.md</code>, and prints the path of each
+file it changed. It refuses, and changes nothing, while a box works on the task, while a running
+agent session other than yours holds its claim, and for a task with no <code>needs_host</code> line. A box
+has no <code>coop</code>, and its task tools cannot remove the line, so only the host ends the wait.</p>
 <p>A fork keeps its assignment and its prepared changes, and its task has two <code>task.md</code> files: the
 project&#39;s, and the copy the fork&#39;s agent reads. While the task waits, <code>coop fork &lt;name&gt;</code> prints the
 path of each:</p>
@@ -413,14 +419,16 @@ path of each:</p>
   Fetch the npm packages
   Project task: /work/app/.agent/tasks/10_in_progress/2026-12-01-describe-the-build/task.md
   Fork copy:    /work/app-forks/docs/.coop/task-executions/9b57…/9a78…/tasks/10_in_progress/2026-12-01-describe-the-build/task.md
-  Write the host results in either file, then remove needs_host from both.
+  Write the host results in either file.
+  Resume:    coop tasks resume 2026-12-01-describe-the-build
   Continue:  coop fork docs claude --loop
 </code></pre></div>
-<p>Run the host check in the fork&#39;s workspace, write the results in either file, then remove
-<code>needs_host</code> from both. When the fork resumes, text you changed only in the project&#39;s file is
+<p>Run the host check in the fork&#39;s workspace and write the results in either file. Then
+<code>coop tasks resume &lt;id&gt;</code> removes <code>needs_host</code> from both files and prints both paths. When the fork
+resumes, text you changed only in the project&#39;s file is
 copied into the fork&#39;s copy, and the fork says so. If the text of both files changed in different
 ways, the fork starts no box and names both files: make them the same, then run it again. A newer
-reason in the fork&#39;s copy stays when you remove only the project&#39;s line. Other files, such as a
+reason in the fork&#39;s copy stays when you remove only the project&#39;s line by hand. Other files, such as a
 log under <code>artifacts/</code>, go in the fork&#39;s copy of the task folder, next to its <code>task.md</code>.</p>
 </section><section class="doc-section reference-section" id="exit-codes"><h2>Exit codes</h2>
 <p>A cron job or CI can act on the loop&#39;s exit code without parsing its output:</p>

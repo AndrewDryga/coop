@@ -261,7 +261,7 @@ var manualOrder = append(append([]string{"run", "shell"}, agents.Names()...),
 	"login", "credentials", "credentials default", "credentials rm", "credentials account", "credentials transfer",
 	"models", "usage", "presets init", "presets",
 	"tasks", "tasks ls", "tasks add", "tasks claim", "tasks release", "tasks lease",
-	"tasks block", "tasks unblock", "tasks park", "tasks done", "tasks reopen", "tasks edit", "tasks path", "tasks queues",
+	"tasks block", "tasks unblock", "tasks park", "tasks done", "tasks reopen", "tasks resume", "tasks edit", "tasks path", "tasks queues",
 	"tasks decisions", "tasks lint", "tasks rm", "tasks watch",
 	"backlog", "backlog ls", "backlog add", "backlog promote", "backlog rm",
 	"context", "loop", "stop",
@@ -648,8 +648,9 @@ OPTIONS
   The state is the project's task queues and tasks, its forks, the boxes
   running now and who works in each, its background loop (coop loop -d)
   and how it ended, the branch's unpushed commits, what new
-  runs may reach, the command a merge runs as the project's checks, and the
-  accounts. Each part has the fields of that command's own --json form.
+  runs may reach, whether the project's box image has to be built, the
+  command a merge runs as the project's checks, and the accounts. Each part
+  has the fields of that command's own --json form.
   Account usage is not included, because reading it takes seconds: use
   coop usage --json.
 
@@ -1043,6 +1044,7 @@ WORK
   park <id> ["<reason>"]     set a todo or blocked task aside in the backlog
   done <id>                  move completed work to the archive
   reopen <id> "<feedback>"   return a done task to todo with your feedback
+  resume <id>                end a task's wait for a host session
   edit <id>                  set a task's priority and labels
 
 REVIEW
@@ -1357,6 +1359,32 @@ OPTIONS
 EXAMPLES
   coop tasks reopen login-retries "Stop retrying after a 401."
   coop tasks reopen login-retries "$(cat review.md)" --json`,
+
+	"tasks resume": `coop tasks resume: end a task's wait for a host session
+
+Usage: coop tasks resume <id> [--tasks <path>]... [--json]
+
+OPTIONS
+  --json  print the task's ID and each task.md Coop changed as JSON
+
+  An agent in a box sets needs_host in a task's task.md when its next step
+  needs access only the host has. The loop and forks skip the task until
+  the line is gone.
+
+  Run this after the host step is done. Coop removes the needs_host line and
+  prints the path of each task.md it changed. No other line changes, and the
+  task stays in todo or in progress.
+
+  A task a fork holds has two task.md files: the project's, and the copy the
+  fork's agent reads. Coop removes the line from both.
+
+  Coop refuses, and changes nothing, while a box works on the task, while a
+  running agent session other than yours holds its claim, and for a task
+  with no needs_host line.
+
+EXAMPLES
+  coop tasks resume describe-the-build
+  coop tasks resume describe-the-build --json`,
 
 	"tasks edit": `coop tasks edit: set a task's priority, place in the queue and labels
 

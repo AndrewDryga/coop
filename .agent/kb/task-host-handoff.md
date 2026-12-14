@@ -2,15 +2,20 @@
 name: task-host-handoff
 description: host-required tasks keep their lifecycle and evidence while box scheduling leaves them for a host session
 subsystem: tasks
-sources: [internal/cli/fork_cmd.go, internal/tasks/task_text.go, internal/loop/report.go, internal/cli/fork_loop_report.go, internal/cli/fork_loop_report_test.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/channel.go, internal/tasks/assignment.go, internal/tasks/projection.go, internal/tasks/watch.go, internal/taskmcp/tools.go, internal/loop/loop.go, internal/loop/banners.go, internal/tasks/needs_host_test.go, internal/taskmcp/needs_host_test.go, internal/loop/needs_host_test.go]
-updated: 2026-12-13
+sources: [internal/cli/fork_cmd.go, internal/tasks/host_resume.go, internal/tasks/task_text.go, internal/loop/report.go, internal/cli/fork_loop_report.go, internal/cli/fork_loop_report_test.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/channel.go, internal/tasks/assignment.go, internal/tasks/projection.go, internal/tasks/watch.go, internal/taskmcp/tools.go, internal/loop/loop.go, internal/loop/banners.go, internal/tasks/needs_host_test.go, internal/taskmcp/needs_host_test.go, internal/loop/needs_host_test.go]
+updated: 2026-12-14
 ---
 
 `needs_host: <reason>` in task.md keeps Todo and InProgress tasks out of box assignment.
 It is scheduling metadata, not a state or completion. `tasks_update_state` publishes the marker
 after saving the snapshot and log under the existing lease. Required checks stay open, and
 candidate artifacts and the checklist stay intact. The host can claim the task; box sessions cannot.
-Remove the marker on the host when box work can resume.
+Remove the marker on the host when box work can resume: `coop tasks resume <id>`
+(`ResumeHostTask`, internal/tasks/host_resume.go). It holds the task's lease and owner locks, so it
+refuses a task a box leases and one a live process other than the caller claimed, and it changes
+only the needs_host line. For a fork's task it checks the copy the way the fork's resume does,
+before either file changes, then clears the project's file and the copy through the copy's opened
+folder. No box tool clears the marker: `MarkTaskNeedsHost` refuses a blank reason.
 
 A task with `needs_host` is set aside before the queue scan checks its `waits_on` and `not_before`,
 so the host can clear the marker between that scan and the lease. After leasing, the picker
@@ -34,7 +39,8 @@ prints both paths (`printForkHostWait`, internal/cli/fork_cmd.go, from `tasks.Fo
 names the copy only after the resume's own validation): when the scheduler finds the wait, and
 after a pass whose agent just asked for the host. The loop inside the fork names no file, because
 it knows only the copy (`queueTaskLines` leaves `taskFile` empty when `forkOwner` is set); a plain
-loop names the one task.md. The person writes results in either file and clears the marker in both.
+loop names the one task.md. The person writes results in either file and clears the marker in both, which is what
+`coop tasks resume` does; the rules below are for a marker cleared by hand in one file.
 Clearing only the canonical marker clears the projected copy only when it matches the last accepted
 digest; a newer unaccepted handoff survives. Text the person changed only in the canonical task.md
 is copied into the projection at the resume (`resumeProjectedTaskFile`, internal/tasks/projection.go),
@@ -45,6 +51,10 @@ hand-back replaced the canonical file. Text changed differently in both stops th
 projection/task handles, never the path returned by validation.
 
 ## Changelog
+- 2026-12-14 — `coop tasks resume <id>` clears the marker in the project's file and a fork's copy
+  under the task's locks; the loop's and fork's host-wait rows name it (task
+  2026-12-13-file-a-full-setup-task-for-a-project-coop-has-no). Verified against host_resume.go,
+  banners.go, fork_cmd.go and fork_loop_report.go.
 - 2026-12-13 — the wait names both task.md files; a resume copies project-only task text into the
   fork's copy or stops when both changed (task
   2026-12-13-preserve-host-edits-and-name-both-task-copies-wh). Verified against projection.go,

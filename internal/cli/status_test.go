@@ -497,3 +497,82 @@ func TestStatusStampSeesAPushedBranch(t *testing.T) {
 		}
 	}
 }
+
+// box_build is the launch's own refusal of a box Dockerfile nobody built, with the command that
+// builds it. A project with no box Dockerfile, and one whose boxes are not network-restricted, has
+// none. The question only reads: it makes no network state.
+func TestStatusBoxBuild(t *testing.T) {
+	project := func(t *testing.T, yaml string, dockerfile bool) (*app, string) {
+		t.Helper()
+		repo := initRepo(t)
+		state := t.TempDir()
+		t.Setenv("XDG_STATE_HOME", state)
+		t.Cleanup(func() {
+			if entries, _ := os.ReadDir(state); len(entries) != 0 {
+				t.Errorf("the status read wrote state: %v", entries)
+			}
+		})
+		if err := os.MkdirAll(filepath.Join(repo, ".agent"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, ".agent", "project.yaml"), []byte(yaml), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if dockerfile {
+			if err := os.WriteFile(filepath.Join(repo, ".agent", "Dockerfile"), []byte("ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a := &app{cfg: freshConfig(t), rt: runtime.Runtime{Name: fakeRuntimeScript(t, "", "")}, rtSet: true}
+		a.cfg.RepoOverride = repo
+		return a, repo
+	}
+	t.Run("a Dockerfile nobody built", func(t *testing.T) {
+		a, repo := project(t, "box:\n  egress: filtered\n", true)
+		stamp := statusStamp(repo, nil, "")
+		var code int
+		var err error
+		out := captureStdout(t, func() { code, err = a.cmdStatus([]string{"--json"}) })
+		var got struct {
+			BoxBuild *struct {
+				Reason  string   `json:"reason"`
+				Command []string `json:"command"`
+				Refused bool     `json:"refused"`
+			} `json:"box_build"`
+		}
+		if code != 0 || err != nil || json.Unmarshal([]byte(out), &got) != nil {
+			t.Fatalf("status --json = (%d, %v)\n%s", code, err, out)
+		}
+		if got.BoxBuild == nil || got.BoxBuild.Reason != "No explicit project build is recorded for this client image." ||
+			!slices.Equal(got.BoxBuild.Command, []string{"coop", "build", "--egress", "filtered"}) || got.BoxBuild.Refused {
+			t.Fatalf("box_build = %+v\n%s", got.BoxBuild, out)
+		}
+		// A watch reads the project again when the Dockerfile changes.
+		later := time.Now().Add(time.Hour)
+		if err := os.Chtimes(filepath.Join(repo, ".agent", "Dockerfile"), later, later); err != nil {
+			t.Fatal(err)
+		}
+		if statusStamp(repo, nil, "") == stamp {
+			t.Error("the stamp did not move with the box Dockerfile")
+		}
+	})
+	for name, tc := range map[string]struct {
+		yaml       string
+		dockerfile bool
+	}{
+		"no box Dockerfile":        {"box:\n  egress: filtered\n", false},
+		"open networking":          {"box:\n  egress: open\n", true},
+		"a project file is broken": {"box: [\n", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, repo := project(t, tc.yaml, tc.dockerfile)
+			doc := a.statusDocument(repo)
+			if doc.BoxBuild != nil {
+				t.Fatalf("box_build = %+v, want none", doc.BoxBuild)
+			}
+			if body, err := json.Marshal(doc); err != nil || strings.Contains(string(body), "box_build") {
+				t.Fatalf("the document names box_build: %v\n%s", err, body)
+			}
+		})
+	}
+}

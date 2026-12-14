@@ -1178,10 +1178,18 @@ answer. When the runtime cannot be read, both are null and <code>problems</code>
 <p><code>branch</code> is the checked-out branch, its <code>upstream</code>, and <code>ahead</code>: the commits the upstream does not
 have, newest first, each with <code>id</code>, <code>subject</code>, <code>signed</code> and <code>committed_at</code>. A commit counts as
 signed when it carries a signature, as <code>coop sign</code> decides.</p>
+<p><code>box_build</code> is set while a box with restricted network access cannot start because the project&#39;s
+box Dockerfile is not built for the files as they are now: <code>reason</code> is the sentence a launch
+refuses with, and <code>command</code> is the command that builds it, as a list of arguments to run in the
+project&#39;s folder (<code>[&#34;coop&#34;, &#34;build&#34;, &#34;--egress&#34;, &#34;filtered&#34;]</code>). <code>refused</code> is true when Coop refused
+these exact files, and <code>reason</code> then says what to fix first. The field is left out when the image
+is built, when the project has no box Dockerfile or its boxes do not use restricted networking,
+and when Coop could not look, for example because the container runtime is stopped. Coop only
+reads to answer it: it hashes the files a build would read and asks the runtime about two images.</p>
 <p>With <code>--watch</code>, each line is a whole document, printed when anything in it changed. Every two
 seconds it checks the times of the task queue folders, each open task&#39;s <code>task.md</code>, <code>decision.md</code>
 and <code>screenshots/</code>, each backlog idea&#39;s <code>task.md</code>, the fork and running-box records, each fork&#39;s and the branch&#39;s Git log and refs,
-<code>.agent/project.yaml</code> and the project&#39;s network approval, and reads the project again when one moved. For changes no file time
+<code>.agent/project.yaml</code>, the box Dockerfile and the record of its last build, and the project&#39;s network approval, and reads the project again when one moved. For changes no file time
 shows, it also reads the project every 30 seconds while a box runs there, and every five minutes
 otherwise.</p>
 <p>With <code>--all-projects</code>, the document is <code>version</code>, <code>generated_at</code> and <code>projects</code>: the status

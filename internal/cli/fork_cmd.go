@@ -2053,8 +2053,9 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 }
 
 // printForkHostWait says a fork's task waits for a host session, and names the two task.md files the
-// person edits to end the wait: the project's, and the copy the fork's agent reads. The copy is named
-// from the task's checked assignment, never from a folder that happens to be in the fork.
+// person may write host results in, the project's and the copy the fork's agent reads, then the
+// command that removes needs_host from both. The copy is named from the task's checked assignment,
+// never from a folder that happens to be in the fork.
 func printForkHostWait(repo, name string, task tasks.QueuedTask, continueCmd string) {
 	ui.Note("Fork %s needs a host session before it can resume %s.", name, ui.SafeInline(task.Item.ID))
 	ui.Note("  %s", ui.SafeInline(task.Item.NeedsHost))
@@ -2068,7 +2069,8 @@ func printForkHostWait(repo, name string, task tasks.QueuedTask, continueCmd str
 	} else {
 		ui.Note("  Fork copy:    %s", fork)
 	}
-	ui.Note("  Write the host results in either file, then remove needs_host from both.")
+	ui.Note("  Write the host results in either file.")
+	ui.Note("  Resume:    coop tasks resume %s", ui.SafeInline(task.Item.ID))
 	ui.Note("  Continue:  %s", continueCmd)
 }
 

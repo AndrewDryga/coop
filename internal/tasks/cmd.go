@@ -47,7 +47,8 @@ var taskArgSpecs = map[string]taskArgSpec{
 	"ls":      {lsFlags, 0, "coop tasks ls [<options>...]"},
 	"lint":    {nil, 0, "coop tasks lint"},
 	"release": {nil, 1, "coop tasks release <task-id>"}, "path": {nil, 1, "coop tasks path <task-id>"},
-	"done": {[]string{"--force", "--from-fork"}, 1, "coop tasks done <task-id>"},
+	"done":   {[]string{"--force", "--from-fork"}, 1, "coop tasks done <task-id>"},
+	"resume": {[]string{"--json"}, 1, resumeUsage},
 }
 
 // lsFlags are the flags `coop tasks ls` accepts: --all (uncap the done archive) plus a per-state
@@ -148,7 +149,7 @@ func earlierForkRefusal(rest []string, err error) error {
 // earlierForkVerbs are the commands that act on one task, with the word their refusal uses.
 var earlierForkVerbs = map[string]string{
 	"claim": "claim", "release": "release", "block": "block", "unblock": "unblock", "done": "complete",
-	"rm": "delete", "lease": "lease", "park": "park", "reopen": "reopen",
+	"rm": "delete", "lease": "lease", "park": "park", "reopen": "reopen", "resume": "resume",
 }
 
 func cmdTasksFolder(repo, root string, rest []string) (int, error) {
@@ -203,6 +204,8 @@ func cmdTasksFolder(repo, root string, rest []string) (int, error) {
 		})
 	case "reopen":
 		return tasksFolderReopen(repo, root, args)
+	case "resume":
+		return tasksFolderResume(repo, root, args)
 	case "edit":
 		return tasksFolderEdit(root, args)
 	case "path":
@@ -219,7 +222,7 @@ func cmdTasksFolder(repo, root string, rest []string) (int, error) {
 // TasksVerbs are the canonical `coop tasks` subcommands (primary spellings, no aliases): the single
 // source for the unknown-subcommand suggester and isTasksSubcommand, so the two can't drift. `watch`
 // belongs here even though CmdTasks (not CmdTasksFolder) handles it — a mistype of it should suggest it.
-var TasksVerbs = []string{"ls", "lint", "add", "claim", "release", "lease", "block", "unblock", "park", "done", "reopen", "edit", "watch", "queues", "path", "rm", "decisions"}
+var TasksVerbs = []string{"ls", "lint", "add", "claim", "release", "lease", "block", "unblock", "park", "done", "reopen", "resume", "edit", "watch", "queues", "path", "rm", "decisions"}
 
 // isTasksSubcommand reports whether s names a `coop tasks` subcommand. CmdTasks uses it to catch
 // `coop tasks --tasks <sub>`, where --tasks swallows the subcommand as a queue path.

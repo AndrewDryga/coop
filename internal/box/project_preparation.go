@@ -61,7 +61,7 @@ func (e *ProjectBuildRequired) Error() string {
 // BuildCommand is the command a person runs on the host to build these files.
 func (e *ProjectBuildRequired) BuildCommand() string {
 	if e.Command == "" {
-		return "coop build --egress filtered"
+		return projectBuildCommandLine
 	}
 	return e.Command
 }

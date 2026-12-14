@@ -288,8 +288,8 @@ func CmdTasks(host Host, cfg *config.Config, args []string) (int, error) {
 		return -1, err
 	}
 	// A fork's tasks live in its project's queues, and a queue in the fork's own checkout is the box's
-	// to write, so unblock run in that checkout answers the task in the project.
-	if len(rest) > 0 && rest[0] == "unblock" {
+	// to write, so unblock and resume run in that checkout act on the task in the project.
+	if len(rest) > 0 && (rest[0] == "unblock" || rest[0] == "resume") {
 		checkout := repo
 		if repo, _, err = forkspace.ResolveProjectBinding(checkout); err != nil {
 			return -1, fmt.Errorf("cannot tell which project the fork checkout %s belongs to: %w", checkout, err)
@@ -357,8 +357,9 @@ func CmdTasks(host Host, cfg *config.Config, args []string) (int, error) {
 		sub = rest[0]
 	}
 	// A fork started with --tasks works a queue the project's task commands do not search, yet its
-	// decision.md says to answer with coop tasks unblock <id>, so unblock looks there too.
-	if sub == "unblock" && !explicitQueues {
+	// decision.md says to answer with coop tasks unblock <id>, so unblock looks there too. Its host
+	// wait names coop tasks resume <id>, so resume does as well.
+	if (sub == "unblock" || sub == "resume") && !explicitQueues {
 		rels = append(rels, forkQueuesBeyond(repo, rels)...)
 	}
 	// Aggregate commands may never reach CmdTasksFolder, and id routing performs a lookup first.
@@ -450,7 +451,7 @@ func CmdTasks(host Host, cfg *config.Config, args []string) (int, error) {
 			return tasksLintAll(repo, rels)
 		case "decisions":
 			return tasksDecisionsAll(repo, rels, rest[1:])
-		case "claim", "release", "lease", "block", "unblock", "park", "done", "reopen", "edit", "path", "rm":
+		case "claim", "release", "lease", "block", "unblock", "park", "done", "reopen", "resume", "edit", "path", "rm":
 			return tasksAcrossQueues(repo, rels, sub, rest)
 		case "":
 			return tasksListAll(repo, rels, nil)

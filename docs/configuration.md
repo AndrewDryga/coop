@@ -588,10 +588,19 @@ answer. When the runtime cannot be read, both are null and `problems` says why.
 have, newest first, each with `id`, `subject`, `signed` and `committed_at`. A commit counts as
 signed when it carries a signature, as `coop sign` decides.
 
+`box_build` is set while a box with restricted network access cannot start because the project's
+box Dockerfile is not built for the files as they are now: `reason` is the sentence a launch
+refuses with, and `command` is the command that builds it, as a list of arguments to run in the
+project's folder (`["coop", "build", "--egress", "filtered"]`). `refused` is true when Coop refused
+these exact files, and `reason` then says what to fix first. The field is left out when the image
+is built, when the project has no box Dockerfile or its boxes do not use restricted networking,
+and when Coop could not look, for example because the container runtime is stopped. Coop only
+reads to answer it: it hashes the files a build would read and asks the runtime about two images.
+
 With `--watch`, each line is a whole document, printed when anything in it changed. Every two
 seconds it checks the times of the task queue folders, each open task's `task.md`, `decision.md`
 and `screenshots/`, each backlog idea's `task.md`, the fork and running-box records, each fork's and the branch's Git log and refs,
-`.agent/project.yaml` and the project's network approval, and reads the project again when one moved. For changes no file time
+`.agent/project.yaml`, the box Dockerfile and the record of its last build, and the project's network approval, and reads the project again when one moved. For changes no file time
 shows, it also reads the project every 30 seconds while a box runs there, and every five minutes
 otherwise.
 

@@ -70,6 +70,14 @@ func TestHostHandoffPreservesCandidateAndPendingChecks(t *testing.T) {
 	if item.NeedsHost == "" {
 		t.Fatal("omitted field cleared host marker")
 	}
+	// Only a person on the host ends the wait (coop tasks resume). A box's blank reason is refused
+	// with the marker in place too, and the pinned tool lists hold no tool that removes it.
+	for _, reason := range []any{nil, "", " "} {
+		sess.mustRefuse("tasks_update_state", map[string]any{"id": "host", "needs_host": reason})
+	}
+	if item, _, _ = tasks.CurrentTask(root, "host"); item.NeedsHost != "check the live editor" {
+		t.Fatalf("a box changed the host marker to %q", item.NeedsHost)
+	}
 }
 
 func TestHostHandoffRefusesForeignLeaseAndInactiveTasks(t *testing.T) {

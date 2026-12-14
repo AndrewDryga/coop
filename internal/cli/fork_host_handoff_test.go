@@ -70,7 +70,7 @@ func TestForkHostHandoffNamesBothTaskFilesAndKeepsProjectEdits(t *testing.T) {
 		for _, want := range []string{
 			"Fork docs needs a host session before it can resume " + id, "fetch the npm packages",
 			"Project task: " + project, "Fork copy:    " + fork,
-			"remove needs_host from both", "Continue:  coop fork docs",
+			"Write the host results in either file.", "Resume:    coop tasks resume " + id, "Continue:  coop fork docs",
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("output lacks %q:\n%s", want, out)

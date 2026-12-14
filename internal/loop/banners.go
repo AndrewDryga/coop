@@ -218,16 +218,19 @@ func hostOnly(items []taskLine) bool {
 	return true
 }
 
-const hostResumeInstruction = "Continue in a host session, then remove needs_host from the task's task.md"
-
-// hostResumeRows are the rows under a host wait: what to do, then the task.md of each waiting task.
-// A fork's run names no file here: its task has two, and coop fork names both after the run.
+// hostResumeRows are the rows under a host wait: where the work continues, then for each waiting
+// task its task.md and the command that removes its needs_host line. A fork's run names no file
+// here: its task has two, and coop fork names both after the run.
 func hostResumeRows(items []taskLine) [][2]string {
-	rows := [][2]string{{"Resume:", hostResumeInstruction}}
-	for _, item := range items {
-		if item.taskFile != "" && len(rows) <= maxReportedTasks {
+	rows := [][2]string{{"Host session:", "Continue the task there, then resume it"}}
+	for i, item := range items {
+		if i == maxReportedTasks {
+			break
+		}
+		if item.taskFile != "" {
 			rows = append(rows, [2]string{"Task file:", item.taskFile})
 		}
+		rows = append(rows, [2]string{"Resume:", "coop tasks resume " + cleanDiagnosticLine(item.id)})
 	}
 	return rows
 }
@@ -359,10 +362,11 @@ func printTaskLimitReached(limit loopTaskLimit, continueCmd string) {
 
 func printHostHandoff(task taskLine) {
 	ui.Note("%s needs a host session: %s.", cleanDiagnosticLine(task.title), cleanDiagnosticLine(task.needsHost))
-	ui.Note("  Resume it in a host session, then remove needs_host from its task.md.")
+	ui.Note("  Continue it in a host session.")
 	if task.taskFile != "" {
 		ui.Note("  Task file: %s", task.taskFile)
 	}
+	ui.Note("  Resume:    coop tasks resume %s", cleanDiagnosticLine(task.id))
 }
 
 func taskNoun(n int) string {

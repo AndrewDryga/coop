@@ -133,6 +133,7 @@
 <li><a href="#coop-tasks-park-set-a-todo-or-blocked-task-aside-in-the-backlog">coop tasks park</a></li>
 <li><a href="#coop-tasks-done-move-completed-work-to-the-archive">coop tasks done</a></li>
 <li><a href="#coop-tasks-reopen-return-a-done-task-to-todo-with-your-feedback">coop tasks reopen</a></li>
+<li><a href="#coop-tasks-resume-end-a-tasks-wait-for-a-host-session">coop tasks resume</a></li>
 <li><a href="#coop-tasks-edit-set-a-tasks-priority-place-in-the-queue-and-labels">coop tasks edit</a></li>
 <li><a href="#coop-tasks-path-print-a-tasks-folder-path">coop tasks path</a></li>
 <li><a href="#coop-tasks-queues-print-task-queue-paths">coop tasks queues</a></li>
@@ -696,6 +697,7 @@ WORK
   park &lt;id&gt; [&#34;&lt;reason&gt;&#34;]     set a todo or blocked task aside in the backlog
   done &lt;id&gt;                  move completed work to the archive
   reopen &lt;id&gt; &#34;&lt;feedback&gt;&#34;   return a done task to todo with your feedback
+  resume &lt;id&gt;                end a task&#39;s wait for a host session
   edit &lt;id&gt;                  set a task&#39;s priority and labels
 
 REVIEW
@@ -969,7 +971,29 @@ OPTIONS
 
 EXAMPLES
   coop tasks reopen login-retries &#34;Stop retrying after a 401.&#34;
-  coop tasks reopen login-retries &#34;$(cat review.md)&#34; --json</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-edit-set-a-tasks-priority-place-in-the-queue-and-labels"><h2>coop tasks edit: set a task&#39;s priority, place in the queue and labels</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks edit: set a task&#39;s priority, place in the queue and labels code example" tabindex="0"><code>Usage: coop tasks edit &lt;id&gt; [--tasks &lt;path&gt;]... [&lt;options&gt;]
+  coop tasks reopen login-retries &#34;$(cat review.md)&#34; --json</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-resume-end-a-tasks-wait-for-a-host-session"><h2>coop tasks resume: end a task&#39;s wait for a host session</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks resume: end a task&#39;s wait for a host session code example" tabindex="0"><code>Usage: coop tasks resume &lt;id&gt; [--tasks &lt;path&gt;]... [--json]
+
+OPTIONS
+  --json  print the task&#39;s ID and each task.md Coop changed as JSON
+
+  An agent in a box sets needs_host in a task&#39;s task.md when its next step
+  needs access only the host has. The loop and forks skip the task until
+  the line is gone.
+
+  Run this after the host step is done. Coop removes the needs_host line and
+  prints the path of each task.md it changed. No other line changes, and the
+  task stays in todo or in progress.
+
+  A task a fork holds has two task.md files: the project&#39;s, and the copy the
+  fork&#39;s agent reads. Coop removes the line from both.
+
+  Coop refuses, and changes nothing, while a box works on the task, while a
+  running agent session other than yours holds its claim, and for a task
+  with no needs_host line.
+
+EXAMPLES
+  coop tasks resume describe-the-build
+  coop tasks resume describe-the-build --json</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-edit-set-a-tasks-priority-place-in-the-queue-and-labels"><h2>coop tasks edit: set a task&#39;s priority, place in the queue and labels</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks edit: set a task&#39;s priority, place in the queue and labels code example" tabindex="0"><code>Usage: coop tasks edit &lt;id&gt; [--tasks &lt;path&gt;]... [&lt;options&gt;]
 
 OPTIONS
   --priority &lt;level&gt;  high, normal or low; normal removes the priority line
@@ -2392,8 +2416,9 @@ OPTIONS
   The state is the project&#39;s task queues and tasks, its forks, the boxes
   running now and who works in each, its background loop (coop loop -d)
   and how it ended, the branch&#39;s unpushed commits, what new
-  runs may reach, the command a merge runs as the project&#39;s checks, and the
-  accounts. Each part has the fields of that command&#39;s own --json form.
+  runs may reach, whether the project&#39;s box image has to be built, the
+  command a merge runs as the project&#39;s checks, and the accounts. Each part
+  has the fields of that command&#39;s own --json form.
   Account usage is not included, because reading it takes seconds: use
   coop usage --json.
 

@@ -89,11 +89,14 @@ func TestHostWaitOnlyQueueDoesNotLaunchBox(t *testing.T) {
 				code, err = c.Run(RunSpec{Repo: repo, Agent: "claude", ForkOwner: forkOwner, Queues: []string{tasksRoot}, Sink: io.Discard, Rotation: ladder.NewRotation([]agents.Target{target("claude", "test")})})
 			})
 			if err != nil || code != 1 || !strings.Contains(output, "check the live editor") || strings.Contains(output, "All tasks") ||
-				!strings.Contains(output, "remove needs_host from the task's task.md") {
+				!strings.Contains(output, "Continue the task there, then resume it") {
 				t.Fatalf("loop %d %v\n%s", code, err, output)
 			}
 			for _, id := range []string{"alpha-docs", "zeta-bridge"} {
-				file := "Task file: " + filepath.Join(queue, stateTodo, id, "task.md")
+				if !strings.Contains(output, "coop tasks resume "+id) {
+					t.Fatalf("no resume command for %s\n%s", id, output)
+				}
+				file := "Task file:    " + filepath.Join(queue, stateTodo, id, "task.md")
 				if named := strings.Contains(output, file); named != (forkOwner == "") {
 					t.Fatalf("names %q = %v\n%s", file, named, output)
 				}
@@ -125,7 +128,7 @@ func TestHostHandoffTaskLimitReportsUnfinishedWork(t *testing.T) {
 	}
 	// The task the worker handed over moved to in progress: the file named is where it is now.
 	handed, ok, err := tasks.CurrentTask(queue, "alpha-docs")
-	if err != nil || !ok || !strings.Contains(output, "Task file: "+filepath.Join(handed.Dir, "task.md")) {
+	if err != nil || !ok || !strings.Contains(output, "Task file:    "+filepath.Join(handed.Dir, "task.md")) || !strings.Contains(output, "coop tasks resume alpha-docs") {
 		t.Fatalf("handed-over task %+v %v is not named\n%s", handed, err, output)
 	}
 }

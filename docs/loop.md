@@ -240,8 +240,17 @@ session. A worker in a box that reaches this point:
 3. records the reason with `tasks_update_state`, then stops, without completing or blocking the
    task
 
-Continue the task in a host session. Only the host removes `needs_host` from `task.md`, once the
-task can run in a box again.
+Continue the task in a host session. Once the task can run in a box again, end the wait on the
+host:
+
+```sh
+coop tasks resume 2026-12-01-describe-the-build
+```
+
+Coop removes the `needs_host` line, changes nothing else in `task.md`, and prints the path of each
+file it changed. It refuses, and changes nothing, while a box works on the task, while a running
+agent session other than yours holds its claim, and for a task with no `needs_host` line. A box
+has no `coop`, and its task tools cannot remove the line, so only the host ends the wait.
 
 A fork keeps its assignment and its prepared changes, and its task has two `task.md` files: the
 project's, and the copy the fork's agent reads. While the task waits, `coop fork <name>` prints the
@@ -252,15 +261,17 @@ Fork docs needs a host session before it can resume 2026-12-01-describe-the-buil
   Fetch the npm packages
   Project task: /work/app/.agent/tasks/10_in_progress/2026-12-01-describe-the-build/task.md
   Fork copy:    /work/app-forks/docs/.coop/task-executions/9b57…/9a78…/tasks/10_in_progress/2026-12-01-describe-the-build/task.md
-  Write the host results in either file, then remove needs_host from both.
+  Write the host results in either file.
+  Resume:    coop tasks resume 2026-12-01-describe-the-build
   Continue:  coop fork docs claude --loop
 ```
 
-Run the host check in the fork's workspace, write the results in either file, then remove
-`needs_host` from both. When the fork resumes, text you changed only in the project's file is
+Run the host check in the fork's workspace and write the results in either file. Then
+`coop tasks resume <id>` removes `needs_host` from both files and prints both paths. When the fork
+resumes, text you changed only in the project's file is
 copied into the fork's copy, and the fork says so. If the text of both files changed in different
 ways, the fork starts no box and names both files: make them the same, then run it again. A newer
-reason in the fork's copy stays when you remove only the project's line. Other files, such as a
+reason in the fork's copy stays when you remove only the project's line by hand. Other files, such as a
 log under `artifacts/`, go in the fork's copy of the task folder, next to its `task.md`.
 
 ## Exit codes

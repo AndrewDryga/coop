@@ -743,6 +743,13 @@ func TestCompletionClaimOffersOnlyClaimableTasks(t *testing.T) {
 			t.Errorf("tasks claim completion offers %s, which claim refuses: %v", id, claim)
 		}
 	}
+	// resume acts on the same two states.
+	if resume := a.completionCandidates([]string{"tasks", "resume"}); !slices.Equal(resume, claim) {
+		t.Errorf("tasks resume completion = %v, want claim's %v", resume, claim)
+	}
+	if verbs := a.completionCandidates([]string{"tasks"}); !hasCand(verbs, "resume") {
+		t.Errorf("tasks completion lacks resume: %v", verbs)
+	}
 	if path := a.completionCandidates([]string{"tasks", "path"}); len(path) != len(ids) {
 		t.Errorf("tasks path completion = %v, want every task", path)
 	}
