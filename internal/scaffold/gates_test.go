@@ -510,10 +510,10 @@ func TestToolchains(t *testing.T) {
 	all := []string{"go", "terraform", "elixir", "rust"}
 	got := Toolchains(repo(map[string]string{"go.mod": "module x\n\ngo 1.26\n"}), all)
 	want := []Toolchain{
-		{"Go", []string{"golang 1.26.0"}},
-		{"Terraform", []string{"terraform <version>"}},
-		{"Elixir", []string{"erlang <version>", "elixir <version>"}},
-		{"Rust", []string{"rust <version>"}},
+		{Name: "Go", Pins: []string{"golang 1.26.0"}},
+		{Name: "Terraform", Pins: []string{"terraform <version>"}},
+		{Name: "Elixir", Pins: []string{"erlang <version>", "elixir <version>"}},
+		{Name: "Rust", Pins: []string{"rust <version>"}},
 	}
 	if !slices.EqualFunc(got, want, func(a, b Toolchain) bool { return a.Name == b.Name && slices.Equal(a.Pins, b.Pins) }) {
 		t.Errorf("Toolchains = %+v, want %+v", got, want)
@@ -525,18 +525,33 @@ func TestToolchains(t *testing.T) {
 	if got := Toolchains(repo(nil), nil); got != nil {
 		t.Errorf("Toolchains with no language = %+v, want none", got)
 	}
-	for goMod, version := range map[string]string{
-		"module x\ngo 1.26.5\n":                   "1.26.5",
-		"module x\ngo 1.26\ntoolchain go1.27.1\n": "1.27.1",
-		"module x\ngo 1.20\n":                     "1.20",
-		"module x\ngo 1.26\ntoolchain default\n":  "1.26.0",
-		"module x\n":                              "",
-		"module x\ngo 1.26.5\x1b[31m\n":           "",
-		"module x\ngo 1.27rc1\ntoolchain local\n": "",
+	// The version comes with the go.mod line it is from: the go directive is the module's minimum,
+	// the toolchain directive is the release the project chose. A toolchain line that names no
+	// release leaves the go directive as the source.
+	for goMod, want := range map[string][2]string{
+		"module x\ngo 1.26.5\n":                   {"1.26.5", GoDirective},
+		"module x\ngo 1.26\ntoolchain go1.27.1\n": {"1.27.1", ToolchainDirective},
+		"module x\ngo 1.20\n":                     {"1.20", GoDirective},
+		"module x\ngo 1.26\ntoolchain default\n":  {"1.26.0", GoDirective},
+		"module x\n":                              {"", ""},
+		"module x\ngo 1.26.5\x1b[31m\n":           {"", ""},
+		"module x\ngo 1.27rc1\ntoolchain local\n": {"", ""},
 	} {
-		if got := goVersion(repo(map[string]string{"go.mod": goMod})); got != version {
-			t.Errorf("goVersion(%q) = %q, want %q", goMod, got, version)
+		dir := repo(map[string]string{"go.mod": goMod})
+		if version, source := goVersion(dir); version != want[0] || source != want[1] {
+			t.Errorf("goVersion(%q) = %q from %q, want %q from %q", goMod, version, source, want[0], want[1])
 		}
+		pin := "golang " + want[0]
+		if want[0] == "" {
+			pin = "golang <version>"
+		}
+		if got := Toolchains(dir, []string{"go"}); len(got) != 1 || got[0].Source != want[1] || !slices.Equal(got[0].Pins, []string{pin}) {
+			t.Errorf("Toolchains(%q) = %+v, want %s from %q", goMod, got, pin, want[1])
+		}
+	}
+	// A golang line the project already has is its choice: nothing is proposed in its place.
+	if got := Toolchains(repo(map[string]string{"go.mod": "module x\ngo 1.12\n", ".tool-versions": "golang 1.27.5\n"}), []string{"go"}); got != nil {
+		t.Errorf("Toolchains with golang pinned = %+v, want none", got)
 	}
 }
 
@@ -556,15 +571,15 @@ func TestOtherLanguagesGetTheirToolchain(t *testing.T) {
 		langs []string
 		want  []Toolchain
 	}{
-		"python names its version":      {map[string]string{"pyproject.toml": "", ".python-version": "3.12.4\n"}, []string{"python"}, []Toolchain{{"Python", []string{"python 3.12.4"}}}},
-		"a loose version names nothing": {map[string]string{"requirements.txt": "", ".python-version": "3.12\n"}, []string{"python"}, []Toolchain{{"Python", []string{"python <version>"}}}},
-		"ruby drops its prefix":         {map[string]string{"Gemfile": "", ".ruby-version": "ruby-3.3.6\n"}, []string{"ruby"}, []Toolchain{{"Ruby", []string{"ruby 3.3.6"}}}},
-		"maven without a wrapper":       {map[string]string{"pom.xml": ""}, []string{"java"}, []Toolchain{{"Java", []string{"java <version>", "maven <version>"}}}},
-		"maven with its wrapper":        {map[string]string{"pom.xml": "", "mvnw": ""}, []string{"java"}, []Toolchain{{"Java", []string{"java <version>"}}}},
-		"gradle":                        {map[string]string{"build.gradle.kts": ""}, []string{"java"}, []Toolchain{{"Java", []string{"java <version>"}}}},
-		"php":                           {map[string]string{"composer.json": "{}"}, []string{"php"}, []Toolchain{{"PHP", []string{"php <version>"}}}},
-		"dotnet reads global.json":      {map[string]string{"app.csproj": "", "global.json": `{"sdk":{"version":"8.0.404"}}`}, []string{"dotnet"}, []Toolchain{{".NET", []string{"dotnet 8.0.404"}}}},
-		"a hostile version is refused":  {map[string]string{"global.json": `{"sdk":{"version":"8.0.404\u001b[31m"}}`}, []string{"dotnet"}, []Toolchain{{".NET", []string{"dotnet <version>"}}}},
+		"python names its version":      {map[string]string{"pyproject.toml": "", ".python-version": "3.12.4\n"}, []string{"python"}, []Toolchain{{Name: "Python", Pins: []string{"python 3.12.4"}}}},
+		"a loose version names nothing": {map[string]string{"requirements.txt": "", ".python-version": "3.12\n"}, []string{"python"}, []Toolchain{{Name: "Python", Pins: []string{"python <version>"}}}},
+		"ruby drops its prefix":         {map[string]string{"Gemfile": "", ".ruby-version": "ruby-3.3.6\n"}, []string{"ruby"}, []Toolchain{{Name: "Ruby", Pins: []string{"ruby 3.3.6"}}}},
+		"maven without a wrapper":       {map[string]string{"pom.xml": ""}, []string{"java"}, []Toolchain{{Name: "Java", Pins: []string{"java <version>", "maven <version>"}}}},
+		"maven with its wrapper":        {map[string]string{"pom.xml": "", "mvnw": ""}, []string{"java"}, []Toolchain{{Name: "Java", Pins: []string{"java <version>"}}}},
+		"gradle":                        {map[string]string{"build.gradle.kts": ""}, []string{"java"}, []Toolchain{{Name: "Java", Pins: []string{"java <version>"}}}},
+		"php":                           {map[string]string{"composer.json": "{}"}, []string{"php"}, []Toolchain{{Name: "PHP", Pins: []string{"php <version>"}}}},
+		"dotnet reads global.json":      {map[string]string{"app.csproj": "", "global.json": `{"sdk":{"version":"8.0.404"}}`}, []string{"dotnet"}, []Toolchain{{Name: ".NET", Pins: []string{"dotnet 8.0.404"}}}},
+		"a hostile version is refused":  {map[string]string{"global.json": `{"sdk":{"version":"8.0.404\u001b[31m"}}`}, []string{"dotnet"}, []Toolchain{{Name: ".NET", Pins: []string{"dotnet <version>"}}}},
 		"the box has node":              {map[string]string{"package.json": "{}"}, []string{"javascript"}, nil},
 		"a pinned tool is not missing":  {map[string]string{"Gemfile": "", ".tool-versions": "ruby 3.3.6\n"}, []string{"ruby"}, nil},
 		"an unknown project":            {map[string]string{"Package.swift": ""}, nil, nil},
@@ -579,7 +594,7 @@ func TestOtherLanguagesGetTheirToolchain(t *testing.T) {
 	}
 	// Gate languages come first, then the others.
 	both := Toolchains(repo(map[string]string{"go.mod": "module x\ngo 1.26.5\n", "Gemfile": "", ".ruby-version": "3.3.6"}), []string{"go"})
-	if want := []Toolchain{{"Go", []string{"golang 1.26.5"}}, {"Ruby", []string{"ruby 3.3.6"}}}; !slices.EqualFunc(both, want, same) {
+	if want := []Toolchain{{Name: "Go", Pins: []string{"golang 1.26.5"}}, {Name: "Ruby", Pins: []string{"ruby 3.3.6"}}}; !slices.EqualFunc(both, want, same) {
 		t.Errorf("Toolchains for Go and Ruby = %+v, want %+v", both, want)
 	}
 }

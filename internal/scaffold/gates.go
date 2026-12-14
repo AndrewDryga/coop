@@ -23,11 +23,11 @@ var GateLangs = []string{"go", "terraform", "elixir", "rust"}
 // toolchains, so each also names the asdf tools that install it.
 var knownStacks = []struct {
 	lang    string
-	name    string                   // the language as coop init names it
-	markers []string                 // files at the repo root that imply this stack
-	tools   []string                 // .tool-versions tool names (lowercased)
-	pins    []string                 // the asdf tools that install it, in install order
-	version func(repo string) string // the version the repository names for its one pin, or ""
+	name    string                             // the language as coop init names it
+	markers []string                           // files at the repo root that imply this stack
+	tools   []string                           // .tool-versions tool names (lowercased)
+	pins    []string                           // the asdf tools that install it, in install order
+	version func(repo string) (string, string) // the version the repository names for its one pin and where, or ""
 }{
 	{"go", "Go", []string{"go.mod"}, []string{"go", "golang"}, []string{"golang"}, goVersion},
 	{"terraform", "Terraform", nil, []string{"terraform", "opentofu", "tofu"}, []string{"terraform"}, nil},
@@ -147,7 +147,18 @@ func DetectLanguages(repo string) []string {
 type Toolchain struct {
 	Name string   // "Go"
 	Pins []string // "golang 1.26.5", or "<version>" where the repository names none
+	// Source is where a Go version comes from: GoDirective or ToolchainDirective. It is "" for
+	// every other language and for a go.mod that names no version.
+	Source string
 }
+
+// The go.mod lines a Go version comes from. The go directive is the oldest release the module
+// supports, so files and tests with a newer build constraint are left out on it. The toolchain
+// directive is the release the project chose to build with.
+const (
+	GoDirective        = "go_directive"
+	ToolchainDirective = "toolchain_directive"
+)
 
 // Toolchains are the toolchains langs and the repo's other languages need that Coop's default box
 // lacks and .tool-versions does not pin, in GateLangs order and then otherLanguages order. On that box agents cannot build those languages, and the commit
@@ -164,7 +175,7 @@ func Toolchains(repo string, langs []string) []Toolchain {
 		for _, tool := range st.pins {
 			version := ""
 			if st.version != nil && len(st.pins) == 1 {
-				version = st.version(repo)
+				version, tc.Source = st.version(repo)
 			}
 			if version == "" {
 				version = "<version>"
@@ -219,18 +230,19 @@ func PinTools(repo string, pins []string) error {
 	return file.Close()
 }
 
-// goVersion is the Go release go.mod names, the way asdf installs it: its toolchain line, else
-// its go line. Go 1.21 and later number every release x.y.z, so a bare "go 1.26" there means
-// 1.26.0. A box can write go.mod, so anything but plain digits and dots names nothing.
-func goVersion(repo string) string {
+// goVersion is the Go release go.mod names, the way asdf installs it, and the line it is from:
+// its toolchain line, else its go line. Go 1.21 and later number every release x.y.z, so a bare
+// "go 1.26" there means 1.26.0. A box can write go.mod, so anything but plain digits and dots
+// names nothing.
+func goVersion(repo string) (version, source string) {
 	root, err := os.OpenRoot(repo)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	defer root.Close()
 	data, err := readRegular(root, "go.mod", "go.mod")
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	var goLine, toolchain string
 	for _, line := range strings.Split(string(data), "\n") {
@@ -242,17 +254,17 @@ func goVersion(repo string) string {
 		}
 	}
 	if goRelease.MatchString(toolchain) {
-		return toolchain
+		return toolchain, ToolchainDirective
 	}
 	if !goRelease.MatchString(goLine) {
-		return ""
+		return "", ""
 	}
 	if parts := strings.Split(goLine, "."); len(parts) == 2 {
 		if minor, err := strconv.Atoi(parts[1]); err == nil && parts[0] == "1" && minor >= 21 {
-			return goLine + ".0"
+			return goLine + ".0", GoDirective
 		}
 	}
-	return goLine
+	return goLine, GoDirective
 }
 
 // goRelease is a Go release number as go.mod and asdf write it: 1.26 or 1.26.5.

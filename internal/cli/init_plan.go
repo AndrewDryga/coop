@@ -187,6 +187,9 @@ type initToolchainJSON struct {
 	// Pins are the .tool-versions lines that add it; "<version>" stands where the project
 	// names no version.
 	Pins []string `json:"pins"`
+	// Source is where a Go version comes from: go_directive, the oldest release the module
+	// supports, or toolchain_directive, the release go.mod chose to build with.
+	Source string `json:"source,omitempty"`
 }
 
 type initChoicesJSON struct {
@@ -535,10 +538,11 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 		return nil
 	}
 	var names, pins []string
-	known := true
+	known, source := true, ""
 	for _, tc := range scaffold.Toolchains(repo, c.langs) {
-		plan.Detected.Toolchains = append(plan.Detected.Toolchains, initToolchainJSON{Name: tc.Name, Pins: tc.Pins})
+		plan.Detected.Toolchains = append(plan.Detected.Toolchains, initToolchainJSON{Name: tc.Name, Pins: tc.Pins, Source: tc.Source})
 		names = append(names, tc.Name)
+		source += goPinSource(tc)
 		for _, pin := range tc.Pins {
 			pins = append(pins, pin)
 			known = known && !strings.Contains(pin, "<version>")
@@ -560,11 +564,25 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 		plan.Questions = append(plan.Questions, initQuestionJSON{
 			ID:       "tools",
 			Headline: "Agents cannot build " + ui.List(names, "or") + " in this project's box",
-			Detail:   "The box has no " + ui.List(names, "or") + " toolchain. Coop can add " + lines + " to .tool-versions and write the box's Dockerfile, which coop build then builds.",
+			Detail:   "The box has no " + ui.List(names, "or") + " toolchain. Coop can add " + lines + " to .tool-versions and write the box's Dockerfile, which coop build then builds." + source,
 			Option:   "--pin-tools",
 		})
 	}
 	return nil
+}
+
+// goPinSource says which go.mod line a proposed Go version comes from and how to choose another,
+// so the oldest release a module supports is not read as the release the project builds with.
+func goPinSource(tc scaffold.Toolchain) string {
+	if tc.Source == "" || len(tc.Pins) != 1 {
+		return ""
+	}
+	version := strings.TrimPrefix(tc.Pins[0], "golang ")
+	from := " Go " + version + " comes from the toolchain directive in go.mod."
+	if tc.Source == scaffold.GoDirective {
+		from = " Go " + version + " comes from the go directive in go.mod, the oldest release the module supports. A newer release also builds the files and runs the tests that require it."
+	}
+	return from + " To use another release, add a `golang` line with it to .tool-versions before you apply this plan."
 }
 
 func orEmpty(list []string) []string {

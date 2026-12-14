@@ -756,6 +756,78 @@ func TestInitPlanPinsTheToolsTheBoxLacks(t *testing.T) {
 	}
 }
 
+// The offer to pin Go says which go.mod line its version is from, so the oldest release a module
+// supports is not read as the release the project builds with. The go directive stays the offer:
+// no newer release is put in its place. A toolchain directive and a golang line the project
+// already has are the project's own choice.
+func TestInitPlanSaysWhereTheGoVersionComesFrom(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	const another = " To use another release, add a `golang` line with it to .tool-versions before you apply this plan."
+	for name, tc := range map[string]struct {
+		files          map[string]string
+		source, detail string
+	}{
+		"the go directive alone": {
+			files:  map[string]string{"go.mod": "module x\n\ngo 1.12\n", "new_test.go": "//go:build go1.21\n\npackage x\n"},
+			source: "go_directive",
+			detail: "The box has no Go toolchain. Coop can add `golang 1.12` to .tool-versions and write the box's Dockerfile, which coop build then builds." +
+				" Go 1.12 comes from the go directive in go.mod, the oldest release the module supports. A newer release also builds the files and runs the tests that require it." + another,
+		},
+		"a toolchain directive": {
+			files:  map[string]string{"go.mod": "module x\n\ngo 1.12\n\ntoolchain go1.27.1\n"},
+			source: "toolchain_directive",
+			detail: "The box has no Go toolchain. Coop can add `golang 1.27.1` to .tool-versions and write the box's Dockerfile, which coop build then builds." +
+				" Go 1.27.1 comes from the toolchain directive in go.mod." + another,
+		},
+	} {
+		a, _ := planFixture{agent: "claude", files: tc.files}.build(t)
+		var plan initPlanJSON
+		if code := runInitJSON(t, a, []string{"--plan", "--json"}, &plan); code != 0 {
+			t.Fatalf("%s: plan exit = %d", name, code)
+		}
+		if len(plan.Questions) != 1 || plan.Questions[0].Detail != tc.detail {
+			t.Errorf("%s: questions = %+v, want the detail %q", name, plan.Questions, tc.detail)
+		}
+		if len(plan.Detected.Toolchains) != 1 || plan.Detected.Toolchains[0].Source != tc.source {
+			t.Errorf("%s: toolchains = %+v, want the source %s", name, plan.Detected.Toolchains, tc.source)
+		}
+	}
+	// Saying yes pins the version the go directive names, and the plan still carries its source.
+	a, _ := planFixture{agent: "claude", files: map[string]string{"go.mod": "module x\n\ngo 1.12\n"}}.build(t)
+	var pinned initPlanJSON
+	if code := runInitJSON(t, a, []string{"--plan", "--json", "--pin-tools"}, &pinned); code != 0 {
+		t.Fatalf("pinned plan exit = %d", code)
+	}
+	written := ""
+	for _, ch := range pinned.Changes {
+		if ch.Path == ".tool-versions" && ch.After != nil {
+			written = *ch.After
+		}
+	}
+	if written != "golang 1.12\n" || len(pinned.Detected.Toolchains) != 1 || pinned.Detected.Toolchains[0].Source != "go_directive" {
+		t.Errorf("pinned plan: .tool-versions %q, toolchains %+v", written, pinned.Detected.Toolchains)
+	}
+	// The project's own golang line is kept: nothing is asked and nothing about go.mod is said.
+	a, _ = planFixture{agent: "claude", files: map[string]string{"go.mod": "module x\n\ngo 1.12\n", ".tool-versions": "golang 1.27.5\n"}}.build(t)
+	var chosen initPlanJSON
+	if code := runInitJSON(t, a, []string{"--plan", "--json"}, &chosen); code != 0 {
+		t.Fatalf("chosen plan exit = %d", code)
+	}
+	if len(chosen.Questions) != 0 || len(chosen.Detected.Toolchains) != 0 {
+		t.Errorf("with golang pinned: questions %+v, toolchains %+v", chosen.Questions, chosen.Detected.Toolchains)
+	}
+	for _, ch := range chosen.Changes {
+		if ch.Path == ".tool-versions" {
+			t.Errorf("the plan changes the project's .tool-versions: %+v", ch)
+		}
+	}
+	// Another language's version is not a go.mod line.
+	if got := goPinSource(scaffold.Toolchain{Name: "Ruby", Pins: []string{"ruby 3.3.6"}}); got != "" {
+		t.Errorf("goPinSource for Ruby = %q, want nothing", got)
+	}
+}
+
 // A project in a language Coop writes no commit check for is still named, and its toolchain is
 // offered for the box when the project names the version, or asked for when it does not.
 func TestInitPlanNamesOtherLanguagesAndTheirToolchains(t *testing.T) {
