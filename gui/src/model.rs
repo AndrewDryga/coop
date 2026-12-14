@@ -917,6 +917,9 @@ pub struct NetSource {
     pub run: String,
     pub agent: String,
     pub live: bool,
+    /// How many of its connections and blocked attempts a log would list, all of them: `Net::log`
+    /// holds only the newest.
+    pub events: usize,
     /// Bytes per second received and sent, sampled over time.
     pub rx: Series,
     pub tx: Series,

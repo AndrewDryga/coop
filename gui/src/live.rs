@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -996,6 +996,8 @@ fn publish(parts: &mut Parts, w: &mut World) {
             run: rid.clone(),
             agent: owner.map(|b| b.agent.clone()).unwrap_or_default(),
             live: r.live,
+            // Each one with a time is an event below.
+            events: r.conns.iter().filter(|c| c.at.is_some()).count() + r.refusals.events.iter().filter(|d| d.at.is_some()).count(),
             rx: r.rx.clone(),
             tx: r.tx.clone(),
         });
@@ -1085,12 +1087,14 @@ fn publish(parts: &mut Parts, w: &mut World) {
     }
     events.sort_by_key(|item| std::cmp::Reverse(item.at));
     net.blocks = events.iter().filter(|e| !e.aside && e.verdict == Verdict::Blocked).take(400).cloned().collect();
-    // A busy session must not evict the record being inspected from its own drawer.
+    // A busy session must not evict the record being inspected from its own drawer, which lists
+    // as many as its reader scrolled to.
     let mut shown = 0;
     let mut inspected = 0;
+    let wanted = RECORD_ROWS.load(Ordering::Relaxed);
     for event in events {
         let on_page = !event.aside && shown < 200;
-        let in_drawer = pin.as_ref() == Some(&event.record) && inspected < 200;
+        let in_drawer = pin.as_ref() == Some(&event.record) && inspected < wanted;
         shown += usize::from(on_page);
         inspected += usize::from(in_drawer);
         if on_page || in_drawer {
@@ -2605,6 +2609,21 @@ fn has_services(path: &str) -> bool {
 
 static PIN: Mutex<Option<String>> = Mutex::new(None);
 
+/// How many of the opened record's connections the world lists: a page more each time its reader
+/// scrolls to the end, so a record of thousands is read a page at a time.
+pub const RECORD_PAGE: usize = 200;
+static RECORD_ROWS: AtomicUsize = AtomicUsize::new(RECORD_PAGE);
+
+/// Asks for `rows` of the opened record's connections. Called while the window draws, so the
+/// world is built again on another thread.
+pub fn want_record_rows(rows: usize) {
+    if RECORD_ROWS.fetch_max(rows, Ordering::Relaxed) < rows
+        && let Some(live) = LIVE.get()
+    {
+        std::thread::spawn(move || live.update_net(|_| {}));
+    }
+}
+
 fn pinned() -> Option<String> {
     PIN.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
@@ -2653,6 +2672,7 @@ pub fn pin_record(id: Option<String>) {
     let Some(live) = LIVE.get() else { return };
     if was != id {
         *PIN_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        RECORD_ROWS.store(RECORD_PAGE, Ordering::Relaxed);
         live.update_net(|_| {});
     }
     if let Some(id) = id {
@@ -5394,6 +5414,37 @@ mod tests {
             parts.records.insert(format!("r{i}"), record(i, true));
         }
         assert!(ended_records(&parts, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_run_counts_every_connection_and_its_record_reads_them_by_page() {
+        let conn = |i: u64| Conn {
+            host: format!("h{}.example", i % 50),
+            port: 443,
+            proto: "tls".into(),
+            attributed: true,
+            sent: 1,
+            recv: 1,
+            at: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(i)),
+        };
+        let record = |id: &str, n: u64| Record { id: id.into(), live: true, conns: (0..n).map(conn).collect(), ..Default::default() };
+        let mut parts = Parts { focus: vec!["page-record".into()], ..Default::default() };
+        parts.records.insert("page-record".into(), record("page-record", 5000));
+        parts.records.insert("opened-record".into(), Record { live: false, ..record("opened-record", 1000) });
+        let mut w = World::default();
+        publish(&mut parts, &mut w);
+        assert_eq!(w.net.sources.iter().map(|s| s.events).collect::<Vec<_>>(), [5000]);
+        assert_eq!(w.net.log.len(), 200);
+        // The opened record lists a page, then as many as its reader scrolled to.
+        *PIN.lock().unwrap() = Some("opened-record".into());
+        publish(&mut parts, &mut w);
+        let opened = |w: &World| w.net.log.iter().filter(|e| e.record == "opened-record").count();
+        assert_eq!((w.net.sources[1].events, opened(&w)), (1000, RECORD_PAGE));
+        RECORD_ROWS.store(3 * RECORD_PAGE, Ordering::Relaxed);
+        publish(&mut parts, &mut w);
+        assert_eq!(opened(&w), 3 * RECORD_PAGE);
+        *PIN.lock().unwrap() = None;
+        RECORD_ROWS.store(RECORD_PAGE, Ordering::Relaxed);
     }
 
     #[test]

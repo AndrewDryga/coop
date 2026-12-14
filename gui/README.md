@@ -366,6 +366,8 @@ notification. Items already waiting when the window opens do not.
 - The window reads container figures from Docker. Session totals include the helpers that
   belong to that session. The network filter sees traffic twice, so the totals skip its
   copy of the traffic.
+- The Network page lists the newest 200 connections under their total. Past them, the last row
+  opens the run's record, which lists every connection and loads more as you scroll.
 - Check output stays in the window. Coop retains the result and duration of the last run.
 - **Discard** asks for confirmation before removing a fork and its work. **Merge** runs
   the project's merge policy. Once a merge or check starts, the window cannot cancel it.

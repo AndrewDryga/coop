@@ -400,15 +400,19 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
     (map, height)
 }
 
-fn log(shell: &Shell, w: &World, height: f32, any_live: bool) -> Div {
+fn log(shell: &Shell, w: &World, height: f32, any_live: bool, cx: &mut Context<Shell>) -> Div {
     let now_t = now();
-    let events: Vec<&NetEvent> = w
-        .net
-        .log
-        .iter()
-        .filter(|e| !e.aside && shell.scope.has_run(&e.project, &e.run))
-        .take(shell.rows_shown("net-log", 48, w.net.log.len()))
-        .collect();
+    let mut events: Vec<&NetEvent> = w.net.log.iter().filter(|e| !e.aside && shell.scope.has_run(&e.project, &e.run)).collect();
+    let listed = events.len();
+    let total: usize = w.net.sources.iter().filter(|s| !s.aside && shell.scope.has_run(&s.project, &s.run)).map(|s| s.events).sum();
+    events.truncate(shell.rows_shown("net-log", 48, listed));
+    // The page keeps the newest connections. Past them, the last row opens the record of the run
+    // the oldest one belongs to, which lists all of its own.
+    // Not offered while that record is open beside the page: the row would close it.
+    let older = events
+        .last()
+        .filter(|e| events.len() == listed && total > listed && shell.record.as_ref().is_none_or(|r| r.1 != e.record))
+        .map(|e| (e.project.clone(), e.record.clone()));
     // Keep the full scroll range, but only build sparklines and labels near the viewport.
     const ROW: f32 = 46.;
     let scroll = shell.scroll("net-log");
@@ -504,7 +508,11 @@ fn log(shell: &Shell, w: &World, height: f32, any_live: bool) -> Div {
         .overflow_hidden()
         .child(panel_head(
             "Connections",
-            div().text_size(px(12.5)).text_color(theme::muted()).child(if any_live { "newest first" } else { "" }),
+            div().text_size(px(12.5)).text_color(theme::muted()).child(match (total, any_live) {
+                (0, _) => String::new(),
+                (n, true) => format!("{} · newest first", fmt_count(n as u64)),
+                (n, false) => fmt_count(n as u64),
+            }),
         ))
         .child(
             div()
@@ -517,6 +525,24 @@ fn log(shell: &Shell, w: &World, height: f32, any_live: bool) -> Div {
                 .child(gap(start))
                 .children(rows)
                 .child(gap(events.len() - end))
+                .children(older.map(|(project, record)| {
+                    action("net-log-older")
+                        .h(px(ROW))
+                        .flex_none()
+                        .px(px(16.))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .border_t_1()
+                        .border_color(theme::rule())
+                        .hover(|s| s.bg(theme::white(0.04)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_record(&project, &record, cx)))
+                        .child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(theme::body()).child(format!(
+                            "{} older connections: open the run's record",
+                            fmt_count((total - listed) as u64)
+                        )))
+                        .child(icon("right", 12., theme::muted()))
+                }))
                 .when(events.is_empty(), |d| d.child(empty_state("network", "No connections recorded", "")))
                 .scrolled(&scroll),
         )
@@ -713,7 +739,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                 .gap(px(16.))
                 .when(narrow, |d| d.flex_col())
                 .child(map_panel)
-                .child(log(shell, w, if narrow { 320. } else { side_h }, live > 0).when(narrow, |d| d.w_full())),
+                .child(log(shell, w, if narrow { 320. } else { side_h }, live > 0, cx).when(narrow, |d| d.w_full())),
         )
         .child(
             // Side by side, the two panels are one height.
@@ -1280,8 +1306,28 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
         .into_iter()
         .filter(|r| !r.unused)
         .collect();
-    let events: Vec<&NetEvent> =
-        w.net.log.iter().filter(|e| e.record == id).take(shell.rows_shown("record-body", 200, w.net.log.len())).collect();
+    // Every connection and blocked attempt of the run, read a page at a time as the list scrolls.
+    let total: usize = sources.iter().map(|&i| w.net.sources[i].events).sum();
+    let arrived = w.net.log.iter().filter(|e| e.record == id).count();
+    let wanted = shell.rows_shown("record-body", crate::live::RECORD_PAGE, next_page(arrived, total));
+    if shell.mode == Mode::Live {
+        crate::live::want_record_rows(wanted);
+    }
+    let events: Vec<&NetEvent> = w.net.log.iter().filter(|e| e.record == id).take(wanted).collect();
+    // A run can reach thousands of hosts: only the rows near the visible part are built. Each list
+    // starts below a heading, and below a notice when there is one, so the guess errs early.
+    const ROW: f32 = 34.;
+    let scroll = shell.scroll("record-body");
+    let top = (-f32::from(scroll.handle.offset().y)).max(0.);
+    let view = Some(f32::from(scroll.handle.bounds().size.height)).filter(|h| *h > 0.).unwrap_or(2000.);
+    let window = |at: f32, count: usize| {
+        let start = (((top - at - 200.) / ROW).max(0.) as usize).min(count);
+        let end = ((((top + view - at) / ROW).max(0.).ceil() as usize) + 2).clamp(start, count);
+        (start, end)
+    };
+    let (hosts_from, hosts_to) = window(41., hosts.len());
+    let (events_from, events_to) = window(82. + ROW * hosts.len() as f32, events.len());
+    let gap = |rows: usize| div().flex_none().h(px(ROW * rows as f32));
     let allowed: u64 = hosts.iter().filter(|r| r.dest.verdict == Verdict::Allowed).map(|r| r.conns as u64).sum();
     let (blocked, _) = Refusals::counts(sources.iter().map(|&i| &w.net.sources[i]));
     let bytes: u64 = hosts.iter().map(|r| r.bytes).sum();
@@ -1333,7 +1379,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                 .child(scramble(18 + (i * 7) % 13, seed + i).text_size(px(12.)))
         }))
     };
-    let host_rows = hosts.iter().enumerate().map(|(i, r)| {
+    let host_rows = hosts.iter().enumerate().take(hosts_to).skip(hosts_from).map(|(i, r)| {
         let blocked = r.dest.verdict == Verdict::Blocked;
         div()
             .h(px(34.))
@@ -1359,7 +1405,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                 num(fmt_bytes(r.bytes as f64)).text_size(px(12.)).text_color(theme::body())
             })
     });
-    let event_rows = events.iter().enumerate().map(|(i, e)| {
+    let event_rows = events.iter().enumerate().take(events_to).skip(events_from).map(|(i, e)| {
         let (word, color) = match e.verdict {
             Verdict::Allowed => ("Allowed", theme::success()),
             Verdict::Blocked => ("Blocked", theme::danger()),
@@ -1478,15 +1524,41 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                             } else if hosts.is_empty() {
                                 panel().bg(theme::bg()).child(empty_state("network", "No recorded hosts", ""))
                             } else {
-                                panel().bg(theme::bg()).flex().flex_col().children(host_rows)
+                                panel()
+                                    .bg(theme::bg())
+                                    .flex()
+                                    .flex_col()
+                                    .child(gap(hosts_from))
+                                    .children(host_rows)
+                                    .child(gap(hosts.len() - hosts_to))
                             })
-                            .child(section("Connections", events.len()))
+                            .child(section("Connections", total.max(events.len())))
                             .child(if !loaded {
                                 waiting(6, 30)
                             } else if events.is_empty() {
                                 panel().bg(theme::bg()).child(empty_state("network", "No connections recorded", ""))
                             } else {
-                                panel().bg(theme::bg()).flex().flex_col().children(event_rows)
+                                // The next page arrives with the world's next build.
+                                let more = (shell.mode == Mode::Live && events.len() < total).then(|| {
+                                    div()
+                                        .h(px(ROW))
+                                        .px(px(12.))
+                                        .flex()
+                                        .items_center()
+                                        .border_t_1()
+                                        .border_color(theme::rule())
+                                        .text_size(px(12.))
+                                        .text_color(theme::muted())
+                                        .child(format!("Loading {} older connections…", fmt_count((total - events.len()) as u64)))
+                                });
+                                panel()
+                                    .bg(theme::bg())
+                                    .flex()
+                                    .flex_col()
+                                    .child(gap(events_from))
+                                    .children(event_rows)
+                                    .child(gap(events.len() - events_to))
+                                    .children(more)
                             })
                     })
                     .scrolled(&shell.scroll("record-body")),
@@ -1494,9 +1566,25 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
     )
 }
 
+/// How many of a record's `total` rows the list may ask for when `arrived` have been read: one
+/// page past them. A frame drawn before that page arrives asks for no more.
+fn next_page(arrived: usize, total: usize) -> usize {
+    (arrived + crate::live::RECORD_PAGE).min(total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_record_asks_for_one_page_past_what_arrived() {
+        let page = crate::live::RECORD_PAGE;
+        // Until the second page arrives, every frame asks for two pages and no more.
+        assert_eq!(next_page(page, 10 * page), 2 * page);
+        assert_eq!(next_page(2 * page, 10 * page), 3 * page);
+        assert_eq!(next_page(9 * page + 5, 10 * page), 10 * page);
+        assert_eq!(next_page(0, 30), 30);
+    }
 
     #[test]
     fn rules_from_many_projects_are_listed_once() {

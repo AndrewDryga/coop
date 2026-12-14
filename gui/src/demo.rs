@@ -856,6 +856,10 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         });
     }
     w.net.lag = 0.45;
+    // The sessions ran before the window opened: the log keeps only the newest of what they did.
+    for (i, source) in w.net.sources.iter_mut().enumerate() {
+        source.events = w.net.links.iter().filter(|l| l.src == i).map(|l| l.conns as usize).sum();
+    }
     for r in &w.runs {
         if let Some(started) = r.started {
             w.net.runs.push(NetRun { id: r.id.clone(), project: r.project.clone(), started, live: true });
@@ -1100,6 +1104,7 @@ impl Sim {
                 link.conns += 1;
                 link.seen = t;
                 let bytes = if burst { rate * rng.range(0.4, 2.2) } else { wire.base * rng.range(0.5, 6.0) };
+                sources[wire.src].events += 1;
                 push_event(log, event(&sources[wire.src], &dests[wire.dst], Verdict::Allowed, Some(bytes as u64)));
             }
         }
@@ -1114,6 +1119,7 @@ impl Sim {
                 links[i].conns += 1;
                 links[i].seen = t;
                 let d = &dests[self.links[i].dst];
+                sources[self.links[i].src].events += 1;
                 let refused = &mut sources[self.links[i].src].refusals;
                 refused.events.push(blocked_attempt(d, wall));
                 if d.proto == "TLS" {

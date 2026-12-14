@@ -6604,6 +6604,7 @@ impl Shell {
             return self.close_record(cx);
         }
         self.clear_network_panel();
+        self.shown.borrow_mut().remove("record-body");
         self.record = Some((project.to_string(), id.to_string()));
         if self.mode == Mode::Live {
             live::pin_record(Some(id.to_string()));
@@ -6614,6 +6615,7 @@ impl Shell {
     pub fn close_record(&mut self, cx: &mut Context<Self>) {
         self.activity.open = false;
         self.record = None;
+        self.shown.borrow_mut().remove("record-body");
         live::pin_record(None);
         cx.notify();
     }
