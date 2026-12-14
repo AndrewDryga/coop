@@ -85,7 +85,7 @@ func TestCompletionWindowAndRestoreRespectForeignLease(t *testing.T) {
 	if want := []string{"assigned", "finalized", "foreign", "rogue", "spoofed"}; !slices.Equal(gotIDs, want) {
 		t.Fatalf("window completions = %v, want %v", gotIDs, want)
 	}
-	rejected, err := rejectUnownedCompletions(completed, QueuedTask{Root: root, Item: assigned}, nil, nil)
+	rejected, err := rejectUnownedCompletions(completed, QueuedTask{Root: root, Item: assigned}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

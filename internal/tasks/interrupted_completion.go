@@ -48,9 +48,36 @@ func interruptedCompletionReopen(workspace, queue, id string, authority *os.File
 	if !ok {
 		return AuditReopenRecord{}, false
 	}
+	return acceptedCompletionReopen(workspace, queue, current, receipt.Nonce)
+}
+
+// changedArchiveCompletionReopen is the same authority for a task a review's audit takes back
+// because its archived folder changed while the review ran (restoreChangedReviewArchive). That
+// audit removes the task's receipt before it restores the folder, so the receipt cannot be read
+// here. cleared is the nonce the audit itself read on the authority file for this folder, under
+// this lock, and then removed (clearTaskCompletionReceiptIfMatches): the proof the receipt gave.
+// The lock was released in between, so the authority file must still be empty, since a receipt
+// written since belongs to another completion. Every other condition is
+// interruptedCompletionReopen's. The changed folder refuses nothing, there as here: a box writes
+// it, so it is evidence of nothing.
+func changedArchiveCompletionReopen(workspace, queue, id, cleared string, authority *os.File) (AuditReopenRecord, bool) {
+	current, ok, err := CurrentTask(queue, id)
+	if err != nil || !ok || current.State != StateDone || cleared == "" || authority == nil {
+		return AuditReopenRecord{}, false
+	}
+	if info, err := authority.Stat(); err != nil || info.Size() != 0 {
+		return AuditReopenRecord{}, false
+	}
+	return acceptedCompletionReopen(workspace, queue, current, cleared)
+}
+
+// acceptedCompletionReopen checks every condition but the receipt's presence for the done task
+// current. receipt is the nonce of the completion receipt its caller proved for that folder.
+func acceptedCompletionReopen(workspace, queue string, current Item, receipt string) (AuditReopenRecord, bool) {
+	id := current.ID
 	review, ok, err := readPendingReviewRecord(queue, id)
 	if err != nil || !ok || review.Prepared || review.Phase == PendingReviewReopened || review.TaggedRepair != nil ||
-		review.Fingerprint.Receipt != receipt.Nonce {
+		review.Fingerprint.Receipt != receipt {
 		return AuditReopenRecord{}, false
 	}
 	instance, err := ReadTaskInstance(queue, current)

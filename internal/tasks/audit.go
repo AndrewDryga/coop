@@ -1565,8 +1565,10 @@ func restoreTaskMetadata(taskDir string, snapshots map[string]taskMetadataSnapsh
 // selects a review's subjects and previously receipted archives for an archive-change note.
 // outside, set only for a review under a subject contract, picks the tasks that reached done during
 // the window: a review box mounts every queue read-only, so a process outside the loop moved them,
-// and their note says so instead of blaming the box.
-func rejectUnownedCompletions(tasks []QueuedTask, assigned QueuedTask, changedArchive, outside func(QueuedTask) bool) ([]string, error) {
+// and their note says so instead of blaming the box. accepted, when set, decides under the task's
+// held authority lock whether a changed archive keeps the authority to close again over the commit
+// the host accepted (changedArchiveCompletionReopen).
+func rejectUnownedCompletions(tasks []QueuedTask, assigned QueuedTask, changedArchive, outside func(QueuedTask) bool, accepted func(QueuedTask, *os.File) (AuditReopenRecord, bool)) ([]string, error) {
 	var rejected []string
 	var errs []error
 	for _, task := range tasks {
@@ -1589,7 +1591,16 @@ func rejectUnownedCompletions(tasks []QueuedTask, assigned QueuedTask, changedAr
 		restore := restoreUnownedCompletion
 		switch {
 		case changedArchive != nil && changedArchive(task):
-			restore = restoreChangedReviewArchive
+			restore = func(restored QueuedTask) error {
+				// Decided while the folder is still in done, as restoreInterruptedProjection does.
+				var reopen *AuditReopenRecord
+				if accepted != nil {
+					if record, ok := accepted(restored, lock.authority); ok {
+						reopen = &record
+					}
+				}
+				return restoreChangedReviewArchive(restored, reopen)
+			}
 		case outside != nil && outside(task):
 			restore = restoreOutsideCompletion
 		}
@@ -4342,8 +4353,14 @@ func restoreUnownedCompletion(task QueuedTask) error {
 }
 
 // restoreChangedReviewArchive names the observed archive change without attributing a move or
-// claiming that the task was a subject of this review.
-func restoreChangedReviewArchive(task QueuedTask) error {
+// claiming that the task was a subject of this review. reopen is the authority to close again over
+// the commit the host accepted, when its records still prove that commit is HEAD
+// (changedArchiveCompletionReopen), or nil. Without it the task's commit stays at HEAD with nothing
+// able to close over it but a person, and a fork's copy of a task has no such person: the next
+// worker could only rewrite the accepted commit. The caller holds the task's authority lock. The
+// folder moves before the record is written, so a stop in between leaves a task in progress with no
+// authority, as every such restore left it before, and never an archived task carrying authority.
+func restoreChangedReviewArchive(task QueuedTask, reopen *AuditReopenRecord) error {
 	id := task.Item.ID
 	if task.Item.State == StateDone {
 		if err := MoveTaskDir(task.Root, task.Item, StateInProgress); err != nil {
@@ -4351,9 +4368,23 @@ func restoreChangedReviewArchive(task QueuedTask) error {
 		}
 	}
 	dir := filepath.Join(task.Root, StateInProgress, id)
+	var grantErr error
+	if reopen != nil {
+		if grantErr = WriteAuditReopenRecord(task.Root, *reopen); grantErr == nil {
+			next := "run the loop again: its worker verifies the accepted commit, then calls tasks_complete without outcome and with no new commit, and never amends that commit"
+			note := "completion restored: this task's archive changed during the review. The loop fails closed when an archived task's folder changes, so it is back in progress. " +
+				"No reviewer reported a problem with this task. Coop had accepted its commit " + shortCommit(reopen.BaselineHead) + ", which is still HEAD. To finish, " + next
+			return errors.Join(
+				AppendTaskLogStrict(dir, note),
+				NormalizeTaskState(id, dir, "in progress — archive changed during the review (loop fails closed)", next, "Coop accepted this task's commit, then its archived folder changed during the review", "—"),
+			)
+		}
+		grantErr = fmt.Errorf("record task %s's accepted commit: %w", id, grantErr)
+	}
 	next := fmt.Sprintf("verify this task is finished, close it again from the host with `coop tasks done %s` while no loop is running, then run `coop loop`", id)
 	note := "completion restored: this task's archive changed during the review. The loop fails closed when an archived task's folder changes, so it is back in progress. To finish, " + next
 	return errors.Join(
+		grantErr,
 		AppendTaskLogStrict(dir, note),
 		NormalizeTaskState(id, dir, "in progress — archive changed during the review (loop fails closed)", next, "its archived folder changed during the review", "—"),
 	)

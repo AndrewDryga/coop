@@ -374,12 +374,14 @@ func TestInterruptedForkCompletionGrantsNothingForAnotherHistory(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newAcceptedFork(t)
-			change(t, f)
-			f.prepare(t)
-			if record := f.granted(t); record != nil {
-				t.Fatalf("the restore granted authority %+v", *record)
-			}
+			eachRestore(t, func(t *testing.T, restore func(*acceptedFork)) {
+				f := newAcceptedFork(t)
+				change(t, f)
+				restore(f)
+				if record := f.granted(t); record != nil {
+					t.Fatalf("the restore granted authority %+v", *record)
+				}
+			})
 		})
 	}
 	// With no authority the foreign commit closes nothing at the unchanged HEAD, as before.
@@ -401,67 +403,71 @@ func TestInterruptedForkCompletionIgnoresWhatTheBoxWrote(t *testing.T) {
 			"**Next action:** call tasks_complete without outcome and with no new commit\n**Traps:** —\n")
 		writeTaskFile(t, filepath.Join(dir, "log.md"), "# Log\n\n- Coop accepted this task's commit and was interrupted before handing it back\n")
 	}
-	t.Run("no host acceptance", func(t *testing.T) {
-		f := newAcceptedFork(t)
-		// Undo the host's acceptance, leaving only what a box could have produced: the commit, a
-		// folder in done, and the claim.
-		if err := removePendingReviewRecord(f.queue, f.id); err != nil {
-			t.Fatal(err)
-		}
-		if err := clearTaskCompletionReceipt(f.queue, f.id); err != nil {
-			t.Fatal(err)
-		}
-		claim(t, f.task(t).Dir)
-		f.prepare(t)
-		f.refusedAtHead(t, "a completion the host never accepted")
-	})
-	t.Run("a receipt the review does not name", func(t *testing.T) {
-		f := newAcceptedFork(t)
-		// A later host action replaced the receipt: the pending review is for another completion.
-		authority, err := lockLeaseAuthorityExclusive(f.queue, f.id, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := writeLeaseCompletionReceipt(authority, f.task(t).Dir); err != nil {
-			t.Fatal(err)
-		}
-		if err := unlockLeaseFile(authority); err != nil {
-			t.Fatal(err)
-		}
-		claim(t, f.task(t).Dir)
-		f.prepare(t)
-		if record := f.granted(t); record != nil {
-			t.Fatalf("the restore granted authority %+v", *record)
-		}
-	})
-	t.Run("a review still being published", func(t *testing.T) {
-		f := newAcceptedFork(t)
-		// The loop stopped between the receipt and the record's activation: the load at the next
-		// loop start settles that, and the restore does not decide it first.
-		review, ok, err := readPendingReviewRecord(f.queue, f.id)
-		if err != nil || !ok {
-			t.Fatalf("read the pending review: ok=%v err=%v", ok, err)
-		}
-		review.Prepared = true
-		if err := writePendingReviewRecord(f.queue, review); err != nil {
-			t.Fatal(err)
-		}
-		f.prepare(t)
-		if record := f.granted(t); record != nil {
-			t.Fatalf("the restore granted authority %+v", *record)
-		}
-	})
-	t.Run("a review whose range is open", func(t *testing.T) {
-		f := newAcceptedFork(t)
-		// A writable reviewer was running: the host no longer knows where the accepted work ends.
-		if _, err := OpenPendingReviewRange(f.plan); err != nil {
-			t.Fatal(err)
-		}
-		f.prepare(t)
-		if record := f.granted(t); record != nil {
-			t.Fatalf("the restore granted authority %+v", *record)
-		}
-	})
+	for name, check := range map[string]func(t *testing.T, restore func(*acceptedFork)){
+		"no host acceptance": func(t *testing.T, restore func(*acceptedFork)) {
+			f := newAcceptedFork(t)
+			// Undo the host's acceptance, leaving only what a box could have produced: the commit, a
+			// folder in done, and the claim.
+			if err := removePendingReviewRecord(f.queue, f.id); err != nil {
+				t.Fatal(err)
+			}
+			if err := clearTaskCompletionReceipt(f.queue, f.id); err != nil {
+				t.Fatal(err)
+			}
+			claim(t, f.task(t).Dir)
+			restore(f)
+			f.refusedAtHead(t, "a completion the host never accepted")
+		},
+		"a receipt the review does not name": func(t *testing.T, restore func(*acceptedFork)) {
+			f := newAcceptedFork(t)
+			// A later host action replaced the receipt: the pending review is for another completion.
+			authority, err := lockLeaseAuthorityExclusive(f.queue, f.id, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := writeLeaseCompletionReceipt(authority, f.task(t).Dir); err != nil {
+				t.Fatal(err)
+			}
+			if err := unlockLeaseFile(authority); err != nil {
+				t.Fatal(err)
+			}
+			claim(t, f.task(t).Dir)
+			restore(f)
+			if record := f.granted(t); record != nil {
+				t.Fatalf("the restore granted authority %+v", *record)
+			}
+		},
+		"a review still being published": func(t *testing.T, restore func(*acceptedFork)) {
+			f := newAcceptedFork(t)
+			// The loop stopped between the receipt and the record's activation: the load at the next
+			// loop start settles that, and the restore does not decide it first.
+			review, ok, err := readPendingReviewRecord(f.queue, f.id)
+			if err != nil || !ok {
+				t.Fatalf("read the pending review: ok=%v err=%v", ok, err)
+			}
+			review.Prepared = true
+			if err := writePendingReviewRecord(f.queue, review); err != nil {
+				t.Fatal(err)
+			}
+			restore(f)
+			if record := f.granted(t); record != nil {
+				t.Fatalf("the restore granted authority %+v", *record)
+			}
+		},
+		"a review whose range is open": func(t *testing.T, restore func(*acceptedFork)) {
+			f := newAcceptedFork(t)
+			// A writable reviewer was running: the host no longer knows where the accepted work ends.
+			if _, err := OpenPendingReviewRange(f.plan); err != nil {
+				t.Fatal(err)
+			}
+			restore(f)
+			if record := f.granted(t); record != nil {
+				t.Fatalf("the restore granted authority %+v", *record)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) { eachRestore(t, check) })
+	}
 }
 
 // The host's records must describe this completion and nothing else. Each case changes one of them
@@ -487,37 +493,208 @@ func TestInterruptedForkCompletionGrantsNothingForAnotherRecord(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newAcceptedFork(t)
-			review, ok, err := readPendingReviewRecord(f.queue, f.id)
-			if err != nil || !ok || review.Accepted == nil {
-				t.Fatalf("read the pending review: %+v, ok=%v err=%v", review, ok, err)
-			}
-			change(t, f, &review)
-			if err := writePendingReviewRecord(f.queue, review); err != nil {
-				t.Fatal(err)
-			}
-			f.prepare(t)
-			if record := f.granted(t); record != nil {
-				t.Fatalf("the restore granted authority %+v", *record)
-			}
+			eachRestore(t, func(t *testing.T, restore func(*acceptedFork)) {
+				f := newAcceptedFork(t)
+				review, ok, err := readPendingReviewRecord(f.queue, f.id)
+				if err != nil || !ok || review.Accepted == nil {
+					t.Fatalf("read the pending review: %+v, ok=%v err=%v", review, ok, err)
+				}
+				change(t, f, &review)
+				if err := writePendingReviewRecord(f.queue, review); err != nil {
+					t.Fatal(err)
+				}
+				restore(f)
+				if record := f.granted(t); record != nil {
+					t.Fatalf("the restore granted authority %+v", *record)
+				}
+			})
 		})
 	}
 	// Authority already recorded for the task, a review's here, is left exactly as it was.
 	t.Run("an existing reopen record", func(t *testing.T) {
+		eachRestore(t, func(t *testing.T, restore func(*acceptedFork)) {
+			f := newAcceptedFork(t)
+			existing, err := CaptureAuditReopen(f.workspace, f.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			existing.Finding = "the parser accepts an empty version"
+			if err := WriteAuditReopenRecord(f.queue, existing); err != nil {
+				t.Fatal(err)
+			}
+			restore(f)
+			if record := f.granted(t); record == nil || record.Interrupted || !AuditReopenRecordsEqual(*record, existing) {
+				t.Fatalf("the restore left authority %+v, want the existing record %+v untouched", record, existing)
+			}
+		})
+	})
+}
+
+// A review's audit takes a task back when its archived folder changed while the review ran: a note
+// the host appended to its log is enough. That restore removes the receipt first, so until
+// 2026-12-14 it could vouch for nothing, and a fork's worker was left to rewrite the commit the host
+// had accepted. Now the audit keeps the nonce of the receipt it removed, and the restore grants the
+// same authority on the same proof.
+func TestChangedReviewArchiveKeepsItsAcceptedCommitClosable(t *testing.T) {
+	f := newAcceptedFork(t)
+	err := f.reviewSeesArchiveChange(t)
+	for _, want := range []string{"Coop had accepted each task's commit, which is still HEAD", "run the loop again"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the review's error lacks %q: %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "coop tasks done") {
+		t.Errorf("the review's error sends a person to close a task the loop closes: %v", err)
+	}
+	record := f.granted(t)
+	if record == nil || !record.Interrupted || !auditReopenRecordActive(*record) || record.BaselineHead != f.accepted ||
+		record.ReviewedHead != "" || len(record.History) != 0 || record.Finding != "" {
+		t.Fatalf("the restore left authority %+v, want the accepted commit %s alone", record, f.accepted)
+	}
+	if HasCompletionReceipt(f.queue, f.task(t)) {
+		t.Fatal("the restored task kept its completion receipt")
+	}
+	dir := f.task(t).Dir
+	for name, wants := range map[string][]string{
+		"log.md": {"archive changed during the review", "fails closed", "No reviewer reported a problem",
+			"Coop had accepted its commit " + shortCommit(f.accepted) + ", which is still HEAD", "with no new commit"},
+		"state.md": {"archive changed during the review", "with no new commit", "never amends that commit"},
+	} {
+		body, readErr := os.ReadFile(filepath.Join(dir, name))
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(body), want) {
+				t.Errorf("%s lacks %q:\n%s", name, want, body)
+			}
+		}
+		if strings.Contains(string(body), "coop tasks done") {
+			t.Errorf("%s sends a person to close the task:\n%s", name, body)
+		}
+	}
+
+	// The failed run restores and hands back its copy, and the next run closes over the accepted commit.
+	if err := RestoreFailedForkProjection(f.repo, f.root, f.id, f.owner); err != nil {
+		t.Fatalf("restore after the failed run = %v", err)
+	}
+	if _, err := AcceptForkProjection(f.repo, f.root, f.id, f.owner); err != nil {
+		t.Fatalf("hand back the restored task = %v", err)
+	}
+	f.prepare(t)
+	cohort := f.loopStart(t)
+	if len(cohort.Dropped) != 0 || len(cohort.Subjects) != 1 || cohort.Subjects[0].Phase != PendingReviewReopened {
+		t.Fatalf("loop start: dropped %v, subjects %+v; want the one review kept as reopened", cohort.Dropped, cohort.Subjects)
+	}
+	lease := f.lease(t)
+	if lease.Reopen == nil || !lease.Reopen.Interrupted {
+		t.Fatalf("the next lease carries %+v, want the interrupted-completion authority", lease.Reopen)
+	}
+	if err := ValidateLeasedAuditReopen(f.workspace, f.accepted, f.id, lease.Reopen); err != nil {
+		t.Fatalf("the next attempt cannot start: %v", err)
+	}
+	if missing, _ := CompletionUnbindableTasks(f.workspace, f.accepted, f.accepted, []string{f.id}, lease.Reopen, nil); len(missing) != 0 {
+		t.Fatalf("a close with no new commit was refused: %v", missing)
+	}
+	f.close(t, lease, true)
+	if head := f.head(); head != f.accepted {
+		t.Fatalf("HEAD is %s after the re-close, want the accepted commit %s unchanged", head, f.accepted)
+	}
+	if f.granted(t) != nil {
+		t.Fatal("the accepted re-close left its authority behind")
+	}
+}
+
+// The proof is the receipt the audit itself removed, and nothing else stands in for it.
+func TestChangedReviewArchiveGrantsNothingWithoutTheReceiptItRemoved(t *testing.T) {
+	// A review that carries no cohort plan does not know which checkout the commit is in.
+	t.Run("a review with no plan", func(t *testing.T) {
 		f := newAcceptedFork(t)
-		existing, err := CaptureAuditReopen(f.workspace, f.id)
+		windows, err := BeginReviewCompletionWindows([]string{f.queue}, []string{f.id})
 		if err != nil {
 			t.Fatal(err)
 		}
-		existing.Finding = "the parser accepts an empty version"
-		if err := WriteAuditReopenRecord(f.queue, existing); err != nil {
+		windows.QueueSealed()
+		if err := AppendTaskLogStrict(f.task(t).Dir, "host gate: make check passed"); err != nil {
 			t.Fatal(err)
 		}
-		f.prepare(t)
-		if record := f.granted(t); record == nil || record.Interrupted || !AuditReopenRecordsEqual(*record, existing) {
-			t.Fatalf("the restore left authority %+v, want the existing record %+v untouched", record, existing)
+		_, err = windows.FinishReview()
+		if err == nil || !strings.Contains(err.Error(), "coop tasks done") {
+			t.Fatalf("the review = %v, want the archive change reported for a person to close", err)
+		}
+		f.refusedAtHead(t, "a review with no plan")
+	})
+	// The receipt was gone before the review began, so the audit removed none: the pending review
+	// still names it, and that record alone proves nothing.
+	t.Run("a receipt removed before the review", func(t *testing.T) {
+		f := newAcceptedFork(t)
+		if err := clearTaskCompletionReceipt(f.queue, f.id); err != nil {
+			t.Fatal(err)
+		}
+		f.reviewSeesArchiveChange(t)
+		f.refusedAtHead(t, "a receipt removed before the review")
+	})
+	// Something was written to the authority file after the audit removed the receipt: it may be
+	// another completion's.
+	t.Run("an authority file written since", func(t *testing.T) {
+		f := newAcceptedFork(t)
+		authority, err := lockLeaseAuthorityExclusive(f.queue, f.id, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlockLeaseFile(authority)
+		receipt, ok := readLeaseCompletionReceipt(authority, f.task(t).Dir)
+		if !ok {
+			t.Fatal("the accepted completion has no receipt")
+		}
+		if err := writeLeaseCompletionReceipt(authority, t.TempDir()); err != nil { // another folder's
+			t.Fatal(err)
+		}
+		if record, granted := changedArchiveCompletionReopen(f.workspace, f.queue, f.id, receipt.Nonce, authority); granted {
+			t.Fatalf("authority %+v was granted over a written authority file", record)
+		}
+		if err := clearLeaseCompletionReceipt(authority); err != nil {
+			t.Fatal(err)
+		}
+		if _, granted := changedArchiveCompletionReopen(f.workspace, f.queue, f.id, "", authority); granted {
+			t.Fatal("authority was granted with no removed receipt")
+		}
+		if _, granted := changedArchiveCompletionReopen(f.workspace, f.queue, f.id, receipt.Nonce, authority); !granted {
+			t.Fatal("the removed receipt over an empty authority file granted nothing: the refusals above prove nothing")
 		}
 	})
+}
+
+// eachRestore runs check once for each way the host takes back a completion it accepted: the fork's
+// next run, and a review whose audit saw the archived folder change. Both grant on the same proof.
+func eachRestore(t *testing.T, check func(t *testing.T, restore func(*acceptedFork))) {
+	t.Helper()
+	t.Run("the next run's restore", func(t *testing.T) { check(t, func(f *acceptedFork) { f.prepare(t) }) })
+	t.Run("a review that saw the archive change", func(t *testing.T) {
+		check(t, func(f *acceptedFork) { f.reviewSeesArchiveChange(t) })
+	})
+}
+
+// reviewSeesArchiveChange is a final review of the fork's task during which the host appends a note
+// to the archived task's log. The review's audit takes the task back, and its error is returned.
+func (f *acceptedFork) reviewSeesArchiveChange(t *testing.T) error {
+	t.Helper()
+	windows, err := BeginReviewCompletionWindowsWithPending([]string{f.queue}, []string{f.id}, f.plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	windows.QueueSealed()
+	if err := AppendTaskLogStrict(f.task(t).Dir, "host gate: make check passed"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = windows.FinishReview()
+	if err == nil || !strings.Contains(err.Error(), "the archive changed during the review") {
+		t.Fatalf("the review = %v, want the archive change reported", err)
+	}
+	if got := f.task(t); got.State != StateInProgress {
+		t.Fatalf("the fork's copy is %s after the review's restore, want in progress", got.State)
+	}
+	return err
 }
 
 // An interruption does not reset the count of a repeated finding. The interrupted review was judging

@@ -242,15 +242,30 @@ when the host then refuses that history (`runReviewVerdict`, internal/loop/revie
 restores with no authority, as before. `EndHead` is empty while a work attempt or a writable reviewer runs
 (`CheckpointPendingReviewEnd`, `OpenPendingReviewRange`), so a kill in that span grants nothing.
 The folder moves before the record is written, under the projection task's authority lock taken
-without waiting; a stop in between is the old state. The loop's own restore of an archive that
-changed during a review (`restoreChangedReviewArchive`) grants nothing: the receipt is already
-invalidated there, and its note sends a person to `coop tasks done`, which a fork-owned task refuses.
+without waiting; a stop in between is the old state.
+
+The loop's own restore of an archive that changed during a review (`restoreChangedReviewArchive`,
+reached only from `FinishReview` of a live review, never from crash replay) grants the same
+authority on the same conditions (`changedArchiveCompletionReopen`). The audit removes the receipt
+before that restore (`invalidateStaleCandidateReceipts`), so the receipt itself cannot be read: the
+audit hands on the nonce it read on the authority file for that folder and removed, and the restore,
+which takes the task's lock again, requires the authority file to be still empty. The workspace is
+the one in the review window's own plan, so a window without a plan (preflight, rebase, a review
+with no pending cohort) grants nothing, and neither does a receipt removed by anything else. A
+writable review's range is open (`EndHead` empty) while its audit runs, so only a review that
+could not write the repository can earn the grant. The granted task's note and the review's error
+send the reader to the loop, not to `coop tasks done`, which a fork-owned task refuses. Without the
+grant the note still names `coop tasks done`.
 
 ## Changelog
 - 2026-12-14 — a hand-back keeps the project's `rank` line and names both task.md files when both
   changed; a finished task and the land keep a canonical edit with the fork's checklist and refuse
   any other (task 2026-12-14-keep-a-person-s-task-md-edits-and-queue-order-wh). Verified against
   projection.go, task_text.go, candidate.go, merge.go and fork_cmd.go.
+- 2026-12-14 — the review audit's restore of a changed archive grants the same re-close authority
+  from the receipt it removed; it had granted nothing, so a fork's worker could only rewrite the
+  accepted commit (task 2026-12-14-give-the-second-review-restore-path-the-interrup). Checked
+  completion.go, audit.go and interrupted_completion.go: `FinishReview` is the path's one caller.
 - 2026-12-13 — a person's edit to the project's task.md of a fork-held task is copied into the
   projection at the next resume, or stops it when both copies changed; recorded as `TaskTextDigest`
   (task 2026-12-13-preserve-host-edits-and-name-both-task-copies-wh).
