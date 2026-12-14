@@ -815,7 +815,7 @@ func (s *Service) prepareForkReviewCandidateFromIntent(ctx context.Context, oper
 		return c, errors.New("captured review parent tree is unavailable")
 	}
 	c.base = intent.ParentHead
-	if err := forkspace.GitRefCommand(ctx, c.dir, "update-ref", "--no-deref", "HEAD", c.base).Run(); err != nil {
+	if err := forkspace.GitDetachHead(ctx, c.dir, c.base, nil); err != nil {
 		return c, fmt.Errorf("detach captured review parent: %w", err)
 	}
 	// The worker-owned checker hands the gate this commit as COOP_REVIEW_BASE,

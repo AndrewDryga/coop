@@ -27,6 +27,13 @@ func TestHeadWritersKeepTheirBranchesWhenTheWriteChangesNothing(t *testing.T) {
 		{name: "GitDetach", head: detached, write: func(_ *testing.T, repo, start string) error {
 			return GitDetach(ctx, repo, start)
 		}},
+		// As its callers in sessionsvc use it: the write, then their own reset under the view.
+		{name: "GitDetachHead", head: detached, write: func(t *testing.T, repo, start string) error {
+			return detachHeadThenReset(t, repo, start, nil)
+		}},
+		{name: "GitDetachHead with the caller's environment", head: detached, write: func(t *testing.T, repo, start string) error {
+			return detachHeadThenReset(t, repo, start, append(withoutGitEnv(os.Environ()), "GIT_TERMINAL_PROMPT=0"))
+		}},
 		{name: "CheckoutIndependent detached", head: detached, write: func(_ *testing.T, repo, start string) error {
 			return CheckoutIndependent(ctx, repo, start, "")
 		}},
@@ -157,6 +164,18 @@ func headWriteLeft(t *testing.T, repo, branch, start, tip string) {
 	if got := strings.TrimSpace(string(readOut(t, repo, "rev-parse", "HEAD"))); got != start {
 		t.Errorf("HEAD = %s; want %s", got, start)
 	}
+}
+
+// detachHeadThenReset is GitDetachHead followed by the reset its caller runs under the view.
+func detachHeadThenReset(t *testing.T, repo, start string, env []string) error {
+	t.Helper()
+	if err := GitDetachHead(context.Background(), repo, start, env); err != nil {
+		return err
+	}
+	if out, err := viewRun(t, repo, "reset", "--hard", "--quiet", start); err != nil {
+		t.Fatalf("reset under the view: %v\n%s", err, out)
+	}
+	return nil
 }
 
 // stagedCheckoutOfMain runs the staged checkout as fork creation does, in a workspace with no

@@ -76,9 +76,7 @@ func cloneSessionSubmodule(ctx context.Context, source, destination, commit stri
 	if err := forkspace.PropagateGitIdentityContext(ctx, source, stage); err != nil {
 		return err
 	}
-	pin := forkspace.GitRefCommand(ctx, stage, "update-ref", "--no-deref", "HEAD", commit)
-	pin.Env = sessionCompanionGitEnv()
-	if err := pin.Run(); err != nil {
+	if err := forkspace.GitDetachHead(ctx, stage, commit, sessionCompanionGitEnv()); err != nil {
 		return err
 	}
 	if _, _, err := runSessionWorkspaceGitWithEnvContext(ctx, stage, sessionWorkspaceGitOutputLimit,

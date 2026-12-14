@@ -734,15 +734,27 @@ func GitSwitchBranch(ctx context.Context, dir, branch string) error {
 
 // GitDetach is GitSwitchBranch for a detached HEAD at commit.
 func GitDetach(ctx context.Context, dir, commit string) error {
-	if err := settleGitViewHead(ctx, dir); err != nil {
-		return err
-	}
-	if err := GitRefCommand(ctx, dir, "update-ref", "--no-deref", "HEAD", commit).Run(); err != nil {
+	if err := GitDetachHead(ctx, dir, commit, nil); err != nil {
 		return err
 	}
 	cmd, err := GitCommand(ctx, dir, "reset", "--hard", "--quiet", commit)
 	if err != nil {
 		return err
+	}
+	return cmd.Run()
+}
+
+// GitDetachHead detaches the real HEAD of dir at commit and touches neither the index nor a file:
+// the first half of GitDetach, for a caller that checks the commit out its own way. A nil env is
+// GitRefCommand's own. A caller outside this package writes a commit into HEAD through here, not
+// through GitRefCommand, because the write needs settleGitViewHead before it.
+func GitDetachHead(ctx context.Context, dir, commit string, env []string) error {
+	if err := settleGitViewHead(ctx, dir); err != nil {
+		return err
+	}
+	cmd := GitRefCommand(ctx, dir, "update-ref", "--no-deref", "HEAD", commit)
+	if env != nil {
+		cmd.Env = env
 	}
 	return cmd.Run()
 }

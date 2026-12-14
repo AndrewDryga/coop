@@ -160,7 +160,10 @@ even when the value is the same (git 2.39.5), so `GitSwitchBranch`, the staged c
 `PrepareProjectedForkContext` need no such step.
 TestHeadWritersKeepTheirBranchesWhenTheWriteChangesNothing runs every forkspace HEAD writer in that
 state; a new function that writes a commit into the real HEAD calls `settleGitViewHead` first and
-joins that test.
+joins that test. A caller outside forkspace that detaches HEAD and then checks out its own way uses
+`GitDetachHead` (the settle and the `update-ref`, no reset): the companion checkout, the submodule
+clone, the review scratch and the retained review candidate in sessionsvc do, and sessionsvc
+TestHeadIsDetachedOnlyThroughForkspace fails on a direct `update-ref --no-deref HEAD` there.
 
 **Consequences.** `rev-parse --show-toplevel` answers `GIT_WORK_TREE`; `rev-parse --git-path
 rebase-merge` answers the VIEW, which is where coop's own interrupted rebases live and where
@@ -309,6 +312,12 @@ The output says `Hooks:  not run` and `"hooks_run": false`, so nobody takes the 
 as having seen the commit.
 
 ## Changelog
+- 2026-12-14 — the four direct `update-ref --no-deref HEAD` calls in sessionsvc (companion,
+  submodule, review scratch, review candidate) go through the new `forkspace.GitDetachHead`, which
+  `GitDetach` now uses too. None was reachable in the weak state: each folder is made for the call
+  (task 2026-12-14-check-the-four-direct-head-writes-in-sessionsvc). Not checked:
+  `workerconnector/job_incremental_checkout.go` writes HEAD the same way on the real Git directory
+  with `TrustedGitCommand`, outside the view.
 - 2026-12-14 — checked every forkspace HEAD writer for the unchanged write `GitDetach` had:
   `CheckoutIndependent` without a branch moved the view's branch the same way and now opens the
   view first; the `symbolic-ref` writers were right (task

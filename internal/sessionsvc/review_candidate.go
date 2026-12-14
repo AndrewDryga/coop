@@ -84,15 +84,13 @@ func (s *Service) retainReviewCandidate(ctx context.Context, source string, doss
 	if err := forkspace.GitFetchPinnedContext(ctx, source, stage, dossier.CandidateHead); err != nil {
 		return err
 	}
-	for _, args := range [][]string{
-		{"update-ref", "refs/coop/reviews/" + dossier.OperationID, dossier.CandidateHead},
-		{"update-ref", "--no-deref", "HEAD", dossier.CandidateHead},
-	} {
-		command := forkspace.GitRefCommand(ctx, stage, args...)
-		command.Env = sessionCompanionGitEnv()
-		if err := command.Run(); err != nil {
-			return err
-		}
+	name := forkspace.GitRefCommand(ctx, stage, "update-ref", "refs/coop/reviews/"+dossier.OperationID, dossier.CandidateHead)
+	name.Env = sessionCompanionGitEnv()
+	if err := name.Run(); err != nil {
+		return err
+	}
+	if err := forkspace.GitDetachHead(ctx, stage, dossier.CandidateHead, sessionCompanionGitEnv()); err != nil {
+		return err
 	}
 	if _, _, err := runSessionCompanionGitContext(ctx, stage, 4096, "read-tree", dossier.CandidateHead); err != nil {
 		return err
