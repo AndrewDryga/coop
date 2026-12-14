@@ -527,7 +527,8 @@ fn publish(parts: &Parts, w: &mut World) {
                 kind: NeedKind::Unsigned,
                 title: "Commits wait for your signature".into(),
                 project: p.project.name.clone(),
-                detail: "Made in a box, which holds no signing key".into(),
+                // Coop does not record where a commit was made, so this claims no origin.
+                detail: "Not signed yet. Commits made in a box arrive unsigned".into(),
                 since: None,
                 action: "Sign",
                 argv: words("coop sign"),

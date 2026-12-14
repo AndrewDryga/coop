@@ -709,7 +709,15 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                         .items_center()
                         .gap(px(8.))
                         .child(status(
-                            if t.more.backlog { "Backlog" } else { t.state.label() },
+                            // The board shows a task under investigation in Todo, where its
+                            // card can be found. It is filed in the backlog, and this says both.
+                            match (t.more.backlog, shell.investigating(&project.name, t)) {
+                                (true, Some(Investigating::Waits)) => "Backlog · waiting to be investigated",
+                                (true, Some(Investigating::Runs)) => "Backlog · an agent is describing it",
+                                (true, Some(Investigating::NeedsYou)) => "Backlog · the investigation stopped",
+                                (true, None) => "Backlog",
+                                (false, _) => t.state.label(),
+                            },
                             if t.more.backlog { theme::cyan() } else { color },
                         ))
                         .child(dot_sep())
@@ -717,6 +725,11 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                         .child(div().flex_1())
                         .child(icon_button("close-task", "x", "Close task").on_click(cx.listener(|this, _, _, cx| this.close_task(cx)))),
                 )
+                .when(t.more.backlog && shell.investigating(&project.name, t).is_some(), |d| {
+                    let says = "No loop takes this task while it is in the backlog. \
+                                Move to todo sends it to the loop as it is described now.";
+                    d.child(div().mt(px(6.)).text_size(px(12.)).line_height(px(17.)).text_color(theme::muted()).child(says))
+                })
                 .child(
                     div()
                         .mt(px(10.))
