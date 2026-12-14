@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased
+## 17.1.0
 
-<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
-
+- A session API job can give each Compose service its own memory cap: with a worker that advertises `project-service-memory:1`, set `runtime.service_memory_bytes`, from 6 MiB through the box limit. The job is then charged the box's memory once plus that cap for each service. Without the field, every container is charged the box limit as before.
+- A new private checkout keeps read access to the service inputs Coop verified when the project's services were approved. Before, a service in such a checkout could fail to read them at startup.
 - The desktop app offers **Suggest a first task** in the Todo column of a queue with no task. Before, the new task form opened by itself, filled in, as soon as a project's setup ended.
 - The desktop app's sidebar marks **Network** with **Approve** while a project's network access waits for approval.
 - The desktop app's setup page builds a project's sandbox by itself as soon as the project's files are there and Coop's own image is built, also for a project with its own Dockerfile. Before, such a project waited for **Prepare now** unless the page had written its files.
