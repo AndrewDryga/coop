@@ -25,7 +25,7 @@
 - The desktop app's **Review** list has **Fetch and rebase**, which runs `git pull --rebase` in each project shown that follows a remote and skips a project whose loop is running.
 - In the desktop app, the 30-day estimate reads `–` when there is none, and the Network tile reads `0 allowed · 0 blocked` when no box is behind the filter.
 - The desktop app starts building the sandbox by itself when it sets up a project on a Mac that has no box image yet, as soon as the container runtime runs. The **Sandbox** line shows a progress bar and the step the build reached, and **Show the build** opens its output. A sign-in waits for the build, because it runs in the sandbox. Before, the first sign-in built the image and showed Docker's output in the sign-in panel.
-- `brew install --cask andrewdryga/tap/co-op` installs the Mac desktop app and links the `coop` it carries.
+- `brew install --cask protectoratehq/tap/co-op` installs the Mac desktop app and links the `coop` it carries.
 
 ## 17.0.0
 

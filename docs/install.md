@@ -69,10 +69,10 @@ terminal.
 With Homebrew, this installs the same app and links its `coop`:
 
 ```bash copy
-brew install --cask andrewdryga/tap/co-op
+brew install --cask protectoratehq/tap/co-op
 ```
 
-If Homebrew refuses the tap as untrusted, run `brew trust andrewdryga/tap` first.
+If Homebrew refuses the tap as untrusted, run `brew trust protectoratehq/tap` first.
 
 To check that the image was built by this repository's release workflow:
 
