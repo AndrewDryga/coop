@@ -255,13 +255,31 @@ fn plain_notes(notes: &[(&'static str, String)]) -> (bool, Vec<String>) {
 
 /// One of coop's status problems as a sentence. coop names the part it could not read and
 /// gives the error as it got it, such as `containers: context deadline exceeded`.
-fn plain_problem(project: &str, problem: &str) -> String {
+pub fn plain_problem(project: &str, problem: &str) -> String {
     match problem.split_once(": ") {
         // The runtime answers slowly for a moment after the Mac wakes. The next read clears it.
         Some(("containers", why)) if why.contains("deadline exceeded") => {
             format!("{project} · The container runtime took too long to list this project's containers. Coop asks again by itself.")
         }
         Some(("containers", why)) => format!("{project} · Coop could not list this project's containers: {why}"),
+        // A box names its task, and the queue did not hold that task exactly once. coop reads twice
+        // before it says so, so this is not a task caught mid-move. The ID is kept for a diagnosis.
+        Some((execution, why)) if execution.starts_with("execution ") => {
+            let id = execution.trim_start_matches("execution ");
+            if let Some(task) = why.strip_prefix("no task in the queue matches ") {
+                format!(
+                    "{project} · A box is working on task {task}, and the queue does not hold that task. It was moved or removed while \
+                     the box ran. No task was changed. See the queue with coop tasks in the project. (execution {id})"
+                )
+            } else if let Some((n, task)) = why.split_once(" tasks in the queue match ") {
+                format!(
+                    "{project} · A box is working on task {task}, and the queue holds it {n} times. Keep one folder of it under \
+                     .agent/tasks. No task was changed. (execution {id})"
+                )
+            } else {
+                format!("{project} · {problem}")
+            }
+        }
         _ => format!("{project} · {problem}"),
     }
 }
@@ -3727,6 +3745,13 @@ mod tests {
         let other = plain_problem("coop", "containers: permission denied");
         assert_eq!(other, "coop · Coop could not list this project's containers: permission denied");
         assert_eq!(plain_problem("coop", "tasks: unreadable"), "coop · tasks: unreadable");
+        let gone = plain_problem("soak", "execution exec_1: no task in the queue matches 2026-12-13-heartbeat-3");
+        assert!(gone.starts_with("soak · A box is working on task 2026-12-13-heartbeat-3, and the queue does not hold that task."), "{gone}");
+        assert!(gone.ends_with("(execution exec_1)"), "{gone}");
+        let twice = plain_problem("soak", "execution exec_1: 2 tasks in the queue match heartbeat");
+        assert!(twice.contains("task heartbeat, and the queue holds it 2 times") && twice.ends_with("(execution exec_1)"), "{twice}");
+        let other = "execution exec_1: fork task binding does not match canonical assignment";
+        assert_eq!(plain_problem("soak", other), format!("soak · {other}"));
     }
 
     #[test]

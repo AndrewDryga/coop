@@ -927,6 +927,8 @@ fn main() {
                                 shell.review_note.update(cx, |input, cx| input.set_text(note, cx));
                                 shell.run_menu = Some("review");
                             }
+                            // One of coop's status problems, as the Overview words it.
+                            ("problem", text) => shell.shared().update(|w| w.notes.push(live::plain_problem("soak", text))),
                             // Two files a service of the project needs are not on this Mac.
                             ("missing", project) => shell.shared().update(|w| {
                                 let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
