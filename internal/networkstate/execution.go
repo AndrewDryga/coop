@@ -523,6 +523,9 @@ type ExecutionPage struct {
 
 type ExecutionSummary struct {
 	ID, Epoch, Project, SessionID, AttemptID string
+	// Scope is the policy scope the run enforced. A controller job's names its exact session
+	// (jobScopeOf), so two sessions that share an id never share it.
+	Scope string
 	// PolicyFingerprint names the snapshot this run enforced; snapshot retention
 	// keeps every snapshot a listed run names.
 	PolicyFingerprint string
@@ -539,7 +542,7 @@ type ExecutionSummary struct {
 // same summary, so the listing and the removal can never disagree about it.
 func summarize(record Execution) ExecutionSummary {
 	summary := ExecutionSummary{ID: record.ID, Epoch: record.Epoch, Project: record.Project, SessionID: record.SessionID, AttemptID: record.AttemptID,
-		PolicyFingerprint: record.Snapshot.PolicyFingerprint, QualificationID: record.QualificationID,
+		Scope: record.Scope, PolicyFingerprint: record.Snapshot.PolicyFingerprint, QualificationID: record.QualificationID,
 		StartedAt: record.StartedAt, Final: record.Receipt != nil, CleanupPending: inspectedCleanup(record) != "complete"}
 	if record.Receipt != nil {
 		summary.EndedAt = *record.Receipt.EndedAt

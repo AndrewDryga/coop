@@ -29,8 +29,13 @@ func (s *Store) jobScope(ref JobSnapshotRef) (string, error) {
 	if err := s.authorityAvailable(); err != nil {
 		return "", err
 	}
+	return jobScopeOf(ref), nil
+}
+
+// jobScopeOf is the policy scope of a valid job's snapshot and of every run under it.
+func jobScopeOf(ref JobSnapshotRef) string {
 	sum := sha256.Sum256([]byte("controller-job-v2\x00" + ref.JobDigest + "\x00" + ref.SessionID))
-	return hex.EncodeToString(sum[:]), nil
+	return hex.EncodeToString(sum[:])
 }
 
 // CaptureJob publishes only controller-authored filtered rules plus release-owned provider
@@ -49,8 +54,9 @@ func (s *Store) CaptureJob(ref JobSnapshotRef, rules []egress.Rule, bundles []eg
 	if err != nil {
 		return egress.Snapshot{}, err
 	}
-	// Never removable: the session row about to name this snapshot is kept forever,
-	// in a session store snapshot retention cannot see.
+	// Snapshot retention never removes it: the session row about to name it is kept forever, in
+	// a session store this store cannot see. Its session service removes it once it proves the
+	// session closed long enough ago (RemoveClosedSessions).
 	if err := s.saveSnapshot(snapshot, false); err != nil {
 		return egress.Snapshot{}, err
 	}

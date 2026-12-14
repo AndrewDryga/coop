@@ -2490,8 +2490,10 @@ read that found no activity:</p>
 can&#39;t change. If the host can&#39;t read the network registry, those settings stay available while the
 affected sections report that they couldn&#39;t be read. Before its first run, a filtered session
 reports <code>no_run</code> and a <code>provisional</code> receipt with <code>run_count</code> <code>0</code>, not an empty activity counter.
-A session&#39;s run records are kept for as long as the session, so an old session&#39;s evidence and its
-final receipt stay as they were. Only runs that belong to no session expire after 90 days.</p>
+An open session&#39;s run records are kept, so its evidence and its final receipt stay as they were.
+When a session has been closed or discarded for more than 90 days and each of its runs ended more
+than 90 days ago with its cleanup finished, the worker removes those runs and the session&#39;s saved
+network policy together. After that, <code>access</code>, <code>observation</code> and <code>receipt</code> report <code>unavailable</code>.</p>
 <p>Counters are unsigned decimal strings so JavaScript clients can preserve values above 2^53
 without rounding them. A <code>null</code> counter means the metric was not measured, never that it was
 <code>0</code>.</p>

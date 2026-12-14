@@ -216,12 +216,14 @@ type StorageReport struct {
 
 // StorageReclaim is one bounded reclamation pass.
 type StorageReclaim struct {
-	StagedPurged          int      `json:"staged_purged"`
-	SourcesPruned         int      `json:"sources_pruned"`
-	SnapshotsPruned       int      `json:"snapshots_pruned"`
-	CompanionsReclaimed   int      `json:"companions_reclaimed"`
-	CompanionStagesPurged int      `json:"companion_stages_purged"`
-	Problems              []string `json:"problems"`
+	StagedPurged          int `json:"staged_purged"`
+	SourcesPruned         int `json:"sources_pruned"`
+	SnapshotsPruned       int `json:"snapshots_pruned"`
+	CompanionsReclaimed   int `json:"companions_reclaimed"`
+	CompanionStagesPurged int `json:"companion_stages_purged"`
+	// NetworkSessionsExpired counts closed sessions whose network records went.
+	NetworkSessionsExpired int      `json:"network_sessions_expired"`
+	Problems               []string `json:"problems"`
 }
 
 // StoragePressureError refuses one NEW fork and names the limit that refused it, so a controller
@@ -894,7 +896,8 @@ func (s *Service) admitNewFork(repo, _ string) (func(), error) {
 }
 
 // ReclaimStorage finishes removals already staged by an authorized discard, then removes staged job
-// sources no session can still use (pruneJobSources). An unbound fork generation is not proof of an
+// sources no session can still use (pruneJobSources) and the network records of sessions closed past
+// retention (expireClosedSessionNetworks). An unbound fork generation is not proof of an
 // orphan: its owner may live in another session store, or its create operation may have stopped
 // before publishing a reservation. Such workspaces require manual review.
 func (s *Service) ReclaimStorage(ctx context.Context) (StorageReclaim, error) {
@@ -932,9 +935,15 @@ func (s *Service) ReclaimStorage(ctx context.Context) (StorageReclaim, error) {
 			result.Problems = append(result.Problems, err.Error())
 		}
 	}
-	pruned, problems := s.pruneJobSources(ctx, sessions, time.Now())
+	now := time.Now()
+	pruned, problems := s.pruneJobSources(ctx, sessions, now)
 	result.SourcesPruned = pruned
 	result.Problems = append(result.Problems, problems...)
+	expired, err := s.expireClosedSessionNetworks(ctx, sessions, now)
+	result.NetworkSessionsExpired = expired
+	if err != nil {
+		result.Problems = append(result.Problems, fmt.Sprintf("expire closed sessions' network records: %v", err))
+	}
 	return result, nil
 }
 
@@ -961,6 +970,9 @@ func (s *Service) reclaimStorageOnce(ctx context.Context) {
 	}
 	if result.SourcesPruned > 0 {
 		s.log.Info("removed staged job sources no session can still use", "sources_pruned", result.SourcesPruned)
+	}
+	if result.NetworkSessionsExpired > 0 {
+		s.log.Info("removed the network records of sessions closed past retention", "network_sessions_expired", result.NetworkSessionsExpired)
 	}
 }
 
