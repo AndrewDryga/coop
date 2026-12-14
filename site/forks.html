@@ -215,7 +215,8 @@ approvals and keeps your project&#39;s.</p>
 </section><section class="doc-section reference-section" id="run-the-task-queue-in-a-fork"><h2>Run the task queue in a fork</h2>
 <p>With <code>--loop</code>, a fork works through your task queue unattended:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Run the task queue in a fork code example" tabindex="0"><code class="language-bash">coop fork api codex --loop -d   # work the queue in the background
-coop fork logs api -f           # follow its log
+coop fork logs api -f           # follow its log from the latest run
+coop fork logs api -f --all     # follow it from the first run
 coop fork logs api --task &lt;id&gt;  # only that task&#39;s attempts
 </code></pre></div>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Run the task queue in a fork table"><table class="ref">
@@ -254,7 +255,9 @@ coop fork logs api --task &lt;id&gt;  # only that task&#39;s attempts
 </table></div></div>
 <p><a href="loop.html">The loop</a> explains how iterations work. <a href="loop.html#parallel-forks">Parallel forks</a> shows how
 to run several forks at once and how <code>--tasks</code> chooses a queue.</p>
-<p><code>coop fork ls</code> shows each fork&#39;s state and last activity, then its agent, branch, tasks and changes:</p>
+<p><code>coop fork ls</code> shows each fork&#39;s state and last activity, then its agent, branch, tasks and changes.
+A summary line at the end counts the forks and names the ones that failed, conflict with your
+branch or are ready to merge:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Run the task queue in a fork code example" tabindex="0"><code class="language-text">Forks
 
   api · ready to merge · updated 4 minutes ago
@@ -263,6 +266,7 @@ to run several forks at once and how <code>--tasks</code> chooses a queue.</p>
     Tasks: 1 ready to merge
     Changes: +88 −6
 
+1 fork · 1 ready to merge: api
 Review a fork: coop fork review &lt;name&gt;
 </code></pre></div>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Run the task queue in a fork table"><table class="ref">

@@ -1760,14 +1760,16 @@ EXAMPLES
 
 	"fork logs": `coop fork logs: show a fork's loop output
 
-Usage: coop fork logs [<name>] [--follow]
+Usage: coop fork logs [<name>] [--follow] [--all]
        coop fork logs <name> --task <id> [--follow]
 
 OPTIONS
-  -f, --follow  keep showing new output
+  -f, --follow  keep showing new output, starting at the latest run
+  --all         with --follow, start at the first run
   --task <id>   show only the attempts of this task
 
-  Without a name, includes all forks and labels each line with its fork name.
+  Without --follow, shows every run. Without a name, includes all forks and
+  labels each line with its fork name.
   --task takes a whole task ID and skips other tasks' attempts and the
   reviews. With --follow, it shows each new attempt of that task.
   Press Ctrl-C to leave the log view. The loop keeps running.
@@ -1919,7 +1921,7 @@ FALSE POSITIVES
 	"loop": `coop loop: let agents work through your task queue
 
 Usage: coop loop [<target|preset>] [<options>]
-       coop loop logs [--follow] [--task <id>]
+       coop loop logs [--follow] [--all] [--task <id>]
        coop loop stop
 
 HOW IT WORKS
@@ -1969,7 +1971,8 @@ STOP AND CONTINUE
 
 RUN IN THE BACKGROUND
   coop loop claude -d                  start the loop and return at once
-  coop loop logs --follow              follow its output
+  coop loop logs --follow              follow its output from the latest run
+  coop loop logs --follow --all        follow it from the first run
   coop loop logs --task <id> --follow  follow only the attempts of one task
   coop loop stop                       stop it immediately
 

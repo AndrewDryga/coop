@@ -246,18 +246,18 @@ func detachedWorkerArgs(name, who string, tasks, peers, flags []string) []string
 }
 
 func (c *Control) ForkLogs(args []string) (int, error) {
-	follow, task, words, err := LogsOptions(args, "coop fork logs", "coop fork logs myfork --task my-task")
+	follow, all, task, words, err := LogsOptions(args, "coop fork logs", "coop fork logs myfork --task my-task")
 	if err != nil {
 		return 2, err
 	}
 	var pos []string
 	for _, x := range words {
 		if strings.HasPrefix(x, "-") {
-			return 2, ui.UnknownOptionAmong(x, "coop fork logs", []string{"--follow", "-f", "--task"})
+			return 2, ui.UnknownOptionAmong(x, "coop fork logs", []string{"--follow", "-f", "--all", "--task"})
 		}
 		pos = append(pos, x)
 	}
-	name, err := oneForkName("logs", "coop fork logs [<name>] [--follow]", pos)
+	name, err := oneForkName("logs", "coop fork logs [<name>] [--follow] [--all]", pos)
 	if err != nil {
 		return 2, err
 	}
@@ -282,7 +282,7 @@ func (c *Control) ForkLogs(args []string) (int, error) {
 		if task != "" {
 			return c.forkTaskLog(repo, name, task, follow)
 		}
-		opened, err := streamLog(forkspace.LogPath(repo, name), "", follow, os.Stdout, &mu)
+		opened, err := streamLog(forkspace.LogPath(repo, name), "", follow, follow && !all, os.Stdout, &mu)
 		if err != nil {
 			return 1, forkLogError(repo, name, err)
 		}
@@ -302,7 +302,7 @@ func (c *Control) ForkLogs(args []string) (int, error) {
 	if !follow {
 		var failures []error
 		for _, n := range names {
-			opened, err := streamLog(forkspace.LogPath(repo, n), n, false, os.Stdout, &mu)
+			opened, err := streamLog(forkspace.LogPath(repo, n), n, false, false, os.Stdout, &mu)
 			if err != nil {
 				failures = append(failures, forkLogError(repo, n, err))
 			} else if !opened {
@@ -322,7 +322,7 @@ func (c *Control) ForkLogs(args []string) (int, error) {
 		wg.Add(1)
 		go func(name string) {
 			defer wg.Done()
-			opened, err := streamLog(forkspace.LogPath(repo, name), name, true, os.Stdout, &mu)
+			opened, err := streamLog(forkspace.LogPath(repo, name), name, true, !all, os.Stdout, &mu)
 			if err != nil {
 				err = forkLogError(repo, name, err)
 				mu.Lock()
@@ -380,10 +380,11 @@ func removeCommand(path string) string {
 }
 
 // StreamLog prints one log to w, following it when follow, and reports whether there was one: the
-// way coop fork logs prints a single fork's, for coop loop logs.
-func StreamLog(path string, follow bool, w io.Writer) (bool, error) {
+// way coop fork logs prints a single fork's, for coop loop logs. A follow starts at the latest run
+// unless all.
+func StreamLog(path string, follow, all bool, w io.Writer) (bool, error) {
 	var mu sync.Mutex
-	return streamLog(path, "", follow, w, &mu)
+	return streamLog(path, "", follow, follow && !all, w, &mu)
 }
 
 // logChunkLimit bounds how much of one log line streamLog holds. A longer line prints in pieces, so
@@ -393,8 +394,9 @@ const logChunkLimit = 64 << 10
 // streamLog prints a log file (optionally prefixed and followed) to w under mu, and reports whether
 // there was a log; a missing one is not an error. forkspace.OpenStateFile opens it, and its size is
 // not capped: a log is printed as it is read. With a prefix, a piece that does not end its line
-// gets a newline, so another fork's output never starts mid-line.
-func streamLog(path, prefix string, follow bool, w io.Writer, mu *sync.Mutex) (bool, error) {
+// gets a newline, so another fork's output never starts mid-line. With latestRun it starts at the
+// line that began the log's latest run: a log keeps every run, and a follow is for the current one.
+func streamLog(path, prefix string, follow, latestRun bool, w io.Writer, mu *sync.Mutex) (bool, error) {
 	f, err := forkspace.OpenStateFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil // no output yet
@@ -403,6 +405,11 @@ func streamLog(path, prefix string, follow bool, w io.Writer, mu *sync.Mutex) (b
 		return true, err
 	}
 	defer f.Close()
+	if latestRun {
+		if err := seekLatestRun(f); err != nil {
+			return true, err
+		}
+	}
 	r := bufio.NewReaderSize(f, logChunkLimit)
 	for {
 		line, err := r.ReadSlice('\n')
@@ -430,6 +437,31 @@ func streamLog(path, prefix string, follow bool, w io.Writer, mu *sync.Mutex) (b
 			return true, err
 		}
 	}
+}
+
+// seekLatestRun moves f to the start of the last line that began a run (forkspace.IsLogRunStart),
+// or leaves it at the start when the log holds one run. A run is not cut, so the whole log is read
+// to find the line.
+func seekLatestRun(f *os.File) error {
+	r := bufio.NewReaderSize(f, logChunkLimit)
+	var pos, latest int64
+	lineStart := true
+	for {
+		line, err := r.ReadSlice('\n')
+		if lineStart && err == nil && forkspace.IsLogRunStart(strings.TrimRight(string(line), "\r\n")) {
+			latest = pos
+		}
+		pos += int64(len(line))
+		lineStart = err == nil
+		if err == io.EOF {
+			break
+		}
+		if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
+			return err
+		}
+	}
+	_, err := f.Seek(latest, io.SeekStart)
+	return err
 }
 
 func (c *Control) ForkStop(args []string) (int, error) { return c.forkStop(args, true) }

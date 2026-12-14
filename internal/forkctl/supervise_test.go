@@ -1441,26 +1441,26 @@ func TestStreamLog(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var buf bytes.Buffer
-	if opened, err := streamLog(p, "", false, &buf, &mu); err != nil || !opened {
+	if opened, err := streamLog(p, "", false, false, &buf, &mu); err != nil || !opened {
 		t.Fatal(err)
 	}
 	if buf.String() != "line1\nline2\n" {
 		t.Errorf("streamLog = %q, want unprefixed lines", buf.String())
 	}
 	buf.Reset()
-	_, _ = streamLog(p, "perf", false, &buf, &mu)
+	_, _ = streamLog(p, "perf", false, false, &buf, &mu)
 	if buf.String() != "perf | line1\nperf | line2\n" {
 		t.Errorf("streamLog prefixed = %q", buf.String())
 	}
 	// A missing log is not an error and produces nothing.
 	buf.Reset()
-	if opened, err := streamLog(filepath.Join(dir, "missing.log"), "", false, &buf, &mu); err != nil || opened {
+	if opened, err := streamLog(filepath.Join(dir, "missing.log"), "", false, false, &buf, &mu); err != nil || opened {
 		t.Fatalf("missing log = (opened %v, %v), want absent success", opened, err)
 	}
 	if buf.Len() != 0 {
 		t.Errorf("missing log produced %q", buf.String())
 	}
-	if opened, err := streamLog(dir, "", false, &buf, &mu); err == nil || !opened {
+	if opened, err := streamLog(dir, "", false, false, &buf, &mu); err == nil || !opened {
 		t.Fatalf("directory log = (opened %v, %v), want read error", opened, err)
 	}
 	// A box can leave a FIFO no one writes or a link to an endless device at a log's name. Either
@@ -1477,7 +1477,7 @@ func TestStreamLog(t *testing.T) {
 		for _, follow := range []bool{false, true} {
 			var err error
 			finishesWithin(t, fmt.Sprintf("streamLog(%s, follow=%v)", path, follow), func() {
-				_, err = streamLog(path, "", follow, &buf, &mu)
+				_, err = streamLog(path, "", follow, false, &buf, &mu)
 			})
 			if !errors.Is(err, forkspace.ErrNotAStateFile) || err.Error() != path+" is "+found {
 				t.Errorf("streamLog(%s, follow=%v) = %v, want the refusal naming %s", path, follow, err, found)
@@ -1510,7 +1510,7 @@ func TestStreamLogHoldsAtMostOneChunkOfALine(t *testing.T) {
 	}
 	var mu sync.Mutex
 	w := &largestWrite{}
-	if opened, err := streamLog(path, "", false, w, &mu); err != nil || !opened {
+	if opened, err := streamLog(path, "", false, false, w, &mu); err != nil || !opened {
 		t.Fatalf("streamLog = (opened %v, %v), want success", opened, err)
 	}
 	if !bytes.Equal(w.Bytes(), content) {
@@ -1518,6 +1518,77 @@ func TestStreamLogHoldsAtMostOneChunkOfALine(t *testing.T) {
 	}
 	if w.largest > logChunkLimit {
 		t.Fatalf("streamLog wrote %d bytes at once, want at most %d", w.largest, logChunkLimit)
+	}
+}
+
+// A log keeps every run, so a follow starts at the line that began the latest run, with every line
+// of that run after it. Only a whole line begins a run: one that holds the words mid-line, or follows
+// a piece of a line too long to hold, does not.
+func TestStreamLogStartsAtTheLatestRun(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.log")
+	var log strings.Builder
+	log.WriteString("first run\n")
+	for i := range 500 {
+		fmt.Fprintf(&log, "\n%s\nrun %d output\n", forkspace.LogRunStart("perf", time.Date(2026, 12, 1, 0, 0, i, 0, time.UTC)), i)
+	}
+	latest := forkspace.LogRunStart("perf", time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
+	current := latest + "\ncurrent run\nsays " + latest + "\n" + strings.Repeat("x", logChunkLimit) + latest + "\nlast line\n"
+	log.WriteString("\n" + current)
+	if err := os.WriteFile(path, []byte(log.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var buf bytes.Buffer
+	if opened, err := streamLog(path, "", false, true, &buf, &mu); err != nil || !opened {
+		t.Fatalf("streamLog = (opened %v, %v), want success", opened, err)
+	}
+	if buf.String() != current {
+		t.Fatalf("streamLog from the latest run printed %d bytes starting %.80q, want the current run's %d", buf.Len(), buf.String(), len(current))
+	}
+	// A log of one run has no such line, and is printed whole.
+	if err := os.WriteFile(path, []byte("only run\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	buf.Reset()
+	if _, err := streamLog(path, "", false, true, &buf, &mu); err != nil || buf.String() != "only run\n" {
+		t.Fatalf("one-run log = %q, %v; want it whole", buf.String(), err)
+	}
+}
+
+// coop loop logs -f starts at the loop log's latest run; with --all it starts at the first. A
+// follower never returns, so each one is left reading the test's log until the test binary exits.
+func TestStreamLogFollowStartsAtTheLatestRunUnlessAll(t *testing.T) {
+	repo := t.TempDir()
+	write := func() {
+		f, err := forkspace.OpenLoopLog(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if _, err := f.WriteString("loop output\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write()
+	write()
+	path := forkspace.LoopLogPath(repo)
+	follow := func(all bool) string {
+		out := &lockedBuffer{}
+		go func() { _, _ = StreamLog(path, true, all, out) }()
+		deadline := time.Now().Add(wait.Deadline)
+		for !strings.HasSuffix(out.String(), "loop output\n") || (all && strings.Count(out.String(), "loop output") < 2) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the follower printed %q", out.String())
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		return out.String()
+	}
+	if got := follow(false); !strings.HasPrefix(got, "── Loop started again at ") || strings.Count(got, "loop output") != 1 {
+		t.Errorf("coop loop logs -f printed %q, want only the latest run", got)
+	}
+	if got := follow(true); !strings.HasPrefix(got, "loop output\n") || strings.Count(got, "loop output") != 2 {
+		t.Errorf("coop loop logs -f --all printed %q, want every run", got)
 	}
 }
 
@@ -1531,7 +1602,7 @@ func TestStreamLogEndsEveryPrefixedPiece(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var buf bytes.Buffer
-	if opened, err := streamLog(path, "perf", false, &buf, &mu); err != nil || !opened {
+	if opened, err := streamLog(path, "perf", false, false, &buf, &mu); err != nil || !opened {
 		t.Fatalf("streamLog = (opened %v, %v), want success", opened, err)
 	}
 	want := "perf | " + long[:logChunkLimit] + "\n" +

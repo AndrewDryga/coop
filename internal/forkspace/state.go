@@ -625,11 +625,16 @@ func LogRunStart(name string, at time.Time) string {
 	return logRunStartPrefix + name + " started again at " + at.Format("2006-01-02 15:04:05") + " ──"
 }
 
-const logRunStartPrefix = "── Fork "
+const (
+	logRunStartPrefix  = "── Fork "
+	loopRunStartPrefix = "── Loop " // OpenLoopLog's
+)
 
-// IsLogRunStart reports whether line is LogRunStart's, for a reader that wants only the last run.
+// IsLogRunStart reports whether line begins a new run in a fork's log (LogRunStart) or the background
+// loop's (OpenLoopLog), for a reader that wants only the last run.
 func IsLogRunStart(line string) bool {
-	return strings.HasPrefix(line, logRunStartPrefix) && strings.Contains(line, " started again at ")
+	return (strings.HasPrefix(line, logRunStartPrefix) || strings.HasPrefix(line, loopRunStartPrefix)) &&
+		strings.Contains(line, " started again at ")
 }
 
 // RemoveLog removes a fork's log and its attempt marks; one that is not there is no error. A fork made

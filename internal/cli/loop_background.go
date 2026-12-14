@@ -25,7 +25,7 @@ import (
 const workerOption = "--_detached"
 
 const (
-	loopLogsUsage = "coop loop logs [--follow] [--task <id>]"
+	loopLogsUsage = "coop loop logs [--follow] [--all] [--task <id>]"
 	loopStopUsage = "coop loop stop"
 )
 
@@ -232,12 +232,12 @@ func loopExitReason(err error) string {
 
 // cmdLoopLogs prints the background loop's log, and with --follow keeps printing it until Ctrl-C.
 func (a *app) cmdLoopLogs(args []string) (int, error) {
-	follow, task, rest, err := forkctl.LogsOptions(args, "coop loop logs", "coop loop logs --task my-task")
+	follow, all, task, rest, err := forkctl.LogsOptions(args, "coop loop logs", "coop loop logs --task my-task")
 	if err != nil {
 		return 2, err
 	}
 	if len(rest) > 0 {
-		return 2, ui.ExtraArgument(rest[0], "coop loop logs", loopLogsUsage, []string{"--follow", "-f", "--task"})
+		return 2, ui.ExtraArgument(rest[0], "coop loop logs", loopLogsUsage, []string{"--follow", "-f", "--all", "--task"})
 	}
 	repo, err := box.ResolveRepo(a.cfg.RepoOverride)
 	if err != nil {
@@ -246,7 +246,7 @@ func (a *app) cmdLoopLogs(args []string) (int, error) {
 	log := forkspace.LoopLogPath(repo)
 	var opened, attempts bool
 	if task == "" {
-		opened, err = forkctl.StreamLog(log, follow, os.Stdout)
+		opened, err = forkctl.StreamLog(log, follow, all, os.Stdout)
 	} else {
 		attempts, err = forkctl.LogTaskAttempts(a.cfg, repo, log, task, "coop loop logs")
 		if usage := (*ui.UsageError)(nil); errors.As(err, &usage) {

@@ -104,7 +104,8 @@ With `--loop`, a fork works through your task queue unattended:
 
 ```bash
 coop fork api codex --loop -d   # work the queue in the background
-coop fork logs api -f           # follow its log
+coop fork logs api -f           # follow its log from the latest run
+coop fork logs api -f --all     # follow it from the first run
 coop fork logs api --task <id>  # only that task's attempts
 ```
 

@@ -1169,7 +1169,7 @@ CONFIGURE ROUTES: .agent/project.yaml
         include: [.agent/kb/web.md]
 
   This includes .agent/kb/web.md when the selected work is under web/.</code></pre></div></section><section class="doc-section reference-section" id="coop-loop-let-agents-work-through-your-task-queue"><h2>coop loop: let agents work through your task queue</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop loop: let agents work through your task queue code example" tabindex="0"><code>Usage: coop loop [&lt;target|preset&gt;] [&lt;options&gt;]
-       coop loop logs [--follow] [--task &lt;id&gt;]
+       coop loop logs [--follow] [--all] [--task &lt;id&gt;]
        coop loop stop
 
 HOW IT WORKS
@@ -1221,7 +1221,8 @@ STOP AND CONTINUE
 
 RUN IN THE BACKGROUND
   coop loop claude -d                  start the loop and return at once
-  coop loop logs --follow              follow its output
+  coop loop logs --follow              follow its output from the latest run
+  coop loop logs --follow --all        follow it from the first run
   coop loop logs --task &lt;id&gt; --follow  follow only the attempts of one task
   coop loop stop                       stop it immediately
 
@@ -1520,7 +1521,8 @@ OPTIONS
   --json  print workspace details for scripts
 
   Shows each fork&#39;s agent, activity, tasks, changes and reported cost.
-  Isolated forks are marked.
+  Isolated forks are marked. A summary line counts the forks and names
+  the ones that failed, conflict with your branch or are ready to merge.
 
 EXAMPLES
   coop fork ls</code></pre></div></section><section class="doc-section reference-section" id="coop-fork-review-inspect-a-fork-before-merging"><h2>coop fork review: inspect a fork before merging</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop fork review: inspect a fork before merging code example" tabindex="0"><code>Usage: coop fork review &lt;name&gt; [&lt;options&gt;]
@@ -1641,14 +1643,16 @@ EXAMPLES
 
 EXAMPLES
   coop fork stop myfork
-  coop fork myfork claude --loop</code></pre></div></section><section class="doc-section reference-section" id="coop-fork-logs-show-a-forks-loop-output"><h2>coop fork logs: show a fork&#39;s loop output</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop fork logs: show a fork&#39;s loop output code example" tabindex="0"><code>Usage: coop fork logs [&lt;name&gt;] [--follow]
+  coop fork myfork claude --loop</code></pre></div></section><section class="doc-section reference-section" id="coop-fork-logs-show-a-forks-loop-output"><h2>coop fork logs: show a fork&#39;s loop output</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop fork logs: show a fork&#39;s loop output code example" tabindex="0"><code>Usage: coop fork logs [&lt;name&gt;] [--follow] [--all]
        coop fork logs &lt;name&gt; --task &lt;id&gt; [--follow]
 
 OPTIONS
-  -f, --follow  keep showing new output
+  -f, --follow  keep showing new output, starting at the latest run
+  --all         with --follow, start at the first run
   --task &lt;id&gt;   show only the attempts of this task
 
-  Without a name, includes all forks and labels each line with its fork name.
+  Without --follow, shows every run. Without a name, includes all forks and
+  labels each line with its fork name.
   --task takes a whole task ID and skips other tasks&#39; attempts and the
   reviews. With --follow, it shows each new attempt of that task.
   Press Ctrl-C to leave the log view. The loop keeps running.

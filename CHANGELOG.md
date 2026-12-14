@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Following a log starts at the current run.** `coop fork logs -f` and `coop loop logs -f` start where the latest run began instead of replaying every earlier run; add `--all` to follow from the first run.
 - **`coop fork ls` ends with a summary.** The last line counts the forks and names the ones that failed, conflict with your branch, or are ready to merge, so a long listing doesn't hide them.
 - **Fork listings stay fast with long run histories.** `coop fork ls` reads each fork's cost from a per-run cache instead of re-reading every run file, and says when a fork has more than 4,096 run files instead of leaving its cost out.
 - **Agents can file a task that waits until a set time.** `tasks_propose` takes an optional `not_before` time, written to the task the way `coop tasks add --not-before` writes it, so the task waits in the queue until then. A time that has passed, an unreadable time, or a time on a backlog idea is refused.

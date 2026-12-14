@@ -289,6 +289,7 @@ loop start makes, so a refusal still prints where you typed it.</p>
 coop loop logs --follow   # its output; without --follow, what it printed so far
 coop loop stop            # stops it at once, removing its box first
 </code></pre></div>
+<p>The log keeps every run. <code>--follow</code> starts at the latest run; <code>--follow --all</code> starts at the first.</p>
 <p><code>coop loop logs --task &lt;id&gt;</code> prints only the attempts of that task: each one&#39;s banner, the agent&#39;s
 output and its result. It takes a whole task ID and skips other tasks&#39; attempts and the reviews.
 With <code>--follow</code>, it keeps printing each new attempt of that task while the loop runs.</p>
@@ -1061,7 +1062,8 @@ coop fork stop perf                  # stop one fork&#39;s loop
 </code></pre></div>
 <p><code>-d</code> (<code>--detach</code>) runs the loop in the background and saves its output in a private log. Read the
 log with <code>coop fork logs &lt;name&gt;</code>, and one task&#39;s attempts in it with <code>--task &lt;id&gt;</code>. A restarted loop appends to the same log, after a line that says
-it started again. Recreating the fork starts a new log. When a fork finishes its available work,
+it started again; <code>-f</code> starts at that line of the latest run, and <code>-f --all</code> at the first run.
+Recreating the fork starts a new log. When a fork finishes its available work,
 review and <a href="forks.html#land-it">land it</a> as you would a pull request, then <code>git push</code>. Add more
 agents only while you can keep up with reviewing their work.</p>
 <p>Give forks that run at the same time different accounts, so they don&#39;t compete for the same

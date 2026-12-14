@@ -16,16 +16,19 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-// LogsOptions takes the options coop loop logs and coop fork logs share, -f/--follow and --task <id>,
-// and returns every other word in order for the command to judge. example shows --task with a value.
-func LogsOptions(args []string, command, example string) (follow bool, task string, rest []string, err error) {
+// LogsOptions takes the options coop loop logs and coop fork logs share, -f/--follow, --all (a follow
+// starts at the first run, not the latest) and --task <id>, and returns every other word in order for
+// the command to judge. example shows --task with a value.
+func LogsOptions(args []string, command, example string) (follow, all bool, task string, rest []string, err error) {
 	for i := 0; i < len(args); i++ {
 		switch x := args[i]; {
 		case x == "-f" || x == "--follow":
 			follow = true
+		case x == "--all":
+			all = true
 		case x == "--task" || strings.HasPrefix(x, "--task="):
 			if task != "" {
-				return false, "", nil, ui.RepeatedOption("--task", command)
+				return false, false, "", nil, ui.RepeatedOption("--task", command)
 			}
 			value, inline := strings.CutPrefix(x, "--task=")
 			if !inline {
@@ -36,14 +39,14 @@ func LogsOptions(args []string, command, example string) (follow bool, task stri
 				}
 			}
 			if value == "" {
-				return false, "", nil, ui.MissingOptionValue("--task", command, example)
+				return false, false, "", nil, ui.MissingOptionValue("--task", command, example)
 			}
 			task = value
 		default:
 			rest = append(rest, x)
 		}
 	}
-	return follow, task, rest, nil
+	return follow, all, task, rest, nil
 }
 
 // LogTaskAttempts checks the id of coop loop logs --task and coop fork logs --task, for the log at

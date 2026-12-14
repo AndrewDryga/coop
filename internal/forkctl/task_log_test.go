@@ -160,12 +160,13 @@ func TestStreamTaskLogFollowsOneTask(t *testing.T) {
 
 func TestLogsOptions(t *testing.T) {
 	for _, c := range []struct {
-		args       []string
-		follow     bool
-		task, rest string
-		wantErr    string
+		args        []string
+		follow, all bool
+		task, rest  string
+		wantErr     string
 	}{
 		{args: []string{"--task", "alpha", "-f"}, follow: true, task: "alpha"},
+		{args: []string{"myfork", "--all", "-f"}, follow: true, all: true, rest: "myfork"},
 		{args: []string{"myfork", "--task=alpha", "--follow"}, follow: true, task: "alpha", rest: "myfork"},
 		{args: []string{"--task"}, wantErr: `Missing value for "--task"`},
 		{args: []string{"--task", "--follow"}, wantErr: `Missing value for "--task"`},
@@ -173,15 +174,15 @@ func TestLogsOptions(t *testing.T) {
 		{args: []string{"--task", "alpha", "--task", "beta"}, wantErr: `Option "--task" can only be used once`},
 		{args: []string{"--tail"}, rest: "--tail"},
 	} {
-		follow, task, rest, err := LogsOptions(c.args, "coop loop logs", "coop loop logs --task my-task")
+		follow, all, task, rest, err := LogsOptions(c.args, "coop loop logs", "coop loop logs --task my-task")
 		if c.wantErr != "" {
 			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
 				t.Errorf("LogsOptions(%q) = %v, want %q", c.args, err, c.wantErr)
 			}
 			continue
 		}
-		if err != nil || follow != c.follow || task != c.task || strings.Join(rest, " ") != c.rest {
-			t.Errorf("LogsOptions(%q) = (%v, %q, %q, %v), want (%v, %q, %q)", c.args, follow, task, rest, err, c.follow, c.task, c.rest)
+		if err != nil || follow != c.follow || all != c.all || task != c.task || strings.Join(rest, " ") != c.rest {
+			t.Errorf("LogsOptions(%q) = (%v, %v, %q, %q, %v), want (%v, %v, %q, %q)", c.args, follow, all, task, rest, err, c.follow, c.all, c.task, c.rest)
 		}
 	}
 }

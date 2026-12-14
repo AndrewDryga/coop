@@ -30,7 +30,7 @@ func OpenLoopLog(repo string) (*os.File, error) {
 		return nil, err
 	}
 	if info, err := f.Stat(); err == nil && info.Size() > 0 {
-		_, _ = f.WriteString("\n── Loop started again at " + time.Now().Format("2006-01-02 15:04:05") + " ──\n")
+		_, _ = f.WriteString("\n" + loopRunStartPrefix + "started again at " + time.Now().Format("2006-01-02 15:04:05") + " ──\n")
 	}
 	return f, nil
 }
