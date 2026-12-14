@@ -411,16 +411,74 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     }
     let key_task = projects[0].tasks.iter_mut().find(|t| t.state == TaskState::Blocked).unwrap();
     key_task.docs.as_mut().unwrap().decision = "# Decision: keep the \"show key again\" button?\n\n## Why it is blocked\n\nA hashed key cannot be shown again. The settings page has a button that shows the current key, and three customers use it in their runbooks.\n\n## Options\n\n- **A.** Drop the button. A lost key is replaced with a new one.\n- **B.** Keep the button for 24 hours after creation by holding the key encrypted for that long, then store only the hash.\n- **C.** Keep encrypting and close this task.\n\n## Recommendation\n\nA. It is the smallest change, and it is what the three customers' own security reviews ask for. B keeps a second copy of every new key for a day, which is the risk this task exists to remove.".into();
+    // What coop reads from that file: the options, the recommendation and the option it names.
+    key_task.more.decision = Some(Arc::new(OpenDecision {
+        question: "Keep the \"show key again\" button?".into(),
+        why: "A hashed key cannot be shown again.".into(),
+        total: 1,
+        options: vec![
+            "A. Drop the button. A lost key is replaced with a new one.".into(),
+            "B. Keep the button for 24 hours after creation by holding the key encrypted for that long, then store only the hash.".into(),
+            "C. Keep encrypting and close this task.".into(),
+        ],
+        recommendation: "A. It is the smallest change, and it is what the three customers' own security reviews ask for. \
+                         B keeps a second copy of every new key for a day, which is the risk this task exists to remove."
+            .into(),
+        recommended: "A".into(),
+        ..Default::default()
+    }));
     let key_id = key_task.id.clone();
     let cal_task = projects[2].tasks.iter_mut().find(|t| t.state == TaskState::Blocked).unwrap();
     cal_task.docs.as_mut().unwrap().decision = "# Decision: which date library?\n\n## Why it is blocked\n\nThe calendar needs time zone math. The project has no date library today, and adding one is a dependency the owner approves.\n\n## Options\n\n- **A.** Temporal, with the polyfill until Safari ships it.\n- **B.** date-fns with date-fns-tz.\n\n## Recommendation\n\nA. The polyfill is removed later with no code change, and B's time zone add-on is a second dependency.".into();
     // It asks three things, one of them answered already.
+    let ask = |number: usize, question: &str, why: &str, options: &[&str], recommendation: &str, answer: Option<&str>| Question {
+        number,
+        question: question.into(),
+        why: why.into(),
+        options: options.iter().map(|o| o.to_string()).collect(),
+        recommendation: recommendation.into(),
+        recommended: recommendation[..1].into(),
+        answered: answer.is_some(),
+        answer: answer.unwrap_or_default().into(),
+    };
     let asks = vec![
-        Question { number: 1, question: "Which date library should the calendar use?".into(), why: "The calendar needs time zone math, and the project has no date library today.".into(), options: vec!["A. date-fns with its time zone add-on".into(), "B. Luxon".into(), "C. The built-in Intl and Temporal polyfill".into()], recommendation: "A. It is the smallest and tree-shakes.".into(), answered: true, answer: "A".into() },
-        Question { number: 2, question: "Which time zone does a new event start in?".into(), why: "An event made on a phone abroad can land on the wrong day.".into(), options: vec!["A. The viewer's own zone".into(), "B. The calendar owner's zone".into()], recommendation: "B. One calendar then reads the same for everyone.".into(), answered: false, answer: String::new() },
-        Question { number: 3, question: "Should past events be editable?".into(), why: "Editing one rewrites the history other people already saw.".into(), options: vec!["A. Yes, with a note that it changed".into(), "B. No, only the owner may".into()], recommendation: "A.".into(), answered: false, answer: String::new() },
+        ask(
+            1,
+            "Which date library should the calendar use?",
+            "The calendar needs time zone math, and the project has no date library today.",
+            &["A. date-fns with its time zone add-on", "B. Luxon", "C. The built-in Intl and Temporal polyfill"],
+            "A. It is the smallest and tree-shakes.",
+            Some("A"),
+        ),
+        ask(
+            2,
+            "Which time zone does a new event start in?",
+            "An event made on a phone abroad can land on the wrong day.",
+            &["A. The viewer's own zone", "B. The calendar owner's zone"],
+            "B. One calendar then reads the same for everyone.",
+            None,
+        ),
+        ask(
+            3,
+            "Should past events be editable?",
+            "Editing one rewrites the history other people already saw.",
+            &["A. Yes, with a note that it changed", "B. No, only the owner may"],
+            "A. A note keeps the history honest.",
+            None,
+        ),
     ];
-    cal_task.more.decision = Some(Arc::new(OpenDecision { number: Some(2), question: asks[1].question.clone(), why: asks[1].why.clone(), total: 3, answered: 1, body: asks[1].body(), all: asks }));
+    cal_task.more.decision = Some(Arc::new(OpenDecision {
+        number: Some(2),
+        question: asks[1].question.clone(),
+        why: asks[1].why.clone(),
+        total: 3,
+        answered: 1,
+        body: asks[1].body(),
+        options: asks[1].options.clone(),
+        recommendation: asks[1].recommendation.clone(),
+        recommended: asks[1].recommended.clone(),
+        all: asks,
+    }));
     let cal_id = cal_task.id.clone();
     // Assigned work remains open in the project until its fork merges.
     for p in &mut projects {
@@ -1579,13 +1637,16 @@ pub fn answer(w: &mut World, project: &str, id: &str, number: Option<usize>, tex
                 let left = d.all.len() - d.answered;
                 if let Some(next) = d.all.iter().find(|q| !q.answered).cloned() {
                     (d.number, d.question, d.why, d.body) = (Some(next.number), next.question.clone(), next.why.clone(), next.body());
+                    d.options.clone_from(&next.options);
+                    d.recommendation.clone_from(&next.recommendation);
+                    d.recommended.clone_from(&next.recommended);
                     let open: Vec<String> = d.all.iter().filter(|q| !q.answered).map(|q| q.question.clone()).collect();
                     t.more.decision = Some(Arc::new(d));
                     w.needs.retain(|n| !(n.project == project && n.task.as_deref() == Some(id) && n.kind == NeedKind::Decision && !open.contains(&n.title)));
                     return left;
                 }
-                t.more.decision = None;
             }
+            t.more.decision = None;
             t.state = TaskState::Todo;
             t.needs_answer = false;
             // Coop notes the move out of blocked, which ends the open period.

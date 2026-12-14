@@ -678,21 +678,100 @@ fn sections(
         })
 }
 
-/// The option letters a decision file offers: a line that starts "- A." or "- **A.**".
-fn option_letters(decision: &str) -> Vec<String> {
-    let mut letters = Vec::new();
-    for line in decision.lines() {
-        let l = line.trim_start().trim_start_matches("- ").trim_start_matches("**");
-        let mut chars = l.chars();
-        if let (Some(c), Some('.')) = (chars.next(), chars.next())
-            && c.is_ascii_uppercase()
-            && line.trim_start().starts_with("- ")
-            && !letters.contains(&c.to_string())
-        {
-            letters.push(c.to_string());
+/// The answers a blocked task's open question offers, as coop read them from its decision file.
+#[derive(Default, Clone, PartialEq, Debug)]
+pub struct Choices {
+    pub options: Vec<String>,
+    pub recommendation: String,
+    /// The letter of the option the recommendation names, or nothing.
+    pub recommended: String,
+}
+
+/// The choices of the question being answered: the picked one in a task that asks several.
+pub fn choices(shell: &Shell, project: &str, t: &Task) -> Choices {
+    let Some(d) = t.more.decision.as_deref().filter(|_| t.state == TaskState::Blocked) else { return Choices::default() };
+    match d.current(shell.picked_question(project, &t.id)) {
+        Some(q) => Choices { options: q.options.clone(), recommendation: q.recommendation.clone(), recommended: q.recommended.clone() },
+        None => Choices { options: d.options.clone(), recommendation: d.recommendation.clone(), recommended: d.recommended.clone() },
+    }
+}
+
+/// A decision file's text without its options and its recommendation, which the card draws as
+/// answers to press: everything under an "Options" or "Recommendation" label up to the next label.
+fn without_choices(text: &str) -> String {
+    let label = |line: &str| {
+        let t = line.trim();
+        let heading = t.starts_with('#').then(|| t.trim_start_matches('#').trim().trim_end_matches(':').to_string());
+        heading.or_else(|| field_of(t).filter(|f| f.2).map(|f| f.0)).or_else(|| (t == "---").then(String::new))
+    };
+    let (mut out, mut skipping) = (Vec::new(), false);
+    for line in text.lines() {
+        if let Some(name) = label(line) {
+            skipping = name == "Options" || name == "Recommendation";
+        }
+        if !skipping {
+            out.push(line);
         }
     }
-    letters
+    while out.last().is_some_and(|l| l.trim().is_empty() || l.trim() == "---") {
+        out.pop();
+    }
+    out.join("\n")
+}
+
+/// A small heading inside the decision card.
+fn decision_label(text: &'static str) -> Div {
+    div().mt(px(14.)).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(text)
+}
+
+/// One option of a decision as a row to press: its letter, its text, and a mark on the one the
+/// recommendation names. Lit while the answer field holds exactly its text.
+fn option_row(ix: usize, option: &str, recommended: bool, on: bool) -> gpui::Stateful<Div> {
+    let (letter, text) = match crate::model::option_letter(option) {
+        Some((letter, text)) => (Some(letter.to_string()), text.to_string()),
+        None => (None, option.to_string()),
+    };
+    action(("option", ix))
+        .px(px(10.))
+        .py(px(7.))
+        .flex()
+        .items_start()
+        .gap(px(9.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(if on { alpha(theme::amber(), 0.75) } else { theme::white(0.12) })
+        .bg(if on { alpha(theme::amber(), 0.10) } else { theme::white(0.03) })
+        .hover(|s| s.bg(theme::white(0.07)))
+        .when_some(letter, |d, letter| {
+            d.child(
+                div()
+                    .w(px(18.))
+                    .flex_none()
+                    .text_size(px(12.5))
+                    .line_height(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(if on { theme::amber() } else { theme::muted() })
+                    .child(letter),
+            )
+        })
+        .child(div().flex_1().min_w_0().text_size(px(13.)).line_height(px(20.)).text_color(theme::text()).child(text))
+        .when(recommended, |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .mt(px(1.))
+                    .px(px(7.))
+                    .h(px(18.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(9.))
+                    .bg(alpha(theme::amber(), 0.14))
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::amber())
+                    .child("Recommended"),
+            )
+        })
 }
 
 fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Window, cx: &mut Context<Shell>) -> Div {
@@ -708,6 +787,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
     let id = t.id.clone();
     let color = state_color(t.state);
     let typed = shell.answer_input.read(cx).text().trim().to_string();
+    let offered = choices(shell, &project.name, t);
     let answer_focus = shell.answer_input.read(cx).focus_handle(cx);
     let thread = shell.open_thread();
     if let Some(th) = &thread {
@@ -831,7 +911,9 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                             )
                         })
                         .when(!docs.decision.trim().is_empty() && t.state == TaskState::Blocked, |d| {
-                            let letters = option_letters(&docs.decision);
+                            let offered = offered.clone();
+                            let has_choices = !offered.options.is_empty() || !offered.recommendation.is_empty();
+                            let recommendation = offered.recommendation.trim().to_string();
                             d.child(
                                 div()
                                     .mt(px(4.))
@@ -865,42 +947,58 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                                 l.trim().trim_start_matches('#').trim().trim_matches('*').trim_end_matches(':').to_string()
                                             })
                                             .unwrap_or_default();
-                                        if last == "Resolution" { kept[..kept.len() - 1].join("\n") } else { text }
+                                        let text = if last == "Resolution" { kept[..kept.len() - 1].join("\n") } else { text };
+                                        // The options and the recommendation are the rows under this text.
+                                        if has_choices { without_choices(&text) } else { text }
                                         },
                                         &Doc::of_task(shell, &project.name, &t.id, "decision"),
                                         cx,
                                     )))
+                                    .when(!offered.options.is_empty(), |d| {
+                                        d.child(decision_label("Options")).child(div().mt(px(6.)).flex().flex_col().gap(px(6.)).children(
+                                            offered.options.iter().enumerate().map(|(i, option)| {
+                                                let marked = !offered.recommended.is_empty()
+                                                    && crate::model::option_letter(option).is_some_and(|(l, _)| l == offered.recommended);
+                                                let pick = option.clone();
+                                                // It fills the field and does not send: a mis-press is read before it goes.
+                                                option_row(i, option, marked, typed == option.trim())
+                                                    .on_click(cx.listener(move |this, _, window, cx| this.use_as_answer(&pick, window, cx)))
+                                            }),
+                                        ))
+                                    })
+                                    .when(!recommendation.is_empty(), |d| {
+                                        let doc = Doc::of_task(shell, &project.name, &t.id, "recommendation");
+                                        let said = doc.marked(&recommendation, cx);
+                                        d.child(decision_label("Recommendation"))
+                                            .child(div().mt(px(4.)).text_color(theme::body()).line_height(relative(1.6)).child(said))
+                                    })
+                                    .child(div().mt(px(12.)).child(shell.answer_input.clone()))
                                     .child(
                                         div()
-                                            .mt(px(12.))
+                                            .mt(px(10.))
                                             .flex()
-                                            // The letters stay beside the first line when the answer runs over several.
-                                            .items_start()
-                                            .gap(px(6.))
-                                            .children(letters.into_iter().enumerate().map(|(i, letter)| {
-                                                let on = typed == letter;
-                                                let pick = letter.clone();
-                                                toggle_chip(("option", i), letter, None, on, theme::amber()).mt(px(5.)).on_click(
-                                                    cx.listener(move |this, _, window, cx| {
-                                                        this.answer_input.update(cx, |input, cx| input.set_text(&pick, cx));
-                                                        let focus = this.answer_input.read(cx).focus_handle(cx);
-                                                        window.focus(&focus, cx);
-                                                        cx.notify();
-                                                    }),
-                                                )
-                                            }))
-                                            .child(div().flex_1().min_w_0().child(shell.answer_input.clone())),
-                                    )
-                                    .child(div().mt(px(10.)).flex().items_center().gap(px(10.)).child(div().flex_1()).child(
-                                        if shell.sending {
-                                            button("send-answer", "Sending…", false)
-                                        } else if typed.is_empty() {
-                                            idle_button("send-answer", "Send answer", "Type your answer first.")
-                                        } else {
-                                            button("send-answer", "Send answer", true)
-                                                .on_click(cx.listener(|this, _, _, cx| this.send_answer(cx)))
-                                        },
-                                    )),
+                                            .items_center()
+                                            .gap(px(10.))
+                                            .when(!recommendation.is_empty(), |d| {
+                                                let pick = recommendation.clone();
+                                                let on = typed == recommendation;
+                                                let press = cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                                                    this.use_as_answer(&pick, window, cx)
+                                                });
+                                                let chip =
+                                                    toggle_chip("use-recommendation", "Use recommendation", None, on, theme::amber());
+                                                d.child(chip.on_click(press))
+                                            })
+                                            .child(div().flex_1())
+                                            .child(if shell.sending {
+                                                button("send-answer", "Sending…", false)
+                                            } else if typed.is_empty() {
+                                                idle_button("send-answer", "Send answer", "Type your answer first.")
+                                            } else {
+                                                button("send-answer", "Send answer", true)
+                                                    .on_click(cx.listener(|this, _, _, cx| this.send_answer(cx)))
+                                            }),
+                                    ),
                             )
                         })
                         .into_any_element(),
@@ -5317,4 +5415,23 @@ fn activity(w: &World, p: &Project, t: &Task, log: &str, talking: bool, cx: &mut
             .when(!when.is_empty(), |d| d.child(num(when).flex_none().line_height(px(20.)).text_size(px(12.)).text_color(theme::muted())))
             .when_some(sha, |d, sha| d.on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx))))
     }))
+}
+
+#[cfg(test)]
+mod choice_tests {
+    #[test]
+    fn a_decision_text_is_drawn_without_the_choices_the_card_offers() {
+        let file = "# Decision: keep it?\n\n**Why it is blocked:** A hashed key cannot be shown.\n\n**Options:**\n\n\
+                    - **A.** Drop it.\n  It is small.\n- **B.** Keep it.\n\n**Recommendation:** A. Smallest.\n\n---";
+        assert_eq!(super::without_choices(file), "# Decision: keep it?\n\n**Why it is blocked:** A hashed key cannot be shown.");
+        let headed = "# Keep it?\n\n## Why it is blocked\n\nReason.\n\n## Options\n\n- A\n\n## Recommendation\n\nA.\n\n## Notes\n\nKept.";
+        assert_eq!(super::without_choices(headed), "# Keep it?\n\n## Why it is blocked\n\nReason.\n\n## Notes\n\nKept.");
+    }
+
+    #[test]
+    fn an_option_gives_its_letter_only_when_it_starts_with_one() {
+        assert_eq!(crate::model::option_letter("A. Drop the button"), Some(("A", "Drop the button")));
+        assert_eq!(crate::model::option_letter("Yes, after you free disk space. Then I run both."), None);
+        assert_eq!(crate::model::option_letter("No: you try it yourself."), None);
+    }
 }

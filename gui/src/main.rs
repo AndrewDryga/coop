@@ -2022,6 +2022,41 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     send(cx, Vec::new());
     let field = window.update(cx, |shell, _, cx| shell.answer_input.read(cx).text()).unwrap_or_default();
     check("typing lands in the answer field", field == "B");
+    // The card offers the question's options and its recommendation. A press fills the field
+    // with the whole text and sends nothing.
+    let offered = window.update(cx, |shell, _, _| shell.open_choices()).unwrap_or_default();
+    check(
+        "a blocked task with one question offers its options, and marks the one its recommendation names",
+        offered.options.len() == 3 && offered.recommended == "A" && !offered.recommendation.is_empty(),
+    );
+    let _ = window.update(cx, |shell, window, cx| {
+        // An option nobody lettered, as most decisions written before coop lettered them have.
+        let open = shell.task.clone();
+        shell.shared().update(|w| {
+            let project = open.as_ref().and_then(|(p, _)| w.projects.iter_mut().find(|x| x.name == *p));
+            let task = project.and_then(|p| p.tasks.iter_mut().find(|t| open.as_ref().is_some_and(|(_, id)| t.id == *id)));
+            if let Some(d) = task.and_then(|t| t.more.decision.as_mut()) {
+                let d = std::sync::Arc::make_mut(d);
+                d.options = vec!["Yes, drop the button: a lost key is replaced.".into(), "No: keep encrypting.".into()];
+                (d.recommendation, d.recommended) = ("Drop it. It is the smallest change.".into(), String::new());
+            }
+        });
+        let offered = shell.open_choices();
+        shell.use_as_answer(&offered.recommendation, window, cx);
+    });
+    let field = window.update(cx, |shell, _, cx| shell.answer_input.read(cx).text()).unwrap_or_default();
+    check("Use recommendation puts the whole recommendation in the answer field", field == "Drop it. It is the smallest change.");
+    check("filling the field sends nothing", blocked(cx) == before_answer);
+    let _ = window.update(cx, |shell, window, cx| {
+        let offered = shell.open_choices();
+        shell.use_as_answer(&offered.options[0], window, cx);
+    });
+    send(cx, Vec::new());
+    let field = window.update(cx, |shell, _, cx| shell.answer_input.read(cx).text()).unwrap_or_default();
+    check(
+        "pressing an option that has no letter puts its whole text in the answer field",
+        field == "Yes, drop the button: a lost key is replaced.",
+    );
     send(
         cx,
         vec![PlatformInput::KeyDown(KeyDownEvent {
@@ -2362,10 +2397,27 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         let mut found = None;
         shell.shared().update(|w| {
             if let Some(t) = w.projects.iter_mut().find(|p| p.name == "orbit-web").and_then(|p| p.tasks.iter_mut().find(|t| t.title.starts_with("Pick the date library"))) {
-                let ask = |number: usize, question: &str, answered: bool| model::Question { number, question: question.into(), why: "Because.".into(), options: vec!["A. One".into(), "B. Two".into()], recommendation: String::new(), answered, answer: if answered { "A".into() } else { String::new() } };
+                let ask = |number: usize, question: &str, answered: bool| model::Question {
+                    number,
+                    question: question.into(),
+                    why: "Because.".into(),
+                    options: vec!["A. One".into(), "B. Two".into()],
+                    answered,
+                    answer: if answered { "A".into() } else { String::new() },
+                    ..Default::default()
+                };
                 let all = vec![ask(1, "First?", true), ask(2, "Second?", false), ask(3, "Third?", false)];
                 t.state = model::TaskState::Blocked;
-                t.more.decision = Some(std::sync::Arc::new(model::OpenDecision { number: Some(2), question: "Second?".into(), why: "Because.".into(), total: 3, answered: 1, body: all[1].body(), all }));
+                t.more.decision = Some(std::sync::Arc::new(model::OpenDecision {
+                    number: Some(2),
+                    question: "Second?".into(),
+                    why: "Because.".into(),
+                    total: 3,
+                    answered: 1,
+                    body: all[1].body(),
+                    all,
+                    ..Default::default()
+                }));
                 if let Some(docs) = t.docs.as_mut() {
                     docs.decision = "# Second?".into();
                 }

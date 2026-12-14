@@ -1028,8 +1028,17 @@ fn open_decision(task: &Value) -> Option<OpenDecision> {
         }
         None => (None, task.get("decision").filter(|d| d.is_object() && !flag(d, "answered"))?),
     };
-    let mut open =
-        OpenDecision { number, question: text(d, "question"), why: text(d, "why"), total: all.map_or(1, Vec::len), ..Default::default() };
+    let options = |d: &Value| list(d, "options").iter().filter_map(Value::as_str).map(String::from).collect::<Vec<_>>();
+    let mut open = OpenDecision {
+        number,
+        question: text(d, "question"),
+        why: text(d, "why"),
+        total: all.map_or(1, Vec::len),
+        options: options(d),
+        recommendation: text(d, "recommendation"),
+        recommended: text(d, "recommended"),
+        ..Default::default()
+    };
     if let Some(items) = all.filter(|items| items.len() > 1) {
         open.all = items
             .iter()
@@ -1038,21 +1047,15 @@ fn open_decision(task: &Value) -> Option<OpenDecision> {
                 number: ix + 1,
                 question: text(d, "question"),
                 why: text(d, "why"),
-                options: list(d, "options").iter().filter_map(Value::as_str).map(String::from).collect(),
+                options: options(d),
                 recommendation: text(d, "recommendation"),
+                recommended: text(d, "recommended"),
                 answered: flag(d, "answered"),
                 answer: text(d, "answer"),
             })
             .collect();
         open.answered = items.iter().filter(|d| flag(d, "answered")).count();
         open.body = format!("# {}\n\n{}", open.question, open.why);
-        for option in list(d, "options").iter().filter_map(Value::as_str) {
-            open.body.push_str(&format!("\n- {option}"));
-        }
-        let recommendation = text(d, "recommendation");
-        if !recommendation.is_empty() {
-            open.body.push_str(&format!("\n\n**Recommendation:** {recommendation}"));
-        }
     }
     Some(open)
 }

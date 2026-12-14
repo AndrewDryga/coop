@@ -4225,6 +4225,16 @@ impl Shell {
     }
 
     /// Puts a message from the conversation in the answer field of a blocked task.
+    /// The answers the open task's decision card offers to press.
+    pub fn open_choices(&self) -> crate::views::tasks::Choices {
+        let Some((project, id)) = self.task.clone() else { return Default::default() };
+        let task = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            world.project(&project).and_then(|p| p.tasks.iter().find(|t| t.id == id)).cloned()
+        };
+        task.map(|t| crate::views::tasks::choices(self, &project, &t)).unwrap_or_default()
+    }
+
     pub fn use_as_answer(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.answer_input.update(cx, |i, cx| i.set_text(text.trim(), cx));
         let focus = self.answer_input.read(cx).focus_handle(cx);

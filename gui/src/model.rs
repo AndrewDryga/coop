@@ -82,6 +82,11 @@ pub struct OpenDecision {
     pub total: usize,
     pub answered: usize,
     pub body: String,
+    /// The open question's options and recommendation as coop read them, and the letter of the
+    /// option the recommendation names, when it names one.
+    pub options: Vec<String>,
+    pub recommendation: String,
+    pub recommended: String,
     /// Every question of a task that carries several, answered ones too. Empty for a task
     /// with one decision.
     pub all: Vec<Question>,
@@ -96,22 +101,24 @@ pub struct Question {
     pub why: String,
     pub options: Vec<String>,
     pub recommendation: String,
+    /// The letter of the option the recommendation names, or nothing.
+    pub recommended: String,
     pub answered: bool,
     pub answer: String,
 }
 
 impl Question {
-    /// The question written out as its own decision: title, reason, options, recommendation.
+    /// The question written out as its own decision: title and reason. Its options and its
+    /// recommendation are drawn under it as answers to press.
     pub fn body(&self) -> String {
-        let mut body = format!("# {}\n\n{}", self.question, self.why);
-        for option in &self.options {
-            body.push_str(&format!("\n- {option}"));
-        }
-        if !self.recommendation.is_empty() {
-            body.push_str(&format!("\n\n**Recommendation:** {}", self.recommendation));
-        }
-        body
+        format!("# {}\n\n{}", self.question, self.why)
     }
+}
+
+/// The letter an option starts with, as in "A. Drop the button", and the text after it.
+pub fn option_letter(option: &str) -> Option<(&str, &str)> {
+    let (letter, rest) = option.split_once(". ")?;
+    (!letter.is_empty() && letter.len() <= 2 && letter.chars().all(|c| c.is_ascii_uppercase())).then_some((letter, rest))
 }
 
 impl OpenDecision {
