@@ -55,6 +55,9 @@ pub struct Plan {
     pub initialized: bool,
     pub ready: bool,
     pub git_repository: bool,
+    /// A shallow clone whose history coop cannot read to check an attempt: no task runs there
+    /// until the full history is fetched.
+    pub history_unreadable: bool,
     pub stacks: Vec<String>,
     pub tool_versions: bool,
     /// Headline and detail of coop's offer to add the project's languages to the agents' box.
@@ -132,6 +135,7 @@ pub fn parse_plan(v: &Value) -> Option<Plan> {
         initialized: v["initialized"].as_bool().unwrap_or(false),
         ready: v["ready"].as_bool().unwrap_or(false),
         git_repository: v["git"]["repository"].as_bool().unwrap_or(false),
+        history_unreadable: v["git"]["history_unreadable"].as_bool().unwrap_or(false),
         // Every language coop recognized; a coop from before it listed them names its stacks.
         stacks: Some(strings(&v["detected"]["languages"])).filter(|l| !l.is_empty()).unwrap_or_else(|| strings(&v["detected"]["stacks"])),
         tool_versions: v["detected"]["tool_versions"].as_bool().unwrap_or(false),
@@ -513,6 +517,15 @@ mod tests {
         assert!(!again.set_up());
         // An error object is not a plan.
         assert!(parse_plan(&json!({"error": {"headline": "no"}})).is_none());
+    }
+
+    #[test]
+    fn a_plan_says_when_no_task_can_run_in_a_shallow_clone() {
+        assert!(!parse_plan(&sample()).unwrap().history_unreadable);
+        let mut shallow = sample();
+        shallow["git"] = json!({"repository": true, "init": false, "history_unreadable": true});
+        let plan = parse_plan(&shallow).unwrap();
+        assert!(plan.git_repository && plan.history_unreadable);
     }
 
     #[test]

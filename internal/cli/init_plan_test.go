@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/scaffold"
+	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
 // planFixture builds one project folder. It runs twice per case, so the plan and a plain
@@ -314,6 +315,46 @@ func TestInitPlanAsksBeforeCreatingARepository(t *testing.T) {
 	out, _ := exec.Command("git", "-C", repo, "config", "--get", "core.hooksPath").Output()
 	if !pathExists(filepath.Join(repo, ".git")) || strings.TrimSpace(string(out)) != ".githooks" {
 		t.Errorf("apply did not create the repository with its hooks path: %q", out)
+	}
+}
+
+// A shallow clone whose history the audit cannot read is still set up, and its plan says that no
+// task can run there yet. The plan of the same clone with its full history does not.
+func TestInitPlanReportsAShallowCloneNoTaskCanRunIn(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	src := initRepo(t)
+	if err := os.WriteFile(filepath.Join(src, "go.mod"), []byte("module x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "go.mod"}, {"commit", "-qm", "second"}} {
+		if out, err := exec.Command("git", append([]string{"-C", src}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	clone, run := gitrepo.ShallowClone(t, src, 1)
+	repo, err := filepath.EvalSymlinks(clone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := initAppOnDocker(repo, t.TempDir())
+	signIn(t, a, "claude")
+	var plan initPlanJSON
+	runInitJSON(t, a, []string{"--plan", "--json"}, &plan)
+	if !plan.Git.Repository || !plan.Git.HistoryUnreadable || !plan.Ready {
+		t.Fatalf("plan of a depth-one clone = git %+v, ready %v", plan.Git, plan.Ready)
+	}
+	run("fetch", "-q", "--unshallow")
+	runInitJSON(t, a, []string{"--plan", "--json"}, &plan)
+	if plan.Git.HistoryUnreadable {
+		t.Fatalf("plan after the full history was fetched = git %+v", plan.Git)
+	}
+	var whole initPlanJSON
+	b := initAppOnDocker(src, t.TempDir())
+	signIn(t, b, "claude")
+	runInitJSON(t, b, []string{"--plan", "--json"}, &whole)
+	if whole.Git.HistoryUnreadable {
+		t.Fatalf("plan of a whole checkout = git %+v", whole.Git)
 	}
 }
 

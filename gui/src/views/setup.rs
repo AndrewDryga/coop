@@ -180,6 +180,24 @@ fn git_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
             ],
         );
     }
+    if plan.git_repository && plan.history_unreadable {
+        return row(
+            Mark::Problem,
+            "The Git history is incomplete",
+            "This checkout is a shallow clone. Coop reads the whole history to check an agent's work, so no task can run here yet. \
+             Setup and writing tasks work.",
+            vec![
+                button("setup-git-fetch", "Fetch the full history", false)
+                    .tooltip(tip("Runs git fetch --unshallow in this folder and shows its output. Nothing else is changed."))
+                    .on_click(cx.listener(|this, _, _, cx| this.setup_fetch_history(cx)))
+                    .into_any_element(),
+                button("setup-git-recheck", "Check again", false)
+                    .tooltip(tip("Reads the folder again, after a fetch here or in a terminal."))
+                    .on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx)))
+                    .into_any_element(),
+            ],
+        );
+    }
     if plan.git_repository {
         return row(Mark::Done, "Git repository", "", Vec::new());
     }
@@ -421,7 +439,13 @@ fn image_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
 
 fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
     if s.sandbox_ready() {
-        return row(Mark::Done, "Project sandbox", "Built and checked. The first task starts at once.", Vec::new());
+        // The image alone does not start a task: a shallow clone is refused before any agent runs.
+        let says = if s.plan.as_ref().is_some_and(|p| p.history_unreadable) {
+            "Built and checked. A task can run once the full Git history is here."
+        } else {
+            "Built and checked. The first task starts at once."
+        };
+        return row(Mark::Done, "Project sandbox", says, Vec::new());
     }
     if s.confirming {
         return row(Mark::Busy, "Checking the project sandbox", "The build ended. Coop checks that a run starts in it.", Vec::new());

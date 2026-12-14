@@ -341,7 +341,8 @@ impl Shell {
     pub fn stage_setup(&mut self, _stage: &str, _cx: &mut Context<Self>) {}
 
     /// Puts the window in one stage of a first launch, from a plan saved from a real project:
-    /// welcome, first (no runtime, no account), stopped, building, connect, tools, review, prepare, ready, or add
+    /// welcome, first (no runtime, no account), stopped, building, connect, tools, review, prepare, ready,
+    /// shallow (ready, in a shallow clone), or add
     /// (a second project, on a Mac that lists others).
     #[cfg(feature = "shots")]
     pub fn stage_setup(&mut self, stage: &str, cx: &mut Context<Self>) {
@@ -371,7 +372,8 @@ impl Shell {
                               which coop build then builds.";
                 plan.tools_question = Some(("Agents cannot build Go in this project's box".into(), detail.into()));
             }
-            "prepare" | "ready" => {
+            "prepare" | "ready" | "shallow" => {
+                plan.history_unreadable = stage == "shallow";
                 plan.initialized = true;
                 plan.changes.clear();
                 plan.effects.clear();
@@ -380,7 +382,7 @@ impl Shell {
         }
         self.show_setup(plan, Some(check), matches!(stage, "review" | "add"), cx);
         if let Some(s) = &mut self.setup {
-            s.built = (stage == "ready").then(|| s.check.as_ref().map(|c| c.prepare.clone())).flatten();
+            s.built = matches!(stage, "ready" | "shallow").then(|| s.check.as_ref().map(|c| c.prepare.clone())).flatten();
             s.staged_signed_out = matches!(stage, "first" | "stopped" | "building" | "connect");
             if stage == "building" {
                 let lines = ["#5 [stage-1  1/21] FROM docker.io/library/node:26-trixie-slim", "#9 [stage-1  8/21] RUN apt-get install"];
@@ -698,6 +700,14 @@ impl Shell {
     }
 
     /// Asks macOS to install Apple's command line tools, which include Git.
+    /// Fetches the rest of a shallow clone's history, in a console the person watches. The
+    /// person asked for it; setup never fetches by itself.
+    pub fn setup_fetch_history(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = self.setup.as_ref().map(|s| s.dir.clone()) else { return };
+        let argv = ["git", "fetch", "--unshallow"].map(String::from);
+        self.console("Fetch the full history", &dir, &argv, false, cx);
+    }
+
     pub fn setup_install_git(&mut self, cx: &mut Context<Self>) {
         match std::process::Command::new("/usr/bin/xcode-select").arg("--install").spawn() {
             Ok(_) => self.say("macOS is asking to install its developer tools, which include Git", cx),

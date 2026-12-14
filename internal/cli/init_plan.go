@@ -19,6 +19,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/loop"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/scaffold"
@@ -163,6 +164,9 @@ type initPlanGitJSON struct {
 	Repository bool `json:"repository"`
 	// Init is true when applying creates the repository, which only --git-init asks for.
 	Init bool `json:"init"`
+	// HistoryUnreadable is true in a shallow clone whose history Coop cannot read to check an
+	// attempt: setup works there, and no loop or fork loop starts until git fetch --unshallow.
+	HistoryUnreadable bool `json:"history_unreadable"`
 }
 
 type initDetectedJSON struct {
@@ -473,7 +477,7 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 		Version:     1,
 		Root:        repo,
 		Initialized: scaffold.Initialized(repo),
-		Git:         initPlanGitJSON{Repository: inGit, Init: !inGit && c.gitInit},
+		Git:         initPlanGitJSON{Repository: inGit, Init: !inGit && c.gitInit, HistoryUnreadable: inGit && loop.ShallowHistoryUnreadable(repo)},
 		Questions:   []initQuestionJSON{},
 		Notices:     []initNoticeJSON{},
 		Changes:     []initChangeJSON{},

@@ -63,13 +63,20 @@ func RefuseShallowHistory(repo, head, fork string) error {
 	return ui.Reported(fmt.Errorf("%s is a shallow clone whose history the audit cannot read", repo))
 }
 
+// ShallowHistoryUnreadable reports that repo is a shallow clone whose history the audit cannot read,
+// so no task could be completed in it or in a fork of it. It only reads. A checkout whose HEAD
+// cannot be read is not one: it has no commit yet, which is said elsewhere.
+func ShallowHistoryUnreadable(repo string) bool {
+	head, err := forkspace.GitOutErr(repo, "rev-parse", "HEAD")
+	return err == nil && tasks.ShallowCheckout(repo) && !tasks.HistoryReadable(repo, head)
+}
+
 // RefuseShallowSource refuses a loop in a fork that is still to be made, when the checkout it would
 // be made from is a shallow clone the audit cannot read. The caller asks before it makes the fork
 // or takes a task, so the refusal leaves nothing behind. A checkout whose HEAD cannot be read is
 // not refused here: making the fork says that.
 func RefuseShallowSource(repo, fork string) error {
-	head, err := forkspace.GitOutErr(repo, "rev-parse", "HEAD")
-	if err != nil || !tasks.ShallowCheckout(repo) || tasks.HistoryReadable(repo, head) {
+	if !ShallowHistoryUnreadable(repo) {
 		return nil
 	}
 	ui.Failure("Could not start fork "+fork,
