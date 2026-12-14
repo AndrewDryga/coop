@@ -1703,6 +1703,8 @@ pub struct World {
     pub projects_interrupted: bool,
     /// coop lists no project on this Mac and none was added here: a first launch.
     pub fresh: bool,
+    /// The projects were asked for and the answer came, so an empty list means there are none.
+    pub listed: bool,
     /// Simulated data only: changes a person asked a fork's agent for.
     pub rounds: Vec<Round>,
 }

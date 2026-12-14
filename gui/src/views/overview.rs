@@ -469,7 +469,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .flex_col()
         .child(panel_head("Needs you", page_link("all-needs", "All", Page::Needs, cx)))
         .children(if needs.is_empty() {
-            vec![empty("Nothing waits for you", "").into_any_element()]
+            vec![empty_state("check-circle", "Nothing waits for you", "").into_any_element()]
         } else {
             needs.iter().take(5).enumerate().map(|(i, n)| need_row(i, n, true, cx).into_any_element()).collect()
         });
@@ -481,7 +481,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .flex_col()
         .child(panel_head("Running", page_link("all-running", format!("{} now", runs.len()), Page::Boxes, cx)))
         .children(if runs.is_empty() {
-            vec![empty("Nothing is running", "").into_any_element()]
+            vec![empty_state("play", "Nothing is running", "").into_any_element()]
         } else {
             runs.iter().take(5).enumerate().map(|(i, r)| run_row(i, r).into_any_element()).collect()
         });

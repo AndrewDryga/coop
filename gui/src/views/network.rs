@@ -512,7 +512,7 @@ fn log(shell: &Shell, w: &World, height: f32, any_live: bool) -> Div {
                 .child(gap(start))
                 .children(rows)
                 .child(gap(events.len() - end))
-                .when(events.is_empty(), |d| d.child(empty("No connections recorded", "")))
+                .when(events.is_empty(), |d| d.child(empty_state("network", "No connections recorded", "")))
                 .scrolled(&scroll),
         )
 }
@@ -569,7 +569,8 @@ fn runs(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             num(format!("{} on this Mac", fmt_count(w.net.runs_total as u64))).text_size(px(12.5)).text_color(theme::muted()),
         ))
         .children(rows)
-        .when(list.is_empty(), |d| d.child(empty("No runs recorded here", "")))
+        .when(list.is_empty(), |d| d
+            .child(empty_state("network", "No runs recorded here", "A run with filtered networking is listed here.")))
 }
 
 pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
@@ -1359,7 +1360,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                     .overflow_y_scroll()
                     .px(px(20.))
                     .pb(px(20.))
-                    .when(failed, |d| d.child(empty("Could not read this network record", "Retrying automatically.")))
+                    .when(failed, |d| d.child(empty_state("alert", "Could not read this network record", "Coop is trying again.")))
                     .when(totals.incomplete, |d| {
                         d.child(notice(Tone::Warn, "This record is not complete", "coop kept only part of this run's details. The hosts and blocked attempts it did record are listed.").mb(px(12.)))
                     })
@@ -1368,7 +1369,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                             .child(if !loaded {
                                 waiting(4, 10)
                             } else if hosts.is_empty() {
-                                panel().bg(theme::bg()).child(empty("No recorded hosts", ""))
+                                panel().bg(theme::bg()).child(empty_state("network", "No recorded hosts", ""))
                             } else {
                                 panel().bg(theme::bg()).flex().flex_col().children(host_rows)
                             })
@@ -1376,7 +1377,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                             .child(if !loaded {
                                 waiting(6, 30)
                             } else if events.is_empty() {
-                                panel().bg(theme::bg()).child(empty("No connections recorded", ""))
+                                panel().bg(theme::bg()).child(empty_state("network", "No connections recorded", ""))
                             } else {
                                 panel().bg(theme::bg()).flex().flex_col().children(event_rows)
                             })

@@ -545,16 +545,8 @@ impl Shell {
         if self.setup.as_ref().is_some_and(|s| s.login.is_some() || s.sign_in_waits()) {
             return;
         }
-        let before = self.consoles.len();
-        self.console(
-            &format!("Sign in · {}", setup::agent_name(agent)),
-            &dir,
-            &["coop".to_string(), "login".into(), agent.to_string()],
-            false,
-            cx,
-        );
-        if let (Some(s), Some(console)) = (self.setup.as_mut(), self.consoles.get(before)) {
-            s.login = Some((agent.to_string(), console.clone()));
+        if let (Some(console), Some(s)) = (self.sign_in_console(agent, &dir, cx), self.setup.as_mut()) {
+            s.login = Some((agent.to_string(), console));
         }
     }
 

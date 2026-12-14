@@ -234,40 +234,78 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
             div(),
         ));
 
-    let sections = w.providers.iter().map(|p| {
-        div()
+    // Every agent coop runs has a section, signed in or not, so signing in to one more is one
+    // press. A provider coop names that is not one of these follows them.
+    let known = ["claude", "codex", "antigravity", "grok"];
+    let of = |agent: &str| w.providers.iter()
+        .find(|p| p.name.eq_ignore_ascii_case(agent) || p.name.eq_ignore_ascii_case(&crate::setup::agent_name(agent)));
+    let others = w.providers.iter().filter(|p| !known.iter().any(|k| of(k).is_some_and(|known| known.name == p.name)));
+    let listed: Vec<(String, String, Option<&Provider>)> = known
+        .iter()
+        .map(|agent| (agent.to_string(), crate::setup::agent_name(agent), of(agent)))
+        .chain(others.map(|p| (p.name.to_lowercase(), p.name.clone(), Some(p))))
+        .collect();
+    let sections = listed.into_iter().enumerate().map(|(ix, (agent, name, p))| {
+        let accounts: &[Account] = p.map(|p| p.accounts.as_slice()).unwrap_or_default();
+        let adding = shell.adding_account.as_deref() == Some(agent.as_str());
+        let lit = if accounts.is_empty() { theme::muted() } else { theme::text() };
+        let head = div()
+            .h(px(30.))
             .flex()
-            .flex_col()
+            .items_center()
             .gap(px(10.))
             .child(
                 div()
+                    .size(px(28.))
+                    .flex_none()
                     .flex()
                     .items_center()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .size(px(28.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(7.))
-                            .bg(theme::white(0.06))
-                            .child(agent_icon(&p.name, RunKind::Run, 15., theme::text())),
-                    )
-                    .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(p.name.clone()))
-                    .when_some(p.subtotal.clone(), |d, s| {
-                        d.child(num(fmt_money(&s).trim_end_matches("/30d").to_string()).text_size(px(12.5)).text_color(theme::muted()))
-                    }),
+                    .justify_center()
+                    .rounded(px(7.))
+                    .bg(theme::white(0.06))
+                    .child(agent_icon(&name, RunKind::Run, 15., lit)),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_stretch()
-                    .gap(px(16.))
-                    .children(p.accounts.iter().enumerate().map(|(i, a)| account(&p.name, a, i, cx))),
+            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(lit).child(name.clone()))
+            .when_some(p.and_then(|p| p.subtotal.clone()), |d, s| {
+                d.child(num(fmt_money(&s).trim_end_matches("/30d").to_string()).text_size(px(12.5)).text_color(theme::muted()))
+            })
+            .when(accounts.is_empty() && w.usage_loaded, |d| d.child(div().text_size(px(12.5)).text_color(theme::muted())
+                .child("Not signed in")))
+            .child(div().flex_1());
+        let head = if !w.usage_loaded {
+            head
+        } else if accounts.is_empty() {
+            let agent = agent.clone();
+            head.child(
+                button(("sign-in", ix), "Sign in", false)
+                    .tooltip(tip(format!("Runs  coop login {agent}  in a tab below.")))
+                    .on_click(cx.listener(move |this, _, _, cx| this.sign_in(&agent, cx))),
             )
+        } else if adding {
+            let agent = agent.clone();
+            head.child(div().w(px(190.)).h(px(28.)).px(px(9.)).flex().items_center().rounded(px(7.)).bg(theme::inset())
+                .border_1().border_color(theme::white(0.12)).text_size(px(12.5)).child(shell.account_name.clone()))
+                .child(
+                    button(("add-account-go", ix), "Sign in", true)
+                        .tooltip(tip(format!("Runs  coop login {agent}@<name>  in a tab below.")))
+                        .on_click(cx.listener(|this, _, _, cx| this.add_account(cx))),
+                )
+                .child(button(("add-account-cancel", ix), "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
+                    this.adding_account = None;
+                    cx.notify();
+                })))
+        } else {
+            let agent = agent.clone();
+            head.child(
+                button(("add-account", ix), "Add an account", false)
+                    .tooltip(tip(format!("Signs in to another {name} account, under a name you give it.")))
+                    .on_click(cx.listener(move |this, _, window, cx| this.name_account(&agent, window, cx))),
+            )
+        };
+        div().flex().flex_col().gap(px(10.)).child(head).when(!accounts.is_empty(), |d| {
+            d.child(div().flex().flex_wrap().items_stretch().gap(px(16.)).children(accounts.iter().enumerate()
+                .map(|(i, a)| account(&name, a, i, cx))))
+        })
     });
 
     div()
@@ -282,7 +320,6 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         .gap(px(22.))
         .child(summary)
         .children(sections)
-        .when(w.providers.is_empty(), |d| d.child(sign_in_offer(w, cx)))
         .children(super::overview::notes(w, cx))
         .scrolled(&shell.scroll("accounts"))
 }
@@ -290,7 +327,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
 /// What a page shows in place of accounts when there are none: a way to sign in to each agent.
 pub fn sign_in_offer(w: &World, cx: &mut Context<Shell>) -> Div {
     if !w.usage_loaded {
-        return empty("Reading accounts…", "");
+        return empty_state("accounts", "Reading accounts…", "");
     }
     let buttons = ["claude", "codex", "antigravity", "grok"].into_iter().enumerate().map(|(i, agent)| {
         crate::controls::action(("sign-in", i))
@@ -312,6 +349,6 @@ pub fn sign_in_offer(w: &World, cx: &mut Context<Shell>) -> Div {
             .child(crate::setup::agent_name(agent))
             .on_click(cx.listener(move |this, _, _, cx| this.sign_in(agent, cx)))
     });
-    empty("No account is signed in", "Agents run on a subscription you already have. Coop keeps the sign-in on this Mac.")
+    empty_state("key", "No account is signed in", "Agents run on a subscription you already have. Coop keeps the sign-in on this Mac.")
         .child(div().mt(px(10.)).flex().flex_wrap().justify_center().gap(px(8.)).children(buttons))
 }

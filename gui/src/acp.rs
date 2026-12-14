@@ -487,6 +487,25 @@ fn step_detail(update: &Value) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
+/// How a notice from coop relates to the one right above it.
+#[derive(Debug, PartialEq)]
+enum Again {
+    New,
+    /// It is the notice above, or its first part: a thread hears why its messages wait when it
+    /// opens and again as the answer to its first message, and here both come at once.
+    Same,
+    /// It says what the notice above said and then more.
+    More,
+}
+
+fn said_again(last: Option<&Item>, text: &str) -> Again {
+    match last {
+        Some(Item::Coop(above)) if !text.is_empty() && above.starts_with(text) => Again::Same,
+        Some(Item::Coop(above)) if text.starts_with(above.as_str()) => Again::More,
+        _ => Again::New,
+    }
+}
+
 impl Thread {
     /// The conversation kept in `spec.file`, or an empty one.
     pub fn open(spec: Spec) -> Arc<Thread> {
@@ -1054,7 +1073,18 @@ impl Thread {
                                 // filtered is on the Network page and is not repeated here.
                                 if update.get("messageId").and_then(Value::as_str).is_some_and(|id| id.starts_with("coop-notice-")) {
                                     if !text.trim_start().starts_with("**Internet is filtered.**") {
-                                        self.push(Item::Coop(text.trim().to_string()));
+                                        let mut items = locked(&self.items);
+                                        let said = said_again(items.last(), text.trim());
+                                        match said {
+                                            Again::Same => {}
+                                            Again::More => {
+                                                items.pop();
+                                                items.push(Item::Coop(text.trim().to_string()));
+                                            }
+                                            Again::New => items.push(Item::Coop(text.trim().to_string())),
+                                        }
+                                        drop(items);
+                                        self.touch();
                                     }
                                     continue;
                                 }
@@ -1195,5 +1225,23 @@ impl Thread {
             }
             None => self.set(State::Waiting),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_notice_said_twice_in_a_row_shows_once() {
+        let wait = "**This project's box needs a build.**\n\nSend /build.";
+        let opening = Item::Coop(format!("{wait}\n\nNothing is published yet."));
+        assert_eq!(said_again(Some(&opening), wait), Again::Same);
+        assert_eq!(said_again(Some(&Item::Coop(wait.into())), wait), Again::Same);
+        assert_eq!(said_again(Some(&Item::Coop(wait.into())), &format!("{wait}\n\nMore.")), Again::More);
+        // After a message of the person's, the same words are an answer and are shown.
+        assert_eq!(said_again(Some(&Item::You("hi".into())), wait), Again::New);
+        assert_eq!(said_again(Some(&opening), "**Starting this project's box.**"), Again::New);
+        assert_eq!(said_again(None, wait), Again::New);
     }
 }

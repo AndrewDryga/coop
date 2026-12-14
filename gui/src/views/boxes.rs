@@ -665,7 +665,8 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                     .flex_col()
                     .child(header)
                     .children(rows)
-                    .when(boxes.is_empty(), |d| d.child(empty("No co:op containers are running here", ""))),
+                    .when(boxes.is_empty(), |d| d
+                        .child(empty_state("boxes", "No box is running", "A box starts when an agent or a loop runs."))),
             ),
         )
         .children(super::overview::notes(w, cx))

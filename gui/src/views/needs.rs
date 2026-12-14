@@ -47,7 +47,8 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         }));
     let needs: Vec<&Need> = all.iter().copied().filter(|n| only.is_none_or(|kind| n.kind == kind)).collect();
     let list = panel().flex().flex_col().children(if needs.is_empty() {
-        vec![empty("Nothing waits for you", "").into_any_element()]
+        vec![empty_state("check-circle", "Nothing waits for you",
+            "Questions from agents, work to review and sign-ins show here.").into_any_element()]
     } else {
         needs.iter().enumerate().map(|(i, n)| need_row(i, n, true, cx).into_any_element()).collect()
     });

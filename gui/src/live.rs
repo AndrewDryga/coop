@@ -233,6 +233,8 @@ struct Parts {
     notes: Vec<(&'static str, String)>,
     /// coop listed no project when the window opened.
     fresh: bool,
+    /// The first answer to "which projects are there" has come.
+    listed: bool,
 }
 
 impl Parts {
@@ -421,6 +423,7 @@ fn publish(parts: &Parts, w: &mut World) {
     (w.runtime_down, w.notes) = plain_notes(&parts.notes);
     w.projects_interrupted = parts.notes.iter().any(|(source, _)| *source == "projects");
     w.fresh = parts.fresh && parts.fixed_paths.is_empty();
+    w.listed = parts.listed;
     for p in &parts.projects {
         // coop's own container listing fails for the same reason, with Docker's words.
         let said = p.project.status_problems.iter().filter(|problem| !(w.runtime_down && problem.starts_with("containers:")));
@@ -2489,6 +2492,13 @@ pub fn project_paths(paths: &[String]) -> Result<Vec<String>, String> {
         .collect()
 }
 
+/// No project would be listed: coop names none whose folder is still there, and so does the list
+/// of folders added here. A settings folder synced from another Mac names folders this Mac does
+/// not have, and a project taken off the list is not shown either, so neither counts.
+fn nothing_to_show(listed: &[String], added: &[String], hidden: &[String]) -> bool {
+    !listed.iter().chain(added).any(|p| !hidden.contains(p) && Path::new(p).is_dir())
+}
+
 pub fn spawn(shared: Arc<Shared>, fixed: Vec<String>) {
     // The projects seen last time, so their saved state shows before coop lists them again.
     let known: Vec<String> =
@@ -2513,14 +2523,23 @@ pub fn spawn(shared: Arc<Shared>, fixed: Vec<String>) {
         // counts as none too: the welcome page is where its problem is said.
         let first = live.clone();
         std::thread::spawn(move || {
-            let listed = run(&first.coop, &["status", "--json", "--all-projects"], std::env::var("HOME").ok().as_deref())
+            let listed: Option<Vec<String>> = run(&first.coop, &["status", "--json",
+                "--all-projects"], std::env::var("HOME").ok().as_deref())
                 .and_then(|out| serde_json::from_str::<Value>(&out).ok())
-                .map(|v| list(&v, "projects").iter().filter(|p| is_project(&text(p, "project"))).count());
-            let (added, _) = chosen();
-            if listed.unwrap_or(0) == 0 && added.is_empty() {
-                first.update(|parts| parts.fresh = true);
-            }
+                .map(|v| list(&v, "projects").iter().map(|p| text(p, "project")).filter(|p| is_project(p)).collect());
+            let (added, hidden) = chosen();
+            let fresh = nothing_to_show(listed.as_deref().unwrap_or_default(), &added, &hidden);
+            first.update(|parts| {
+                // A project remembered from the last start that coop no longer lists is gone:
+                // coop's state was cleared, and the window must not keep showing it.
+                if let Some(listed) = &listed {
+                    parts.known_paths.retain(|p| listed.contains(p));
+                }
+                (parts.fresh, parts.listed) = (fresh, true);
+            });
         });
+    } else {
+        live.update(|parts| parts.listed = true);
     }
     for work in [accounts_loop as fn(Arc<Live>), network_loop, projects_loop, docker_loop, sample_loop] {
         let live = live.clone();
@@ -3630,6 +3649,20 @@ pub fn round_diff(dir: &str, since: &str, fork: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_first_launch_is_one_with_no_folder_to_show() {
+        let here = std::env::temp_dir().to_string_lossy().into_owned();
+        let gone = "/nonexistent/synced-from-another-mac".to_string();
+        assert!(nothing_to_show(&[], &[], &[]));
+        // The settings folder came from another Mac: the folders it names are not on this one.
+        assert!(nothing_to_show(&[], &[gone.clone()], &[]));
+        assert!(nothing_to_show(&[gone], &[], &[]));
+        assert!(!nothing_to_show(&[here.clone()], &[], &[]));
+        assert!(!nothing_to_show(&[], &[here.clone()], &[]));
+        // Every project was taken off the list.
+        assert!(nothing_to_show(&[here.clone()], &[], &[here]));
+    }
     use serde_json::json;
 
     #[test]

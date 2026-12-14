@@ -562,7 +562,7 @@ fn sections(
                         .child(section_title(ix, title, glyph, None, ix == 0, right))
                         .child(div().px(px(20.)).pb(px(if ix == last { 28. } else { 20. })).child(body))
                 }))
-                .when(n == 0, |d| d.child(empty("No task.md here", "")))
+                .when(n == 0, |d| d.child(empty_state("file", "No task.md here", "")))
                 .scrolled(&scroll),
         )
         // A scroll set while drawing (following the conversation) lands after this was worked
@@ -1567,13 +1567,21 @@ struct Column<'a> {
 pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
     let projects: Vec<&Project> = w.projects.iter().filter(|p| shell.scope.has_project(&p.name)).collect();
     if projects.is_empty() && !w.projects_interrupted {
-        return div().flex_1().child(empty("No projects yet", "")).into_any_element();
+        // Before coop has answered there is nothing to say about projects yet.
+        if !w.listed || shell.opened_project {
+            return page_state(empty_state("tasks", "Reading projects…", "")).into_any_element();
+        }
+        let add = button("tasks-add-project", "Add a project", true).on_click(cx.listener(|this, _, _, cx| this.choose_project(cx)));
+        let none = empty_state("folder", "No project yet",
+            "A project is a folder with a Git repository. Its tasks show here once you add it.");
+        return page_state(none.child(div().mt(px(12.)).child(add))).into_any_element();
     }
     if projects.iter().all(|p| !p.loaded) {
         if w.projects_interrupted || projects.iter().any(|p| p.task_warning.is_some()) {
-            return div().flex_1().child(empty("Tasks unavailable", "Coop will try again automatically.")).into_any_element();
+            return page_state(empty_state("alert", "Tasks unavailable",
+                "Coop could not read them and is trying again.")).into_any_element();
         }
-        return div().flex_1().child(empty("Reading tasks…", "")).into_any_element();
+        return page_state(empty_state("tasks", "Reading tasks…", "")).into_any_element();
     }
     let one = projects.len() == 1;
     let search = shell.task_search.read(cx).text().trim().to_lowercase();

@@ -476,7 +476,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         .filter_map(|l| if let Line::Task(it) = l { matches!(it.kind, Kind::Plan { held: false, .. }).then_some(it.end) } else { None })
         .fold(None, |best: Option<f64>, end| Some(best.map_or(end, |b| b.max(end))));
     if lines.is_empty() {
-        return div().flex_1().child(empty("Nothing in this window", ""));
+        return page_state(empty_state("clock", "Nothing in this window", "No task ran or is planned in the time shown."));
     }
 
     // The numbers for what the chart shows, from its left edge to now.

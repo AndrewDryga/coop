@@ -833,6 +833,9 @@ pub struct Shell {
     /// Every console of this window, in the order they were started: the tabs.
     pub consoles: Vec<Arc<Console>>,
     pub console_input: gpui::Entity<crate::input::TextInput>,
+    /// The name for one more account of an agent, and the agent it is for while it is asked.
+    pub account_name: gpui::Entity<crate::input::TextInput>,
+    pub adding_account: Option<String>,
     /// What the console printed, as text that can be selected and copied.
     console_text: gpui::Entity<crate::input::TextInput>,
     pub(super) output_fields: RefCell<HashMap<&'static str, gpui::Entity<crate::input::TextInput>>>,
@@ -970,6 +973,8 @@ impl Shell {
         cx.subscribe(&review_ask, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.first_read(cx)).detach();
         let console_input = cx.new(|cx| crate::input::TextInput::new("Type an answer and press Return", cx));
         cx.subscribe(&console_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.console_send(cx)).detach();
+        let account_name = cx.new(|cx| crate::input::TextInput::new("Account name, such as work", cx));
+        cx.subscribe(&account_name, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.add_account(cx)).detach();
         let console_text = cx.new(|cx| crate::input::TextInput::new("", cx).reader());
         let answer_input = cx.new(|cx| crate::input::TextInput::new("Your answer", cx).area().sends().low());
         let thread_input =
@@ -1261,6 +1266,8 @@ impl Shell {
             console: None,
             consoles: Vec::new(),
             console_input,
+            account_name,
+            adding_account: None,
             console_text,
             output_fields: RefCell::new(HashMap::new()),
             console_scroll: ScrollHandle::new(),
@@ -2183,8 +2190,63 @@ impl Shell {
     /// Signs in to an agent in a panel, where its questions and its code can be read.
     pub fn sign_in(&mut self, agent: &str, cx: &mut Context<Self>) {
         let home = std::env::var("HOME").unwrap_or_default();
-        let argv = ["coop", "login", agent].map(String::from);
-        self.console(&format!("Sign in · {}", crate::setup::agent_name(agent)), &home, &argv, false, cx);
+        self.sign_in_console(agent, &home, cx);
+    }
+
+    /// Asks for the name of one more account of an agent.
+    pub fn name_account(&mut self, agent: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.adding_account = Some(agent.to_string());
+        self.account_name.update(cx, |i, cx| i.set_text("", cx));
+        let focus = self.account_name.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// Signs in to the account that was named. coop keeps a name of letters, digits, "-" and "_".
+    pub fn add_account(&mut self, cx: &mut Context<Self>) {
+        let Some(agent) = self.adding_account.clone() else { return };
+        let name = self.account_name.read(cx).text().trim().to_string();
+        if name.is_empty() {
+            return self.warn("Give the account a name, such as work.", cx);
+        }
+        if !account_name_ok(&name) {
+            return self.warn("An account name has letters, digits, - and _ only, and does not start with -.", cx);
+        }
+        self.adding_account = None;
+        self.sign_in(&format!("{agent}@{name}"), cx);
+    }
+
+    /// Runs `coop login` for an agent, or for `agent@account`, in a tab. A sign-in that worked
+    /// closes its tab and says so; one that failed keeps the tab open, with what it printed.
+    pub fn sign_in_console(&mut self, target: &str, dir: &str, cx: &mut Context<Self>) -> Option<Arc<Console>> {
+        let name = crate::setup::agent_name(target.split('@').next().unwrap_or(target));
+        let argv = ["coop", "login", target].map(String::from);
+        if self.mode == Mode::Demo {
+            self.say(format!("Simulated data. On this Mac it would run  {}", shell_line(&argv)), cx);
+            return None;
+        }
+        let console = self.start_console(&format!("Sign in · {name}"), dir, &argv, false, cx)?;
+        self.show_console(console.clone(), cx);
+        let watched = console.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+                let exit = watched.text.lock().unwrap_or_else(|e| e.into_inner()).exit;
+                let Some(code) = exit else { continue };
+                let _ = this.update(cx, |this, cx| {
+                    // Closed by hand already: nothing is left to close or to say.
+                    if code == 0 && this.consoles.iter().any(|c| Arc::ptr_eq(c, &watched)) {
+                        this.remove_console(&watched);
+                        this.say(format!("Signed in to {name}"), cx);
+                    }
+                    this.live.poke.store(true, Ordering::Relaxed);
+                    cx.notify();
+                });
+                return;
+            }
+        })
+        .detach();
+        Some(console)
     }
 
     pub fn run_in_terminal(&mut self, project: &str, argv: &[String], cx: &mut Context<Self>) {
@@ -10193,7 +10255,42 @@ impl Shell {
                     .flex_col()
                     .children(tree)
                     .when(w.projects.is_empty(), |d| {
-                        d.child(div().px(px(10.)).py(px(6.)).text_color(theme::muted()).text_size(px(12.5)).child("Looking for projects…"))
+                        // Until coop has answered, or while a folder just added is being read.
+                        if !w.listed || self.opened_project {
+                            return d.child(
+                                div()
+                                    .px(px(10.))
+                                    .py(px(7.))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .text_color(theme::muted())
+                                    .text_size(px(12.5))
+                                    .child(crate::charts::pulse(theme::muted(), 0.0).size(px(12.)))
+                                    .child("Reading projects…"),
+                            );
+                        }
+                        d.child(
+                            action("rail-add-project")
+                                .mt(px(4.))
+                                .px(px(12.))
+                                .py(px(14.))
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap(px(4.))
+                                .rounded(px(9.))
+                                .border_1()
+                                .border_dashed()
+                                .border_color(theme::white(0.14))
+                                .text_align(gpui::TextAlign::Center)
+                                .hover(|s| s.bg(theme::white(0.04)).border_color(theme::white(0.22)))
+                                .on_click(cx.listener(|this, _, _, cx| this.choose_project(cx)))
+                                .child(icon("folder", 16., theme::muted()))
+                                .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(theme::text())
+                                    .child("Add a project"))
+                                .child(div().text_size(px(11.5)).text_color(theme::muted()).child("Choose a folder, or drop one here")),
+                        )
                     })
                     .scrolled(&self.scroll("projects")),
             )
@@ -11249,18 +11346,51 @@ pub fn scramble(chars: usize, seed: usize) -> Div {
     div().flex().flex_none().font_family(MONO).text_color(theme::white(0.22)).whitespace_nowrap().child(text)
 }
 
+pub fn account_name_ok(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('-') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// An empty state in the middle of a page.
+pub fn page_state(state: Div) -> Div {
+    div().flex_1().min_h_0().flex().flex_col().items_center().justify_center().pb(px(60.)).child(state)
+}
+
 pub fn empty(title: &str, hint: &str) -> Div {
+    empty_state("", title, hint)
+}
+
+/// What a page or a list shows when it has nothing: a picture of what would be there, what is
+/// true now, and what fills it. A caller adds the button that fills it as a child.
+pub fn empty_state(picture: &str, title: &str, hint: &str) -> Div {
     div()
         .w_full()
-        .py(px(28.))
+        .py(px(32.))
         .px(px(16.))
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(4.))
+        .gap(px(5.))
         .text_align(gpui::TextAlign::Center)
-        .child(div().text_color(theme::body()).font_weight(FontWeight::MEDIUM).child(title.to_string()))
-        .when(!hint.is_empty(), |d| d.child(div().max_w(px(460.)).text_color(theme::muted()).text_size(px(12.5)).child(hint.to_string())))
+        .when(!picture.is_empty(), |d| {
+            d.child(
+                div()
+                    .size(px(38.))
+                    .mb(px(7.))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(10.))
+                    .bg(theme::white(0.05))
+                    .border_1()
+                    .border_color(theme::white(0.07))
+                    .child(icon(picture, 17., theme::muted())),
+            )
+        })
+        .child(div().text_size(px(13.5)).text_color(theme::text()).font_weight(FontWeight::MEDIUM).child(title.to_string()))
+        .when(!hint.is_empty(), |d| {
+            d.child(div().max_w(px(420.)).text_color(theme::muted()).text_size(px(12.5)).line_height(px(18.)).child(hint.to_string()))
+        })
 }
 
 /// A button that cannot be pressed now. It keeps its place and its words,

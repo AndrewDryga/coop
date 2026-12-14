@@ -729,7 +729,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         });
     let filtered = !a.filters.is_empty() || !a.query(cx).trim().is_empty();
     let content = if loading {
-        empty("Reading history…", "").into_any_element()
+        empty_state("shield", "Reading history…", "").into_any_element()
     } else if total == 0 {
         let (headline, hint) = if error {
             ("History unavailable", "It could not be read. It is read again when you open this page.")
@@ -742,7 +742,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         } else {
             ("Nothing blocked", "No agent tried to reach a destination that is not allowed.")
         };
-        empty(headline, hint).into_any_element()
+        empty_state(if error { "alert" } else if filtered { "search" } else { "shield" }, headline, hint).into_any_element()
     } else {
         let items = rows.clone();
         let list = uniform_list(
