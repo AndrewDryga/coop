@@ -477,6 +477,12 @@ empty read-only file instead. In a Git repository, only Git-ignored files do, be
 `git add -A` would commit a tracked or new file as empty. So add your secrets to `.gitignore`. The
 box can't delete or rename a folder that holds one of these files.
 
+A hidden file that Git tracks stays denied. In the box, `git status` shows it as modified, and a
+Git command that reads it, such as `git diff HEAD`, stops with `cannot hash` and exit status 128.
+That exit status is a failed check, not a clean tree. co:op lists these paths in the agent's
+instructions, with `git status` and `git diff` commands that leave them out. Those commands say
+nothing about the hidden paths, so check those on the host.
+
 `stat` works on the other hidden files, so `find` and tools that list a folder keep working:
 
 | On a hidden path | Result |

@@ -1191,6 +1191,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		return -1, err
 	}
 	secretCount, mountProtected := 0, false
+	var hiddenPaths []string // what this box hides in the repository, for hiddenTrackedNote
 	if spec.filesystem != nil {
 		for _, snapshot := range spec.filesystem.snapshots {
 			secretCount += snapshot.secretCount()
@@ -1206,6 +1207,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			cfg.ExtraRunArgs = nil
 			spec.ExtraArgs = extra
 		}
+		hiddenPaths = spec.filesystem.hiddenPaths(spec.Repo)
 		mounts = spec.filesystem.withHiddenFileCovers(slices.DeleteFunc(mounts, func(m Mount) bool { return m.Kind != Bind }))
 	} else if !spec.Login && !spec.GradeSnapshot && !spec.FormatCorrection {
 		// launchMounts remembers what it hid before spelling expansion can refuse the launch.
@@ -1216,6 +1218,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if spec.RepoReadOnly && len(mounts) > 0 {
 			mounts[0].RO = true
 		}
+		hiddenPaths = mountHiddenPaths(mounts, workdir)
 		mounts = append(mounts, companionMounts...)
 		secretCount = ShadowCount(mounts)
 		mountProtected = true
@@ -1340,6 +1343,10 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if spec.TaskTools != nil {
 		boxNotes += taskToolsInstructionNote
 	}
+	// Read on the host, where the hidden files are readable. A list Git cannot give is said in the
+	// note; it never stops a launch that protection already admitted.
+	hiddenTracked, hiddenTrackedErr := trackedHiddenPaths(spec.Repo, hiddenPaths)
+	boxNotes += hiddenTrackedNote(hiddenTracked, mountProtected, hiddenTrackedErr)
 
 	// A single empty read-only file shadows every secret file; a single empty read-only
 	// dir shadows every secret directory (an RO bind, not --tmpfs, so ordering cannot re-expose it).
@@ -2999,7 +3006,9 @@ You run inside a coop container: a Debian box that IS your sandbox and security 
   path that is TRACKED therefore shows as modified in git status — that is the decoy, not your
   work. Never stage, commit, check out, or git restore those paths: it would replace real
   repository content with an empty file. Leave them untouched and unstaged, and don't reach for a
-  blanket "git add -A" / "git commit -a" that would sweep them in.
+  blanket "git add -A" / "git commit -a" that would sweep them in. Where the box is denied the
+  file instead of given a decoy, Git cannot read it and stops. When this box hides tracked paths,
+  the section "Hidden tracked files" below names them.
 - Sibling services (.agent/compose.yml) get those same decoys for any secret-looking file they
   bind. A service that dies reading a key or certificate it mounts from the repo ("missing BEGIN
   PRIVATE KEY" and the like) is hitting the decoy, not a broken file: say so and ask the human to
