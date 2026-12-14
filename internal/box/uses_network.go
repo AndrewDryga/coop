@@ -362,8 +362,10 @@ func planUsesLinks(ctx context.Context, d usesDocker, env UsesEnvironment, produ
 // attach joins the box's network namespace to each network through connect: at the fixed address
 // to serve consumers, at a Docker-picked one to reach a producer. Each network is joined once: two
 // dependencies can name one producer, and a project can use itself. It returns the joins that
-// failed, but for a standby one, which only warns.
-func (l usesLinks) attach(connect func(network string, address netip.Addr, aliases ...string) error) []error {
+// failed, but for a standby one, which only warns. held, when set, reports whether another box
+// is at network's fixed address: an editor session's box leaves it within a poll once its session
+// stops serving, so a serving join waits up to ownServeHandoffWait for it before it fails.
+func (l usesLinks) attach(connect func(network string, address netip.Addr, aliases ...string) error, held func(network usesNetwork) bool) []error {
 	var failed []error
 	for _, join := range l.joins() {
 		switch {
@@ -375,7 +377,12 @@ func (l usesLinks) attach(connect func(network string, address netip.Addr, alias
 				ui.Warn("serve: this project's other boxes can't reach this box: network %s: %s", join.network.name, ui.SafeInline(firstErrorLine(err)))
 			}
 		case join.serve:
-			if err := connect(join.network.name, join.network.producer(), usesProducerAlias); err != nil {
+			err := connect(join.network.name, join.network.producer(), usesProducerAlias)
+			for deadline := time.Now().Add(ownServeHandoffWait); err != nil && held != nil && held(join.network) && time.Now().Before(deadline); {
+				time.Sleep(ownServeHoldPoll / 2)
+				err = connect(join.network.name, join.network.producer(), usesProducerAlias)
+			}
+			if err != nil {
 				failed = append(failed, fmt.Errorf("uses: a project that uses this one, or this project's other boxes, can't reach this box: network %s: %w", join.network.name, err))
 			}
 		case join.dependency == "":
@@ -434,7 +441,7 @@ type usesConnector interface {
 func (l usesLinks) join(ctx context.Context, d usesConnector, ref runtime.DockerRef) {
 	for _, err := range l.attach(func(network string, address netip.Addr, aliases ...string) error {
 		return d.ConnectNetworkAt(ctx, network, ref, address, aliases...)
-	}) {
+	}, func(network usesNetwork) bool { return ownServeAddressHeld(ctx, d, network) }) {
 		ui.Warn("%s", ui.SafeInline(firstErrorLine(err)))
 	}
 	l.hold.start(d, ref)

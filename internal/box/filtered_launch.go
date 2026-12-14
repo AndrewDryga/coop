@@ -440,6 +440,10 @@ func (f *filteredExecution) prepareRuntime(ctx context.Context) error {
 		attach, stop := context.WithTimeout(ctx, filteredControlTimeout)
 		defer stop()
 		return f.docker.ConnectNetworkAt(attach, network, controller, address, aliases...)
+	}, func(network usesNetwork) bool {
+		read, stop := context.WithTimeout(ctx, filteredControlTimeout)
+		defer stop()
+		return ownServeAddressHeld(read, f.docker, network)
 	})
 	if len(failed) == 0 {
 		verify, stop := context.WithTimeout(ctx, filteredControlTimeout)

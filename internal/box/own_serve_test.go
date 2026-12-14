@@ -341,7 +341,7 @@ func TestOwnServeJoin(t *testing.T) {
 	failed := links.attach(func(network string, address netip.Addr, aliases ...string) error {
 		got = append(got, strings.Join(append([]string{network, address.String()}, aliases...), " "))
 		return errors.New("refused")
-	})
+	}, nil)
 	if !reflect.DeepEqual(got, []string{"coop-uses-own invalid IP"}) || len(failed) != 1 ||
 		!strings.Contains(failed[0].Error(), "serve: this box can't reach this project's dev server: network coop-uses-own: refused") {
 		t.Fatalf("joins %q, failed %v", got, failed)
@@ -435,7 +435,7 @@ func TestOwnServeEditorBoxWaitsOnStandby(t *testing.T) {
 			failed = links.attach(func(network string, address netip.Addr, aliases ...string) error {
 				joined = append(joined, address.String())
 				return errors.New("address already in use")
-			})
+			}, nil)
 		})
 		if len(failed) != 0 || !slices.Equal(joined, slices.Repeat([]string{"invalid IP"}, len(links.serves))) || !strings.Contains(out, "other boxes can't reach this box") {
 			t.Errorf("filtered=%v: joins at %q, failed %v, stderr %q", filtered, joined, failed, out)
@@ -598,5 +598,36 @@ func TestOwnServeHoldFinishesAHalfMove(t *testing.T) {
 			t.Fatalf("the box never took the address the old holder left: %s", d.address(filtered.name, box.ID))
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+// A serving box whose fixed address an editor session's box still holds waits for it to leave, up
+// to ownServeHandoffWait; a holder that stays makes the join fail as before.
+func TestServeJoinWaitsForASessionBoxToLeave(t *testing.T) {
+	was, wasWait := ownServeHoldPoll, ownServeHandoffWait
+	ownServeHoldPoll, ownServeHandoffWait = 2*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { ownServeHoldPoll, ownServeHandoffWait = was, wasWait })
+	network := usesNetwork{name: "coop-serve-open", subnet: netip.MustParsePrefix("172.30.6.0/24")}
+	links := usesLinks{serves: []usesServedLink{{network: network, ports: []int{3000}}}}
+	for _, leaves := range []bool{true, false} {
+		tries := 0
+		failed := links.attach(func(string, netip.Addr, ...string) error {
+			if tries++; leaves && tries > 3 {
+				return nil
+			}
+			return errors.New("address already in use")
+		}, func(usesNetwork) bool { return !leaves || tries <= 3 })
+		if leaves && (len(failed) != 0 || tries != 4) {
+			t.Errorf("a box that left: tries=%d failed=%v", tries, failed)
+		}
+		if !leaves && (len(failed) != 1 || tries < 2) {
+			t.Errorf("a box that stays: tries=%d failed=%v", tries, failed)
+		}
+	}
+	// Another failure, with the address free, fails at once.
+	tries := 0
+	if failed := links.attach(func(string, netip.Addr, ...string) error { tries++; return errors.New("no such network") },
+		func(usesNetwork) bool { return false }); len(failed) != 1 || tries != 1 {
+		t.Errorf("a join refused for another reason retried: tries=%d failed=%v", tries, failed)
 	}
 }

@@ -348,7 +348,7 @@ func TestUsesLinksRoutesAndAttach(t *testing.T) {
 		failed := links.attach(func(network string, address netip.Addr, aliases ...string) error {
 			joins = append(joins, strings.Join(append([]string{network, address.String()}, aliases...), " "))
 			return errors.New("refused") // a refused join is returned, and the next one still runs
-		})
+		}, nil)
 		return joins, failed
 	}
 	// Two dependencies on one producer join its network once, at an address Docker picks.

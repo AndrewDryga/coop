@@ -177,10 +177,23 @@ func ownServeModes(filtered bool) []bool {
 // box its browser link reaches while that box serves, and names it, by the process that runs it, in
 // a file only Coop on the host writes (SetOwnServeHolder). Each box on standby polls that file,
 // moves itself to the fixed address while it is named, and back to one Docker picks once it is not.
-// A box never takes the address from another box, such as coop up --serve's: it waits for it.
+// A box never takes the address from another box: a session's box waits for it, and coop up --serve's
+// waits a few polls for a session's box to leave it (ownServeHandoffWait).
 
 // ownServeHoldPoll is how often a box on standby reads whether its session names it.
 var ownServeHoldPoll = 2 * time.Second
+
+// ownServeHandoffWait bounds how long a serving box waits for a session's box to leave the fixed
+// address: a few polls and the Docker calls of the move.
+var ownServeHandoffWait = 15 * time.Second
+
+// ownServeAddressHeld reports whether a container is at network's fixed address.
+func ownServeAddressHeld(ctx context.Context, d interface {
+	NetworkMembers(context.Context, string) (map[string]netip.Addr, error)
+}, network usesNetwork) bool {
+	members, err := d.NetworkMembers(ctx, network.name)
+	return err == nil && slices.Contains(slices.Collect(maps.Values(members)), network.producer())
+}
 
 // ownServeHolderPath is the file that names the box of supervisor's session that holds the address.
 func ownServeHolderPath(supervisor string) (string, error) {
