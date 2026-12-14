@@ -2434,7 +2434,7 @@ Usage: coop net runs [--all | --all-projects] [--json]
 
 OPTIONS
   --all           show every run for this project
-  --all-projects  show every project's runs on this host
+  --all-projects  show each project's 25 newest runs on this host
   --json          print the records for scripts
 
   By default, shows this project's 25 newest runs.

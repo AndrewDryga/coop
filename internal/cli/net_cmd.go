@@ -704,7 +704,16 @@ func (a *app) cmdNetRuns(args []string) (int, error) {
 	if !opts.all && !opts.allProjects && len(listed) > netRecentRuns {
 		listed = listed[:netRecentRuns]
 	}
-	if err := netRunOutcomes(listed, !opts.json); err != nil { // the JSON listing carries no ACTIVITY
+	if opts.allProjects && !opts.json {
+		// The text view lists each project's newest runs, so only those need their evidence read.
+		groups := netGroupByProject(listed)
+		for _, runs := range groups {
+			if err := netRunOutcomes(runs[:min(len(runs), netRecentRuns)], true); err != nil {
+				return 1, err
+			}
+		}
+		listed = slices.Concat(groups...)
+	} else if err := netRunOutcomes(listed, !opts.json); err != nil { // the JSON listing carries no ACTIVITY
 		return 1, err
 	}
 	if opts.json {
@@ -735,17 +744,14 @@ func writeNetRuns(w io.Writer, p ui.Palette, now time.Time, runs []netRun, total
 			fmt.Fprintln(w, "\nNo network runs recorded on this host yet.")
 			return
 		}
-		var order []string
-		byProject := map[string][]netRun{}
-		for _, run := range runs {
-			if _, seen := byProject[run.Project]; !seen {
-				order = append(order, run.Project)
-			}
-			byProject[run.Project] = append(byProject[run.Project], run)
-		}
-		for _, path := range order {
+		for _, project := range netGroupByProject(runs) {
+			path := project[0].Project
 			fmt.Fprintf(w, "\n%s\n  %s\n", p.Bold(filepath.Base(path)), p.Dim(path))
-			writeNetRunRows(w, p, now, byProject[path], false)
+			writeNetRunRows(w, p, now, project[:min(len(project), netRecentRuns)], false)
+			if len(project) > netRecentRuns {
+				// The path above is where `coop net runs --all` lists the rest.
+				fmt.Fprintf(w, "  %s\n", p.Dim(fmt.Sprintf("Showing %d of %d · coop net runs --all", netRecentRuns, len(project))))
+			}
 		}
 		return
 	}
@@ -759,6 +765,24 @@ func writeNetRuns(w io.Writer, p ui.Palette, now time.Time, runs []netRun, total
 	if total > len(runs) {
 		fmt.Fprintf(w, "\n%s\n", p.Dim(fmt.Sprintf("Showing %d of %d · coop net runs --all", len(runs), total)))
 	}
+}
+
+// netGroupByProject splits runs, newest first, into one group per project, in the order each
+// project's newest run appears. Each group is its own copy.
+func netGroupByProject(runs []netRun) [][]netRun {
+	var order []string
+	byProject := map[string][]netRun{}
+	for _, run := range runs {
+		if _, seen := byProject[run.Project]; !seen {
+			order = append(order, run.Project)
+		}
+		byProject[run.Project] = append(byProject[run.Project], run)
+	}
+	groups := make([][]netRun, 0, len(order))
+	for _, path := range order {
+		groups = append(groups, byProject[path])
+	}
+	return groups
 }
 
 // writeNetRunRows prints the run table. Columns are padded on PLAIN text before

@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **`coop net runs --all-projects` shows each project's 25 newest runs.** A project with more runs says how many and points to `coop net runs --all`; only the listed runs' evidence is read. `--json` still lists every run.
 - **Long network reports stay readable.** `coop net inspect` and the stats after a filtered run list the first 10 peers, unattributed endpoints and blocked addresses in each group, then how many more there are and `coop net inspect <id> --json` to see them all.
 - **The desktop app gives back memory as you browse tasks.** Conversations you have left and read are let go and reload from disk when you open the task again; one with an unsent reply or answer, a running agent or a save in progress stays.
 - **Long agent conversations scroll smoothly.** The task panel, the Super agent drawer and a fork's review draw only the messages near what you see.

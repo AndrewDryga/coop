@@ -953,13 +953,13 @@ folder outside Git.
 ```bash
 coop net runs                  # this project's 25 newest runs
 coop net runs --all            # every run in this project
-coop net runs --all-projects   # every project's runs on this host
+coop net runs --all-projects   # each project's 25 newest runs on this host
 ```
 
 | Option | What it does |
 | --- | --- |
 | `--all` | Shows every run. Without it, a listing with more runs shows a count and this option. |
-| `--all-projects` | Shows runs from every project, each labeled with its project's folder and path. |
+| `--all-projects` | Shows each project's 25 newest runs, labeled with its folder and path. A project with more runs shows a count; `coop net runs --all` in that project lists them all. `--json` lists every run. |
 | `--json` | Prints the listing with `total` and `more`, and `live` for each run. With `--all-projects`, each run also has `project_name` and `project_path`. |
 
 Use any unique prefix of a run's ID to select it. The eight characters shown by `coop net runs` work

@@ -1097,6 +1097,46 @@ func TestNetRunsDefaultsToTheNewestOfThisProjectAndAllStaysInIt(t *testing.T) {
 			}
 		}
 	}
+	// --all-projects lists each project's 25 newest, under that project, with the count of the rest.
+	out = captureStdout(t, func() {
+		if code, err := a.cmdNetRuns([]string{"--all-projects"}); code != 0 || err != nil {
+			t.Fatalf("coop net runs --all-projects = (%d, %v)", code, err)
+		}
+	})
+	rows = 0
+	for _, line := range strings.Split(out, "\n") {
+		if id, _, found := strings.Cut(strings.TrimPrefix(line, "  "), "  "); found && mine[id] {
+			rows++
+		}
+	}
+	if rows != netRecentRuns || strings.Count(out, "Showing") != 1 || !strings.Contains(out, "\n  Showing 25 of 26 · coop net runs --all\n") || !strings.Contains(out, foreign) {
+		t.Errorf("--all-projects showed %d of this project's runs:\n%s", rows, out)
+	}
+}
+
+// Each project in the host listing keeps its own newest 25: a busy project neither hides a quiet
+// one nor shows all of its history, and a project with exactly 25 gets no count.
+func TestNetRunsAllProjectsListsTheNewestOfEachProject(t *testing.T) {
+	now := time.Date(2026, 12, 14, 18, 0, 0, 0, time.UTC)
+	var runs []netRun
+	for i := range 120 {
+		runs = append(runs, netRun{ExecutionSummary: networkstate.ExecutionSummary{ID: fmt.Sprintf("%032x", i),
+			Project: "/work/busy", StartedAt: now.Add(-time.Duration(i) * time.Minute), Final: true}, Outcome: "1 connection"})
+		if i < netRecentRuns {
+			runs = append(runs, netRun{ExecutionSummary: networkstate.ExecutionSummary{ID: fmt.Sprintf("f%031x", i),
+				Project: "/work/quiet", StartedAt: now.Add(-time.Duration(i)*time.Minute - time.Second), Final: true}, Outcome: "1 connection"})
+		}
+	}
+	var b bytes.Buffer
+	writeNetRuns(&b, ui.Palette{}, now, runs, len(runs), netRunsOptions{allProjects: true}, networkstate.ExecutionPage{})
+	got := b.String()
+	busy, quiet, _ := strings.Cut(got, "\nquiet\n")
+	if n := strings.Count(busy, "1 connection"); n != netRecentRuns || !strings.HasSuffix(busy, "\n  Showing 25 of 120 · coop net runs --all\n") {
+		t.Errorf("the busy project listed %d runs:\n%s", n, got)
+	}
+	if n := strings.Count(quiet, "1 connection"); n != netRecentRuns || strings.Contains(quiet, "Showing") {
+		t.Errorf("the quiet project listed %d runs:\n%s", n, got)
+	}
 }
 
 // A folder outside Git is the project `coop run` uses there, so every view reads that folder's runs
