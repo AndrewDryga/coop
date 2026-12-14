@@ -3,7 +3,7 @@ name: in-box-task-channel
 description: a loop work box or an interactive agent box reaches its task queue through a coop-owned MCP server over a helper-container unix socket, never a host-created one and never HTTP
 subsystem: box
 sources: [internal/box/ssh_channel.go, internal/box/ssh_access.go, internal/box/authority_mounts.go, internal/box/composecheck.go, internal/networkgateway/ssh_agent_relay.go, .github/workflows/task-channel.yml, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/taskchannel/mux.go, internal/taskchannel/mux.js, internal/runtime/runtime.go, internal/box/taskchannel.go, internal/box/open_broker.go, internal/box/run.go, internal/box/filtered_mounts.go, internal/mcp/mcp.go, internal/loop/prompts.go, internal/cli/doctor.go, internal/tasks/channel.go, internal/tasks/decisions.go, internal/tasks/completion_record.go, internal/tasks/pin.go, internal/tasks/dir.go, internal/tasks/clutter.go, internal/tasks/cmd.go, internal/tasks/template.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/loop/loop.go, internal/loop/review.go, internal/box/taskchannel_live_test.go, Makefile, internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/cli/boxsweep.go, internal/box/sweep.go, internal/loop/iteration.go, internal/box/supervisor/main.go]
-updated: 2026-12-11
+updated: 2026-12-14
 ---
 
 A loop work box is told to change task state through the `coop-tasks` MCP server (nine tools:
@@ -150,7 +150,9 @@ again is a no-op); a decision the human answered in full goes into log.md first 
 question replaces it, and the result tells the agent it had been answered. Every reader parses
 decision.md through `parseDecisions` (internal/tasks/decisions.go). In a fork, `tasks_propose` writes the
 validated proposal into `Authority.ProposalOutbox` (the same file `tasks.ImportForkProposals` reads at
-merge); in a plain loop it creates the `00_todo/`/`xx_backlog/` folder directly. Forks reach this same
+merge); in a plain loop it creates the `00_todo/`/`xx_backlog/` folder directly. An optional
+`not_before` (kind task only, a time still ahead) becomes the task.md line `coop tasks add
+--not-before` writes, on both paths; the import takes a time that passed meanwhile. Forks reach this same
 `box.Run` plumbing — `internal/loop/iteration.go` builds one RunSpec for plain and fork iterations.
 
 **Every queue is walked to from the workspace the box mounts.** The box can replace any folder
@@ -268,6 +270,13 @@ an empty folder so the repository's own Dockerfile is not picked, then runs the 
 chose daily over every push, since the image takes minutes and many downloads to build.
 
 ## Changelog
+- 2026-12-14 — `tasks_propose` takes an optional `not_before` for kind task: `tasks.CheckNotBefore`
+  (shared with `coop tasks add --not-before`) refuses a time that has passed or does not parse, and
+  the fork proposal's validation refuses it with kind backlog. The value travels as written in
+  `TaskDraft.NotBefore` and `ForkTaskProposal.NotBefore` (`not_before` in the outbox JSON) and is
+  written through `taskHeader`, the CLI's own line. The fork import does not check the time
+  again, so a time that passed while the fork ran still imports. No timer, wake-up or waiting
+  loop comes with it: the owner declined those (task 2026-12-14-let-tasks-propose-set-a-not-before-time).
 - 2026-12-11 — `FindTaskByID` checks the letter case against the state folder's listing
   (`exactTask`); a box tool given another case of a task ID is refused (task
   2026-12-11-check-that-a-box-s-task-lookup-on-macos-cannot-r). Checked tools.go, dir.go, cmd.go,

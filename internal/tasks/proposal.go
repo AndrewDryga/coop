@@ -49,6 +49,7 @@ type ForkTaskProposal struct {
 	Acceptance string           `json:"acceptance"`
 	Approach   string           `json:"approach"`
 	Subtasks   []string         `json:"subtasks"`
+	NotBefore  string           `json:"not_before,omitempty"` // as written; kind task only
 }
 
 type ImportedForkProposal struct {
@@ -104,6 +105,15 @@ func validateForkTaskProposal(proposal ForkTaskProposal) error {
 	for i, subtask := range proposal.Subtasks {
 		if !validProposalText(subtask, false, TaskLineLimit) {
 			return fmt.Errorf("subtasks[%d] must be %s", i, TaskTextRequirement(false, TaskLineLimit))
+		}
+	}
+	if proposal.NotBefore != "" {
+		// As coop backlog add has no --not-before: an idea in the backlog has no start to hold back.
+		if proposal.Kind != ForkProposalTask {
+			return errors.New("not_before is for kind task only: an idea in the backlog has no start to hold back")
+		}
+		if _, err := parseNotBefore(proposal.NotBefore); err != nil {
+			return errNotBeforeFormat
 		}
 	}
 	return nil
@@ -380,7 +390,12 @@ func proposalTaskFiles(record ForkProposalRecord) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newTaskFiles(template, record.Task.Ref.ID, proposal.Title, record.CreatedAt.Format(time.RFC3339), values, proposal.Subtasks)
+	files, err := newTaskFiles(template, record.Task.Ref.ID, proposal.Title, record.CreatedAt.Format(time.RFC3339), values, proposal.Subtasks)
+	if err != nil {
+		return nil, err
+	}
+	files["task.md"] = taskHeader{notBefore: proposal.NotBefore}.apply(files["task.md"])
+	return files, nil
 }
 
 func proposalTaskIdentity(record ForkProposalRecord) taskIdentityRecord {

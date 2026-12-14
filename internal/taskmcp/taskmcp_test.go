@@ -1012,6 +1012,90 @@ func TestProposeCreatesAQueueFolderTheHostWouldHave(t *testing.T) {
 	}
 }
 
+// A proposal can hold its task back to a time, as coop tasks add --not-before does: the task.md line
+// is the CLI's own, so every reader treats it as a waiting task. A time that has passed, one that
+// does not parse, and a backlog idea with a time are refused and file nothing, in a queue and in a
+// fork's outbox alike.
+func TestProposeHoldsATaskUntilItsNotBeforeTime(t *testing.T) {
+	root := queue(t, map[string]string{"t1": tasks.StateInProgress})
+	sess := newSession(t, newServer(t, root, "t1"))
+	at := time.Now().Add(48 * time.Hour).In(time.FixedZone("", -6*3600)).Truncate(time.Second)
+	value := at.Format(time.RFC3339)
+	draft := func(kind, title, notBefore string) map[string]any {
+		return map[string]any{"kind": kind, "title": title, "context": "c", "acceptance": "a", "approach": "p", "subtasks": []string{"s"}, "not_before": notBefore}
+	}
+	if text := sess.mustCall("tasks_propose", draft("task", "Recheck the release", value)); !strings.Contains(text, "waiting until "+value) {
+		t.Fatalf("propose = %s", text)
+	}
+	id := time.Now().Format("2006-01-02") + "-recheck-the-release"
+	body, err := os.ReadFile(filepath.Join(root, tasks.StateTodo, id, "task.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The line coop tasks add --not-before writes, byte for byte.
+	cliRoot := filepath.Join(t.TempDir(), ".agent", "tasks")
+	if code, err := tasks.CmdTasksFolder(filepath.Dir(filepath.Dir(cliRoot)), cliRoot, []string{"add", "Recheck the release", "--not-before", value}); code != 0 || err != nil {
+		t.Fatalf("coop tasks add = %d %v", code, err)
+	}
+	cliBody, err := os.ReadFile(filepath.Join(cliRoot, tasks.StateTodo, id, "task.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := "\nnot_before: " + value + "\n"
+	if !strings.Contains(string(body), line) || !strings.Contains(string(cliBody), line) {
+		t.Fatalf("not_before line differs from the CLI's:\n%s\nCLI:\n%s", body, cliBody)
+	}
+	items, err := tasks.ReadTaskTree(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if item.ID == id && !item.NotBefore.Equal(at) {
+			t.Fatalf("the filed task reads not_before %v, want %v", item.NotBefore, at)
+		}
+	}
+	if code, err := tasks.CmdTasksFolder(root, root, []string{"lint"}); code != 0 || err != nil {
+		t.Fatalf("coop tasks lint = %d %v", code, err)
+	}
+
+	outbox := outboxIn(t, root)
+	fork, err := New(Authority{Workspace: filepath.Dir(filepath.Dir(root)), QueueRoots: []string{root}, Assigned: "t1", ProposalOutbox: outbox})
+	if err != nil {
+		t.Fatal(err)
+	}
+	forkSess := newSession(t, fork)
+	forkSess.mustCall("tasks_propose", draft("task", "Fork recheck", value))
+	entries, err := os.ReadDir(outbox)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("outbox = %v %v", entries, err)
+	}
+	data, _ := os.ReadFile(filepath.Join(outbox, entries[0].Name()))
+	var proposal tasks.ForkTaskProposal
+	if err := json.Unmarshal(data, &proposal); err != nil || proposal.NotBefore != value {
+		t.Fatalf("fork proposal = %+v %v", proposal, err)
+	}
+
+	for _, tc := range []struct {
+		name, kind, notBefore, want string
+	}{
+		{"passed", "task", "2020-01-01T00:00:00Z", "already passed"},
+		{"unparseable", "task", "tomorrow at noon", "RFC 3339"},
+		{"no seconds", "task", "2099-01-01T00:00Z", "RFC 3339"},
+		{"backlog", "backlog", value, "kind task only"},
+	} {
+		for name, s := range map[string]*session{"queue": sess, "fork": forkSess} {
+			if text := s.mustRefuse("tasks_propose", draft(tc.kind, "Refused "+tc.name, tc.notBefore)); !strings.Contains(text, tc.want) {
+				t.Errorf("%s in a %s: refusal = %s, want %q", tc.name, name, text, tc.want)
+			}
+		}
+	}
+	todo, _ := os.ReadDir(filepath.Join(root, tasks.StateTodo))
+	backlog, _ := os.ReadDir(filepath.Join(root, tasks.StateBacklog))
+	if entries, _ := os.ReadDir(outbox); len(todo) != 1 || len(backlog) != 0 || len(entries) != 1 {
+		t.Fatalf("a refused proposal filed something: todo %d, backlog %d, outbox %d", len(todo), len(backlog), len(entries))
+	}
+}
+
 func TestProposeInAForkWritesTheOutboxTheHostImports(t *testing.T) {
 	root := queue(t, map[string]string{"t1": tasks.StateInProgress})
 	outbox := outboxIn(t, root)

@@ -222,7 +222,8 @@ wait and stops, unless the commit carries another task's `Coop-Task` trailer. Th
 to `10_in_progress/` with the commit kept.
 
 **A time,** such as the end of a dependency's cooldown. `coop tasks add --not-before <time>` writes
-the line for you. Until that time, `coop tasks claim` and the in-box `tasks_claim` refuse the task.
+the line for you, and so does an agent that files a task with `tasks_propose` and a `not_before`
+time. Until that time, `coop tasks claim` and the in-box `tasks_claim` refuse the task.
 After it, the task is ordinary todo work, and the line can stay. To start the task sooner, change
 or delete the line. When only such tasks are left, the loop says when the next one can start and
 goes on to its final review.

@@ -42,6 +42,31 @@ var clock = time.Now
 // parseNotBefore reads a not_before value.
 func parseNotBefore(value string) (time.Time, error) { return time.Parse(time.RFC3339, value) }
 
+// errNotBeforeFormat refuses a not_before value that is not an RFC 3339 time.
+var errNotBeforeFormat = errors.New("not_before must be an RFC 3339 time: the date, the time with seconds, and a zone, like " + notBeforeExample)
+
+// notBeforePassed refuses a new task's not_before time that has already passed. Such a time holds
+// nothing back, so it is a slip more often than a wish: a wrong year or zone. Saying how it was
+// read shows which.
+type notBeforePassed struct{ at time.Time }
+
+func (e notBeforePassed) Error() string {
+	return "not_before was read as " + startTime(e.at) + ", which has already passed: use a time that is still ahead, or leave it out for a task that can start now"
+}
+
+// CheckNotBefore reads a new task's not_before value as coop tasks add --not-before and
+// tasks_propose both take it: an RFC 3339 time still ahead.
+func CheckNotBefore(value string) (time.Time, error) {
+	at, err := parseNotBefore(value)
+	if err != nil {
+		return time.Time{}, errNotBeforeFormat
+	}
+	if !clock().Before(at) {
+		return at, notBeforePassed{at}
+	}
+	return at, nil
+}
+
 // notYet reports whether the clock is still before t's not_before time, and that time. At the time
 // itself the task may start.
 func (t Item) notYet() (time.Time, bool) { return t.NotBefore, clock().Before(t.NotBefore) }

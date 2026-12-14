@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Agents can file a task that waits until a set time.** `tasks_propose` takes an optional `not_before` time, written to the task the way `coop tasks add --not-before` writes it, so the task waits in the queue until then. A time that has passed, an unreadable time, or a time on a backlog idea is refused.
 - **`coop tasks watch` uses less CPU while many tasks are busy.** When task files change on every tick, the board re-reads the queues at most every 2 seconds instead of every 0.4 seconds, and still shows each change within about 2 seconds.
 - **Every "+ N more" on `coop tasks watch` names the command that lists the rest.** Each line names the command for those tasks, forks or problems, and a board cut at the bottom of the terminal says how many lines it left out.
 - **Needs you stays on the `coop tasks watch` board with many forks.** The forks and problems listed under the board show a few lines each, then how many more, so a long list no longer pushes the tasks waiting for you off the screen.

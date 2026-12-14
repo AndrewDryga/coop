@@ -591,15 +591,13 @@ func tasksFolderAddWithProject(root string, args []string, state, cmdLabel, proj
 			if notBefore != "" {
 				return 2, ui.RepeatedOption("--not-before", "coop "+cmdLabel)
 			}
-			at, err := parseNotBefore(val)
-			if err != nil {
+			at, err := CheckNotBefore(val)
+			if errors.Is(err, errNotBeforeFormat) {
 				return 2, ui.InvalidOptionValue(val, "--not-before", "coop "+cmdLabel, "Use an RFC 3339 time: the date, the time with seconds, and a zone.", example)
 			}
-			// A time that has passed holds nothing back, so it is a slip more often than a wish: a
-			// wrong year or zone. Saying how it was read shows which. The example is a time still
-			// ahead, since the fixed one passes too.
-			if now := clock(); !now.Before(at) {
-				ahead := now.Add(24 * time.Hour).UTC().Truncate(time.Hour).Format(time.RFC3339)
+			// The example is a time still ahead, since the fixed one passes too.
+			if err != nil {
+				ahead := clock().Add(24 * time.Hour).UTC().Truncate(time.Hour).Format(time.RFC3339)
 				return 2, ui.InvalidOptionValue(val, "--not-before", "coop "+cmdLabel,
 					"Coop read it as "+startTime(at)+", which has already passed.\nUse a time that is still ahead, or leave the option out for a task that can start now.",
 					fmt.Sprintf(`coop %s "Fix login retries" --not-before %s`, cmdLabel, ahead))

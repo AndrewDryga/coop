@@ -55,7 +55,8 @@ func ValidTaskText(value string, multiline bool, limit int) bool {
 }
 
 // TaskDraft is the body of a task the channel creates or proposes: the sections and checklist
-// `coop tasks add --context/--acceptance/--approach/--subtask` fills.
+// `coop tasks add --context/--acceptance/--approach/--subtask` fills, and the time --not-before
+// holds a task back to, as written.
 type TaskDraft struct {
 	Kind       ForkProposalKind
 	Title      string
@@ -63,15 +64,22 @@ type TaskDraft struct {
 	Acceptance string
 	Approach   string
 	Subtasks   []string
+	NotBefore  string
 }
 
 func (d TaskDraft) proposal() (ForkTaskProposal, error) {
 	proposal := ForkTaskProposal{
 		Version: forkProposalVersion, ID: randid.Hex(16), Kind: d.Kind, Title: d.Title,
-		Context: d.Context, Acceptance: d.Acceptance, Approach: d.Approach, Subtasks: d.Subtasks,
+		Context: d.Context, Acceptance: d.Acceptance, Approach: d.Approach, Subtasks: d.Subtasks, NotBefore: d.NotBefore,
 	}
 	if err := validateForkTaskProposal(proposal); err != nil {
 		return ForkTaskProposal{}, err
+	}
+	// A time that passes while a fork runs still imports: only a new draft must be ahead of it.
+	if proposal.NotBefore != "" {
+		if _, err := CheckNotBefore(proposal.NotBefore); err != nil {
+			return ForkTaskProposal{}, err
+		}
 	}
 	return proposal, nil
 }
@@ -108,7 +116,7 @@ func CreateDraftTask(top, root string, draft TaskDraft) (Item, error) {
 		"Context": proposal.Context, "Acceptance criteria": proposal.Acceptance, "Approach": proposal.Approach,
 	}
 	id := newTaskID(slugify(proposal.Title))
-	if err := createTaskFolderIn(queue, state, id, proposal.Title, values, proposal.Subtasks, taskHeader{}); err != nil {
+	if err := createTaskFolderIn(queue, state, id, proposal.Title, values, proposal.Subtasks, taskHeader{notBefore: proposal.NotBefore}); err != nil {
 		return Item{}, err
 	}
 	var items []Item

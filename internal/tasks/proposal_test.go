@@ -112,6 +112,50 @@ func TestImportForkProposalCreatesOneCanonicalTaskIdempotently(t *testing.T) {
 	}
 }
 
+// A fork's proposal carries its not_before time into the canonical queue as the line coop tasks add
+// --not-before writes. A time that passed while the fork ran still imports, and the task can start
+// at once; a backlog idea with a time, or a time that does not parse, fails the import closed.
+func TestImportForkProposalCarriesItsNotBeforeTime(t *testing.T) {
+	repo, root, assignment := proposalAssignment(t, "proposal-not-before")
+	proposal := testForkProposal(strings.Repeat("a", 32), "Recheck the release")
+	proposal.NotBefore = "2020-01-02T03:04:05-06:00" // passed while the fork ran
+	writeForkProposal(t, assignment.Owner, proposal)
+	imported, err := ImportForkProposals(repo, assignment.Owner.Fork)
+	if err != nil || len(imported) != 1 {
+		t.Fatalf("import proposals = %+v, %v", imported, err)
+	}
+	item, ok := mustCurrentTask(t, root, imported[0].TaskID)
+	if !ok || item.State != StateTodo || item.NotBefore.IsZero() {
+		t.Fatalf("imported task = %+v, ok=%v", item, ok)
+	}
+	if _, early := item.notYet(); early {
+		t.Error("a task whose time passed while the fork ran must be able to start at once")
+	}
+	content, err := os.ReadFile(filepath.Join(item.Dir, "task.md"))
+	if err != nil || !strings.Contains(string(content), "\nnot_before: 2020-01-02T03:04:05-06:00\n") {
+		t.Fatalf("imported task.md lacks the not_before line (%v):\n%s", err, content)
+	}
+
+	for _, tc := range []struct {
+		name, want string
+		change     func(*ForkTaskProposal)
+	}{
+		{"backlog", "kind task only", func(p *ForkTaskProposal) { p.Kind = ForkProposalBacklog }},
+		{"unparseable", "RFC 3339", func(p *ForkTaskProposal) { p.NotBefore = "next week" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, _, assignment := proposalAssignment(t, "proposal-not-before-"+tc.name)
+			proposal := testForkProposal(strings.Repeat("b", 32), "Refused "+tc.name)
+			proposal.NotBefore = "2099-01-01T00:00:00Z"
+			tc.change(&proposal)
+			writeForkProposal(t, assignment.Owner, proposal)
+			if _, err := ImportForkProposals(repo, assignment.Owner.Fork); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("import = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
 // The fork loop adds a discovered task with the canonical queue's template, read as `coop tasks add`
 // reads it: a README.md with another hard link works, and a symbolic link is refused with what to
 // do about it.

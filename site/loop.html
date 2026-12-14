@@ -387,7 +387,8 @@ decision that says why. If a commit lands after the agent returned the task, the
 wait and stops, unless the commit carries another task&#39;s <code>Coop-Task</code> trailer. The task goes back
 to <code>10_in_progress/</code> with the commit kept.</p>
 <p><strong>A time,</strong> such as the end of a dependency&#39;s cooldown. <code>coop tasks add --not-before &lt;time&gt;</code> writes
-the line for you. Until that time, <code>coop tasks claim</code> and the in-box <code>tasks_claim</code> refuse the task.
+the line for you, and so does an agent that files a task with <code>tasks_propose</code> and a <code>not_before</code>
+time. Until that time, <code>coop tasks claim</code> and the in-box <code>tasks_claim</code> refuse the task.
 After it, the task is ordinary todo work, and the line can stay. To start the task sooner, change
 or delete the line. When only such tasks are left, the loop says when the next one can start and
 goes on to its final review.</p>

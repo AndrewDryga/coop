@@ -171,7 +171,7 @@ var toolTable = []tool{
 	},
 	{
 		name:        "tasks_propose",
-		description: fmt.Sprintf("File separate work you spotted, without folding it into this task: ready work is kind task; only genuinely large work needing human scoping is kind backlog. When the call is close, file a task. Fork proposals must also fit %d bytes of serialized JSON, including escaping and metadata.", tasks.TaskProposalFileLimit),
+		description: fmt.Sprintf("File separate work you spotted, without folding it into this task: ready work is kind task; only genuinely large work needing human scoping is kind backlog. When the call is close, file a task. A task with not_before waits in the queue, visible to a person, until that time. Fork proposals must also fit %d bytes of serialized JSON, including escaping and metadata.", tasks.TaskProposalFileLimit),
 		schema: withExample(object(map[string]any{
 			"kind":       enumProp("task (ready work) or backlog (genuinely large, needs human scoping).", "task", "backlog"),
 			"title":      textProp("Title containing a letter or digit for its task id.", false, tasks.TaskTitleLimit),
@@ -180,6 +180,7 @@ var toolTable = []tool{
 			"approach":   textProp("The boring plan.", true, blockLimit),
 			"subtasks":   array(textProp("One small, end-to-end, testable step.", false, lineLimit), "1 to 64 steps."),
 			"queue":      prop("string", "Plain loops: optional queue root from tasks_list; defaults to the assigned task's queue. Forks always use the host-bound canonical queue; this field cannot redirect it."),
+			"not_before": prop("string", "Optional, kind task only: an RFC 3339 time still ahead, with seconds and a zone (2026-12-01T14:08:00Z); no loop or claim starts the task before it."),
 		}, "kind", "title", "context", "acceptance", "approach", "subtasks"), map[string]any{
 			"kind": "task", "title": "Investigate the crash-test timeout", "context": "test/application_test.exs timed out under full load; three isolated reruns passed; cause unknown.",
 			"acceptance": "Preserve the abnormal-crash reason and supervisor-survival assertions. A missing or wrong crash reason still fails; required gates pass.",
@@ -1252,6 +1253,7 @@ func (s *Server) propose(_ context.Context, args json.RawMessage) *toolResult {
 		Approach   string        `json:"approach"`
 		Subtasks   []string      `json:"subtasks"`
 		Queue      nonNullString `json:"queue"`
+		NotBefore  nonNullString `json:"not_before"`
 	}
 	if r := decodeArgs(args, &in); r != nil {
 		return r
@@ -1260,7 +1262,7 @@ func (s *Server) propose(_ context.Context, args json.RawMessage) *toolResult {
 	if kind != tasks.ForkProposalTask && kind != tasks.ForkProposalBacklog {
 		return refusal(`kind must be "task" or "backlog"`)
 	}
-	draft := tasks.TaskDraft{Kind: kind, Title: in.Title, Context: in.Context, Acceptance: in.Acceptance, Approach: in.Approach, Subtasks: in.Subtasks}
+	draft := tasks.TaskDraft{Kind: kind, Title: in.Title, Context: in.Context, Acceptance: in.Acceptance, Approach: in.Approach, Subtasks: in.Subtasks, NotBefore: string(in.NotBefore)}
 	if s.authority.ProposalOutbox != "" {
 		// A fork's projection has no canonical queue: the host imports the outbox when it lands.
 		path, err := tasks.WriteForkProposal(s.authority.Workspace, s.authority.ProposalOutbox, draft)
@@ -1280,6 +1282,9 @@ func (s *Server) propose(_ context.Context, args json.RawMessage) *toolResult {
 	where := tasks.StateTodo
 	if kind == tasks.ForkProposalBacklog {
 		where = tasks.StateBacklog
+	}
+	if draft.NotBefore != "" {
+		return textResult(fmt.Sprintf("filed %s under %s/ of %s, waiting until %s — a loop works it after that; stay on your own task", item.ID, where, root, draft.NotBefore))
 	}
 	return textResult(fmt.Sprintf("filed %s under %s/ of %s — a later iteration works it; stay on your own task", item.ID, where, root))
 }
