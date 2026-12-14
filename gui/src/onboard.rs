@@ -35,9 +35,19 @@ pub struct Setup {
     pub check_error: Option<String>,
     /// The sign-in running in the console, with the agent it signs in to.
     pub login: Option<(String, Arc<Console>)>,
-    /// The command preparing the sandbox, and whether one finished here.
+    /// The command preparing the sandbox.
     pub prepare: Option<Arc<Console>>,
-    pub prepared: bool,
+    /// The words of the command `prepare` runs or ran last, and of the one that finished well
+    /// here. A plan that changes afterwards asks for another command, and then this one built
+    /// something else.
+    prepare_cmd: Vec<String>,
+    pub built: Option<Vec<String>>,
+    /// The images of a project with no Dockerfile of its own were all there at the last check.
+    pub images_ready: bool,
+    /// A build ended well and coop has not been asked since: the line says it is checking.
+    pub confirming: bool,
+    /// The preparation the last check asked for. When it changes, the page may start it again.
+    prepare_seen: Vec<String>,
     pub prepare_failed: bool,
     /// The page started the preparation by itself once: after that it is the person's to start.
     pub prepare_started: bool,
@@ -80,6 +90,43 @@ pub enum Step {
 }
 
 impl Setup {
+    /// A setup that has read the plan and nothing else yet.
+    fn new(plan: Plan, choices: Choices, opened: u64) -> Setup {
+        Setup {
+            dir: plan.root.clone(),
+            name: folder_name(&plan.root),
+            choices,
+            plan: Some(plan),
+            plan_error: None,
+            planning: false,
+            check: None,
+            reviewing: false,
+            open_file: None,
+            applying: false,
+            apply_error: None,
+            check_error: None,
+            login: None,
+            prepare: None,
+            prepare_cmd: Vec::new(),
+            built: None,
+            images_ready: false,
+            confirming: false,
+            prepare_seen: Vec::new(),
+            prepare_failed: false,
+            prepare_started: false,
+            base: None,
+            base_failed: false,
+            base_started: false,
+            base_network: false,
+            base_step: Default::default(),
+            rows: Default::default(),
+            scroll: gpui::UniformListScrollHandle::new(),
+            staged_signed_out: false,
+            asked: 0,
+            opened,
+        }
+    }
+
     /// The accounts that are signed in, as "claude", from the window's own account list.
     pub fn signed_in(&self, w: &World) -> Vec<String> {
         if self.staged_signed_out {
@@ -134,6 +181,20 @@ impl Setup {
         (step.1 > 0).then_some(step)
     }
 
+    /// Whether a first run in this project would start at once. Where coop says so itself, as
+    /// for a project with a Dockerfile, its answer decides in both directions, so a plan changed
+    /// during setup cannot leave an old result standing. A build that failed is never ready.
+    pub fn sandbox_ready(&self) -> bool {
+        let Some(check) = &self.check else { return false };
+        if self.prepare_failed || self.confirming {
+            return false;
+        }
+        match check.image_built {
+            Some(built) => built,
+            None => self.images_ready || self.built.as_ref() == Some(&check.prepare),
+        }
+    }
+
     /// The first thing still missing, in the order a person has to do them.
     pub fn step(&self, w: &World) -> Step {
         let (Some(plan), Some(check)) = (&self.plan, &self.check) else {
@@ -156,7 +217,7 @@ impl Setup {
         if !plan.set_up() {
             return Step::Write;
         }
-        if !self.prepared && check.image_built != Some(true) {
+        if !self.sandbox_ready() {
             return Step::Prepare;
         }
         Step::Open
@@ -258,35 +319,7 @@ impl Shell {
         }
         self.setup_seq += 1;
         self.dismiss_transient_controls();
-        self.setup = Some(Setup {
-            dir: plan.root.clone(),
-            name: folder_name(&plan.root),
-            choices,
-            plan: Some(plan),
-            plan_error: None,
-            planning: false,
-            check: None,
-            reviewing: false,
-            open_file: None,
-            applying: false,
-            apply_error: None,
-            check_error: None,
-            login: None,
-            prepare: None,
-            prepared: false,
-            prepare_failed: false,
-            prepare_started: false,
-            base: None,
-            base_failed: false,
-            base_started: false,
-            base_network: false,
-            base_step: Default::default(),
-            rows: Default::default(),
-            scroll: gpui::UniformListScrollHandle::new(),
-            staged_signed_out: false,
-            asked: 0,
-            opened: self.setup_seq,
-        });
+        self.setup = Some(Setup::new(plan, choices, self.setup_seq));
         self.setup_watch(cx);
         cx.notify();
     }
@@ -297,35 +330,9 @@ impl Shell {
     pub fn show_setup(&mut self, plan: Plan, check: Option<Check>, reviewing: bool, cx: &mut Context<Self>) {
         self.setup_seq += 1;
         let open_file = reviewing.then(|| plan.files().find(|c| c.after.is_some()).map(|c| c.path.clone())).flatten();
-        self.setup = Some(Setup {
-            dir: plan.root.clone(),
-            name: folder_name(&plan.root),
-            choices: Choices::default(),
-            plan: Some(plan),
-            plan_error: None,
-            planning: false,
-            check,
-            reviewing,
-            open_file,
-            applying: false,
-            apply_error: None,
-            check_error: None,
-            login: None,
-            prepare: None,
-            prepared: false,
-            prepare_failed: false,
-            prepare_started: false,
-            base: None,
-            base_failed: false,
-            base_started: false,
-            base_network: false,
-            base_step: Default::default(),
-            rows: Default::default(),
-            scroll: gpui::UniformListScrollHandle::new(),
-            staged_signed_out: false,
-            asked: 0,
-            opened: self.setup_seq,
-        });
+        let mut setup = Setup::new(plan, Choices::default(), self.setup_seq);
+        (setup.check, setup.reviewing, setup.open_file) = (check, reviewing, open_file);
+        self.setup = Some(setup);
         cx.notify();
     }
 
@@ -373,7 +380,7 @@ impl Shell {
         }
         self.show_setup(plan, Some(check), matches!(stage, "review" | "add"), cx);
         if let Some(s) = &mut self.setup {
-            s.prepared = stage == "ready";
+            s.built = (stage == "ready").then(|| s.check.as_ref().map(|c| c.prepare.clone())).flatten();
             s.staged_signed_out = matches!(stage, "first" | "stopped" | "building" | "connect");
             if stage == "building" {
                 let lines = ["#5 [stage-1  1/21] FROM docker.io/library/node:26-trixie-slim", "#9 [stage-1  8/21] RUN apt-get install"];
@@ -404,10 +411,19 @@ impl Shell {
                         let world = this.live.world.lock().unwrap_or_else(|e| e.into_inner());
                         Setup::accounts(&world)
                     };
-                    let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened) else { return true };
+                    let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened) else { return None };
                     match check {
-                        Ok(check) => (s.check, s.check_error) = (Some(check), None),
-                        Err(why) => s.check_error = Some(why),
+                        Ok(check) => {
+                            // A plan changed during setup asks for another preparation: what
+                            // was started or failed before was for the old one.
+                            if s.prepare_seen != check.prepare {
+                                s.prepare_seen = check.prepare.clone();
+                                (s.prepare_started, s.prepare_failed) = (false, false);
+                            }
+                            (s.check, s.check_error, s.confirming) = (Some(check), None, false);
+                        }
+                        // coop could not say: the line goes back to what the last check knew.
+                        Err(why) => (s.check_error, s.confirming) = (Some(why), false),
                     }
                     // A tab closed by hand stopped its command: it counts as ended, and failed.
                     let open: Vec<Arc<Console>> = this.consoles.clone();
@@ -417,7 +433,7 @@ impl Shell {
                     };
                     // A finished sign-in: the account list is read again, and the plan with it,
                     // because the agents coop sets up are the ones signed in.
-                    let mut replan = false;
+                    let (mut replan, mut again) = (false, false);
                     if s.login.as_ref().is_some_and(|(_, c)| exit(c).is_some()) {
                         s.login = None;
                         this.live.poke.store(true, Ordering::Relaxed);
@@ -428,7 +444,10 @@ impl Shell {
                     }
                     if let Some(code) = s.prepare.as_ref().and_then(exit) {
                         s.prepare = None;
-                        (s.prepared, s.prepare_failed) = (code == 0, code != 0);
+                        s.prepare_failed = code != 0;
+                        s.built = (code == 0).then(|| s.prepare_cmd.clone());
+                        // coop is asked once more before the line turns green.
+                        (s.confirming, again) = (code == 0, code == 0);
                     }
                     let mut network = false;
                     if let Some(code) = s.base.as_ref().and_then(exit) {
@@ -438,8 +457,8 @@ impl Shell {
                         // networking, which a sign-in would otherwise build while the person waits.
                         network = code == 0 && !s.base_network;
                         // That was the whole preparation of a project with no Dockerfile of its own.
-                        if code == 0 && s.base_network && s.check.as_ref().is_some_and(|c| c.prepare == ["coop", "net", "setup"]) {
-                            s.prepared = true;
+                        if code == 0 && s.base_network {
+                            s.built = Some(["coop", "net", "setup"].map(String::from).to_vec());
                         }
                     }
                     // Every sign-in and every agent starts from Coop's box image, and a Mac that
@@ -450,14 +469,14 @@ impl Shell {
                     let first = !s.base_started && s.login.is_none() && s.prepare.is_none() && s.plan.is_some() && ready;
                     let net_only = s.check.as_ref().is_some_and(|c| c.prepare == ["coop", "net", "setup"]);
                     // Nothing to build: the images are there, and a run checks the rest itself.
-                    if net_only && clients == Some(true) && s.check.as_ref().is_some_and(|c| c.rebuild == Some(false)) {
-                        s.prepared = true;
-                    }
+                    // Said again at every check, so it follows a plan that changes.
+                    s.images_ready = net_only && clients == Some(true) && s.check.as_ref().is_some_and(|c| c.rebuild == Some(false));
                     // The project's own images are built as soon as its files are there and
                     // Coop's image, which they start from, is built. The person chose this folder
                     // and its files are the project's own, so the build needs no press.
                     let prepare = !s.prepare_started
-                        && !s.prepared
+                        && !s.sandbox_ready()
+                        && !s.confirming
                         && !net_only
                         && s.prepare.is_none()
                         && s.base.is_none()
@@ -477,10 +496,13 @@ impl Shell {
                         this.setup_prepare_with(false, cx);
                     }
                     cx.notify();
-                    false
+                    Some(again)
                 });
-                if !matches!(ended, Ok(false)) {
-                    return;
+                match ended {
+                    // A build just ended: coop is asked at once whether the image runs.
+                    Ok(Some(true)) => continue,
+                    Ok(Some(false)) => {}
+                    _ => return,
                 }
                 cx.background_executor().timer(Duration::from_millis(2500)).await;
             }
@@ -733,6 +755,7 @@ impl Shell {
             s.prepare_started = true;
             s.prepare_failed = started.is_none();
             s.prepare = started;
+            s.prepare_cmd = argv;
         }
         cx.notify();
     }
@@ -886,4 +909,53 @@ fn tilde(path: &std::path::Path) -> String {
 
 pub fn folder_name(path: &str) -> String {
     std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(line: &str) -> Vec<String> {
+        line.split(' ').map(String::from).collect()
+    }
+
+    fn setup(prepare: &str, image_built: Option<bool>) -> Setup {
+        let mut s = Setup::new(Plan::default(), Choices::default(), 1);
+        s.check = Some(Check { prepare: words(prepare), image_built, ..Check::default() });
+        s
+    }
+
+    #[test]
+    fn the_sandbox_is_ready_only_for_the_plan_the_last_check_saw() {
+        // A project with no Dockerfile: its images were there, so the line was green.
+        let mut s = setup("coop net setup", None);
+        s.images_ready = true;
+        s.built = Some(words("coop net setup"));
+        assert!(s.sandbox_ready());
+        // A language was pinned during setup: the plan now needs a build that never ran here.
+        // The watch says `images_ready` again at each check, and it is false for this plan.
+        s.check = Some(Check { prepare: words("coop build --egress filtered"), image_built: Some(false), ..Check::default() });
+        s.images_ready = false;
+        assert!(!s.sandbox_ready(), "an earlier preparation must not count for a changed plan");
+        // The build this page ran for the new plan ended well, and coop confirms it.
+        s.built = Some(words("coop build --egress filtered"));
+        assert!(!s.sandbox_ready(), "coop's own answer decides for a project with a Dockerfile");
+        s.check.as_mut().unwrap().image_built = Some(true);
+        assert!(s.sandbox_ready());
+    }
+
+    #[test]
+    fn a_failed_or_unconfirmed_build_is_never_ready() {
+        let mut s = setup("coop net setup", None);
+        s.images_ready = true;
+        s.prepare_failed = true;
+        assert!(!s.sandbox_ready());
+        s.prepare_failed = false;
+        s.confirming = true;
+        assert!(!s.sandbox_ready());
+        // With no check at all nothing is known.
+        s.confirming = false;
+        s.check = None;
+        assert!(!s.sandbox_ready());
+    }
 }

@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- The desktop app's setup page marks **Project sandbox** done only for the plan it last checked. When a language is pinned or the box's Dockerfile changes during setup, the line goes back to building, the build starts again, and it turns green once Coop confirms a run starts in the new image. Before, it kept `Built and checked` from the earlier plan and the first run refused to start. The warning that the box cannot build a language shows once.
 - The desktop app starts an agent that has an account signed in. With only Codex signed in, a new task's investigation, a fork's conversation and **Auto review** show and start Codex. Before, they showed Claude Code, asked for its sign-in and left the work waiting. When a saved choice names an agent that is signed out now, the app uses a signed-in one and says so.
 ## 17.1.0
 

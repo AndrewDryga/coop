@@ -420,9 +420,11 @@ fn image_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
 }
 
 fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
-    let ready = s.prepared || s.check.as_ref().is_some_and(|c| c.image_built == Some(true));
-    if ready {
+    if s.sandbox_ready() {
         return row(Mark::Done, "Project sandbox", "Built and checked. The first task starts at once.", Vec::new());
+    }
+    if s.confirming {
+        return row(Mark::Busy, "Checking the project sandbox", "The build ended. Coop checks that a run starts in it.", Vec::new());
     }
     if s.prepare.is_some() {
         let show = button("setup-show-prepare", "Show the build", false)
@@ -604,7 +606,13 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                         }))
                     })),
             )
-            .children(plan.notices.iter().map(|(title, detail)| notice(Tone::Warn, title.clone(), detail.clone())))
+            // What the box cannot build has its own line in the list above.
+            .children(
+                plan.notices
+                    .iter()
+                    .filter(|(title, _)| !title.starts_with("Agents cannot build"))
+                    .map(|(title, detail)| notice(Tone::Warn, title.clone(), detail.clone())),
+            )
             .child(panel().h(px(380.)).overflow_hidden().flex().child(list).child(div().flex_1().min_w_0().h_full().child(content))),
     )
 }
