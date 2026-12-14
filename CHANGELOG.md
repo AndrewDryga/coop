@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- The desktop app's setup page marks **Project files** done for a project Coop already set up, and goes on to the sandbox. Files a newer Coop would add are offered there with **Look at the files** and written only on **Write these files**. Before, the page stopped at those files as if the project were new.
 - The desktop app's setup page builds everything a sign-in needs before the sign-in: the sandbox image, then the images and checks of filtered networking (`coop net setup`). Before, the first sign-in built the second part itself while the person waited. The build has its own line above the sign-in, its panel has no line to type an answer in, and the last line is named **Project sandbox**.
 - In the desktop app's setup page, closing the tab of a sign-in or a build ends that step, so the buttons come back. Before, the page stayed on `Signing in…` with no way to continue.
 - The desktop app shows the welcome page whenever no project folder on this Mac would be listed. Before, a settings folder synced from another Mac, or a list left by an earlier start, kept the empty window with `Looking for projects…` in place of it.

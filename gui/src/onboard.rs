@@ -151,7 +151,7 @@ impl Setup {
         if self.signed_in(w).is_empty() {
             return Step::Connect;
         }
-        if !plan.done() {
+        if !plan.set_up() {
             return Step::Write;
         }
         if !self.prepared && check.image_built != Some(true) {

@@ -321,6 +321,20 @@ fn files_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
         return row(Mark::Todo, "Project files", "Shown once the folder is a Git repository.", Vec::new());
     }
     let (new, changed) = (plan.files().filter(|c| !c.changes).count(), plan.files().filter(|c| c.changes).count());
+    let look = || {
+        button("setup-review", if s.reviewing { "Hide the files" } else { "Look at the files" }, false)
+            .on_click(cx.listener(|this, _, _, cx| this.setup_review(cx)))
+            .into_any_element()
+    };
+    // A project Coop set up before is done here. What a newer Coop would add is an offer.
+    if plan.set_up() {
+        let detail = match new + changed {
+            0 => "Coop is set up in this project.".to_string(),
+            1 => "Coop is set up in this project. Setup would add 1 more file, if you want it.".to_string(),
+            n => format!("Coop is set up in this project. Setup would add {n} more files, if you want them."),
+        };
+        return row(Mark::Done, "Project files", detail, if new + changed > 0 { vec![look()] } else { Vec::new() });
+    }
     let count = |n: usize, word: &str| format!("{n} file{} {word}", if n == 1 { "" } else { "s" });
     let detail = match (new, changed) {
         (n, 0) => format!("{} to add. Your own files stay as they are.", count(n, "")).replace("  ", " "),
@@ -331,11 +345,7 @@ fn files_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
         if s.planning { Mark::Busy } else { Mark::Todo },
         "Project files",
         detail,
-        vec![
-            button("setup-review", if s.reviewing { "Hide the files" } else { "Look at the files" }, false)
-                .on_click(cx.listener(|this, _, _, cx| this.setup_review(cx)))
-                .into_any_element(),
-        ],
+        vec![look()],
     )
 }
 
@@ -708,6 +718,15 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .on_click(cx.listener(|this, _, _, cx| this.copy_setup_prompt(cx))),
         ))
         .child(div().flex_1())
+        // The files a set-up project lacks are written only when asked, after they were on screen.
+        .when(s.reviewing && !s.applying && !s.planning && s.plan.as_ref().is_some_and(|p| p.set_up() && !p.done()), |d| {
+            d.child(
+                button("setup-write-more", "Write these files", false)
+                    .h(px(38.))
+                    .px(px(18.))
+                    .on_click(cx.listener(|this, _, _, cx| this.setup_apply(cx))),
+            )
+        })
         // Once the files are there the project works; preparing the sandbox can wait for the first task.
         .when(matches!(step, Step::Prepare), |d| {
             d.child(big("setup-skip", "Open the project", false).on_click(cx.listener(|this, _, window, cx| this.setup_finish(window, cx))))

@@ -78,6 +78,12 @@ impl Plan {
         self.changes.iter().filter(|c| c.kind != "folder")
     }
 
+    /// Coop set this project up before. What the plan still lists is what setup would add now,
+    /// such as files a newer Coop writes: the project works without them, so they are an offer.
+    pub fn set_up(&self) -> bool {
+        self.ready && self.initialized
+    }
+
     /// Nothing is left for setup to do.
     pub fn done(&self) -> bool {
         self.ready && self.initialized && self.changes.is_empty() && self.effects.is_empty()
@@ -499,6 +505,12 @@ mod tests {
         assert_eq!(plan.tools_question, Some(("Agents cannot build Go".to_string(), "Coop can add golang 1.27.0.".to_string())));
         assert_eq!(found(&plan), "Coop found a project with Go and Rust with 1 subproject.");
         assert!(!plan.done());
+        // A project set up before is set up whatever a newer Coop would still add to it.
+        let mut again = plan.clone();
+        (again.ready, again.initialized) = (true, true);
+        assert!(again.set_up() && !again.done());
+        again.initialized = false;
+        assert!(!again.set_up());
         // An error object is not a plan.
         assert!(parse_plan(&json!({"error": {"headline": "no"}})).is_none());
     }
