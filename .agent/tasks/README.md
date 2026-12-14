@@ -280,7 +280,8 @@ or an environment, record the commit, sha256 and build command in `log.md` inste
 files. It follows the task through todo, in-progress, and blocked transitions so interrupted work
 can resume. Moving the task to done removes `tmp/` automatically before review; promote anything
 worth retaining to `artifacts/` first. All three directories are git-ignored, so they never bloat
-a commit.
+a commit. A task folder cannot hold symbolic links: create virtual environments, node_modules and
+similar link-heavy trees under /tmp, not the task's tmp/.
 
 ---
 

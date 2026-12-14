@@ -52,7 +52,7 @@ var toolTable = []tool{
 	},
 	{
 		name:        "tasks_get",
-		description: "Read one task: its task.md, state.md, log.md, and decision.md (when present), plus its folder path for tmp/ and artifacts/.",
+		description: "Read one task: its task.md, state.md, log.md, and decision.md (when present), plus its folder path for tmp/ and artifacts/. " + tasks.TaskFolderLinksRule,
 		schema:      object(map[string]any{"id": idProp()}, "id"),
 		run:         (*Server).get,
 	},

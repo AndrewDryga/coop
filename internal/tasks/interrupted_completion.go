@@ -1,0 +1,122 @@
+package tasks
+
+import (
+	"errors"
+	"os"
+
+	"github.com/AndrewDryga/coop/internal/forkspace"
+)
+
+// A fork's loop can accept a task's completion and then stop before its final review gives a
+// verdict: the reviewer's provider failed, or the worker was killed. The next run takes the fork's
+// copy of the task back out of done (prepareForkProjection), and until 2026-12-13 it did so with
+// no authority. The review was then dropped as one that left the archive, and the next worker
+// found its own accepted commit at HEAD with no way to close over it: a new binding needs a new
+// commit, an outcome is refused for a commit at HEAD, and the one recipe left rewrote the commit
+// the host had accepted.
+//
+// So the restore grants the review-reopen authority a verification-only re-close already uses,
+// when the host's own records prove the history is exactly what it accepted. The re-close goes
+// back to the final review like any other.
+
+// interruptedCompletionReopen is that authority for the done task id of queue, a fork's copy of
+// its queue in workspace, or false when anything the host recorded no longer holds. The caller
+// holds the task's authority lock, authority. Every condition reads a host-only record or Git
+// history; nothing in the task folder, which a box writes, is evidence:
+//
+//   - the completion receipt on the authority file is the one the pending final review recorded
+//     for this exact task instance, so the host accepted this completion and no later attempt
+//     replaced it;
+//   - that review reached no verdict (it is neither reopened nor half-published) and no other
+//     authority exists;
+//   - HEAD is the commit the host recorded as the end of the accepted attempt, so no commit was
+//     added, removed or rewritten since;
+//   - that commit is the task's one binding, read both raw and by Git (captureReviewReopen);
+//   - it is the commit the completion was accepted at (PendingReviewRecord.Accepted): the same
+//     change, author and message for this task over the same tree. The end above is not enough,
+//     because a writable review pins it to wherever the reviewer's box left HEAD, also when the
+//     host then refuses that history, so a reviewer could amend the task's commit and have the
+//     amended one named here.
+//
+// A binding below HEAD gets nothing here: such a task already closes with a no-change outcome.
+func interruptedCompletionReopen(workspace, queue, id string, authority *os.File) (AuditReopenRecord, bool) {
+	current, ok, err := CurrentTask(queue, id)
+	if err != nil || !ok || current.State != StateDone {
+		return AuditReopenRecord{}, false
+	}
+	receipt, ok := readLeaseCompletionReceipt(authority, current.Dir)
+	if !ok {
+		return AuditReopenRecord{}, false
+	}
+	review, ok, err := readPendingReviewRecord(queue, id)
+	if err != nil || !ok || review.Prepared || review.Phase == PendingReviewReopened || review.TaggedRepair != nil ||
+		review.Fingerprint.Receipt != receipt.Nonce {
+		return AuditReopenRecord{}, false
+	}
+	instance, err := ReadTaskInstance(queue, current)
+	if err != nil || !sameTaskInstance(instance, review.Task) {
+		return AuditReopenRecord{}, false
+	}
+	if reviewed, err := canonicalPendingReviewWorkspace(workspace); err != nil || reviewed != review.Plan.Workspace {
+		return AuditReopenRecord{}, false
+	}
+	if _, exists, err := ReadAuditReopenRecord(queue, id); err != nil || exists {
+		return AuditReopenRecord{}, false
+	}
+	head := forkspace.GitOut(workspace, "rev-parse", "--verify", "HEAD^{commit}")
+	if !validAuditReopenHead(head) || review.EndHead != head {
+		return AuditReopenRecord{}, false
+	}
+	bindings, ok := rawTaskBindings(workspace, head)
+	if !ok || len(bindings[id]) != 1 || bindings[id][0] != head {
+		return AuditReopenRecord{}, false
+	}
+	reopen, err := captureReviewReopen(workspace, id)
+	if err != nil || reopen.BaselineHead != head || reopen.ReviewedHead != "" || len(reopen.History) != 0 {
+		return AuditReopenRecord{}, false
+	}
+	// EndHead follows HEAD after a writable review, also one the host refused, so HEAD must still be
+	// what the completion was accepted at: the same commit for this task over the same checkout.
+	tree, err := auditCommitTree(workspace, head)
+	if err != nil || review.Accepted == nil || review.Accepted.Subject != reopen.Subject || review.Accepted.Tree != tree {
+		return AuditReopenRecord{}, false
+	}
+	reopen.Interrupted = true
+	if review.ReclosedWithoutCommit {
+		// The interrupted review was judging a re-close that answered this finding with no commit.
+		// The next unchanged re-close is that same answer, so a reviewer repeating the finding still
+		// reaches a person (PrepareReviewReopen) instead of starting the count again.
+		reopen.Finding = review.Finding
+	}
+	return reopen, true
+}
+
+// restoreInterruptedProjection moves the fork's done copy of task id back to in progress and, when
+// the host's records prove it accepted the commit at HEAD (interruptedCompletionReopen), returns
+// the authority it recorded for closing over that commit again. Everything is decided and written
+// under the task's authority lock, taken without waiting, so no lease can start in between and no
+// other lock is ever waited for while it is held.
+//
+// The folder moves first. A stop between the move and the record leaves what every restore left
+// before this authority existed, a task in progress with none, and never an archived task carrying
+// authority nobody used.
+func restoreInterruptedProjection(projection *os.Root, workspace, queue, id string) (*AuditReopenRecord, error) {
+	restore := func() error { return moveProjectedTask(projection, StateDone, StateInProgress, id) }
+	authority, err := lockLeaseAuthorityExclusive(queue, id, false)
+	if err != nil {
+		// No authority file: the host never accepted a completion. A busy one: a controller holds
+		// the task. The host can vouch for nothing either way.
+		return nil, restore()
+	}
+	reopen, granted := interruptedCompletionReopen(workspace, queue, id, authority)
+	if err := restore(); err != nil {
+		return nil, errors.Join(err, unlockLeaseFile(authority))
+	}
+	if !granted {
+		return nil, unlockLeaseFile(authority)
+	}
+	if err := errors.Join(WriteAuditReopenRecord(queue, reopen), unlockLeaseFile(authority)); err != nil {
+		return nil, err
+	}
+	return &reopen, nil
+}

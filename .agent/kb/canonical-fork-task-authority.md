@@ -2,8 +2,8 @@
 name: canonical-fork-task-authority
 description: the project owns one Markdown task; a fork owns only an exact-generation execution projection and reviewed candidate
 subsystem: tasks
-sources: [internal/tasks/identity.go, internal/tasks/landed_fork.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/registry_file.go, internal/tasks/proposal_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/snapshot.go, internal/tasks/channel.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/watch.go, internal/tasks/discard.go, internal/tasks/proposal.go, internal/tasks/audit.go, internal/tasks/lease.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkctl/land.go, internal/forkctl/merge.go, internal/cli/fork_cmd.go, internal/loop/prompts.go, internal/tasks/fork_feedback.go]
-updated: 2026-12-12
+sources: [internal/tasks/identity.go, internal/tasks/landed_fork.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/registry_file.go, internal/tasks/proposal_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/snapshot.go, internal/tasks/channel.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/watch.go, internal/tasks/discard.go, internal/tasks/proposal.go, internal/tasks/audit.go, internal/tasks/lease.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkctl/land.go, internal/forkctl/merge.go, internal/cli/fork_cmd.go, internal/loop/prompts.go, internal/tasks/fork_feedback.go, internal/tasks/interrupted_completion.go]
+updated: 2026-12-13
 ---
 
 The canonical queue is the task database. Fork work never creates a second authority: the host
@@ -204,7 +204,30 @@ log.md where a host lock does not reach. If log.md must never lose a Coop note, 
 Coop only ever adds to it (a hand-back appends what the fork added, a rollback takes out its own
 notes), which needs a spec. Do not make the append re-read until its note is there.
 
+`prepareForkProjection` takes a done projection back to in progress when the run ended before the
+final review gave a verdict. That move alone leaves the task's commit at HEAD with nothing able to
+close over it: a new binding needs a new commit, an outcome is refused for a commit at HEAD, and the
+next loop start drops the review as one that left the archive. So the move grants the review-reopen
+authority a verification-only re-close uses (`restoreInterruptedProjection`,
+internal/tasks/interrupted_completion.go, `AuditReopenRecord.Interrupted`), and only from host
+records: the completion receipt is the one the pending-review record names for this task instance,
+that review is neither reopened nor half-published, no other reopen record exists, the workspace's
+HEAD is the record's `EndHead`, that commit is the task's one binding, and it is the commit the
+completion was accepted at (`PendingReviewRecord.Accepted`, written once by `MarkCompletedForReview`:
+the task's change, author and message, and the checkout's tree, all of which signing keeps).
+`EndHead` alone is not that proof: a writable review pins it to wherever the reviewer left HEAD, also
+when the host then refuses that history (`runReviewVerdict`, internal/loop/review.go). Anything else
+restores with no authority, as before. `EndHead` is empty while a work attempt or a writable reviewer runs
+(`CheckpointPendingReviewEnd`, `OpenPendingReviewRange`), so a kill in that span grants nothing.
+The folder moves before the record is written, under the projection task's authority lock taken
+without waiting; a stop in between is the old state. The loop's own restore of an archive that
+changed during a review (`restoreChangedReviewArchive`) grants nothing: the receipt is already
+invalidated there, and its note sends a person to `coop tasks done`, which a fork-owned task refuses.
+
 ## Changelog
+- 2026-12-13 — a restored done projection whose accepted commit is HEAD gets single-use re-close
+  authority from the receipt and pending-review record; symlink refusals name the way on (task
+  2026-12-13-recover-task-completion-after-a-rejected-project).
 - 2026-12-12 — the fork restart note starts with `cd <project> &&` instead of `COOP_REPO=<project>` (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
 - 2026-12-12 — `coop fork rework` makes and assigns a fork's new task under one held lock (task
   2026-12-09-send-a-person-s-review-comments-to-an-agent-reop).

@@ -109,6 +109,31 @@ type PendingReviewRecord struct {
 	Finding               string                 `json:"finding,omitempty"`
 	ReclosedWithoutCommit bool                   `json:"reclosed_without_commit,omitempty"`
 	TaggedRepair          *AcceptedTaskRepair    `json:"tagged_repair,omitempty"`
+	// Accepted is what HEAD was when the host recorded this completion, set once and never moved.
+	// EndHead is no such proof: a writable review pins it to wherever the reviewer left HEAD, also
+	// when the host then refuses that history.
+	Accepted *PendingReviewAccepted `json:"accepted,omitempty"`
+}
+
+// PendingReviewAccepted names the commit a completion was accepted at by what host signing keeps:
+// the task's own commit by its change, author and message, and the whole checkout by its tree. It
+// is recorded only when that commit, HEAD then, carried the task's trailer.
+type PendingReviewAccepted struct {
+	Subject AuditReopenCommit `json:"subject"`
+	Tree    string            `json:"tree"`
+}
+
+// acceptedAtHead is the PendingReviewAccepted of head for task id, or nil when head does not bind id.
+func acceptedAtHead(repo, head, id string) *PendingReviewAccepted {
+	subject, ok := bindingContent(repo, head)
+	if !ok || subject.TaskID != id || subject.ChangeTree == "" {
+		return nil
+	}
+	tree, err := auditCommitTree(repo, head)
+	if err != nil || !validAuditReopenHead(tree) {
+		return nil
+	}
+	return &PendingReviewAccepted{Subject: subject, Tree: tree}
 }
 
 // PendingReviewPrevious is the active debt displaced by a prepared recompletion. If publication
@@ -658,6 +683,10 @@ func validatePendingReviewRecord(record PendingReviewRecord) error {
 		(record.Reviewed != nil && (record.Reviewed.Commits < 1 || !validAuditReopenHead(record.Reviewed.Digest))) {
 		return errors.New("invalid pending-review commit context")
 	}
+	if accepted := record.Accepted; accepted != nil && (accepted.Subject.TaskID != record.Task.Ref.ID ||
+		accepted.Subject.ChangeTree == "" || !validAuditReopenHead(accepted.Tree)) {
+		return errors.New("invalid pending-review accepted commit")
+	}
 	switch record.Phase {
 	case PendingReviewSignoff, PendingReviewVerify, PendingReviewReopened:
 	default:
@@ -834,13 +863,14 @@ func dropDepartedPendingReview(root string, expected PendingReviewRecord) error 
 		return err
 	}
 	note := "final review could not resume: this task left 99_done/ before its review finished, without host review authority, so Coop dropped that review"
+	recovery := droppedReviewRecovery(expected.Plan.Workspace, id)
 	if current.State == StateInProgress {
 		err := releaseUnderAuthority(root, current, func(TaskOwnerRecord, bool) error { return errTaskClaimedByOther })
 		switch {
 		case err == nil:
 			dir := filepath.Join(root, StateTodo, id)
 			return errors.Join(
-				AppendTaskLogStrict(dir, note+" and returned the task to todo to be worked and reviewed again"),
+				AppendTaskLogStrict(dir, note+" and returned the task to todo to be worked and reviewed again"+recovery),
 				NormalizeTaskState(id, dir, "returned to todo — its final review could not resume", "verify the work against the acceptance criteria and complete it again", "—", "—"),
 			)
 		case errors.Is(err, errTaskClaimedByOther), errors.Is(err, ErrTaskSandboxOwned), errors.Is(err, ErrTaskLeased), errors.Is(err, errTaskChangedBeforeRelease):
@@ -854,7 +884,20 @@ func dropDepartedPendingReview(root string, expected PendingReviewRecord) error 
 			return err
 		}
 	}
-	return AppendTaskLogStrict(current.Dir, note)
+	return AppendTaskLogStrict(current.Dir, note+recovery)
+}
+
+// droppedReviewRecovery ends the log note of a dropped review by saying that no reviewer found
+// anything and which recovery applies. A worker read the bare note as a review that reopened its
+// task, looked for a finding nobody had reported, and stopped for a person (2026-12-13). repo is
+// the workspace the review's plan recorded. The cases it names are the resume preamble's (resumeLine).
+func droppedReviewRecovery(repo, id string) string {
+	const noFinding = ". No reviewer reported a problem with this task: this is not a review finding"
+	if len(CommitsForTask(repo, "", id)) == 0 {
+		return noFinding + ". Verify the work and complete the task again"
+	}
+	return noFinding + ". Its commit is still in history, so the next worker follows case (a) of its resume instructions, " +
+		"a completion that was interrupted, and not case (b), a review that reopened it"
 }
 
 // retireDepartedPendingReview removes the record of a subject that is still outside the archive
@@ -954,7 +997,7 @@ func (l *TaskLease) MarkCompletedForReview(repo string, task Item, plan PendingR
 	record := PendingReviewRecord{
 		Version: pendingReviewVersion, Plan: subject.Plan, Task: instance, Fingerprint: fingerprint, Base: base, EndHead: head,
 		Phase: PendingReviewSignoff, Prepared: true, UpdatedAt: time.Now().UTC(),
-		TaggedRepair: subject.TaggedRepair,
+		TaggedRepair: subject.TaggedRepair, Accepted: acceptedAtHead(repo, head, task.ID),
 	}
 	if l.Reopen != nil {
 		record.Finding = l.Reopen.Finding
@@ -1581,6 +1624,7 @@ func carryAuditReopen(repo, root, id, oldHead string, rework map[AuditReopenComm
 		}
 	}
 	current.Generation, current.Answered, current.Feedback = record.Generation, record.Answered, record.Feedback
+	current.Interrupted = record.Interrupted
 	current.Finding, current.DisputedReceipt, current.Repaired = record.Finding, record.DisputedReceipt, record.Repaired
 	for _, commit := range current.History[len(record.History):] {
 		if commit.TaskID == "" {

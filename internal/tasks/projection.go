@@ -143,6 +143,17 @@ func copyProjectionRootFile(srcRoot, dstRoot *os.Root, srcRel, dstRel string, be
 	return errors.Join(copyErr, out.Sync(), out.Close())
 }
 
+// TaskFolderLinksRule is the one sentence that tells an agent where link-heavy scratch goes. The
+// work prompt, the tasks_get description, AGENTS.md and the task README all carry it word for word.
+const TaskFolderLinksRule = "A task folder cannot hold symbolic links: create virtual environments, node_modules and similar link-heavy trees under /tmp, not the task's tmp/."
+
+// projectionSymlinkError refuses a symbolic link in a fork's copy of a task folder, which a box
+// writes, and says the way on: a virtual environment under the task's tmp/ stopped a fork here with
+// nothing but the link's name (2026-12-13).
+func projectionSymlinkError(name string) error {
+	return fmt.Errorf("task projection contains symlink %q: a task folder cannot hold symbolic links; move it outside the task folder (for example /tmp), then run the fork again", name)
+}
+
 // walkOpenedProjectionRoot keeps an open handle for every directory while descending. Unlike a
 // pathname walk, an agent cannot swap a checked parent for a symlink between lstat and the child
 // read: each child is resolved relative to the already-open parent inode.
@@ -177,7 +188,7 @@ func walkOpenedProjectionRoot(root *os.Root, visit func(string, *os.Root, string
 				return err
 			}
 			if info.Mode()&os.ModeSymlink != 0 {
-				return fmt.Errorf("task projection contains symlink %q", filepath.Join(prefix, name))
+				return projectionSymlinkError(filepath.Join(prefix, name))
 			}
 			rel := name
 			if prefix != "" {
@@ -312,7 +323,7 @@ func copyOpenedProjectionEntries(srcRoot, dstRoot *os.Root) error {
 				return err
 			}
 			if info.Mode()&os.ModeSymlink != 0 {
-				return fmt.Errorf("task projection contains symlink %q", name)
+				return projectionSymlinkError(name)
 			}
 			if info.IsDir() {
 				if err := dst.Mkdir(name, 0o755); err != nil {
@@ -1022,7 +1033,8 @@ func prepareForkProjection(authorityRepo, root, id string, expected ForkTaskOwne
 	}
 	// The next projection lease clears the old completion receipt under the same global authority
 	// flock. Avoid reopening a sandbox-controlled pathname here merely to clear it early.
-	if err := moveProjectedTask(projection, StateDone, StateInProgress, id); err != nil {
+	reopen, err := restoreInterruptedProjection(projection, forkspace.Workspace(authorityRepo, expected.Fork.Name), queue, id)
+	if err != nil {
 		return fmt.Errorf("restore interrupted projected completion: %w", err)
 	}
 	restored, err := openProjectedTask(projection, StateInProgress, id)
@@ -1030,6 +1042,17 @@ func prepareForkProjection(authorityRepo, root, id string, expected ForkTaskOwne
 		return err
 	}
 	defer restored.Close()
+	if reopen != nil {
+		// state.md is the worker's own file and proves nothing: the lease reads the record.
+		return normalizeTaskStateRoot(
+			id,
+			restored,
+			"in progress — completion signoff interrupted",
+			"verify the accepted commit, then call tasks_complete without outcome and with no new commit",
+			"Coop accepted this task's commit, then stopped before its final review gave a verdict",
+			"never amend the accepted commit; projected done is not canonical completion until exact fork landing",
+		)
+	}
 	return normalizeTaskStateRoot(
 		id,
 		restored,
@@ -1089,7 +1112,7 @@ func syncProjectionTree(src, dst, shown string, completed bool) error {
 			return err
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("task projection contains symlink %q", from)
+			return projectionSymlinkError(from)
 		}
 		if info.IsDir() {
 			if err := syncProjectionDirectory(from, to); err != nil {
@@ -1343,7 +1366,7 @@ func syncProjectionDirectory(src, dst string) error {
 			return err
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("task projection contains symlink %q", from)
+			return projectionSymlinkError(from)
 		}
 		if info.IsDir() {
 			if err := syncProjectionDirectory(from, to); err != nil {

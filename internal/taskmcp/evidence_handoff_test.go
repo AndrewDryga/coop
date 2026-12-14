@@ -10,6 +10,20 @@ import (
 	"github.com/AndrewDryga/coop/internal/tasks"
 )
 
+// tasks_get is where an agent learns its task folder's tmp/ path, so that is where it is told what
+// the folder cannot hold, in the words the work prompt and the docs use.
+func TestTasksGetSaysWhereLinkHeavyScratchGoes(t *testing.T) {
+	for _, tool := range toolTable {
+		if tool.name == "tasks_get" {
+			if !strings.HasSuffix(tool.description, "tmp/ and artifacts/. "+tasks.TaskFolderLinksRule) {
+				t.Fatalf("tasks_get description = %q", tool.description)
+			}
+			return
+		}
+	}
+	t.Fatal("tasks_get is not in the tool table")
+}
+
 func TestCompletionEvidenceHandoff(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "noglobal"))
 	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))

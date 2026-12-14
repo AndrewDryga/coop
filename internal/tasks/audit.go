@@ -1110,6 +1110,10 @@ func ReopenedClaimNote(root, id string) string {
 	if record.TaggedRepair != nil {
 		return "A person's unblock accepted this task's original commit and tagged repair. Verify the finding and close it without another commit if the repair resolves it; any further fix must be one commit without a Coop-Task trailer. The final review still checks both accepted commits."
 	}
+	if record.Interrupted {
+		return "Coop accepted this task's commit and was interrupted before its final review gave a verdict: verify it and " +
+			"close the task again without a new commit, or commit a real fix as one commit without a Coop-Task trailer." + stuck
+	}
 	if record.Feedback != "" {
 		return "A person reopened this task with feedback, in task.md's " + FeedbackHeading + " section: commit its fix as one " +
 			"commit without a Coop-Task trailer, naming the task in the message body, or close it again without a commit " +
@@ -4618,9 +4622,22 @@ func answeredResumeLine(id string) string {
 		"Never amend, rebase, squash, or fold the bound commit or any later one."
 }
 
+// interruptedResumeLine is the informed-resume preamble when the lease's authority came from the
+// host taking back a completion it had accepted (interruptedCompletionReopen). No review found
+// anything, so it names no finding, and commit is the accepted one from the host's record. The
+// work prompt's rework rules still apply to a problem the check turns up.
+func interruptedResumeLine(id, commit string) string {
+	return "Task " + id + ": Coop accepted this task's commit " + shortCommit(commit) + " and was interrupted before handing it back. " +
+		"Verify it, then call tasks_complete without outcome and with no new commit; never amend it. " +
+		"This is NOT crash recovery and no review reported a finding: add no Coop-Recovery trailer and no receipt-only commit. " +
+		"Only if your verification finds a real problem, fix it in exactly one new commit WITHOUT a Coop-Task or Coop-Recovery trailer on top of the current HEAD. " +
+		"The final review then runs again on the result."
+}
+
 // ResumePrefixFor builds the informed-resume preamble for the assigned task. A lease carrying the
-// host's audit-reopen authority selects the audit-rework preamble regardless of commit presence, or
-// the answered-block one when a person's unblock granted it; otherwise the Coop-Task trailer already
+// host's audit-reopen authority selects the audit-rework preamble regardless of commit presence, the
+// answered-block one when a person's unblock granted it, or the interrupted one when the host took
+// back a completion it had accepted; otherwise the Coop-Task trailer already
 // in history selects the crash/reopen disambiguation line. With neither, an interrupted attempt may
 // still have left UNCOMMITTED work behind, so that case gets its own line. Empty only for a
 // genuinely untouched resume.
@@ -4630,6 +4647,11 @@ func ResumePrefixFor(repo, id, state string, reopen *AuditReopenRecord) string {
 	}
 	if reopen != nil && reopen.Feedback != "" {
 		return feedbackResumeLine(id)
+	}
+	// Only while the record still names the accepted commit alone: once a rejected attempt or a
+	// person's unblock moved it, the ordinary rework preamble is the true one.
+	if reopen != nil && reopen.Interrupted && reopen.TaggedRepair == nil && reopen.ReviewedHead == "" && len(reopen.History) == 0 {
+		return interruptedResumeLine(id, reopen.BaselineHead)
 	}
 	if reopen != nil {
 		return auditResumeLine(id)

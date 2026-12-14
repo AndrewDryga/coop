@@ -73,6 +73,37 @@ func TestSyncProjectionTreeRefusesBeforeWriting(t *testing.T) {
 	}
 }
 
+// A symbolic link in the fork's copy is refused wherever the sync meets it, at the top level before
+// anything is written and below it too, and the refusal says where such a tree belongs. A worker's
+// virtual environment in the task's tmp/ stopped a fork with only the link's name (2026-12-13).
+func TestSyncProjectionTreeRefusesASymbolicLinkWithTheWayOn(t *testing.T) {
+	const wayOn = "a task folder cannot hold symbolic links; move it outside the task folder (for example /tmp), then run the fork again"
+	shown := filepath.Join("/fork", "tasks", StateInProgress, "task")
+	for name, link := range map[string]string{
+		"at the top level": "spec.md",
+		"below tmp/":       filepath.Join("tmp", "venv", "bin", "python"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			src, dst := t.TempDir(), t.TempDir()
+			path := filepath.Join(src, link)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("/usr/bin/python3", path); err != nil {
+				t.Fatal(err)
+			}
+			err := syncProjectionTree(src, dst, shown, false)
+			if err == nil || !strings.Contains(err.Error(), "contains symlink") || !strings.Contains(err.Error(), filepath.Base(link)) ||
+				!strings.Contains(err.Error(), wayOn) {
+				t.Fatalf("syncProjectionTree = %v, want the link refused by name with the way on", err)
+			}
+			if _, err := os.Lstat(filepath.Join(dst, link)); err == nil {
+				t.Fatal("the refused link was copied into the canonical folder")
+			}
+		})
+	}
+}
+
 // A person's note reaches only the project's log.md while a fork holds the task: here an answer
 // changed in coop tasks decisions -i after the unblock. The fork's hand-back copied the fork's log
 // over the project's and dropped the note.

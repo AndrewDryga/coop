@@ -75,6 +75,10 @@ type AuditReopenRecord struct {
 	// SHA-256 of the feedback round it recorded (taskFeedbackRecord). The prompt quotes that round
 	// from the host registry, never from task.md, which a box can edit.
 	Feedback string `json:"feedback,omitempty"`
+	// Interrupted marks authority the host granted when it took back a completion it had accepted
+	// and whose final review gave no verdict (interruptedCompletionReopen), rather than a review's
+	// reopen: no finding exists, and the commit it names is the one the host accepted.
+	Interrupted bool `json:"interrupted,omitempty"`
 	// TaggedRepair is the exact pair a person's unblock accepted, never inferred from trailers.
 	TaggedRepair *AcceptedTaskRepair `json:"tagged_repair,omitempty"`
 }
@@ -580,6 +584,9 @@ func validateAuditReopenRecord(record AuditReopenRecord, id string) error {
 	if record.Feedback != "" && (record.Answered || !validFeedbackDigest(record.Feedback)) {
 		return errors.New("invalid audit reopen feedback")
 	}
+	if record.Interrupted && (record.Answered || record.Feedback != "") {
+		return errors.New("invalid interrupted-completion authority")
+	}
 	if record.DisputedReceipt != "" && (record.Finding == "" || !durableIdentityRE.MatchString(record.DisputedReceipt)) {
 		return errors.New("invalid audit dispute receipt")
 	}
@@ -625,7 +632,7 @@ func AuditReopenRecordsEqual(a, b AuditReopenRecord) bool {
 		a.BaselineHead == b.BaselineHead && a.ReviewedHead == b.ReviewedHead && a.Subject == b.Subject &&
 		slices.Equal(a.History, b.History) && a.UnblockPending == b.UnblockPending &&
 		a.Finding == b.Finding && a.DisputedReceipt == b.DisputedReceipt && a.Repaired == b.Repaired &&
-		a.Answered == b.Answered && a.Feedback == b.Feedback && acceptedTaskRepairsEqual(a.TaggedRepair, b.TaggedRepair)
+		a.Answered == b.Answered && a.Feedback == b.Feedback && a.Interrupted == b.Interrupted && acceptedTaskRepairsEqual(a.TaggedRepair, b.TaggedRepair)
 }
 
 func ReadAuditReopenRecord(root, id string) (AuditReopenRecord, bool, error) {
