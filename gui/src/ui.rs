@@ -11349,9 +11349,10 @@ impl Render for Shell {
             })
             // On Review the line between the list and what is open runs to the top of the window,
             // as the side panels of Tasks and Network do, instead of starting under the title.
-            .when(self.page == Page::Review && !onboarding && !views::review::wide(self, w), |d| {
-                d.child(div().absolute().top_0().left(px(RAIL + views::review::LIST_W - 1.)).w(px(1.)).h(px(72.)).bg(theme::rule()))
-            })
+            .when(
+                self.page == Page::Review && !onboarding && !views::review::wide(self, w) && views::review::has_list(w, &self.scope),
+                |d| d.child(div().absolute().top_0().left(px(RAIL + views::review::LIST_W - 1.)).w(px(1.)).h(px(72.)).bg(theme::rule())),
+            )
             // A window too narrow for the page and a side panel shows the panel alone: the page
             // dims behind it, a press there closes the panel, and Tab stays in the panel.
             .when(self.net_modal.get() && !onboarding, |d| {

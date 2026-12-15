@@ -3392,6 +3392,26 @@ pub const LIST_W: f32 = 396.0;
 /// How many of a branch's unpushed commits the list shows before "Show more".
 const BRANCH_ROWS: usize = 6;
 
+/// A branch with commits its upstream lacks, listed under "Not pushed".
+fn unpushed(p: &Project) -> Option<&Branch> {
+    p.branch.as_ref().filter(|b| !b.ahead.is_empty() && !b.upstream.is_empty())
+}
+
+/// A repository's git worktree, listed when the repository is on the list too.
+fn listed_worktree(w: &World, p: &Project) -> bool {
+    !p.worktree_of.is_empty() && p.branch.is_some() && w.projects.iter().any(|m| m.path == p.worktree_of)
+}
+
+/// Whether the scope has anything to land. Without it Review shows its empty state and no list,
+/// so the window's header draws no line at the list's edge either.
+pub fn has_list(w: &World, scope: &Scope) -> bool {
+    w.projects
+        .iter()
+        .filter(|p| scope.has_project(&p.name))
+        .any(|p| !p.forks.is_empty() || unpushed(p).is_some() || listed_worktree(w, p))
+        || !shipped_list(w, scope).0.is_empty()
+}
+
 pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoElement {
     let projects: Vec<&Project> = w.projects.iter().filter(|p| shell.scope.has_project(&p.name)).collect();
     let (commits, older) = shipped_list(w, &shell.scope);
@@ -3406,15 +3426,9 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         "Running" => 4,
         _ => 5,
     });
-    let branches: Vec<(&Project, &Branch)> =
-        projects.iter().filter_map(|p| p.branch.as_ref().filter(|b| !b.ahead.is_empty() && !b.upstream.is_empty()).map(|b| (*p, b))).collect();
-    // A repository's git worktrees, when the repository is on the list too.
-    let worktrees: Vec<&Project> = projects
-        .iter()
-        .copied()
-        .filter(|p| !p.worktree_of.is_empty() && p.branch.is_some() && w.projects.iter().any(|m| m.path == p.worktree_of))
-        .collect();
-    if forks.is_empty() && branches.is_empty() && commits.is_empty() && worktrees.is_empty() {
+    let branches: Vec<(&Project, &Branch)> = projects.iter().filter_map(|p| unpushed(p).map(|b| (*p, b))).collect();
+    let worktrees: Vec<&Project> = projects.iter().copied().filter(|p| listed_worktree(w, p)).collect();
+    if !has_list(w, &shell.scope) {
         return blank("Nothing to land here yet", "").into_any_element();
     }
 
@@ -4001,6 +4015,21 @@ mod shipped_tests {
         let w = world(Vec::new(), vec![Project { name: "api".into(), branch: Some(branch), ..Default::default() }]);
         let (list, _) = shipped_list(&w, &Scope::default());
         assert!(list.iter().all(|c| c.sha != "a1"));
+    }
+
+    /// Review draws its list, and the header its edge, only when the scope has something to land.
+    #[test]
+    fn a_scope_with_nothing_to_land_has_no_list() {
+        let project = |name: &str, forks: Vec<Fork>| Project { name: name.into(), forks, ..Default::default() };
+        let fork = Fork { name: "fix".into(), ..Default::default() };
+        let w = World { projects: vec![project("empty", Vec::new()), project("api", vec![fork])], ..Default::default() };
+        let empty = Scope { project: Some("empty".into()), ..Default::default() };
+        assert!(!has_list(&w, &empty));
+        assert!(has_list(&w, &Scope { project: Some("api".into()), ..Default::default() }), "one fork");
+        assert!(has_list(&w, &Scope::default()));
+
+        let w = World { history: vec![commit("empty", "e1", 1, "")], ..w };
+        assert!(has_list(&w, &empty), "a shipped commit");
     }
 }
 
