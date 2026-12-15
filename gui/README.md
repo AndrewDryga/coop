@@ -408,7 +408,13 @@ notification. Items already waiting when the window opens do not.
 
 Use the arrow keys to move through a field, Shift to extend a selection, Option with
 Left or Right to move by word, and Command with Left or Right to reach a line boundary.
-In message fields, Return sends and Shift-Return inserts a line. Select text in messages
+In message fields, Return sends and Shift-Return inserts a line. While an agent answers, Return
+or the clock button queues the message above the message box, and the square button stops the
+agent. Each queued message goes to its own conversation after the answer before it, one at a time,
+whatever page is open. Press one to edit it or × to remove it. After Stop, a failed answer, an
+agent that ended or a file that is gone, the queue waits until you press **Send next**, and Return
+adds behind it. Queued messages are saved with the drafts and wait for **Send next** after a
+restart; they go when their task, fork or project does. Select text in messages
 and logs to copy it. A drag that selects text over a link leaves the link closed.
 Scrolling up or selecting log text pauses the view while new lines arrive. **Jump to
 latest** shows how many complete lines arrived and resumes following the output.
@@ -484,6 +490,9 @@ and checks coop then has nothing left to write. Give it a scratch folder and thr
 `--land commit:<project>/<text>` opens the project's newest commit whose subject holds the text.
 `--comment <row>:<text>` puts a comment on a row of the open diff, and `--compose <row>` opens
 the comment field on one.
+In `COOP_GUI_TASKS`, `queue=|<text>|<text>` sends each text in the open task while its agent
+works (after `thread=working`; an empty one sends what is typed), `queue-stop` presses Stop and
+`queue-edit=<n>` opens a queued message for editing.
 `COOP_GUI_DIFF=<file>` shows that file's diff, for example `git show` output, in place of every
 simulated one.
 `COOP_GUI_GROW` gives the simulation more than it has, for a picture of a crowded page: a comma
@@ -503,6 +512,7 @@ and `picker=<dir>` opens the screenshot viewer on that folder's pictures, choosi
 | `src/controls.rs` | Buttons, keyboard focus, menus, filters and side panels |
 | `src/input.rs` | Editing, selection, clipboard, links and selectable output |
 | `src/files.rs` | Project attachments and replacing saved files |
+| `src/queue.rs` | Messages queued while an agent answers, by conversation |
 | `src/setup.rs` | Asking coop for a project's setup plan, readiness and apply |
 | `src/onboard.rs` | The welcome page's and the setup page's state and actions |
 | `src/shelltool.rs` | The optional `coop` link for a terminal |

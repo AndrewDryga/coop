@@ -317,6 +317,8 @@ pub struct Thread {
     ready: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The id of the prompt the agent is answering.
     turn: Mutex<Option<i64>>,
+    /// Why the last answer did not finish: it was stopped or failed.
+    cut: Mutex<Option<String>>,
     /// The checkout as it was when the prompt went out.
     before: Mutex<Option<String>>,
     briefed: AtomicBool,
@@ -598,6 +600,7 @@ impl Thread {
             pending: Mutex::new(None),
             ready: Mutex::new(None),
             turn: Mutex::new(None),
+            cut: Mutex::new(None),
             before: Mutex::new(None),
             briefed: AtomicBool::new(false),
             told: std::sync::atomic::AtomicU64::new(told),
@@ -685,6 +688,11 @@ impl Thread {
 
     pub fn state(&self) -> State {
         locked(&self.state).clone()
+    }
+
+    /// Why the last answer did not finish, when it was stopped or failed.
+    pub fn cut(&self) -> Option<String> {
+        locked(&self.cut).clone()
     }
 
     pub fn busy(&self) -> bool {
@@ -899,6 +907,7 @@ impl Thread {
             self.push(Item::Coop(format!("{who} answers from here.")));
         }
         *locked(&self.decision) = None;
+        *locked(&self.cut) = None;
         self.settled.store(locked(&self.items).len(), Ordering::Relaxed);
         self.push(shown);
         *locked(&self.asked) = std::time::Instant::now();
@@ -1179,6 +1188,8 @@ impl Thread {
                 }
                 (None, Some(id)) if *locked(&self.turn) == Some(id) => {
                     *locked(&self.turn) = None;
+                    let cancelled = v.pointer("/result/stopReason").and_then(Value::as_str) == Some("cancelled");
+                    *locked(&self.cut) = error.clone().or_else(|| cancelled.then(|| "The agent was stopped".to_string()));
                     if let Some(why) = error {
                         self.push(Item::Note(why));
                     }

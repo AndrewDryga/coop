@@ -4750,7 +4750,8 @@ fn composer(shell: &Shell, thread: Option<&std::sync::Arc<crate::acp::Thread>>, 
 }
 
 fn composer_box(shell: &Shell, thread: Option<&std::sync::Arc<crate::acp::Thread>>, typed: bool, cx: &mut Context<Shell>) -> Div {
-    message_box(
+    let line = shell.task.clone().and_then(|(project, id)| queued(shell, crate::queue::To::Task(project, id), cx));
+    let card = message_box(
         shell.thread_input.clone(),
         None,
         thread.is_some_and(|t| t.busy()),
@@ -4758,12 +4759,85 @@ fn composer_box(shell: &Shell, thread: Option<&std::sync::Arc<crate::acp::Thread
         "Type a message first.",
         cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.send_thread(cx)),
         cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.stop_thread(cx)),
+    );
+    div().children(line).child(card)
+}
+
+/// The messages queued in a conversation, oldest first, over its message box. A press on one
+/// rewrites it where it stands; × removes it. A paused line says why, with a way to go on.
+pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> Option<Div> {
+    let line = shell.queues.line(&to)?;
+    let editing = shell.queues.editing.as_ref().filter(|(at, _)| *at == to).map(|(_, i)| *i);
+    let small = |id: (&'static str, usize)| {
+        remover(id).size(px(20.)).flex_none().flex().items_center().justify_center().rounded(px(5.)).hover(|s| s.bg(theme::white(0.10)))
+    };
+    let rows = line.items.iter().enumerate().map(|(i, message)| {
+        let (id, key) = (message.id, message.id as usize);
+        let open = editing == Some(id);
+        let (edit, drop, press) = (to.clone(), to.clone(), to.clone());
+        action_if(("queued-row", key), !open)
+            .when(!open, |d| {
+                d.cursor_text()
+                    .hover(|s| s.bg(theme::white(0.03)))
+                    .on_click(cx.listener(move |this, _, window, cx| this.edit_queued(press.clone(), id, window, cx)))
+            })
+            .when(open, |d| d.bg(theme::white(0.05)).on_mouse_down_out(cx.listener(|this, _, _, cx| this.end_queue_edit(true, cx))))
+            .px(px(10.))
+            .py(px(6.))
+            .flex()
+            .items_start()
+            .gap(px(9.))
+            .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
+            .child(div().mt(px(3.)).flex_none().child(icon("clock", 13., theme::muted())))
+            .child(if open {
+                div().flex_1().min_w_0().child(shell.queue_edit.clone())
+            } else {
+                let text = div().flex_1().min_w_0().text_size(px(13.)).line_height(px(19.)).text_color(theme::body());
+                text.line_clamp(3).child(message.text.clone())
+            })
+            .when(!open, |d| {
+                d.child(
+                    small(("queued-edit", key))
+                        .tooltip(tip("Edit this message"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.edit_queued(edit.clone(), id, window, cx)
+                        }))
+                        .child(icon("pencil", 11., theme::muted())),
+                )
+            })
+            .child(
+                small(("queued-drop", key))
+                    .tooltip(tip("Remove from the queue"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.remove_queued(drop.clone(), id, cx)
+                    }))
+                    .child(icon("x", 11., theme::muted())),
+            )
+    });
+    let paused = line.paused.clone().map(|why| {
+        let resume = to.clone();
+        notice(Tone::Warn, "Queued messages are paused", why).items_center().child(
+            button("queued-resume", "Send next", false).on_click(cx.listener(move |this, _, _, cx| this.resume_queue(resume.clone(), cx))),
+        )
+    });
+    Some(
+        div()
+            .mb(px(8.))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .children(paused)
+            .child(
+                div().rounded(px(10.)).border_1().border_color(theme::white(0.10)).bg(theme::white(0.02)).flex().flex_col().children(rows),
+            ),
     )
 }
 
 /// One card for writing to an agent: the message on top, and under it what the place adds
 /// (such as which agent answers) and the button that sends. Return sends too. While the agent
-/// works the button stops it.
+/// works the button queues the message for after its answer, and a second button stops it.
 pub fn message_box(
     input: gpui::Entity<crate::input::TextInput>,
     tools: Option<Div>,
@@ -4775,12 +4849,24 @@ pub fn message_box(
 ) -> Div {
     let round = |id: &'static str| compose_action(id, busy || ready);
     let act = if busy {
-        round("message-stop")
+        // While the agent works, a message waits in the queue for its answer; Stop stays apart.
+        let queue = if ready {
+            compose_action("message-queue", true)
+                .bg(theme::amber())
+                .hover(|s| s.bg(theme::amber_hover()))
+                .child(icon("clock", 15., theme::on_accent()))
+                .tooltip(tip("Queue, sent after this answer  ⏎"))
+                .on_click(send)
+        } else {
+            compose_action("message-queue", false).bg(theme::white(0.06)).child(icon("clock", 15., theme::muted())).tooltip(tip(why))
+        };
+        let stop = round("message-stop")
             .bg(theme::white(0.10))
             .hover(|s| s.bg(theme::white(0.16)))
             .child(div().size(px(9.)).rounded(px(2.)).bg(theme::text()))
             .tooltip(tip("Stop the agent"))
-            .on_click(stop)
+            .on_click(stop);
+        div().flex().gap(px(6.)).child(queue).child(stop).into_any_element()
     } else if ready {
         round("message-send")
             .bg(theme::amber())
@@ -4788,8 +4874,9 @@ pub fn message_box(
             .child(icon("up", 15., theme::on_accent()))
             .tooltip(tip("Send  ⏎"))
             .on_click(send)
+            .into_any_element()
     } else {
-        round("message-send").bg(theme::white(0.06)).child(icon("up", 15., theme::muted())).tooltip(tip(why))
+        round("message-send").bg(theme::white(0.06)).child(icon("up", 15., theme::muted())).tooltip(tip(why)).into_any_element()
     };
     compose_card(input, tools, act, 12.)
 }
@@ -4798,7 +4885,7 @@ fn compose_action(id: &'static str, enabled: bool) -> gpui::Stateful<Div> {
     action_if(id, enabled).size(px(28.)).flex().flex_none().items_center().justify_center().rounded(px(8.))
 }
 
-fn compose_card(input: gpui::Entity<crate::input::TextInput>, tools: Option<Div>, act: gpui::Stateful<Div>, bottom: f32) -> Div {
+fn compose_card(input: gpui::Entity<crate::input::TextInput>, tools: Option<Div>, act: impl IntoElement, bottom: f32) -> Div {
     let focus = input.clone();
     div()
         .rounded(px(12.))

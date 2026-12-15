@@ -2285,6 +2285,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, _asked: 
                     }),
             )
         })
+        .children(super::tasks::queued(shell, crate::queue::To::Fork(project.name.clone(), f.name.clone()), cx))
         .child(super::tasks::message_box(
             shell.fork_input.clone(),
             None,

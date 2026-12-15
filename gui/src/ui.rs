@@ -608,6 +608,9 @@ pub struct Shell {
     /// The saved subtask being rewritten in its row, and the field it is rewritten in.
     pub subtask_editing: Option<usize>,
     pub subtask_edit: gpui::Entity<crate::input::TextInput>,
+    /// Messages written while an agent works, by conversation, and the field one is rewritten in.
+    pub queues: crate::queue::Queues,
+    pub queue_edit: gpui::Entity<crate::input::TextInput>,
     /// The add-a-subtask field takes the keyboard on the next frame.
     focus_subtask: bool,
     pub create_labels: Vec<String>,
@@ -1060,12 +1063,14 @@ impl Shell {
                     this.open_listed(cx);
                     this.sync_console(cx);
                     this.sync_thread(cx);
+                    this.deliver_queued(cx);
                     this.sync_investigations(cx);
                     this.ticks += 1;
                     if std::time::Instant::now() >= next_sync {
                         next_sync = std::time::Instant::now() + Duration::from_secs(1);
                         this.keep_state(cx);
                         this.forget_threads(cx);
+                        this.sweep_queues();
                         this.forget_check_runs();
                         this.notify_new_needs(cx);
                         this.refresh_review(cx);
@@ -1185,6 +1190,15 @@ impl Shell {
         cx.subscribe(&subtask_edit, |this: &mut Shell, _, nudge: &crate::input::Nudge, cx| {
             if *nudge == crate::input::Nudge::Escape {
                 this.end_subtask_edit(cx);
+            }
+        })
+        .detach();
+        // A queued message is rewritten where it stands: Return keeps the change, Escape drops it.
+        let queue_edit = cx.new(|cx| crate::input::TextInput::new("Queued message", cx).area().sends().bare().low().chips());
+        cx.subscribe(&queue_edit, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.end_queue_edit(true, cx)).detach();
+        cx.subscribe(&queue_edit, |this: &mut Shell, _, nudge: &crate::input::Nudge, cx| {
+            if *nudge == crate::input::Nudge::Escape {
+                this.end_queue_edit(false, cx);
             }
         })
         .detach();
@@ -1325,6 +1339,8 @@ impl Shell {
             create_subtasks: Vec::new(),
             subtask_editing: None,
             subtask_edit,
+            queues: Default::default(),
+            queue_edit,
             focus_subtask: false,
             create_labels: Vec::new(),
             create_files: Vec::new(),
@@ -2132,7 +2148,26 @@ impl Shell {
                 serde_json::json!({"project": i.project, "path": i.path, "to_queue": i.to_queue, "notes": i.notes, "replied": replied, "talk": i.talk})
             })
             .collect();
-        serde_json::to_string_pretty(&serde_json::json!({"drafts": drafts, "tasks": tasks, "comments": comments, "investigations": investigations, "rounds": self.review_rounds.iter().map(|((project, fork), at)| serde_json::json!({"project": project, "fork": fork, "at": at})).collect::<Vec<_>>()})).unwrap_or_default()
+        // Messages queued while an agent worked; they wait for a press after a restart.
+        let mut queued: Vec<serde_json::Value> = self
+            .queues
+            .lines()
+            .map(|(to, line)| {
+                let items: Vec<serde_json::Value> =
+                    line.items.iter().map(|m| serde_json::json!({"text": m.text, "files": m.files, "dir": m.dir})).collect();
+                serde_json::json!({"at": to.key(), "items": items})
+            })
+            .collect();
+        queued.sort_by_key(|q| q["at"].as_str().unwrap_or("").to_string());
+        let rounds: Vec<serde_json::Value> = self
+            .review_rounds
+            .iter()
+            .map(|((project, fork), at)| serde_json::json!({"project": project, "fork": fork, "at": at}))
+            .collect();
+        serde_json::to_string_pretty(&serde_json::json!({
+            "drafts": drafts, "queued": queued, "tasks": tasks, "comments": comments, "investigations": investigations, "rounds": rounds,
+        }))
+        .unwrap_or_default()
     }
 
     /// Reads the drafts file back: the message boxes' unsent text and the unsent fork comments.
@@ -2154,6 +2189,25 @@ impl Shell {
                 .filter_map(|f| Some((f.get(0)?.as_str()?.to_string(), f.get(1)?.as_str()?.to_string())))
                 .collect();
             self.drafts.insert(at.to_string(), (said.to_string(), files));
+        }
+        for q in kept["queued"].as_array().into_iter().flatten() {
+            let Some(to) = q["at"].as_str().and_then(crate::queue::To::from_key) else { continue };
+            // Reading the same file again adds nothing.
+            if self.queues.waits(&to) {
+                continue;
+            }
+            for m in q["items"].as_array().into_iter().flatten() {
+                let Some(text) = m["text"].as_str() else { continue };
+                let files = m["files"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|f| Some((f.get(0)?.as_str()?.to_string(), f.get(1)?.as_str()?.to_string())))
+                    .collect();
+                let dir = m["dir"].as_str().unwrap_or_default().to_string();
+                self.queues.add(to.clone(), crate::queue::Queued { id: 0, text: text.to_string(), files, dir });
+            }
+            self.queues.pause(&to, "Queued before the window closed");
         }
         let strings = |v: &serde_json::Value| -> Vec<String> { v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect() };
         let start = std::time::Instant::now();
@@ -4342,19 +4396,7 @@ impl Shell {
             return true;
         }
         let dir = self.message_folder(to).map(|f| f.0).unwrap_or_default();
-        for (name, path) in files {
-            let tag = format!("[@{name}]");
-            if !text.contains(&tag) {
-                continue;
-            }
-            let file = std::path::Path::new(path);
-            if self.mode == Mode::Live && !crate::files::available(&dir, file) {
-                return false;
-            }
-            let at = path.strip_prefix(&format!("{dir}/")).unwrap_or(path);
-            *text = text.replace(&tag, &format!("{tag}({at})"));
-        }
-        true
+        link_tags(text, &dir, files, self.mode == Mode::Live).is_ok()
     }
 
     pub fn attach_files(&mut self, paths: Vec<std::path::PathBuf>, to: u8, cx: &mut Context<Self>) {
@@ -4429,6 +4471,9 @@ impl Shell {
     pub fn send_thread(&mut self, cx: &mut Context<Self>) {
         let typed = self.thread_input.read(cx).text().trim().to_string();
         let Some((project, id)) = self.task.clone() else { return };
+        if self.queue_if_busy(crate::queue::To::Task(project.clone(), id.clone()), self.open_thread(), &typed, 0, cx) {
+            return;
+        }
         let (mut text, asked) = self.outgoing(self.open_thread().as_ref(), &typed, cx);
         if !self.link_files(&mut text, 0, &self.message_files) {
             return self.warn("The file or its folder changed. Reattach the files before sending.", cx);
@@ -4536,6 +4581,9 @@ impl Shell {
     pub fn stop_thread(&mut self, cx: &mut Context<Self>) {
         if let Some(t) = self.open_thread() {
             t.cancel();
+        }
+        if let Some((project, id)) = self.task.clone() {
+            self.queues.pause(&crate::queue::To::Task(project, id), STOPPED);
         }
         cx.notify();
     }
@@ -4999,6 +5047,9 @@ impl Shell {
     pub fn send_fork(&mut self, cx: &mut Context<Self>) {
         let Some(Landing::Fork { project, name }) = self.landing.clone() else { return };
         let typed = self.fork_input.read(cx).text().trim().to_string();
+        if self.queue_if_busy(crate::queue::To::Fork(project.clone(), name.clone()), self.fork_thread(&project, &name), &typed, 2, cx) {
+            return;
+        }
         let (mut typed, asked) = self.outgoing(self.fork_thread(&project, &name).as_ref(), &typed, cx);
         if !self.link_files(&mut typed, 2, &self.fork_tags) {
             return self.warn("The file or its folder changed. Reattach the files before sending.", cx);
@@ -5027,10 +5078,11 @@ impl Shell {
     }
 
     pub fn stop_fork_thread(&mut self, cx: &mut Context<Self>) {
-        if let Some(Landing::Fork { project, name }) = self.landing.clone()
-            && let Some(t) = self.fork_thread(&project, &name)
-        {
-            t.cancel();
+        if let Some(Landing::Fork { project, name }) = self.landing.clone() {
+            if let Some(t) = self.fork_thread(&project, &name) {
+                t.cancel();
+            }
+            self.queues.pause(&crate::queue::To::Fork(project, name), STOPPED);
         }
         cx.notify();
     }
@@ -5212,12 +5264,14 @@ impl Shell {
         let typed = self.agent_input.read(cx).text().trim().to_string();
         let Some(project) = self.agent_open.clone() else { return };
         let Some(thread) = self.project_threads.get(&project).cloned() else { return };
+        if self.queue_if_busy(crate::queue::To::Agent(project.clone()), Some(thread.clone()), &typed, 1, cx) {
+            return;
+        }
         let (mut text, asked) = self.outgoing(Some(&thread), &typed, cx);
         if text.is_empty() || thread.busy() {
             return;
         }
-        let spec = self.agent_spec(&project);
-        if self.mode == Mode::Live && spec.as_ref().is_none_or(|s| s.dir != thread.spec.dir || thread.spec.argv.is_empty()) {
+        if !self.agent_available(&project, &thread) {
             return self.warn("This conversation's project is no longer available. Your draft is still here.", cx);
         }
         if !self.link_files(&mut text, 1, &self.agent_files) {
@@ -5225,28 +5279,245 @@ impl Shell {
         }
         self.clear_asks(&asked, cx);
         self.agent_files.clear();
+        self.say_to_agent(&project, thread, text);
+        self.agent_input.update(cx, |i, cx| i.set_text("", cx));
+        self.agent_follow.set(true);
+        cx.notify();
+    }
+
+    /// Whether the project conversation can still reach its project.
+    fn agent_available(&self, project: &str, thread: &crate::acp::Thread) -> bool {
+        let spec = self.agent_spec(project);
+        self.mode != Mode::Live || spec.is_some_and(|s| s.dir == thread.spec.dir && !thread.spec.argv.is_empty())
+    }
+
+    /// Sends `text` in the project conversation, with the brief written just before it goes out.
+    fn say_to_agent(&mut self, project: &str, thread: Arc<crate::acp::Thread>, text: String) {
         if self.mode == Mode::Demo {
             thread.push(crate::acp::Item::You(text));
             thread.push(crate::acp::Item::Agent(
                 "Simulated: an agent in a coop box would answer here, and could file tasks for the loop.".into(),
             ));
-        } else {
-            // Another agent was picked since the last message: it takes the conversation over.
-            let thread = match spec.filter(|spec| spec.argv != thread.spec.argv) {
-                Some(spec) => {
-                    let picked = self.run_spec();
-                    let fresh = crate::acp::Thread::hand_over(&thread, spec, if picked.is_empty() { "The default agent" } else { &picked });
-                    self.project_threads.insert(project.clone(), fresh.clone());
-                    fresh
-                }
-                None => thread,
-            };
-            self.write_brief(&project, &thread);
-            thread.send(text);
+            return;
         }
-        self.agent_input.update(cx, |i, cx| i.set_text("", cx));
-        self.agent_follow.set(true);
+        // Another agent was picked since the last message: it takes the conversation over.
+        let thread = match self.agent_spec(project).filter(|spec| spec.argv != thread.spec.argv) {
+            Some(spec) => {
+                let picked = self.run_spec();
+                let fresh = crate::acp::Thread::hand_over(&thread, spec, if picked.is_empty() { "The default agent" } else { &picked });
+                self.project_threads.insert(project.to_string(), fresh.clone());
+                fresh
+            }
+            None => thread,
+        };
+        self.write_brief(project, &thread);
+        thread.send(text);
+    }
+
+    /// Stops the project conversation's agent. Messages queued there wait for the person.
+    pub fn stop_agent(&mut self, project: &str, cx: &mut Context<Self>) {
+        if let Some(t) = self.project_threads.get(project) {
+            t.cancel();
+        }
+        self.queues.pause(&crate::queue::To::Agent(project.to_string()), STOPPED);
         cx.notify();
+    }
+
+    // ---- messages queued while an agent works ----
+
+    /// Queues what is typed when the conversation's agent is busy, or when earlier messages
+    /// still wait there, paused or not, so they keep their order. True when the message was
+    /// taken, or refused with a warning. `slot` names the message box as `message_folder` does.
+    fn queue_if_busy(
+        &mut self,
+        to: crate::queue::To,
+        thread: Option<Arc<crate::acp::Thread>>,
+        typed: &str,
+        slot: u8,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if typed.is_empty() || !(thread.is_some_and(|t| t.busy()) || self.queues.waits(&to)) {
+            return false;
+        }
+        self.prune_tags(slot, cx);
+        let dir = self.message_folder(slot).map(|f| f.0).unwrap_or_default();
+        let (input, files) = match slot {
+            1 => (self.agent_input.clone(), self.agent_files.clone()),
+            2 => (self.fork_input.clone(), self.fork_tags.clone()),
+            _ => (self.thread_input.clone(), self.message_files.clone()),
+        };
+        if let Err(name) = link_tags(&mut typed.to_string(), &dir, &files, self.mode == Mode::Live) {
+            self.warn(format!("{name} is not available. Reattach it before queuing."), cx);
+            return true;
+        }
+        match slot {
+            1 => self.agent_files.clear(),
+            2 => self.fork_tags.clear(),
+            _ => self.message_files.clear(),
+        }
+        self.queues.add(to, crate::queue::Queued { id: 0, text: typed.to_string(), files, dir });
+        input.update(cx, |i, cx| i.set_text("", cx));
+        cx.notify();
+        true
+    }
+
+    /// The agent of a queued message's conversation, as the queue needs to know it.
+    fn queue_seen(&self, to: &crate::queue::To) -> crate::queue::Seen {
+        use crate::queue::{Seen, To};
+        let thread = match to {
+            To::Task(project, id) => self.threads.get(&(project.clone(), id.clone())),
+            To::Agent(project) => self.project_threads.get(project),
+            To::Fork(project, fork) => self.fork_threads.get(&(project.clone(), fork.clone())),
+        };
+        let Some(thread) = thread else { return Seen::Ended(NOT_RUNNING.into()) };
+        if thread.busy() {
+            return Seen::Busy;
+        }
+        match thread.state() {
+            crate::acp::State::Waiting => thread.cut().map_or(Seen::Answered, Seen::Ended),
+            crate::acp::State::Failed(why) => Seen::Ended(why),
+            _ => Seen::Ended(NOT_RUNNING.into()),
+        }
+    }
+
+    /// Whether a conversation's message box, with its queue over it, is on screen.
+    fn queue_shown(&self, to: &crate::queue::To) -> bool {
+        use crate::queue::To;
+        match to {
+            To::Task(project, id) => {
+                self.page == Page::Tasks
+                    && !self.creating
+                    && self.picked.len() <= 1
+                    && self.task.as_ref().is_some_and(|(p, i)| p == project && i == id)
+            }
+            To::Agent(project) => self.agent_open.as_ref() == Some(project),
+            To::Fork(project, fork) => {
+                self.page == Page::Review
+                    && self.tab == Tab::Activity
+                    && matches!(&self.landing, Some(Landing::Fork { project: p, name }) if p == project && name == fork)
+            }
+        }
+    }
+
+    /// Each frame: the oldest queued message of each conversation whose agent has answered goes
+    /// out, to that conversation, whatever the window shows. A message left open for rewriting
+    /// in a view that is gone keeps what was written and stops holding its line.
+    pub fn deliver_queued(&mut self, cx: &mut Context<Self>) {
+        if self.queues.editing.as_ref().is_some_and(|(to, _)| !self.queue_shown(to)) {
+            self.end_queue_edit(true, cx);
+        }
+        for to in self.queues.due_lines() {
+            let seen = self.queue_seen(&to);
+            if let Some(message) = self.queues.due(&to, seen) {
+                self.send_queued(&to, message, cx);
+            }
+        }
+    }
+
+    /// Sends one queued message to its conversation, by the path a press of Send takes. It
+    /// leaves the queue only once it went out; otherwise its line pauses with the reason, which
+    /// the queue shows in place of the alert a press would get.
+    fn send_queued(&mut self, to: &crate::queue::To, message: crate::queue::Queued, cx: &mut Context<Self>) {
+        use crate::queue::To;
+        let mut text = message.text;
+        // A task's attachment follows the task's folder when the task moved since.
+        let files: Vec<(String, String)> = message
+            .files
+            .into_iter()
+            .map(|(name, path)| {
+                let moved = (!std::path::Path::new(&path).is_file()).then(|| crate::files::moved_task_file(path.as_ref())).flatten();
+                (name, moved.and_then(|p| p.to_str().map(str::to_string)).unwrap_or(path))
+            })
+            .collect();
+        if let Err(name) = link_tags(&mut text, &message.dir, &files, self.mode == Mode::Live) {
+            return self.queues.pause(to, format!("{name} is not available. Edit the message or remove it."));
+        }
+        // The window sends it, not a press: the place whose pickers are on screen stays in use,
+        // the alert on screen stays, and a conversation not on screen is not scrolled.
+        let place = self.pick_scope.clone();
+        let toast = self.toast.take();
+        let follows = (self.thread_follow.get(), self.fork_follow.get());
+        let sent = match to {
+            To::Task(project, id) => self.say_to_task(project, id, text, None, cx),
+            To::Fork(project, fork) => self.say_to_fork(project, fork, text, None, cx),
+            To::Agent(project) => match self.project_threads.get(project).cloned() {
+                Some(thread) if self.agent_available(project, &thread) => {
+                    self.use_picks_of(1, project);
+                    self.say_to_agent(project, thread, text);
+                    true
+                }
+                _ => false,
+            },
+        };
+        if let Some((kind, dir)) = place.split_once('\t')
+            && let Ok(kind) = kind.parse::<u8>()
+        {
+            self.use_picks(kind, dir);
+        }
+        let said = std::mem::replace(&mut self.toast, toast).map(|t| t.text.replace(" Your draft is still here.", ""));
+        if !self.queue_shown(to) {
+            self.thread_follow.set(follows.0);
+            self.fork_follow.set(follows.1);
+        }
+        match (sent, message.id) {
+            (true, id) => self.queues.sent(to, id),
+            (false, _) => self.queues.pause(to, said.unwrap_or_else(|| "The conversation is not available".into())),
+        }
+        cx.notify();
+    }
+
+    /// The person's go-ahead for a paused line: its oldest message goes now, or after the answer
+    /// in progress, and the rest follow each answer.
+    pub fn resume_queue(&mut self, to: crate::queue::To, cx: &mut Context<Self>) {
+        self.end_queue_edit(true, cx);
+        self.queues.resume(&to);
+        if self.queue_seen(&to) != crate::queue::Seen::Busy
+            && let Some(message) = self.queues.line(&to).and_then(|l| l.items.first()).cloned()
+        {
+            self.send_queued(&to, message, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn edit_queued(&mut self, to: crate::queue::To, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_queue_edit(true, cx);
+        let Some(text) = self.queues.get(&to, id).map(|m| m.text.clone()) else { return };
+        self.queue_edit.update(cx, |i, cx| i.set_text(&text, cx));
+        self.queues.editing = Some((to, id));
+        window.focus(&self.queue_edit.read(cx).focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// Closes the queued message being rewritten, keeping what was written when `keep`.
+    pub fn end_queue_edit(&mut self, keep: bool, cx: &mut Context<Self>) {
+        if let Some((to, id)) = self.queues.editing.take() {
+            if keep {
+                let text = self.queue_edit.read(cx).text().to_string();
+                self.queues.edit(&to, id, &text);
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn remove_queued(&mut self, to: crate::queue::To, id: u64, cx: &mut Context<Self>) {
+        self.queues.remove(&to, id);
+        cx.notify();
+    }
+
+    /// Lets go of the queued messages of a task, fork or project that has not been listed for a
+    /// minute: deleted, or removed from the window.
+    fn sweep_queues(&mut self) {
+        use crate::queue::To;
+        let shared = self.shared().clone();
+        let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+        self.queues.sweep(
+            |to| match to {
+                To::Task(project, id) => world.project(project).is_some_and(|p| p.find_task(id).is_some()),
+                To::Agent(project) => world.project(project).is_some(),
+                To::Fork(project, fork) => world.project(project).is_some_and(|p| p.forks.iter().any(|f| &f.name == fork)),
+            },
+            now(),
+        );
     }
 
     /// The drawer with a project's conversation: what was said, and where to write.
@@ -5438,8 +5709,13 @@ impl Shell {
                                     ),
                                 )
                                 .child(div().flex_none().px(px(28.)).pb(px(12.)).pt(px(6.)).child(
-                                    div().w_full().max_w(px(900.)).mx_auto().child({
-                                        let stop = thread.clone();
+                                    div()
+                                        .w_full()
+                                        .max_w(px(900.))
+                                        .mx_auto()
+                                        .children(views::tasks::queued(self, crate::queue::To::Agent(project.clone()), cx))
+                                        .child({
+                                        let stop = project.clone();
                                         views::tasks::message_box(
                                             self.agent_input.clone(),
                                             None,
@@ -5447,10 +5723,7 @@ impl Shell {
                                             typed,
                                             "Type a message first.",
                                             cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.send_agent(cx)),
-                                            cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
-                                                stop.cancel();
-                                                cx.notify();
-                                            }),
+                                            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.stop_agent(&stop, cx)),
                                         )
                                     }),
                                 )),
@@ -12126,6 +12399,27 @@ pub fn agent_icon(agent: &str, kind: RunKind, size: f32, color: Hsla) -> Svg {
             color,
         ),
     }
+}
+
+/// Why a line of queued messages waits after the person pressed Stop.
+const STOPPED: &str = "You stopped the agent";
+const NOT_RUNNING: &str = "The agent is not running";
+
+/// Writes each `[@name]` tag still in `text` as `[@name](path)`, the path from `dir`. With
+/// `check`, a file that is gone or outside `dir` is refused: `Err` names it.
+fn link_tags(text: &mut String, dir: &str, files: &[(String, String)], check: bool) -> Result<(), String> {
+    for (name, path) in files {
+        let tag = format!("[@{name}]");
+        if !text.contains(&tag) {
+            continue;
+        }
+        if check && !crate::files::available(dir, std::path::Path::new(path)) {
+            return Err(name.clone());
+        }
+        let at = path.strip_prefix(&format!("{dir}/")).unwrap_or(path);
+        *text = text.replace(&tag, &format!("{tag}({at})"));
+    }
+    Ok(())
 }
 
 /// The small box that appears when the pointer rests on something.

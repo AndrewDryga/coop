@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Queue messages while an agent works.** In the desktop app, Return while an agent answers queues the message above the message box. Each goes to its own conversation after the answer before it and can be edited or removed. Stop or a failure pauses the queue until you press Send next, and queued messages survive a restart and wait for Send next.
 - **Screenshots in the desktop Screens view open on click.** A click on a screenshot there opened nothing, and the press lit up a screenshot in the task below. Each task's screenshots now open its own pictures.
 - **The desktop app's Screens view keeps what you just reviewed.** A task whose screenshots you have all opened stays in the view, dimmed and marked "All N seen", until you leave the view; Mark seen and Mark all seen still remove it at once. A task's title or the line under it opens the task's panel. A screenshot opened from the view has the viewer's Comment tool, and the comment goes to the Super agent of the task's project, naming the task, so notes on several tasks collect in one message. Two screenshots with the same file name both attach, the second with a number.
 - **Commit pages say more.** The desktop Review commit page shows the author and co-authors, the message body (folded when long), a link to the GitHub pull request for subjects ending in "(#N)" or starting "Merge pull request #N", and the repository's name instead of a worktree folder's.

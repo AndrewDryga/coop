@@ -2,7 +2,7 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/acp.rs, gui/src/brief.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go]
+sources: [gui/src/acp.rs, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go]
 updated: 2026-12-14
 ---
 
@@ -238,6 +238,26 @@ between them (`brief::copies`, the project's `packed-refs` once). A conversation
 saved file is over two seconds old, since a coarse clock gives two quick saves one date. A job
 that panics is caught, so the message still goes out.
 
+A message sent while its conversation's agent is busy goes to `Shell::queues` (`queue.rs`), keyed
+by the conversation (`queue::To`: a task, a fork or the project conversation), never by the view.
+`Shell::deliver_queued` runs each frame and sends the oldest of a line only when `queue_seen`
+reads the agent as `Answered`: Waiting with no `Thread::cut`, which records an error or a
+`cancelled` stop reason from the last turn. It goes through `say_to_task`, `say_to_fork` or
+`say_to_agent`, so a project message gets its brief from `write_brief`, and `send_as` keeps its
+one-prompt guard. Stop, a cut turn, a Failed or Off agent, a missing file or a send that returned
+false pauses the line; only **Send next** (`resume_queue`) sends again, so a queued message never
+restarts a stopped agent. A paused line still `waits`, so Return queues behind it. A message the
+window sends puts back the alert and the follow flags it found, and the pause reason takes the
+alert's text. Messages carry ids (`Queued::id`) so a press acts on the row it saw. A line holds
+while one of its messages is open in `queue_edit`; `deliver_queued` closes, keeping its text, an
+edit whose conversation is no longer on screen (`queue_shown`). A queued message keeps its own
+text, tagged files and checkout; a tagged file in a task folder that moved is found again with
+`files::moved_task_file` at delivery. Lines are saved in `drafts.json` under `queued` (keyed like
+the drafts, `To::key`) and come back paused; `sweep_queues` drops a line whose conversation has not
+been listed for a minute. Review comments and question answers stay for the next press of Send.
+The selftest drives delivery with `deliver_queued` directly, because the frame timer does not run
+there.
+
 `live::publish` runs on every network watch line, container sample and second of a live run.
 What it builds from the projects alone (the world's projects with each fork's tasks, Shipped,
 unlanded commits, the Review history and the needs) is kept in `Parts::built`, rebuilt only after
@@ -374,6 +394,8 @@ has `flex_1`, so its own width does not feed back into the measurement.
 - 2026-12-14 — the commit page's body, author, pull request link and repository name.
 - 2026-12-14 — the push menu's Fetch and Pull share the pull runner and `git_failure`; a failed toast copies all output.
 - 2026-12-14 — a merge commit's counts and diff are read against its first parent.
+- 2026-12-14 — messages queued while an agent answers: the per-conversation line, its delivery, pauses and the `cut` turn outcome.
+- 2026-12-14 — queued messages: ids, saved with the drafts, swept with their conversation, moved task files.
 - 2026-12-14 — opened screenshots: the seen store and its key, the Screens group, its thumbnails, and the Super agent's `screens` offer.
 - 2026-12-14 — the Super agent brief is written on the message's thread, skips unchanged conversations; the attachment sweep reads one file at a time.
 - 2026-12-14 — the drawer's "+N more" needs row, and the `needs=` and `wheel=` shot hooks.

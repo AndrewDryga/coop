@@ -16,6 +16,7 @@ mod live;
 mod markdown;
 mod model;
 mod onboard;
+mod queue;
 mod setup;
 mod shelltool;
 mod updater;
@@ -1081,6 +1082,26 @@ fn main() {
                                         shell.scroll("task-body").handle.set_offset(gpui::point(gpui::px(0.), gpui::px(-1150.)));
                                     }
                                     shell.thread_drawn.set(u64::MAX);
+                                }
+                            }
+                            // "queue=|<text>|<text>": each sent in the open task while its agent works, an
+                            // empty one as typed; "queue-stop" presses Stop; "queue-edit=<n>" opens one.
+                            ("queue", list) => {
+                                for text in list.split('|') {
+                                    if !text.is_empty() {
+                                        shell.thread_input.update(cx, |i, cx| i.set_text(text, cx));
+                                    }
+                                    shell.send_thread(cx);
+                                }
+                            }
+                            ("queue-stop", _) => shell.stop_thread(cx),
+                            ("queue-edit", n) => {
+                                if let Some((project, id)) = shell.task.clone() {
+                                    let to = crate::queue::To::Task(project, id);
+                                    let nth = shell.queues.line(&to).and_then(|l| l.items.get(n.parse().unwrap_or(0))).map(|m| m.id);
+                                    if let Some(nth) = nth {
+                                        shell.edit_queued(to, nth, window, cx);
+                                    }
                                 }
                             }
                             // The open fork's agent at one stage of answering comments.
@@ -3600,6 +3621,53 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     send(cx, Vec::new());
     let replied = window.update(cx, |shell, _, _| (shell.project_threads.get("atlas-api").is_some_and(|t| t.items().iter().any(|i| matches!(i, acp::Item::You(text) if text.contains("About your note on `a.py:3`") && text.contains("Then refuse it")))), shell.note_drafts.is_empty())).unwrap_or((false, false));
     check("a reply to an agent's note goes out with the next message and is then forgotten", replied == (true, true));
+    // Return while the agent works queues the message; each goes out after an answer, in order,
+    // to its own conversation even when the drawer shows another project.
+    let queued = window
+        .update(cx, |shell, _, cx| {
+            let busy = acp::Thread::shown(vec![acp::Item::You("Start".into())], acp::State::Working);
+            shell.project_threads.insert("atlas-api".into(), busy.clone());
+            shell.show_agent("atlas-api", cx);
+            for text in ["First follow-up", "Second follow-up"] {
+                shell.agent_input.update(cx, |i, cx| i.set_text(text, cx));
+                shell.send_agent(cx);
+            }
+            let to = crate::queue::To::Agent("atlas-api".into());
+            let held = shell.queues.line(&to).map(|l| l.items.len());
+            let cleared = shell.agent_input.read(cx).text().is_empty();
+            // Kept with the drafts: after a restart the line waits for a press.
+            let saved = serde_json::from_str::<serde_json::Value>(&shell.drafts_text(cx)).unwrap_or_default();
+            // Only the queued lines: the other drafts read back would change later checks.
+            let text = serde_json::json!({"queued": saved["queued"]}).to_string();
+            let kept = std::mem::take(&mut shell.queues);
+            shell.read_drafts(&text);
+            shell.read_drafts(&text);
+            let back = shell.queues.line(&to).is_some_and(|l| l.items.len() == 2 && l.paused.is_some());
+            shell.queues = kept;
+            let other = {
+                let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                world.projects.iter().find(|p| p.name != "atlas-api").map(|p| p.name.clone())
+            };
+            if let Some(other) = other {
+                shell.show_agent(&other, cx);
+            }
+            busy.push(acp::Item::Agent("Done.".into()));
+            (busy, held == Some(2) && cleared && back)
+        })
+        .ok();
+    // The frame timer does not run here: deliver as each frame would, once per answer.
+    for _ in 0..3 {
+        let _ = window.update(cx, |shell, _, cx| shell.deliver_queued(cx));
+    }
+    let delivered = queued.as_ref().is_some_and(|(busy, held)| {
+        let said: Vec<String> = busy.items().iter().filter_map(|i| match i { acp::Item::You(t) => Some(t.clone()), _ => None }).collect();
+        *held && said == ["Start", "First follow-up", "Second follow-up"]
+    });
+    check("a message sent while the agent works is queued and goes out after its answer, in order", delivered);
+    if !delivered {
+        let said = queued.as_ref().map(|(busy, held)| (*held, busy.items().len()));
+        println!("      {said:?}");
+    }
     // A conversation of 2,000 messages draws only the rows near the view, at its end and at its start.
     let kept = window
         .update(cx, |shell, _, cx| {

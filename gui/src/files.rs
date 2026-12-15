@@ -12,6 +12,18 @@ pub fn available(root: &str, file: &Path) -> bool {
         && file.canonicalize().ok().zip(Path::new(root).canonicalize().ok()).is_some_and(|(file, root)| file.starts_with(root))
 }
 
+/// Where a file in a task's folder is now, when the task moved to another state after the file
+/// was named: the task's folder moves with it.
+pub fn moved_task_file(path: &Path) -> Option<PathBuf> {
+    const TASKS: &str = "/.agent/tasks/";
+    let text = path.to_str().filter(|t| !t.split('/').any(|p| p == ".."))?;
+    let at = text.find(TASKS)? + TASKS.len();
+    let (head, rest) = text.split_at(at);
+    let (_, inside) = rest.split_once('/')?;
+    let states = ["00_todo", "10_in_progress", "50_blocked", "99_done"];
+    states.iter().map(|state| PathBuf::from(format!("{head}{state}/{inside}"))).find(|p| p.is_file())
+}
+
 /// Only descend into real directories below the selected checkout. In particular, a
 /// project-supplied link in the working state must never redirect a write.
 pub fn folder(root: &str, path: &Path) -> io::Result<PathBuf> {
@@ -132,5 +144,19 @@ fn copies_are_distinct_and_project_links_cannot_redirect_writes() {
         replace(&dir.join("status"), "current").unwrap();
         assert_eq!(fs::read(first).unwrap(), b"one");
     }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_task_file_is_found_after_its_task_moved() {
+    let root = std::env::temp_dir().join(format!("coop-gui-moved-{}", std::process::id()));
+    let now = root.join(".agent/tasks/10_in_progress/fix-login");
+    fs::create_dir_all(&now).unwrap();
+    fs::write(now.join("shot.png"), b"png").unwrap();
+    let named = root.join(".agent/tasks/00_todo/fix-login/shot.png");
+    assert_eq!(moved_task_file(&named), Some(now.join("shot.png")));
+    assert_eq!(moved_task_file(&root.join(".agent/tasks/00_todo/fix-login/gone.png")), None);
+    assert_eq!(moved_task_file(&root.join(".agent/tasks/00_todo/../10_in_progress/fix-login/shot.png")), None);
+    assert_eq!(moved_task_file(&root.join("elsewhere/shot.png")), None);
     fs::remove_dir_all(root).unwrap();
 }
