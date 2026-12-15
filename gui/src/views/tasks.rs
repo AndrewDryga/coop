@@ -3042,6 +3042,71 @@ fn project_picker(shell: &Shell, projects: &[&Project], chosen: &str, cx: &mut C
         .when(open, |d| d.child(gpui::deferred(menu).with_priority(2)))
 }
 
+/// How the New task form names a queue: Root for the project's own, else the subproject's folder.
+fn queue_label(path: &str) -> &str {
+    if path == ".agent/tasks" { "Root" } else { path.strip_suffix("/.agent/tasks").unwrap_or(path) }
+}
+
+/// The New task form's subproject when there are too many for chips: a button that opens every
+/// queue under a filter field. An unavailable queue is listed but takes no press.
+fn queue_picker(shell: &Shell, p: &Project, chosen: Option<&str>, cx: &mut Context<Shell>) -> Div {
+    let open = shell.run_menu == Some("create-queue");
+    let found = matching(p.queues.iter().map(|(path, _)| queue_label(path)), &shell.menu_filter.read(cx).text());
+    let menu = menu_card("menu-create-queue", PANEL_WIDTH - 40., cx)
+        .top(relative(1.))
+        .left_0()
+        .mt(px(6.))
+        .child(search_field("menu-filter-clear", &shell.menu_filter, cx).mb(px(4.)))
+        .when(found.is_empty(), |d| d.child(menu_head("No subproject matches")))
+        .children(found.into_iter().map(|i| {
+            let (path, ok) = p.queues[i].clone();
+            let label = queue_label(&path).to_owned();
+            // Out of the Tab order, as it takes no press.
+            if !ok {
+                return div()
+                    .id(("create-queue", i))
+                    .h(px(30.))
+                    .px(px(8.))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(13.))
+                    .text_color(theme::white(0.36))
+                    .tooltip(tip(format!("Unavailable: {path}")))
+                    .child(div().min_w_0().truncate().child(label))
+                    .child(div().flex_1())
+                    .child(div().flex_none().text_size(px(12.)).child("Unavailable"));
+            }
+            let (name, dir) = (p.name.clone(), p.path.clone());
+            let on = chosen == Some(path.as_str());
+            menu_row(("create-queue", i), None, label, None, on).tooltip(tip(path.clone())).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    (this.run_menu, this.menu_return) = (None, None);
+                    this.choose_destination(&name, Some(&dir), Some(&path), cx);
+                    // The subproject is chosen: the title is what the form needs next.
+                    let title = this.create_inputs[0].read(cx).focus_handle(cx);
+                    window.focus(&title, cx);
+                },
+            ))
+        }));
+    div()
+        .relative()
+        .flex()
+        .child(
+            picker("create-queue-pick", open)
+                .max_w_full()
+                .border_1()
+                .border_color(theme::white(0.14))
+                .bg(theme::inset())
+                .when_some(chosen, |d, path| d.tooltip(tip(path.to_owned())))
+                .child(div().min_w_0().truncate().child(chosen.map_or("Choose a subproject", queue_label).to_string()))
+                .child(icon("chevron-down", 12., theme::muted()))
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_filter_menu("create-queue", window, cx))),
+        )
+        .when(open, |d| d.child(gpui::deferred(menu).with_priority(2)))
+}
+
 /// The form that files a task, in the panel a task opens in.
 fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Shell>) -> Div {
     let projects: Vec<&Project> = w.projects.iter().collect();
@@ -3144,7 +3209,10 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                         ))
                     }))))
                 })
-                .when_some(project.filter(|p| p.queues.len() > 1 || queue.is_none()), |d, p| {
+                .when_some(project.filter(|p| p.queues.len() > PROJECT_CHIPS), |d, p| {
+                    d.child(form_part("folder", "Subproject", queue_picker(shell, p, queue, cx)))
+                })
+                .when_some(project.filter(|p| (p.queues.len() > 1 || queue.is_none()) && p.queues.len() <= PROJECT_CHIPS), |d, p| {
                     d.child(form_part(
                         "folder",
                         "Subproject",
@@ -3155,8 +3223,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                             .gap(px(6.))
                             .children(p.queues.iter().enumerate().map(|(i, (path, ok))| {
                                 let (path, name, dir) = (path.clone(), p.name.clone(), p.path.clone());
-                                let label =
-                                    if path == ".agent/tasks" { "Root" } else { path.strip_suffix("/.agent/tasks").unwrap_or(&path) };
+                                let label = queue_label(&path);
                                 if !ok {
                                     return idle_button(("queue", i), "Unavailable", path.clone()).child(format!(" · {label}"));
                                 }
@@ -6675,6 +6742,17 @@ mod board_tests {
         assert_eq!(matching(names(), " LEDGER ").len(), 10);
         assert_eq!(matching(names(), "web-29"), vec![29]);
         assert!(matching(names(), "nothing").is_empty());
+    }
+
+    #[test]
+    fn the_subproject_menu_names_each_queue_by_its_whole_folder() {
+        let queues =
+            [".agent/tasks", "terraform/environments/va1/.agent/tasks", "terraform/environments/va1/immersive-apps-prod/.agent/tasks"];
+        let labels: Vec<&str> = queues.iter().map(|q| queue_label(q)).collect();
+        assert_eq!(labels, ["Root", "terraform/environments/va1", "terraform/environments/va1/immersive-apps-prod"]);
+        assert_eq!(matching(labels.iter().copied(), "ROOT"), vec![0]);
+        assert_eq!(matching(labels.iter().copied(), "va1"), vec![1, 2], "a shared prefix finds both");
+        assert!(matching(labels.iter().copied(), "staging").is_empty());
     }
 
     #[test]

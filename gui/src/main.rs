@@ -1273,6 +1273,11 @@ fn main() {
                                 shell.toggle_filter_menu("create-project", window, cx);
                                 shell.menu_filter.update(cx, |i, cx| i.set_text(typed, cx));
                             }
+                            // "queue-menu=<typed>": the New task form's subproject menu open, with that in its filter.
+                            ("queue-menu", typed) => {
+                                shell.toggle_filter_menu("create-queue", window, cx);
+                                shell.menu_filter.update(cx, |i, cx| i.set_text(typed, cx));
+                            }
                             // Two files a service of the project needs are not on this Mac.
                             ("missing", project) => shell.shared().update(|w| {
                                 let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
@@ -1328,6 +1333,22 @@ fn main() {
                                     shell.set_scope(Some(project.to_string()), None, cx);
                                 }
                             }
+                            // "long-queues=<project>": Root and six long subproject paths sharing a prefix.
+                            ("long-queues", project) => shell.shared().update(|w| {
+                                const LONG_QUEUES: [&str; 6] = [
+                                    "gcp/blitz",
+                                    "gcp/immersiveai",
+                                    "va1",
+                                    "va1/blitz-apps",
+                                    "va1/immersive-apps-dev",
+                                    "va1/immersive-apps-prod",
+                                ];
+                                let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+                                p.queues = std::iter::once(".agent/tasks".to_string())
+                                    .chain(LONG_QUEUES.iter().map(|q| format!("terraform/environments/{q}/.agent/tasks")))
+                                    .map(|q| (q, true))
+                                    .collect();
+                            }),
                             ("approval", project) => shell.open_approval(project, cx),
                             ("blocked", at) => {
                                 let (project, host) = at.split_once(':').unwrap_or((at, ""));
@@ -4622,6 +4643,80 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         })
         .unwrap_or(false);
     check("a task draft is written with the other drafts and comes back after a restart", kept);
+    // Past five destinations the form offers its subprojects in a filtered menu: Tab from the filter
+    // passes an unavailable one, and the pick files the task there and keeps the draft. Up to five
+    // stay chips: Shift-Tab from the title reaches the last one, and Return picks it.
+    let ledger_queues = window
+        .update(cx, |s, _, _| s.shared().world.lock().ok().and_then(|w| w.project("ledger").map(|p| p.queues.clone())))
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let prod = "terraform/environments/va1/immersive-apps-prod/.agent/tasks";
+    let open_form = |cx: &mut gpui::AsyncApp, n: usize| {
+        let _ = window.update(cx, |s, window, cx| {
+            let paths = ["gcp/blitz", "gcp/immersiveai", "va1/immersive-apps-dev", "va1/immersive-apps-prod", "va1", "va1/blitz-apps"];
+            let queues: Vec<(String, bool)> = std::iter::once(".agent/tasks".to_string())
+                .chain(paths.iter().map(|q| format!("terraform/environments/{q}/.agent/tasks")))
+                .map(|q| (q.clone(), !q.contains("apps-dev")))
+                .take(n)
+                .collect();
+            s.shared().update(|w| w.projects.iter_mut().filter(|p| p.name == "ledger").for_each(|p| p.queues = queues.clone()));
+            s.shut_run_menu(cx);
+            s.set_scope(Some("ledger".into()), None, cx);
+            s.start_task(window, cx);
+            s.choose_destination("ledger", None, Some(".agent/tasks"), cx);
+            s.create_inputs[0].update(cx, |i, cx| i.set_text("Rotate the prod keys", cx));
+            window.focus(&gpui::Focusable::focus_handle(s.create_inputs[0].read(cx), cx), cx);
+        });
+        send(cx, vec![]);
+    };
+    let destination = |cx: &mut gpui::AsyncApp| {
+        window.update(cx, |s, _, _| s.create_destination.as_ref().map(|(_, q)| q.clone())).ok().flatten().unwrap_or_default()
+    };
+    open_form(cx, 5);
+    key(cx, "shift-tab");
+    send(cx, vec![]);
+    key(cx, "enter");
+    send(cx, vec![]);
+    let chips = destination(cx) == prod && window.update(cx, |s, _, _| s.run_menu.is_none()).unwrap_or(false);
+    let _ = window.update(cx, |s, _, cx| s.discard_create(cx));
+    open_form(cx, 7);
+    let _ = window.update(cx, |s, window, cx| {
+        s.toggle_filter_menu("create-queue", window, cx);
+        s.menu_filter.update(cx, |i, cx| i.set_text("APPS", cx));
+    });
+    send(cx, vec![]);
+    key(cx, "tab");
+    send(cx, vec![]);
+    let menu = window
+        .update(cx, |_, window, cx| ui::trap_focus(ui::Trap::Menu).is_some_and(|inside| inside.contains_focused(window, cx)))
+        .unwrap_or(false);
+    key(cx, "enter");
+    send(cx, vec![]);
+    let filed = window
+        .update(cx, |s, window, cx| {
+            let picked = s.run_menu.is_none()
+                && s.create_destination.as_ref().is_some_and(|(_, q)| q == prod)
+                && gpui::Focusable::focus_handle(s.create_inputs[0].read(cx), cx).is_focused(window)
+                && s.create_inputs[0].read(cx).text() == "Rotate the prod keys";
+            s.create_backlog = true;
+            s.create_task(cx);
+            let shared = s.shared().clone();
+            let landed = {
+                let mut w = shared.world.lock().unwrap();
+                let filed = |t: &model::Task| t.title == "Rotate the prod keys" && t.more.queue == prod;
+                let landed = w.project("ledger").is_some_and(|p| p.backlog.iter().any(filed));
+                if let Some(p) = w.projects.iter_mut().find(|p| p.name == "ledger") {
+                    p.queues = ledger_queues.clone();
+                    p.backlog.retain(|t| !filed(t));
+                }
+                landed
+            };
+            s.set_scope(None, None, cx);
+            picked && landed
+        })
+        .unwrap_or(false);
+    check("five subprojects stay chips; past five a filtered menu skips an unavailable one and files there", chips && menu && filed);
     // The form's main button follows what is written: it investigates until all three are.
     let follows = window
         .update(cx, |s, window, cx| {

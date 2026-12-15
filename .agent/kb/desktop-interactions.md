@@ -3,7 +3,7 @@ name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
 sources: [gui/src/acp.rs, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs]
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 The desktop app has its own Rust build. From `gui/`, `cargo test --locked` exercises
@@ -411,7 +411,10 @@ The counts are `Board::counts`, made in the same pass as the board. Shot hook:
 The New task form offers its projects as chips up to `PROJECT_CHIPS`, and past that as
 `project_picker`, the same filtered menu. Both menus filter with `matching`. Shot hooks:
 `projects=<n>` copies the demo's projects until there are n, and `project-menu=<typed>` opens the
-form's project menu (after `new`).
+form's project menu (after `new`). Subproject does the same with the project's queues, Root included,
+through `queue_picker` (`create-queue`); an unavailable queue is a row outside the Tab order. Shot
+hooks: `long-queues=<project>` gives the project Root and six long paths that share a prefix, and
+`queue-menu=<typed>` opens the subproject menu (after `new`).
 
 The quick switcher (cmd-k, `views::switcher`) is the run menu `"switch"` drawn over the page with
 the shared `menu_filter`. Its entries are built once into `Shell::switcher` while the task lists
@@ -484,6 +487,7 @@ frame shows every tab and the next one folds. The "+N more" sits inside the meas
 has `flex_1`, so its own width does not feed back into the measurement.
 
 ## Changelog
+- 2026-12-15 — the New task form's subproject menu past five queues, and its shot hooks.
 - 2026-12-15 — `shot_places`: a view folder's loosely named before and after read as one view.
 - 2026-12-15 — each Screens card's id, and why repeated components need one.
 - 2026-12-14 — the Screens view's visit set, a header that opens its task, viewer comments to the Super agent.
