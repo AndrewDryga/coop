@@ -1967,7 +1967,8 @@ impl Shell {
 
     pub fn say(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         (self.toast_held, self.toast_copied, self.toast_confirm) = (false, false, false);
-        self.toast = Some(Toast { text: text.into(), at: now(), failed: false, fix: None, open: None, report: None });
+        self.toast =
+            Some(Toast { text: text.into(), at: now(), failed: false, fix: None, open: None, report: None, output: String::new() });
         cx.notify();
     }
 
@@ -2003,7 +2004,8 @@ impl Shell {
         // Keep the hint and resolve it against fresh status at render time.
         let fix = fix_for(output, dir);
         (self.toast_held, self.toast_copied, self.toast_confirm) = (false, false, false);
-        self.toast = Some(Toast { text: text.into(), at: now(), failed: true, fix, open: None, report: None });
+        self.toast =
+            Some(Toast { text: text.into(), at: now(), failed: true, fix, open: None, report: None, output: toast_output(output) });
         cx.notify();
     }
 
@@ -8432,9 +8434,24 @@ impl Shell {
             return self.say(if pull { "Simulated: pulled" } else { "Simulated: fetched" }, cx);
         }
         let Some(dir) = self.project_path(project) else { return };
-        let argv: Vec<String> =
-            if pull { vec!["git".into(), "pull".into(), "--ff-only".into()] } else { vec!["git".into(), "fetch".into()] };
-        self.run_quiet(dir, argv, if pull { "Pulled.".into() } else { "Fetched.".into() }, cx);
+        self.sync_branch_in(dir, project.to_string(), pull, cx);
+    }
+
+    /// `sync_branch` in a folder. The `pull=` and `fetch=` shot hooks run it on a scratch clone.
+    pub fn sync_branch_in(&mut self, dir: String, project: String, pull: bool, cx: &mut Context<Self>) {
+        self.say(if pull { "Running  git pull --ff-only" } else { "Running  git fetch" }, cx);
+        let shared = self.live.clone();
+        cx.spawn(async move |this, cx| {
+            let at = dir.clone();
+            let result = cx.background_executor().spawn(async move { live::fetch_or_pull(&at, &project, pull) }).await;
+            shared.poke.store(true, Ordering::Relaxed);
+            // git's reason in one line; the copy button adds all it printed.
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(done) => this.say(done, cx),
+                Err((said, all)) => this.say_failed(said, &dir, &all, cx),
+            });
+        })
+        .detach();
     }
 
     /// Fetches the remote of every project in view and rebases its branch onto it, all at once,
@@ -11687,9 +11704,13 @@ impl Render for Shell {
                                 )))
                             })
                             .when(toast.failed || toast.report.is_some(), |d| {
-                                let text = toast.report.clone().unwrap_or_else(|| toast.text.to_string());
-                                let what =
-                                    if toast.report.is_some() { "Copy every project's reason and output" } else { "Copy the message" };
+                                let what = if toast.report.is_some() {
+                                    "Copy every project's reason and output"
+                                } else if toast.output.is_empty() {
+                                    "Copy the message"
+                                } else {
+                                    "Copy the message and all the command printed"
+                                };
                                 let copied = self.toast_copied;
                                 d.child(
                                     action("toast-copy")
@@ -11707,7 +11728,8 @@ impl Render for Shell {
                                         ))
                                         .tooltip(tip(what))
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                                            let Some(toast) = &this.toast else { return };
+                                            cx.write_to_clipboard(ClipboardItem::new_string(toast_copy(toast)));
                                             this.toast_copied = true;
                                             cx.notify();
                                         })),
@@ -11739,6 +11761,42 @@ pub struct Toast {
     pub open: Option<Made>,
     /// Everything the line leaves out, for its copy button: each project it counts instead of naming.
     pub report: Option<String>,
+    /// What a failed command printed, its last `TOAST_OUTPUT` bytes. The toast shows one line;
+    /// copying it adds this.
+    pub output: String,
+}
+
+/// How much of a failed command's output a toast keeps: the end, where the reason is.
+const TOAST_OUTPUT: usize = 64 * 1024;
+
+/// The last `TOAST_OUTPUT` bytes of a command's output, from a character boundary.
+fn toast_output(output: &str) -> String {
+    let output = output.trim();
+    let mut from = output.len().saturating_sub(TOAST_OUTPUT);
+    while !output.is_char_boundary(from) {
+        from += 1;
+    }
+    output[from..].to_string()
+}
+
+/// What a toast's copy button copies: its line, then what the failed command printed.
+fn toast_copy(toast: &Toast) -> String {
+    if let Some(report) = &toast.report {
+        return report.clone();
+    }
+    if toast.output.is_empty() { toast.text.to_string() } else { format!("{}\n\n{}", toast.text, toast.output) }
+}
+
+#[cfg(test)]
+mod toast_tests {
+    #[test]
+    fn a_toast_keeps_the_end_of_a_long_output_whole_characters() {
+        let long = format!("{}é{}", "a".repeat(10), "b".repeat(super::TOAST_OUTPUT - 1));
+        let kept = super::toast_output(&long);
+        assert_eq!(kept.len(), super::TOAST_OUTPUT - 1);
+        assert!(kept.chars().all(|c| c == 'b'));
+        assert_eq!(super::toast_output("  short\n"), "short");
+    }
 }
 
 /// The fork start a person asked for, kept while a question about it is open.

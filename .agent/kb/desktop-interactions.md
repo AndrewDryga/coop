@@ -106,7 +106,15 @@ reports once. A repository and its worktrees share remote branches, so their
 pulls run one after another: at once, one fails with "cannot lock ref". Push and
 the pull wait for each other. Read git's reason with `git_failure`, not
 `command_failure`, which reads coop's output and took a pull's fetch lines for
-the reason. Review reads the newest commit first. An active
+the reason. The push menu's Fetch and Pull go through the same runner as `pull_rebase`
+(`live::fetch_or_pull`, `remote_git`): `NO_REPO_PROGRAMS`, setsid, `GIT_TERMINAL_PROMPT=0`, an
+empty `GIT_ASKPASS` (which also skips `core.askPass`), `SSH_ASKPASS_REQUIRE=never`, and a
+`GIT_SSH_COMMAND` with BatchMode and keepalives unless the person set `GIT_SSH`,
+`GIT_SSH_COMMAND` or `core.sshCommand`. `http.lowSpeed*` covers https only; `REMOTE_LIMIT` (five
+minutes) kills git's process group in every case. A repository's `core.sshCommand` and
+`credential.helper` still run. A failed toast keeps the last 64 KiB the command printed in
+`Toast::output`, copied in the click handler. Shot hooks `pull=<folder>` and `fetch=<folder>`
+(shots builds only) run them for real on a scratch clone. Review reads the newest commit first. An active
 check keeps its output, while a saved result for that commit supersedes the
 window's finished run for an older revision.
 
@@ -335,6 +343,7 @@ has `flex_1`, so its own width does not feed back into the measurement.
 ## Changelog
 - 2026-12-14 — the rail lists every project; git readers stay capped, the open one is read, rows page through `rows_shown`.
 - 2026-12-14 — the bottom bar's folded tabs: the measured width and why the count sits inside it.
+- 2026-12-14 — the push menu's Fetch and Pull share the pull runner and `git_failure`; a failed toast copies all output.
 - 2026-12-14 — a merge commit's counts and diff are read against its first parent.
 - 2026-12-14 — opened screenshots: the seen store and its key, the Screens group, its thumbnails, and the Super agent's `screens` offer.
 - 2026-12-14 — the Super agent brief is written on the message's thread, skips unchanged conversations; the attachment sweep reads one file at a time.

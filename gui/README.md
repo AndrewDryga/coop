@@ -346,6 +346,14 @@ keeps the newest 1 MB, so after a restart an older step shows its title alone.
 - **Merge**, **Sign** and **Sign and push**, on the Review page, as described above. A push runs
   with `GIT_TERMINAL_PROMPT=0`, so Git fails and says why where it would have asked for a
   password. The branch then offers **Push in a terminal**.
+- **Fetch** and **Pull**, in the push menu, run `git fetch` and `git pull --ff-only`. Pull only
+  moves the branch forward: it never merges or rebases. Like **Fetch and rebase**, neither asks
+  for a password or a passphrase: no terminal, no password program, and ssh in batch mode, so Git
+  fails instead. The checkout's hooks and file monitor do not run. An ssh command you set
+  (`GIT_SSH_COMMAND`, or `core.sshCommand` in the repository) and a credential helper the
+  repository names still run. A transfer that stalls gives up, and any run is stopped after five
+  minutes. A failure reads as one line with Git's reason, and the toast's copy button adds the
+  last 64 KB that Git printed.
 - **Send as a task**, above a commit's diff, runs `coop tasks add` in that project. Each comment
   is passed as an argument. **Request changes** sends the comments to the fork's agent
   in the conversation shared between Tasks and Review.

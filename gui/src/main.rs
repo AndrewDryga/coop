@@ -1408,6 +1408,21 @@ fn main() {
             let any: gpui::AnyWindowHandle = window.into();
             let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
             cx.background_executor().timer(Duration::from_millis(400)).await;
+            // "pull=<folder>" or "fetch=<folder>" in COOP_GUI_TASKS: the push menu's Pull or Fetch, for
+            // real, in that folder, which should be a scratch clone. The shot shows its toast.
+            // A release build has no screenshot mode, so it never runs git from an environment value.
+            #[cfg(feature = "shots")]
+            if let Some((pull, dir)) = std::env::var("COOP_GUI_TASKS").ok().and_then(|v| {
+                v.split(',').find_map(|k| {
+                    let pull = k.strip_prefix("pull=").map(|d| (true, d.to_string()));
+                    pull.or_else(|| k.strip_prefix("fetch=").map(|d| (false, d.to_string())))
+                })
+            }) {
+                let name = std::path::Path::new(&dir).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let _ = window.update(cx, |shell, _, cx| shell.sync_branch_in(dir, name, pull, cx));
+                cx.background_executor().timer(Duration::from_millis(2500)).await;
+                let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+            }
             // "hover=<x>x<y>" in COOP_GUI_TASKS: the pointer rests there long enough for a tooltip.
             if let Some((x, y)) = std::env::var("COOP_GUI_TASKS").ok().and_then(|v| v.split(',').find_map(|k| k.strip_prefix("hover=").and_then(|at| at.split_once('x')).and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?))))) {
                 let _ = cx.update_window(any, |_, window, cx| {

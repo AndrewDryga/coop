@@ -111,36 +111,103 @@ fn run(program: &Path, args: &[&str], cwd: Option<&str>) -> Option<String> {
     (out.status.success() || usage_error).then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Runs `git pull --rebase` in a checkout. A failure gives git's reason in one line, and all
-/// that git printed. Nothing here can answer a question, so git and ssh may not ask one: they
-/// would wait for ever. A fetch that stalls gives up too.
+/// Runs `git pull --rebase` in a checkout.
 pub fn pull_rebase(dir: &str) -> Result<(), (String, String)> {
+    remote_git(dir, &["pull", "--rebase"])
+}
+
+/// The push menu's Fetch, or its Pull, which only fast-forwards: what the toast says when it
+/// worked, else the toast's one line and all that git printed.
+pub fn fetch_or_pull(dir: &str, project: &str, pull: bool) -> Result<String, (String, String)> {
+    let (args, verb, done): (&[&str], _, _) =
+        if pull { (&["pull", "--ff-only"], "pull", "Pulled.") } else { (&["fetch"], "fetch", "Fetched.") };
+    remote_git(dir, args)
+        .map(|()| done.to_string())
+        .map_err(|(why, all)| (format!("Could not {verb} {project}: {}.", why.trim_end_matches('.')), all))
+}
+
+/// How long a fetch or pull may take before it is stopped, whatever it waits for.
+const REMOTE_LIMIT: Duration = Duration::from_secs(300);
+
+/// Runs a git command that talks to the remote in a checkout. A failure gives git's reason in
+/// one line, and all that git printed. Nothing here can answer a question, so git and ssh may
+/// not ask one: they would wait for ever.
+fn remote_git(dir: &str, args: &[&str]) -> Result<(), (String, String)> {
+    remote_git_within(dir, args, REMOTE_LIMIT)
+}
+
+fn remote_git_within(dir: &str, args: &[&str], limit: Duration) -> Result<(), (String, String)> {
+    use std::io::Read;
     use std::os::unix::process::CommandExt;
-    let mut command = Command::new(find("git"));
+    let git = find("git");
+    let mut command = Command::new(&git);
     command
-        .args(["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=30", "pull", "--rebase"])
+        .args(NO_REPO_PROGRAMS)
+        // An https transfer that stalls gives up.
+        .args(["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=30"])
+        .args(args)
         .current_dir(dir)
         .env("PATH", child_path())
         .env("NO_COLOR", "1")
         // git's messages are read for the reason, so they are in English.
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null());
+        // An empty GIT_ASKPASS stops git from running any password program, core.askPass too.
+        .env("GIT_ASKPASS", "")
+        .env_remove("SSH_ASKPASS")
+        .env("SSH_ASKPASS_REQUIRE", "never")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // ssh that stalls gives up, and never asks. A command the person set for ssh is theirs, so
+    // it is left alone; the time limit still holds.
+    let own_ssh = ["GIT_SSH_COMMAND", "GIT_SSH"].iter().any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
+        || run(&git, &["-C", dir, "config", "--get", "core.sshCommand"], None).is_some_and(|v| !v.trim().is_empty());
+    if !own_ssh {
+        let ssh = "ssh -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o BatchMode=yes";
+        command.env("GIT_SSH_COMMAND", ssh);
+    }
     // SAFETY: only setsid runs between fork and exec, and it is async-signal-safe. A session of
     // its own has no terminal, so ssh fails at once instead of asking for a passphrase on the
-    // terminal the window was started from.
+    // terminal the window was started from, and the time limit stops git and ssh together.
     unsafe {
         command.pre_exec(|| {
             libc::setsid();
             Ok(())
         });
     }
-    let out = command.output().map_err(|err| (format!("could not run git: {err}"), String::new()))?;
-    if out.status.success() {
-        return Ok(());
+    let mut child = command.spawn().map_err(|err| (format!("could not run git: {err}"), String::new()))?;
+    let read = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut text = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut text);
+            }
+            String::from_utf8_lossy(&text).into_owned()
+        })
+    };
+    let out = read(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let err = read(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if started.elapsed() < limit => std::thread::sleep(Duration::from_millis(100)),
+            _ => {
+                // git leads a session of its own: stop it and the ssh it started.
+                // SAFETY: kill only sends a signal to that process group.
+                unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let all = format!("{}\n{}", out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    match status {
+        Some(status) if status.success() => Ok(()),
+        Some(_) => Err((git_failure(&all), all)),
+        None => Err((format!("git did not finish in {} seconds and was stopped", limit.as_secs()), all)),
     }
-    let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    Err((git_failure(&all), all))
 }
 
 fn text(v: &Value, key: &str) -> String {
@@ -5227,6 +5294,63 @@ mod tests {
         let (why, all) = pull_rebase(&work).unwrap_err();
         assert_eq!(why, "the remote no longer has deploy/x");
         assert!(all.contains("no such ref was fetched"), "{all}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The push menu's Pull only fast-forwards and names a deleted remote branch in one line; its
+    /// Fetch says why it failed in one line too. All git printed is kept for the toast's copy.
+    #[test]
+    fn the_push_menu_pull_and_fetch_say_why_they_failed_in_one_line() {
+        let (dir, git) = scratch_repo("sync");
+        git(&["init", "-q", "--bare", "origin.git"]);
+        git(&["clone", "-q", "origin.git", "work"]);
+        git(&["clone", "-q", "origin.git", "other"]);
+        git(&["-C", "work", "commit", "-q", "--allow-empty", "-m", "First"]);
+        git(&["-C", "work", "push", "-q", "-u", "origin", "HEAD:main"]);
+        git(&["-C", "other", "pull", "-q", "origin", "main"]);
+        git(&["-C", "other", "commit", "-q", "--allow-empty", "-m", "Second"]);
+        git(&["-C", "other", "push", "-q", "origin", "HEAD:main"]);
+        let work = dir.join("work").to_string_lossy().into_owned();
+        assert_eq!(fetch_or_pull(&work, "infra", true), Ok("Pulled.".to_string()));
+        assert_eq!(git(&["-C", "work", "log", "-1", "--format=%s"]), "Second");
+
+        // A branch that has gone its own way is not merged or rebased.
+        git(&["-C", "work", "commit", "-q", "--allow-empty", "-m", "Mine"]);
+        git(&["-C", "other", "commit", "-q", "--allow-empty", "-m", "Theirs"]);
+        git(&["-C", "other", "push", "-q", "origin", "HEAD:main"]);
+        let (said, _) = fetch_or_pull(&work, "infra", true).unwrap_err();
+        assert!(said.starts_with("Could not pull infra: ") && !said.contains('\n'), "{said}");
+        assert_eq!(git(&["-C", "work", "log", "-1", "--format=%s"]), "Mine");
+
+        git(&["-C", "work", "checkout", "-q", "-b", "deploy/x"]);
+        git(&["-C", "work", "push", "-q", "-u", "origin", "deploy/x"]);
+        git(&["-C", "other", "push", "-q", "origin", "--delete", "deploy/x"]);
+        let (said, all) = fetch_or_pull(&work, "infra", true).unwrap_err();
+        assert_eq!(said, "Could not pull infra: the remote no longer has deploy/x.");
+        assert!(all.contains("no such ref was fetched"), "{all}");
+
+        git(&["-C", "work", "remote", "set-url", "origin", &dir.join("gone.git").to_string_lossy()]);
+        let (said, all) = fetch_or_pull(&work, "infra", false).unwrap_err();
+        assert!(said.starts_with("Could not fetch infra: ") && said.contains("gone.git") && !said.contains('\n'), "{said}");
+        assert!(all.contains("Could not read from remote repository"), "{all}");
+
+        // A remote that never answers is stopped at the time limit, with what it started.
+        git(&["-C", "work", "config", "protocol.ext.allow", "always"]);
+        git(&["-C", "work", "remote", "set-url", "origin", "ext::sleep 60"]);
+        let started = Instant::now();
+        let (why, _) = remote_git_within(&work, &["fetch"], Duration::from_secs(1)).unwrap_err();
+        assert_eq!(why, "git did not finish in 1 seconds and was stopped");
+        assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
+
+        // The checkout's own hooks do not run: a fast-forward pull would run post-merge.
+        let hook = dir.join("work/.git/hooks/post-merge");
+        std::fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", dir.join("hooked").display())).unwrap();
+        Command::new("chmod").arg("755").arg(&hook).status().unwrap();
+        git(&["-C", "work", "remote", "set-url", "origin", &dir.join("origin.git").to_string_lossy()]);
+        git(&["-C", "work", "checkout", "-q", "-B", "behind", "origin/main~1"]);
+        git(&["-C", "work", "branch", "-q", "--set-upstream-to=origin/main"]);
+        assert_eq!(fetch_or_pull(&work, "infra", true), Ok("Pulled.".to_string()));
+        assert!(!dir.join("hooked").exists(), "the checkout's post-merge hook ran");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
