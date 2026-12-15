@@ -73,6 +73,9 @@ func (c *Control) forkMergeIsolatedCommand(repo, name string, identity forkspace
 		if errors.As(err, &refused) && refused.ExitCode == 0 {
 			return 2, err
 		}
+		if errors.As(err, &refused) && refused.ExitCode == ExitCheckoutChanged {
+			return ExitCheckoutChanged, err
+		}
 		return 1, err
 	}
 	if declined {

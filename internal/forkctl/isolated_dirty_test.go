@@ -172,7 +172,7 @@ func TestIsolatedDirtyParentFoundAfterTheQuestionIsRefusedInTheBlock(t *testing.
 
 const dirtyCommit = `git commit -a -m "your message"`
 
-// assertDirtyBlock checks that err is one shared block that exits 1, says every want and none of
+// assertDirtyBlock checks that err is one shared block with the right exit code, says every want and none of
 // absent, and uses none of the code's own words for the refusal.
 func assertDirtyBlock(t *testing.T, err error, landed bool, want, absent []string) {
 	t.Helper()
@@ -180,8 +180,13 @@ func assertDirtyBlock(t *testing.T, err error, landed bool, want, absent []strin
 	if err == nil || landed || !errors.As(err, &block) {
 		t.Fatalf("the merge was not refused with a block: landed=%v, %v", landed, err)
 	}
-	if block.ExitCode != 1 || len(block.Rows) == 0 {
-		t.Errorf("the refusal exits %d with %d action rows, want exit 1 and an action", block.ExitCode, len(block.Rows))
+	// Plain uncommitted changes exit 3, as a plain fork's merge does; conflicts and hidden files exit 1.
+	exit := 1
+	if strings.HasSuffix(block.Headline, " has uncommitted changes") {
+		exit = ExitCheckoutChanged
+	}
+	if block.ExitCode != exit || len(block.Rows) == 0 {
+		t.Errorf("the refusal exits %d with %d action rows, want exit %d and an action", block.ExitCode, len(block.Rows), exit)
 	}
 	plain := block.Render(ui.Palette{})
 	for _, text := range want {
@@ -196,5 +201,19 @@ func assertDirtyBlock(t *testing.T, err error, landed bool, want, absent []strin
 	}
 	if strings.Count(plain, "✗") != 1 {
 		t.Errorf("the refusal is not one block:\n%s", plain)
+	}
+}
+
+// coop fork merge of an isolated fork exits 3 over a checkout with uncommitted changes, as a plain
+// fork's merge does, so the desktop app offers Merge again instead of marking the fork failed.
+func TestIsolatedMergeOverUncommittedChangesExitsThree(t *testing.T) {
+	repo, ws, identity, c := isolatedTestFork(t)
+	isolatedTestCommit(t, ws, "new.txt", "from the fork\n")
+	writeTaskFile(t, filepath.Join(repo, "dirty.txt"), "staged before the merge\n")
+	git(t, repo, "add", "dirty.txt")
+
+	code, err := c.forkMergeIsolatedCommand(repo, identity.Name, identity, false, true, false)
+	if code != ExitCheckoutChanged || err == nil {
+		t.Fatalf("the merge exits %d (%v), want %d", code, err, ExitCheckoutChanged)
 	}
 }

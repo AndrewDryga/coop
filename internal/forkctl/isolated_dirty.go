@@ -125,9 +125,12 @@ func parentDirtyBlock(e *parentDirtyError) *ui.UsageError {
 	}
 	add("Staged", e.staged)
 	add("Changed", e.changed)
-	return ui.CommandFailed(where+" has uncommitted changes", cause,
+	// Exit 3, as a plain fork's merge: nothing ran, and the person's checkout, not the fork, must change.
+	refusal := ui.CommandFailed(where+" has uncommitted changes", cause,
 		[2]string{"Commit them:", gitCmd + ` commit -a -m "your message"`},
 		[2]string{"Or set them aside:", gitCmd + ` stash push -m "before coop fork merge"`}, again)
+	refusal.ExitCode = ExitCheckoutChanged
+	return refusal
 }
 
 // undoFlagRow is the command that clears flag on files, or fallback when there are too many files, or
