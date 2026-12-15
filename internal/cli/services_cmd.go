@@ -144,11 +144,12 @@ func (a *app) upJSON(repo string, p *project.Project) (int, error) {
 	return 0, nil
 }
 
-// upServices starts this project's Compose services and prints their URLs. For coop up --serve a
-// project without a Compose file has no services to start, which is no refusal. answers are a reviewed
-// start's (coop up --digest <digest> --yes), which take the place of a terminal's.
+// upServices starts this project's Compose services and prints their URLs. For coop up --serve, or a
+// project whose uses: dependencies coop up just started, a project without a Compose file has no
+// services to start, which is no refusal. answers are a reviewed start's (coop up --digest <digest>
+// --yes), which take the place of a terminal's.
 func (a *app) upServices(repo string, p *project.Project, serving bool, answers *upAnswers) (int, error) {
-	if serving && box.ComposeFileAt(repo, p.ComposeRel()) == "" {
+	if (serving || len(p.Uses) > 0) && box.ComposeFileAt(repo, p.ComposeRel()) == "" {
 		return 0, nil
 	}
 	file, rel, start, code, err := a.lockServicesStart(repo, p)

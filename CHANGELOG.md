@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **coop up succeeds in a project whose only setup is its uses: dependencies.** It starts the projects it uses and stops there, instead of exiting with "No services are configured" after they were ready.
 - **The coop `uses:` start tests pick free ports.** They no longer fail on a busy host where another program holds a port in the ephemeral range.
 - **coop init --commit commits the setup files it digested.** The commit stores the bytes the digest was computed from, with no .gitattributes conversion, and checks them before committing; a setup file rewritten after the check is refused, a setup file replaced by a FIFO is refused instead of hanging coop init --plan, and each setup file is limited to 1 MiB.
 - **The sidebar's Network row counts projects whose services need network rules.** It counts the same rows as the Network page's waiting panel.

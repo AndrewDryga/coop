@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/processidentity"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -117,6 +118,22 @@ func listen(t *testing.T, ports ...int) {
 				conn.Close()
 			}
 		}()
+	}
+}
+
+// A project whose only setup is its uses: dependencies has no services of its own: coop up starts
+// the producers and succeeds, as immersive-web does with immersive-server. A project with neither
+// still refuses (TestUpServeRunsWithoutServices).
+func TestUpWithOnlyUsesStartsTheProducersAndSucceeds(t *testing.T) {
+	consumer, producer, hostPorts := tcpPair(t)
+	dirs, launch := fakeProducer(t, "exec sleep 30")
+	shortReadyWait(t, 5*time.Second, 5*time.Second, 5*time.Second)
+	listenAfterStart(t, launch, 0, hostPorts...)
+	a := &app{cfg: &config.Config{RepoOverride: consumer}}
+	var code int
+	out := captureTerminal(t, func() { code, _ = a.cmdUp(nil) })
+	if code != 0 || len(*dirs) != 1 || (*dirs)[0] != producer || strings.Contains(out, "No services are configured") {
+		t.Fatalf("coop up with only uses: = %d, started in %v:\n%s", code, *dirs, out)
 	}
 }
 
