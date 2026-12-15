@@ -538,8 +538,9 @@ pub struct Shell {
     fork_checked: bool,
     /// The window keeps its page, project, filters and place between starts. Off for a start with
     /// arguments, such as a screenshot or a test.
-    /// Rows drawn in each long list, by the list's scroll name: see `rows_shown`.
-    shown: RefCell<HashMap<String, usize>>,
+    /// Rows drawn in each long list, by the list's scroll name, and whether it is scrolled away
+    /// from its top: see `rows_shown`.
+    shown: RefCell<HashMap<String, (usize, bool)>>,
     remember: bool,
     saved_state: String,
     /// What was typed and not sent, by where: a task's, a fork's or the project conversation's
@@ -6608,6 +6609,8 @@ impl Shell {
         if self.landing.as_ref() != Some(&want) {
             self.stash_drafts(cx);
             self.folded.clear();
+            // What is open lists its own files and commits from one page.
+            self.shown.get_mut().retain(|k, _| k != "fork-summary" && k != "branch-commits");
             self.review_ask.update(cx, |i, cx| i.set_text("", cx));
             let text = self.drafts.get(&want.note_key()).map(|d| d.0.as_str()).unwrap_or_default();
             self.review_note.update(cx, |input, cx| input.set_text(text, cx));
@@ -7072,17 +7075,15 @@ impl Shell {
 
     /// The scrollbar's state for an area that keeps its own place.
     /// How many rows of a long list to draw. It starts at `page` and grows by a page each time the
-    /// list, which scrolls under the same name, is within a few rows of its end.
+    /// list, which scrolls under the same name, is within a few rows of its end. Scrolled back to
+    /// its top, it draws one page again.
     pub fn rows_shown(&self, key: &str, page: usize, available: usize) -> usize {
         let handle = self.scroll(key).handle;
         let (at, max) = (-f32::from(handle.offset().y), f32::from(handle.max_offset().y));
         let mut shown = self.shown.borrow_mut();
-        let count = shown.entry(key.to_string()).or_insert(page);
-        if max > 0.0 && at >= max - 400.0 && *count < available {
-            *count += page;
-        }
-        *count = (*count).min(available.max(page));
-        *count
+        let entry = shown.entry(key.to_string()).or_insert((page, false));
+        *entry = page_rows(*entry, at, max, page, available);
+        entry.0
     }
 
     /// A scrolling area has been laid out and its end is in view, or nearly.
@@ -12272,6 +12273,16 @@ fn by_repository(checkouts: Vec<(String, String, String)>) -> Vec<Vec<(String, S
     groups.into_iter().map(|(_, group)| group).collect()
 }
 
+/// One frame of `rows_shown`: the rows to draw, and whether the list is scrolled away from its
+/// top, from the last frame's pair and the list's scroll offset `at` out of `max`.
+fn page_rows((count, away): (usize, bool), at: f32, max: f32, page: usize, available: usize) -> (usize, bool) {
+    let mut count = if at < 1.0 && away { page } else { count };
+    if max > 0.0 && at >= max - 400.0 && count < available {
+        count += page;
+    }
+    (count.min(available.max(page)), at >= 1.0)
+}
+
 /// Stands where a figure will be while it is read: characters that keep changing.
 pub fn scramble(chars: usize, seed: usize) -> Div {
     const GLYPHS: &[u8] = b"abcdef0123456789#%&*+=<>/\\";
@@ -13103,6 +13114,46 @@ fn forget_unheld<K, V>(
 fn short_container(name: &str) -> String {
     let name = name.strip_prefix("coop-").unwrap_or(name);
     name.split('-').map(|part| if part.len() > 12 && part.chars().all(|c| c.is_ascii_hexdigit()) { &part[..8] } else { part }).collect::<Vec<_>>().join("-")
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::page_rows;
+
+    /// A list of 1000 rows, 100 a page, 30 px a row in a 600 px view.
+    #[test]
+    fn a_long_list_grows_as_it_scrolls_and_draws_one_page_again_at_its_top() {
+        let (page, rows, view) = (100, 1000, 600.0);
+        let max = |count: usize| (count as f32 * 30.0 - view).max(0.0);
+        let mut shown = (page, false);
+        // At the top it stays one page.
+        for _ in 0..5 {
+            shown = page_rows(shown, 0.0, max(shown.0), page, rows);
+        }
+        assert_eq!(shown, (100, false));
+        // Scrolled to the end, again and again: a page more each time, up to every row.
+        while shown.0 < rows {
+            let before = shown.0;
+            shown = page_rows(shown, max(shown.0), max(shown.0), page, rows);
+            assert_eq!(shown.0, before + page);
+        }
+        shown = page_rows(shown, max(shown.0), max(shown.0), page, rows);
+        assert_eq!(shown, (1000, true), "never more than the list has");
+        // Halfway up it keeps what it drew; back at the top it draws one page.
+        shown = page_rows(shown, 4000.0, max(shown.0), page, rows);
+        assert_eq!(shown, (1000, true));
+        shown = page_rows(shown, 0.0, max(shown.0), page, rows);
+        assert_eq!(shown, (100, false));
+
+        // A list shorter than a page view grows at its top and does not shrink back there.
+        let (short, view) = (250, 10_000.0);
+        let max = |count: usize| (count as f32 * 30.0 - view).max(0.0);
+        let mut shown = (page, false);
+        for _ in 0..5 {
+            shown = page_rows(shown, 0.0, max(shown.0).max(1.0), page, short);
+        }
+        assert_eq!(shown, (250, false));
+    }
 }
 
 #[cfg(test)]

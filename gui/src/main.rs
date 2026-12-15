@@ -1566,6 +1566,12 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     check("an account's limit on the Overview opens the Accounts page", state(cx).0 == Page::Accounts);
     key(cx, "cmd-1");
     check("cmd-1 returns to the Overview", state(cx).0 == Page::Overview);
+    // A long list keeps the rows it drew across a change of page, as it keeps its scroll place.
+    let _ = window.update(cx, |shell, _, _| shell.rows_shown("column-selftest", 37, 100));
+    key(cx, "cmd-3");
+    key(cx, "cmd-1");
+    let rows = window.update(cx, |shell, _, _| shell.rows_shown("column-selftest", 10, 100)).unwrap_or(0);
+    check("a list keeps its drawn rows across a change of page", rows == 37);
     key(cx, "cmd-3");
     key(cx, "cmd-4");
     key(cx, "cmd-[");

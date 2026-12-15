@@ -103,6 +103,12 @@ by (`said`, exit, JSON present): `said` counts every line, because the kept coun
 reader that follows a run as it grows counts by `said` too. Each second the finished runs of forks
 gone from a project the window reads are dropped from `check_runs`.
 
+`Shell::rows_shown` grows a list a page at a time near its end and draws one page again once the
+list is scrolled back to its top (`page_rows`). A change of page keeps the counts, as it keeps the
+scroll places; a change of scope clears every count, and opening another landing clears the fork
+summary's and the branch's. A fork's summary pages its
+commits and then its files under the one scroll `fork-summary`, so the two share one count.
+
 A task filed with Create and investigate is a backlog folder whose card the board
 draws in Todo. `Shell::held_for_todo` decides that, so code that reads `more.backlog`
 as the Backlog column, such as a drag source or a drop target, has to ask it too. The
@@ -275,6 +281,7 @@ mode a thumbnail loaded after the first frame needs `wait=…,grow` to be drawn;
 - 2026-12-14 — opened screenshots: the seen store and its key, the Screens group, its thumbnails, and the Super agent's `screens` offer.
 - 2026-12-14 — the open task's parsed documents are kept until their text changes.
 - 2026-12-14 — the Tasks board's cached lists and the columns built only near the view.
+- 2026-12-14 — a fork's commits and files and a branch's commits page with `rows_shown`, which shrinks back at the top.
 - 2026-12-14 — check runs keep a bounded tail of each step's output, cache their read, and go with their fork.
 - 2026-12-14 — idle task conversations and the caches of conversations no longer held are let go each second.
 - 2026-12-14 — conversations draw only the rows near the view; their caches go by thread key and item version.

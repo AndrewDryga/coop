@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Long fork reviews page their lists.** The file, commit and branch lists in a fork's review draw one page at a time with a way to show more, and the Files section always shows its count.
 - **Long check runs no longer grow the desktop app's memory.** The fork review keeps the lines it needs to read each check's result and trims the rest, with a line saying how many earlier lines are not shown, and it reads the output once instead of on every frame.
 - **The Review header hides its divider when there is nothing to land.** A fork with no landing action no longer shows an empty line under its header.
 - **`coop down` finishes releasing filesystem protection on a busy computer.** Under heavy load, `coop down` could stop the services and then report "Filesystem custody retained … context deadline exceeded" until you ran it again. The release now has its own 60-second limit instead of what the network and volume cleanup left of a shared 15 seconds.

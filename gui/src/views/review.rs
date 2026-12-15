@@ -1593,8 +1593,8 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
 /// The files a fork changes, as `coop fork review` lists them: how each one
 /// changed, its folder dimmed before its name, and the size of the change.
 /// A click shows the file in the diff.
-fn files_block(r: &ForkReview, cx: &mut Context<Shell>) -> Div {
-    let rows = r.files.iter().enumerate().map(|(i, line)| {
+fn files_block(r: &ForkReview, shown: usize, cx: &mut Context<Shell>) -> Div {
+    let rows = r.files.iter().take(shown).enumerate().map(|(i, line)| {
         let Some(stat) = file_stat(line) else {
             // A group's title, such as "Tests:".
             let title = line.trim().trim_end_matches(':');
@@ -1667,7 +1667,15 @@ fn files_block(r: &ForkReview, cx: &mut Context<Shell>) -> Div {
             .when_some(stat.counts, |d, (added, removed)| d.child(counts(added, removed)))
             .into_any_element()
     });
-    block("Files", None, div().flex().flex_col().children(rows))
+    // The count shows even while the commits above hold every row drawn so far.
+    let count = r.files.iter().filter(|line| is_file_line(line)).count();
+    block("Files", Some(count.to_string()), div().flex().flex_col().children(rows))
+}
+
+/// A line `file_stat` reads as a file, without reading the rest of it: one capital, two spaces.
+fn is_file_line(line: &str) -> bool {
+    let t = line.trim().as_bytes();
+    t.first().is_some_and(u8::is_ascii_uppercase) && t.get(1..3) == Some(b"  ")
 }
 
 fn step_mark(state: StepState, phase: f32) -> AnyElement {
@@ -2752,6 +2760,11 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     // A file of an ordinary fork opens from the fork's folder. An isolated
     // fork's editor gets a private copy from coop, so only the whole fork opens.
     let editor = (!f.isolated).then(live::editor_name);
+    // The summary's commits, then its files, draw a page of rows at a time as it scrolls.
+    let shown = match (shell.tab, &review) {
+        (Tab::Summary, Some(r)) => shell.rows_shown("fork-summary", ROWS_PAGE, r.commits.len() + r.files.len()),
+        _ => 0,
+    };
     let body = match (shell.tab, &review) {
         (Tab::Activity, _) => fork_activity(shell, w, project, f, asked, cx),
         (Tab::Output, _) => fork_output(shell, w, project, f, cx),
@@ -2838,7 +2851,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                     d.child(block(
                         "Commits",
                         Some(r.commits.len().to_string()),
-                        div().flex().flex_col().gap(px(8.)).children(r.commits.iter().map(|(sha, subject)| {
+                        div().flex().flex_col().gap(px(8.)).children(r.commits.iter().take(shown).map(|(sha, subject)| {
                             div()
                                 .flex()
                                 .items_center()
@@ -2874,7 +2887,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                         })),
                     ))
                 })
-                .when(!r.files.is_empty(), |d| d.child(files_block(r, cx)))
+                .when(!r.files.is_empty(), |d| d.child(files_block(r, shown.saturating_sub(r.commits.len()), cx)))
                 .scrolled(&shell.scroll("fork-summary")),
         ),
     };
@@ -3142,12 +3155,16 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
 
     // A branch lists what its upstream lacks. A worktree with nothing to push lists what main
     // lacks, which is what a person weighs before removing it.
+    // A page of rows at a time, as the list scrolls.
     let plain = b.ahead.is_empty();
+    let total = if plain { project.worktree.as_ref().map_or(0, |w| w.missing.len()) } else { b.ahead.len() };
+    let shown = shell.rows_shown("branch-commits", ROWS_PAGE, total);
     let listed: Vec<Ahead> = if plain {
         project
             .worktree
             .iter()
             .flat_map(|w| w.missing.iter())
+            .take(shown)
             .map(|(sha, subject)| Ahead {
                 sha: sha.clone(),
                 subject: subject.clone(),
@@ -3156,7 +3173,7 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
             })
             .collect()
     } else {
-        b.ahead.clone()
+        b.ahead.iter().take(shown).cloned().collect()
     };
     let bar = div()
         .flex_none()
@@ -3169,7 +3186,7 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::muted())
         .child("Commits")
-        .child(num(listed.len().to_string()).font_weight(FontWeight::NORMAL));
+        .child(num(total.to_string()).font_weight(FontWeight::NORMAL));
     let body = if listed.is_empty() {
         blank(if worktree { "No commits here that main lacks" } else { "Nothing waits to be pushed" }, "")
     } else {
@@ -3391,6 +3408,10 @@ pub const LIST_W: f32 = 396.0;
 
 /// How many of a branch's unpushed commits the list shows before "Show more".
 const BRANCH_ROWS: usize = 6;
+
+/// How many rows of a fork's commits and files, or of a branch's commits, are drawn at first; one
+/// more page each time the list is scrolled near its end.
+const ROWS_PAGE: usize = 100;
 
 /// A branch with commits its upstream lacks, listed under "Not pushed".
 fn unpushed(p: &Project) -> Option<&Branch> {
@@ -4127,5 +4148,15 @@ mod layout_tests {
         assert_eq!(header_row(&again, "src/file3.rs"), Some(40));
         assert_eq!(again.iter().find(|f| f.row == 60).map(|f| f.path.as_str()), Some("src/file4.rs"));
         assert_eq!(header_row(&again, "src/file0.rs"), None, "a file no longer in the diff goes nowhere");
+    }
+
+    #[test]
+    fn the_files_count_reads_the_lines_as_the_rows_do() {
+        let lines =
+            ["  M  src/a.rs  +3 -1", "Tests:", "A  b.rs", "  R  old.rs -> new.rs", "MM  x", "M", "M  ", "m  y", "  D  gone.rs  +0 −4"];
+        for line in lines {
+            assert_eq!(is_file_line(line), file_stat(line).is_some(), "{line:?}");
+        }
+        assert_eq!(lines.iter().filter(|l| is_file_line(l)).count(), 4);
     }
 }
