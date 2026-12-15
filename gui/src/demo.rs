@@ -2895,14 +2895,23 @@ fn network_approval_json(w: &World, project: &str) -> Option<serde_json::Value> 
     let approved: Vec<serde_json::Value> = kept.iter().map(|r| rule(r)).collect();
     let mut approve: Vec<serde_json::Value> = kept.iter().filter(|r| !gone(r)).map(|r| rule(r)).collect();
     approve.extend(pending.add.iter().map(rule));
-    let ssh = json!([{"host": "bastion.ledger.example", "port": 22, "user": "deploy", "use_key": "SHA256:u1Yq", "host_keys": ["ssh-ed25519 AAAA"]}]);
+    // The secret and the SSH host are ledger's own: another project's review lists none.
+    let (ssh, secrets) = if project == "ledger" {
+        (
+            json!([{"host": "bastion.ledger.example", "port": 22, "user": "deploy", "use_key": "SHA256:u1Yq",
+                "host_keys": ["ssh-ed25519 AAAA"]}]),
+            json!({"STRIPE_API_KEY": ["GET api.stripe.com/v1/balance", "POST api.stripe.com/v1/charges"]}),
+        )
+    } else {
+        (json!([]), json!({}))
+    };
     Some(json!({
         "version": 2,
         "project": project,
         "pending": true,
         "why": pending.reason,
         "approved": {"mode": "filtered", "rules": approved, "ssh": ssh},
-        "approve": {"mode": "filtered", "rules": approve, "secrets": {"STRIPE_API_KEY": ["GET api.stripe.com/v1/balance", "POST api.stripe.com/v1/charges"]}, "ssh": ssh},
+        "approve": {"mode": "filtered", "rules": approve, "secrets": secrets, "ssh": ssh},
         "digest": "5f1d0c3a9e7b",
     }))
 }
@@ -3055,4 +3064,19 @@ fn simulated_commits_waiting_to_be_pushed_are_not_also_shipped() {
             }
         }
     }
+}
+
+#[test]
+fn only_ledgers_simulated_review_lists_its_secret_and_ssh_host() {
+    let (w, _) = seed(&mut Rng(0x9E3779B97F4A7C15));
+    let parts = |project: &str| -> Vec<String> {
+        let session = crate::approve::Session::simulated(project, approval_json(&w, project));
+        session.review().parts.into_iter().filter(|p| !p.rows.is_empty()).map(|p| p.title).collect()
+    };
+    let ledger = parts("ledger");
+    assert!(ledger.iter().any(|t| t == "Secrets") && ledger.iter().any(|t| t == "SSH"), "{ledger:?}");
+    // orbit-web's request waits too, for network access alone.
+    let other = parts("orbit-web");
+    assert!(other.iter().any(|t| t == "Network rules" || t == "Network access"), "{other:?}");
+    assert!(!other.iter().any(|t| t == "Secrets" || t == "SSH"), "{other:?}");
 }
