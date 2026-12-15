@@ -3364,7 +3364,7 @@ pub fn newest_shipped<'a>(w: &'a World, scope: &Scope) -> Option<&'a Shipped> {
 /// A repository and its worktrees share their history, so a commit is listed once. While a
 /// project has older commits to read, no other project's commit from its oldest read second or
 /// before is listed, so a page read later never lands between rows already shown.
-fn shipped_list<'a>(w: &'a World, scope: &Scope) -> (Vec<&'a Shipped>, Vec<&'a str>) {
+pub(crate) fn shipped_list<'a>(w: &'a World, scope: &Scope) -> (Vec<&'a Shipped>, Vec<&'a str>) {
     // A commit that waits to be pushed is listed under its branch, so Shipped holds only what
     // is on the upstream already. A branch with no upstream has nowhere to push to: its commits
     // stay under Shipped.

@@ -988,8 +988,12 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         (9100, "dispatch", "Cache the permission lookup per request"),
     ];
     for (secs, project, text) in commits {
+        // One that waits to be pushed is that same commit, as in Git, so Review lists it under
+        // Not pushed only. The draw stays, so the rest of the simulation draws what it did.
         let tag = sha(rng);
-        w.shipped.push(shipped(project, text, &tag, ago(*secs)));
+        let ahead = w.project(project).and_then(|p| p.branch.as_ref()).and_then(|b| b.ahead.iter().find(|c| c.subject == *text));
+        let (tag, at) = ahead.map_or((tag, ago(*secs)), |c| (c.sha.clone(), c.at));
+        w.shipped.push(shipped(project, text, &tag, at));
     }
     let today = local_day(SystemTime::now());
     w.days = (0..14).map(|i| day_label(today - 13 + i)).collect();
@@ -998,7 +1002,10 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             let Some(at) = t.more.changed else { continue };
             // Every third was written hours before it reached main, as a fork's commit waits for review.
             let authored = if n % 3 == 1 { at - Duration::from_secs(9 * 3600) } else { at };
-            w.shipped.push(Shipped { task: t.id.clone(), authored, ..shipped(&p.name, &t.title, &sha(rng), at) });
+            // A task closed by a commit that waits to be pushed: that commit, as Review lists it.
+            let tag = sha(rng);
+            let tag = p.branch.iter().flat_map(|b| &b.ahead).find(|c| c.subject == t.title).map_or(tag, |c| c.sha.clone());
+            w.shipped.push(Shipped { task: t.id.clone(), authored, ..shipped(&p.name, &t.title, &tag, at) });
         }
     }
     w.shipped.sort_by_key(|c| std::cmp::Reverse(c.at));
@@ -2878,6 +2885,25 @@ pub fn place_next_to(p: &mut Project, id: &str, target: &str, after: bool) {
         if let Some(rank) = order.iter().position(|o| *o == t.id) {
             t.more.rank = rank as u32 + 1;
             t.more.priority = priority.clone();
+        }
+    }
+}
+
+#[test]
+fn simulated_commits_waiting_to_be_pushed_are_not_also_shipped() {
+    // The demo's own start, and others, as the done tasks' titles come from the generator.
+    for start in [0x9E3779B97F4A7C15, 17, 1, 2024] {
+        let (w, _) = seed(&mut Rng(start));
+        for p in &w.projects {
+            let scope = Scope { project: Some(p.name.clone()), ..Default::default() };
+            let (listed, _) = crate::views::review::shipped_list(&w, &scope);
+            for c in p.branch.iter().flat_map(|b| &b.ahead) {
+                assert!(!listed.iter().any(|s| s.subject == c.subject), "{}: {:?} is waiting and shipped", p.name, c.subject);
+            }
+            // Every done task keeps the commit that closed it, pushed or not.
+            for t in p.tasks.iter().filter(|t| t.state == TaskState::Done && t.more.changed.is_some()) {
+                assert!(w.shipped.iter().any(|s| s.task == t.id), "{}: {:?} has no commit", p.name, t.title);
+            }
         }
     }
 }
