@@ -1,0 +1,187 @@
+package cli
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"slices"
+	"sort"
+
+	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/ui"
+)
+
+// coop up --json and coop up --digest <digest> --yes: the questions coop up asks at a terminal, as
+// values a program can show, and a start that answers them. The digest covers everything a yes saves
+// or a start attaches: the Compose file's bytes, the Docker daemon, each volume's identity, the service
+// image IDs and the secret files. A start with the digest takes its answers from its options and starts
+// only while the review still has that digest. A start with neither a terminal nor a digest is refused
+// as before: a start without a terminal must name the exact current review.
+
+// upDocumentVersion is the version of coop up --json's document.
+const upDocumentVersion = 1
+
+type upReviewJSON struct {
+	Version int    `json:"version"`
+	Project string `json:"project"`
+	// Compose is the Compose file's path in the project, and ComposeSHA256 the digest of its bytes.
+	Compose       string `json:"compose"`
+	ComposeSHA256 string `json:"compose_sha256"`
+	// The Docker daemon the volumes are on, when the services use volumes outside the project.
+	Daemon *upDaemonJSON `json:"daemon,omitempty"`
+	// Volumes are the Docker volumes outside the project's own storage the services attach, and
+	// AskVolumes whether the yes approves them: it is false for volumes approved before.
+	Volumes    []upVolumeJSON `json:"volumes,omitempty"`
+	VolumeKind string         `json:"volume_kind,omitempty"`
+	AskVolumes bool           `json:"ask_volumes"`
+	// Images are the exact local service images an approval pins.
+	Images []upImageJSON `json:"images,omitempty"`
+	// SecretFiles are the hidden secret files the services ask to read; a start reveals them only
+	// with --allow-secret-files. Hidden are the ones that stay hidden whatever the answer.
+	SecretFiles []upSecretFileJSON `json:"secret_files,omitempty"`
+	Hidden      []upHiddenFileJSON `json:"hidden,omitempty"`
+	// Renewal: a service image changed since the secret files were approved, so declining them
+	// stops the start instead of hiding them.
+	Renewal bool `json:"renewal,omitempty"`
+	// NeedsTerminal is why only coop up at a terminal can answer this review.
+	NeedsTerminal string `json:"needs_terminal,omitempty"`
+	Digest        string `json:"digest"`
+}
+
+type upDaemonJSON struct {
+	ID       string `json:"id"`
+	Endpoint string `json:"endpoint"`
+}
+
+type upVolumeJSON struct {
+	Name     string `json:"name"`
+	Writable bool   `json:"writable"`
+	// UsedBy is each service that attaches it, with the path inside, as "db → /data".
+	UsedBy []string `json:"used_by"`
+	// New: the volume does not exist yet; the yes creates it as a plain local volume.
+	New        bool   `json:"new,omitempty"`
+	Mountpoint string `json:"mountpoint,omitempty"`
+	Created    string `json:"created,omitempty"`
+}
+
+type upImageJSON struct {
+	Service  string `json:"service"`
+	Image    string `json:"image"`
+	ID       string `json:"id"`
+	Previous string `json:"previous,omitempty"`
+}
+
+type upSecretFileJSON struct {
+	Path      string `json:"path"`
+	Requested bool   `json:"requested"`
+	New       bool   `json:"new,omitempty"`
+}
+
+type upHiddenFileJSON struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+// upAnswers are a reviewed start's answers: the digest of the review shown, which the yes answers,
+// and whether the services may read the secret files.
+type upAnswers struct {
+	digest      string
+	secretFiles bool
+}
+
+// upReviewDocument is a start's review as values. Every string but the project's paths is made safe
+// to show, as the terminal shows it. The digest covers the same values unescaped, so two reviews never
+// share it because their text escapes alike, and also the Compose file's exact bytes.
+func upReviewDocument(repo, rel string, review *box.ServiceStartReview) upReviewJSON {
+	doc := upReviewValues(repo, rel, review, ui.SafeInline)
+	doc.Digest = upReviewDigest(upReviewValues(repo, rel, review, func(text string) string { return text }))
+	return doc
+}
+
+// upReviewValues is the review's document with each string from Docker or the Compose file passed
+// through text.
+func upReviewValues(repo, rel string, review *box.ServiceStartReview, text func(string) string) upReviewJSON {
+	doc := upReviewJSON{Version: upDocumentVersion, Project: repo, Compose: rel, ComposeSHA256: review.ComposeDigest(),
+		AskVolumes: review.VolumeApprovalNeeded, Renewal: review.Renewal()}
+	raw := []string{repo, rel}
+	if len(review.Volumes) > 0 {
+		doc.Daemon = &upDaemonJSON{ID: text(review.DaemonID()), Endpoint: text(review.Endpoint())}
+		doc.VolumeKind = serviceVolumeKind(review)
+	}
+	for _, volume := range review.Volumes {
+		row := upVolumeJSON{Name: text(volume.Name), Writable: volume.Writable, UsedBy: []string{},
+			New: slices.Contains(review.NewVolumes, volume.Name)}
+		for _, consumer := range volume.Consumers {
+			row.UsedBy = append(row.UsedBy, text(consumer))
+		}
+		if identity, ok := review.VolumeIdentity(volume.Name); ok {
+			row.Mountpoint, row.Created = text(identity.Mountpoint), text(identity.CreatedAt)
+			raw = append(raw, identity.Mountpoint)
+		}
+		doc.Volumes = append(doc.Volumes, row)
+	}
+	images, refs, previous := review.Images(), review.ImageRefs(), review.PreviousImages()
+	services := make([]string, 0, len(images))
+	for name := range images {
+		services = append(services, name)
+	}
+	sort.Strings(services)
+	for _, name := range services {
+		image := upImageJSON{Service: text(name), Image: text(refs[name]), ID: text(images[name])}
+		if old := previous[name]; old != "" && old != images[name] {
+			image.Previous = text(old)
+		}
+		doc.Images = append(doc.Images, image)
+	}
+	if secrets := review.Secrets; secrets != nil {
+		for _, f := range secrets.Files {
+			doc.SecretFiles = append(doc.SecretFiles, upSecretFileJSON{Path: text(f.Path), Requested: f.Requested, New: f.New})
+			raw = append(raw, f.Path)
+		}
+		for _, f := range secrets.Blocked {
+			doc.Hidden = append(doc.Hidden, upHiddenFileJSON{Path: text(f.Path), Reason: text(f.BlockReason)})
+			raw = append(raw, f.Path)
+		}
+	}
+	doc.NeedsTerminal = notUTF8(raw)
+	return doc
+}
+
+// upReviewDigest covers the whole document but its digest.
+func upReviewDigest(doc upReviewJSON) string {
+	doc.Digest = ""
+	data, err := json.Marshal(doc)
+	if err != nil {
+		panic(fmt.Sprintf("coop up review digest: %v", err)) // plain values always marshal
+	}
+	sum := sha256.Sum256(append([]byte("coop-up-review-v1\x00"), data...))
+	return hex.EncodeToString(sum[:])
+}
+
+// printUpReview is coop up --json's output.
+func printUpReview(doc upReviewJSON) error {
+	body, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(os.Stdout, string(body))
+	return err
+}
+
+// upAnswerable refuses a reviewed start whose review is not the one shown, or whose answers do not
+// fit it. Nothing is saved or started before it passes.
+func upAnswerable(doc upReviewJSON, answers *upAnswers) error {
+	switch {
+	case doc.NeedsTerminal != "":
+		return reported("Services were not started", doc.NeedsTerminal, "Run coop up at a terminal.")
+	case doc.Digest != answers.digest:
+		return reported("Services were not started", "The services review changed since it was shown.",
+			"Review it again: coop up --json")
+	case answers.secretFiles && len(doc.SecretFiles) == 0:
+		return reported("Services were not started", "This review asks about no secret files.",
+			"Start without --allow-secret-files: coop up --digest "+answers.digest+" --yes")
+	}
+	return nil
+}

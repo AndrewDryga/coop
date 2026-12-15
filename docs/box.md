@@ -625,7 +625,8 @@ volumes:
     external: true
 ```
 
-Run `coop up` in a terminal. The review shows the Docker volume, which services use it and whether
+Run `coop up` in a terminal, or press Start services in the desktop app, which shows the same
+review in its own panel. The review shows the Docker volume, which services use it and whether
 they can write to it, the selected Docker daemon and, for an existing plain local volume, where it
 stores the data.
 
@@ -636,7 +637,9 @@ stores the data.
 - An approval does not carry over to a different daemon or a replaced volume.
 - Answering No or closing the input stops the command before Compose runs.
 - A box launch that starts services, a filtered box's services and `coop up` without a terminal
-  refuse these volumes, even if you approved them before.
+  refuse these volumes, even if you approved them before. A program, such as the desktop app,
+  starts them only with the digest of the current review: see
+  [Reviewed starts for programs](#reviewed-starts-for-programs).
 
 Named volumes that belong only to this project need no approval.
 
@@ -662,7 +665,8 @@ services:
 ```
 
 Compose reads a relative `source` from the Compose file's folder, so `../` leads from `.agent/` to
-the repository. Then run `coop up` in a terminal to review and approve the file. Hidden directories
+the repository. Then run `coop up` in a terminal, or press Start services in the desktop app, to
+review and approve the file. Hidden directories
 stay hidden, and so do files that a writable mount can also reach. Use named volumes for data the
 service needs to change.
 
@@ -718,6 +722,41 @@ Compose can't create an empty directory in its place. `coop up` and a filtered b
 service and every missing path in the repository before anything starts. Create those files or
 directories on the host, then run the command again. `coop down` still works when a source is
 missing.
+
+### Reviewed starts for programs
+
+`coop up --json` prints the questions a start would ask as JSON and starts nothing. Like a start at
+a terminal, it pulls a service image the Docker daemon doesn't have yet. Its `digest` covers
+everything a yes saves or a start attaches: the Compose file's bytes, the Docker daemon, each
+volume's identity, the image IDs and the secret files. `coop up --digest <digest> --yes` then starts
+the services with that review's answers, and only while the review still has that digest. If the
+Compose file, an image or a volume changed, it starts none of the project's services and says to
+review again. The project's `uses:` dependencies start first, as at a terminal.
+
+| Field | Meaning |
+|---|---|
+| `version`, `project`, `compose` | The document version (1), the project's folder and its Compose file. |
+| `compose_sha256` | The SHA-256 of the Compose file's bytes. |
+| `daemon` | The Docker daemon's `id` and `endpoint`, when the services use volumes from outside the project. |
+| `volumes` | Each such volume: `name`, `writable`, `used_by` (each service and the path inside), `new` when the yes creates it, and an existing volume's `mountpoint` and `created` time. |
+| `volume_kind` | `external`, `custom-named`, or both, as the Compose file declares them. |
+| `ask_volumes` | Whether the yes approves the volumes. It is false when you approved them before. |
+| `images` | The exact local image of each service: `service`, `image`, `id`, and `previous` when it changed since the last approval. |
+| `secret_files` | The hidden files the services ask to read: `path`, `requested` when `.agent/project.yaml` lists it, and `new` since your last approval. |
+| `hidden` | The files that stay hidden whatever the answer, each with its `reason`. |
+| `renewal` | A service image changed since the secret files were approved. Declining them then stops the start, as it does at a terminal. |
+| `needs_terminal` | Why only `coop up` at a terminal can answer this review, such as a path that is not valid UTF-8. |
+
+| Answer | Meaning |
+|---|---|
+| `--yes` | Approves the review's volumes when it asks about them, and starts. Without a digest it is refused. |
+| `--allow-secret-files` | Lets the services read the review's secret files. Without it they stay hidden. |
+
+Each string from Docker or the Compose file is escaped for display, as the terminal shows it, and the
+digest covers the values themselves. A start with neither a terminal nor a digest is still refused
+when the services use volumes from outside the project.
+
+Any program that runs as you on the host can use these commands. A box can't.
 
 ### One URL inside and out
 

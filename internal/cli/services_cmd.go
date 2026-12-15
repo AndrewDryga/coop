@@ -28,28 +28,78 @@ import (
 // the file and the exact violation rather than retrying around it.
 
 // upSyntax is coop up's usage line, and upOptions the options a mistyped one is measured against.
-const upSyntax = "coop up [--serve [--watch]]"
+const upSyntax = "coop up [--serve [--watch] | --json | --digest <digest> --yes]"
 
-var upOptions = []string{"--serve", "--watch"}
+var upOptions = []string{"--serve", "--watch", "--json", "--digest", "--yes", "--allow-secret-files"}
 
 func (a *app) cmdUp(args []string) (int, error) {
-	serve, watch := false, false
-	for _, arg := range args {
-		switch arg {
+	var serve, watch, asJSON, yes, secretFiles bool
+	var digest *string
+	for i := 0; i < len(args); i++ {
+		if value, n, ok, err := flagValue(args, i, "--digest"); ok {
+			switch {
+			case err != nil:
+				return 2, ui.MissingOptionValue("--digest", "coop up", "coop up --digest <digest> --yes")
+			case digest != nil:
+				return 2, ui.RepeatedOption("--digest", "coop up")
+			case !validApproveDigest(value):
+				return 2, ui.InvalidOptionValue(value, "--digest", "coop up",
+					"Use the digest coop up --json printed: 64 lowercase hexadecimal characters.", "coop up --digest <digest> --yes")
+			}
+			digest = &value
+			i += n - 1
+			continue
+		}
+		switch args[i] {
 		case "--serve":
 			serve = true
 		case "--watch":
 			watch = true
+		case "--json":
+			asJSON = true
+		case "--yes":
+			yes = true
+		case "--allow-secret-files":
+			secretFiles = true
 		default:
-			return 2, extraArgErr(arg, "coop up", upSyntax, upOptions)
+			return 2, extraArgErr(args[i], "coop up", upSyntax, upOptions)
 		}
 	}
-	if watch && !serve {
+	reviewed := ""
+	switch {
+	case asJSON:
+		reviewed = "--json"
+	case digest != nil:
+		reviewed = "--digest"
+	case yes:
+		reviewed = "--yes"
+	case secretFiles:
+		reviewed = "--allow-secret-files"
+	}
+	switch {
+	case watch && !serve:
 		return 2, ui.OptionNeedsAnother("--watch", "--serve", "coop up")
+	case serve && reviewed != "":
+		return 2, ui.ConflictingOptions("--serve", reviewed, "coop up")
+	case asJSON && (digest != nil || yes || secretFiles):
+		other := "--yes"
+		if digest != nil {
+			other = "--digest"
+		} else if !yes {
+			other = "--allow-secret-files"
+		}
+		return 2, ui.ConflictingOptions("--json", other, "coop up")
+	case digest != nil && !yes:
+		return 2, ui.OptionNeedsAnother("--digest", "--yes", "coop up")
+	case (yes || secretFiles) && digest == nil:
+		return 2, ui.OptionNeedsAnother(reviewed, "--digest", "coop up")
 	}
 	repo, p, err := loadProject(a.cfg.RepoOverride)
 	if err != nil {
 		return -1, err
+	}
+	if asJSON {
+		return a.upJSON(repo, p)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err = a.startUses(ctx, repo, p)
@@ -57,63 +107,78 @@ func (a *app) cmdUp(args []string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	if !serve {
-		return a.upServices(repo, p, false)
+	if serve {
+		return a.upServe(repo, p, watch)
 	}
-	return a.upServe(repo, p, watch)
+	var answers *upAnswers
+	if digest != nil {
+		answers = &upAnswers{digest: *digest, secretFiles: secretFiles}
+	}
+	return a.upServices(repo, p, false, answers)
+}
+
+// upJSON is coop up --json: the review a start would ask about, printed and not answered. It starts
+// nothing, so a dependency nobody approved is refused here as coop up refuses it.
+func (a *app) upJSON(repo string, p *project.Project) (int, error) {
+	if len(p.Uses) > 0 {
+		review, err := box.ReviewUses(context.Background(), repo, p)
+		if err != nil {
+			return 1, err
+		}
+		if review.Pending() {
+			return 1, box.UsesNotApproved()
+		}
+	}
+	file, rel, start, code, err := a.lockServicesStart(repo, p)
+	if err != nil {
+		return code, err
+	}
+	defer start.Release()
+	review, err := start.Review(file, true)
+	if err != nil {
+		return 1, composeRefusal("Could not review services from "+rel, rel, err, "coop up --json")
+	}
+	if err := printUpReview(upReviewDocument(repo, rel, review)); err != nil {
+		return 1, err
+	}
+	return 0, nil
 }
 
 // upServices starts this project's Compose services and prints their URLs. For coop up --serve a
-// project without a Compose file has no services to start, which is no refusal.
-func (a *app) upServices(repo string, p *project.Project, serving bool) (int, error) {
+// project without a Compose file has no services to start, which is no refusal. answers are a reviewed
+// start's (coop up --digest <digest> --yes), which take the place of a terminal's.
+func (a *app) upServices(repo string, p *project.Project, serving bool, answers *upAnswers) (int, error) {
 	if serving && box.ComposeFileAt(repo, p.ComposeRel()) == "" {
 		return 0, nil
 	}
-	if err := a.rt.EnsureDaemon(); err != nil {
-		return 1, reported("Could not start services",
-			runtimeUnavailableReason(a.rt.Name),
-			fmt.Sprintf("Start %s, then run coop up again.", runtimeTitle(a.rt.Name)))
-	}
-	if !a.rt.SupportsCompose() {
-		return 1, reported("Could not start services",
-			fmt.Sprintf("%s does not support Compose.", runtimeTitle(a.rt.Name)),
-			"Use Docker for this project's services.")
-	}
-	file := box.ComposeFileAt(repo, p.ComposeRel())
-	if file == "" {
-		return 1, reported("No services are configured",
-			fmt.Sprintf("%s does not exist.", p.ComposeRel()),
-			"Add services with coop init --services.")
-	}
-	rel, _ := filepath.Rel(repo, file)
-	// Resolve the private snapshot area before saying a start is under way: a TMPDIR an agent can
-	// see is a refusal, and a refusal printed under "Starting services…" claims work that never began.
-	if err := box.CheckServiceTempDir(repo, box.ConfigExposureRoots(a.cfg)...); err != nil {
-		return 1, composeRefusal("Could not start services from "+rel, rel, err, "coop up")
-	}
-	// A start waits only for another start of this checkout's services, except on a host without
-	// kernel filesystem protection, where it still waits for the boxes working here (LockComposeStart).
-	usesCtx := box.WithUsesEnvironment(context.Background(), box.ResolveUsesEnvironment(context.Background(), repo, p, ""))
-	start, err := box.LockComposeStart(usesCtx, a.rt, repo)
+	file, rel, start, code, err := a.lockServicesStart(repo, p)
 	if err != nil {
-		return 1, reported("Could not start services", sentence(firstLine(err)), "Run coop up again.")
+		return code, err
 	}
 	defer start.Release()
 	ask, atTerminal := askTerminal()
+	if answers != nil {
+		ask, atTerminal = nil, false
+	}
 	// The start reads the Compose file again and checks it against this review (ComposeStart.Up), so a
 	// box that edits it while the host waits for an answer gets a refusal, not a start of other bytes.
-	review, err := start.Review(file, atTerminal)
+	review, err := start.Review(file, atTerminal || answers != nil)
 	if err != nil {
 		return 1, composeRefusal("Could not start services from "+rel, rel, err, "coop up")
+	}
+	if answers != nil {
+		if err := upAnswerable(upReviewDocument(repo, rel, review), answers); err != nil {
+			return 1, err
+		}
 	}
 	review.AllowCaseExposedSecrets = a.cfg.AllowCaseExposedSecrets
 	renewal := review.Renewal()
 	volumePending := review.VolumeApprovalNeeded
 	secretPending := review.Secrets != nil && len(review.Secrets.Files) > 0
-	if code, err := askServiceVolumes(review, rel, ask, atTerminal, !renewal); err != nil {
+	if code, err := askServiceVolumes(review, rel, ask, atTerminal, !renewal, serving, answers); err != nil {
 		return code, err
 	}
-	if code, err := askServiceSecrets(review.Secrets, rel, ask, atTerminal, !renewal); err != nil {
+	if code, err := askServiceSecrets(review.Secrets, rel, ask, atTerminal, !renewal, answers); err != nil {
 		return code, err
 	}
 	if renewal {
@@ -153,6 +218,41 @@ func (a *app) upServices(repo string, p *project.Project, serving bool) (int, er
 		ui.Note("    %s://localhost:%d → %s port %d", port.Scheme, port.HostPort, ui.SafeInline(port.Service), port.ContainerPort)
 	}
 	return 0, nil
+}
+
+// lockServicesStart checks what a start of the project's services needs and takes the start's lock.
+// The caller releases it.
+func (a *app) lockServicesStart(repo string, p *project.Project) (file, rel string, start *box.ComposeStart, code int, err error) {
+	if err := a.rt.EnsureDaemon(); err != nil {
+		return "", "", nil, 1, reported("Could not start services",
+			runtimeUnavailableReason(a.rt.Name),
+			fmt.Sprintf("Start %s, then run coop up again.", runtimeTitle(a.rt.Name)))
+	}
+	if !a.rt.SupportsCompose() {
+		return "", "", nil, 1, reported("Could not start services",
+			fmt.Sprintf("%s does not support Compose.", runtimeTitle(a.rt.Name)),
+			"Use Docker for this project's services.")
+	}
+	file = box.ComposeFileAt(repo, p.ComposeRel())
+	if file == "" {
+		return "", "", nil, 1, reported("No services are configured",
+			fmt.Sprintf("%s does not exist.", p.ComposeRel()),
+			"Add services with coop init --services.")
+	}
+	rel, _ = filepath.Rel(repo, file)
+	// Resolve the private snapshot area before saying a start is under way: a TMPDIR an agent can
+	// see is a refusal, and a refusal printed under "Starting services…" claims work that never began.
+	if err := box.CheckServiceTempDir(repo, box.ConfigExposureRoots(a.cfg)...); err != nil {
+		return "", "", nil, 1, composeRefusal("Could not start services from "+rel, rel, err, "coop up")
+	}
+	// A start waits only for another start of this checkout's services, except on a host without
+	// kernel filesystem protection, where it still waits for the boxes working here (LockComposeStart).
+	usesCtx := box.WithUsesEnvironment(context.Background(), box.ResolveUsesEnvironment(context.Background(), repo, p, ""))
+	start, err = box.LockComposeStart(usesCtx, a.rt, repo)
+	if err != nil {
+		return "", "", nil, 1, reported("Could not start services", sentence(firstLine(err)), "Run coop up again.")
+	}
+	return file, rel, start, 0, nil
 }
 
 // upFailed is what coop up says when its services did not start. A refusal drawn as a block, such as
@@ -210,22 +310,49 @@ func failedServicesReason(failed []runtime.FailedService) string {
 	return b.String()
 }
 
-func askServiceVolumes(review *box.ServiceStartReview, rel string, ask *bufio.Scanner, atTerminal, save bool) (int, error) {
+// askServiceVolumes asks a person at the terminal whether the services may attach Docker volumes
+// outside the project, or takes the yes of a reviewed start (answers), whose digest covers them. With
+// neither, nobody approved this start, so it is refused even for volumes approved before.
+func askServiceVolumes(review *box.ServiceStartReview, rel string, ask *bufio.Scanner, atTerminal, save, serving bool, answers *upAnswers) (int, error) {
 	if review == nil || len(review.Volumes) == 0 {
 		return 0, nil
 	}
 	kind := serviceVolumeKind(review)
-	if !atTerminal {
+	if !atTerminal && answers == nil {
 		action := "Run coop up at a terminal."
 		if review.VolumeApprovalNeeded {
 			action = "Run coop up at a terminal to review the volumes."
 		}
+		// coop up --serve takes no --digest, so only a plain coop up has the second way.
+		from := "from a terminal or with coop up --digest"
+		if serving {
+			from = "from a terminal"
+		}
 		return 1, reported("Services were not started",
-			fmt.Sprintf("Services that use %s Docker volumes start only from a terminal, even after approval.", kind), action)
+			fmt.Sprintf("Services that use %s Docker volumes start only %s, even after approval.", kind, from), action)
 	}
 	if !review.VolumeApprovalNeeded {
 		return 0, nil
 	}
+	if answers == nil {
+		if code, err := askVolumesAtTerminal(review, rel, ask, kind); err != nil {
+			return code, err
+		}
+	}
+	if !save {
+		return 0, nil
+	}
+	if err := review.ApproveVolumes(); err != nil {
+		return 1, reported("Could not save Docker-volume approval", sentence(osCause(err)),
+			"Fix the cause, then run coop up again.", "Services were not started.")
+	}
+	ui.OK("Docker-volume access approved")
+	ui.Note("")
+	return 0, nil
+}
+
+// askVolumesAtTerminal shows the volumes and asks. A no is a refusal: nothing starts.
+func askVolumesAtTerminal(review *box.ServiceStartReview, rel string, ask *bufio.Scanner, kind string) (int, error) {
 	ui.Note("Services in %s ask to attach Docker volumes outside this project's storage:", ui.SafeInline(rel))
 	ui.Note("  Docker daemon: %s (%s)", ui.SafeInline(review.DaemonID()), ui.SafeInline(review.Endpoint()))
 	for _, volume := range review.Volumes {
@@ -250,15 +377,6 @@ func askServiceVolumes(review *box.ServiceStartReview, rel string, ask *bufio.Sc
 	if !ui.ConfirmationResponse(answer, false) {
 		return 1, reported("Services were not started", sentence(kind+" Docker volume access was not approved"))
 	}
-	if !save {
-		return 0, nil
-	}
-	if err := review.ApproveVolumes(); err != nil {
-		return 1, reported("Could not save Docker-volume approval", sentence(osCause(err)),
-			"Fix the cause, then run coop up again.", "Services were not started.")
-	}
-	ui.OK("Docker-volume access approved")
-	ui.Note("")
 	return 0, nil
 }
 
@@ -312,11 +430,11 @@ func composeRefusal(headline, rel string, err error, retry string) error {
 }
 
 // askServiceSecrets puts the secret-looking files a Compose file binds in front of a human and
-// records their answer. Declining is not cancellation: the files stay hidden, as
-// they would had nobody asked. Without a terminal nobody can answer, so it says
-// which files stay hidden and how to approve them, then starts anyway — the same decision the box
+// records their answer, or takes a reviewed start's (answers). Declining is not cancellation: the files
+// stay hidden, as they would had nobody asked. Without a terminal or answers nobody can answer, so it
+// says which files stay hidden and how to approve them, then starts anyway — the same decision the box
 // auto-start makes. A non-nil error means the caller must stop.
-func askServiceSecrets(review *box.ServiceSecretReview, rel string, ask *bufio.Scanner, atTerminal, save bool) (int, error) {
+func askServiceSecrets(review *box.ServiceSecretReview, rel string, ask *bufio.Scanner, atTerminal, save bool, answers *upAnswers) (int, error) {
 	if review == nil {
 		return 0, nil
 	}
@@ -326,7 +444,7 @@ func askServiceSecrets(review *box.ServiceSecretReview, rel string, ask *bufio.S
 	if len(review.Files) == 0 {
 		return 0, nil
 	}
-	if !atTerminal {
+	if !atTerminal && answers == nil {
 		if review.Renewal() {
 			return 1, reported("Services were not started", "A service image changed since its secret-file approval.",
 				"Run coop up at a terminal to review the new image; the previous approval is unchanged.")
@@ -334,6 +452,31 @@ func askServiceSecrets(review *box.ServiceSecretReview, rel string, ask *bufio.S
 		hiddenServiceFilesNotice(review.Paths(), "  To approve access, run coop up at a terminal.")
 		return 0, nil
 	}
+	allowed := answers != nil && answers.secretFiles
+	if answers == nil {
+		allowed = askSecretsAtTerminal(review, rel, ask)
+	}
+	if !allowed {
+		if review.Renewal() {
+			return 1, reported("Services were not started", "The new service image was not approved for secret-file access.",
+				"The previous approval is unchanged; run coop up to review the new image.")
+		}
+		hiddenServiceFilesNotice(review.Paths(), "")
+		return 0, nil
+	}
+	if !save {
+		return 0, nil
+	}
+	if err := review.Approve(); err != nil {
+		return 1, reportServiceSecretApprovalFailure(err)
+	}
+	ui.OK("Secret-file access approved")
+	ui.Note("")
+	return 0, nil
+}
+
+// askSecretsAtTerminal shows the secret files and asks whether the services may read them.
+func askSecretsAtTerminal(review *box.ServiceSecretReview, rel string, ask *bufio.Scanner) bool {
 	ui.Note("Services in %s ask to read %s.", ui.SafeInline(rel), ui.Count(len(review.Files), "secret file"))
 	for _, f := range review.Files {
 		ui.Note("")
@@ -356,23 +499,7 @@ func askServiceSecrets(review *box.ServiceSecretReview, rel string, ask *bufio.S
 	ui.Note("")
 	answer, _ := askOneOK(ask, "Allow services to read these files? [y/N]: ")
 	ui.Note("")
-	if !ui.ConfirmationResponse(answer, false) {
-		if review.Renewal() {
-			return 1, reported("Services were not started", "The new service image was not approved for secret-file access.",
-				"The previous approval is unchanged; run coop up to review the new image.")
-		}
-		hiddenServiceFilesNotice(review.Paths(), "")
-		return 0, nil
-	}
-	if !save {
-		return 0, nil
-	}
-	if err := review.Approve(); err != nil {
-		return 1, reportServiceSecretApprovalFailure(err)
-	}
-	ui.OK("Secret-file access approved")
-	ui.Note("")
-	return 0, nil
+	return ui.ConfirmationResponse(answer, false)
 }
 
 func reportServiceSecretApprovalFailure(err error) error {

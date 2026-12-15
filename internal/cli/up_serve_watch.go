@@ -125,7 +125,7 @@ func (w *serveWatch) run() (int, error) {
 	}
 	for {
 		if services {
-			if code, err := w.a.upServices(w.repo, w.p, true); code != 0 || err != nil {
+			if code, err := w.a.upServices(w.repo, w.p, true, nil); code != 0 || err != nil {
 				printWatchFailure(err)
 				if status, done := idle("The services did not start; they start again on the next watched change."); done {
 					return status, nil

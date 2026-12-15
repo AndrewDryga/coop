@@ -369,8 +369,12 @@ keeps the newest 1 MB, so after a restart an older step shows its title alone.
   `~/.cache/coop-gui/run`, which macOS opens in the terminal app set for such files. An item in
   Needs you shows no command; its button says what it does when the pointer rests on it.
 - **Stop services**, on a project's line on the Boxes page, runs `coop down` there. It stops the
-  project's Compose containers and keeps their volumes. **Start services** opens a terminal and
-  runs `coop up`, which can ask for approvals.
+  project's Compose containers and keeps their volumes. **Start services** opens a panel beside
+  the page with the review `coop up --json` prints: the Docker volumes from outside the project,
+  the secret files and the exact images. It asks coop's questions, "Allow these Docker volumes?"
+  and "Allow services to read these files?", then starts with `coop up --digest <digest> --yes`,
+  which refuses a review that changed after it was shown. A start that asks nothing begins at once.
+  The panel then shows what coop said: the services that are ready and their URLs.
 - **Stop**, on a running fork, runs `coop fork stop <name>`. The fork's work and its task stay.
 - **Open in editor**, on a fork, runs `coop fork open <name>`. **Open**, on a file in a diff,
   starts your editor on that file at its first changed line. The editor is chosen the way coop

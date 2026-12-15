@@ -88,7 +88,8 @@ func elevatedServiceNames(plans *shadowPlans, workspace, file string, data []byt
 	return out, nil
 }
 
-// A terminal review may fetch an uncached tag through the existing private Docker client.
+// A review for a person (at a terminal or for coop up --json) may fetch an uncached tag through the
+// existing private Docker client.
 // Saved IDs are used offline; an already-local tag that moved requires new consent.
 func reviewServiceImages(ctx context.Context, rt runtime.Runtime, workspace, file string, data []byte, volumes []ServiceVolumeAccess) (map[string]string, error) {
 	names, err := elevatedServiceNames(shadowPlansFrom(ctx), workspace, file, data, volumes)

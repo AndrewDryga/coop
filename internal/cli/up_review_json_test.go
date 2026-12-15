@@ -1,0 +1,270 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/config"
+)
+
+// upReviewProject is a project whose services attach an external Docker volume and bind a secret
+// file: both of coop up's questions.
+func upReviewProject(t *testing.T) (repo, compose string, body []byte) {
+	t.Helper()
+	t.Setenv(box.ServiceStateRootEnv, t.TempDir())
+	repo = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "tls.key"), []byte("-----BEGIN PRIVATE KEY-----\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	compose = filepath.Join(repo, ".agent", "compose.yml")
+	body = []byte("services:\n  web:\n    image: nginx:1\n    volumes: [customer:/data, \"../tls.key:/tls.key:ro\"]\nvolumes:\n  customer:\n    external: true\n    name: customer-data\n")
+	if err := os.WriteFile(compose, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return repo, compose, body
+}
+
+func upApp(repo string, shim composeShim, t *testing.T) *app {
+	return &app{cfg: &config.Config{RepoOverride: repo}, rt: shim.build(t), rtSet: true}
+}
+
+// upReview runs coop up --json and reads its document.
+func upReview(t *testing.T, a *app) upReviewJSON {
+	t.Helper()
+	initInput = nil
+	var code int
+	var err error
+	out := captureStdout(t, func() { code, err = a.cmdUp([]string{"--json"}) })
+	if code != 0 || err != nil {
+		t.Fatalf("coop up --json = %d, %v:\n%s", code, err, out)
+	}
+	var doc upReviewJSON
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("coop up --json printed no document: %v\n%s", err, out)
+	}
+	return doc
+}
+
+// upStart runs a reviewed start with no terminal, as a program runs it.
+func upStart(t *testing.T, a *app, args ...string) (int, string) {
+	t.Helper()
+	initInput = nil
+	var code int
+	out := captureTerminal(t, func() { code, _ = a.cmdUp(args) })
+	return code, out
+}
+
+func TestUpJSONReviewsTheVolumesAndSecretFilesAndStartsNothing(t *testing.T) {
+	repo, compose, body := upReviewProject(t)
+	doc := upReview(t, upApp(repo, composeShim{services: []string{"web"}}, t))
+	real, _ := filepath.EvalSymlinks(repo)
+	if doc.Version != upDocumentVersion || doc.Project != real || doc.Compose != filepath.Join(".agent", "compose.yml") || !validApproveDigest(doc.Digest) {
+		t.Fatalf("document = %+v", doc)
+	}
+	if !doc.AskVolumes || len(doc.Volumes) != 1 || doc.Volumes[0].Name != "customer-data" || !doc.Volumes[0].Writable ||
+		!slices.Equal(doc.Volumes[0].UsedBy, []string{"web → /data"}) || doc.Volumes[0].Mountpoint == "" || doc.VolumeKind != "external" {
+		t.Fatalf("volumes = %+v (ask %v, kind %q)", doc.Volumes, doc.AskVolumes, doc.VolumeKind)
+	}
+	if doc.Daemon == nil || doc.Daemon.ID != "fixture-daemon" {
+		t.Fatalf("daemon = %+v", doc.Daemon)
+	}
+	if len(doc.SecretFiles) != 1 || doc.SecretFiles[0].Path != "tls.key" || len(doc.Images) != 1 || doc.Images[0].Service != "web" {
+		t.Fatalf("secret files = %+v, images = %+v", doc.SecretFiles, doc.Images)
+	}
+	if _, ok := box.ApprovedServiceSecrets(repo, compose, body); ok {
+		t.Fatal("coop up --json saved an approval")
+	}
+}
+
+func TestUpDigestStartsTheReviewWithoutATerminal(t *testing.T) {
+	repo, compose, body := upReviewProject(t)
+	a := upApp(repo, composeShim{services: []string{"web"}}, t)
+	doc := upReview(t, a)
+	code, out := upStart(t, a, "--digest", doc.Digest, "--yes")
+	if code != 0 || !strings.Contains(out, "[Compose output]") || !strings.Contains(out, "Docker-volume access approved") ||
+		!strings.Contains(out, "Secret files stay hidden from services") || strings.Contains(out, "[y/N]") {
+		t.Fatalf("reviewed start = %d:\n%s", code, out)
+	}
+	approval, ok := box.ApprovedServiceSecrets(repo, compose, body)
+	if !ok || len(approval.Volumes) != 1 || len(approval.Paths) != 0 {
+		t.Fatalf("saved approval = %+v, %v; want the volume and no secret file", approval, ok)
+	}
+	// The volume is approved now, so the next review asks nothing about it, yet a start without a
+	// terminal still needs a review's digest.
+	if code, out := upStart(t, a); code != 1 || strings.Contains(out, "[Compose output]") ||
+		!strings.Contains(out, "start only from a terminal or with coop up --digest, even after approval.") {
+		t.Fatalf("start with neither a terminal nor a digest = %d:\n%s", code, out)
+	}
+	// coop up --serve takes no digest, so its refusal names only a terminal.
+	root, p, err := loadProject(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var serveCode int
+	serveOut := captureTerminal(t, func() { serveCode, _ = a.upServices(root, p, true, nil) })
+	if serveCode != 1 || !strings.Contains(serveOut, "start only from a terminal, even after approval.") {
+		t.Fatalf("serve start with no terminal = %d:\n%s", serveCode, serveOut)
+	}
+	again := upReview(t, a)
+	if again.AskVolumes || again.Digest == doc.Digest {
+		t.Fatalf("review after the approval asks volumes %v, same digest %v", again.AskVolumes, again.Digest == doc.Digest)
+	}
+	if code, out := upStart(t, a, "--digest", again.Digest, "--yes", "--allow-secret-files"); code != 0 || !strings.Contains(out, "Secret-file access approved") {
+		t.Fatalf("reviewed start with the secret files = %d:\n%s", code, out)
+	}
+	if approval, ok := box.ApprovedServiceSecrets(repo, compose, body); !ok || !slices.Equal(approval.Paths, []string{"tls.key"}) {
+		t.Fatalf("saved approval = %+v, %v; want tls.key", approval, ok)
+	}
+}
+
+func TestUpDigestRefusesAReviewThatChanged(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(t *testing.T, compose string) composeShim
+	}{
+		{"the Compose file", func(t *testing.T, compose string) composeShim {
+			data, _ := os.ReadFile(compose)
+			if err := os.WriteFile(compose, append(data, "# edited\n"...), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return composeShim{services: []string{"web"}}
+		}},
+		{"the service image", func(t *testing.T, _ string) composeShim {
+			t.Setenv("COOP_TEST_IMAGE_ID", "sha256:"+strings.Repeat("c", 64))
+			return composeShim{services: []string{"web"}}
+		}},
+		{"a volume recreated under its name", func(*testing.T, string) composeShim {
+			return composeShim{services: []string{"web"}, arms: `  *"volume inspect"*) printf '{"Name":"customer-data","Driver":"local","Scope":"local","Mountpoint":"/var/lib/docker/volumes/customer-data/_data","CreatedAt":"2026-12-14T00:00:00Z","Options":{}}\n' ;;` + "\n"}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, compose, _ := upReviewProject(t)
+			doc := upReview(t, upApp(repo, composeShim{services: []string{"web"}}, t))
+			shim := tc.change(t, compose)
+			code, out := upStart(t, upApp(repo, shim, t), "--digest", doc.Digest, "--yes", "--allow-secret-files")
+			if code != 1 || strings.Contains(out, "[Compose output]") || !strings.Contains(out, "The services review changed since it was shown") ||
+				!strings.Contains(out, "coop up --json") {
+				t.Fatalf("start after %s changed = %d:\n%s", tc.name, code, out)
+			}
+			data, _ := os.ReadFile(compose)
+			if _, ok := box.ApprovedServiceSecrets(repo, compose, data); ok {
+				t.Fatal("a refused start saved an approval")
+			}
+		})
+	}
+}
+
+// After a service image changes, declining the secret files stops the start and keeps the previous
+// approval, as it does at a terminal.
+func TestUpDigestRenewalWithoutTheSecretFilesKeepsThePreviousApproval(t *testing.T) {
+	repo, compose, body := upReviewProject(t)
+	a := upApp(repo, composeShim{services: []string{"web"}}, t)
+	if code, out := upStart(t, a, "--digest", upReview(t, a).Digest, "--yes", "--allow-secret-files"); code != 0 {
+		t.Fatalf("first reviewed start = %d:\n%s", code, out)
+	}
+	before, _ := box.ApprovedServiceSecrets(repo, compose, body)
+	t.Setenv("COOP_TEST_IMAGE_ID", "sha256:"+strings.Repeat("b", 64))
+	doc := upReview(t, a)
+	if !doc.Renewal || len(doc.Images) != 1 || doc.Images[0].Previous != "sha256:"+strings.Repeat("a", 64) {
+		t.Fatalf("renewal review = %+v", doc)
+	}
+	code, out := upStart(t, a, "--digest", doc.Digest, "--yes")
+	if code != 1 || strings.Contains(out, "[Compose output]") || !strings.Contains(out, "previous approval is unchanged") {
+		t.Fatalf("renewal without the secret files = %d:\n%s", code, out)
+	}
+	if after, _ := box.ApprovedServiceSecrets(repo, compose, body); !slices.Equal(after.Paths, before.Paths) || after.Images["web"] != before.Images["web"] {
+		t.Fatalf("declined renewal changed the approval:\nbefore=%+v\nafter=%+v", before, after)
+	}
+}
+
+func TestUpDigestRefusesSecretFilesTheReviewDoesNotAskAbout(t *testing.T) {
+	t.Setenv(box.ServiceStateRootEnv, t.TempDir())
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".agent", "compose.yml"), []byte("services:\n  web:\n    image: nginx:1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := upApp(repo, composeShim{services: []string{"web"}}, t)
+	doc := upReview(t, a)
+	if doc.AskVolumes || len(doc.Volumes) != 0 || len(doc.SecretFiles) != 0 || doc.Daemon != nil {
+		t.Fatalf("review of plain services = %+v", doc)
+	}
+	if code, out := upStart(t, a, "--digest", doc.Digest, "--yes", "--allow-secret-files"); code != 1 || !strings.Contains(out, "asks about no secret files") ||
+		strings.Contains(out, "[Compose output]") {
+		t.Fatalf("--allow-secret-files with none = %d:\n%s", code, out)
+	}
+	if code, out := upStart(t, a, "--digest", doc.Digest, "--yes"); code != 0 || !strings.Contains(out, "Services ready") {
+		t.Fatalf("reviewed start of plain services = %d:\n%s", code, out)
+	}
+}
+
+// The digest covers each value a person is shown and a start depends on.
+func TestUpReviewDigestCoversEveryField(t *testing.T) {
+	base := upReviewJSON{Version: 1, Project: "/p", Compose: ".agent/compose.yml", ComposeSHA256: "c1",
+		Daemon:     &upDaemonJSON{ID: "d1", Endpoint: "unix:///docker.sock"},
+		Volumes:    []upVolumeJSON{{Name: "v", Writable: false, UsedBy: []string{"db → /data"}, Mountpoint: "/m", Created: "t1"}},
+		VolumeKind: "external", AskVolumes: true,
+		Images:      []upImageJSON{{Service: "db", Image: "postgres:18", ID: "sha256:a"}},
+		SecretFiles: []upSecretFileJSON{{Path: "tls.key", Requested: true}},
+		Hidden:      []upHiddenFileJSON{{Path: "dir", Reason: "a directory"}}}
+	digest := upReviewDigest(base)
+	for name, change := range map[string]func(d *upReviewJSON){
+		"project":       func(d *upReviewJSON) { d.Project = "/q" },
+		"compose bytes": func(d *upReviewJSON) { d.ComposeSHA256 = "c2" },
+		"daemon":        func(d *upReviewJSON) { d.Daemon = &upDaemonJSON{ID: "d2", Endpoint: "unix:///docker.sock"} },
+		"volume access": func(d *upReviewJSON) {
+			d.Volumes = []upVolumeJSON{{Name: "v", Writable: true, UsedBy: []string{"db → /data"}, Mountpoint: "/m", Created: "t1"}}
+		},
+		"volume made": func(d *upReviewJSON) {
+			d.Volumes = []upVolumeJSON{{Name: "v", UsedBy: []string{"db → /data"}, Mountpoint: "/m", Created: "t2"}}
+		},
+		"asked":       func(d *upReviewJSON) { d.AskVolumes = false },
+		"image":       func(d *upReviewJSON) { d.Images = []upImageJSON{{Service: "db", Image: "postgres:18", ID: "sha256:b"}} },
+		"secret file": func(d *upReviewJSON) { d.SecretFiles = []upSecretFileJSON{{Path: "other.key", Requested: true}} },
+		"hidden file": func(d *upReviewJSON) { d.Hidden = nil },
+		"renewal":     func(d *upReviewJSON) { d.Renewal = true },
+	} {
+		changed := base
+		change(&changed)
+		if upReviewDigest(changed) == digest {
+			t.Errorf("the digest does not cover the %s", name)
+		}
+	}
+	shown := base
+	shown.Digest = digest
+	if upReviewDigest(shown) != digest {
+		t.Error("the digest covers itself")
+	}
+}
+
+func TestUpReviewOptionsNeedTheirPair(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--json", "--yes"}, `Cannot combine "--json" and "--yes"`},
+		{[]string{"--json", "--digest", digest, "--yes"}, `Cannot combine "--json" and "--digest"`},
+		{[]string{"--digest", digest}, "--yes"},
+		{[]string{"--yes"}, "--digest"},
+		{[]string{"--allow-secret-files"}, "--digest"},
+		{[]string{"--serve", "--json"}, `Cannot combine "--serve" and "--json"`},
+		{[]string{"--digest", "ABC", "--yes"}, "64 lowercase hexadecimal characters"},
+		{[]string{"--digest", digest, "--digest", digest, "--yes"}, "--digest"},
+	} {
+		code, err := (&app{cfg: &config.Config{}}).cmdUp(tc.args)
+		if code != 2 || err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("coop up %v = %d, %v; want a usage refusal naming %q", tc.args, code, err, tc.want)
+		}
+	}
+}

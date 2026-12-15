@@ -119,7 +119,7 @@ func TestCustomNamedServiceVolumeMessages(t *testing.T) {
 	a := &app{cfg: &config.Config{RepoOverride: repo}, rt: shim.build(t), rtSet: true}
 	var code int
 	out := captureTerminal(t, func() { code, _ = a.cmdUp(nil) })
-	if code != 1 || !strings.Contains(out, "Services that use custom-named Docker volumes start only from a terminal, even after approval.") ||
+	if code != 1 || !strings.Contains(out, "Services that use custom-named Docker volumes start only from a terminal or with coop up --digest, even after approval.") ||
 		!strings.Contains(out, "Run coop up at a terminal to review the volumes.") || strings.Contains(out, "every time") {
 		t.Fatalf("nonterminal start before approval = %d:\n%s", code, out)
 	}
@@ -136,7 +136,7 @@ func TestCustomNamedServiceVolumeMessages(t *testing.T) {
 	}
 	initInput = nil
 	out = captureTerminal(t, func() { code, _ = a.cmdUp(nil) })
-	if code != 1 || !strings.Contains(out, "start only from a terminal, even after approval.") ||
+	if code != 1 || !strings.Contains(out, "start only from a terminal or with coop up --digest, even after approval.") ||
 		!strings.Contains(out, "Run coop up at a terminal.") || strings.Contains(out, "to review the volumes") {
 		t.Fatalf("nonterminal start after approval = %d:\n%s", code, out)
 	}

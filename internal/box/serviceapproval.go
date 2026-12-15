@@ -429,6 +429,9 @@ func (r *ServiceStartReview) Renewal() bool                      { return r != n
 func (r *ServiceStartReview) Endpoint() string { return r.binding.Endpoint }
 func (r *ServiceStartReview) DaemonID() string { return r.binding.DaemonID }
 
+// ComposeDigest is the SHA-256 of the Compose file's bytes this review read, the bytes a start checks.
+func (r *ServiceStartReview) ComposeDigest() string { return composeDigest(r.data) }
+
 // VolumeKinds reports whether the reviewed volumes include `external: true` ones and custom-named
 // ones, so a message can call them what the Compose file does.
 func (r *ServiceStartReview) VolumeKinds() (external, custom bool) {

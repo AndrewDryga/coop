@@ -2246,6 +2246,29 @@ pub fn services(w: &mut World, project: &str, up: bool) {
     }
 }
 
+/// What `coop up --json` prints for a project's simulated services: a Docker volume shared with
+/// another project, and the development TLS key its api reads.
+pub fn services_review_json(project: &str) -> serde_json::Value {
+    let volume = format!("{project}-shared-pgdata");
+    serde_json::json!({
+        "version": 1,
+        "project": format!("/Users/riley/code/{project}"),
+        "compose": ".agent/compose.yml",
+        "compose_sha256": "5f1c0e2a9b7d4c3e8f6a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcd",
+        "daemon": {"id": "QJ7F:2WXK:OBVQ:5Q6L:EH3N:D2VM", "endpoint": "unix:///Users/riley/.orbstack/run/docker.sock"},
+        "volumes": [{"name": volume, "writable": true, "used_by": ["postgres → /var/lib/postgresql/data"],
+            "mountpoint": format!("/var/lib/docker/volumes/{volume}/_data"), "created": "2026-11-02T09:14:00Z"}],
+        "volume_kind": "external",
+        "ask_volumes": true,
+        "images": [
+            {"service": "api", "image": format!("{project}:dev"), "id": "sha256:7c2e91d04b5a6f38e0c1d2b3a4f5e6d7c8b9a0f1e2d3c4b5a6978877665544aa"},
+            {"service": "postgres", "image": "postgres:18", "id": "sha256:3b8f0a2c4d6e8f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a"}
+        ],
+        "secret_files": [{"path": "dev/certs/localhost.key", "requested": true}],
+        "digest": "9e4b3c1d7a5f2e8b6c0d4a1f3e5b7c9d2a4f6e8b0c1d3e5f7a9b2c4d6e8f0a1b"
+    })
+}
+
 /// The end of a simulated container's log.
 pub fn log_lines(container: &str, role: &str) -> Vec<String> {
     let t = |i: usize| format!("{} 14:{:02}:{:02}", day_ago(0), 30 + i / 6, (i * 10) % 60);

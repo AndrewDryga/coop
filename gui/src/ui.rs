@@ -517,6 +517,8 @@ pub struct Shell {
     pub blocked_info: Option<(String, String, Arc<Blocked>)>,
     /// The `coop approve` that runs behind that panel and waits for the person's answer.
     pub approve: Option<Arc<crate::approve::Session>>,
+    /// The `coop up` that Start services opened beside the Boxes page: its questions, then the start.
+    pub start_review: Option<Arc<crate::start::Session>>,
     pub live: Arc<Shared>,
     pub demo: Arc<Shared>,
     pub mode: Mode,
@@ -1360,6 +1362,7 @@ impl Shell {
             approval: None,
             approval_fork: None,
             approve: None,
+            start_review: None,
             subtask_input,
             create_subtasks: Vec::new(),
             subtask_editing: None,
@@ -3928,21 +3931,73 @@ impl Shell {
         .detach();
     }
 
-    /// Stops or starts a project's services. `coop down` asks nothing, and it
-    /// keeps the volumes, so it runs here. `coop up` can ask for approvals,
-    /// so it gets a terminal.
+    /// Stops or starts a project's services. `coop down` asks nothing, and it keeps the volumes, so
+    /// it runs here. `coop up` can ask about Docker volumes and secret files, so it opens its panel
+    /// beside the page, which asks them and starts the services; see `start.rs`.
     pub fn services(&mut self, project: &str, dir: &str, up: bool, cx: &mut Context<Self>) {
-        if self.mode == Mode::Demo {
-            self.demo.update(|w| demo::services(w, project, up));
-            return self.say(
-                if up { format!("Started {project}'s services.") } else { format!("Stopped {project}'s services. Their data is kept.") },
-                cx,
-            );
-        }
         if up {
-            self.console(&format!("Services · {project}"), dir, &words("coop up"), false, cx);
-        } else {
-            self.run_quiet(dir.to_string(), words("coop down"), format!("Stopped {project}'s services. Their data is kept."), cx);
+            // A second press while this project's start is under way keeps that start.
+            if self.start_review.as_ref().is_some_and(|s| s.project == project && s.busy()) {
+                return cx.notify();
+            }
+            if let Some(old) = self.start_review.take() {
+                old.cancel();
+            }
+            self.start_review = Some(match self.mode {
+                Mode::Demo => crate::start::Session::simulated(project, demo::services_review_json(project)),
+                Mode::Live => crate::start::Session::start(project, dir),
+            });
+            return cx.notify();
+        }
+        if self.mode == Mode::Demo {
+            self.demo.update(|w| demo::services(w, project, false));
+            return self.say(format!("Stopped {project}'s services. Their data is kept."), cx);
+        }
+        self.run_quiet(dir.to_string(), words("coop down"), format!("Stopped {project}'s services. Their data is kept."), cx);
+    }
+
+    /// Reads the services' review again, after a start that was refused or declined.
+    pub fn review_services(&mut self, cx: &mut Context<Self>) {
+        let Some(project) = self.start_review.as_ref().map(|s| s.project.clone()) else { return };
+        let dir = self.project_path(&project).unwrap_or_default();
+        self.services(&project, &dir, true, cx);
+    }
+
+    pub fn close_services(&mut self, cx: &mut Context<Self>) {
+        if let Some(session) = self.start_review.take() {
+            session.cancel();
+        }
+        cx.notify();
+    }
+
+    /// Runs `coop up` in the console, for the one review only a terminal can answer
+    /// (`needs_terminal`: a path JSON cannot carry).
+    pub fn services_in_console(&mut self, project: &str, cx: &mut Context<Self>) {
+        let Some(dir) = self.project_path(project) else { return };
+        if let Some(session) = self.start_review.take() {
+            session.cancel();
+        }
+        self.console(&format!("Services · {project}"), &dir, &words("coop up"), false, cx);
+    }
+
+    /// Once a frame: closes the services panel when the person left the Boxes page, and reports a
+    /// start that finished.
+    fn watch_services(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.start_review.clone() else { return };
+        if self.page != Page::Boxes {
+            return self.close_services(cx);
+        }
+        if session.done().is_none() || session.told.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        if session.done() == Some(true) {
+            let project = session.project.clone();
+            match self.mode {
+                Mode::Demo => self.demo.update(|w| demo::services(w, &project, true)),
+                Mode::Live => self.live.poke.store(true, Ordering::Relaxed),
+            }
+            let line = session.review().after.first().cloned().unwrap_or_else(|| "Services started".into());
+            self.say(line, cx);
         }
     }
 
@@ -9603,10 +9658,22 @@ impl Shell {
     /// A press of an answer button. The next question appears where the buttons were, so the second
     /// click of a double-click is no answer: it would say yes to a question nobody read, such as
     /// pinning a host key that differs from known_hosts.
-    pub fn answer_approval_click(&mut self, click: &gpui::ClickEvent, yes: bool, cx: &mut Context<Self>) {
-        if click.click_count() == 1 {
-            self.answer_approval(yes, cx);
+    pub fn answer_review_click(&mut self, up: bool, click: &gpui::ClickEvent, yes: bool, cx: &mut Context<Self>) {
+        if click.click_count() != 1 {
+            return;
         }
+        match up {
+            true => self.answer_services(yes, cx),
+            false => self.answer_approval(yes, cx),
+        }
+    }
+
+    pub fn answer_services(&mut self, yes: bool, cx: &mut Context<Self>) {
+        if let Some(session) = &self.start_review {
+            session.answer(yes);
+        }
+        self.watch_services(cx); // a simulated start is settled at once
+        cx.notify();
     }
 
     pub fn answer_approval(&mut self, yes: bool, cx: &mut Context<Self>) {
@@ -10979,6 +11046,8 @@ impl Shell {
             self.close_blocked(cx)
         } else if self.page == Page::Network && self.approval.is_some() {
             self.close_approval(cx)
+        } else if self.page == Page::Boxes && self.start_review.is_some() {
+            self.close_services(cx)
         } else if self.page == Page::Boxes && self.tail.is_some() {
             self.close_log();
             cx.notify();
@@ -11959,6 +12028,7 @@ impl Render for Shell {
         }
         self.track_place();
         self.watch_approval(cx);
+        self.watch_services(cx);
         self.want_history(cx);
         let t = now();
         self.frame_dt = ((t - self.last_frame) as f32).clamp(0.0, 0.1);
@@ -12054,7 +12124,8 @@ impl Render for Shell {
             .when(!bare, |d| d.child(self.rail(w, cx)))
             .child({
                 let task_panel = self.page == Page::Tasks && views::tasks::has_detail(self, w);
-                let net_panel = self.page == Page::Network && views::network::has_side_panel(self, w);
+                let net_panel = (self.page == Page::Network && views::network::has_side_panel(self, w))
+                    || (self.page == Page::Boxes && self.start_review.is_some());
                 self.net_modal.set(net_panel && !views::network::panel_fits(window));
                 let side = if task_panel || net_panel { PANEL_WIDTH } else { 0. };
                 // A drawer made to cover the page takes the page's place, title included.
@@ -12115,6 +12186,9 @@ impl Render for Shell {
                         .bg(alpha(theme::bg(), 0.72))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.clear_network_panel();
+                            if let Some(session) = this.start_review.take() {
+                                session.cancel();
+                            }
                             cx.notify();
                         })),
                 )
@@ -12124,6 +12198,10 @@ impl Render for Shell {
                 d.children(views::network::approval_panel(self, w, cx).map(|panel| framed("approval-panel").child(panel)))
                     .children(views::network::blocked_panel(self, w, cx).map(|panel| framed("blocked-panel").child(panel)))
                     .children(views::network::record_panel(self, w, cx).map(|panel| framed("record-panel").child(panel)))
+            })
+            .when(self.page == Page::Boxes && !onboarding, |d| {
+                let framed = |id: &'static str| side_panel(id).when_some(trap_focus(Trap::Panel).filter(|_| self.net_modal.get()), |d, focus| d.track_focus(&focus));
+                d.children(views::network::services_panel(self, w, cx).map(|panel| framed("services-panel").child(panel)))
             })
             .children(views::tasks::fork_ask(self, cx))
             .when_some(self.toast.clone(), |d, toast| {

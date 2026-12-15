@@ -1849,7 +1849,7 @@ EXAMPLES
 coop up: start this project's services and dev server
 
 Usage:
-  coop up [--serve [--watch]]
+  coop up [--serve [--watch] | --json | --digest <digest> --yes]
 
   Starts the services in .agent/compose.yml, or the file set as box.compose in
   .agent/project.yaml, and waits until they are ready. Agents reach each
@@ -1865,17 +1865,27 @@ Usage:
   uses.
 
 OPTIONS
-  --serve  then run serve.command in a box, as coop run -- <command> does,
-           and print its output. Ctrl-C stops the box; the services keep
-           running. The exit status is the command's. In a filtered project
-           the box starts the services its approved rules name instead; in
-           an offline project, none.
-  --watch  with --serve, run the command again when the box's build files,
-           the Compose file or a file serve.watch matches changes, and after
-           it crashes: 1 second later, then twice as long each time, up to
-           30 seconds. In an open project Coop first rebuilds the box or
-           starts the services again. The command reads no terminal input.
-           Ctrl-C stops it, with exit status 130.
+  --serve               then run serve.command in a box, as
+                        coop run -- <command> does, and print its output.
+                        Ctrl-C stops the box; the services keep running. The
+                        exit status is the command's. In a filtered project the
+                        box starts the services its approved rules name
+                        instead; in an offline project, none.
+  --watch               with --serve, run the command again when the box's build
+                        files, the Compose file or a file serve.watch matches
+                        changes, and after it crashes: 1 second later, then
+                        twice as long each time, up to 30 seconds. In an open
+                        project Coop first rebuilds the box or starts the
+                        services again. The command reads no terminal input.
+                        Ctrl-C stops it, with exit status 130.
+  --json                print the approvals a start would ask about as JSON,
+                        with a digest of everything a yes saves, and start
+                        nothing
+  --digest <digest>     with --yes, start with the review --json printed, only
+                        while it still has that digest
+  --yes                 with --digest, approve the review's Docker volumes
+  --allow-secret-files  with --digest, let the services read the review's secret
+                        files; without it they stay hidden
 
 DEV SERVER: .agent/project.yaml
   serve:
@@ -1895,9 +1905,11 @@ APPROVALS
   through a read-only bind, or use an external or custom-named Docker volume.
   Declining a volume or a changed image stops startup. Declining a first
   secret-file approval starts the services with the file hidden.
-  Automatic, filtered and non-terminal starts refuse such volumes even after
-  approval. An approval applies to this checkout's exact Compose file and the
-  service's local image, so any change asks again.
+  Automatic and filtered starts, and a start with neither a terminal nor
+  --digest, refuse such volumes even after approval. A program such as the
+  desktop app shows the review from --json and answers it with --digest. An
+  approval applies to this checkout's exact Compose file and the service's
+  local image, so any change asks again.
 
 Add services:  coop init --services
 Stop services: coop down

@@ -19,6 +19,7 @@ mod onboard;
 mod queue;
 mod setup;
 mod shelltool;
+mod start;
 mod updater;
 mod theme;
 mod ui;
@@ -472,6 +473,10 @@ fn main() {
             probe.get(2).map(String::as_str).unwrap_or("."),
             probe.get(3).map(String::as_str).unwrap_or("n"),
         ));
+    }
+    // `--start-probe <dir> <y,n,...>` checks Start services' session against a real coop up, with no window.
+    if probe.get(1).map(String::as_str) == Some("--start-probe") {
+        std::process::exit(start::probe(probe.get(2).map(String::as_str).unwrap_or("."), probe.get(3).map(String::as_str).unwrap_or("")));
     }
     // `--acp-probe <dir> <coop args...>` opens an agent session in a folder and closes it, with
     // no window and no message, so no model is called. It proves the agent starts and answers.
@@ -1348,6 +1353,20 @@ fn main() {
                                     session.answer(true);
                                 }
                                 shell.approve = Some(session);
+                            }
+                            // "services=<project>": Start services on a project whose services are
+                            // stopped, its panel open on coop up's questions; "services-files" after a
+                            // yes to the volumes, "services-started" after both.
+                            (hook @ ("services" | "services-files" | "services-started"), project) => {
+                                shell.demo.update(|w| demo::services(w, project, false));
+                                shell.set_scope(Some(project.to_string()), None, cx);
+                                shell.services(project, "", true, cx);
+                                if hook != "services" {
+                                    shell.answer_services(true, cx);
+                                }
+                                if hook == "services-started" {
+                                    shell.answer_services(true, cx);
+                                }
                             }
                             // A review coop answers only at a terminal.
                             ("approval-terminal", project) => {
@@ -2760,7 +2779,29 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             && window.update(cx, |shell, _, _| shell.toast.as_ref().is_some_and(|t| t.text.contains("Stopped"))).unwrap_or(false),
     );
     let _ = window.update(cx, |shell, _, cx| shell.services("atlas-api", "", true, cx));
-    check("Start services brings them back", boxes(cx).1 > 0);
+    send(cx, vec![]);
+    let asked = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |shell, _, _| shell.start_review.as_ref().map(|s| s.review()).map(|r| (r.question.unwrap_or_default(), r.parts.len())))
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    };
+    let first = asked(cx);
+    check(
+        "Start services asks coop up's volume question in its panel, not the console",
+        first.0 == "Allow these Docker volumes?" && first.1 >= 2 && boxes(cx).1 == 0
+            && window.update(cx, |shell, _, _| shell.console.is_none()).unwrap_or(false),
+    );
+    let _ = window.update(cx, |shell, _, cx| shell.answer_services(true, cx));
+    let second = asked(cx);
+    let _ = window.update(cx, |shell, _, cx| shell.answer_services(false, cx));
+    send(cx, vec![]);
+    let said = window.update(cx, |shell, _, _| shell.toast.as_ref().is_some_and(|t| t.text.starts_with("Services ready"))).unwrap_or(false);
+    check(
+        "answering the volumes and the secret files in the panel starts the services",
+        second.0 == "Allow services to read these files?" && boxes(cx).1 > 0 && said,
+    );
     key(cx, "cmd-4");
     let review = window
         .update(cx, |shell, _, _| {

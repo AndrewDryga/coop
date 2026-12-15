@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Start services asks `coop up`'s questions in the desktop app's own panel.** It used to run `coop up` in the app's console, where you answered "Allow these Docker volumes?" and "Allow services to read these files?" with y. Now a panel beside the Boxes page shows the volumes from outside the project, the secret files and the exact images, asks both questions, and starts the services. `coop up --json` prints that review with a digest of everything a yes saves or a start attaches, and `coop up --digest <digest> --yes [--allow-secret-files]` starts only while the review still has that digest, so a Compose file, image or volume that changed after you saw it starts none of the project's services. A start with neither a terminal nor a digest is still refused for volumes from outside the project.
 - **Every file row gets a thumbnail.** A task's file list shows a thumbnail for every picture, not only the first 24, and previews are made only for files inside a project or fork folder.
 - **A redrawn screenshot shows its new picture.** When an agent saves a new picture under the same file name, thumbnails and previews show the new one instead of the old.
 - **Long conversations stay smooth as projects change.** A new task, fork or commit no longer makes the desktop app parse every shown message again, and task and commit names are linked in one pass.

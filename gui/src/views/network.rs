@@ -1093,6 +1093,39 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         _ => ("Needs approval", theme::warning()),
     };
 
+    Some(review_panel(shell, w, cx, false, name, headline, (label, color), review))
+}
+
+/// `coop up`'s questions beside the Boxes page, opened by Start services: the same panel as an
+/// access request's, which starts the services once its questions are answered.
+pub fn services_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
+    let session = shell.start_review.as_ref()?;
+    let name = session.project.clone();
+    let review = session.review();
+    let (label, color) = match review.done {
+        Some(true) => ("Started", theme::success()),
+        Some(false) => ("Not started", theme::danger()),
+        None if review.question.is_some() || review.needs_terminal.is_some() => ("Needs approval", theme::warning()),
+        None if review.working == Some(crate::start::READING) => ("Reading", theme::muted()),
+        None => ("Starting", theme::muted()),
+    };
+    let headline = format!("Start {name}'s services");
+    Some(review_panel(shell, w, cx, true, name, headline, (label, color), review))
+}
+
+/// The panel both draw: coop's review, then its question and answers, or what coop said after. `up`
+/// is a services start, whose buttons answer `coop up` instead of `coop approve`.
+#[allow(clippy::too_many_arguments)]
+fn review_panel(
+    shell: &Shell,
+    w: &World,
+    cx: &mut Context<Shell>,
+    up: bool,
+    name: String,
+    headline: String,
+    (label, color): (&'static str, gpui::Hsla),
+    review: crate::approve::Review,
+) -> Div {
     let body = div()
         .id("approval-body")
         .flex_1()
@@ -1124,7 +1157,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                     panel().mt(px(8.)).p(px(6.)).bg(theme::bg()).flex().flex_col().gap(px(2.)).children(part.rows.iter().map(review_row)),
                 )
         }))
-        .scrolled(&shell.scroll("approval-body"));
+        .scrolled(&shell.scroll(if up { "services-body" } else { "approval-body" }));
 
     let foot =
         div().flex_none().min_h(px(60.)).px(px(20.)).py(px(14.)).flex().flex_col().gap(px(12.)).border_t_1().border_color(theme::rule());
@@ -1173,15 +1206,22 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                     button("approval-console", "Answer in the console", true)
                         .h(px(32.))
                         .px(px(16.))
-                        .tooltip(tip("Runs coop approve in the console below, where it asks its questions."))
-                        .on_click(cx.listener(move |this, _, _, cx| this.approve_in_console(&project, cx))),
+                        .tooltip(tip(if up {
+                            "Runs coop up in the console below, where it asks its questions."
+                        } else {
+                            "Runs coop approve in the console below, where it asks its questions."
+                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| match up {
+                            true => this.services_in_console(&project, cx),
+                            false => this.approve_in_console(&project, cx),
+                        })),
                 ),
             )
         }
         // The review's own question is not repeated: the two buttons are the answer to it. A question
         // after the yes, such as whether to trust a server's host keys, is shown above them.
         (Some(question), _) => {
-            let first = review.answered.is_empty();
+            let first = review.answered.is_empty() && !review.asks;
             foot.children((!first).then(|| said(question.clone(), theme::text()))).child(
                 div()
                     .flex()
@@ -1192,16 +1232,23 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                         button("approval-no", if first { "Decline" } else { "No" }, false)
                             .h(px(32.))
                             .px(px(16.))
-                            .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| this.answer_approval_click(e, false, cx))),
+                            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| this.answer_review_click(up, e, false, cx))),
                     )
                     .child(
                         button("approval-yes", if first { review.yes } else { "Yes" }, true)
                             .h(px(32.))
                             .px(px(16.))
-                            .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| this.answer_approval_click(e, true, cx))),
+                            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| this.answer_review_click(up, e, true, cx))),
                     ),
             )
         }
+        // A start says each thing it did, its URLs too; an approval, the last line.
+        (None, Some(true)) if up => foot
+            .child(div().flex().items_center().gap(px(8.)).child(icon("check", 15., theme::success())).child(said(
+                review.after.first().cloned().unwrap_or_else(|| "Services started".into()),
+                theme::success(),
+            )))
+            .children(review.after.iter().skip(1).map(|l| said(l.clone(), theme::body()))),
         (None, Some(true)) => foot.child(div().flex().items_center().gap(px(8.)).child(icon("check", 15., theme::success())).child(said(
             review.after.last().map(|l| l.trim_start_matches('✓').trim().to_string()).unwrap_or_else(|| "Approved".into()),
             theme::success(),
@@ -1211,7 +1258,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         (None, Some(false)) => foot
             .child(
                 div()
-                    .id(SharedString::from(format!("approval-refused-{name}-{}", pending.map(|p| p.headline.as_str()).unwrap_or_default())))
+                    .id(SharedString::from(format!("{}-refused-{name}-{headline}", if up { "services" } else { "approval" })))
                     .max_h(px(6. * 19. + 5. * 12.))
                     .overflow_y_scroll()
                     .flex()
@@ -1246,8 +1293,8 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                             .rounded(px(8.))
                             .text_color(theme::muted())
                             .hover(|s| s.text_color(theme::body()))
-                            .on_click(cx.listener(|this, _, _, cx| this.copy("coop approve", cx)))
-                            .child(div().font_family(MONO).text_size(px(12.5)).child("coop approve"))
+                            .on_click(cx.listener(move |this, _, _, cx| this.copy(if up { "coop up" } else { "coop approve" }, cx)))
+                            .child(div().font_family(MONO).text_size(px(12.5)).child(if up { "coop up" } else { "coop approve" }))
                             .child(icon("copy", 13., theme::muted())),
                     )
                     .child(div().flex_1())
@@ -1255,7 +1302,10 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                         button("approval-again", "Review again", false)
                             .h(px(32.))
                             .px(px(16.))
-                            .on_click(cx.listener(|this, _, _, cx| this.review_approval(cx))),
+                            .on_click(cx.listener(move |this, _, _, cx| match up {
+                                true => this.review_services(cx),
+                                false => this.review_approval(cx),
+                            })),
                     ),
             ),
         (None, None) => foot
@@ -1270,57 +1320,59 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             .children(review.after.iter().map(|l| said(l.clone(), theme::body()))),
     };
 
-    Some(
-        div()
-            .w(px(PANEL_WIDTH))
-            .h_full()
-            .flex()
-            .flex_col()
-            .bg(theme::rail())
-            .border_l_1()
-            .border_color(theme::rule())
-            .occlude()
-            .child(
-                div()
-                    .flex_none()
-                    .px(px(20.))
-                    .pt(px(18.))
-                    .pb(px(16.))
-                    .border_b_1()
-                    .border_color(theme::rule())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(status(label, color))
-                            .child(dot_sep())
-                            .child(div().text_size(px(12.5)).text_color(theme::muted()).child(name.clone()))
-                            // A worktree's request is its own, apart from its repository's.
-                            .when_some(main_of(w, &name), |d, m| {
-                                let of = div().min_w_0().truncate().text_size(px(12.5)).text_color(theme::muted());
-                                d.child(dot_sep()).child(of.child(format!("worktree of {}", m.name)))
-                            })
-                            .child(div().flex_1())
-                            .child(
-                                icon_button("close-approval", "x", "Close approval")
-                                    .on_click(cx.listener(|this, _, _, cx| this.close_approval(cx))),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .mt(px(10.))
-                            .font_family(DISPLAY)
-                            .text_size(px(19.))
-                            .line_height(px(25.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::text())
-                            .child(headline),
-                    ),
-            )
-            .child(body)
-            .child(foot),
-    )
+    div()
+        .w(px(PANEL_WIDTH))
+        .h_full()
+        .flex()
+        .flex_col()
+        .bg(theme::rail())
+        .border_l_1()
+        .border_color(theme::rule())
+        .occlude()
+        .child(
+            div()
+                .flex_none()
+                .px(px(20.))
+                .pt(px(18.))
+                .pb(px(16.))
+                .border_b_1()
+                .border_color(theme::rule())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(status(label, color))
+                        .child(dot_sep())
+                        .child(div().text_size(px(12.5)).text_color(theme::muted()).child(name.clone()))
+                        // A worktree's request is its own, apart from its repository's.
+                        .when_some(main_of(w, &name).filter(|_| !up), |d, m| {
+                            let of = div().min_w_0().truncate().text_size(px(12.5)).text_color(theme::muted());
+                            d.child(dot_sep()).child(of.child(format!("worktree of {}", m.name)))
+                        })
+                        .child(div().flex_1())
+                        .child(
+                            icon_button("close-approval", "x", if up { "Close" } else { "Close approval" }).on_click(cx.listener(
+                                move |this, _, _, cx| match up {
+                                    true => this.close_services(cx),
+                                    false => this.close_approval(cx),
+                                },
+                            )),
+                        ),
+                )
+                .child(
+                    div()
+                        .mt(px(10.))
+                        .font_family(DISPLAY)
+                        .text_size(px(19.))
+                        .line_height(px(25.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::text())
+                        .child(headline),
+                ),
+        )
+        .child(body)
+        .child(foot)
 }
 
 /// Why a box was refused a host, beside the page, and the rule to add to allow it. Adding the

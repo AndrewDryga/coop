@@ -44,7 +44,7 @@ func (a *app) upServe(repo string, p *project.Project, watch bool) (int, error) 
 		return a.upServeWatch(repo, p, argv, access.Mode == egress.Open)
 	}
 	if access.Mode == egress.Open {
-		if code, err := a.upServices(repo, p, true); code != 0 || err != nil {
+		if code, err := a.upServices(repo, p, true, nil); code != 0 || err != nil {
 			return code, err
 		}
 	}

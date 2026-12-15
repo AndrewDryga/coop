@@ -113,6 +113,9 @@ pub struct Review {
     pub done: Option<bool>,
     /// What coop is doing while no question waits, such as reading host keys.
     pub working: Option<&'static str>,
+    /// Every question is shown above its buttons, the first too, and they answer No and Yes: a
+    /// review whose headline is not its question, such as coop up's.
+    pub asks: bool,
 }
 
 /// The questions the two buttons answer. coop asks them in these words at a terminal, one for each

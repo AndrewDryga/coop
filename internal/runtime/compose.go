@@ -66,8 +66,9 @@ func (r Runtime) ComposeImageID(ctx context.Context, image string) (string, erro
 	return id, err
 }
 
-// PullComposeImage is used only before a new terminal service approval. The
-// reference is an argument, never a Docker option or shell fragment.
+// PullComposeImage fetches a service image a review or a start names that the
+// daemon lacks. The reference is an argument, never a Docker option or shell
+// fragment.
 func (r Runtime) PullComposeImage(image string) error {
 	if r.composeEndpoint == "" || r.composeDaemon == "" || !dockerToken(image, 512) || strings.HasPrefix(image, "-") {
 		return errors.New("invalid service image reference or unfrozen Docker daemon")

@@ -2,7 +2,7 @@
 name: desktop-approvals-are-native
 description: the desktop app answers every approval in its own panel from coop's JSON review and digest, never by running coop in its console for a person to type y
 scope: architecture
-sources: [gui/src/approve.rs, gui/src/views/network.rs, gui/src/ui.rs, internal/cli/net_approve_json.go, internal/cli/net_approve.go]
+sources: [gui/src/approve.rs, gui/src/start.rs, gui/src/views/network.rs, gui/src/ui.rs, internal/cli/net_approve_json.go, internal/cli/net_approve.go, internal/cli/up_review_json.go]
 check: make desktop-test
 updated: 2026-12-14
 ---
@@ -54,3 +54,8 @@ in the self-test (`--selftest`) that the button opens the panel and a yes settle
   `coop approve --digest <digest> --host-keys` reads the keys, and `--yes` saves the answers by
   their own digest (2026-12-14-trust-box-ssh-host-keys-and-the-ssh-client-key-i). `needs_terminal`
   is left only for a path that is not valid UTF-8. One remains: `coop up`'s questions.
+- 2026-12-14 — `coop up`'s questions joined: `coop up --json` prints the volume and secret-file
+  review with a digest, `--digest … --yes` starts only that review, and Start services asks in a
+  panel beside the Boxes page (2026-12-14-approve-coop-up-s-docker-volumes-and-secret-file). Swept
+  `gui/src` again: every approval is answered in the app; the console stays only for a review coop
+  names in `needs_terminal`.
