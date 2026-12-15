@@ -2,7 +2,7 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go]
+sources: [gui/src/acp.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go]
 updated: 2026-12-14
 ---
 
@@ -191,7 +191,19 @@ repository's approved rule. The approval panel's header adds "worktree of <repo>
 Shot hook: `COOP_GUI_TASKS=worktree-wait=<project>` adds the worktree `<project>-rollout`,
 listed before its repository as on the owner's Mac.
 
+`views::tasks::said` draws a conversation in the task panel, the Super agent drawer and the
+fork's review. It draws only the rows near the view of the place `Shell::talk_place` names. A row
+is one message or one run of steps, cut once per change into `TalkRows`. Each drawn row records
+its height in `Shell::talk_heights` with a signature of what it showed. A row left out becomes
+blank space of that height, which still records the tops of the person's messages for the arrows.
+A row whose signature or width changed is drawn again, so a place drawn first draws every row
+once. Caches of a conversation's text are keyed by `Thread::key()`, not its address, which a later
+thread can reuse. They are refreshed by `Thread::version(ix)`, which is 0 once an item cannot
+change: only the newest item grows, and a step gets its title and result late only during its
+own answer.
+
 ## Changelog
+- 2026-12-14 — conversations draw only the rows near the view; their caches go by thread key and item version.
 - 2026-12-14 — network records, `net_box` and eased values stay bounded while runs are live.
 - 2026-12-14 — the projects part of `publish` is built only when a project changes (`update` against `update_net`).
 - 2026-12-14 — a worktree's waiting approval: per-checkout approvals, the row rule, the panel label and the shot hook.

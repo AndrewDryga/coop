@@ -839,6 +839,17 @@ fn main() {
                                     t.push(acp::Item::You("What is stuck?".into()));
                                     t.push(acp::Item::Tool("tasks_list".into()));
                                     t.push(acp::Item::Agent("Two tasks wait for your answer, and the csv-export fork failed its checks.".into()));
+                                    // "agent=huge": a conversation of 2,000 messages and steps, drawn at its end.
+                                    if how == "huge" {
+                                        for n in 1..=500 {
+                                            t.push(acp::Item::You(format!("And question {n}?")));
+                                            t.push(acp::Item::Tool(format!("rg -n \"question {n}\" src")));
+                                            t.push(acp::Item::Tool(format!("sed -n 1,40p src/answer_{n}.rs")));
+                                            let file = format!("`src/answer_{n}.rs`");
+                                            let said = format!("Answer {n}.\n\n- {file} holds it.\n- A test covers it.");
+                                            t.push(acp::Item::Agent(said));
+                                        }
+                                    }
                                     // "agent=long": a conversation longer than the drawer, and a file in the message.
                                     if how == "long" {
                                         for n in 1..=4 {
@@ -2860,13 +2871,46 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     // A reply written under an agent's note goes out with the next message to that agent.
     let _ = window.update(cx, |shell, _, cx| {
         shell.show_agent("atlas-api", cx);
-        let ptr = shell.project_threads.get("atlas-api").map(|t| std::sync::Arc::as_ptr(t) as usize).unwrap_or(0);
+        let ptr = shell.project_threads.get("atlas-api").map(|t| t.key()).unwrap_or(0);
         shell.note_drafts.push((ptr, "a.py:3".to_string(), "This can be empty".to_string(), "Then refuse it".to_string()));
         shell.send_agent(cx);
     });
     send(cx, Vec::new());
     let replied = window.update(cx, |shell, _, _| (shell.project_threads.get("atlas-api").is_some_and(|t| t.items().iter().any(|i| matches!(i, acp::Item::You(text) if text.contains("About your note on `a.py:3`") && text.contains("Then refuse it")))), shell.note_drafts.is_empty())).unwrap_or((false, false));
     check("a reply to an agent's note goes out with the next message and is then forgotten", replied == (true, true));
+    // A conversation of 2,000 messages draws only the rows near the view, at its end and at its start.
+    let kept = window
+        .update(cx, |shell, _, cx| {
+            let items = (0..1_000)
+                .flat_map(|n| [acp::Item::You(format!("Question {n}?")), acp::Item::Agent(format!("Answer {n}.\n\n- A point."))])
+                .collect();
+            let kept = shell.project_threads.insert("atlas-api".into(), acp::Thread::shown(items, acp::State::Waiting));
+            shell.show_agent("atlas-api", cx);
+            kept
+        })
+        .ok()
+        .flatten();
+    for _ in 0..3 {
+        send(cx, Vec::new());
+    }
+    let at_end = window.update(cx, |shell, _, _| shell.talk_drawn.get()).unwrap_or_default();
+    let _ = window.update(cx, |shell, _, cx| shell.step_talk(false, "start", cx));
+    for _ in 0..3 {
+        send(cx, Vec::new());
+    }
+    let at_start = window.update(cx, |shell, _, _| shell.talk_drawn.get()).unwrap_or_default();
+    check(
+        "a long conversation draws only the rows near the view",
+        (1..80).contains(&at_end.0) && at_end.1 > 1_800 && (1..80).contains(&at_start.0) && at_start.1 == 0,
+    );
+    if !(1..80).contains(&at_end.0) || !(1..80).contains(&at_start.0) {
+        println!("      drew {at_end:?} at the end, {at_start:?} at the start");
+    }
+    let _ = window.update(cx, |shell, _, _| {
+        if let Some(t) = kept {
+            shell.project_threads.insert("atlas-api".into(), t);
+        }
+    });
     // An agent's note is stored once, even after its line moved with the diff and the
     // conversation is read again.
     let notes = window

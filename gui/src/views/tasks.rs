@@ -4214,6 +4214,7 @@ fn table_view(
 pub fn rich_view(
     shell: &Shell,
     key: (usize, usize),
+    version: u64,
     blocks: &[crate::markdown::Block],
     dir: &str,
     asking: Option<&std::sync::Arc<crate::acp::Thread>>,
@@ -4221,7 +4222,8 @@ pub fn rich_view(
     cx: &mut Context<Shell>,
 ) -> Div {
     use crate::markdown::{self as md, Block, Rich};
-    let reader = |part: usize, rich: &Rich, cx: &mut Context<Shell>| shell.reader((key.0, key.1, part), rich, cx);
+    let reader =
+        |part: usize, rich: &Rich, cx: &mut Context<Shell>| shell.reader_at((key.0, key.1, part), Some(version as usize), rich, cx);
     let mut out = div().flex().flex_col().gap(px(10.)).text_size(px(13.5)).line_height(px(21.)).text_color(theme::text());
     for (bi, block) in blocks.iter().enumerate() {
         let part = bi * 1000;
@@ -4974,8 +4976,77 @@ fn thread_checkout<'a>(w: &'a World, spec: &'a crate::acp::Spec) -> Option<&'a s
     }
 }
 
+/// The space between two rows of a conversation.
+const TALK_GAP: f32 = 12.0;
+
+/// A conversation cut into the rows `said` draws, worked out once each time it changes.
+pub struct TalkRows {
+    rev: u64,
+    busy: bool,
+    /// Each row's first item and the item after its last: one message, or a run of steps. The
+    /// steps the agent is on now are told by the line at the end, not listed.
+    rows: Vec<(usize, usize)>,
+    /// A message that answers an agent's questions is shown in the questions' card, not as a
+    /// message of its own: which reply it answers, and what is left of the message.
+    answered: std::collections::HashMap<usize, Vec<crate::markdown::Answer>>,
+    folded: std::collections::HashMap<usize, String>,
+    /// The newest message of the person's or the agent's.
+    last_said: Option<usize>,
+}
+
+fn talk_rows(
+    shell: &Shell,
+    thread: &std::sync::Arc<crate::acp::Thread>,
+    rev: u64,
+    items: &[crate::acp::Item],
+    busy: bool,
+) -> std::rc::Rc<TalkRows> {
+    use crate::acp::Item;
+    if let Some(known) = shell.talk_rows.borrow().get(&thread.key()).filter(|t| t.rev == rev && t.busy == busy) {
+        return known.clone();
+    }
+    let live_from = if busy { items.iter().rposition(|i| !matches!(i, Item::Tool(_))).map(|i| i + 1).unwrap_or(0) } else { items.len() };
+    let said: Vec<usize> = (0..items.len()).filter(|&at| matches!(items[at], Item::You(_) | Item::Agent(_))).collect();
+    let mut answered = std::collections::HashMap::new();
+    let mut folded = std::collections::HashMap::new();
+    for pair in said.windows(2) {
+        let (Item::Agent(text), Item::You(reply)) = (&items[pair[0]], &items[pair[1]]) else { continue };
+        if !text.contains("```ask") || !reply.starts_with("> ") {
+            continue;
+        }
+        let Some((answers, rest)) = crate::markdown::answers(reply) else { continue };
+        let at = pair[0];
+        let blocks = shell.blocks((thread.key(), at), thread.version(at), text, &thread.spec.dir);
+        if answers
+            .iter()
+            .all(|a| blocks.iter().any(|b| matches!(b, crate::markdown::Block::Ask { question, .. } if *question == a.question)))
+        {
+            answered.insert(at, answers);
+            folded.insert(pair[1], rest);
+        }
+    }
+    let mut rows = Vec::new();
+    let mut ix = 0;
+    while ix < live_from {
+        let end = match &items[ix] {
+            Item::Tool(_) => items[ix..live_from].iter().position(|i| !matches!(i, Item::Tool(_))).map(|n| ix + n).unwrap_or(live_from),
+            _ => ix + 1,
+        };
+        // A message that was all answers is in the card it answers.
+        if !matches!(&items[ix], Item::You(_)) || folded.get(&ix).is_none_or(|rest: &String| !rest.is_empty()) {
+            rows.push((ix, end));
+        }
+        ix = end;
+    }
+    let talk = std::rc::Rc::new(TalkRows { rev, busy, rows, answered, folded, last_said: said.last().copied() });
+    shell.talk_rows.borrow_mut().insert(thread.key(), talk.clone());
+    talk
+}
+
 pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread>, blocked: bool, cx: &mut Context<Shell>) -> Div {
     use crate::acp::{Item, State};
+    // Read before the items: a change between the two is then drawn again next frame.
+    let rev = thread.rev();
     let items = thread.items();
     let state = thread.state();
     let busy = thread.busy();
@@ -4989,159 +5060,196 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
             .on_click(cx.listener(move |this, _, window, cx| this.use_as_answer(&text, window, cx)))
             .child("Use as answer")
     };
-    // The tools the agent is on now are told by the line at the end, not listed.
-    let live_from = if busy { items.iter().rposition(|i| !matches!(i, Item::Tool(_))).map(|i| i + 1).unwrap_or(0) } else { items.len() };
-    let mut out = div().pt(px(12.)).flex().flex_col().gap(px(12.));
-    // A message that answers an agent's questions is shown in the questions' card, not as a
-    // message of its own: which reply it answers, and the message left out.
-    let mut answered: std::collections::HashMap<usize, Vec<crate::markdown::Answer>> = std::collections::HashMap::new();
-    let mut folded: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
-    for (at, item) in items.iter().enumerate() {
-        let Item::Agent(text) = item else { continue };
-        let Some((next, Item::You(reply))) =
-            items.iter().enumerate().skip(at + 1).find(|(_, i)| matches!(i, Item::You(_) | Item::Agent(_)))
-        else {
-            continue;
-        };
-        if !text.contains("```ask") || !reply.starts_with("> ") {
-            continue;
+    let key = thread.key();
+    let talk = talk_rows(shell, thread, rev, &items, busy);
+    let (answered, folded) = (&talk.answered, &talk.folded);
+    // Only the rows near the view are drawn. The others keep their place as blank space as tall
+    // as they were when last drawn; a row that changed since, or was drawn at another width, is
+    // drawn again. A place drawn first, or showing another conversation before, draws them all.
+    let tops = shell.tops_of(thread);
+    let place = shell.talk_place(thread);
+    let (band, width) = match &place {
+        Some((handle, at)) => {
+            let (of, top, used, width) = at.get();
+            let view = handle.bounds();
+            let (view_top, view_bottom) = (f32::from(view.top()), f32::from(view.bottom()));
+            // Where the first row is now: where it was drawn, moved by the scrolling since.
+            let first = top + f32::from(handle.offset().y) - used + TALK_GAP;
+            let span = view_bottom - view_top;
+            ((of == key && span > 1.0).then(|| (view_top - span - first, view_bottom + span - first)), width)
         }
-        let Some((answers, rest)) = crate::markdown::answers(reply) else { continue };
-        let blocks = shell.blocks((std::sync::Arc::as_ptr(thread) as usize, at), text, &thread.spec.dir);
-        if answers
-            .iter()
-            .all(|a| blocks.iter().any(|b| matches!(b, crate::markdown::Block::Ask { question, .. } if *question == a.question)))
-        {
-            answered.insert(at, answers);
-            folded.insert(next, rest);
-        }
+        None => (None, 0.0),
+    };
+    let mut out = div().relative().pt(px(TALK_GAP)).flex().flex_col().gap(px(TALK_GAP));
+    if let Some((handle, at)) = place.clone() {
+        out = out.child(
+            gpui::canvas(
+                move |bounds, _, _| at.set((key, f32::from(bounds.top()), f32::from(handle.offset().y), f32::from(bounds.size.width))),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(1.)),
+        );
     }
+    let blank = |height: f32, stops: Vec<f32>| {
+        let tops = tops.clone().filter(|_| !stops.is_empty());
+        div().flex_none().h(px(height)).relative().children(tops.map(|tops| {
+            gpui::canvas(move |bounds, _, _| tops.borrow_mut().extend(stops.iter().map(|at| f32::from(bounds.top()) + at)), |_, _, _, _| {})
+                .absolute()
+                .top_0()
+                .size(px(1.))
+        }))
+    };
+    // How far down the rows the next one starts, and the rows left out just before it: their
+    // height with the gaps between them, and where the person's messages among them start.
+    let mut y = 0.0f32;
+    let mut skipped: Option<(f32, Vec<f32>)> = None;
     let mut asked = 0;
-    let mut ix = 0;
-    while ix < live_from {
-        match &items[ix] {
-            Item::You(_) if folded.get(&ix).is_some_and(|rest| rest.is_empty()) => {}
+    let mut drawn = (0, usize::MAX);
+    for &(ix, end) in talk.rows.iter() {
+        let last = !busy && talk.last_said == Some(ix);
+        let opened = shell.steps_open.borrow().contains(&(key, ix));
+        let shows = {
+            use std::hash::{Hash, Hasher};
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            let coop_last = ix + 2 >= items.len();
+            (end, thread.version(end - 1), answered.contains_key(&ix), folded.contains_key(&ix), last, blocked && !busy, opened, coop_last)
+                .hash(&mut hash);
+            hash.finish()
+        };
+        let known = shell.talk_heights.borrow().get(&(key, ix)).copied();
+        let height = known.map_or(0.0, |k| k.2);
+        let fresh = known.is_some_and(|k| k.0 == shows && (place.is_none() || (k.1 - width).abs() < 0.5));
+        let near = band.is_none_or(|(from, to)| y + height >= from && y <= to);
+        y += height + TALK_GAP;
+        if fresh && !near {
+            let (h, stops) = skipped.get_or_insert((-TALK_GAP, Vec::new()));
+            *h += TALK_GAP;
+            if matches!(items[ix], Item::You(_)) {
+                stops.push(*h);
+                asked += 1;
+            }
+            *h += height;
+            continue;
+        }
+        if let Some((height, stops)) = skipped.take() {
+            out = out.child(blank(height, stops));
+        }
+        drawn = (drawn.0 + 1, drawn.1.min(ix));
+        let row = match &items[ix] {
             // A review that was sent: each comment, question and reply on a line of its own.
             Item::You(full) if !folded.contains_key(&ix) && review_lines(full).is_some() => {
                 let lines = review_lines(full).unwrap_or_default();
-                let tops = shell.tops_of(thread);
+                let tops = tops.clone();
                 let k: usize = asked;
                 asked += 1;
-                out = out.child(
-                    div()
-                        .id(("question", k))
-                        .relative()
-                        .flex()
-                        .justify_end()
-                        .children(tops.map(|tops| {
-                            gpui::canvas(move |bounds, _, _| tops.borrow_mut().push(f32::from(bounds.top())), |_, _, _, _| {})
-                                .absolute()
-                                .top_0()
-                                .size(px(1.))
-                        }))
-                        .child(
-                            div()
-                                .max_w(relative(0.82))
-                                .px(px(12.))
-                                .py(px(9.))
-                                .flex()
-                                .flex_col()
-                                .gap(px(8.))
-                                .rounded(px(12.))
-                                .bg(theme::white(0.07))
-                                .children(lines.into_iter().map(|(id, about, said)| {
-                                    div()
-                                        .flex()
-                                        .items_start()
-                                        .gap(px(9.))
-                                        .when(!id.is_empty(), |d| {
-                                            d.child(
-                                                div()
-                                                    .flex_none()
-                                                    .mt(px(1.))
-                                                    .font_family(MONO)
-                                                    .text_size(px(12.))
-                                                    .text_color(theme::muted())
-                                                    .child(id),
-                                            )
-                                        })
-                                        .child(
+                div()
+                    .id(("question", k))
+                    .relative()
+                    .flex()
+                    .justify_end()
+                    .children(tops.map(|tops| {
+                        gpui::canvas(move |bounds, _, _| tops.borrow_mut().push(f32::from(bounds.top())), |_, _, _, _| {})
+                            .absolute()
+                            .top_0()
+                            .size(px(1.))
+                    }))
+                    .child(
+                        div()
+                            .max_w(relative(0.82))
+                            .px(px(12.))
+                            .py(px(9.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .rounded(px(12.))
+                            .bg(theme::white(0.07))
+                            .children(lines.into_iter().map(|(id, about, said)| {
+                                div()
+                                    .flex()
+                                    .items_start()
+                                    .gap(px(9.))
+                                    .when(!id.is_empty(), |d| {
+                                        d.child(
                                             div()
-                                                .min_w_0()
-                                                .flex()
-                                                .flex_col()
-                                                .gap(px(1.))
-                                                .when(!about.is_empty(), |d| {
-                                                    d.child(
-                                                        div().font_family(MONO).text_size(px(11.5)).text_color(theme::muted()).child(about),
-                                                    )
-                                                })
-                                                .child(
-                                                    div().text_size(px(13.5)).line_height(px(20.)).text_color(theme::text()).child(said),
-                                                ),
+                                                .flex_none()
+                                                .mt(px(1.))
+                                                .font_family(MONO)
+                                                .text_size(px(12.))
+                                                .text_color(theme::muted())
+                                                .child(id),
                                         )
-                                })),
-                        ),
-                );
+                                    })
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(1.))
+                                            .when(!about.is_empty(), |d| {
+                                                d.child(div().font_family(MONO).text_size(px(11.5)).text_color(theme::muted()).child(about))
+                                            })
+                                            .child(div().text_size(px(13.5)).line_height(px(20.)).text_color(theme::text()).child(said)),
+                                    )
+                            })),
+                    )
+                    .into_any_element()
             }
             Item::You(full) => {
                 // What was said after the answers, when the message began with them.
                 let text = folded.get(&ix).unwrap_or(full);
-                let tops = shell.tops_of(thread);
+                let tops = tops.clone();
                 let k: usize = asked;
                 asked += 1;
-                out = out.child(
-                    div()
-                        .id(("question", k))
-                        .relative()
-                        .flex()
-                        .items_center()
-                        .justify_end()
-                        .gap(px(6.))
-                        .children(tops.map(|tops| {
-                            gpui::canvas(move |bounds, _, _| tops.borrow_mut().push(f32::from(bounds.top())), |_, _, _, _| {})
-                                .absolute()
-                                .top_0()
-                                .size(px(1.))
-                        }))
-                        .child(
-                            div()
-                                .max_w(relative(0.82))
-                                .px(px(12.))
-                                .py(px(8.))
-                                .rounded(px(12.))
-                                .bg(theme::white(0.07))
-                                .text_size(px(13.5))
-                                .line_height(px(20.))
-                                .text_color(theme::text())
-                                .child(shell.reader(
-                                    (std::sync::Arc::as_ptr(thread) as usize, ix, usize::MAX),
-                                    &shell.said_rich((std::sync::Arc::as_ptr(thread) as usize, ix), text, &thread.spec.dir),
-                                    cx,
-                                )),
-                        ),
-                );
+                let version = thread.version(ix);
+                let rich = shell.said_rich((key, ix), version, text, &thread.spec.dir);
+                div()
+                    .id(("question", k))
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(6.))
+                    .children(tops.map(|tops| {
+                        gpui::canvas(move |bounds, _, _| tops.borrow_mut().push(f32::from(bounds.top())), |_, _, _, _| {})
+                            .absolute()
+                            .top_0()
+                            .size(px(1.))
+                    }))
+                    .child(
+                        div()
+                            .max_w(relative(0.82))
+                            .px(px(12.))
+                            .py(px(8.))
+                            .rounded(px(12.))
+                            .bg(theme::white(0.07))
+                            .text_size(px(13.5))
+                            .line_height(px(20.))
+                            .text_color(theme::text())
+                            .child(shell.reader_at((key, ix, usize::MAX), Some(version as usize), &rich, cx)),
+                    )
+                    .into_any_element()
             }
             Item::Agent(text) => {
-                let key = (std::sync::Arc::as_ptr(thread) as usize, ix);
-                let blocks = shell.blocks(key, text, &thread.spec.dir);
+                let version = thread.version(ix);
+                let blocks = shell.blocks((key, ix), version, text, &thread.spec.dir);
                 // A question can be answered while it is the last thing said.
-                let last = !busy && !items[ix + 1..].iter().any(|i| matches!(i, Item::You(_) | Item::Agent(_)));
-                out = out.child(
-                    rich_view(shell, key, &blocks, &thread.spec.dir, last.then_some(thread), answered.get(&ix).map(|a| a.as_slice()), cx)
-                        .when(blocked && !busy, |d| d.child(as_answer(ix, text, cx))),
-                );
+                let asking = last.then_some(thread);
+                rich_view(shell, (key, ix), version, &blocks, &thread.spec.dir, asking, answered.get(&ix).map(|a| a.as_slice()), cx)
+                    .when(blocked && !busy, |d| d.child(as_answer(ix, text, cx)))
+                    .into_any_element()
             }
             Item::Tool(_) => {
-                let end = items[ix..live_from].iter().position(|i| !matches!(i, Item::Tool(_))).map(|n| ix + n).unwrap_or(live_from);
-                let key = (std::sync::Arc::as_ptr(thread) as usize, ix);
-                let all = shell.steps_open.borrow().contains(&key);
+                let run_key = (key, ix);
                 // A finished run of steps is one line; a press shows them all.
-                let folded = end - ix;
-                let hidden = if all { 0 } else { folded };
+                let steps = end - ix;
+                let hidden = if opened { 0 } else { steps };
                 let mut run = div().flex().flex_col().gap(px(3.));
-                if folded > 0 {
-                    let label = match (all, folded) {
+                if steps > 0 {
+                    let label = match (opened, steps) {
                         (true, _) => "Hide the steps".to_string(),
                         (false, 1) => "1 step".to_string(),
                         (false, n) => format!("{n} steps"),
@@ -5155,16 +5263,16 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                             .text_color(alpha(theme::muted(), 0.7))
                             .hover(|s| s.text_color(theme::body()))
                             .child(label)
-                            .child(icon(if all { "chevron-up" } else { "chevron-down" }, 11., alpha(theme::muted(), 0.7)))
-                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_steps(key, cx))),
+                            .child(icon(if opened { "chevron-up" } else { "chevron-down" }, 11., alpha(theme::muted(), 0.7)))
+                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_steps(run_key, cx))),
                     );
                 }
                 for (at, item) in items.iter().enumerate().take(end).skip(ix + hidden) {
                     if let Item::Tool(title) = item {
                         // A step that came with more (a command, an edit, output) opens on a click.
                         let more = thread.has_detail(at);
-                        let dkey = (key.0, at + (1 << 40));
-                        let opened = more && shell.steps_open.borrow().contains(&dkey);
+                        let dkey = (key, at + (1 << 40));
+                        let shown = more && shell.steps_open.borrow().contains(&dkey);
                         run = run.child(
                             action_if(("step", at), more)
                                 .flex()
@@ -5175,24 +5283,25 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                 .child(
                                     div()
                                         .min_w_0()
-                                        .when(!all && !opened, |d| d.truncate())
+                                        .when(!opened && !shown, |d| d.truncate())
                                         .font_family(MONO)
                                         .text_size(px(12.))
-                                        .text_color(if opened { theme::body() } else { theme::muted() })
+                                        .text_color(if shown { theme::body() } else { theme::muted() })
                                         .child(title.clone()),
                                 )
                                 .when(more, |d| {
                                     d.hover(|s| s.text_color(theme::body()))
                                         .child(div().pt(px(3.)).flex_none().child(icon(
-                                            if opened { "chevron-up" } else { "chevron-down" },
+                                            if shown { "chevron-up" } else { "chevron-down" },
                                             11.,
                                             alpha(theme::muted(), 0.7),
                                         )))
                                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_steps(dkey, cx)))
                                 }),
                         );
-                        if opened && let Some(detail) = thread.detail(at) {
-                            let blocks = shell.blocks(dkey, &detail, &thread.spec.dir);
+                        if shown && let Some(detail) = thread.detail(at) {
+                            let version = thread.version(at);
+                            let blocks = shell.blocks(dkey, version, &detail, &thread.spec.dir);
                             run = run.child(
                                 div()
                                     .ml(px(17.))
@@ -5201,20 +5310,18 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                     .border_l_1()
                                     .border_color(theme::white(0.10))
                                     .text_size(px(12.5))
-                                    .child(rich_view(shell, dkey, &blocks, &thread.spec.dir, None, None, cx)),
+                                    .child(rich_view(shell, dkey, version, &blocks, &thread.spec.dir, None, None, cx)),
                             );
                         }
                     }
                 }
-                out = out.child(run);
-                ix = end;
-                continue;
+                run.into_any_element()
             }
             Item::Coop(text) => {
                 // What coop asks to be run on this Mac gets a button that runs it, while it is the
                 // newest thing said: an older one may be settled already.
                 let fix = thread_command(w, &thread.spec, text).filter(|_| ix + 2 >= items.len());
-                let note = Doc::of_note(shell, std::sync::Arc::as_ptr(thread) as usize, ix);
+                let note = Doc::of_note(shell, key, ix);
                 let said = prose(text, &note, cx);
                 let mut card =
                     div().px(px(10.)).pb(px(8.)).flex().flex_col().gap(px(8.)).rounded(px(8.)).bg(theme::white(0.03)).child(said);
@@ -5251,25 +5358,31 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                         ),
                     );
                 }
-                out = out.child(card);
+                card.into_any_element()
             }
-            Item::Note(text) => {
-                out = out.child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap(px(7.))
-                        .px(px(10.))
-                        .py(px(7.))
-                        .rounded(px(8.))
-                        .bg(alpha(theme::amber(), 0.07))
-                        .child(div().pt(px(2.)).child(icon("alert", 13., theme::amber())))
-                        .child(div().min_w_0().text_size(px(12.5)).line_height(px(18.)).text_color(theme::body()).child(text.clone())),
-                );
-            }
-        }
-        ix += 1;
+            Item::Note(text) => div()
+                .flex()
+                .items_start()
+                .gap(px(7.))
+                .px(px(10.))
+                .py(px(7.))
+                .rounded(px(8.))
+                .bg(alpha(theme::amber(), 0.07))
+                .child(div().pt(px(2.)).child(icon("alert", 13., theme::amber())))
+                .child(div().min_w_0().text_size(px(12.5)).line_height(px(18.)).text_color(theme::body()).child(text.clone()))
+                .into_any_element(),
+        };
+        // Each row notes its height as drawn, for the frames that leave it out.
+        let heights = shell.talk_heights.clone();
+        let measure = move |bounds: gpui::Bounds<gpui::Pixels>, _: &mut gpui::Window, _: &mut gpui::App| {
+            heights.borrow_mut().insert((key, ix), (shows, f32::from(bounds.size.width), f32::from(bounds.size.height)));
+        };
+        out = out.child(div().relative().child(row).child(gpui::canvas(measure, |_, _, _, _| {}).absolute().inset_0()));
     }
+    if let Some((height, stops)) = skipped.take() {
+        out = out.child(blank(height, stops));
+    }
+    shell.talk_drawn.set(drawn);
     // What the agent is doing now, as one quiet line where its next message will be: a pulse,
     // the words breathing slowly, and how long it has been at it.
     let doing = |color: gpui::Hsla, text: String, mono: bool| {

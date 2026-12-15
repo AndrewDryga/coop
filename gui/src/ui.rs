@@ -290,7 +290,7 @@ type MentionTargets = HashMap<String, Rc<Vec<(String, String, bool)>>>;
 type Readers = HashMap<(usize, usize, usize), (gpui::Entity<crate::input::TextInput>, usize)>;
 
 /// The first part of a reader's key for the documents of the open task. A conversation's
-/// readers start with the address of their thread, which is never this high.
+/// readers start with the key of their thread, which is never this high.
 pub const DOC_READERS: usize = usize::MAX - 1;
 /// And for a note in a conversation that is drawn as a task document is.
 pub const NOTE_READERS: usize = usize::MAX - 2;
@@ -746,6 +746,16 @@ pub struct Shell {
     pub delete_armed: Option<(String, std::time::Instant)>,
     /// The runs of agent steps shown in full: the conversation and where the run starts in it.
     pub steps_open: RefCell<std::collections::HashSet<(usize, usize)>>,
+    /// Each conversation's rows as last worked out, by the conversation's key.
+    pub talk_rows: RefCell<HashMap<usize, Rc<views::tasks::TalkRows>>>,
+    /// Each conversation row's height as last drawn, by the conversation's key and the row's
+    /// first item, with what the row showed and how wide it was then.
+    pub talk_heights: Rc<RefCell<HashMap<(usize, usize), (u64, f32, f32)>>>,
+    /// How many rows the last conversation drawn drew, and the first of them, for the self-test.
+    pub talk_drawn: Cell<(usize, usize)>,
+    /// Where each place that shows a conversation last drew it: the conversation's key, the
+    /// top of its rows on screen, its scroll offset then, and its width.
+    pub talk_places: RefCell<HashMap<&'static str, Rc<Cell<(usize, f32, f32, f32)>>>>,
     /// The comment on a box drawn on a screenshot.
     pub shot_input: gpui::Entity<crate::input::TextInput>,
     /// What the person writes under an agent's question.
@@ -1160,6 +1170,10 @@ impl Shell {
             talk_top: RefCell::new(None),
             delete_armed: None,
             steps_open: RefCell::new(std::collections::HashSet::new()),
+            talk_rows: RefCell::default(),
+            talk_heights: Rc::default(),
+            talk_drawn: Cell::new((0, 0)),
+            talk_places: RefCell::default(),
             readers: RefCell::new(HashMap::new()),
             doc_readers_of: RefCell::default(),
             shot_input,
@@ -3832,6 +3846,20 @@ impl Shell {
         shown.is_some_and(|open| Arc::ptr_eq(open, thread)).then(|| self.agent_tops.clone())
     }
 
+    /// The scrolling place a conversation is drawn in, as `tops_of` decides it, with where it
+    /// was last drawn there.
+    pub fn talk_place(&self, thread: &Arc<crate::acp::Thread>) -> Option<(gpui::ScrollHandle, Rc<Cell<(usize, f32, f32, f32)>>)> {
+        let tops = self.tops_of(thread)?;
+        let place = if Rc::ptr_eq(&tops, &self.fork_tops) {
+            "fork-thread"
+        } else if Rc::ptr_eq(&tops, &self.question_tops) {
+            "task-body"
+        } else {
+            "agent-thread"
+        };
+        Some((self.scroll(place).handle, self.talk_places.borrow_mut().entry(place).or_default().clone()))
+    }
+
     /// Steps a conversation: to its start, the stop before, the stop after, or its end. The
     /// project's in the drawer, or the open fork's on the Review page.
     pub fn step_talk(&mut self, fork: bool, to: &str, cx: &mut Context<Self>) {
@@ -4531,7 +4559,7 @@ impl Shell {
                 continue;
             }
             // Another agent that took the conversation over counts its changes from the start.
-            let rev = (Arc::as_ptr(&thread) as usize, thread.rev());
+            let rev = (thread.key(), thread.rev());
             if i.judged == Some(rev) {
                 continue;
             }
@@ -5355,6 +5383,18 @@ impl Shell {
         rich: &crate::markdown::Rich,
         cx: &mut Context<Self>,
     ) -> gpui::Entity<crate::input::TextInput> {
+        self.reader_at(key, None, rich, cx)
+    }
+
+    /// `reader` for a message of a conversation: `version` says when it changed, as
+    /// `Thread::version`, so its text is not read every frame to find that out.
+    pub fn reader_at(
+        &self,
+        key: (usize, usize, usize),
+        signature: Option<usize>,
+        rich: &crate::markdown::Rich,
+        cx: &mut Context<Self>,
+    ) -> gpui::Entity<crate::input::TextInput> {
         let mut readers = self.readers.borrow_mut();
         let (field, shown) = readers.entry(key).or_insert_with(|| {
             let field = cx.new(|cx| {
@@ -5367,9 +5407,11 @@ impl Shell {
             cx.subscribe(&field, move |this, _, link: &crate::input::OpenLink, cx| this.open_link(&link.0, cx)).detach();
             (field, usize::MAX)
         });
-        let mut hash = DefaultHasher::new();
-        (&rich.text, &rich.links, &rich.spans).hash(&mut hash);
-        let signature = hash.finish() as usize;
+        let signature = signature.unwrap_or_else(|| {
+            let mut hash = DefaultHasher::new();
+            (&rich.text, &rich.links, &rich.spans).hash(&mut hash);
+            hash.finish() as usize
+        });
         if *shown != signature {
             *shown = signature;
             field.update(cx, |f, cx| f.show_styled(&rich.text, rich.spans.clone(), rich.links.clone(), cx));
@@ -5392,29 +5434,26 @@ impl Shell {
     }
 
     /// A person's message as it is read, with the files it names as tags. Kept per message.
-    pub fn said_rich(&self, key: (usize, usize), text: &str, dir: &str) -> Rc<crate::markdown::Rich> {
-        if !text.contains("[@") && !text.contains("\n\nAttached files:\n") {
-            return Rc::new(crate::markdown::Rich::plain(text));
-        }
+    pub fn said_rich(&self, key: (usize, usize), version: u64, text: &str, dir: &str) -> Rc<crate::markdown::Rich> {
         let mut said = self.said.borrow_mut();
-        let mut hash = DefaultHasher::new();
-        (text, dir).hash(&mut hash);
         if let Some((saved, rich)) = said.get(&key)
-            && *saved == hash.finish()
+            && *saved == version
         {
             return rich.clone();
         }
-        let rich = Rc::new(crate::markdown::mentions(text, (!dir.is_empty()).then(|| std::path::Path::new(dir))));
-        said.insert(key, (hash.finish(), rich.clone()));
+        let rich = if !text.contains("[@") && !text.contains("\n\nAttached files:\n") {
+            Rc::new(crate::markdown::Rich::plain(text))
+        } else {
+            Rc::new(crate::markdown::mentions(text, (!dir.is_empty()).then(|| std::path::Path::new(dir))))
+        };
+        said.insert(key, (version, rich.clone()));
         rich
     }
 
-    /// A message's markdown as blocks, parsed again when the text or its directory changes.
-    pub fn blocks(&self, key: (usize, usize), text: &str, dir: &str) -> Rc<Vec<crate::markdown::Block>> {
+    /// A message's markdown as blocks, parsed again when `version` (as `Thread::version`) moves.
+    pub fn blocks(&self, key: (usize, usize), version: u64, text: &str, dir: &str) -> Rc<Vec<crate::markdown::Block>> {
         let mut parsed = self.parsed.borrow_mut();
-        let mut hash = DefaultHasher::new();
-        (dir, text).hash(&mut hash);
-        let signature = hash.finish() as usize;
+        let signature = version as usize;
         match parsed.get(&key) {
             Some((saved, blocks)) if *saved == signature => blocks.clone(),
             _ => {
@@ -5591,7 +5630,7 @@ impl Shell {
         let mut now = None;
         let (shown, why_not) = match kind {
             "answer" => {
-                let task = self.open_thread().is_some_and(|open| Arc::as_ptr(&open) as usize == thread);
+                let task = self.open_thread().is_some_and(|open| open.key() == thread);
                 (
                     about.to_string(),
                     (!task).then(|| "Only a task's own conversation can answer its decision. Here an answer names its task.".to_string()),
@@ -6045,7 +6084,7 @@ impl Shell {
         self.open_lightbox(shots, at, cx);
         // Pictures of the project conversation: a comment on one goes to that conversation.
         if let Some(project) =
-            self.agent_open.clone().filter(|p| self.project_threads.get(p).is_some_and(|t| Arc::as_ptr(t) as usize == from))
+            self.agent_open.clone().filter(|p| self.project_threads.get(p).is_some_and(|t| t.key() == from))
             && let Some(view) = self.lightbox.as_mut()
         {
             view.about = Some((false, project, String::new()));
@@ -6112,8 +6151,8 @@ impl Shell {
         if !text.contains("```ask") {
             return Vec::new();
         }
-        let key = (Arc::as_ptr(thread) as usize, ix);
-        self.blocks(key, text, &thread.spec.dir)
+        let key = (thread.key(), ix);
+        self.blocks(key, thread.version(ix), text, &thread.spec.dir)
             .iter()
             .enumerate()
             .filter_map(|(bi, b)| match b {
@@ -6131,7 +6170,7 @@ impl Shell {
         let asked = thread.map(|t| self.live_asks(t)).unwrap_or_default();
         let answers = self.ask_answers(&asked, cx);
         // Replies written under the agent's notes go out in front of what was typed.
-        let ptr = thread.map(|t| Arc::as_ptr(t) as usize).unwrap_or(0);
+        let ptr = thread.map(|t| t.key()).unwrap_or(0);
         let notes: Vec<String> = self
             .note_drafts
             .iter()
@@ -6151,7 +6190,7 @@ impl Shell {
     /// Whether the person has answered any open question of a conversation.
     pub fn has_answers(&self, thread: Option<&Arc<crate::acp::Thread>>, cx: &gpui::App) -> bool {
         thread.is_some_and(|t| {
-            !self.ask_answers(&self.live_asks(t), cx).is_empty() || self.note_drafts.iter().any(|d| d.0 == Arc::as_ptr(t) as usize)
+            !self.ask_answers(&self.live_asks(t), cx).is_empty() || self.note_drafts.iter().any(|d| d.0 == t.key())
         })
     }
 

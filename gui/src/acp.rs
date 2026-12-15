@@ -294,6 +294,11 @@ pub struct Thread {
     // Shared so the window can take a copy every frame for the price of a count; a change
     // while a copy is out copies the list once (`Arc::make_mut`).
     items: Mutex<Arc<Vec<Item>>>,
+    /// Steps before this place belong to answers that are finished: they no longer change.
+    settled: std::sync::atomic::AtomicUsize,
+    /// Names this conversation in the window's caches for as long as the app runs, unlike its
+    /// address, which a later conversation can reuse.
+    key: usize,
     // Only the current turn can offer a one-click answer to a specific decision.
     decision: Mutex<Option<(usize, String)>>,
     state: Mutex<State>,
@@ -347,6 +352,8 @@ pub struct Thread {
     /// When the message the agent is answering was sent.
     asked: Mutex<std::time::Instant>,
 }
+
+static KEYS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
 
 fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -570,11 +577,14 @@ impl Thread {
             spec.argv.iter().skip(2).filter(|a| *a != "--label").nth(1).cloned().unwrap_or_else(|| "The default agent".into())
         });
         let usage = if session.is_empty() { Default::default() } else { usage };
+        let items = items.unwrap_or_default();
         Arc::new(Thread {
             details: Mutex::new(details),
             handed: Mutex::new(handed),
             spec,
-            items: Mutex::new(Arc::new(items.unwrap_or_default())),
+            settled: std::sync::atomic::AtomicUsize::new(items.len()),
+            items: Mutex::new(Arc::new(items)),
+            key: KEYS.fetch_add(1, Ordering::Relaxed),
             decision: Mutex::default(),
             state: Mutex::new(State::Off),
             session: Mutex::new(session),
@@ -636,6 +646,7 @@ impl Thread {
 
     pub fn shown(items: Vec<Item>, state: State) -> Arc<Thread> {
         let t = Thread::open(Spec::default());
+        t.settled.store(items.len(), Ordering::Relaxed);
         *locked(&t.items) = Arc::new(items);
         *locked(&t.state) = state;
         t
@@ -681,6 +692,20 @@ impl Thread {
         self.rev.load(Ordering::Relaxed)
     }
 
+    /// What names this conversation in the window's caches.
+    pub fn key(&self) -> usize {
+        self.key
+    }
+
+    /// When the item at `ix`, or a step's details there, last changed, as far as a cache needs:
+    /// 0 for one that cannot change any more. Only the newest item grows or is replaced, and a
+    /// step of the answer in progress gets its title and details late.
+    pub fn version(&self, ix: usize) -> u64 {
+        let items = locked(&self.items);
+        let open = ix + 1 >= items.len() || (ix >= self.settled.load(Ordering::Relaxed) && matches!(items.get(ix), Some(Item::Tool(_))));
+        if open { self.rev() } else { 0 }
+    }
+
     /// The person has what was said on screen.
     pub fn mark_read(&self) {
         self.read.store(self.rev(), Ordering::Relaxed);
@@ -719,7 +744,9 @@ impl Thread {
         old.retired.store(true, Ordering::Release);
         old.close();
         let fresh = Thread::open(spec);
-        *locked(&fresh.items) = old.items();
+        let said = old.items();
+        fresh.settled.store(said.len(), Ordering::Relaxed);
+        *locked(&fresh.items) = said;
         *locked(&fresh.details) = locked(&old.details).clone();
         locked(&fresh.session).clear();
         *locked(&fresh.usage) = Default::default();
@@ -856,6 +883,7 @@ impl Thread {
             self.push(Item::Coop(format!("{who} answers from here.")));
         }
         *locked(&self.decision) = None;
+        self.settled.store(locked(&self.items).len(), Ordering::Relaxed);
         self.push(shown);
         *locked(&self.asked) = std::time::Instant::now();
         self.save();
@@ -1336,6 +1364,20 @@ mod tests {
         assert_eq!(t.items().len(), 2_001);
         assert!(matches!(t.last_item(), Some(Item::Tool(_))));
         assert!(!Thread::shown(vec![Item::Agent("hi".into())], State::Waiting).has_you());
+    }
+
+    #[test]
+    fn only_the_newest_item_and_the_steps_of_the_answer_in_progress_change() {
+        let t = Thread::shown(vec![Item::Tool("ls".into()), Item::You("hi".into()), Item::Agent("Hello".into())], State::Waiting);
+        t.push(Item::Tool("cat a.rs".into()));
+        t.push(Item::Agent("It reads a file.".into()));
+        let rev = t.rev();
+        assert!(rev > 0);
+        // A step of an answer that was finished, and a message with another after it, stay as they are.
+        assert_eq!((t.version(0), t.version(1), t.version(2)), (0, 0, 0));
+        // A step of this answer can still get its title or result; the newest item can grow.
+        assert_eq!((t.version(3), t.version(4)), (rev, rev));
+        assert_ne!(Thread::shown(Vec::new(), State::Off).key(), t.key());
     }
 
     #[test]

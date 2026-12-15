@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Long agent conversations scroll smoothly.** The task panel, the Super agent drawer and a fork's review draw only the messages near what you see.
 - **Sending to an agent no longer hitches, and saved conversations stay small.** The desktop app saves a conversation in the background, waits for those saves when it quits, and keeps every message, but only the newest 1 MB of what its commands ran and returned.
 - **Long agent conversations no longer slow every frame.** The desktop app stopped copying a whole conversation each time it redraws.
 - **The desktop Review page shows a fetch or a push while it runs.** Fetch and rebase and Push show a pulsing dot and say what they are doing until they finish. Fetch and rebase pulls every project in view at once and reports them in one message, with git's reason for each project it could not rebase, such as a branch the remote no longer has, instead of git's fetch output. The Shipped list ends with a row of changing characters while older commits are still to load.
