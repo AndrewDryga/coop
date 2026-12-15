@@ -376,17 +376,7 @@ pub fn finish_saves(limit: std::time::Duration) {
 
 /// The checkout's tracked and untracked changes and its commit, as text to compare.
 fn checkout(dir: &str) -> Option<String> {
-    let git = |args: &[&str]| {
-        Command::new(live::find("git"))
-            .args(args)
-            .current_dir(dir)
-            .env("PATH", live::child_path())
-            .stdin(Stdio::null())
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-    };
+    let git = |args: &[&str]| crate::git::read(dir, args);
     Some(format!("HEAD {}{}", git(&["rev-parse", "HEAD"]).unwrap_or_default(), git(&["status", "--porcelain"])?))
 }
 

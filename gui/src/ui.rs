@@ -2890,7 +2890,7 @@ impl Shell {
         if follows && let Some(old) = self.consoles.iter().find(|c| c.follows && c.label == label).cloned() {
             self.remove_console(&old);
         }
-        let (child, terminal) = match live::spawn_in_terminal(dir, argv) {
+        let (child, terminal, run) = match live::spawn_in_terminal(dir, argv) {
             Ok(started) => started,
             Err(err) => {
                 self.warn(format!("Could not run {}: {err}", argv.first().map(String::as_str).unwrap_or("it")), cx);
@@ -2909,7 +2909,10 @@ impl Shell {
             stops: stop_argv(argv),
         });
         let text = console.text.clone();
-        std::thread::spawn(move || live::read_terminal(child, terminal, &text));
+        std::thread::spawn(move || {
+            live::read_terminal(child, terminal, &text);
+            drop(run);
+        });
         self.consoles.push(console.clone());
         Some(console)
     }
@@ -3849,15 +3852,10 @@ impl Shell {
                 .background_executor()
                 .spawn(async move {
                     for argv in commands {
-                        let Some((program, args)) = argv.split_first() else { continue };
-                        match std::process::Command::new(live::find(program))
-                            .args(args)
-                            .current_dir(&dir)
-                            .env("PATH", live::child_path())
-                            .env("NO_COLOR", "1")
-                            .stdin(std::process::Stdio::null())
-                            .output()
-                        {
+                        if argv.is_empty() {
+                            continue;
+                        }
+                        match live::output_for(&dir, &argv) {
                             Ok(out) if out.status.success() => {}
                             Ok(out) => {
                                 return Some((
@@ -3931,17 +3929,7 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move {
-                    let (program, args) = argv.split_first()?;
-                    std::process::Command::new(live::find(program))
-                        .args(args)
-                        .current_dir(dir)
-                        .env("PATH", live::child_path())
-                        .env("NO_COLOR", "1")
-                        .stdin(std::process::Stdio::null())
-                        .output()
-                        .ok()
-                })
+                .spawn(async move { live::output_for(&dir, &argv).ok() })
                 .await;
             shared.poke.store(true, Ordering::Relaxed);
             let _ = this.update(cx, |this, cx| match result {
@@ -13821,10 +13809,17 @@ fn run_logged(op: &Op, step: &Step, nth: usize) -> i32 {
             return 1;
         }
     };
-    let Some((program, args)) = step.argv.split_first() else { return 1 };
-    let child = std::process::Command::new(live::find(program))
-        .args(args)
-        .current_dir(&step.dir)
+    let Some(program) = step.argv.first() else { return 1 };
+    // Kept until the command ends: a git command's work in the repository is finished when it goes.
+    let mut run = match live::command_for(&step.dir, &step.argv) {
+        Ok(run) => run,
+        Err(e) => {
+            say(format!("Could not run {program}: {e}"));
+            return 1;
+        }
+    };
+    let child = run
+        .command
         .env("PATH", live::child_path())
         .env("NO_COLOR", "1")
         .envs(step.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))

@@ -139,16 +139,16 @@ fn remote_git(dir: &str, args: &[&str]) -> Result<(), (String, String)> {
 fn remote_git_within(dir: &str, args: &[&str], limit: Duration) -> Result<(), (String, String)> {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
-    let git = find("git");
-    let mut command = Command::new(&git);
+    // The person's own settings apply, the repository's programs do not: see git.rs.
+    // An https transfer that stalls gives up.
+    let args = [&["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=30"][..], args].concat();
+    let mut run = crate::git::op(dir, &args).map_err(|err| (format!("could not run git: {err}"), String::new()))?;
+    // ssh that stalls gives up, and never asks. A command the person set for ssh is theirs, so
+    // it is left alone; the time limit still holds.
+    let own_ssh = ["GIT_SSH_COMMAND", "GIT_SSH"].iter().any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
+        || run.config("core.sshCommand").is_some();
+    let command = &mut run.command;
     command
-        .args(NO_REPO_PROGRAMS)
-        // An https transfer that stalls gives up.
-        .args(["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=30"])
-        .args(args)
-        .current_dir(dir)
-        .env("PATH", child_path())
-        .env("NO_COLOR", "1")
         // git's messages are read for the reason, so they are in English.
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -159,10 +159,6 @@ fn remote_git_within(dir: &str, args: &[&str], limit: Duration) -> Result<(), (S
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // ssh that stalls gives up, and never asks. A command the person set for ssh is theirs, so
-    // it is left alone; the time limit still holds.
-    let own_ssh = ["GIT_SSH_COMMAND", "GIT_SSH"].iter().any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
-        || run(&git, &["-C", dir, "config", "--get", "core.sshCommand"], None).is_some_and(|v| !v.trim().is_empty());
     if !own_ssh {
         let ssh = "ssh -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o BatchMode=yes";
         command.env("GIT_SSH_COMMAND", ssh);
@@ -202,12 +198,34 @@ fn remote_git_within(dir: &str, args: &[&str], limit: Duration) -> Result<(), (S
             }
         }
     };
-    let all = format!("{}\n{}", out.join().unwrap_or_default(), err.join().unwrap_or_default());
-    match status {
-        Some(status) if status.success() => Ok(()),
-        Some(_) => Err((git_failure(&all), all)),
-        None => Err((format!("git did not finish in {} seconds and was stopped", limit.as_secs()), all)),
+    let mut all = format!("{}\n{}", out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    // A rebase that stopped on a conflict is undone when `run` goes, so the checkout is never left
+    // halfway: the person rebases in a terminal to resolve it.
+    if run.unfinished() {
+        all.push_str("\nThe rebase stopped and was undone: the checkout is as it was before.\n");
     }
+    let why = match status {
+        Some(status) if status.success() => return Ok(()),
+        Some(_) => git_failure(&all),
+        None => format!("git did not finish in {} seconds and was stopped", limit.as_secs()),
+    };
+    // A setting the person may have put in the repository on purpose is named, so they can move it.
+    let dropped = run.dropped();
+    // A local path or a remote helper was refused: the git message names only the transport.
+    let why = if all.contains("transport '") && all.contains("' not allowed") {
+        format!("{}. {}", why.trim_end_matches('.'), crate::git::LOCAL_REMOTE)
+    } else {
+        why
+    };
+    let why = match dropped {
+        [] => why,
+        keys => {
+            let it = if keys.len() == 1 { "it" } else { "them" };
+            let why = why.trim_end_matches('.');
+            format!("{why}. This repository sets {}, which the app does not use; set {it} in your global Git config", keys.join(", "))
+        }
+    };
+    Err((why, all))
 }
 
 fn text(v: &Value, key: &str) -> String {
@@ -419,7 +437,6 @@ struct Live {
     shared: Arc<Shared>,
     parts: Mutex<Parts>,
     coop: PathBuf,
-    git: PathBuf,
     docker: PathBuf,
     watching: Mutex<HashSet<String>>,
     snapshots: Mutex<HashMap<String, SystemTime>>,
@@ -1506,17 +1523,17 @@ fn forks_from(workspaces: &[Value]) -> Vec<Fork> {
 }
 
 /// The task commits of the last 15 days in `head`, which may be a range.
-fn load_commits(git: &Path, path: &str, head: &str) -> Option<Vec<Commit>> {
-    read_log(git, path, &["--since=15 days ago", "--regexp-ignore-case", "--grep=^Coop-Task:"], head, true)
+fn load_commits(path: &str, head: &str) -> Option<Vec<Commit>> {
+    read_log(path, &["--since=15 days ago", "--regexp-ignore-case", "--grep=^Coop-Task:"], head, true)
 }
 
 /// How many commits the Review list reads from a project's history at a time.
 const LOG_PAGE: usize = 60;
 
 /// Up to `count` commits of `head`'s history after its newest `skip`, task commits or not.
-fn load_log(git: &Path, path: &str, head: &str, skip: usize, count: usize) -> Option<Vec<Commit>> {
+fn load_log(path: &str, head: &str, skip: usize, count: usize) -> Option<Vec<Commit>> {
     let (skip, count) = (format!("--skip={skip}"), format!("--max-count={count}"));
-    let mut commits = read_log(git, path, &[&skip, &count], head, false)?;
+    let mut commits = read_log(path, &[&skip, &count], head, false)?;
     // The list shows each commit's totals only, and the world copies this list on every change.
     for c in &mut commits {
         c.changes = Vec::new();
@@ -1533,23 +1550,17 @@ fn new_on_top(page: &[Commit], before: &[Commit]) -> Option<usize> {
     (rest.len() <= before.len() && rest.iter().zip(before).all(|(a, b)| a.sha == b.sha)).then_some(at)
 }
 
-/// Settings that keep a checkout's own hooks and file monitor from running when the app runs git
-/// there. Its other configured programs are turned off per command (`--no-textconv`, `--no-ext-diff`).
-const NO_REPO_PROGRAMS: [&str; 4] = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
-
-fn read_log(git: &Path, path: &str, filter: &[&str], head: &str, tasks_only: bool) -> Option<Vec<Commit>> {
+fn read_log(path: &str, filter: &[&str], head: &str, tasks_only: bool) -> Option<Vec<Commit>> {
     // One header line per commit, marked so it cannot be mistaken for the
     // per-file counts that follow it.
     let format = "--format=%x1e%H%x1f%ct%x1f%s%x1f%(trailers:key=Coop-Task,valueonly,separator=%x20)%x1f%at%x1f%an\
                   %x1f%(trailers:key=Co-Authored-By,valueonly,separator=%x1d)";
-    let mut args = vec!["-C", path];
-    args.extend(NO_REPO_PROGRAMS);
-    args.push("log");
+    let mut args = vec!["log"];
     args.extend_from_slice(filter);
     // git log prints no diff for a merge by default. Against its first parent, a merge counts
     // the lines it brought onto the branch, as GitHub counts them.
     args.extend(["--numstat", "--diff-merges=first-parent", "--no-textconv", "--no-ext-diff", format, head, "--"]);
-    let out = run(git, &args, None)?;
+    let out = crate::git::read(path, &args)?;
     let mut commits: Vec<Commit> = Vec::new();
     let mut keep = false;
     for line in out.lines() {
@@ -1611,15 +1622,15 @@ fn renamed_to(file: &str) -> String {
 
 /// Where each commit has gone: the earliest tag that holds it, else whether the branch's
 /// upstream has it. Two calls for the whole list.
-fn release_states(git: &Path, path: &str, head: &str, shas: &[String]) -> HashMap<String, Release> {
+fn release_states(path: &str, head: &str, shas: &[String]) -> HashMap<String, Release> {
     let mut states = HashMap::new();
     if shas.is_empty() {
         return states;
     }
-    let mut args = vec!["-C", path, "name-rev", "--tags", "--name-only"];
+    let mut args = vec!["name-rev", "--tags", "--name-only"];
     args.extend(shas.iter().map(String::as_str));
     // One name a line, in the order asked: "v1.2.0~3", or "undefined" when no tag holds it.
-    if let Some(names) = run(git, &args, None) {
+    if let Some(names) = crate::git::read(path, &args) {
         for (sha, name) in shas.iter().zip(names.lines()) {
             let tag = name.trim().trim_start_matches("tags/").split(['~', '^']).next().unwrap_or("");
             if !tag.is_empty() && tag != "undefined" {
@@ -1628,7 +1639,7 @@ fn release_states(git: &Path, path: &str, head: &str, shas: &[String]) -> HashMa
         }
     }
     let range = format!("@{{upstream}}..{head}");
-    if let Some(ahead) = run(git, &["-C", path, "rev-list", &range, "--"], None) {
+    if let Some(ahead) = crate::git::read(path, &["rev-list", &range, "--"]) {
         let ahead: HashSet<&str> = ahead.lines().map(str::trim).collect();
         for sha in shas {
             let state = if ahead.contains(sha.as_str()) { Release::NotPushed } else { Release::Pushed };
@@ -1677,12 +1688,12 @@ fn release_tags(out: &str) -> Vec<(String, SystemTime, String)> {
 
 /// The commits in `from..to`, or all of `to` with no release before it, and the distinct
 /// Coop-Task trailers they carry.
-fn release_counts(git: &Path, path: &str, from: Option<&str>, to: &str) -> Option<(u32, TaskIds)> {
+fn release_counts(path: &str, from: Option<&str>, to: &str) -> Option<(u32, TaskIds)> {
     let not = from.map(|f| format!("^{f}"));
-    let mut args = vec!["-C", path, "rev-list", "--format=%x1e%(trailers:key=Coop-Task,valueonly,separator=%x1f)", to];
+    let mut args = vec!["rev-list", "--format=%x1e%(trailers:key=Coop-Task,valueonly,separator=%x1f)", to];
     args.extend(not.as_deref());
     args.push("--");
-    let out = run(git, &args, None)?;
+    let out = crate::git::read(path, &args)?;
     // Each commit is a "commit <sha>" line, then its trailers on a line of their own.
     let commits = out.lines().filter(|l| l.starts_with("commit ")).count() as u32;
     let tasks: HashSet<String> = out
@@ -1709,10 +1720,10 @@ impl Releases {
     /// One `for-each-ref`, and one `rev-list` for each recent release and for HEAD since the
     /// newest release, unless counted already. The tags, and the trailers on HEAD since the newest
     /// tag, when either changed since the last read.
-    fn read(&mut self, git: &Path, path: &str, head: Option<&str>) -> Option<(Vec<Tag>, Option<TaskIds>)> {
+    fn read(&mut self, path: &str, head: Option<&str>) -> Option<(Vec<Tag>, Option<TaskIds>)> {
         let format = "--format=%(refname)%1f%(objecttype)%1f%(taggerdate:unix)%1f%(*committerdate:unix)%1f%(committerdate:unix)\
                       %1f%(objectname)%1f%(*objecttype)%1f%(*objectname)";
-        let out = run(git, &["-C", path, "for-each-ref", format, "refs/tags"], None)?;
+        let out = crate::git::read(path, &["for-each-ref", format, "refs/tags"])?;
         let listed = (out, head.map(String::from));
         if self.listed.as_ref() == Some(&listed) {
             return None;
@@ -1721,7 +1732,7 @@ impl Releases {
         let recent = SystemTime::now() - RELEASES_COUNTED;
         let (mut counted, mut failed) = (HashMap::new(), false);
         let mut count = |key: (Option<String>, String)| {
-            let c = self.counted.get(&key).cloned().or_else(|| release_counts(git, path, key.0.as_deref(), &key.1));
+            let c = self.counted.get(&key).cloned().or_else(|| release_counts(path, key.0.as_deref(), &key.1));
             match &c {
                 Some(c) => _ = counted.insert(key, c.clone()),
                 None => failed = true,
@@ -1744,9 +1755,9 @@ impl Releases {
 }
 
 /// The main branch: the target of origin/HEAD, else the local main, else master.
-fn main_branch(git: &Path, path: &str) -> Option<String> {
+fn main_branch(path: &str) -> Option<String> {
     let wanted = ["refs/remotes/origin/HEAD", "refs/heads/main", "refs/heads/master"];
-    let out = run(git, &[&["-C", path, "for-each-ref", "--format=%(refname) %(symref)"][..], &wanted].concat(), None)?;
+    let out = crate::git::read(path, &[&["for-each-ref", "--format=%(refname) %(symref)"][..], &wanted].concat())?;
     let refs: Vec<(&str, &str)> = out.lines().map(|l| l.split_once(' ').unwrap_or((l, ""))).collect();
     let origin = refs.iter().find(|r| r.0 == "refs/remotes/origin/HEAD").and_then(|r| r.1.strip_prefix("refs/remotes/origin/"));
     let local = ["main", "master"].into_iter().find(|b| refs.iter().any(|r| r.0.strip_prefix("refs/heads/") == Some(b)));
@@ -1754,25 +1765,24 @@ fn main_branch(git: &Path, path: &str) -> Option<String> {
 }
 
 /// Each commit's patch id. A commit with no diff, empty or a merge, has none.
-fn patch_ids(git: &Path, path: &str, shas: &[&str]) -> HashMap<String, String> {
+fn patch_ids(path: &str, shas: &[&str]) -> HashMap<String, String> {
     if shas.is_empty() {
         return HashMap::new();
     }
-    patch_ids_of(git, path, &[&["--no-walk=unsorted"][..], shas].concat())
+    patch_ids_of(path, &[&["--no-walk=unsorted"][..], shas].concat())
 }
 
 /// The patch id of each commit `git log <revs>` lists, by sha, from one `git log -p` piped into
 /// `git patch-id --stable`.
-fn patch_ids_of(git: &Path, path: &str, revs: &[&str]) -> HashMap<String, String> {
+fn patch_ids_of(path: &str, revs: &[&str]) -> HashMap<String, String> {
     let mut ids = HashMap::new();
-    let git_in = |args: &[&str]| {
-        let mut cmd = Command::new(git);
-        cmd.args(["-C", path]).args(args).stderr(Stdio::null()).env("NO_COLOR", "1").env("PATH", child_path());
+    let git_in = |args: &[&str]| crate::git::reader(path, args).map(|mut cmd| {
+        cmd.stderr(Stdio::null());
         cmd
-    };
-    let mut log = git_in(&["log", "-p", "--no-color", "--no-ext-diff"]);
+    });
+    let Ok(mut log) = git_in(&["log", "-p", "--no-color", "--no-ext-diff", "--no-textconv"]) else { return ids };
     let Ok(mut log) = log.args(revs).arg("--").stdin(Stdio::null()).stdout(Stdio::piped()).spawn() else { return ids };
-    let out = log.stdout.take().and_then(|from| git_in(&["patch-id", "--stable"]).stdin(from).output().ok());
+    let out = log.stdout.take().and_then(|from| git_in(&["patch-id", "--stable"]).ok()?.stdin(from).output().ok());
     let _ = log.wait();
     // One "<patch id> <commit>" a line.
     for line in out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default().lines() {
@@ -1807,14 +1817,14 @@ impl Landings {
     /// Reads the moves of main since the last read, in one reflog call. A move of one new commit
     /// needs nothing more; each other move needs a `rev-list`, and their commits' patch ids come
     /// in one batch. Says whether a move was read.
-    fn read(&mut self, git: &Path, path: &str) -> bool {
+    fn read(&mut self, path: &str) -> bool {
         if self.main.is_none() {
-            self.main = main_branch(git, path);
+            self.main = main_branch(path);
         }
         let Some(main) = &self.main else { return false };
         let reflog = format!("refs/heads/{main}");
-        let args = ["-C", path, "log", "-g", "--date=unix", "--format=%H%x1f%gd%x1f%gs", &reflog, "--"];
-        let Some(out) = run(git, &args, None) else { return false };
+        let args = ["log", "-g", "--date=unix", "--format=%H%x1f%gd%x1f%gs", &reflog, "--"];
+        let Some(out) = crate::git::read(path, &args) else { return false };
         // The new commit, the move's time from "main@{<seconds>}", and its reason; oldest first.
         let moves: Vec<(&str, &str, u64, &str)> = out
             .lines()
@@ -1850,7 +1860,7 @@ impl Landings {
                 // "<" marks what only the move before had, ">" what only this one has. Commits older
                 // than the window are left out: none of them is on the timeline.
                 let range = format!("{before}...{sha}");
-                let Some(out) = run(git, &["-C", path, "rev-list", "--left-right", "--since=15 days ago", &range, "--"], None) else {
+                let Some(out) = crate::git::read(path, &["rev-list", "--left-right", "--since=15 days ago", &range, "--"]) else {
                     continue;
                 };
                 let side = |mark: char| out.lines().filter_map(|l| l.strip_prefix(mark)).map(String::from).collect::<Vec<_>>();
@@ -1862,7 +1872,7 @@ impl Landings {
         unknown.retain(|sha| !self.pids.contains_key(*sha));
         unknown.sort_unstable();
         unknown.dedup();
-        let found = patch_ids(git, path, &unknown);
+        let found = patch_ids(path, &unknown);
         self.pids.extend(found);
         for (at, added, removed) in &changes {
             let key = |sha: &String| self.pids.get(sha).unwrap_or(sha).clone();
@@ -1886,14 +1896,14 @@ impl Landings {
 
     /// Where each listed commit is. `branch` is HEAD's full ref name, or "HEAD" when detached.
     /// Off main, one `rev-list` finds the commits main does not have.
-    fn place(&self, git: &Path, path: &str, branch: &str, listed: &[(String, SystemTime)]) -> HashMap<String, Landed> {
+    fn place(&self, path: &str, branch: &str, listed: &[(String, SystemTime)]) -> HashMap<String, Landed> {
         let Some(main) = &self.main else { return HashMap::new() };
         let main = format!("refs/heads/{main}");
         let off: HashSet<String> = if branch == main {
             HashSet::new()
         } else {
             let range = format!("{main}..HEAD");
-            let Some(out) = run(git, &["-C", path, "rev-list", "--since=15 days ago", &range, "--"], None) else { return HashMap::new() };
+            let Some(out) = crate::git::read(path, &["rev-list", "--since=15 days ago", &range, "--"]) else { return HashMap::new() };
             out.lines().map(|l| l.trim().to_string()).collect()
         };
         let name = branch.strip_prefix("refs/heads/").unwrap_or("");
@@ -1944,7 +1954,6 @@ impl ForkCommits {
     /// is left out. Returns what the result depends on, to tell a change, with the result.
     fn read(
         &mut self,
-        git: &Path,
         path: &str,
         main: Option<(&str, &str)>,
         forks: &[(String, String)],
@@ -1953,7 +1962,7 @@ impl ForkCommits {
         self.forks.retain(|dir, _| forks.iter().any(|f| &f.1 == dir));
         let mut key = String::new();
         for (name, dir) in forks {
-            let Some(refs) = run(git, &["-C", dir, "rev-parse", "HEAD", "origin/HEAD", "--"], None) else {
+            let Some(refs) = crate::git::read(dir, &["rev-parse", "HEAD", "origin/HEAD", "--"]) else {
                 self.forks.remove(dir);
                 continue;
             };
@@ -1963,9 +1972,9 @@ impl ForkCommits {
             }
             let mut lines = refs.lines().map(str::trim);
             let (Some(head), Some(base)) = (lines.next(), lines.next()) else { continue };
-            let Some(commits) = load_commits(git, dir, &format!("{base}..{head}")) else { continue };
+            let Some(commits) = load_commits(dir, &format!("{base}..{head}")) else { continue };
             let shas: Vec<&str> = commits.iter().map(|c| c.sha.as_str()).collect();
-            let ids = patch_ids(git, dir, &shas);
+            let ids = patch_ids(dir, &shas);
             let commits = commits.iter().map(|c| (Commit { fork: Some(name.clone()), ..c.clone() }, ids.get(&c.sha).cloned())).collect();
             self.forks.insert(dir.clone(), (refs, commits));
         }
@@ -1978,7 +1987,7 @@ impl ForkCommits {
         let off: HashSet<&str> = placed.iter().filter(|p| matches!(p.1, Landed::Off(_))).map(|p| p.0.as_str()).collect();
         self.off.retain(|sha, _| off.contains(sha.as_str()));
         let unknown: Vec<&str> = off.iter().copied().filter(|sha| !self.off.contains_key(*sha)).collect();
-        let found = patch_ids(git, path, &unknown);
+        let found = patch_ids(path, &unknown);
         self.off.extend(found);
         // main's window is needed only to match a fork's or the branch's commits against it.
         if let Some((main, tip)) = main.filter(|_| !self.seen.is_empty() || !self.off.is_empty())
@@ -1986,7 +1995,7 @@ impl ForkCommits {
         {
             // The task commits in the window load_commits reads, by patch id.
             let args = ["--since=15 days ago", "--regexp-ignore-case", "--grep=^Coop-Task:", main];
-            let window = patch_ids_of(git, path, &args).into_iter().map(|(sha, id)| (id, sha)).collect();
+            let window = patch_ids_of(path, &args).into_iter().map(|(sha, id)| (id, sha)).collect();
             self.main = Some((tip.to_string(), window));
         }
         key.push_str(main.map_or("", |m| m.1));
@@ -2032,12 +2041,12 @@ fn read_worktree(live: &Live, path: &str) {
     if worktree_of(path).is_empty() {
         return;
     }
-    let main = run(&live.git, &["-C", path, "rev-parse", "--abbrev-ref", "origin/HEAD"], None)
+    let main = crate::git::read(path, &["rev-parse", "--abbrev-ref", "origin/HEAD"])
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "origin/main".into());
     let missing: Option<Vec<(String, String)>> =
-        run(&live.git, &["-C", path, "cherry", "-v", "--abbrev=8", &main, "HEAD"], None).map(|s| {
+        crate::git::read(path, &["cherry", "-v", "--abbrev=8", &main, "HEAD"]).map(|s| {
             s.lines()
                 .filter_map(|l| l.strip_prefix("+ "))
                 .map(|l| {
@@ -2045,7 +2054,7 @@ fn read_worktree(live: &Live, path: &str) {
                 })
                 .collect()
         });
-    let dirty = run(&live.git, &["-C", path, "status", "--porcelain"], None).map(|s| !s.trim().is_empty());
+    let dirty = crate::git::read(path, &["status", "--porcelain"]).map(|s| !s.trim().is_empty());
     let read = Worktree {
         unknown: missing.is_none() || dirty.is_none(),
         missing: missing.unwrap_or_default(),
@@ -2130,7 +2139,7 @@ pub fn more_history(path: &str) {
             parts.projects.iter().find(|p| p.project.path == path && p.log_more).map(|p| (p.log_head.clone(), p.log.len()))
         };
         if let Some((head, have)) = from {
-            match load_log(&live.git, &path, &head, have, LOG_PAGE + 1) {
+            match load_log(&path, &head, have, LOG_PAGE + 1) {
                 Some(mut page) => live.update(|parts| {
                     // HEAD moved or the list changed meanwhile: the page is dropped, and asked for again.
                     if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path && p.log_head == head && p.log.len() == have) {
@@ -3424,7 +3433,6 @@ pub fn spawn(shared: Arc<Shared>, fixed: Vec<String>) {
         shared,
         parts: Mutex::new(Parts { fixed_paths: fixed, known_paths: known, ..Default::default() }),
         coop: find("coop"),
-        git: find("git"),
         docker: find("docker"),
         watching: Mutex::new(HashSet::new()),
         snapshots: Mutex::default(),
@@ -3523,7 +3531,7 @@ pub fn editor() -> Vec<String> {
                     .filter(|v| !v.is_empty())
             };
             let git =
-                || run(&find("git"), &["config", "--global", "core.editor"], None).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+                || crate::git::global("core.editor");
             let installed = || ["cursor", "code", "zed", "idea", "subl"].into_iter().find(|name| find(name).is_file()).map(String::from);
             let chosen = env("COOP_EDITOR")
                 .or_else(conf)
@@ -4320,12 +4328,12 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
             let mut releases = Releases::default();
             let (mut log_seen, mut first): (Option<String>, bool) = (None, true);
             // Where a commit's pull request is: read once, as a remote rarely moves.
-            let github = github_of(&live.git, &path);
+            let github = github_of(&path);
             while active.load(Ordering::Acquire) {
                 // HEAD on the first line, then every tag and remote branch, and last the branch HEAD
                 // is on: what the release states and the places depend on, in the one call that reads HEAD.
-                let args = ["-C", &path, "rev-parse", "HEAD", "--tags", "--remotes", "--symbolic-full-name", "HEAD", "--"];
-                let refs = run(&live.git, &args, None);
+                let args = ["rev-parse", "HEAD", "--tags", "--remotes", "--symbolic-full-name", "HEAD", "--"];
+                let refs = crate::git::read(&path, &args);
                 let head = refs.as_deref().and_then(|r| r.lines().next()).map(|h| h.trim().to_string());
                 let branch = refs.as_deref().and_then(|r| r.lines().last()).map(|b| b.trim().to_string());
                 // Diffing two weeks of commits costs seconds on a large repo. Still refresh
@@ -4334,7 +4342,7 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
                 // The Review list's commits, read again when HEAD moves. Shown at once: the reads
                 // below cost seconds on a large repository.
                 if let Some(sha) = head.as_ref().filter(|sha| log_seen.as_ref() != Some(*sha))
-                    && let Some(mut page) = load_log(&live.git, &path, sha, 0, LOG_PAGE + 1)
+                    && let Some(mut page) = load_log(&path, sha, 0, LOG_PAGE + 1)
                 {
                     log_seen = Some(sha.clone());
                     live.update(|parts| {
@@ -4356,14 +4364,14 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
                         }
                     });
                 }
-                let commits = if reload { head.as_ref().and_then(|sha| load_commits(&live.git, &path, sha)) } else { None };
+                let commits = if reload { head.as_ref().and_then(|sha| load_commits(&path, sha)) } else { None };
                 if !active.load(Ordering::Acquire) {
                     break;
                 }
                 let moved = refs.is_some() && refs != refs_seen;
                 // The tags and HEAD are among the refs, so they can only have changed when the refs moved.
-                let tags = if moved { releases.read(&live.git, &path, head.as_deref()) } else { None };
-                let landed = landings.read(&live.git, &path);
+                let tags = if moved { releases.read(&path, head.as_deref()) } else { None };
+                let landed = landings.read(&path);
                 if (reload || moved || landed) && let (Some(head), Some(branch)) = (&head, &branch) {
                     let listed: Vec<(String, SystemTime)> = match &commits {
                         Some(list) => list.iter().map(|c| (c.sha.clone(), c.at)).collect(),
@@ -4375,13 +4383,13 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
                     };
                     if moved {
                         let shas: Vec<String> = listed.iter().map(|c| c.0.clone()).collect();
-                        released = release_states(&live.git, &path, head, &shas);
+                        released = release_states(&path, head, &shas);
                         // A failed history read asks again next time, for the commits it then lists.
                         if !reload || commits.is_some() {
                             refs_seen = refs.clone();
                         }
                     }
-                    placed = landings.place(&live.git, &path, branch, &listed);
+                    placed = landings.place(&path, branch, &listed);
                 }
                 let forks: Vec<(String, String)> = {
                     let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
@@ -4391,10 +4399,10 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
                 let main = landings.main.as_ref().map(|m| format!("refs/heads/{m}"));
                 // Without a reflog, main's tip costs a call of its own.
                 let tip = landings.tip().map(String::from).or_else(|| {
-                    let out = run(&live.git, &["-C", &path, "rev-parse", main.as_deref()?, "--"], None)?;
+                    let out = crate::git::read(&path, &["rev-parse", main.as_deref()?, "--"])?;
                     Some(out.trim().to_string())
                 });
-                let (key, view) = forked.read(&live.git, &path, main.as_deref().zip(tip.as_deref()), &forks, &placed);
+                let (key, view) = forked.read(&path, main.as_deref().zip(tip.as_deref()), &forks, &placed);
                 let forks_moved = key != forks_seen;
                 forks_seen = key;
                 if reload {
@@ -4697,13 +4705,41 @@ pub fn log_styles(line: &str) -> Vec<(std::ops::Range<usize>, u16)> {
     }
 }
 
+/// The command the app runs for the person in `dir`. git goes through `git::op`, so none of the
+/// repository's programs run: keep the `Run` until the command has finished, as dropping it ends
+/// git's work in the repository.
+pub fn command_for(dir: &str, argv: &[String]) -> std::io::Result<crate::git::Run> {
+    let (program, args) = argv.split_first().ok_or_else(|| std::io::Error::other("no command"))?;
+    if program == "git" {
+        return crate::git::op(dir, args);
+    }
+    let mut command = Command::new(find(program));
+    command.args(args).current_dir(dir);
+    Ok(crate::git::Run::plain(command))
+}
+
+/// Runs `argv` in `dir` for the person and waits for it. A git command the app refuses before it
+/// starts, such as removing a worktree that holds changes, fails as git does, its reason on stderr.
+pub fn output_for(dir: &str, argv: &[String]) -> std::io::Result<std::process::Output> {
+    use std::os::unix::process::ExitStatusExt;
+    let mut run = match command_for(dir, argv) {
+        Ok(run) => run,
+        Err(err) if argv.first().is_some_and(|p| p == "git") => {
+            let stderr = format!("fatal: {err}\n").into_bytes();
+            return Ok(std::process::Output { status: std::process::ExitStatus::from_raw(128 << 8), stdout: Vec::new(), stderr });
+        }
+        Err(err) => return Err(err),
+    };
+    run.command.env("PATH", child_path()).env("NO_COLOR", "1").stdin(Stdio::null()).output()
+}
+
 /// Starts a command with a terminal of its own that no window shows, so it asks its questions
 /// as it does at a terminal. Returns the process and the terminal's other end: what the command
-/// prints is read from it, and what is written to it is typed at the command.
-pub fn spawn_in_terminal(dir: &str, argv: &[String]) -> std::io::Result<(std::process::Child, std::fs::File)> {
+/// prints is read from it, and what is written to it is typed at the command. The `Run` is kept
+/// until the process has ended.
+pub fn spawn_in_terminal(dir: &str, argv: &[String]) -> std::io::Result<(std::process::Child, std::fs::File, crate::git::Run)> {
     use std::os::fd::FromRawFd;
     use std::os::unix::process::CommandExt;
-    let (program, args) = argv.split_first().ok_or_else(|| std::io::Error::other("no command"))?;
     let (mut ours, mut theirs) = (0, 0);
     let mut size = libc::winsize { ws_row: 40, ws_col: 120, ws_xpixel: 0, ws_ypixel: 0 };
     // SAFETY: openpty writes two descriptors into the integers it is given.
@@ -4714,12 +4750,11 @@ pub fn spawn_in_terminal(dir: &str, argv: &[String]) -> std::io::Result<(std::pr
     let (ours, theirs) = unsafe { (std::fs::File::from_raw_fd(ours), std::fs::File::from_raw_fd(theirs)) };
     // SAFETY: the descriptor is open; the flag keeps our end out of the command.
     unsafe { libc::fcntl(std::os::fd::AsRawFd::as_raw_fd(&ours), libc::F_SETFD, libc::FD_CLOEXEC) };
-    let mut command = Command::new(find(program));
+    let mut run = command_for(dir, argv)?;
+    let command = &mut run.command;
     // A plain terminal: programs print lines and ask questions, and draw no screens. coop still
     // colours what it prints there, since only NO_COLOR turns its colour off.
     command
-        .args(args)
-        .current_dir(dir)
         .env("PATH", child_path())
         .env("TERM", "dumb")
         .env_remove("NO_COLOR")
@@ -4736,7 +4771,8 @@ pub fn spawn_in_terminal(dir: &str, argv: &[String]) -> std::io::Result<(std::pr
             Ok(())
         });
     }
-    Ok((command.spawn()?, ours))
+    let child = command.spawn()?;
+    Ok((child, ours, run))
 }
 
 /// Reads what the command prints into `text` until it ends, then records its exit status.
@@ -4788,23 +4824,25 @@ pub fn terminal_app() -> Option<(&'static str, Vec<&'static str>)> {
 /// prints it. A merge is shown against its first parent: git's default for a merge, the combined
 /// diff, holds only hand-resolved lines, so a clean merge would read as no change.
 pub fn commit_show(dir: &str, sha: &str) -> (String, String) {
-    let out = Command::new(find("git"))
-        .args(["-C", dir])
-        .args(NO_REPO_PROGRAMS)
-        .args(["show", "--format=%b%x00", "--no-color", "--patch", "-M", "--diff-merges=first-parent"])
-        .args(["--no-textconv", "--no-ext-diff", sha])
-        .stdin(Stdio::null())
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
+    let show = ["show", "--format=%b%x00", "--no-color", "--patch", "-M", "--diff-merges=first-parent"];
+    let show = [&show[..], &["--no-textconv", "--no-ext-diff", sha]].concat();
+    let out = crate::git::reader(dir, &show).and_then(|mut cmd| cmd.stderr(Stdio::null()).output());
+    let failed = out.as_ref().is_ok_and(|o| !o.status.success());
+    let out = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     // A NUL cannot be in a commit message, so it parts the body from the diff.
     let (body, diff) = out.split_once('\0').unwrap_or(("", &out));
-    (commit_body(body), diff.to_string())
+    let mut body = commit_body(body);
+    // The readers download nothing, so a partial clone's missing file ends the diff.
+    if failed && crate::git::partial_clone(dir) {
+        let note = "Some of this commit's files are not on this Mac: the project is a partial clone, and the app downloads nothing.";
+        body = if body.is_empty() { note.to_string() } else { format!("{body}\n\n{note}") };
+    }
+    (body, diff.to_string())
 }
 
 /// "owner/repo" of a checkout's origin when it is on GitHub, else empty.
-fn github_of(git: &Path, path: &str) -> String {
-    run(git, &["-C", path, "config", "--get", "remote.origin.url"], None).and_then(|url| github_repo(&url)).unwrap_or_default()
+fn github_of(path: &str) -> String {
+    crate::git::read(path, &["config", "--get", "remote.origin.url"]).and_then(|url| github_repo(&url)).unwrap_or_default()
 }
 
 /// What a fork changed since one of its commits, as a diff. The fork's commits are in the
@@ -4815,14 +4853,8 @@ pub fn round_diff(dir: &str, since: &str, fork: &str) -> Option<String> {
     if since.is_empty() || !since.chars().all(|c| c.is_ascii_hexdigit()) || fork.starts_with('-') {
         return None;
     }
-    let out = std::process::Command::new(find("git"))
-        .args(["diff", "--no-color", "--no-ext-diff", since, &format!("review/{fork}"), "--"])
-        .current_dir(dir)
-        .env("PATH", child_path())
-        .stdin(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).to_string()).filter(|text| !text.trim().is_empty())
+    crate::git::read(dir, &["diff", "--no-color", "--no-ext-diff", "--no-textconv", since, &format!("review/{fork}"), "--"])
+        .filter(|text| !text.trim().is_empty())
 }
 
 #[cfg(test)]
@@ -5225,7 +5257,7 @@ mod tests {
         git(&["commit", "-q", "--allow-empty", "-m", "Not a task"]);
         let head = git(&["rev-parse", "HEAD"]);
         let path = dir.to_string_lossy().into_owned();
-        let commits = load_commits(&find("git"), &path, &head).unwrap();
+        let commits = load_commits(&path, &head).unwrap();
         assert_eq!(commits.iter().map(|c| c.task.as_str()).collect::<Vec<_>>(), ["t2", "t1"]);
         let (renamed, first) = (&commits[0], &commits[1]);
         assert_eq!((renamed.author.as_str(), renamed.coauthors.len()), ("Pat Doe", 0));
@@ -5266,7 +5298,7 @@ mod tests {
         git(&["config", "diff.evil.textconv", &program.to_string_lossy()]);
         git(&["config", "diff.external", &program.to_string_lossy()]);
         let path = dir.to_string_lossy().into_owned();
-        let log = load_log(&find("git"), &path, &head, 0, 10).unwrap();
+        let log = load_log(&path, &head, 0, 10).unwrap();
         // The walk still reaches the branch's commit through the merge's second parent.
         assert_eq!((log.len(), log[0].subject.as_str()), (4, "Merge feature"));
         assert!(log.iter().any(|c| c.subject == "Add b"));
@@ -5293,10 +5325,9 @@ mod tests {
         assert_eq!(body, "Why it rolls.\n\nSecond paragraph.\n\nSigned-off-by: Pat Doe <pat@example.invalid>");
         assert!(diff.trim_start().starts_with("diff --git a/a.txt"), "{diff:?}");
         assert_eq!(crate::model::parse_diff(&diff, 100).added, 1);
-        let gitbin = find("git");
-        assert_eq!(github_of(&gitbin, &path), "");
+        assert_eq!(github_of(&path), "");
         git(&["remote", "add", "origin", "git@github.com:theblitzapp/blitz-infra.git"]);
-        assert_eq!(github_of(&gitbin, &path), "theblitzapp/blitz-infra");
+        assert_eq!(github_of(&path), "theblitzapp/blitz-infra");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -5309,8 +5340,8 @@ mod tests {
             shas.push(git(&["rev-parse", "HEAD"]));
         }
         shas.reverse();
-        let (path, gitbin) = (dir.to_string_lossy().into_owned(), find("git"));
-        let states = |head: &str| release_states(&gitbin, &path, head, &shas);
+        let path = dir.to_string_lossy().into_owned();
+        let states = |head: &str| release_states(&path, head, &shas);
         let head = shas[0].clone();
         // No upstream and no tag: nothing to say.
         assert!(states(&head).is_empty());
@@ -5334,6 +5365,7 @@ mod tests {
     #[test]
     fn a_pull_rebases_onto_the_remote_and_names_a_deleted_remote_branch() {
         let (dir, git) = scratch_repo("pull");
+        crate::git::tests::person_over_ssh("pull", "");
         git(&["init", "-q", "--bare", "origin.git"]);
         git(&["clone", "-q", "origin.git", "work"]);
         git(&["clone", "-q", "origin.git", "other"]);
@@ -5360,6 +5392,7 @@ mod tests {
     #[test]
     fn the_push_menu_pull_and_fetch_say_why_they_failed_in_one_line() {
         let (dir, git) = scratch_repo("sync");
+        crate::git::tests::person_over_ssh("sync", "");
         git(&["init", "-q", "--bare", "origin.git"]);
         git(&["clone", "-q", "origin.git", "work"]);
         git(&["clone", "-q", "origin.git", "other"]);
@@ -5392,9 +5425,14 @@ mod tests {
         assert!(said.starts_with("Could not fetch infra: ") && said.contains("gone.git") && !said.contains('\n'), "{said}");
         assert!(all.contains("Could not read from remote repository"), "{all}");
 
-        // A remote that never answers is stopped at the time limit, with what it started.
-        git(&["-C", "work", "config", "protocol.ext.allow", "always"]);
-        git(&["-C", "work", "remote", "set-url", "origin", "ext::sleep 60"]);
+        // A remote that never answers is stopped at the time limit, with what it started: its
+        // upload-pack waits for ever to open a HEAD that is a pipe no one writes.
+        git(&["init", "-q", "--bare", "stalls.git"]);
+        std::fs::remove_file(dir.join("stalls.git/HEAD")).unwrap();
+        let fifo = std::ffi::CString::new(dir.join("stalls.git/HEAD").to_string_lossy().as_bytes()).unwrap();
+        // SAFETY: mkfifo reads the path it is given and nothing else.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        git(&["-C", "work", "remote", "set-url", "origin", &dir.join("stalls.git").to_string_lossy()]);
         let started = Instant::now();
         let (why, _) = remote_git_within(&work, &["fetch"], Duration::from_secs(1)).unwrap_err();
         assert_eq!(why, "git did not finish in 1 seconds and was stopped");
@@ -5423,30 +5461,30 @@ mod tests {
             git(&["commit", "-q", "--allow-empty", "-m", &format!("Change {n}")]);
         }
         let head = git(&["rev-parse", "HEAD"]);
-        let (path, gitbin) = (dir.to_string_lossy().into_owned(), find("git"));
-        let first = load_log(&gitbin, &path, &head, 0, 3).unwrap();
+        let path = dir.to_string_lossy().into_owned();
+        let first = load_log(&path, &head, 0, 3).unwrap();
         assert_eq!(first.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), ["Change 5", "Change 4", "Change 3"]);
         assert!(first.iter().all(|c| c.task.is_empty()));
-        let rest = load_log(&gitbin, &path, &head, 3, 3).unwrap();
+        let rest = load_log(&path, &head, 3, 3).unwrap();
         assert_eq!(rest.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), ["Change 2", "Add a"]);
         assert_eq!((rest[1].task.as_str(), rest[1].files, rest[1].added), ("2026-12-01-add-a", 1, 1));
         assert!(rest[1].changes.is_empty(), "the list keeps totals only");
         // The task list still reads only commits that close a task.
-        let tasks = load_commits(&gitbin, &path, &head).unwrap();
+        let tasks = load_commits(&path, &head).unwrap();
         assert_eq!(tasks.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), ["Add a"]);
-        assert!(load_log(&gitbin, &path, "0000000000000000000000000000000000000000", 0, 3).is_none());
+        assert!(load_log(&path, "0000000000000000000000000000000000000000", 0, 3).is_none());
 
         // After HEAD moves on, one page brings a list scrolled far back up to date.
         let before: Vec<Commit> = first.iter().chain(&rest).cloned().collect();
         git(&["commit", "-q", "--allow-empty", "-m", "Change 6"]);
         let head = git(&["rev-parse", "HEAD"]);
-        let page = load_log(&gitbin, &path, &head, 0, 3).unwrap();
+        let page = load_log(&path, &head, 0, 3).unwrap();
         assert_eq!(new_on_top(&page, &before), Some(1));
         // A rebased or reset branch does not continue the list: it is read again.
         git(&["reset", "-q", "--hard", "HEAD~2"]);
         git(&["commit", "-q", "--allow-empty", "-m", "Change 4 again"]);
         let head = git(&["rev-parse", "HEAD"]);
-        let page = load_log(&gitbin, &path, &head, 0, 3).unwrap();
+        let page = load_log(&path, &head, 0, 3).unwrap();
         assert_eq!(new_on_top(&page, &before), None);
         assert_eq!(new_on_top(&page, &[]), None);
         // A merge that brings older commits in reorders what follows the old head: read again.
@@ -5498,7 +5536,7 @@ mod tests {
         commit("Five", Some("t2"));
         git(&["tag", "-a", "v1.1.0", "-m", "Release"]);
         git(&["tag", "nightly"]);
-        let (path, gitbin) = (dir.to_string_lossy().into_owned(), find("git"));
+        let path = dir.to_string_lossy().into_owned();
         let ids = |v: &[&str]| -> Vec<String> { v.iter().map(|s| s.to_string()).collect() };
         let sorted = |set: &TaskIds| -> Vec<String> {
             let mut v: Vec<String> = set.iter().cloned().collect();
@@ -5510,29 +5548,29 @@ mod tests {
         };
         let mut releases = Releases::default();
         let head = git(&["rev-parse", "HEAD"]);
-        let (tags, unreleased) = releases.read(&gitbin, &path, Some(&head)).unwrap();
+        let (tags, unreleased) = releases.read(&path, Some(&head)).unwrap();
         let want = vec![("v1.0.0".to_string(), Some((2, ids(&["t1"])))), ("v1.1.0".to_string(), Some((3, ids(&["t2", "t3"]))))];
         assert_eq!(read(&tags), want);
         // HEAD is the newest tag: nothing is unreleased.
         assert_eq!(unreleased.map(|u| sorted(&u)), Some(Vec::new()));
         // Unchanged tags and HEAD are not read again.
-        assert!(releases.read(&gitbin, &path, Some(&head)).is_none());
+        assert!(releases.read(&path, Some(&head)).is_none());
         // A commit on HEAD is unreleased, with the tags as they were.
         commit("Six", Some("t4"));
         commit("Seven", Some("t5"));
         let head = git(&["rev-parse", "HEAD"]);
-        let (tags, unreleased) = releases.read(&gitbin, &path, Some(&head)).unwrap();
+        let (tags, unreleased) = releases.read(&path, Some(&head)).unwrap();
         assert_eq!(read(&tags), want);
         assert_eq!(unreleased.map(|u| sorted(&u)), Some(ids(&["t4", "t5"])));
         // A new tag keeps the earlier counts and takes the commits that were unreleased.
         git(&["tag", "v1.2.0"]);
-        let (tags, unreleased) = releases.read(&gitbin, &path, Some(&head)).unwrap();
+        let (tags, unreleased) = releases.read(&path, Some(&head)).unwrap();
         assert_eq!(read(&tags)[2], ("v1.2.0".to_string(), Some((2, ids(&["t4", "t5"])))));
         assert_eq!(unreleased.map(|u| u.len()), Some(0));
         assert!(tags[1].says().starts_with("v1.1.0 · ") && tags[1].says().ends_with(" · 3 commits, 2 tasks"), "{}", tags[1].says());
         commit("Eight", Some("t6"));
         git(&["tag", "v1.3.0"]);
-        let (tags, _) = releases.read(&gitbin, &path, Some(&head)).unwrap();
+        let (tags, _) = releases.read(&path, Some(&head)).unwrap();
         assert!(tags[3].says().ends_with(" · 1 commit, 1 task"));
         // A repository without a release tag has released nothing: each task it closed is unreleased.
         let (bare, bare_git) = scratch_repo("releases-none");
@@ -5540,7 +5578,7 @@ mod tests {
         bare_git(&["commit", "-q", "--allow-empty", "-m", "Two"]);
         bare_git(&["commit", "-q", "--allow-empty", "-m", "Three", "-m", "Coop-Task: t2"]);
         let bare_head = bare_git(&["rev-parse", "HEAD"]);
-        let (tags, unreleased) = Releases::default().read(&gitbin, &bare.to_string_lossy(), Some(&bare_head)).unwrap();
+        let (tags, unreleased) = Releases::default().read(&bare.to_string_lossy(), Some(&bare_head)).unwrap();
         assert!(tags.is_empty());
         assert_eq!(unreleased.map(|u| sorted(&u)), Some(ids(&["t1", "t2"])));
         let _ = std::fs::remove_dir_all(&dir);
@@ -5572,7 +5610,7 @@ mod tests {
             git(at, &["commit", "-q", "-m", &format!("Write {file}"), "-m", &format!("Coop-Task: {task}")]);
             git(at, &["rev-parse", "HEAD"])
         };
-        let (path, gitbin) = (dir.to_string_lossy().into_owned(), find("git"));
+        let path = dir.to_string_lossy().into_owned();
         change(&dir, "base.txt", "base");
         // Two clones stand in for fork workspaces: one with work, one with none.
         let (work, idle) = (root.join("quota"), root.join("idle"));
@@ -5585,14 +5623,14 @@ mod tests {
         let (mut landings, mut forked) = (Landings::default(), ForkCommits::default());
         // One pass of the history reader: where the checkout's commits are, then what the forks add.
         let mut pass = || {
-            landings.read(&gitbin, &path);
-            let commits = load_commits(&gitbin, &path, "HEAD").unwrap();
+            landings.read(&path);
+            let commits = load_commits(&path, "HEAD").unwrap();
             let listed: Vec<(String, SystemTime)> = commits.iter().map(|c| (c.sha.clone(), c.at)).collect();
             let branch = git(&dir, &["rev-parse", "--symbolic-full-name", "HEAD"]);
-            let placed = landings.place(&gitbin, &path, &branch, &listed);
+            let placed = landings.place(&path, &branch, &listed);
             let main = landings.main.as_ref().map(|m| format!("refs/heads/{m}"));
             let tip = landings.tip().map(String::from);
-            let (_, view) = forked.read(&gitbin, &path, main.as_deref().zip(tip.as_deref()), &forks, &placed);
+            let (_, view) = forked.read(&path, main.as_deref().zip(tip.as_deref()), &forks, &placed);
             let mut waiting: Vec<(String, String)> = view.unlanded.iter().map(|c| (c.task.clone(), c.fork.clone().unwrap())).collect();
             waiting.sort();
             (waiting, view.from, view.on_main)
@@ -5668,20 +5706,20 @@ mod tests {
             git(at, &["commit", "-q", "-m", subject]);
             git(at, &["rev-parse", "HEAD"])
         };
-        let (path, gitbin) = (dir.to_string_lossy().into_owned(), find("git"));
+        let path = dir.to_string_lossy().into_owned();
         let secs = |s: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
         // Where each commit on HEAD is, from the Landings given and from a fresh read of the whole reflog.
         let places = |l: &mut Landings| {
-            l.read(&gitbin, &path);
+            l.read(&path);
             let listed: Vec<(String, SystemTime)> = git(0, &["log", "--format=%H %ct", "HEAD"])
                 .lines()
                 .filter_map(|l| l.split_once(' ').map(|(sha, ct)| (sha.to_string(), secs(ct.parse().unwrap()))))
                 .collect();
             let branch = git(0, &["rev-parse", "--symbolic-full-name", "HEAD"]);
-            let placed = l.place(&gitbin, &path, &branch, &listed);
+            let placed = l.place(&path, &branch, &listed);
             let mut fresh = Landings::default();
-            fresh.read(&gitbin, &path);
-            assert_eq!(placed, fresh.place(&gitbin, &path, &branch, &listed), "a refresh reads the same as a full read");
+            fresh.read(&path);
+            assert_eq!(placed, fresh.place(&path, &branch, &listed), "a refresh reads the same as a full read");
             placed
         };
         let on_main = |at: u64| Some(Landed::Main(secs(at)));
@@ -5736,10 +5774,10 @@ mod tests {
         let p = places(&mut Landings::default());
         assert_eq!(p.get(&now[2]).cloned(), Some(Landed::Main(secs(git(0, &["log", "-1", "--format=%ct", &now[2]]).parse().unwrap()))));
         // The main branch is the one origin/HEAD names, before a local main.
-        assert_eq!(main_branch(&gitbin, &path).as_deref(), Some("main"));
+        assert_eq!(main_branch(&path).as_deref(), Some("main"));
         git(0, &["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
         git(0, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"]);
-        assert_eq!(main_branch(&gitbin, &path).as_deref(), Some("trunk"));
+        assert_eq!(main_branch(&path).as_deref(), Some("trunk"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -5997,7 +6035,6 @@ mod tests {
             shared: Arc::new(Shared::default()),
             parts: Mutex::new(Parts { projects: vec![part], ..Default::default() }),
             coop: PathBuf::new(),
-            git: PathBuf::new(),
             docker: PathBuf::new(),
             watching: Mutex::new(HashSet::new()),
             snapshots: Mutex::default(),
@@ -6055,7 +6092,6 @@ mod tests {
             shared: Arc::new(Shared::default()),
             parts: Mutex::new(Parts { projects: vec![part], ..Default::default() }),
             coop: PathBuf::new(),
-            git: PathBuf::new(),
             docker: PathBuf::new(),
             watching: Mutex::new(HashSet::new()),
             snapshots: Mutex::default(),
@@ -6126,7 +6162,6 @@ mod tests {
             shared: Arc::new(Shared::default()),
             parts: Mutex::new(Parts { projects: vec![part], ..Default::default() }),
             coop: PathBuf::new(),
-            git: PathBuf::new(),
             docker: PathBuf::new(),
             watching: Mutex::new(HashSet::new()),
             snapshots: Mutex::default(),

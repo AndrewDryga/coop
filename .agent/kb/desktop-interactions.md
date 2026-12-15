@@ -2,7 +2,7 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/acp.rs, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs]
+sources: [gui/src/acp.rs, gui/src/git.rs, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs]
 updated: 2026-12-15
 ---
 
@@ -112,9 +112,17 @@ commits can come (rows not drawn yet, or `history_more` names a project), the
 list ends with a `ui::scramble` row, so its end never looks like the history's.
 `read_log` and `live::commit_show` pass `--diff-merges=first-parent`: git log prints no diff
 for a merge, and git show's combined diff holds only hand-resolved lines, so a clean merge read
-as +0 −0 and "No text changed". The walk itself stays without `--first-parent`. Both also pass
-`--no-textconv --no-ext-diff` and `NO_REPO_PROGRAMS` (no hooks, no fsmonitor), so a checkout an
-agent wrote to cannot run a program through them; the app's other git reads do not do this yet.
+as +0 −0 and "No text changed". The walk itself stays without `--first-parent`. Every app git
+call goes through `gui/src/git.rs` (see [[trusted-git-view]]): `git::read`/`git::reader` for
+readers, `git::op` for the person's Fetch, Pull, Push and console commands, and
+`live::command_for`/`output_for`/`spawn_in_terminal` route any argv whose program is `git` there.
+A test that fetches, pulls or pushes a folder remote calls `git::tests::person_over_ssh` first:
+ops refuse a local path, and the test person's stand-in ssh reaches it instead.
+`git::op` takes only fetch, pull, push (not `-u`) and `worktree remove`; a refused argv comes back
+from `output_for` as exit 128 with `fatal: <reason>`, so a new app button that runs another git
+verb must first teach `op` to keep what it writes.
+Never add a `Command::new` of git in gui/src; the planted-program tests in `gui/src/git/tests.rs`
+drive each entry point.
 `commit_show` also reads the opened commit's body (`%b`, less the Coop-Task and Co-Authored-By
 trailers, into `Shell::commit_body`); the paged log never reads bodies. `Project::github` comes
 from origin's URL once per watcher, and a subject's trailing `(#N)` or GitHub's "Merge pull
@@ -138,12 +146,14 @@ pulls run one after another: at once, one fails with "cannot lock ref". Push and
 the pull wait for each other. Read git's reason with `git_failure`, not
 `command_failure`, which reads coop's output and took a pull's fetch lines for
 the reason. The push menu's Fetch and Pull go through the same runner as `pull_rebase`
-(`live::fetch_or_pull`, `remote_git`): `NO_REPO_PROGRAMS`, setsid, `GIT_TERMINAL_PROMPT=0`, an
+(`live::fetch_or_pull`, `remote_git`): `git::op`, setsid, `GIT_TERMINAL_PROMPT=0`, an
 empty `GIT_ASKPASS` (which also skips `core.askPass`), `SSH_ASKPASS_REQUIRE=never`, and a
 `GIT_SSH_COMMAND` with BatchMode and keepalives unless the person set `GIT_SSH`,
-`GIT_SSH_COMMAND` or `core.sshCommand`. `http.lowSpeed*` covers https only; `REMOTE_LIMIT` (five
-minutes) kills git's process group in every case. A repository's `core.sshCommand` and
-`credential.helper` still run. A failed toast keeps the last 64 KiB the command printed in
+`GIT_SSH_COMMAND` or a global `core.sshCommand` (`Run::config` reads it as the command sees it).
+`http.lowSpeed*` covers https only; `REMOTE_LIMIT` (five minutes) kills git's process group in
+every case. A repository's own `core.sshCommand` and `credential.helper` never run; on failure
+`remote_git` appends one line naming the repository's dropped transport keys (`Run::dropped`). A
+rebase that stops is aborted when the `Run` drops, and `remote_git` says so in the output. A failed toast keeps the last 64 KiB the command printed in
 `Toast::output`, copied in the click handler. Shot hooks `pull=<folder>` and `fetch=<folder>`
 (shots builds only) run them for real on a scratch clone. Review reads the newest commit first. An active
 check keeps its output, while a saved result for that commit supersedes the
@@ -508,6 +518,9 @@ has `flex_1`, so its own width does not feed back into the measurement.
 - 2026-12-15 — a refused Reopen offers a follow-up task, by `coop tasks reopen`'s exit code 3.
 - 2026-12-15 — the Release filter: its ids in `BoardKey`, read with the release counts; Unreleased since the newest tag.
 - 2026-12-15 — `shot_places`: a view folder's loosely named before and after read as one view.
+- 2026-12-15 — every app git call goes through `gui/src/git.rs`; a stopped Fetch and rebase is undone.
+  `git::op` refuses verbs whose writes a throwaway view would lose; failures name dropped keys.
+  Ops reach remotes over https, ssh or git only; tests use `git::tests::person_over_ssh`.
 - 2026-12-15 — each Screens card's id, and why repeated components need one.
 - 2026-12-14 — the Screens view's visit set, a header that opens its task, viewer comments to the Super agent.
 - 2026-12-14 — areas keep their measured size and shaped lines, and paint only the lines in view.

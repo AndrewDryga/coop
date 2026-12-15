@@ -1,0 +1,991 @@
+//! The one way the app runs git on a project, a fork or a worktree.
+//!
+//! A box binds its project's `.git` read-write, so an agent can write hooks and repository config
+//! that name programs: `core.fsmonitor`, `core.sshCommand`, `credential.helper`, `core.askPass`,
+//! a pager, filter, diff and merge drivers (under any name an in-tree `.gitattributes` picks),
+//! `remote.<name>.uploadpack`, `core.gitProxy`, and whatever git adds next. A person's click, or a
+//! background reader, would run that program on the Mac, outside the sandbox. No list of `-c`
+//! overrides covers names an agent makes up, so git here never reads the repository's own config
+//! or hooks at all, as with coop's own host git (internal/forkspace/gitview.go): `GIT_DIR` is a
+//! coop-owned view of the repository. Its `config` (and `config.worktree`) is coop's projection of
+//! the repository's through an allowlist of data (layout, remotes, branch tracking, identity, sparse
+//! checkout); `objects`, `refs`, `packed-refs`, `shallow`, `lfs`, the reflogs, `info/exclude` and
+//! `info/sparse-checkout` link to the real ones; `HEAD` is a copy; the index is the real one by
+//! `GIT_INDEX_FILE`; there is no `hooks` or `info/attributes`. Every link is checked first: a store
+//! entry that is itself a link into another place is refused, as forkspace's checkStoreLinks does.
+//!
+//! The person's own system and global config are theirs and are read: identity, signing, their
+//! credential helper and ssh setup keep working. Commands that reach a remote or move the checkout
+//! (`op`) get the global config as git reads it for the real repository, so an `includeIf
+//! "gitdir:…"` the person keeps for a folder of work repositories still applies. Hooks are off for
+//! every command, the person's global ones too: a relative `core.hooksPath` names a folder in the
+//! agent-writable checkout. Readers also reach no remote at all, so a partial clone's missing
+//! object is never fetched.
+//!
+//! Views live beside coop's own, under `$COOP_GITVIEW_ROOT` or `<state>/coop/gitviews`, in `app/`:
+//! coop keeps that folder out of every box.
+
+use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::io::{Read, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// Settings for every command, above all config. Hooks and the file monitor never run; nothing
+/// packs refs, prunes, writes a commit graph or runs maintenance; and the submodule settings, with
+/// `submodules_off`, keep git out of a submodule.
+const PINS: [(&str, &str); 15] = [
+    ("core.hooksPath", "/dev/null"),
+    ("core.fsmonitor", "false"),
+    ("core.pager", "cat"),
+    ("core.commitGraph", "false"),
+    ("gc.auto", "0"),
+    ("maintenance.auto", "false"),
+    ("fetch.prune", "false"),
+    ("fetch.writeCommitGraph", "false"),
+    ("submodule.recurse", "false"),
+    ("fetch.recurseSubmodules", "false"),
+    ("push.recurseSubmodules", "no"),
+    ("diff.ignoreSubmodules", "all"),
+    ("diff.submodule", "short"),
+    ("status.submoduleSummary", "false"),
+    ("protocol.ext.allow", "never"),
+];
+
+/// Where the verb is in `args`: after any `-c <setting>` pairs.
+fn verb_at<S: AsRef<str>>(args: &[S]) -> usize {
+    let mut at = 0;
+    while args.get(at).is_some_and(|a| a.as_ref() == "-c") {
+        at += 2;
+    }
+    at
+}
+
+/// `args` with the flag that keeps the command out of submodules. A submodule has a git dir and
+/// config of its own, which no view covers, and git runs its `git status` or `git fetch` there for
+/// a status, a diff or a fetch. The in-tree `.gitmodules` outranks the pinned settings for one
+/// submodule (`submodule.<name>.ignore`, `fetchRecurseSubmodules`); only the command line outranks it.
+fn submodules_off<S: AsRef<str>>(args: &[S]) -> Vec<String> {
+    let mut out: Vec<String> = args.iter().map(|a| a.as_ref().to_string()).collect();
+    let at = verb_at(&out);
+    let flag = match out.get(at).map(String::as_str) {
+        Some("status" | "diff") => "--ignore-submodules=all",
+        Some("fetch" | "pull" | "push") => "--recurse-submodules=no",
+        _ => return out,
+    };
+    out.insert(at + 1, flag.to_string());
+    out
+}
+
+/// Variables from the app's own environment that would point git at another repository, or add
+/// config of their own. The view sets the first three itself.
+const LOCATORS: [&str; 16] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_CEILING_DIRECTORIES",
+    "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_SHALLOW_FILE",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_GRAFT_FILE",
+    "GIT_ATTR_SOURCE",
+];
+
+/// The repository a folder is in, as git finds it.
+#[derive(Clone, Debug)]
+struct Repo {
+    /// The working tree's top folder.
+    work: PathBuf,
+    /// Its git dir: `.git`, `<common>/worktrees/<name>` for a linked worktree, or
+    /// `<superproject git dir>/modules/<name>` for a submodule.
+    git_dir: PathBuf,
+    /// Where the objects, refs and config are.
+    common: PathBuf,
+}
+
+fn other(why: impl Into<String>) -> std::io::Error {
+    std::io::Error::other(why.into())
+}
+
+/// A small file git keeps, read as git would but never waiting: a FIFO or a device fails at once,
+/// and a file over `limit` is refused. `follow` is false for files git writes as plain files.
+fn read_small(path: &Path, limit: u64, follow: bool) -> std::io::Result<Vec<u8>> {
+    let flags = libc::O_NONBLOCK | if follow { 0 } else { libc::O_NOFOLLOW };
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(flags).open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(other(format!("{} is not a file", path.display())));
+    }
+    if meta.len() > limit {
+        return Err(other(format!("{} is larger than {limit} bytes", path.display())));
+    }
+    let mut data = Vec::new();
+    file.take(limit + 1).read_to_end(&mut data)?;
+    Ok(data)
+}
+
+const POINTER_LIMIT: u64 = 64 << 10;
+const CONFIG_LIMIT: u64 = 4 << 20;
+const HEAD_LIMIT: u64 = 64 << 10;
+
+fn text_line(data: &[u8]) -> String {
+    String::from_utf8_lossy(data).trim().to_string()
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
+/// Whether `path` is `dir` or inside it, compared by identity, so `/var` and `/private/var` agree.
+fn within(path: &Path, dir: &Path) -> bool {
+    path.ancestors().any(|p| same_file(p, dir))
+}
+
+fn redirect(dot: &Path, to: &Path) -> std::io::Error {
+    other(format!("{} points at {}, which is not this folder's own git dir", dot.display(), to.display()))
+}
+
+/// Finds the repository `dir` is in, as forkspace's resolveGitDirs does. A `.git` folder is the
+/// repository's own, and may not name a common dir. A `.git` file or link is followed and then
+/// proven from the other end: a linked worktree's git dir sits in its repository's `worktrees/` and
+/// names this folder back; a submodule's sits in the `modules/` of the repository above, whose
+/// `core.worktree` names this folder. Anything else, another repository's `.git` among them, is
+/// refused. `stores` also refuses links in the object and ref stores (`check_store_links`).
+fn locate(dir: &Path, stores: bool) -> std::io::Result<Repo> {
+    let start = std::fs::canonicalize(dir)?;
+    for work in start.ancestors() {
+        let dot = work.join(".git");
+        let Ok(meta) = std::fs::symlink_metadata(&dot) else { continue };
+        let repo = if meta.is_dir() {
+            if std::fs::symlink_metadata(dot.join("commondir")).is_ok() {
+                return Err(other(format!("{} names a common dir, which only a linked worktree's git dir has", dot.display())));
+            }
+            Repo { work: work.to_path_buf(), git_dir: dot.clone(), common: dot.clone() }
+        } else {
+            let git_dir = if meta.file_type().is_symlink() {
+                std::fs::canonicalize(&dot)?
+            } else {
+                let pointer = text_line(&read_small(&dot, POINTER_LIMIT, false)?);
+                let target = pointer.strip_prefix("gitdir:").ok_or_else(|| other(format!("{} is not a git pointer", dot.display())))?;
+                std::fs::canonicalize(work.join(target.trim()))?
+            };
+            if !git_dir.is_dir() {
+                return Err(redirect(&dot, &git_dir));
+            }
+            match read_small(&git_dir.join("commondir"), POINTER_LIMIT, false) {
+                Ok(common) => {
+                    let common = std::fs::canonicalize(git_dir.join(text_line(&common)))?;
+                    check_linked_worktree(work, &dot, &git_dir, &common)?;
+                    Repo { work: work.to_path_buf(), git_dir, common }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    check_submodule(work, &dot, &git_dir)?;
+                    Repo { work: work.to_path_buf(), git_dir: git_dir.clone(), common: git_dir }
+                }
+                Err(e) => return Err(e),
+            }
+        };
+        if stores {
+            check_store_links(&repo)?;
+        }
+        return Ok(repo);
+    }
+    Err(other(format!("{} is not in a git repository", dir.display())))
+}
+
+/// A linked worktree's git dir must be `<common>/worktrees/<name>`, and its `gitdir` backlink must
+/// name this folder's `.git`. The backlink may be relative to the git dir (git 2.48's
+/// `worktree.useRelativePaths`).
+fn check_linked_worktree(work: &Path, dot: &Path, git_dir: &Path, common: &Path) -> std::io::Result<()> {
+    let parent = git_dir.parent().unwrap_or(git_dir);
+    if parent.file_name().is_none_or(|n| n != "worktrees") || !same_file(parent.parent().unwrap_or(parent), common) {
+        return Err(redirect(dot, git_dir));
+    }
+    let back = PathBuf::from(text_line(&read_small(&git_dir.join("gitdir"), POINTER_LIMIT, false)?));
+    let back = git_dir.join(back);
+    if back.file_name().is_some_and(|n| n == ".git") && back.parent().is_some_and(|p| same_file(p, work)) {
+        Ok(())
+    } else {
+        Err(redirect(dot, git_dir))
+    }
+}
+
+/// A submodule's git dir must be in the `modules/` folder of the repository right above this
+/// folder, and its `core.worktree` must name this folder back: a box can point at a sibling's git
+/// dir, but not make the sibling's name its own folder. `git init --separate-git-dir` leaves the
+/// same pointer with nothing proving whose it is, so it is refused too.
+fn check_submodule(work: &Path, dot: &Path, git_dir: &Path) -> std::io::Result<()> {
+    let parent = work.parent().ok_or_else(|| redirect(dot, git_dir))?;
+    let above = locate(parent, false).map_err(|_| redirect(dot, git_dir))?;
+    if !within(git_dir, &above.git_dir.join("modules")) && !within(git_dir, &above.common.join("modules")) {
+        return Err(redirect(dot, git_dir));
+    }
+    let mut worktree = None;
+    for name in ["config", "config.worktree"] {
+        let data = match read_small(&git_dir.join(name), CONFIG_LIMIT, false) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            read => read?,
+        };
+        for (key, value) in config_entries(&data, &root()?)? {
+            if key == "core.worktree" {
+                worktree = value;
+            }
+        }
+    }
+    match worktree {
+        Some(back) if same_file(&git_dir.join(&back), work) => Ok(()),
+        _ => Err(redirect(dot, git_dir)),
+    }
+}
+
+/// Refuses a link where git keeps the repository's objects and refs, as forkspace's
+/// checkStoreLinks does: through a linked pack folder, refs, packed-refs, logs or index, git would
+/// read another repository's store, or write the app's ref updates and reflog lines into whatever
+/// file the link names. Alternates and single loose objects stay followed, as there.
+fn check_store_links(repo: &Repo) -> std::io::Result<()> {
+    let (g, c) = (&repo.git_dir, &repo.common);
+    let stores = ["objects", "objects/info", "objects/pack", "refs", "reftable", "packed-refs", "shallow", "index", "lfs", "logs"];
+    let mut paths: Vec<PathBuf> = stores.iter().chain(&["logs/HEAD"]).map(|n| c.join(n)).collect();
+    paths.extend((0..256).map(|i| c.join(format!("objects/{i:02x}"))));
+    if g != c {
+        paths.extend(["index", "logs", "logs/HEAD", "info/sparse-checkout"].map(|n| g.join(n)));
+    } else {
+        paths.push(c.join("info/sparse-checkout"));
+    }
+    let linked = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+    if let Some(path) = paths.iter().find(|p| linked(p)) {
+        return Err(other(format!("{} is a link; the app reads no repository whose store links elsewhere", path.display())));
+    }
+    // HEAD may be the link into refs/ that old git wrote, never one that climbs out of it.
+    if let Ok(target) = std::fs::read_link(g.join("HEAD"))
+        && (!target.starts_with("refs") || target.components().any(|p| !matches!(p, std::path::Component::Normal(_))))
+    {
+        return Err(other(format!("{} is a link out of refs/", g.join("HEAD").display())));
+    }
+    let mut trees: Vec<PathBuf> = ["objects/pack", "refs", "logs", "reftable"].map(|n| c.join(n)).to_vec();
+    if g != c {
+        trees.extend(["refs", "logs"].map(|n| g.join(n)));
+    }
+    fn walk(dir: &Path) -> std::io::Result<()> {
+        let Ok(entries) = std::fs::read_dir(dir) else { return Ok(()) };
+        for entry in entries {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_symlink() {
+                return Err(other(format!("{} is a link; the app reads no repository whose store links elsewhere", entry.path().display())));
+            }
+            if kind.is_dir() {
+                walk(&entry.path())?;
+            }
+        }
+        Ok(())
+    }
+    trees.iter().try_for_each(|t| walk(t))
+}
+
+static ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+/// Puts the views under `path` instead of coop's state folder. A self-test calls it first, so it
+/// writes nothing of the person's.
+pub fn set_root(path: PathBuf) {
+    let _ = ROOT.set(path);
+}
+
+/// Where the app's views are: `app/` in the folder coop keeps its own views in, which coop keeps
+/// out of every box. A test binary uses a temporary folder, swept as the views are.
+fn root() -> std::io::Result<PathBuf> {
+    let base = ROOT.get_or_init(|| {
+        let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        if cfg!(test) {
+            std::env::temp_dir().join("coop-gui-test-gitviews")
+        } else if let Some(root) = var("COOP_GITVIEW_ROOT") {
+            PathBuf::from(root)
+        } else {
+            let state = var("XDG_STATE_HOME").filter(|s| s.starts_with('/')).map(PathBuf::from);
+            state.unwrap_or_else(|| PathBuf::from(var("HOME").unwrap_or_default()).join(".local/state")).join("coop/gitviews")
+        }
+    });
+    let app = base.join("app");
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&app)?;
+    static SWEPT: OnceLock<()> = OnceLock::new();
+    SWEPT.get_or_init(|| sweep(&app));
+    Ok(app)
+}
+
+/// Removes the views nothing will use again: a command's, once the window that ran it has quit,
+/// and a reader's, once its repository is gone (it is laid out again if the repository returns).
+fn sweep(app: &Path) {
+    for entry in std::fs::read_dir(app).into_iter().flatten().flatten() {
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let gone = match name.strip_prefix("op-").and_then(|r| r.split('-').next()) {
+            // SAFETY: signal 0 only asks whether the process exists.
+            Some(pid) => pid.parse::<i32>().is_ok_and(|pid| pid != std::process::id() as i32 && unsafe { libc::kill(pid, 0) } != 0),
+            None => std::fs::read_link(entry.path().join("objects")).is_ok_and(|store| !store.exists()),
+        };
+        if gone {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// `sweep` of the test root, for a test whose repositories are gone.
+#[cfg(test)]
+fn sweep_now() {
+    if let Ok(app) = root() {
+        sweep(&app);
+    }
+}
+
+fn git() -> PathBuf {
+    static GIT: OnceLock<PathBuf> = OnceLock::new();
+    GIT.get_or_init(|| crate::live::find("git")).clone()
+}
+
+/// A bare git with none of the app's repository variables, and in a test none of the person's
+/// config either.
+fn plain_git() -> Command {
+    let mut cmd = Command::new(git());
+    for k in LOCATORS {
+        cmd.env_remove(k);
+    }
+    cmd.env("PATH", crate::live::child_path()).env("NO_COLOR", "1").stdin(Stdio::null());
+    #[cfg(test)]
+    {
+        cmd.env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", tests::person_config());
+    }
+    cmd
+}
+
+/// Runs a command that should take a moment, stopping it after `limit`.
+fn output_within(mut cmd: Command, limit: Duration) -> std::io::Result<std::process::Output> {
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let out = child.stdout.take();
+    let reader = std::thread::spawn(move || {
+        let mut data = Vec::new();
+        if let Some(mut out) = out {
+            let _ = out.read_to_end(&mut data);
+        }
+        data
+    });
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait()? {
+            Some(status) => break status,
+            None if started.elapsed() < limit => std::thread::sleep(Duration::from_millis(5)),
+            None => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(other(format!("git did not finish in {} seconds", limit.as_secs())));
+            }
+        }
+    };
+    Ok(std::process::Output { status, stdout: reader.join().unwrap_or_default(), stderr: Vec::new() })
+}
+
+/// `git config -z --list` records: each key, and its value unless it has none.
+fn records(out: &[u8]) -> Vec<(String, Option<String>)> {
+    out.split(|b| *b == 0)
+        .filter(|r| !r.is_empty())
+        .map(|r| {
+            let r = String::from_utf8_lossy(r);
+            match r.split_once('\n') {
+                Some((k, v)) => (k.to_string(), Some(v.to_string())),
+                None => (r.to_string(), None),
+            }
+        })
+        .collect()
+}
+
+/// The repository config a command may see: data git needs to work on the repository, never a
+/// program or a file to read. Coop's list (internal/forkspace/gitview_config.go), with three changes:
+/// no `core.bare`, as the view always names the working tree; no `remote.<name>.prune`, so the
+/// pinned `fetch.prune=false` holds; and what a person's checkout needs to behave as in a terminal:
+/// sparse checkout, `remote.pushDefault`, and `url.<base>.insteadOf` rewrites (data like a remote's
+/// url; `protocol.ext.allow` stays pinned to never).
+fn trusted_key(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    let (section, rest) = key.split_once('.').unwrap_or((&key, ""));
+    let (sub, name) = rest.rsplit_once('.').map_or((None, rest), |(s, n)| (Some(s), n));
+    match (section, sub) {
+        ("core", None) => matches!(
+            name,
+            "repositoryformatversion"
+                | "filemode"
+                | "logallrefupdates"
+                | "ignorecase"
+                | "precomposeunicode"
+                | "symlinks"
+                | "autocrlf"
+                | "eol"
+                | "safecrlf"
+                | "sparsecheckout"
+                | "sparsecheckoutcone"
+        ),
+        ("extensions", None) => !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
+        ("remote", Some(_)) => matches!(name, "url" | "pushurl" | "fetch" | "push" | "mirror" | "tagopt"),
+        ("remote", None) => name == "pushdefault",
+        ("url", Some(_)) => matches!(name, "insteadof" | "pushinsteadof"),
+        ("branch", Some(_)) => matches!(name, "remote" | "pushremote" | "merge" | "rebase"),
+        ("user", None) => matches!(name, "name" | "email"),
+        ("merge", None) => name == "conflictstyle",
+        ("pull", None) => name == "rebase",
+        ("push", None) => name == "default",
+        ("index", None) => name == "sparse",
+        _ => false,
+    }
+}
+
+/// Whether a dropped key would have changed how a Fetch, Pull or Push reaches the remote, so a
+/// failure can say the app did not use it.
+fn transport_key(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    let remote_program = key.starts_with("remote.") && [".uploadpack", ".receivepack", ".proxy"].iter().any(|s| key.ends_with(s));
+    key.starts_with("credential.")
+        || key.starts_with("http.")
+        || matches!(key.as_str(), "core.sshcommand" | "core.askpass" | "core.gitproxy")
+        || remote_program
+}
+
+/// One config entry as a file's lines: its section header, then the name and the value. `None`
+/// for a key git could not have printed.
+fn entry(key: &str, value: Option<&str>) -> Option<String> {
+    let (head, name) = key.rsplit_once('.')?;
+    let header = match head.split_once('.') {
+        Some((section, sub)) if !sub.contains(['\n', '\0']) => {
+            format!("[{section} \"{}\"]", sub.replace('\\', "\\\\").replace('"', "\\\""))
+        }
+        Some(_) => return None,
+        None => format!("[{head}]"),
+    };
+    let Some(value) = value else { return Some(format!("{header}\n\t{name}\n")) };
+    let quoted = value.replace('\\', "\\\\").replace('"', "\\\"").replace('\t', "\\t").replace('\n', "\\n");
+    Some(format!("{header}\n\t{name} = \"{quoted}\"\n"))
+}
+
+/// git's own parse of config bytes: one file, no includes, in a scratch folder of the app's.
+fn config_entries(config: &[u8], scratch: &Path) -> std::io::Result<Vec<(String, Option<String>)>> {
+    if config.iter().all(u8::is_ascii_whitespace) {
+        return Ok(Vec::new());
+    }
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let copy = scratch.join(format!("config-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+    std::fs::write(&copy, config)?;
+    let mut cmd = plain_git();
+    // Even to read one named file git looks for a repository from where it starts: it starts in
+    // the app's own folder and stops there.
+    cmd.args(["config", "--file"]).arg(&copy).args(["-z", "--list"]).current_dir(scratch);
+    cmd.env("GIT_CEILING_DIRECTORIES", scratch.parent().unwrap_or(scratch));
+    cmd.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+    let out = output_within(cmd, Duration::from_secs(10));
+    let _ = std::fs::remove_file(&copy);
+    let out = out?;
+    if !out.status.success() {
+        return Err(other("git could not read the repository's config"));
+    }
+    Ok(records(&out.stdout))
+}
+
+/// A config file through the allowlist, and the transport keys it dropped. A value with a control
+/// character in it is dropped.
+fn project(config: &[u8], scratch: &Path) -> std::io::Result<(Vec<u8>, Vec<String>)> {
+    let (mut projected, mut dropped) = (String::new(), Vec::new());
+    for (key, value) in config_entries(config, scratch)? {
+        if !trusted_key(&key) || value.as_deref().is_some_and(|v| v.chars().any(|c| c < ' ' && c != '\t')) {
+            if transport_key(&key) && !dropped.contains(&key) {
+                dropped.push(key);
+            }
+            continue;
+        }
+        if key.eq_ignore_ascii_case("extensions.refstorage") && !value.as_deref().is_some_and(|v| v.eq_ignore_ascii_case("files")) {
+            return Err(other("the repository keeps its refs in a reftable, which the app cannot read"));
+        }
+        projected.extend(entry(&key, value.as_deref()));
+    }
+    Ok((projected.into_bytes(), dropped))
+}
+
+/// The repository's `config` and its worktree's `config.worktree`, read as plain files.
+fn raw_configs(repo: &Repo) -> std::io::Result<(Vec<u8>, Option<Vec<u8>>)> {
+    let read = |path: PathBuf| match read_small(&path, CONFIG_LIMIT, false) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        read => read.map(Some),
+    };
+    Ok((read(repo.common.join("config"))?.unwrap_or_default(), read(repo.git_dir.join("config.worktree"))?))
+}
+
+/// Writes the view's `config` and `config.worktree` from the repository's; returns the transport
+/// keys they dropped.
+fn write_configs(view: &Path, raw: &(Vec<u8>, Option<Vec<u8>>), app: &Path) -> std::io::Result<Vec<String>> {
+    let (config, mut dropped) = project(&raw.0, app)?;
+    write_whole(&view.join("config"), &config)?;
+    match &raw.1 {
+        Some(worktree) => {
+            let (worktree, more) = project(worktree, app)?;
+            write_whole(&view.join("config.worktree"), &worktree)?;
+            dropped.extend(more.into_iter().filter(|k| !dropped.contains(k)).collect::<Vec<_>>());
+        }
+        None => match std::fs::remove_file(view.join("config.worktree")) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        },
+    }
+    Ok(dropped)
+}
+
+/// The person's global config as git reads it for this repository, includes resolved: an
+/// `includeIf "gitdir:…"` then still matches, though git runs with the view as its git dir. The
+/// includes themselves are left out, as their content is already in. `op` has read the real config
+/// and HEAD without waiting before this, so neither is a FIFO; what git opens past them, a
+/// `hasconfig:` include among them, is bounded by the time limit.
+fn person_config(repo: &Repo, scratch: &Path) -> std::io::Result<Vec<u8>> {
+    let mut cmd = plain_git();
+    cmd.args(["config", "--global", "--includes", "-z", "--list"]).current_dir(scratch).env("GIT_DIR", &repo.git_dir);
+    let out = output_within(cmd, Duration::from_secs(10))?;
+    let mut flat = String::new();
+    for (key, value) in records(&out.stdout) {
+        let lower = key.to_ascii_lowercase();
+        if lower == "include.path" || lower.starts_with("includeif.") && lower.ends_with(".path") {
+            continue;
+        }
+        flat.extend(entry(&key, value.as_deref()));
+    }
+    Ok(flat.into_bytes())
+}
+
+/// Writes a file whole, so a git reading it at the same time sees the old bytes or the new.
+fn write_whole(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let tmp = path.with_extension(format!("tmp-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| _ = std::fs::remove_file(&tmp))
+}
+
+/// Points `at` at `target`, unless it already does. What git left there instead goes.
+fn link(at: &Path, target: &Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(at) {
+        Ok(m) if m.file_type().is_symlink() && std::fs::read_link(at).is_ok_and(|t| t == target) => return Ok(()),
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(at)?,
+        Ok(_) => std::fs::remove_file(at)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    std::os::unix::fs::symlink(target, at)
+}
+
+/// Lays a view out in `dir`, all but its config and HEAD. The repository's store was checked for
+/// links first (`locate`). A reflog folder or `lfs` the repository lacks is not linked: git would
+/// fail to write through a link to nothing, and keeps it in the view instead.
+/// `reflogs` links the reflogs too, which a reader shows. A command that writes gets none: git
+/// appends a reflog line through whatever file `logs/` names when it writes, and the store-link
+/// check ran before the command waited on the network, so a link made meanwhile would get a line of
+/// text the agent chose (a branch name, a name in the config).
+fn layout(dir: &Path, repo: &Repo, reflogs: bool) -> std::io::Result<()> {
+    for sub in ["logs", "info"] {
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir.join(sub))?;
+    }
+    let (c, g) = (&repo.common, &repo.git_dir);
+    let mut links = vec![
+        ("objects", c.join("objects")),
+        ("refs", c.join("refs")),
+        ("packed-refs", c.join("packed-refs")),
+        ("shallow", c.join("shallow")),
+        ("info/exclude", c.join("info/exclude")),
+        ("info/sparse-checkout", g.join("info/sparse-checkout")),
+    ];
+    for (name, target) in [("logs/HEAD", g.join("logs/HEAD")), ("logs/refs", c.join("logs/refs")), ("lfs", c.join("lfs"))] {
+        if (reflogs || name == "lfs") && target.parent().is_some_and(Path::is_dir) && (name == "logs/HEAD" || target.is_dir()) {
+            links.push((name, target));
+        }
+    }
+    for (name, target) in links {
+        link(&dir.join(name), &target)?;
+    }
+    Ok(())
+}
+
+/// `plain_git` with the pinned settings, and with replacement objects ignored.
+fn pinned() -> Command {
+    let mut cmd = plain_git();
+    cmd.env("GIT_NO_REPLACE_OBJECTS", "1").env("GIT_CONFIG_COUNT", PINS.len().to_string());
+    for (n, (key, value)) in PINS.iter().enumerate() {
+        cmd.env(format!("GIT_CONFIG_KEY_{n}"), key).env(format!("GIT_CONFIG_VALUE_{n}"), value);
+    }
+    cmd
+}
+
+/// A command in `dir` under the view at `view`.
+fn command_in(view: &Path, repo: &Repo, dir: &Path) -> Command {
+    let mut cmd = pinned();
+    cmd.current_dir(dir).env("GIT_DIR", view).env("GIT_WORK_TREE", &repo.work).env("GIT_INDEX_FILE", repo.git_dir.join("index"));
+    cmd
+}
+
+/// A reader's view: kept per repository and brought up to date before each command, which costs
+/// reading a few small files; the config is parsed again only when its bytes change.
+struct View {
+    dir: PathBuf,
+    config: Option<(Vec<u8>, Option<Vec<u8>>)>,
+    head: Option<Vec<u8>>,
+}
+
+fn reader_view(repo: &Repo) -> std::io::Result<PathBuf> {
+    static VIEWS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<View>>>>> = OnceLock::new();
+    let app = root()?;
+    let view = {
+        let mut views = VIEWS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        let mut hasher = DefaultHasher::new();
+        repo.git_dir.hash(&mut hasher);
+        let dir = app.join(format!("{:016x}", hasher.finish()));
+        views.entry(repo.git_dir.clone()).or_insert_with(|| Arc::new(Mutex::new(View { dir, config: None, head: None }))).clone()
+    };
+    let mut view = view.lock().unwrap_or_else(|e| e.into_inner());
+    let refresh = || -> std::io::Result<((Vec<u8>, Option<Vec<u8>>), Vec<u8>)> {
+        layout(&view.dir, repo, true)?;
+        let config = raw_configs(repo)?;
+        if view.config.as_ref() != Some(&config) || !view.dir.join("config").is_file() {
+            write_configs(&view.dir, &config, &app)?;
+        }
+        let head = read_small(&repo.git_dir.join("HEAD"), HEAD_LIMIT, true)?;
+        if view.head.as_ref() != Some(&head) || !view.dir.join("HEAD").is_file() {
+            write_whole(&view.dir.join("HEAD"), &head)?;
+        }
+        Ok((config, head))
+    };
+    match refresh() {
+        Ok((config, head)) => (view.config, view.head) = (Some(config), Some(head)),
+        Err(e) => {
+            (view.config, view.head) = (None, None);
+            return Err(e);
+        }
+    }
+    Ok(view.dir.clone())
+}
+
+/// A command that only reads, in `dir`: it takes no optional locks, so the real index is never
+/// refreshed under an agent's feet, asks nothing, and reaches no remote.
+pub fn reader(dir: &str, args: &[&str]) -> std::io::Result<Command> {
+    let repo = locate(Path::new(dir), true)?;
+    let view = reader_view(&repo)?;
+    let mut cmd = command_in(&view, &repo, Path::new(dir));
+    cmd.args(submodules_off(args)).env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0").env("GIT_ALLOW_PROTOCOL", "none");
+    Ok(cmd)
+}
+
+/// What a reader prints, when it succeeds.
+pub fn read(dir: &str, args: &[&str]) -> Option<String> {
+    let out = reader(dir, args).ok()?.stderr(Stdio::null()).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Whether the repository `dir` is in is a partial clone: git marks each pack fetched from a
+/// promisor remote with a `.promisor` file.
+pub fn partial_clone(dir: &str) -> bool {
+    let Ok(repo) = locate(Path::new(dir), false) else { return false };
+    let mut packs = std::fs::read_dir(repo.common.join("objects/pack")).into_iter().flatten().flatten();
+    packs.any(|p| p.path().extension().is_some_and(|e| e == "promisor"))
+}
+
+/// The person's global config value for `key`, read from no repository.
+pub fn global(key: &str) -> Option<String> {
+    let mut cmd = plain_git();
+    cmd.args(["config", "--global", key]).current_dir("/").env("GIT_CEILING_DIRECTORIES", "/");
+    let out = output_within(cmd, Duration::from_secs(10)).ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|v| !v.is_empty())
+}
+
+/// A git command the app runs for the person: a Fetch, a Pull, a Push. Its view is its own and
+/// lives as long as this does; dropping it finishes the command's work in the real repository.
+pub struct Run {
+    pub command: Command,
+    view: Option<OpView>,
+}
+
+impl Run {
+    /// A command that is not git, which needs nothing kept.
+    pub fn plain(command: Command) -> Run {
+        Run { command, view: None }
+    }
+
+    /// A config value as this command sees it: the person's settings, the repository's data.
+    pub fn config(&self, key: &str) -> Option<String> {
+        let view = self.view.as_ref()?;
+        let out = output_within(view.command(&["config", "--get", key]), Duration::from_secs(10)).ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|v| !v.is_empty())
+    }
+
+    /// Whether the command stopped part-way through a rebase or a merge, which dropping this undoes.
+    pub fn unfinished(&self) -> bool {
+        self.view.as_ref().is_some_and(OpView::unfinished)
+    }
+
+    /// The keys of the repository's own config that would have changed how git reaches the remote,
+    /// and that this command does not use.
+    pub fn dropped(&self) -> &[String] {
+        self.view.as_ref().map_or(&[], |v| &v.dropped)
+    }
+}
+
+/// A file's identity and change time, to tell whether it was replaced or written meanwhile.
+type Stamp = Option<(u64, u64, u64, i64, i64)>;
+
+fn stamp(path: &Path) -> Stamp {
+    std::fs::symlink_metadata(path).ok().map(|m| (m.dev(), m.ino(), m.size(), m.mtime(), m.mtime_nsec()))
+}
+
+/// The transports a command for the person may use. A local path, `file://`, or a `<name>::`
+/// remote helper runs git or a program on this Mac in a folder the box can write: a push there runs
+/// that repository's hooks, and git's receive-pack drops the pins that would stop them.
+const NETWORK: &str = "https:http:ssh:git";
+
+/// What a failed command says when git refused a transport outside `NETWORK`.
+pub const LOCAL_REMOTE: &str = "The app reaches a remote only over https, ssh or git; use a terminal for a local path";
+
+struct OpView {
+    dir: PathBuf,
+    repo: Repo,
+    cwd: PathBuf,
+    dropped: Vec<String>,
+    /// HEAD as copied in, the git dir's identity, and `shallow` as it was: a change the command
+    /// made is carried to the real repository only over the state it started from.
+    head: Vec<u8>,
+    git_dir: Stamp,
+    shallow: Stamp,
+}
+
+impl OpView {
+    fn rebasing(&self) -> bool {
+        self.dir.join("rebase-merge").exists() || self.dir.join("rebase-apply").exists()
+    }
+
+    fn unfinished(&self) -> bool {
+        self.rebasing() || self.dir.join("MERGE_HEAD").exists()
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut cmd = command_in(&self.dir, &self.repo, &self.cwd);
+        cmd.args(submodules_off(args)).env("GIT_CONFIG_GLOBAL", self.dir.join("person.gitconfig")).env("GIT_ALLOW_PROTOCOL", NETWORK);
+        cmd
+    }
+
+    /// Replaces `name` in the real git dir under git's own lock, so a git running there at the same
+    /// time is never overwritten half-way; `still` is asked once the lock is held, and nothing is
+    /// written unless the real file is still what the command started from.
+    fn put(dir: &Path, name: &str, still: impl FnOnce() -> bool, data: Option<&[u8]>) {
+        let lock = dir.join(format!("{name}.lock"));
+        let Ok(mut file) = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o644).open(&lock) else { return };
+        let done = match data {
+            _ if !still() => Err(other("moved meanwhile")),
+            Some(data) => file.write_all(data).and_then(|()| std::fs::rename(&lock, dir.join(name))),
+            None => match std::fs::remove_file(dir.join(name)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            },
+        };
+        if done.is_err() || data.is_none() {
+            let _ = std::fs::remove_file(&lock);
+        }
+    }
+
+    /// Ends the command's work: a rebase or merge it left unfinished is undone, so the checkout is
+    /// never left halfway with its state only here. Then what git wrote in the view rather than
+    /// through its links goes to the real git dir: HEAD, unless the real one moved meanwhile;
+    /// ORIG_HEAD and FETCH_HEAD, so a Pull can be undone in a terminal; and a `shallow` a fetch
+    /// removed. Everything else git writes (refs, `packed-refs`, a new `shallow`, objects, reflog
+    /// lines) goes through the links, as git's locks follow them.
+    fn finish(&self) {
+        let quiet = |mut cmd: Command| _ = cmd.stdout(Stdio::null()).stderr(Stdio::null()).status();
+        if self.rebasing() {
+            quiet(self.command(&["rebase", "--abort"]));
+        } else if self.dir.join("MERGE_HEAD").exists() {
+            quiet(self.command(&["merge", "--abort"]));
+        }
+        let g = &self.repo.git_dir;
+        let same_dir = || stamp(g).map(|s| (s.0, s.1)) == self.git_dir.map(|s| (s.0, s.1));
+        if let Ok(head) = read_small(&self.dir.join("HEAD"), HEAD_LIMIT, false)
+            && head != self.head
+        {
+            let real_unmoved = || same_dir() && read_small(&g.join("HEAD"), HEAD_LIMIT, false).is_ok_and(|real| real == self.head);
+            Self::put(g, "HEAD", real_unmoved, Some(&head));
+        }
+        for name in ["ORIG_HEAD", "FETCH_HEAD"] {
+            if let Ok(data) = read_small(&self.dir.join(name), 64 << 20, false) {
+                Self::put(g, name, same_dir, Some(&data));
+            }
+        }
+        if std::fs::symlink_metadata(self.dir.join("shallow")).is_err() && self.shallow.is_some() {
+            let common = &self.repo.common;
+            Self::put(common, "shallow", || stamp(&common.join("shallow")) == self.shallow, None);
+        }
+    }
+}
+
+impl Drop for OpView {
+    fn drop(&mut self) {
+        self.finish();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// The git-lfs the person installed, if any.
+fn lfs_program() -> Option<PathBuf> {
+    #[cfg(test)]
+    {
+        tests::lfs_program()
+    }
+    #[cfg(not(test))]
+    {
+        Some(crate::live::find("git-lfs")).filter(|p| p.is_file())
+    }
+}
+
+/// Whether the repository keeps files in Git LFS: an `lfs` folder, or a `filter=lfs` line in its
+/// top `.gitattributes`.
+fn uses_lfs(repo: &Repo) -> bool {
+    repo.common.join("lfs").is_dir()
+        || read_small(&repo.work.join(".gitattributes"), CONFIG_LIMIT, false)
+            .is_ok_and(|a| String::from_utf8_lossy(&a).contains("filter=lfs"))
+}
+
+/// A command for the person, in `dir`: a view of its own, and the person's global config as it
+/// applies to this repository. Only the commands the app runs are taken: fetch, pull, push, and
+/// `git worktree remove`, which must run on the real git dir (see `remove_worktree`). Anything
+/// that writes the repository's config (`push -u`, `worktree add`, `config`) would write it in the
+/// view, where it is lost, so it is refused.
+pub fn op<S: AsRef<str>>(dir: &str, args: &[S]) -> std::io::Result<Run> {
+    let args: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
+    let at = verb_at(&args);
+    let rest = &args[(at + 1).min(args.len())..];
+    match args.get(at).copied() {
+        Some("worktree") if rest.first() == Some(&"remove") => return remove_worktree(dir, &rest[1..]),
+        Some("push") if rest.iter().any(|a| matches!(*a, "-u" | "--set-upstream")) => {
+            return Err(other("the app does not set an upstream; run git push -u in a terminal"));
+        }
+        Some("fetch" | "pull" | "push") => {}
+        _ => return Err(other(format!("the app does not run git {}", args.get(at).unwrap_or(&"")))),
+    }
+    let repo = locate(Path::new(dir), true)?;
+    check_alternates(&repo)?;
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let app = root()?;
+    let view_dir = app.join(format!("op-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+    let _ = std::fs::remove_dir_all(&view_dir);
+    let made = (|| -> std::io::Result<OpView> {
+        layout(&view_dir, &repo, false)?;
+        let dropped = write_configs(&view_dir, &raw_configs(&repo)?, &app)?;
+        let head = read_small(&repo.git_dir.join("HEAD"), HEAD_LIMIT, true)?;
+        std::fs::write(view_dir.join("HEAD"), &head)?;
+        std::fs::write(view_dir.join("person.gitconfig"), person_config(&repo, &app)?)?;
+        let (git_dir, shallow) = (stamp(&repo.git_dir), stamp(&repo.common.join("shallow")));
+        Ok(OpView { dir: view_dir.clone(), repo, cwd: PathBuf::from(dir), dropped, head, git_dir, shallow })
+    })();
+    let view = made.inspect_err(|_| _ = std::fs::remove_dir_all(&view_dir))?;
+    let command = match args.get(at) {
+        Some(&"push") if uses_lfs(&view.repo) => lfs_then_push(&view, &args, rest)?,
+        _ => view.command(&args),
+    };
+    Ok(Run { command, view: Some(view) })
+}
+
+/// Refuses a repository that borrows objects from another (`objects/info/alternates`, or
+/// `http-alternates`) for a fetch, pull or push: a fetch tells the remote the other repository's
+/// branch tips, and a push could send its objects. Readers still follow alternates, as forkspace's
+/// do.
+fn check_alternates(repo: &Repo) -> std::io::Result<()> {
+    let objects = repo.common.join("objects");
+    let refuse = |what: &str| other(format!("this repository borrows objects from {what}; fetch and push it in a terminal"));
+    if std::fs::symlink_metadata(objects.join("info/http-alternates")).is_ok() {
+        return Err(refuse("the URLs in objects/info/http-alternates"));
+    }
+    let list = match read_small(&objects.join("info/alternates"), POINTER_LIMIT, false) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        read => read?,
+    };
+    for line in String::from_utf8_lossy(&list).lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let inside = !line.starts_with('"') && std::fs::canonicalize(objects.join(line)).is_ok_and(|p| within(&p, &repo.common));
+        if !inside {
+            return Err(refuse(line));
+        }
+    }
+    Ok(())
+}
+
+/// A push of a repository that keeps files in Git LFS. Its LFS objects reach the server through
+/// git-lfs's pre-push hook, and no hook runs here, so `git-lfs push` runs first, under the same
+/// view and with the person's own credentials, and the push only if it worked.
+fn lfs_then_push(view: &OpView, args: &[&str], rest: &[&str]) -> std::io::Result<Command> {
+    let lfs = lfs_program().ok_or_else(|| other("this repository keeps files in Git LFS, and git-lfs is not installed"))?;
+    let remote = match rest.iter().find(|a| !a.starts_with('-')) {
+        Some(remote) => remote.to_string(),
+        None => {
+            let push = view.command(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{push}"]);
+            let push = output_within(push, Duration::from_secs(10))?;
+            let push = String::from_utf8_lossy(&push.stdout).trim().to_string();
+            push.split_once('/').map(|(remote, _)| remote.to_string()).ok_or_else(|| other("the branch has no remote to push to"))?
+        }
+    };
+    let git = view.command(args);
+    let mut sh = Command::new("/bin/sh");
+    sh.args(["-c", "lfs=\"$0\"; remote=\"$1\"; shift; \"$lfs\" push \"$remote\" HEAD || exit; exec \"$@\""]);
+    sh.arg(lfs).arg(remote).arg(git.get_program()).args(git.get_args());
+    for (key, value) in git.get_envs() {
+        match value {
+            Some(value) => sh.env(key, value),
+            None => sh.env_remove(key),
+        };
+    }
+    if let Some(dir) = git.get_current_dir() {
+        sh.current_dir(dir);
+    }
+    Ok(sh)
+}
+
+/// `git worktree remove [--force] <path>`, run by `op`. The check that a worktree holds no changes
+/// is git's own `git status` in that worktree, with its repository's config, so the check runs
+/// here under a view, and git removes with `--force`. git is then given the real git dir: it
+/// deletes the folder and edits the worktree list, and runs no hook and passes no file through a
+/// filter. A worktree with submodules is refused, as git refuses it. The folder can change between
+/// the check and the removal, as between git's own.
+fn remove_worktree(dir: &str, args: &[&str]) -> std::io::Result<Run> {
+    let force = args.iter().any(|a| matches!(*a, "--force" | "-f"));
+    let Some(path) = args.iter().rev().find(|a| !a.starts_with('-')) else { return Err(other("git worktree remove needs a path")) };
+    let main = locate(Path::new(dir), true)?;
+    let mut clean = false;
+    if !force && Path::new(path).exists() {
+        let unreadable = || other(format!("could not read the worktree {path}"));
+        if read(path, &["ls-files", "--stage"]).ok_or_else(unreadable)?.lines().any(|l| l.starts_with("160000 ")) {
+            return Err(other("working trees containing submodules cannot be moved or removed"));
+        }
+        if !read(path, &["status", "--porcelain", "--ignore-submodules=all"]).ok_or_else(unreadable)?.trim().is_empty() {
+            return Err(other(format!("'{path}' contains modified or untracked files, use --force to delete it")));
+        }
+        clean = true;
+    }
+    let mut cmd = pinned();
+    cmd.current_dir(dir).env("GIT_DIR", &main.git_dir).args(["worktree", "remove"]);
+    if force || clean {
+        cmd.arg("--force");
+    }
+    cmd.args(args.iter().filter(|a| !matches!(**a, "--force" | "-f")));
+    Ok(Run { command: cmd, view: None })
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

@@ -9,6 +9,7 @@ mod charts;
 mod controls;
 mod demo;
 mod files;
+mod git;
 mod history;
 mod housekeeping;
 mod input;
@@ -428,6 +429,8 @@ fn args() -> Args {
             },
             "--push-test" => a.push_test = true,
             "--selftest" => {
+                // The views of the scratch repositories it reads go in its own folder, removed at its end.
+                git::set_root(std::env::temp_dir().join(format!("coop-gui-brief-{}", std::process::id())).join("gitviews"));
                 a.selftest = true;
                 a.mode = Mode::Demo;
                 a.size = (1440.0, 900.0);
@@ -4405,7 +4408,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         ];
         let text = std::sync::Arc::new(std::sync::Mutex::new(live::ConsoleText::default()));
         let ok = match live::spawn_in_terminal("/tmp", &ask) {
-            Ok((child, terminal)) => {
+            Ok((child, terminal, _run)) => {
                 let mut keys = terminal.try_clone().ok();
                 let reader = {
                     let text = text.clone();

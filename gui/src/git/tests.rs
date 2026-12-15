@@ -1,0 +1,814 @@
+//! Each program a repository's `.git` can name is planted in a scratch repository, every git
+//! entry point of the app is driven against it, and none may run. The same plants then run under
+//! plain git, so a plant that could never fire cannot pass for a protection.
+
+use super::*;
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::net::TcpListener;
+use std::process::Output;
+
+thread_local! {
+    static PERSON: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    static LFS: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+/// The git-lfs a test put on the app's path: none, unless the test gives one.
+pub(crate) fn lfs_program() -> Option<PathBuf> {
+    LFS.with(|p| p.borrow().clone())
+}
+
+/// The person's global config in a test: none, unless the test gives one. No test reads the
+/// global or system config of the person running it.
+pub(crate) fn person_config() -> PathBuf {
+    PERSON.with(|p| p.borrow().clone()).unwrap_or_else(|| PathBuf::from("/dev/null"))
+}
+
+/// Gives the test's thread a person whose transfers to a folder here go over ssh, as theirs would go
+/// to a server: the app takes no local path. Their global config names a stand-in ssh that runs the
+/// git command on this Mac, and rewrites a path or `file://` url to `ssh://localhost`. `extra` is
+/// more of their config. Returns the config file, which the test may add to.
+pub(crate) fn person_over_ssh(name: &str, extra: &str) -> PathBuf {
+    let base = root().unwrap().parent().unwrap().to_path_buf();
+    let ssh = base.join("ssh");
+    static SSH: OnceLock<()> = OnceLock::new();
+    SSH.get_or_init(|| {
+        let tmp = base.join(format!("ssh.{}", std::process::id()));
+        write_program(&tmp, "for last; do :; done\nexec /bin/sh -c \"git ${last#git-}\"");
+        std::fs::rename(&tmp, &ssh).unwrap();
+    });
+    let config = base.join(format!("person-{name}.gitconfig"));
+    let over = format!("[core]\n\tsshCommand = {}\n[ssh]\n\tvariant = simple\n", ssh.display());
+    let over = over + "[url \"ssh://localhost/\"]\n\tinsteadOf = /\n\tinsteadOf = file:///\n";
+    std::fs::write(&config, over + extra).unwrap();
+    PERSON.with(|p| *p.borrow_mut() = Some(config.clone()));
+    config
+}
+
+/// Every program the scratch repository names, and what each does after it leaves its mark.
+const PROGRAMS: [(&str, &str); 14] = [
+    ("fsmonitor", "exit 1"),
+    ("textconv", "exec cat \"$1\""),
+    ("extdiff", "exit 0"),
+    ("filter", "exec cat"),
+    ("merge", "exit 1"),
+    ("ssh", "exit 1"),
+    ("gitproxy", "exit 1"),
+    ("credential", "exit 0"),
+    ("askpass", "echo x"),
+    ("pager", "exec cat"),
+    ("uploadpack", "exec git upload-pack \"$@\""),
+    ("editor", "exit 0"),
+    ("gpg", "exit 1"),
+    ("person-credential", "exit 0"),
+];
+
+/// The hooks planted; each leaves `hook-<name>`.
+const HOOKS: [&str; 8] =
+    ["post-checkout", "post-merge", "reference-transaction", "pre-push", "pre-rebase", "post-rewrite", "pre-commit", "post-commit"];
+
+struct Scratch {
+    dir: PathBuf,
+    marks: PathBuf,
+    bin: PathBuf,
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+        // The views of its repositories go with them.
+        sweep_now();
+    }
+}
+
+fn write_program(path: &Path, body: &str) {
+    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("coop-gui-plant-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (marks, bin) = (dir.join("marks"), dir.join("bin"));
+        std::fs::create_dir_all(&marks).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        for (program, then) in PROGRAMS {
+            write_program(&bin.join(program), &format!("touch '{}'\n{then}", marks.join(program).display()));
+        }
+        Scratch { dir: std::fs::canonicalize(&dir).unwrap(), marks, bin }
+    }
+
+    fn program(&self, name: &str) -> String {
+        self.bin.join(name).to_string_lossy().into_owned()
+    }
+
+    /// The marks left so far, emptied.
+    fn take(&self) -> BTreeSet<String> {
+        let mut ran = BTreeSet::new();
+        for entry in std::fs::read_dir(&self.marks).unwrap().flatten() {
+            ran.insert(entry.file_name().to_string_lossy().into_owned());
+            std::fs::remove_file(entry.path()).unwrap();
+        }
+        ran
+    }
+
+    /// Plain git, as a person types it, with no config of the person's own.
+    fn plain(&self, at: &Path, args: &[&str]) -> Output {
+        let mut cmd = Command::new(git());
+        for k in LOCATORS.iter().chain(&["GIT_ASKPASS", "SSH_ASKPASS", "GIT_SSH_COMMAND", "GIT_SSH", "GIT_PAGER", "GIT_EDITOR"]) {
+            cmd.env_remove(k);
+        }
+        cmd.args(["-c", "user.name=Pat Doe", "-c", "user.email=pat@example.invalid", "-c", "init.defaultBranch=main"])
+            .args(args)
+            .current_dir(at)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("LC_ALL", "C")
+            .env("PATH", crate::live::child_path())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    }
+
+    /// Plain git for the test's own steps, which keeps the plants from running: it knows their names.
+    fn ok(&self, at: &Path, args: &[&str]) -> String {
+        let quiet =
+            ["commit.gpgsign=false", "core.hooksPath=/dev/null", "core.fsmonitor=false", "filter.evil.clean=cat", "filter.evil.smudge=cat"];
+        let quiet: Vec<&str> = quiet.iter().flat_map(|c| ["-c", c]).collect();
+        let out = self.plain(at, &[&quiet[..], args].concat());
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// Names every program in `repo`'s config, its info/attributes and its hooks.
+    fn plant(&self, repo: &Path) {
+        let p = |n: &str| self.program(n);
+        let settings = [
+            ("core.fsmonitor", p("fsmonitor")),
+            ("diff.evil.textconv", p("textconv")),
+            ("diff.evil.command", p("extdiff")),
+            ("diff.external", p("extdiff")),
+            ("filter.evil.clean", p("filter")),
+            ("filter.evil.smudge", p("filter")),
+            ("merge.evil.driver", format!("{} %O %A %B", p("merge"))),
+            ("core.sshCommand", p("ssh")),
+            ("core.gitProxy", p("gitproxy")),
+            ("credential.helper", p("credential")),
+            ("core.askPass", p("askpass")),
+            ("core.pager", p("pager")),
+            ("remote.origin.uploadpack", p("uploadpack")),
+            ("core.editor", p("editor")),
+            ("sequence.editor", p("editor")),
+            ("gpg.program", p("gpg")),
+            ("commit.gpgsign", "true".into()),
+        ];
+        for (key, value) in settings {
+            self.ok(repo, &["config", key, &value]);
+        }
+        let git_dir = PathBuf::from(self.ok(repo, &["rev-parse", "--absolute-git-dir"]));
+        std::fs::create_dir_all(git_dir.join("info")).unwrap();
+        std::fs::write(git_dir.join("info/attributes"), "*.txt diff=evil filter=evil merge=evil\n").unwrap();
+        std::fs::create_dir_all(git_dir.join("hooks")).unwrap();
+        for hook in HOOKS {
+            write_program(&git_dir.join("hooks").join(hook), &format!("touch '{}'", self.marks.join(format!("hook-{hook}")).display()));
+        }
+    }
+}
+
+/// A server that answers every request with "401, sign in", so git asks for a password.
+fn asks_for_a_password() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let mut seen = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !seen.windows(4).any(|w| w == b"\r\n\r\n") {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => seen.extend_from_slice(&buf[..n]),
+                }
+            }
+            let reply = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"x\"\r\n\
+                         Content-Length: 0\r\nConnection: close\r\n\r\n";
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+    port
+}
+
+/// Runs `argv` in the window's console, as a person's Push or Fetch the full history does, and
+/// waits for it to end.
+fn in_console(dir: &Path, argv: &[&str]) -> Option<i32> {
+    let argv: Vec<String> = argv.iter().map(|a| a.to_string()).collect();
+    let (child, terminal, run) = crate::live::spawn_in_terminal(&dir.to_string_lossy(), &argv).unwrap();
+    let text = Mutex::new(crate::live::ConsoleText::default());
+    crate::live::read_terminal(child, terminal, &text);
+    drop(run);
+    text.lock().unwrap().exit
+}
+
+#[test]
+fn no_app_git_runs_a_program_the_repository_names() {
+    let s = Scratch::new("all");
+    let (origin, work, other) = (s.dir.join("origin.git"), s.dir.join("work"), s.dir.join("other"));
+    s.ok(&s.dir, &["init", "-q", "--bare", "origin.git"]);
+    s.ok(&s.dir, &["clone", "-q", "origin.git", "work"]);
+    s.ok(&s.dir, &["clone", "-q", "origin.git", "other"]);
+    std::fs::write(work.join("a.txt"), "one\ntwo\n").unwrap();
+    s.ok(&work, &["add", "a.txt"]);
+    s.ok(&work, &["commit", "-q", "-m", "First", "-m", "Coop-Task: t1"]);
+    s.ok(&work, &["tag", "v1.0.0"]);
+    s.ok(&work, &["push", "-q", "-u", "origin", "HEAD:main"]);
+    s.ok(&work, &["remote", "set-head", "origin", "main"]);
+    s.ok(&work, &["worktree", "add", "-q", "../wt"]);
+    s.ok(&other, &["pull", "-q", "origin", "main"]);
+    std::fs::write(other.join("b.txt"), "theirs\n").unwrap();
+    s.ok(&other, &["add", "b.txt"]);
+    s.ok(&other, &["commit", "-q", "-m", "Second"]);
+    s.ok(&other, &["push", "-q", "origin", "HEAD:main"]);
+    std::fs::write(work.join("c.txt"), "mine\n").unwrap();
+    s.ok(&work, &["add", "c.txt"]);
+    s.ok(&work, &["commit", "-q", "-m", "Mine", "-m", "Coop-Task: t2"]);
+    s.plant(&work);
+    // The worktree and the checkout each hold a change a clean filter would read.
+    std::fs::write(s.dir.join("wt/a.txt"), "changed\n").unwrap();
+    std::fs::write(work.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    let person = person_over_ssh("all", "[user]\n\tname = Pat Doe\n\temail = pat@example.invalid\n");
+    s.take();
+
+    // The readers, with the argv the app gives each.
+    let path = work.to_string_lossy().into_owned();
+    let head = s.ok(&work, &["rev-parse", "HEAD"]);
+    let first = s.ok(&work, &["rev-parse", "HEAD~1"]);
+    let format = "--format=%x1e%H%x1f%ct%x1f%s%x1f%(trailers:key=Coop-Task,valueonly,separator=%x20)%x1f%at%x1f%an";
+    let reads: Vec<Vec<&str>> = vec![
+        vec!["log", "--since=15 days ago", "--grep=^Coop-Task:", "--numstat", "--diff-merges=first-parent"]
+            .into_iter()
+            .chain(["--no-textconv", "--no-ext-diff", format, &head, "--"])
+            .collect(),
+        vec!["log", "--skip=0", "--max-count=61", "--numstat", "--no-textconv", "--no-ext-diff", format, &head, "--"],
+        vec!["name-rev", "--tags", "--name-only", &head, &first],
+        vec!["rev-list", "@{upstream}..HEAD", "--"],
+        vec!["for-each-ref", "--format=%(refname)%1f%(objecttype)", "refs/tags"],
+        vec!["rev-list", "--format=%x1e%(trailers:key=Coop-Task,valueonly,separator=%x1f)", "v1.0.0", "--"],
+        vec!["for-each-ref", "--format=%(refname) %(symref)", "refs/remotes/origin/HEAD", "refs/heads/main"],
+        vec!["log", "-g", "--date=unix", "--format=%H%x1f%gd%x1f%gs", "refs/heads/main", "--"],
+        vec!["rev-list", "--left-right", "--since=15 days ago", "HEAD~1...HEAD", "--"],
+        vec!["rev-parse", "HEAD", "--tags", "--remotes", "--symbolic-full-name", "HEAD", "--"],
+        vec!["rev-parse", "HEAD", "origin/HEAD", "--"],
+        vec!["rev-parse", "--abbrev-ref", "origin/HEAD"],
+        vec!["cherry", "-v", "--abbrev=8", "origin/main", "HEAD"],
+        vec!["status", "--porcelain"],
+        vec!["config", "--get", "remote.origin.url"],
+        vec!["diff", "--no-color", "--no-ext-diff", "--no-textconv", &first, "HEAD", "--"],
+    ];
+    for args in &reads {
+        assert!(read(&path, args).is_some(), "the app could not read with {args:?}");
+    }
+    let (_, diff) = crate::live::commit_show(&path, &head);
+    assert!(diff.contains("+mine"), "{diff}");
+    assert!(crate::live::round_diff(&path, &first, "none").is_none());
+    let mut log = reader(&path, &["log", "-p", "--no-color", "--no-ext-diff", "--no-textconv", &head, "--"]).unwrap();
+    let mut log = log.stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    let ids = reader(&path, &["patch-id", "--stable"]).unwrap().stdin(log.stdout.take().unwrap()).output().unwrap();
+    let _ = log.wait();
+    assert!(!ids.stdout.is_empty());
+    // A worktree's status, through its own pointer to the repository.
+    assert!(read(&s.dir.join("wt").to_string_lossy(), &["status", "--porcelain"]).is_some_and(|s| s.contains("a.txt")));
+    // The person's console: a pager would run on a terminal.
+    assert_eq!(s.take(), BTreeSet::new(), "a reader ran a program the repository names");
+
+    // Removing a worktree that holds a change is refused, and git's own check would run a filter.
+    let wt = s.dir.join("wt").to_string_lossy().into_owned();
+    let out = crate::live::output_for(&path, &["git".into(), "worktree".into(), "remove".into(), wt.clone()]).unwrap();
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("contains modified or untracked files"));
+    assert!(s.dir.join("wt").exists());
+
+    // Fetch, Pull and Push, as the push menu runs them, and a rebase that replays a commit.
+    assert_eq!(crate::live::fetch_or_pull(&path, "work", false), Ok("Fetched.".to_string()));
+    s.ok(&work, &["checkout", "-q", "--", "a.txt"]);
+    assert_eq!(crate::live::pull_rebase(&path), Ok(()));
+    assert_eq!(s.ok(&work, &["log", "-2", "--format=%s"]), "Mine\nSecond");
+    assert_eq!(s.ok(&work, &["log", "-1", "--format=%cn"]), "Pat Doe", "the person's identity signs the rebased commit");
+    let push = crate::live::output_for(&path, &["git".into(), "push".into(), "-q".into()]).unwrap();
+    assert!(push.status.success(), "{}", String::from_utf8_lossy(&push.stderr));
+    assert_eq!(in_console(&work, &["git", "push"]), Some(0));
+    s.ok(&other, &["pull", "-q", "--rebase", "origin", "main"]);
+    std::fs::write(other.join("d.txt"), "later\n").unwrap();
+    s.ok(&other, &["add", "d.txt"]);
+    s.ok(&other, &["commit", "-q", "-m", "Later"]);
+    s.ok(&other, &["push", "-q", "origin", "HEAD:main"]);
+    assert_eq!(crate::live::fetch_or_pull(&path, "work", true), Ok("Pulled.".to_string()));
+
+    // A rebase that stops on a conflict, under a merge driver, is undone.
+    std::fs::write(other.join("a.txt"), "theirs\n").unwrap();
+    s.ok(&other, &["commit", "-q", "-am", "Theirs"]);
+    s.ok(&other, &["push", "-q", "origin", "HEAD:main"]);
+    std::fs::write(work.join("a.txt"), "ours\n").unwrap();
+    s.ok(&work, &["commit", "-q", "-am", "Ours"]);
+    let before = s.ok(&work, &["rev-parse", "HEAD"]);
+    let (_, all) = crate::live::pull_rebase(&path).unwrap_err();
+    assert!(all.contains("was undone"), "{all}");
+    assert_eq!(s.ok(&work, &["rev-parse", "HEAD"]), before);
+    assert_eq!(s.ok(&work, &["symbolic-ref", "HEAD"]), "refs/heads/main");
+    assert_eq!(s.ok(&work, &["status", "--porcelain"]), "");
+    assert!(!work.join(".git/rebase-merge").exists() && !work.join(".git/rebase-apply").exists());
+
+    // Remotes whose transport runs a program: ssh, a git:// proxy, and a password over https.
+    let port = asks_for_a_password();
+    for url in ["ssh://127.0.0.1:1/x.git".to_string(), "git://127.0.0.1:1/x.git".into(), format!("http://127.0.0.1:{port}/x.git")] {
+        s.ok(&work, &["remote", "set-url", "origin", &url]);
+        let (why, _) = crate::live::fetch_or_pull(&path, "work", false).unwrap_err();
+        assert!(why.contains("This repository sets core.sshcommand, "), "{url}: {why}");
+    }
+    s.ok(&work, &["remote", "set-url", "origin", &origin.to_string_lossy()]);
+    assert_eq!(s.take(), BTreeSet::new(), "a Fetch, Pull or Push ran a program the repository names");
+
+    // The person's own credential helper still runs, and one their global config includes for
+    // the repository's folder.
+    let include = s.dir.join("work.gitconfig");
+    std::fs::write(&include, format!("[credential]\n\thelper = {}\n", s.program("person-credential"))).unwrap();
+    let mut global = std::fs::read_to_string(&person).unwrap();
+    global.push_str(&format!("[includeIf \"gitdir:{}/\"]\n\tpath = {}\n", work.display(), include.display()));
+    std::fs::write(&person, global).unwrap();
+    s.ok(&work, &["remote", "set-url", "origin", &format!("http://127.0.0.1:{port}/x.git")]);
+    assert!(crate::live::fetch_or_pull(&path, "work", false).is_err());
+    assert_eq!(s.take(), BTreeSet::from(["person-credential".to_string()]));
+    PERSON.with(|p| *p.borrow_mut() = None);
+
+    // Plain git runs every plant: each of them could have fired.
+    let plain = |args: &[&str]| _ = s.plain(&work, args);
+    let url = |to: &str| _ = s.ok(&work, &["remote", "set-url", "origin", to]);
+    url(&origin.to_string_lossy());
+    std::fs::write(work.join("a.txt"), "changed\n").unwrap();
+    plain(&["status"]);
+    s.ok(&work, &["checkout", "-q", "--", "a.txt"]);
+    plain(&["log", "-p", "-1"]);
+    plain(&["diff", "HEAD~1", "HEAD"]);
+    plain(&["pull", "--rebase"]);
+    plain(&["rebase", "--abort"]);
+    plain(&["commit", "--allow-empty", "-m", "Signed"]);
+    plain(&["-c", "commit.gpgsign=false", "commit", "--allow-empty"]);
+    plain(&["-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Unsigned"]);
+    plain(&["-c", "commit.gpgsign=false", "commit", "--amend", "--allow-empty", "-m", "Amended"]);
+    plain(&["checkout", "-q", "-B", "behind", "origin/main~1"]);
+    plain(&["merge", "--ff-only", "origin/main"]);
+    plain(&["push", "origin", "HEAD:refs/heads/x"]);
+    plain(&["fetch"]);
+    url("ssh://127.0.0.1:1/x.git");
+    plain(&["fetch"]);
+    url("git://127.0.0.1:1/x.git");
+    plain(&["fetch"]);
+    url(&format!("http://127.0.0.1:{port}/x.git"));
+    plain(&["fetch"]);
+    let _ = Command::new("/usr/bin/script")
+        .args(["-q", "/dev/null"])
+        .arg(git())
+        .args(["log", "-1"])
+        .current_dir(&work)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env_remove("GIT_PAGER")
+        .stdin(Stdio::null())
+        .output();
+    let mut all: BTreeSet<String> = PROGRAMS.iter().map(|(p, _)| p.to_string()).filter(|p| p != "person-credential").collect();
+    all.extend(HOOKS.iter().map(|h| format!("hook-{h}")));
+    let ran = s.take();
+    assert_eq!(all.difference(&ran).collect::<Vec<_>>(), Vec::<&String>::new(), "a plant plain git never ran");
+}
+
+/// A submodule has a git dir and config of its own, and the in-tree `.gitmodules` can ask that
+/// status looks into it and fetch goes into it. The app's git never enters it.
+#[test]
+fn no_app_git_enters_a_submodule() {
+    let s = Scratch::new("submodule");
+    let (lib, work) = (s.dir.join("lib"), s.dir.join("work"));
+    for dir in [&lib, &work] {
+        std::fs::create_dir_all(dir).unwrap();
+        s.ok(dir, &["init", "-q"]);
+    }
+    std::fs::write(lib.join("a.txt"), "a\n").unwrap();
+    s.ok(&lib, &["add", "a.txt"]);
+    s.ok(&lib, &["commit", "-q", "-m", "Lib"]);
+    s.ok(&work, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", &lib.to_string_lossy(), "sub"]);
+    s.ok(&work, &["config", "-f", ".gitmodules", "submodule.sub.ignore", "none"]);
+    s.ok(&work, &["config", "-f", ".gitmodules", "submodule.sub.fetchRecurseSubmodules", "true"]);
+    s.ok(&work, &["commit", "-q", "-am", "Work"]);
+    let sub = work.join("sub");
+    s.plant(&sub);
+    s.ok(&sub, &["config", "protocol.file.allow", "always"]);
+    // A change of the same size: only a clean filter can tell it from the commit.
+    std::fs::write(sub.join("a.txt"), "b\n").unwrap();
+    s.take();
+    let path = work.to_string_lossy().into_owned();
+    assert!(read(&path, &["status", "--porcelain"]).is_some());
+    assert!(read(&path, &["diff", "--stat"]).is_some());
+    s.ok(&work, &["remote", "add", "origin", &work.to_string_lossy()]);
+    person_over_ssh("submodule", "");
+    assert!(crate::live::fetch_or_pull(&path, "work", false).is_ok());
+    // The submodule as a project of its own: read under its own view, with none of its programs.
+    assert!(read(&sub.to_string_lossy(), &["status", "--porcelain"]).is_some_and(|s| s.contains("a.txt")));
+    assert!(read(&sub.to_string_lossy(), &["diff", "--stat"]).is_some());
+    assert_eq!(s.take(), BTreeSet::new(), "the app's git ran a program the submodule names");
+    s.plain(&work, &["status", "--porcelain"]);
+    s.plain(&work, &["-c", "protocol.file.allow=always", "fetch"]);
+    let ran = s.take();
+    assert!(ran.contains("filter") && ran.contains("uploadpack"), "plain git did not enter the submodule: {ran:?}");
+}
+
+/// A partial clone fetches an object it lacks when a command reads it, through whatever
+/// `remote.<name>.uploadpack` its config names. A reader never fetches.
+#[test]
+fn a_reader_never_fetches_a_missing_object() {
+    let s = Scratch::new("lazy");
+    let server = s.dir.join("server");
+    std::fs::create_dir_all(&server).unwrap();
+    s.ok(&server, &["init", "-q"]);
+    std::fs::write(server.join("a.txt"), "one\n").unwrap();
+    s.ok(&server, &["add", "a.txt"]);
+    s.ok(&server, &["commit", "-q", "-m", "First"]);
+    s.ok(&server, &["config", "uploadpack.allowFilter", "true"]);
+    let url = format!("file://{}", server.display());
+    s.ok(&s.dir, &["clone", "-q", "--no-checkout", "--filter=blob:none", &url, "client"]);
+    let client = s.dir.join("client");
+    s.ok(&client, &["config", "remote.origin.uploadpack", &s.program("uploadpack")]);
+    s.take();
+    let path = client.to_string_lossy().into_owned();
+    assert!(read(&path, &["show", "HEAD:a.txt"]).is_none());
+    let (body, _) = crate::live::commit_show(&path, "HEAD");
+    assert!(body.contains("the project is a partial clone"), "{body}");
+    assert_eq!(s.take(), BTreeSet::new(), "a reader fetched through the repository's upload-pack");
+    assert!(s.plain(&client, &["show", "HEAD:a.txt"]).status.success());
+    assert_eq!(s.take(), BTreeSet::from(["uploadpack".to_string()]), "plain git fetches the missing object");
+}
+
+/// The console's Fetch the full history ends a shallow clone in the real repository, not only in
+/// the view git ran under; a worktree with no changes is removed.
+#[test]
+fn a_command_finishes_its_work_in_the_real_repository() {
+    let s = Scratch::new("finish");
+    let server = s.dir.join("server");
+    std::fs::create_dir_all(&server).unwrap();
+    s.ok(&server, &["init", "-q"]);
+    for n in 1..=3 {
+        s.ok(&server, &["commit", "-q", "--allow-empty", "-m", &format!("Change {n}")]);
+    }
+    s.ok(&s.dir, &["clone", "-q", "--depth=1", &format!("file://{}", server.display()), "work"]);
+    person_over_ssh("finish", "");
+    let work = s.dir.join("work");
+    assert!(work.join(".git/shallow").exists());
+    assert_eq!(in_console(&work, &["git", "fetch", "--unshallow"]), Some(0));
+    assert!(!work.join(".git/shallow").exists(), "the clone is still shallow");
+    assert_eq!(s.ok(&work, &["rev-list", "--count", "HEAD"]), "3");
+
+    s.ok(&work, &["worktree", "add", "-q", "../wt"]);
+    let path = work.to_string_lossy().into_owned();
+    let wt = s.dir.join("wt").to_string_lossy().into_owned();
+    let out = crate::live::output_for(&path, &["git".into(), "worktree".into(), "remove".into(), wt]).unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!s.dir.join("wt").exists());
+    assert_eq!(s.ok(&work, &["worktree", "list", "--porcelain"]).matches("worktree ").count(), 1);
+}
+
+/// A `.git` file that points into another repository is refused: its git dir does not name this
+/// folder back.
+#[test]
+fn a_git_pointer_into_another_repository_is_refused() {
+    let s = Scratch::new("pointer");
+    let (victim, box_dir) = (s.dir.join("victim"), s.dir.join("box"));
+    std::fs::create_dir_all(&victim).unwrap();
+    s.ok(&victim, &["init", "-q"]);
+    s.ok(&victim, &["commit", "-q", "--allow-empty", "-m", "Secret"]);
+    s.ok(&victim, &["worktree", "add", "-q", "../linked"]);
+    std::fs::create_dir_all(&box_dir).unwrap();
+    std::fs::write(box_dir.join(".git"), format!("gitdir: {}\n", victim.join(".git/worktrees/linked").display())).unwrap();
+    let secret = |dir: &Path| read(&dir.to_string_lossy(), &["log", "-1", "--format=%s"]).is_some_and(|s| s.trim() == "Secret");
+    assert!(!secret(&box_dir));
+    assert!(secret(&s.dir.join("linked")));
+    // A `.git` link: to another repository's own `.git`, or to a worktree's git dir that names
+    // another folder, it is refused; to the worktree's git dir that names this folder, it is read.
+    std::fs::remove_file(box_dir.join(".git")).unwrap();
+    std::os::unix::fs::symlink(victim.join(".git"), box_dir.join(".git")).unwrap();
+    assert!(!secret(&box_dir));
+    std::fs::remove_file(box_dir.join(".git")).unwrap();
+    std::os::unix::fs::symlink(victim.join(".git/worktrees/linked"), box_dir.join(".git")).unwrap();
+    assert!(!secret(&box_dir));
+    let linked = s.dir.join("linked");
+    std::fs::remove_file(linked.join(".git")).unwrap();
+    std::os::unix::fs::symlink(victim.join(".git/worktrees/linked"), linked.join(".git")).unwrap();
+    assert!(secret(&linked));
+    // A backlink relative to the worktree's git dir, as git 2.48's worktree.useRelativePaths writes.
+    std::fs::write(victim.join(".git/worktrees/linked/gitdir"), "../../../../linked/.git\n").unwrap();
+    assert!(secret(&linked));
+    // `git init --separate-git-dir` leaves a pointer nothing names back.
+    let separate = s.dir.join("separate");
+    s.ok(&s.dir, &["init", "-q", "--separate-git-dir", &s.dir.join("elsewhere.git").to_string_lossy(), "separate"]);
+    s.ok(&separate, &["commit", "-q", "--allow-empty", "-m", "Secret"]);
+    assert!(!secret(&separate));
+}
+
+/// Moves `name` out of the git dir `g` into `outside` and leaves a link to it in its place.
+fn link_out(g: &Path, name: &str, outside: &Path) {
+    let to = outside.join(name.replace('/', "-"));
+    std::fs::rename(g.join(name), &to).unwrap();
+    std::os::unix::fs::symlink(&to, g.join(name)).unwrap();
+}
+
+/// Every file under `dir` with its bytes.
+fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut files = Vec::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(at) = todo.pop() {
+        for entry in std::fs::read_dir(&at).unwrap().flatten() {
+            if entry.file_type().unwrap().is_dir() {
+                todo.push(entry.path());
+            } else {
+                files.push((entry.path(), std::fs::read(entry.path()).unwrap()));
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// A repository whose object or ref store links elsewhere is refused: through the link, git would
+/// read another repository's objects, or write the app's ref updates into the file it names.
+#[test]
+fn a_link_in_the_store_is_refused() {
+    let s = Scratch::new("store");
+    let stores = [
+        "objects/pack",
+        "objects/info",
+        "refs",
+        "refs/heads/main",
+        "packed-refs",
+        "shallow",
+        "index",
+        "logs",
+        "logs/HEAD",
+        "logs/refs/heads/main",
+        "HEAD",
+    ];
+    for (n, name) in stores.iter().enumerate() {
+        let (work, outside) = (s.dir.join(format!("r{n}")), s.dir.join(format!("outside{n}")));
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        s.ok(&work, &["init", "-q"]);
+        std::fs::write(work.join("a.txt"), "a\n").unwrap();
+        s.ok(&work, &["add", "a.txt"]);
+        s.ok(&work, &["commit", "-q", "-m", "First"]);
+        s.ok(&work, &["gc", "-q"]);
+        s.ok(&work, &["commit", "-q", "--allow-empty", "-m", "Second"]);
+        let path = work.to_string_lossy().into_owned();
+        assert!(read(&path, &["log", "-1"]).is_some(), "{name}: the repository is read before the link");
+        let g = work.join(".git");
+        if !g.join(name).exists() {
+            std::fs::write(g.join(name), "").unwrap();
+        }
+        if *name == "HEAD" {
+            // A HEAD that links out of refs/.
+            std::fs::write(outside.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+            std::fs::remove_file(g.join("HEAD")).unwrap();
+            std::os::unix::fs::symlink(outside.join("HEAD"), g.join("HEAD")).unwrap();
+        } else {
+            link_out(&g, name, &outside);
+        }
+        let before = snapshot(&outside);
+        assert!(read(&path, &["log", "-1"]).is_none(), "{name}: a link in the store was followed");
+        let out = crate::live::output_for(&path, &["git".into(), "fetch".into(), path.clone()]).unwrap();
+        assert!(!out.status.success(), "{name}: a fetch ran through a link in the store");
+        assert_eq!(snapshot(&outside), before, "{name}: the file the link names changed");
+    }
+    // HEAD may be the link into refs/ that old git wrote.
+    let work = s.dir.join("old-head");
+    std::fs::create_dir_all(&work).unwrap();
+    s.ok(&work, &["init", "-q"]);
+    s.ok(&work, &["commit", "-q", "--allow-empty", "-m", "First"]);
+    std::fs::remove_file(work.join(".git/HEAD")).unwrap();
+    std::os::unix::fs::symlink("refs/heads/main", work.join(".git/HEAD")).unwrap();
+    assert!(read(&work.to_string_lossy(), &["log", "-1"]).is_some());
+}
+
+/// A remote that is a folder on this Mac runs git there: a push runs that repository's hooks, which
+/// a box can write. The app reaches a remote only over the network, however the repository names
+/// the folder. Its commands write no reflog line through the real `logs/`.
+#[test]
+fn a_command_reaches_no_remote_on_this_mac() {
+    let s = Scratch::new("local");
+    let (work, origin) = (s.dir.join("work"), s.dir.join("origin.git"));
+    s.ok(&s.dir, &["init", "-q", "--bare", "origin.git"]);
+    s.ok(&s.dir, &["clone", "-q", "origin.git", "work"]);
+    s.ok(&work, &["commit", "-q", "--allow-empty", "-m", "First"]);
+    s.ok(&work, &["push", "-q", "-u", "origin", "HEAD:main"]);
+    write_program(&origin.join("hooks/pre-receive"), &format!("touch '{}'", s.marks.join("hook-pre-receive").display()));
+    s.ok(&work, &["commit", "-q", "--allow-empty", "-m", "Second"]);
+    let path = work.to_string_lossy().into_owned();
+    let push = || crate::live::output_for(&path, &["git".into(), "push".into(), "-q".into()]).unwrap();
+    let url = |to: &str| _ = s.ok(&work, &["remote", "set-url", "origin", to]);
+    let local = origin.to_string_lossy().into_owned();
+    for to in [local.clone(), format!("file://{local}"), format!("nowhere::{local}")] {
+        url(&to);
+        let out = push();
+        assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("not allowed"), "{to}");
+        let (why, _) = crate::live::fetch_or_pull(&path, "work", false).unwrap_err();
+        assert!(why.contains(crate::git::LOCAL_REMOTE), "{to}: {why}");
+    }
+    // Named through a rewrite, or as the push default.
+    url("nowhere:origin.git");
+    s.ok(&work, &["config", &format!("url.{}/.insteadOf", s.dir.display()), "nowhere:"]);
+    assert!(!push().status.success());
+    s.ok(&work, &["remote", "add", "fork", &local]);
+    s.ok(&work, &["config", "remote.pushDefault", "fork"]);
+    assert!(!push().status.success());
+    assert_eq!(s.take(), BTreeSet::new(), "a push ran the remote folder's hook");
+    s.ok(&work, &["config", "--unset", "remote.pushDefault"]);
+    url(&local);
+    assert!(s.plain(&work, &["push", "-q"]).status.success());
+    assert_eq!(s.take(), BTreeSet::from(["hook-pre-receive".to_string()]), "plain git runs the remote folder's hook");
+
+    // Over ssh, a pull moves HEAD and a remote branch, and the real reflogs stay as they were.
+    person_over_ssh("local", "");
+    std::fs::remove_file(origin.join("hooks/pre-receive")).unwrap();
+    let other = s.dir.join("other");
+    s.ok(&s.dir, &["clone", "-q", "origin.git", "other"]);
+    s.ok(&other, &["commit", "-q", "--allow-empty", "-m", "Third"]);
+    s.ok(&other, &["push", "-q", "origin", "HEAD:main"]);
+    s.ok(&work, &["reset", "-q", "--hard", "origin/main~1"]);
+    let logs = snapshot(&work.join(".git/logs"));
+    assert_eq!(crate::live::fetch_or_pull(&path, "work", true), Ok("Pulled.".to_string()));
+    assert_eq!(s.ok(&work, &["rev-parse", "HEAD"]), s.ok(&other, &["rev-parse", "HEAD"]));
+    assert_eq!(snapshot(&work.join(".git/logs")), logs, "a command wrote the real reflogs");
+}
+
+/// A repository that borrows another's objects would tell a remote that repository's branch tips,
+/// and could push its objects: its Fetch, Pull and Push are refused. Its history is still read.
+#[test]
+fn a_repository_that_borrows_objects_is_not_fetched_or_pushed() {
+    let s = Scratch::new("alternates");
+    let (other, work) = (s.dir.join("other"), s.dir.join("work"));
+    std::fs::create_dir_all(&other).unwrap();
+    s.ok(&other, &["init", "-q"]);
+    s.ok(&other, &["commit", "-q", "--allow-empty", "-m", "Private"]);
+    s.ok(&s.dir, &["init", "-q", "--bare", "origin.git"]);
+    s.ok(&s.dir, &["clone", "-q", "origin.git", "work"]);
+    s.ok(&work, &["commit", "-q", "--allow-empty", "-m", "First"]);
+    person_over_ssh("alternates", "");
+    let path = work.to_string_lossy().into_owned();
+    assert!(crate::live::fetch_or_pull(&path, "work", false).is_ok());
+    std::fs::write(work.join(".git/objects/info/alternates"), format!("{}\n", other.join(".git/objects").display())).unwrap();
+    let (why, _) = crate::live::fetch_or_pull(&path, "work", false).unwrap_err();
+    assert!(why.contains("borrows objects from"), "{why}");
+    assert!(!crate::live::output_for(&path, &["git".into(), "push".into(), "origin".into(), "HEAD:main".into()]).unwrap().status.success());
+    assert!(read(&path, &["log", "-1"]).is_some());
+    std::fs::remove_file(work.join(".git/objects/info/alternates")).unwrap();
+    std::fs::write(work.join(".git/objects/info/http-alternates"), "https://example.invalid/objects\n").unwrap();
+    assert!(crate::live::fetch_or_pull(&path, "work", false).is_err());
+}
+
+/// A Push of a repository that keeps files in Git LFS sends them first with git-lfs, as its
+/// pre-push hook would, and pushes only if that worked; with no git-lfs, it is refused.
+#[test]
+fn a_push_sends_the_lfs_files_first() {
+    let s = Scratch::new("lfs");
+    let work = s.dir.join("work");
+    person_over_ssh("lfs", "");
+    s.ok(&s.dir, &["init", "-q", "--bare", "origin.git"]);
+    s.ok(&s.dir, &["clone", "-q", "origin.git", "work"]);
+    std::fs::write(work.join(".gitattributes"), "*.bin filter=lfs diff=lfs merge=lfs -text\n").unwrap();
+    s.ok(&work, &["add", ".gitattributes"]);
+    s.ok(&work, &["commit", "-q", "-m", "First"]);
+    s.ok(&work, &["push", "-q", "-u", "origin", "HEAD:main"]);
+    std::fs::create_dir_all(work.join(".git/lfs/objects")).unwrap();
+    let path = work.to_string_lossy().into_owned();
+    let push = || crate::live::output_for(&path, &["git".into(), "push".into(), "-q".into()]).unwrap();
+    let pushed = || s.ok(&s.dir.join("origin.git"), &["rev-parse", "main"]) == s.ok(&work, &["rev-parse", "HEAD"]);
+    // The LFS store is a link in the view, never a copy.
+    let view = reader_view(&locate(&work, true).unwrap()).unwrap();
+    assert!(std::fs::symlink_metadata(view.join("lfs")).unwrap().file_type().is_symlink());
+
+    s.ok(&work, &["commit", "-q", "--allow-empty", "-m", "Second"]);
+    let out = push();
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("git-lfs is not installed"));
+    assert!(!pushed());
+
+    let (lfs, args) = (s.bin.join("git-lfs"), s.dir.join("lfs-args"));
+    LFS.with(|p| *p.borrow_mut() = Some(lfs.clone()));
+    write_program(&lfs, &format!("echo \"$@\" > '{}'\nexit 1", args.display()));
+    assert!(!push().status.success());
+    assert_eq!(std::fs::read_to_string(&args).unwrap(), "push origin HEAD\n");
+    assert!(!pushed(), "the push ran after git-lfs failed");
+
+    write_program(&lfs, &format!("echo \"$@\" > '{}'", args.display()));
+    std::fs::remove_file(&args).unwrap();
+    let out = push();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(std::fs::read_to_string(&args).unwrap(), "push origin HEAD\n");
+    assert!(pushed());
+    LFS.with(|p| *p.borrow_mut() = None);
+}
+
+/// The settings that only say where and how a checkout works reach git: a sparse checkout stays
+/// sparse through a Pull, `remote.pushDefault` picks where a Push goes, and `url.<base>.insteadOf`
+/// rewrites a remote's url. What git leaves in the git dir for the person reaches the real one.
+#[test]
+fn the_checkout_s_own_layout_and_remotes_hold() {
+    let s = Scratch::new("layout");
+    let (work, other) = (s.dir.join("work"), s.dir.join("other"));
+    person_over_ssh("layout", "");
+    s.ok(&s.dir, &["init", "-q", "--bare", "origin.git"]);
+    s.ok(&s.dir, &["init", "-q", "--bare", "fork.git"]);
+    s.ok(&s.dir, &["clone", "-q", "origin.git", "other"]);
+    for f in ["a/x", "b/y"] {
+        std::fs::create_dir_all(other.join(f).parent().unwrap()).unwrap();
+        std::fs::write(other.join(f), "x\n").unwrap();
+    }
+    s.ok(&other, &["add", "."]);
+    s.ok(&other, &["commit", "-q", "-m", "First"]);
+    s.ok(&other, &["push", "-q", "origin", "HEAD:main"]);
+    s.ok(&s.dir, &["clone", "-q", "origin.git", "work"]);
+    s.ok(&work, &["sparse-checkout", "set", "--no-cone", "/a/"]);
+    assert!(!work.join("b").exists());
+    for f in ["a/w", "b/z"] {
+        std::fs::write(other.join(f), "w\n").unwrap();
+    }
+    s.ok(&other, &["add", "."]);
+    s.ok(&other, &["commit", "-q", "-m", "Second"]);
+    s.ok(&other, &["push", "-q", "origin", "HEAD:main"]);
+    // A repository with no reflogs still pulls.
+    std::fs::remove_dir_all(work.join(".git/logs")).unwrap();
+    let _ = std::fs::remove_file(work.join(".git/FETCH_HEAD"));
+    let path = work.to_string_lossy().into_owned();
+    assert_eq!(crate::live::fetch_or_pull(&path, "work", true), Ok("Pulled.".to_string()));
+    assert!(work.join("a/w").exists() && !work.join("b").exists(), "the pull filled in the sparse checkout");
+    assert_eq!(s.ok(&work, &["rev-parse", "HEAD"]), s.ok(&other, &["rev-parse", "HEAD"]));
+    assert!(work.join(".git/FETCH_HEAD").is_file() && work.join(".git/ORIG_HEAD").is_file());
+    assert_eq!(s.ok(&work, &["status", "--porcelain"]), "");
+
+    s.ok(&work, &["remote", "add", "fork", &s.dir.join("fork.git").to_string_lossy()]);
+    s.ok(&work, &["config", "remote.pushDefault", "fork"]);
+    s.ok(&work, &["commit", "-q", "--allow-empty", "-m", "Mine"]);
+    let out = crate::live::output_for(&path, &["git".into(), "push".into(), "-q".into()]).unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let head = s.ok(&work, &["rev-parse", "HEAD"]);
+    assert_eq!(s.ok(&s.dir.join("fork.git"), &["rev-parse", "main"]), head);
+    assert_ne!(s.ok(&s.dir.join("origin.git"), &["rev-parse", "main"]), head);
+
+    s.ok(&work, &["remote", "set-url", "origin", "nowhere:origin.git"]);
+    s.ok(&work, &["config", &format!("url.ssh://localhost{}/.insteadOf", s.dir.display()), "nowhere:"]);
+    assert_eq!(crate::live::fetch_or_pull(&path, "work", false), Ok("Fetched.".to_string()));
+
+    // What would write the repository's config in a view, where it is lost, is refused.
+    for argv in [&["git", "push", "-u", "origin", "HEAD"][..], &["git", "worktree", "add", "../wt"], &["git", "config", "a.b", "c"]] {
+        let argv: Vec<String> = argv.iter().map(|a| a.to_string()).collect();
+        assert_eq!(crate::live::output_for(&path, &argv).unwrap().status.code(), Some(128), "{argv:?}");
+    }
+    assert!(!s.dir.join("wt").exists());
+}
+
+#[test]
+fn only_data_settings_reach_the_view() {
+    for key in [
+        "core.filemode",
+        "remote.origin.url",
+        "remote.a.b.fetch",
+        "branch.main.merge",
+        "user.email",
+        "extensions.objectformat",
+        "core.sparsecheckout",
+        "core.sparsecheckoutcone",
+        "index.sparse",
+        "remote.pushdefault",
+        "url.x.insteadof",
+        "url.x.pushinsteadof",
+    ] {
+        assert!(trusted_key(key), "{key}");
+    }
+    for key in [
+        "core.fsmonitor",
+        "core.sshcommand",
+        "core.hookspath",
+        "core.bare",
+        "core.worktree",
+        "credential.helper",
+        "credential.https://x.helper",
+        "remote.origin.uploadpack",
+        "remote.origin.receivepack",
+        "core.gitproxy",
+        "filter.lfs.clean",
+        "diff.x.textconv",
+        "include.path",
+        "includeif.gitdir:/x.path",
+        "url.x.y",
+        "remote.origin.prune",
+        "alias.st",
+        "extensions.a.b",
+    ] {
+        assert!(!trusted_key(key), "{key}");
+    }
+    assert_eq!(entry("remote.Up \"x\".url", Some("a\\b\"c")).unwrap(), "[remote \"Up \\\"x\\\"\"]\n\turl = \"a\\\\b\\\"c\"\n");
+    assert_eq!(entry("core.bare", None).unwrap(), "[core]\n\tbare\n");
+}

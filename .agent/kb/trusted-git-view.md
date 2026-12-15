@@ -2,8 +2,8 @@
 name: trusted-git-view
 description: host git runs under a coop-owned GIT_DIR view with an allowlisted config, so a repository's filter/textconv/merge drivers never execute on the host; what the view carries, what must run on the real git dir, and the recovery consequences
 subsystem: forkspace
-sources: [internal/forkspace/gitcommand.go, internal/forkspace/gitindex.go, internal/cli/init_commit.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go, internal/forkspace/independent_tree.go, internal/forkspace/gitview_headwrite_test.go, internal/forkctl/candidate_drift.go, internal/forkctl/land_check.go, internal/loop/headcause.go]
-updated: 2026-12-14
+sources: [gui/src/git.rs, internal/forkspace/gitcommand.go, internal/forkspace/gitindex.go, internal/cli/init_commit.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go, internal/forkspace/independent_tree.go, internal/forkspace/gitview_headwrite_test.go, internal/forkctl/candidate_drift.go, internal/forkctl/land_check.go, internal/loop/headcause.go]
+updated: 2026-12-15
 ---
 
 Every repository coop touches on the host is agent-writable (the box binds `.git` read-write), and
@@ -350,10 +350,85 @@ the unpinned command runs the planted upload-pack). A remote helper with another
 `protocol.allow=never` unless the repository allows it by name. The pins are not in
 `GitHardening`: Coop's own fetches between its repositories use the file transport.
 
+**The desktop app's counterpart** (`gui/src/git.rs`). The Rust app cannot call forkspace, so it
+lays out the same kind of view itself, in `app/` under the same root (`COOP_GITVIEW_ROOT` or
+`<state>/coop/gitviews`), which the box fence already covers; `SweepGitViews` ignores `app/` (its
+names are not 16 hex digits), so the app sweeps its own per-command `op-<pid>-<n>` views of
+windows that have quit, and reader views whose repository is gone. The allowlist is forkspace's
+less `core.bare` (the app always sets `GIT_WORK_TREE`) and less `remote.<name>.prune` (so the
+pinned `fetch.prune=false` holds), plus what a person's checkout needs: `core.sparseCheckout`,
+`core.sparseCheckoutCone`, `index.sparse` (with `info/sparse-checkout` linked),
+`remote.pushDefault` and `url.<base>.insteadOf`/`pushInsteadOf` (`protocol.ext.allow` stays
+pinned to never). Pins add `core.commitGraph=false` and `fetch.writeCommitGraph=false`, as Go's.
+Readers (`git::read`/`reader`) share one view per git dir, refreshed by reading the config and HEAD
+bytes, and run with `GIT_OPTIONAL_LOCKS=0` and `GIT_ALLOW_PROTOCOL=none` (git 2.39 has no
+`GIT_NO_LAZY_FETCH`), so a partial clone's missing object is never fetched; the commit page says
+so, from the `.promisor` packs (git 2.39 records `remote.<name>.promisor`, not
+`extensions.partialClone`). `lfs` is linked into the view, never copied.
+
+The person's commands (`git::op`) are fetch, pull and push only, plus `worktree remove`; `push
+-u`, `worktree add` and anything else is refused, because config written in a throwaway view is
+lost. They run with `GIT_ALLOW_PROTOCOL=https:http:ssh:git`: a local path, `file://` or a
+`<name>::` helper runs git on the host in a folder the box can write, and a push there runs that
+repository's hooks, because receive-pack drops `GIT_CONFIG_COUNT` and with it the hooks pin (Go
+refuses the same with `protocol.allow=never`). A refused transport adds `git::LOCAL_REMOTE` to the
+failure. The app's tests reach their folder remotes through a stand-in ssh named in the test
+person's global config (`git::tests::person_over_ssh`). A repository with
+`objects/info/alternates` naming anything outside its own git dir, or any `http-alternates`, is
+refused for fetch, pull and push: a fetch would advertise the other repository's tips as `have`
+lines and a push could send its objects. Readers still follow alternates. Each gets a view of its own plus `GIT_CONFIG_GLOBAL` = the person's global config flattened
+by `git config --global --includes --list` with `GIT_DIR` = the real git dir, so an `includeIf
+"gitdir:"` identity or credential helper still applies; system config is read as is. Repository
+transport keys (`credential.*`, `http.*`, `core.sshCommand`, `core.askPass`, `core.gitProxy`,
+`remote.*.uploadpack|receivepack|proxy`) are dropped, and a failed command names the ones the
+repository set. A push of an LFS repository (an `lfs` folder, or `filter=lfs` in the top
+`.gitattributes`) runs `git-lfs push <remote> HEAD` first under the same view, because the pre-push
+hook that would upload the objects never runs; no git-lfs on PATH refuses the push. When the
+`Run` drops, a stopped rebase or merge is aborted (its state lives only in the view), then HEAD,
+ORIG_HEAD and FETCH_HEAD go to the real git dir under git's `.lock`, only if the git dir's dev/ino
+is unchanged and (for HEAD) the real HEAD is still the bytes copied in; the stamps are compared
+after the lock is taken (the `.lock` is created before that check, so a refused write leaves
+nothing but the removed lock). `packed-refs` and a new `shallow` need no write-back: git's lockfile
+follows the view's links. A `shallow` that `--unshallow` unlinked is deleted in the real git dir
+over the same stamp. An op view has its own empty `logs/`: the store-link check runs once, before
+git waits on the network, and an agent that turns `logs/HEAD` or a `logs/refs/…` file into a link
+to a shell startup file meanwhile would get a reflog line of its own text (a branch name, a
+configured name) appended there. So the app's Fetch, Pull and Push leave no reflog line; ORIG_HEAD
+and FETCH_HEAD still allow an undo. Readers keep the reflog links, as they write none. The same
+check-then-use window remains for `packed-refs` and `shallow`, which git's lockfile rewrites
+through a link (shas and ref names; the app never deletes a ref, so a fetch does not rewrite
+`packed-refs`). Go's views have the same window, but their writes follow no network wait. Hooks are pinned off for every command, the person's global ones
+and git-lfs's pre-push too. Submodules are outside any view: `diff.ignoreSubmodules` loses to an
+in-tree `.gitmodules` `submodule.<name>.ignore=none` (measured with a planted clean filter), so
+`submodules_off` adds `--ignore-submodules=all` to status/diff and `--recurse-submodules=no` to
+fetch/pull/push. `git worktree remove` edits the worktree list, so it runs on the real git dir
+with `--force` after the app's own clean check under the worktree's view (git's check is a `git
+status` child with the repository's config); the folder can change between the check and the
+delete, the same race git's own check has and Go's removal has.
+
+`locate` mirrors `resolveGitDirs`: `.git` is read with `symlink_metadata`; a `.git` folder with a
+`commondir` is refused; a `.git` file or link is followed and must prove itself from the other end
+(a linked worktree's git dir in `<common>/worktrees/` whose `gitdir` backlink, resolved against the
+git dir when relative, names this folder's `.git`; or a submodule's git dir in the `modules/` of
+the repository above whose `core.worktree` names this folder). A link to a plain `.git` dir, and a
+`--separate-git-dir` pointer, are refused. `check_store_links` ports `checkStoreLinks`: no link at
+objects, objects/info, objects/pack, objects/<xx>, refs, reftable, packed-refs, shallow, index,
+lfs, logs, logs/HEAD, info/sparse-checkout (and a linked worktree's own index and logs), none
+anywhere under refs/, logs/, reftable/ and objects/pack/, and a HEAD link only into refs/. Not
+mirrored: the bounded reads of `packed-refs`/index (git opens those itself). Alternates are
+followed, as in Go, so a fetch runs `git for-each-ref` in the repository an alternate names, with
+that repository's config: a FIFO include there stalls the fetch until the app's 300 s limit.
+
 A new piece of advice that writes `git …` or `cd <fork> && git` by hand reopens the hole that an
 agent can force a conflict to get printed.
 
 ## Changelog
+- 2026-12-15 — the desktop app's own view (`gui/src/git.rs`): readers, person commands with the
+  flattened global config, write-back, submodule flags, worktree removal; after review, the
+  store-link checks, `.git` links and submodule projects as Go reads them, LFS push, sparse
+  checkout, push destinations, and the dropped transport keys named on failure; then network
+  transports only for ops, op views with their own reflogs, alternates refused for ops (task
+  2026-12-14-run-the-desktop-app-s-git-on-projects-without-a).
 - 2026-12-14 — shallow-fork refusals print no fetch into the fork, only the checkout fetch and a
   new fork, by the checkout's path when run in the fork's folder; `PersonGitArgs` refuses every
   transport, which closes the partial-clone lazy fetch; the planted-transport tests run the printed

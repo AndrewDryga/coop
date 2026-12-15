@@ -308,8 +308,9 @@ The Review page follows work from a fork to the remote:
    - **Checks**: what the fork goes through before it lands (below).
    - **Activity**: what this window did to the fork, and the fork's own loop output.
 
-   Everything about the fork's commits is what `coop fork review` prints. The window never runs
-   Git inside a fork's folder, because an agent can leave Git settings there that run code.
+   Everything about the fork's commits is what `coop fork review` prints. Git the window runs on
+   a fork's folder reads none of the fork's own Git settings, which an agent can write to run
+   code (see Git and the programs a repository names, below).
 2. **Run checks** runs `coop fork review <name> --stat --gate --json`. It rebases a temporary copy onto
    your branch and runs the project's checks, and changes nothing.
 3. **Merge** asks first, then runs `coop fork merge <name> --yes`. coop rebases the commits, runs
@@ -412,17 +413,40 @@ keeps the newest 1 MB, so after a restart an older step shows its title alone.
 - **Fetch** and **Pull**, in the push menu, run `git fetch` and `git pull --ff-only`. Pull only
   moves the branch forward: it never merges or rebases. Like **Fetch and rebase**, neither asks
   for a password or a passphrase: no terminal, no password program, and ssh in batch mode, so Git
-  fails instead. The checkout's hooks and file monitor do not run. An ssh command you set
-  (`GIT_SSH_COMMAND`, or `core.sshCommand` in the repository) and a credential helper the
-  repository names still run. A transfer that stalls gives up, and any run is stopped after five
+  fails instead. Your own ssh command (`GIT_SSH_COMMAND`, or `core.sshCommand` in your global Git
+  config) and your credential helper still run; one set in the repository's own config does not
+  (see below). A transfer that stalls gives up, and any run is stopped after five
   minutes. A failure reads as one line with Git's reason, and the toast's copy button adds the
-  last 64 KB that Git printed.
+  last 64 KB that Git printed. A **Fetch and rebase** that stops on a conflict is undone, so the
+  checkout is left as it was; rebase in a terminal to resolve it.
 - **Reopen**, offered by a project's agent, runs `coop tasks reopen` with your feedback. When more
   than one commit carries the task's `Coop-Task` trailer, coop refuses with exit code 3, and the
   offer shows why with **Create follow-up task** and **Cancel**. Create runs `coop tasks add` in the
   task's queue: the new task names the finished one, keeps the feedback whole and copies its
   acceptance criteria. The finished task stays as it is. On the Review page the same refusal turns
   the comments into a new task, to send with one more press.
+
+### Git and the programs a repository names
+
+A box can write its project's `.git`, and Git runs the programs a repository's config names:
+hooks, a file monitor, filter and diff drivers, an ssh command, a credential helper, a password
+program. So every Git command the window runs on a project, a fork or a worktree, the background
+history readers included, runs without the repository's own config and hooks (`gui/src/git.rs`).
+Git sees a coop-owned copy of the repository's settings that keeps only data (remotes, branch
+tracking, your name and email, layout), as coop's own commands do. Your system and global Git
+config still apply, including an `includeIf "gitdir:…"` for the project's folder, so your
+identity, signing, credential helper and ssh setup work as in a terminal. A credential, http or
+ssh setting in the repository's own config is not used; when a Fetch, Pull or Push fails, the
+message names it, so you can move it to your global config. Hooks never run, your global ones
+and Git LFS's pre-push hook included, so a Push of a repository that uses Git LFS runs
+`git lfs push` first, and is refused when git-lfs is not installed. Fetch, Pull and Push reach a
+remote only over https, ssh or git: a remote that is a folder on this Mac runs that repository's
+hooks, so use a terminal for one. A repository that borrows objects from another
+(`objects/info/alternates`) is not fetched or pushed from the window. These commands leave no
+reflog lines; `ORIG_HEAD` and `FETCH_HEAD` are kept. Git never enters a
+submodule, and the readers never reach a remote, so a partial clone's commit shows no diff for a
+file that is not on this Mac. A repository whose `.git` file or link points at a git folder that
+does not name it back is not read, nor is one whose object or ref store links elsewhere.
 - **Send as a task**, above a commit's diff, runs `coop tasks add` in that project. Each comment
   is passed as an argument. **Request changes** sends the comments to the fork's agent
   in the conversation shared between Tasks and Review.
