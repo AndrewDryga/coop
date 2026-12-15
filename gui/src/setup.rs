@@ -88,6 +88,9 @@ pub struct Tool {
     pub reason: String,
     /// The `.tool-versions` lines that add a missing tool.
     pub pins: Vec<String>,
+    /// What to add to `coop init --plan` and `--apply` so that coop writes `pins`: `--pin-tools`
+    /// when every line names its version, or nothing.
+    pub option: String,
     /// The box Dockerfile to add it to, where `.tool-versions` does not decide.
     pub dockerfile: String,
     /// The commands to run next, in order.
@@ -102,6 +105,12 @@ pub struct ToolCheck {
 }
 
 impl ToolCheck {
+    /// The missing tools coop adds by itself: their pins name every version, so `--pin-tools`
+    /// writes them, and the box is built from `.tool-versions`.
+    pub fn fixable(&self) -> Vec<&Tool> {
+        self.tools.iter().filter(|t| t.state == "missing" && t.option == "--pin-tools").collect()
+    }
+
     /// No command ran: the image is not built, or the runtime is not there.
     pub fn unchecked(&self) -> bool {
         !self.tools.is_empty() && self.tools.iter().all(|t| t.state == "unchecked")
@@ -276,6 +285,7 @@ pub fn parse_tool_check(v: &Value) -> Option<ToolCheck> {
                 output: text(&t["output"]),
                 reason: text(&t["reason"]),
                 pins: strings(&t["pins"]),
+                option: text(&t["option"]),
                 dockerfile: text(&t["dockerfile"]),
                 next: strings(&t["next"]),
             })
@@ -529,6 +539,22 @@ pub fn diff_text(change: &Change) -> String {
     out
 }
 
+/// One tool of the check as a sentence: what the box has, or what adds it. A tool the setup page
+/// adds by itself names its lines; any other names the commands coop gave.
+pub fn tool_line(t: &Tool) -> String {
+    let run = if t.next.is_empty() { String::new() } else { format!(" Run {}.", t.next.join(", then ")) };
+    match t.state.as_str() {
+        "found" => format!("{}: {}", t.name, if t.output.is_empty() { "found" } else { &t.output }),
+        "missing" if t.option == "--pin-tools" => {
+            format!("{}: missing. Fix missing tools adds {} to .tool-versions and rebuilds the box.", t.name, list(&t.pins))
+        }
+        "missing" if t.next.is_empty() && !t.dockerfile.is_empty() => format!("{}: missing. Add it to {}.", t.name, t.dockerfile),
+        "missing" => format!("{}: missing.{run}", t.name),
+        "failed" => format!("{}: the version command failed. {}", t.name, if t.reason.is_empty() { &t.output } else { &t.reason }),
+        _ => format!("{}: not checked. {}", t.name, t.reason),
+    }
+}
+
 /// The sentence under the page's title: what coop found, from files that are there.
 pub fn found(plan: &Plan) -> String {
     let stack = match plan.stacks.as_slice() {
@@ -738,6 +764,22 @@ mod tests {
         assert_eq!(check.tools[1].pins, ["rust 1.90.0"]);
         let none = json!({"ok": false, "tools": [{"name": "go", "state": "unchecked", "reason": "Image x is not built."}]});
         assert!(parse_tool_check(&none).unwrap().unchecked());
+    }
+
+    #[test]
+    fn only_a_missing_tool_coop_can_pin_is_fixed_by_the_app() {
+        let check = parse_tool_check(&json!({"ok": false, "tools": [
+            {"name": "go", "state": "found", "output": "go version go1.27.5"},
+            {"name": "cargo", "state": "missing", "pins": ["rust 1.90.0"], "option": "--pin-tools"},
+            {"name": "ruby", "state": "missing", "pins": ["ruby <version>"]},
+            {"name": "java", "state": "missing", "dockerfile": ".agent/Dockerfile", "next": ["coop build"]},
+        ]}))
+        .unwrap();
+        assert_eq!(check.fixable().iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["cargo"]);
+        // A row that is not missing is never fixed, whatever it names.
+        let failed = json!({"ok": false, "tools": [{"name": "go", "state": "failed", "option": "--pin-tools"}]});
+        let failed = parse_tool_check(&failed).unwrap();
+        assert!(failed.fixable().is_empty());
     }
 
     #[test]

@@ -51,7 +51,7 @@ pub struct Setup {
     /// The words of the command `prepare` runs or ran last, and of the one that finished well
     /// here. A plan that changes afterwards asks for another command, and then this one built
     /// something else.
-    prepare_cmd: Vec<String>,
+    pub prepare_cmd: Vec<String>,
     pub built: Option<Vec<String>>,
     /// The images of a project with no Dockerfile of its own were all there at the last check.
     pub images_ready: bool,
@@ -86,6 +86,10 @@ pub struct Setup {
     pub accepted_instructions: Option<setup::Change>,
     /// Why an accepted change to AGENTS.md was taken back, or a preview was read again.
     pub instructions_note: Option<String>,
+    /// The repair of tools the box lacks, from its preview to the check after the rebuild.
+    pub fix: Option<ToolFix>,
+    /// The step the project sandbox's build reached, and how many of its lines were read for it.
+    prepare_step: std::cell::Cell<(usize, (u32, u32))>,
     /// The project's own .tool-versions as shown for its commit: the commit is of this digest only.
     pub tool_versions_preview: Option<setup::ToolVersions>,
     pub committing_tool_versions: bool,
@@ -128,6 +132,99 @@ impl Proposal {
         self.plan = Some(plan);
         self.rows = self.change().map(change_rows).unwrap_or_default();
     }
+}
+
+/// Where a repair of the box's missing tools is.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum FixStage {
+    /// Coop works out which files change.
+    Planning,
+    /// The changes are on screen, waiting for the person's yes.
+    Review,
+    Applying,
+    Building,
+    /// The rebuilt box runs each tool's version command.
+    Checking,
+    Failed,
+}
+
+/// Adding the tools the box lacks: the plan that pins them, the build of the project's sandbox
+/// after the person's yes, and the check that decides whether they are there.
+pub struct ToolFix {
+    pub stage: FixStage,
+    /// The missing tools the fix adds, by the names the check gave them.
+    pub tools: Vec<String>,
+    pub choices: Choices,
+    pub plan: Option<Plan>,
+    /// Every changed file's lines, each under a line naming the file.
+    pub rows: Arc<Vec<crate::model::DiffRow>>,
+    pub scroll: gpui::UniformListScrollHandle,
+    /// Why it stopped, or what to know before the yes: a title and what to do next.
+    pub note: Option<(&'static str, String)>,
+    /// It stopped at the build, and Try again builds again.
+    pub retry_build: bool,
+    /// A build or tool check the fix did not start is running: its result does not count, and the
+    /// fix starts its own when it ends.
+    pub waits: bool,
+    asked: u64,
+}
+
+/// What the page does next for a fix, after a build or a tool check ended.
+#[derive(Debug, PartialEq)]
+pub enum FixNext {
+    Nothing,
+    Build,
+    Check,
+    /// Every tool was found: what each one's version command printed.
+    Done(String),
+}
+
+impl ToolFix {
+    fn new(tools: Vec<String>, choices: Choices, asked: u64) -> Self {
+        let scroll = gpui::UniformListScrollHandle::new();
+        let (plan, rows, note) = (None, Arc::default(), None);
+        ToolFix { stage: FixStage::Planning, tools, choices, plan, rows, scroll, note, retry_build: false, waits: false, asked }
+    }
+
+    fn fail(&mut self, title: &'static str, why: impl Into<String>) {
+        (self.stage, self.note) = (FixStage::Failed, Some((title, why.into())));
+    }
+
+    /// The box Dockerfile the plan writes, which the rebuild builds from.
+    pub fn dockerfile(&self) -> Option<&str> {
+        self.plan.as_ref()?.files().find(|c| c.path.ends_with("Dockerfile")).map(|c| c.path.as_str())
+    }
+}
+
+/// Why a fix stopped at a build that failed.
+const BUILD_FAILED: &str = "The files were changed. The build's output says why it stopped. Try again builds it again.";
+
+/// A fix at the stage a screenshot names: the changes for a yes, a rebuild, or a failed build.
+#[cfg(feature = "shots")]
+fn fix_staged(plan: Plan, stage: &str) -> ToolFix {
+    let mut fix = ToolFix::new(vec!["Cargo".into()], Choices { pin_tools: true, ..Choices::default() }, 0);
+    (fix.rows, fix.plan) = (plan_rows(&plan), Some(plan));
+    fix.stage = match stage {
+        "tools-fix-building" => FixStage::Building,
+        "tools-fix-failed" => FixStage::Failed,
+        _ => FixStage::Review,
+    };
+    if fix.stage == FixStage::Failed {
+        (fix.note, fix.retry_build) = (Some(("The sandbox was not rebuilt", BUILD_FAILED.into())), true);
+    }
+    fix
+}
+
+/// Every file of a plan as rows: a line naming the file and whether it is new, then its lines.
+fn plan_rows(plan: &Plan) -> Arc<Vec<crate::model::DiffRow>> {
+    let mut rows = Vec::new();
+    for c in plan.files() {
+        let what = if c.kind == "link" { "link" } else if c.changes { "changed" } else { "new" };
+        let text = format!("{}  ({what})", c.path);
+        rows.push(crate::model::DiffRow { kind: crate::model::RowKind::Note, text, old: None, new: None, counts: (0, 0) });
+        rows.extend(change_rows(c).iter().cloned());
+    }
+    Arc::new(rows)
 }
 
 /// A change as the rows the setup page draws: a new file is all added lines.
@@ -206,6 +303,8 @@ impl Setup {
             accepted_instructions: None,
             instructions_note: None,
             tool_versions_preview: None,
+            fix: None,
+            prepare_step: Default::default(),
             committing_tool_versions: false,
             tool_versions_scroll: gpui::UniformListScrollHandle::new(),
             tool_versions_error: None,
@@ -320,6 +419,121 @@ impl Setup {
             self.instructions_note = Some(why.into());
         }
         same
+    }
+
+    /// The plan that pins the missing tools arrived. It is shown for a yes only when it adds them
+    /// to `.tool-versions`; otherwise the fix stops with what to do instead.
+    pub fn fix_planned(&mut self, plan: Result<Plan, String>) {
+        let Some(fix) = self.fix.as_mut().filter(|f| f.stage == FixStage::Planning) else { return };
+        let plan = match plan {
+            Ok(plan) => plan,
+            Err(why) => return fix.fail("Coop could not work out the change", why),
+        };
+        if !plan.ready || !plan.files().any(|c| c.path == ".tool-versions") {
+            // Coop will not write the pins: it names why, as a notice, where it can.
+            let why = plan.notices.iter().find(|(title, _)| title.starts_with("Agents cannot build")).map(|(_, why)| why.clone());
+            let why = why.unwrap_or_else(|| {
+                "Coop adds no line to .tool-versions for these tools now. Check again, then add them by hand.".into()
+            });
+            fix.plan = Some(plan);
+            return fix.fail("Coop cannot add these tools by itself", why);
+        }
+        fix.rows = plan_rows(&plan);
+        (fix.plan, fix.stage) = (Some(plan), FixStage::Review);
+    }
+
+    /// The files were written, or not. True when the sandbox is to be built now.
+    pub fn fix_applied(&mut self, done: Result<Applied, String>) -> bool {
+        let Some(fix) = self.fix.as_mut().filter(|f| f.stage == FixStage::Applying) else { return false };
+        match done {
+            Ok(Applied::Done) => {
+                fix.stage = FixStage::Building;
+                return true;
+            }
+            Ok(Applied::Stale(plan)) => {
+                // Shown again for a new yes, never written unseen.
+                fix.stage = FixStage::Planning;
+                self.fix_planned(Ok(*plan));
+                if let Some(fix) = self.fix.as_mut().filter(|f| f.stage == FixStage::Review) {
+                    let why = "The project changed since the preview, so nothing was written. These are the changes now.";
+                    fix.note = Some(("Look at the changes again", why.into()));
+                }
+            }
+            Ok(Applied::Differs(paths)) => {
+                let which = if paths.len() == 1 { "One file does" } else { "Some files do" };
+                let why = format!("{which} not hold what was shown, so the sandbox was not rebuilt: {}.", paths.join(", "));
+                fix.fail("The files were written, with a difference", why);
+            }
+            Err(why) => fix.fail("The files were not changed", why),
+        }
+        false
+    }
+
+    /// The choices the fix plans with: the page's, with the pins. An AGENTS.md change accepted for
+    /// the page's files stays out of it: only Write these files writes that.
+    pub fn fix_choices(&self) -> Choices {
+        Choices { pin_tools: true, add_instructions: false, ..self.choices.clone() }
+    }
+
+    /// The sandbox's build ended. After the fix's own build the tools are checked: only that check
+    /// says whether they are there, whatever the build said. After a build that was running before
+    /// it, the fix builds its own.
+    pub fn fix_built(&mut self, code: i32) -> FixNext {
+        let Some(fix) = self.fix.as_mut().filter(|f| f.stage == FixStage::Building) else { return FixNext::Nothing };
+        if fix.waits {
+            fix.waits = false;
+            return FixNext::Build;
+        }
+        if code != 0 {
+            fix.fail("The sandbox was not rebuilt", BUILD_FAILED);
+            fix.retry_build = true;
+            return FixNext::Nothing;
+        }
+        fix.stage = FixStage::Checking;
+        FixNext::Check
+    }
+
+    /// A tool check answered. The fix is done only when every tool it added was found by its own
+    /// check; a check that was running before it is followed by the fix's own.
+    pub fn fix_checked(&mut self, check: &Result<setup::ToolCheck, String>) -> FixNext {
+        let Some(fix) = self.fix.as_mut().filter(|f| f.stage == FixStage::Checking) else { return FixNext::Nothing };
+        if fix.waits {
+            fix.waits = false;
+            return FixNext::Check;
+        }
+        let check = match check {
+            Ok(check) => check,
+            Err(why) => {
+                fix.fail("The tools were not checked after the rebuild", why.clone());
+                return FixNext::Nothing;
+            }
+        };
+        let rows: Vec<&setup::Tool> = fix.tools.iter().filter_map(|name| check.tools.iter().find(|t| &t.name == name)).collect();
+        if rows.len() == fix.tools.len() && rows.iter().all(|t| t.state == "found") {
+            let found: Vec<String> =
+                rows.iter().map(|t| format!("{}: {}", t.name, if t.output.is_empty() { "found" } else { &t.output })).collect();
+            self.fix = None;
+            return FixNext::Done(found.join(", "));
+        }
+        let unchecked = rows.iter().find(|t| t.state == "unchecked").map(|t| t.reason.clone());
+        match unchecked {
+            Some(why) => fix.fail("The tools were not checked after the rebuild", why),
+            None => {
+                let lines: Vec<String> = rows.iter().filter(|t| t.state != "found").map(|t| setup::tool_line(t)).collect();
+                fix.fail("A tool is still missing after the rebuild", lines.join("\n"));
+            }
+        }
+        FixNext::Nothing
+    }
+
+    /// The step the project sandbox's build reached and how many it has, once Docker named one.
+    pub fn prepare_progress(&self) -> Option<(u32, u32)> {
+        let console = self.prepare.as_ref()?;
+        let text = console.text.lock().unwrap_or_else(|e| e.into_inner());
+        let (seen, step) = self.prepare_step.get();
+        let step = setup::build_step(text.lines.get(seen..).unwrap_or_default(), step);
+        self.prepare_step.set((text.lines.len(), step));
+        (step.1 > 0).then_some(step)
     }
 
     /// Closes the preview of .tool-versions when this plan names other content for the file: the
@@ -598,7 +812,7 @@ impl Shell {
                 staged_change = Some(change);
             }
             "prepare" | "ready" | "shallow" | "uncommitted" | "tool-versions" | "tool-versions-preview" | "tools-unchecked"
-            | "tools-found" | "tools-missing" => {
+            | "tools-found" | "tools-missing" | "tools-fix" | "tools-fix-building" | "tools-fix-failed" => {
                 if stage.starts_with("tool-versions") {
                     let text = "golang 1.27.5\nnodejs 26.2.0\n".to_string();
                     plan.uncommitted_tool_versions = Some(setup::ToolVersions { text, digest: "shown".into() });
@@ -623,10 +837,10 @@ impl Shell {
                 if stage == "tools-found" {
                     plan.tool_check = Some(setup::ToolCheck { ok: true, tools: vec![go.clone(), tool("Node", "found", "v26.2.0")] });
                 }
-                if stage == "tools-missing" {
-                    let next = ["echo \"rust 1.90.0\" >> .tool-versions", "coop init --stack asdf", "coop build --egress filtered"];
+                if stage.starts_with("tools-missing") || stage.starts_with("tools-fix") {
+                    let next = ["echo \"rust 1.90.0\" >> .tool-versions", "coop init --stack asdf", "coop build"];
                     let (pins, next) = (vec!["rust 1.90.0".into()], next.map(String::from).to_vec());
-                    let missing = setup::Tool { pins, next, ..tool("Cargo", "missing", "") };
+                    let missing = setup::Tool { pins, next, option: "--pin-tools".into(), ..tool("Cargo", "missing", "") };
                     plan.tool_check = Some(setup::ToolCheck { ok: false, tools: vec![go, missing] });
                 }
                 plan.history_unreadable = stage == "shallow";
@@ -652,6 +866,24 @@ impl Shell {
                 let mut preview = Proposal::new(Choices { add_instructions: true, ..s.choices.clone() }, 0);
                 preview.read(proposed.unwrap_or_default());
                 s.instructions_preview = Some(preview);
+            }
+            if stage.starts_with("tools-fix") {
+                let mut pinned = s.plan.clone().unwrap_or_default();
+                let file = |path: &str, before: Option<&str>, after: &str| setup::Change {
+                    path: path.into(),
+                    changes: before.is_some(),
+                    kind: "file".into(),
+                    target: String::new(),
+                    before: before.map(String::from),
+                    after: Some(after.into()),
+                };
+                let dockerfile = "FROM coop-box\nCOPY .tool-versions /home/coop/.tool-versions\nRUN coop-asdf-install\n";
+                pinned.changes = vec![
+                    file(".tool-versions", Some("golang 1.27.5\n"), "golang 1.27.5\nrust 1.90.0\n"),
+                    file(".agent/Dockerfile", None, dockerfile),
+                ];
+                s.fix = Some(fix_staged(pinned, stage));
+                s.prepare_cmd = ["coop", "build", "--egress", "filtered"].map(String::from).to_vec();
             }
             if stage == "tool-versions-preview" {
                 s.tool_versions_preview = s.plan.as_ref().and_then(|p| p.uncommitted_tool_versions.clone());
@@ -714,7 +946,7 @@ impl Shell {
                     };
                     // A finished sign-in: the account list is read again, and the plan with it,
                     // because the agents coop sets up are the ones signed in.
-                    let (mut replan, mut again) = (false, false);
+                    let (mut replan, mut again, mut fix_next) = (false, false, FixNext::Nothing);
                     if s.login.as_ref().is_some_and(|(_, c)| exit(c).is_some()) {
                         s.login = None;
                         this.live.poke.store(true, Ordering::Relaxed);
@@ -729,6 +961,7 @@ impl Shell {
                         s.built = (code == 0).then(|| s.prepare_cmd.clone());
                         // coop is asked once more before the line turns green.
                         (s.confirming, again) = (code == 0, code == 0);
+                        fix_next = s.fix_built(code);
                     }
                     let mut network = false;
                     if let Some(code) = s.base.as_ref().and_then(exit) {
@@ -768,6 +1001,11 @@ impl Shell {
                     network |= first && !build && clients == Some(false);
                     if replan {
                         this.setup_replan(cx);
+                    }
+                    match fix_next {
+                        FixNext::Build => this.setup_fix_build(cx),
+                        FixNext::Check => this.setup_fix_check(cx),
+                        _ => {}
                     }
                     if build {
                         this.setup_build_base(cx);
@@ -945,6 +1183,143 @@ impl Shell {
         cx.notify();
     }
 
+    /// Starts the repair of the tools the box lacks: asks coop for the plan that pins them, which
+    /// is shown before anything is written or built.
+    pub fn setup_fix_tools(&mut self, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo {
+            return self.say("Simulated data. On this Mac it would run  coop init --plan --json --pin-tools", cx);
+        }
+        let Some(s) = self.setup.as_mut() else { return };
+        let check = s.tool_check.as_ref().or(s.plan.as_ref().and_then(|p| p.tool_check.as_ref()));
+        let tools: Vec<String> = check.map(|c| c.fixable().iter().map(|t| t.name.clone()).collect()).unwrap_or_default();
+        if tools.is_empty() || s.prepare.is_some() || s.base.is_some() {
+            return;
+        }
+        // Its own count: a new fix drops an older fix's answer, never the page's plan.
+        s.previews += 1;
+        let choices = s.fix_choices();
+        s.fix = Some(ToolFix::new(tools, choices.clone(), s.previews));
+        let (dir, asked, opened) = (s.dir.clone(), s.previews, s.opened);
+        cx.spawn(async move |this, cx| {
+            let plan = cx.background_executor().spawn(async move { setup::plan(&dir, &choices) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let ours = |s: &&mut Setup| s.opened == opened && s.fix.as_ref().is_some_and(|f| f.asked == asked);
+                let Some(s) = this.setup.as_mut().filter(ours) else { return };
+                s.fix_planned(plan);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Closes the repair. Before the yes nothing was written; after a failure what was done stays.
+    pub fn setup_close_fix(&mut self, cx: &mut Context<Self>) {
+        let idle = |s: &&mut Setup| {
+            s.fix.as_ref().is_some_and(|f| matches!(f.stage, FixStage::Review | FixStage::Failed | FixStage::Planning))
+        };
+        if let Some(s) = self.setup.as_mut().filter(idle) {
+            s.fix = None;
+            cx.notify();
+        }
+    }
+
+    /// The person's yes: writes the plan on screen, and nothing else, then builds the project's
+    /// sandbox with the command coop names for its network mode, then checks the tools.
+    pub fn setup_confirm_fix(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.setup.as_mut() else { return };
+        let Some(fix) = s.fix.as_mut().filter(|f| f.stage == FixStage::Review) else { return };
+        let Some(digest) = fix.plan.as_ref().map(|p| p.digest.clone()) else { return };
+        (fix.stage, fix.note) = (FixStage::Applying, None);
+        let (dir, choices, opened) = (s.dir.clone(), fix.choices.clone(), s.opened);
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_executor()
+                .spawn(async move {
+                    let done = setup::apply(&dir, &digest, &choices);
+                    // The files decide the build: a project with a box Dockerfile now builds it.
+                    let check = matches!(done, Ok(Applied::Done)).then(|| setup::check(&dir));
+                    (done, check)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened) else { return };
+                let (done, check) = done;
+                let written = matches!(done, Ok(Applied::Done) | Ok(Applied::Differs(_)));
+                let build = s.fix_applied(done);
+                if build {
+                    match check {
+                        Some(Ok(check)) if !check.prepare.is_empty() => {
+                            s.prepare_seen = check.prepare.clone();
+                            s.check = Some(check);
+                        }
+                        Some(Err(why)) => {
+                            if let Some(fix) = s.fix.as_mut() {
+                                let why = format!("The files were changed. Coop could not say how to build the sandbox: {why}");
+                                fix.fail("The sandbox was not rebuilt", why);
+                            }
+                        }
+                        _ => {
+                            if let Some(fix) = s.fix.as_mut() {
+                                fix.fail("The sandbox was not rebuilt", "The files were changed. Coop names no build for this project.");
+                            }
+                        }
+                    }
+                }
+                if written {
+                    this.setup_replan(cx);
+                }
+                if build && this.setup.as_ref().is_some_and(|s| s.fix.as_ref().is_some_and(|f| f.stage == FixStage::Building)) {
+                    this.setup_fix_build(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Builds the project's sandbox for the fix: on the yes, and again after a failed build.
+    pub fn setup_fix_build(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.setup.as_mut() else { return };
+        let builds = |f: &&mut ToolFix| f.stage == FixStage::Building || (f.stage == FixStage::Failed && f.retry_build);
+        let base = s.base.is_some();
+        let Some(fix) = s.fix.as_mut().filter(builds) else { return };
+        (fix.stage, fix.note, fix.retry_build) = (FixStage::Building, None, false);
+        if base {
+            fix.fail("The sandbox was not rebuilt", "Coop's own image is being built. Try again when it is done.");
+            fix.retry_build = true;
+            return cx.notify();
+        }
+        // A build that was running before the fix's own: the fix waits for it, then builds.
+        if s.prepare.is_some() {
+            fix.waits = true;
+            return cx.notify();
+        }
+        s.prepare_step.set(Default::default());
+        self.setup_prepare_with(false, cx);
+        if let Some(s) = self.setup.as_mut().filter(|s| s.prepare.is_none())
+            && let Some(fix) = s.fix.as_mut()
+        {
+            let why = "The build did not start. Check that the container runtime is running, then try again.";
+            fix.fail("The sandbox was not rebuilt", why);
+            fix.retry_build = true;
+        }
+        cx.notify();
+    }
+
+    /// Checks the tools for the fix after its build, or waits for a check that was running already.
+    pub fn setup_fix_check(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.setup.as_mut() else { return };
+        if s.checking_tools {
+            if let Some(fix) = s.fix.as_mut() {
+                fix.waits = true;
+            }
+            return cx.notify();
+        }
+        self.setup_check_tools(cx);
+    }
+
     /// Shows the project's own .tool-versions as the commit would hold it. Nothing is committed
     /// before the person presses the preview's own commit button.
     pub fn setup_preview_tool_versions(&mut self, cx: &mut Context<Self>) {
@@ -1015,9 +1390,17 @@ impl Shell {
             let _ = this.update(cx, |this, cx| {
                 let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened) else { return };
                 s.checking_tools = false;
+                let next = s.fix_checked(&done);
                 match done {
                     Ok(check) => s.tool_check = Some(check),
-                    Err(why) => s.tools_error = Some(why),
+                    // A fix that was waiting for this check says why itself.
+                    Err(why) if s.fix.is_none() => s.tools_error = Some(why),
+                    Err(_) => {}
+                }
+                match next {
+                    FixNext::Done(found) => this.say(format!("The box has the tools now. {found}"), cx),
+                    FixNext::Check => this.setup_fix_check(cx),
+                    _ => {}
                 }
                 cx.notify();
             });
@@ -1276,6 +1659,14 @@ impl Shell {
     /// Opens the output of the project's sandbox build.
     pub fn setup_show_prepare(&mut self, cx: &mut Context<Self>) {
         if let Some(console) = self.setup.as_ref().and_then(|s| s.prepare.clone()) {
+            self.show_console(console, cx);
+        }
+    }
+
+    /// Opens the output of the project's sandbox build, the last one when none runs.
+    pub fn setup_show_prepare_output(&mut self, cx: &mut Context<Self>) {
+        let running = self.setup.as_ref().and_then(|s| s.prepare.clone());
+        if let Some(console) = running.or_else(|| self.consoles.iter().rev().find(|c| c.label == "Prepare the sandbox").cloned()) {
             self.show_console(console, cx);
         }
     }
@@ -1556,6 +1947,137 @@ mod tests {
         s.tool_versions_preview = Some(shown);
         s.check_tool_versions_preview(&plan(None));
         assert!(s.tool_versions_preview.is_none());
+    }
+
+    fn pins(before: &str, after: &str) -> setup::Change {
+        let (before, after) = (Some(before.into()), Some(after.into()));
+        setup::Change { path: ".tool-versions".into(), changes: true, kind: "file".into(), before, after, ..Default::default() }
+    }
+
+    fn tool(name: &str, state: &str, output: &str) -> setup::Tool {
+        setup::Tool { name: name.into(), state: state.into(), output: output.into(), ..Default::default() }
+    }
+
+    /// A fix of a missing Cargo whose plan was read and is on screen for the yes.
+    fn fixing() -> Setup {
+        let mut s = Setup::new(Plan { ready: true, initialized: true, ..Plan::default() }, Choices::default(), 1);
+        s.fix = Some(ToolFix::new(vec!["Cargo".into()], Choices { pin_tools: true, ..Choices::default() }, 1));
+        let changes = vec![pins("golang 1.27.5\n", "golang 1.27.5\nrust 1.90.0\n")];
+        let plan = Plan { ready: true, digest: "d1".into(), changes, ..Plan::default() };
+        s.fix_planned(Ok(plan));
+        s
+    }
+
+    fn stage(s: &Setup) -> Option<FixStage> {
+        s.fix.as_ref().map(|f| f.stage)
+    }
+
+    #[test]
+    fn a_tool_fix_shows_the_pins_and_changes_nothing_before_the_yes() {
+        let s = fixing();
+        let fix = s.fix.as_ref().unwrap();
+        assert_eq!(fix.stage, FixStage::Review);
+        assert!(fix.rows.len() > 1, "the file is named, then its lines");
+        // The page's own plan, the one setup writes, is not the fix's.
+        assert!(s.plan.as_ref().unwrap().changes.is_empty() && !s.choices.pin_tools);
+        // A plan that adds no pin is no fix: it stops with what to do, and offers no yes.
+        let mut s = Setup::new(Plan::default(), Choices::default(), 1);
+        s.fix = Some(ToolFix::new(vec!["Cargo".into()], Choices::default(), 1));
+        let why = ("Agents cannot build with Cargo".to_string(), "Add it to .agent/Dockerfile.".to_string());
+        s.fix_planned(Ok(Plan { ready: true, notices: vec![why], ..Plan::default() }));
+        let fix = s.fix.as_ref().unwrap();
+        assert_eq!(fix.stage, FixStage::Failed);
+        assert_eq!(fix.note.as_ref().unwrap().1, "Add it to .agent/Dockerfile.");
+        s.fix = Some(ToolFix::new(vec!["Cargo".into()], Choices::default(), 1));
+        s.fix_planned(Err("coop is not installed".into()));
+        assert_eq!(stage(&s), Some(FixStage::Failed));
+    }
+
+    #[test]
+    fn a_tool_fix_shows_a_changed_project_again_instead_of_writing_it() {
+        let mut s = fixing();
+        s.fix.as_mut().unwrap().stage = FixStage::Applying;
+        let now = Plan { ready: true, digest: "d2".into(), changes: vec![pins("", "rust 1.90.0\n")], ..Plan::default() };
+        assert!(!s.fix_applied(Ok(Applied::Stale(Box::new(now)))), "nothing is built after a refusal");
+        let fix = s.fix.as_ref().unwrap();
+        assert_eq!((fix.stage, fix.plan.as_ref().unwrap().digest.as_str()), (FixStage::Review, "d2"));
+        assert!(fix.note.is_some(), "it says why the changes are on screen again");
+        // Written with a difference, or not at all: no build.
+        let mut s = fixing();
+        s.fix.as_mut().unwrap().stage = FixStage::Applying;
+        assert!(!s.fix_applied(Ok(Applied::Differs(vec![".tool-versions".into()]))) && stage(&s) == Some(FixStage::Failed));
+        let mut s = fixing();
+        s.fix.as_mut().unwrap().stage = FixStage::Applying;
+        assert!(!s.fix_applied(Err("permission denied".into())) && stage(&s) == Some(FixStage::Failed));
+        // Before the yes, an answer from coop changes nothing.
+        let mut s = fixing();
+        assert!(!s.fix_applied(Ok(Applied::Done)) && stage(&s) == Some(FixStage::Review));
+    }
+
+    #[test]
+    fn a_tool_fix_is_done_only_when_the_check_finds_the_tool() {
+        let built = || {
+            let mut s = fixing();
+            s.fix.as_mut().unwrap().stage = FixStage::Applying;
+            assert!(s.fix_applied(Ok(Applied::Done)));
+            assert_eq!(s.fix_built(0), FixNext::Check, "a finished build is followed by a check, never taken as the answer");
+            assert_eq!(stage(&s), Some(FixStage::Checking));
+            s
+        };
+        let check = |t: setup::Tool| Ok(setup::ToolCheck { ok: t.state == "found", tools: vec![tool("Go", "found", "go1.27.5"), t] });
+        let mut s = built();
+        assert_eq!(s.fix_checked(&check(tool("Cargo", "found", "cargo 1.90.0"))), FixNext::Done("Cargo: cargo 1.90.0".into()));
+        assert!(s.fix.is_none());
+        // Built, and still missing: the fix stops with the tool's own line.
+        let mut s = built();
+        assert_eq!(s.fix_checked(&check(tool("Cargo", "missing", ""))), FixNext::Nothing);
+        assert!(s.fix.as_ref().unwrap().note.as_ref().unwrap().0.contains("still missing"));
+        let mut s = built();
+        assert!(s.fix_checked(&check(tool("Cargo", "unchecked", ""))) == FixNext::Nothing && stage(&s) == Some(FixStage::Failed));
+        let mut s = built();
+        assert!(s.fix_checked(&Err("the runtime stopped".into())) == FixNext::Nothing && stage(&s) == Some(FixStage::Failed));
+        // A check that does not name the tool did not find it.
+        let mut s = built();
+        let none = Ok(setup::ToolCheck { ok: true, tools: vec![tool("Go", "found", "go1.27.5")] });
+        assert!(s.fix_checked(&none) == FixNext::Nothing && stage(&s) == Some(FixStage::Failed));
+        // A check that was running before the fix's own does not count: the fix checks again.
+        let mut s = built();
+        s.fix.as_mut().unwrap().waits = true;
+        assert_eq!(s.fix_checked(&check(tool("Cargo", "found", "cargo 1.90.0"))), FixNext::Check);
+        assert_eq!(stage(&s), Some(FixStage::Checking));
+        assert!(matches!(s.fix_checked(&check(tool("Cargo", "found", "cargo 1.90.0"))), FixNext::Done(_)));
+    }
+
+    #[test]
+    fn a_tool_fix_builds_again_after_a_build_it_did_not_start() {
+        let mut s = fixing();
+        s.fix.as_mut().unwrap().stage = FixStage::Applying;
+        assert!(s.fix_applied(Ok(Applied::Done)));
+        s.fix.as_mut().unwrap().waits = true;
+        assert_eq!(s.fix_built(0), FixNext::Build, "an earlier build's end starts the fix's own");
+        assert_eq!(stage(&s), Some(FixStage::Building));
+        assert_eq!(s.fix_built(0), FixNext::Check);
+    }
+
+    #[test]
+    fn a_tool_fix_leaves_an_accepted_agents_md_change_to_the_page() {
+        let mut s = fixing();
+        s.choices = Choices { add_instructions: true, services: vec!["postgres".into()], ..Choices::default() };
+        let choices = s.fix_choices();
+        assert!(choices.pin_tools && !choices.add_instructions && choices.services == ["postgres"]);
+    }
+
+    #[test]
+    fn a_failed_tool_fix_build_is_not_checked_and_can_be_built_again() {
+        let mut s = fixing();
+        s.fix.as_mut().unwrap().stage = FixStage::Applying;
+        assert!(s.fix_applied(Ok(Applied::Done)));
+        assert_eq!(s.fix_built(1), FixNext::Nothing);
+        let fix = s.fix.as_ref().unwrap();
+        assert!(fix.stage == FixStage::Failed && fix.retry_build);
+        // A build that ends while no fix waits for it is not the fix's.
+        let mut s = fixing();
+        assert!(s.fix_built(0) == FixNext::Nothing && stage(&s) == Some(FixStage::Review));
     }
 
     #[test]

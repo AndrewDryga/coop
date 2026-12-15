@@ -110,7 +110,9 @@ the offline image. The result is saved in the project's private state
 (the locked definition's tag, or the project build's tag), without starting anything. The plan shows
 the result as `tool_check` only while all three still match, which costs one image inspection
 and only when a result is saved. `digest()` builds its own struct, so the field never changes a
-digest.
+digest. The desktop's **Fix missing tools** acts only on rows with `option: --pin-tools`: it shows
+the `--plan --pin-tools` changes, applies them by digest after a yes, runs the build `--check`
+names, and counts a tool as added only when the next `--check-tools` finds it.
 
 **Setup files that are not committed.** A fork starts from the last commit and setup commits
 nothing, so the plan's `git.uncommitted` lists the setup files the last commit lacks, with
@@ -181,6 +183,8 @@ inside the project. The plan does not get that far: `planToolchains` sees the li
 and returns a notice with the lines to add to the link's target.
 
 ## Changelog
+- 2026-12-14: the desktop's Fix missing tools uses `--pin-tools`, the named build and `--check-tools`
+  (task 2026-12-14-fix-missing-sandbox-tools-from-desktop-setup-and).
 - 2026-12-14: `git.tool_versions` and `coop init --commit --tool-versions` (task
   2026-12-14-preview-and-commit-only-tool-versions-from-the-d).
 - 2026-12-14: a notice for a `.tool-versions` the last commit lacks, and no write through a linked

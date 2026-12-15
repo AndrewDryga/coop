@@ -3,7 +3,7 @@ use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, SharedString, div,
 
 use crate::controls::{action, button, icon_button, idle_button, toggle_chip};
 use crate::model::*;
-use crate::onboard::{Setup, Step};
+use crate::onboard::{FixStage, Setup, Step, ToolFix};
 use crate::setup::{self, Runtime};
 use crate::theme::{self, DISPLAY, MONO, alpha};
 use crate::ui::*;
@@ -595,21 +595,9 @@ fn diff_panel(
         .into_any_element()
 }
 
-/// One tool of the check as a sentence: what the box has, or the commands that add it.
-fn tool_line(t: &setup::Tool) -> String {
-    let run = if t.next.is_empty() { String::new() } else { format!(" Run {}.", t.next.join(", then ")) };
-    match t.state.as_str() {
-        "found" => format!("{}: {}", t.name, if t.output.is_empty() { "found" } else { &t.output }),
-        "missing" if t.next.is_empty() && !t.dockerfile.is_empty() => format!("{}: missing. Add it to {}.", t.name, t.dockerfile),
-        "missing" => format!("{}: missing.{run}", t.name),
-        "failed" => format!("{}: the version command failed. {}", t.name, if t.reason.is_empty() { &t.output } else { &t.reason }),
-        _ => format!("{}: not checked. {}", t.name, t.reason),
-    }
-}
-
 /// Whether the box has the project's languages: the last check, and the press that runs it.
 /// `None` before the files are written and for a project with no language Coop knows.
-fn tool_check_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
+fn tool_check_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
     let plan = s.plan.as_ref().filter(|p| p.set_up() && !p.stacks.is_empty())?;
     let title = "Tools in the agents' box";
     if s.checking_tools {
@@ -617,29 +605,131 @@ fn tool_check_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Option<Div> 
     }
     let check = s.tool_check.as_ref().or(plan.tool_check.as_ref());
     let label = if check.is_some() || s.tools_error.is_some() { "Check again" } else { "Check the tools in the box" };
-    let press = match s.step(w) {
-        Step::GetRuntime | Step::StartRuntime => {
-            idle_button("setup-check-tools", label, "Needs the container runtime to be running.").into_any_element()
-        }
-        _ => button("setup-check-tools", label, false)
+    let stopped = matches!(s.step(w), Step::GetRuntime | Step::StartRuntime);
+    let press = match stopped {
+        true => idle_button("setup-check-tools", label, "Needs the container runtime to be running.").into_any_element(),
+        false => button("setup-check-tools", label, false)
             .tooltip(tip("Runs each language's version command in the box, with no network. It builds nothing and changes no file."))
             .on_click(cx.listener(|this, _, _, cx| this.setup_check_tools(cx)))
             .into_any_element(),
     };
+    if let Some(fix) = &s.fix {
+        return Some(fix_rows(shell, s, fix, check, cx));
+    }
     if let Some(why) = &s.tools_error {
         return Some(row(Mark::Problem, "The tools were not checked", why.clone(), vec![press]));
     }
     let Some(check) = check else {
         return Some(row(Mark::Todo, title, "Not checked yet. An agent can only build with the languages its box has.", vec![press]));
     };
-    let lines: Vec<String> = check.tools.iter().map(tool_line).collect();
+    let lines: Vec<String> = check.tools.iter().map(setup::tool_line).collect();
     if check.unchecked() {
         let mut lines = vec![check.tools[0].reason.clone()];
         lines.push("Check again once the project sandbox below is built.".into());
         return Some(row(Mark::Todo, title, lines.join(" "), vec![press]));
     }
     let (mark, title) = if check.ok { (Mark::Done, title) } else { (Mark::Problem, "The agents' box lacks a tool this project uses") };
-    Some(row(mark, title, lines.join("\n"), vec![press]))
+    let mut actions = vec![press];
+    if !check.fixable().is_empty() {
+        let fix = match (stopped, s.prepare.is_some() || s.base.is_some()) {
+            (true, _) => {
+                idle_button("setup-fix-tools", "Fix missing tools", "Needs the container runtime to be running.").into_any_element()
+            }
+            (_, true) => {
+                idle_button("setup-fix-tools", "Fix missing tools", "Waits for the sandbox build that is running.").into_any_element()
+            }
+            _ => button("setup-fix-tools", "Fix missing tools", true)
+                .tooltip(tip("Shows the files that change and the sandbox that is rebuilt. Nothing changes until you confirm."))
+                .on_click(cx.listener(|this, _, _, cx| this.setup_fix_tools(cx)))
+                .into_any_element(),
+        };
+        actions.insert(0, fix);
+    }
+    Some(row(mark, title, lines.join("\n"), actions))
+}
+
+/// The repair of the box's missing tools, at each of its stages: the changes for a yes, the
+/// writing, the rebuild with its progress, the check after it, and where it stopped.
+fn fix_rows(shell: &Shell, s: &Setup, fix: &ToolFix, check: Option<&setup::ToolCheck>, cx: &mut Context<Shell>) -> Div {
+    let names = setup::list(&fix.tools);
+    let close = |label: &'static str, cx: &mut Context<Shell>| {
+        button("setup-close-fix", label, false)
+            .tooltip(tip("Closes this. Check again stays on the line."))
+            .on_click(cx.listener(|this, _, _, cx| this.setup_close_fix(cx)))
+            .into_any_element()
+    };
+    match fix.stage {
+        FixStage::Planning => row(Mark::Busy, format!("Adding {names} to the agents' box"), "Working out which files change…", Vec::new()),
+        FixStage::Applying => row(Mark::Busy, format!("Adding {names} to the agents' box"), "Changing the files…", Vec::new()),
+        FixStage::Building => {
+            let step = s.prepare_progress();
+            let command = crate::model::shell_line(&s.prepare_cmd);
+            let waits = "A sandbox build that started earlier is running. When it ends, Coop builds again with the changed files.";
+            let detail = match step {
+                _ if fix.waits => waits.to_string(),
+                Some((n, of)) => format!("Running  {command}: step {n} of {of}. Then Coop checks the tools in the box."),
+                None => format!("Running  {command}. Then Coop checks the tools in the box."),
+            };
+            let show = button("setup-show-prepare", "Show the build", false)
+                .on_click(cx.listener(|this, _, _, cx| this.setup_show_prepare(cx)))
+                .into_any_element();
+            row_with(Mark::Busy, format!("Adding {names} to the agents' box"), detail, Some(progress_bar(step)), vec![show])
+        }
+        FixStage::Checking => {
+            row(Mark::Busy, format!("Adding {names} to the agents' box"), "The sandbox is rebuilt. Checking the tools in it…", Vec::new())
+        }
+        FixStage::Failed => {
+            let (title, why) = fix.note.clone().unwrap_or(("The tools were not added", String::new()));
+            let mut actions = Vec::new();
+            if fix.retry_build {
+                actions.push(
+                    button("setup-show-prepare", "Show the output", false)
+                        .on_click(cx.listener(|this, _, _, cx| this.setup_show_prepare_output(cx)))
+                        .into_any_element(),
+                );
+                actions.push(
+                    button("setup-fix-build", "Try again", false)
+                        .tooltip(tip("Builds the sandbox again, then checks the tools."))
+                        .on_click(cx.listener(|this, _, _, cx| this.setup_fix_build(cx)))
+                        .into_any_element(),
+                );
+            }
+            actions.push(close("Close", cx));
+            row(Mark::Problem, title, why, actions)
+        }
+        FixStage::Review => {
+            let missing = |c: &setup::ToolCheck| c.fixable().iter().map(|t| format!("{}: missing", t.name)).collect();
+            let lines: Vec<String> = check.map(missing).unwrap_or_default();
+            // The build command is the one coop names once the files are changed, so it is named
+            // when it runs; before that only the network mode it builds for is known.
+            let network = s.check.as_ref().map(|c| c.network.as_str()).filter(|n| !n.is_empty());
+            let from = fix.dockerfile().map(|file| format!(" from {file}")).unwrap_or_default();
+            let mode = match network {
+                Some(network) => format!("the build Coop names for its {network} networking"),
+                None => "the build Coop names for its network mode, which Coop has not reported yet".into(),
+            };
+            let image = format!("Then the project's sandbox image is rebuilt{from} with {mode}, and the tools are checked in it.");
+            let line = row(Mark::Problem, format!("Add {names} to the agents' box"), lines.join("\n"), Vec::new());
+            let confirm = button("setup-confirm-fix", "Change the files and rebuild", true)
+                .tooltip(tip("Writes exactly these changes, rebuilds the sandbox, then checks the tools."))
+                .on_click(cx.listener(|this, _, _, cx| this.setup_confirm_fix(cx)));
+            let says = "These files change. Your other files stay as they are.";
+            let cancel = close("Cancel", cx);
+            let panel = div()
+                .px(px(18.))
+                .pb(px(14.))
+                .pl(px(50.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .children(fix.note.clone().map(|(title, why)| notice(Tone::Warn, title, why)))
+                .child(div().text_size(px(12.5)).text_color(theme::muted()).child(says))
+                .child(diff_panel(shell, "setup-fix-content", fix.rows.clone(), &fix.scroll, cx))
+                .child(div().text_size(px(12.5)).text_color(theme::body()).child(image))
+                .child(div().flex().justify_end().gap(px(8.)).child(cancel).child(confirm));
+            div().flex().flex_col().child(line).child(panel)
+        }
+    }
 }
 
 /// Coop's own box image, which this page builds by itself on a Mac that has none. A sign-in runs
@@ -1110,7 +1200,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .children(fork_box_row(shell, s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .child(divider())
                 .child(sandbox_row(s, w, cx))
-                .children(tool_check_row(s, w, cx).map(|r| div().flex().flex_col().child(divider()).child(r))),
+                .children(tool_check_row(shell, s, w, cx).map(|r| div().flex().flex_col().child(divider()).child(r))),
         )
         .children(s.apply_error.clone().map(|(title, why)| notice(Tone::Fail, title, why)));
     let width = if wide { 1040. } else { 760. };

@@ -5400,6 +5400,26 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         "the setup page lists the setup files that are not committed, and a tool the box lacks",
         uncommitted == Some((5, None)) && missing == Some((0, Some((false, 2)))),
     );
+    // Fix missing tools shows the files that change before any write; Cancel writes nothing.
+    let fixable = window
+        .update(cx, |s, _, _| s.setup.as_ref()?.plan.as_ref()?.tool_check.as_ref().map(|c| c.fixable().len()))
+        .ok()
+        .flatten();
+    let fixing = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |s, _, _| s.setup.as_ref().map(|s| (s.fix.as_ref().map(|f| f.stage), s.choices.pin_tools)))
+            .ok()
+            .flatten()
+    };
+    stage(cx, "tools-fix");
+    let review = fixing(cx);
+    send(cx, vec![]);
+    snap(cx, "setup-tools-fix");
+    let _ = window.update(cx, |s, _, cx| s.setup_close_fix(cx));
+    check(
+        "Fix missing tools shows the changes before any write, and Cancel writes nothing",
+        fixable == Some(1) && review == Some((Some(onboard::FixStage::Review), false)) && fixing(cx) == Some((None, false)),
+    );
     // A fork in conflict is held from merging with words that name the rebase, and an isolated
     // one, which cannot rebase, keeps the plain words.
     let conflict = model::Fork { state: "conflict".into(), ..model::Fork::default() };

@@ -113,7 +113,20 @@ only that file and no commit hook. Coop refuses a file that changed since it was
 and another staged version of the file, and the page shows why. It offers only a plain text file
 of at most 64 KiB and 500 lines with no control or invisible character, so the preview shows every
 byte, and the commit records it as a plain file, never an executable one. Other staged and
-unstaged changes stay as they are. **Copy a setup prompt for my agent** copies a message
+unstaged changes stay as they are.
+
+When the tool check finds a tool missing that coop can pin, **Fix missing tools** reads
+`coop init --plan --pin-tools --json` and shows each file that changes and the sandbox build that
+follows. Nothing is written before **Change the files and rebuild**. Then the app applies that
+plan by its digest, runs the build coop names for the project's network mode, and checks the tools
+again. The fix is done only when that check finds every tool, and the page shows the versions they
+print. A build or tool check that was running before the fix's own does not count: the fix waits
+for it, then runs its own. The fix plans without an AGENTS.md change accepted for **Write these
+files**. A project that changed since the preview gets the new changes shown for a new yes. A tool
+coop cannot pin, a custom image, a failed build, and a tool still missing after it each stop the
+fix with what to do next.
+
+**Copy a setup prompt for my agent** copies a message
 for a coding agent you already use, for a project whose build needs more than the defaults.
 
 ## The app as it ships
