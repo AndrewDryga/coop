@@ -96,6 +96,10 @@ Fork status has independent signals. Read `state` for readiness, `detached_runni
 for background loop controls and `phases.ready` for the progress meter. A candidate
 can be stale or conflicting. The older `tasks.done` count includes work still in
 review. Activity alone cannot establish that a fork answered a change request.
+A `changed` fork carries `drift` and `drift_line`: Review again (`Fork::reviews_again`) is offered
+only for the drifts whose line names `coop fork <name> --loop`; the others show coop's line. A merge
+that exits 3 (`MERGE_CHECKOUT_CHANGED`) was refused for the person's checkout before any step, so
+Review reads it as no checks failure: the op lists the checkout's files and Merge says Merge again.
 
 The demo and live reader share `Fork::review_need` and `World::shipped_in`.
 Keep a reviewed assignment open in the parent until Merge. Only commits that
@@ -568,6 +572,7 @@ tag alone cannot attest the private store's stock build and network smoke.
 - 2026-12-15 — the sidebar's Network row counts the waiting panel's rows (`Project::network_ask`).
 - 2026-12-15 — a project whose services need rules is a row of the Network page's waiting panel; `service-rules=` hook.
 - 2026-12-15 — the New task form's subproject menu past five queues, and its shot hooks.
+- 2026-12-15 — a fork's drift and its Review again; a merge refused for an uncommitted checkout (exit 3).
 - 2026-12-15 — a refused Reopen offers a follow-up task, by `coop tasks reopen`'s exit code 3.
 - 2026-12-15 — the Release filter: its ids in `BoardKey`, read with the release counts; Unreleased since the newest tag.
 - 2026-12-15 — `shot_places`: a view folder's loosely named before and after read as one view.

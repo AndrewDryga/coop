@@ -677,6 +677,27 @@ pub struct OpState {
     /// the last check started.
     pub check: String,
     pub phrases: u16,
+    /// For a merge coop refused because the person's checkout has uncommitted changes
+    /// (`MERGE_CHECKOUT_CHANGED`): those files, as git listed them when it ended.
+    pub checkout: Vec<String>,
+}
+
+/// The exit code of a `coop fork merge` that refused to start because the person's checkout has
+/// uncommitted changes to tracked files. Nothing ran: no rebase and no checks.
+pub const MERGE_CHECKOUT_CHANGED: i32 = 3;
+
+/// The paths `git status --porcelain=v1 -z` lists, each once. A rename lists where it went.
+pub fn porcelain_paths(z: &str) -> Vec<String> {
+    let mut paths = Vec::new();
+    let mut entries = z.split('\0');
+    while let Some(entry) = entries.next() {
+        let Some(path) = entry.get(3..).filter(|p| !p.is_empty()) else { continue };
+        if entry.starts_with(['R', 'C']) || entry.get(1..).is_some_and(|y| y.starts_with(['R', 'C'])) {
+            entries.next(); // the path it came from
+        }
+        paths.push(path.to_string());
+    }
+    paths
 }
 
 /// The newest lines of each stretch of output between coop's own lines that a run keeps. A run
@@ -4427,6 +4448,13 @@ fn worktrees_share_shipping_totals_but_abbreviations_are_project_local() {
 #[cfg(test)]
 mod op_tests {
     use super::*;
+
+    #[test]
+    fn porcelain_paths_lists_each_uncommitted_file_once() {
+        let z = " M src/a.rs\0M  b.md\0R  new.txt\0old.txt\0MM ä/c d.rs\0\0";
+        assert_eq!(porcelain_paths(z), ["src/a.rs", "b.md", "new.txt", "ä/c d.rs"]);
+        assert!(porcelain_paths("").is_empty());
+    }
 
     /// A merge with two checks and 20,000 lines of output from each: what it keeps.
     fn big_run(state: &mut OpState) {

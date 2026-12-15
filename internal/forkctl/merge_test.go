@@ -3387,7 +3387,7 @@ func TestOrdinaryForkMergeIgnoresUntrackedFilesItDoesNotLandOn(t *testing.T) {
 		writeTaskFile(t, filepath.Join(repo, "README.md"), "edited\n")
 		c := &Control{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
 		code, err := c.ForkMerge([]string{"perf", "--yes"})
-		if block := requireBlock(t, code, err, 1); block.Headline != "Your working tree has uncommitted changes" {
+		if block := requireBlock(t, code, err, 3); block.Headline != "Your working tree has uncommitted changes" {
 			t.Errorf("refusal = %#v", block)
 		}
 		if pathExists(filepath.Join(repo, "perf.txt")) {

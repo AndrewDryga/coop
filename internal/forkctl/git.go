@@ -48,6 +48,10 @@ func gitBranch(dir string) string { return forkspace.GitOut(dir, "rev-parse", "-
 
 func gitDirty(dir string) bool { return forkspace.GitOut(dir, "status", "--porcelain") != "" }
 
+// ExitCheckoutChanged is coop fork merge's exit code when it refuses before any step because your
+// checkout has uncommitted changes to tracked files. It is a contract (docs/configuration.md).
+const ExitCheckoutChanged = 3
+
 // gitTrackedDirty is gitDirty without untracked files. The parent's check before an ordinary merge
 // uses it, as the isolated merge does: the land is a fast-forward, and FastForwardParent refuses an
 // incoming file that would land on an untracked one, so an unrelated scratch file blocks nothing.

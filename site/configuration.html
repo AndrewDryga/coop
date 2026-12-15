@@ -865,7 +865,7 @@ against paths in its own tree.</p>
 </tr>
 <tr>
 <td><code>3</code></td>
-<td><code>coop loop</code> stopped with a task blocked on a human decision. <code>coop net check</code> found that the rules block the connection, or that new runs need approval first. <code>coop sessions check</code> found data this build would convert. <code>coop sessions quiescence</code> found queued or running work.</td>
+<td><code>coop loop</code> stopped with a task blocked on a human decision. <code>coop net check</code> found that the rules block the connection, or that new runs need approval first. <code>coop sessions check</code> found data this build would convert. <code>coop sessions quiescence</code> found queued or running work. <code>coop fork merge</code> refused before any step because your checkout has uncommitted changes to tracked files.</td>
 </tr>
 <tr>
 <td><code>4</code></td>
@@ -1003,6 +1003,10 @@ left out and <code>problems</code> says so.</p>
 <tr>
 <td><code>loop_<wbr/>error</code></td>
 <td>Why its loop stopped, when <code>state</code> is <code>failed</code>.</td>
+</tr>
+<tr>
+<td><code>drift</code>, <code>drift_<wbr/>line</code></td>
+<td>When <code>state</code> is <code>changed</code> or <code>conflict</code>: what moved the branch off its reviewed commit (<code>ahead</code>, <code>rebased</code>, <code>changed</code>, <code>conflicts</code>, <code>rebasing</code>, <code>skipped</code>, <code>empty</code>, <code>merges</code>, <code>shallow</code>, <code>boundary</code> or <code>diverged</code>), and the listing&#39;s line for it with the next step.</td>
 </tr>
 <tr>
 <td><code>last_<wbr/>loop</code></td>

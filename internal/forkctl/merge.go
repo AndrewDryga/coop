@@ -1219,9 +1219,13 @@ func (c *Control) ForkMerge(args []string) (int, error) {
 	} else if isolated {
 		return c.forkMergeIsolatedCommand(repo, name, identity, force, yes, false)
 	}
+	// Exit 3 (ExitCheckoutChanged) tells a tool that nothing ran and the person's checkout, not the
+	// fork, must change: the desktop app offers Merge again here rather than sending the fork back.
 	if gitTrackedDirty(repo) {
-		return 1, ui.CommandFailed("Your working tree has uncommitted changes",
+		refusal := ui.CommandFailed("Your working tree has uncommitted changes",
 			"Merging needs a clean working tree.", [2]string{"", "Commit or stash them, then merge again."})
+		refusal.ExitCode = ExitCheckoutChanged
+		return ExitCheckoutChanged, refusal
 	}
 	// Merging lands work and (by default) deletes the fork. A non-interactive run has
 	// no one to answer the prompts, so refuse rather than proceed on the default —

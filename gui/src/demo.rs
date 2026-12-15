@@ -2646,6 +2646,42 @@ pub fn drift_line(drift: &str, fork: &str) -> String {
     }
 }
 
+/// A merge coop refused before it began, as it prints it, because the checkout has uncommitted
+/// changes, ended with `exit`.
+pub fn refused_merge(w: &World, project: &str, fork: &str, exit: i32) -> Op {
+    let basis = parse_review(&review_text(w, project, fork)).commits.first().map(|c| c.0.clone()).unwrap_or_default();
+    let size = w.project(project).and_then(|p| p.forks.iter().find(|f| f.name == fork)).map(|f| (f.added, f.removed)).unwrap_or((0, 0));
+    let said = [
+        "✗ Your working tree has uncommitted changes",
+        "",
+        "    Merging needs a clean working tree.",
+        "",
+        "  Commit or stash them, then merge again.",
+    ];
+    let lines: Vec<String> = said.map(String::from).to_vec();
+    let files = ["src/quota.rs", "README.md", ".agent/project.yaml"];
+    let end = now() - 120.0;
+    let state = OpState {
+        at: vec![end; lines.len()],
+        said: lines.len(),
+        lines,
+        exit: Some(exit),
+        ended: Some(end),
+        checkout: if exit == MERGE_CHECKOUT_CHANGED { files.map(String::from).to_vec() } else { Vec::new() },
+        ..Default::default()
+    };
+    Op {
+        kind: OpKind::Merge,
+        project: project.into(),
+        target: fork.into(),
+        projects: vec![project.into()],
+        started: SystemTime::now() - Duration::from_secs(121),
+        basis,
+        size,
+        state: std::sync::Mutex::new(state),
+    }
+}
+
 /// What a seeded check run printed.
 pub fn seeded_check_lines(project: &str, fork: &str, passed: bool) -> Vec<String> {
     check_lines(project, fork, &demo_checks(project), passed, false).into_iter().map(|(_, line)| line).collect()

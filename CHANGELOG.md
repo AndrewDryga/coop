@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Merge again when your checkout has uncommitted changes.** coop fork merge now exits 3 when it refuses for that reason. The desktop app no longer marks the fork "Checks failed": it lists the uncommitted files, says when a loop runs in that checkout, and offers Merge again.
 - **Review again for a fork that changed after its review.** A fork whose branch moved since its review now has a Review again button that runs its loop; when another review cannot help, the Review page shows coop's next step instead. coop fork ls --json and coop status --json carry drift and drift_line.
 - **No stuck Quick Look processes.** The desktop app no longer starts a thumbnail for a path that is not a file, which left qlmanage running for hours.
 - **Start services shows coop up's progress.** The desktop panel streams coop up's output as it runs, including a dependency's start and its latest log lines, instead of only "Starting services…"; coop up without a terminal now prints those lines.

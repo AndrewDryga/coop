@@ -402,7 +402,7 @@ Commands use these exit codes so CI and scripts can check the result without par
 | `0` | Success. |
 | `1` | A failure, or findings, such as a secret `coop secrets find` found. Answering no to a confirmation also exits `1`, and nothing changes. `coop net blocked` exits `1` when no recorded block matches, as `grep` does. |
 | `2` | A usage error: an unknown command or flag, bad arguments, or a deletion with no terminal to confirm it in and no `--yes`. |
-| `3` | `coop loop` stopped with a task blocked on a human decision. `coop net check` found that the rules block the connection, or that new runs need approval first. `coop sessions check` found data this build would convert. `coop sessions quiescence` found queued or running work. |
+| `3` | `coop loop` stopped with a task blocked on a human decision. `coop net check` found that the rules block the connection, or that new runs need approval first. `coop sessions check` found data this build would convert. `coop sessions quiescence` found queued or running work. `coop fork merge` refused before any step because your checkout has uncommitted changes to tracked files. |
 | `4` | `coop sessions check` only: this build can't use the session data. |
 | `130` | Ctrl-C stopped the command: `coop loop` before its final verdict, a launch such as `coop run` before its box started or while its input was redirected, or `coop login` at any point. A closed terminal stops `coop login` with `129`. |
 

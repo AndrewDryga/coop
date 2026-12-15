@@ -1523,15 +1523,17 @@ fn block(title: &str, count: Option<String>, body: Div) -> Div {
 
 /// A fork's standing as this window knows it: `coop fork ls`, and whether a
 /// person asked its agent for changes it has not answered.
-fn standing_of(shell: &Shell, project: &str, f: &Fork) -> &'static str {
+pub(crate) fn standing_of(shell: &Shell, project: &str, f: &Fork) -> &'static str {
     if f.running || !matches!(f.state.as_str(), "idle" | "ready") || !f.error.is_empty() {
         return f.standing();
     }
     if shell.asked.get(&(project.to_string(), f.name.clone())).is_some_and(|a| !a.answered) {
         return "Changes requested";
     }
-    // The last checks failed, and the fork is still what they ran on.
+    // The last checks failed, and the fork is still what they ran on. A merge refused for the
+    // person's checkout ran nothing on the fork.
     match run_read(shell, project, f) {
+        Some(run) if run.refused => f.standing(),
         Some(run) if !run.stale && (run.read.gate == StepState::Failed || run.read.rebase == StepState::Failed) => "Checks failed",
         _ => f.standing(),
     }
@@ -1730,6 +1732,14 @@ struct RunRead {
     read: Arc<CheckRead>,
     exit: Option<i32>,
     stale: bool,
+    /// A merge coop refused before any step, because the person's checkout has uncommitted
+    /// changes. Nothing ran, so nothing about the fork failed.
+    refused: bool,
+}
+
+/// Whether an op is a merge coop refused for the person's checkout, not for the fork.
+fn refused_for_checkout(op: &Op, exit: Option<i32>) -> bool {
+    op.kind == OpKind::Merge && exit == Some(MERGE_CHECKOUT_CHANGED)
 }
 
 // Coop records full commit IDs. A review can display an abbreviated one.
@@ -1773,6 +1783,7 @@ fn run_read(shell: &Shell, project: &str, f: &Fork) -> Option<RunRead> {
         read: state.read(),
         exit: state.exit,
         stale: state.exit.is_some() && checks_changed(f, &head, Some(&op)),
+        refused: refused_for_checkout(&op, state.exit),
     })
 }
 
@@ -1855,7 +1866,15 @@ fn fork_unread(project: &Project, f: &Fork, why: &str, cx: &mut Context<Shell>) 
     )
 }
 
-fn checks_tab(shell: &Shell, project: &Project, f: &Fork, review: Option<&ForkReview>, into: &str, cx: &mut Context<Shell>) -> Div {
+fn checks_tab(
+    shell: &Shell,
+    project: &Project,
+    f: &Fork,
+    review: Option<&ForkReview>,
+    into: &str,
+    looping: bool,
+    cx: &mut Context<Shell>,
+) -> Div {
     // Asked before the run's state is held below: asking takes the same lock.
     let op_running = shell.op_running();
     let head = review.and_then(|r| r.commits.first()).map(|c| c.0.as_str()).unwrap_or_default();
@@ -1870,6 +1889,9 @@ fn checks_tab(shell: &Shell, project: &Project, f: &Fork, review: Option<&ForkRe
     };
     let merge = run.as_ref().is_some_and(|op| op.kind == OpKind::Merge);
     let stale = (run.is_none() || exit.is_some()) && checks_changed(f, head, run.as_deref());
+    // A merge coop refused for the checkout: nothing ran, and these files are why.
+    let refused = run.as_ref().is_some_and(|op| refused_for_checkout(op, exit));
+    let uncommitted: &[String] = guard.as_ref().map(|state| state.checkout.as_slice()).unwrap_or_default();
 
     // The project's checks, one row each: as this window's run read them, else as the fork's last
     // review or merge left them, else as coop lists them for a merge. A check the run has not
@@ -1910,8 +1932,13 @@ fn checks_tab(shell: &Shell, project: &Project, f: &Fork, review: Option<&ForkRe
         StepState::Attention => String::new(),
     };
     // A last run that reached the checks had rebased cleanly.
-    let rebase = if last.is_some() { StepState::Passed } else { read.rebase };
+    let rebase = match last {
+        Some(_) => StepState::Passed,
+        None if refused => StepState::NotRun,
+        None => read.rebase,
+    };
     let rebase_says = match rebase {
+        StepState::NotRun if refused => "Did not run, because your checkout has uncommitted changes.".to_string(),
         StepState::Passed if last.is_some() => format!("The fork's commits applied on {into} with no conflict when the checks last ran."),
         StepState::NotRun => format!("Not run yet. Run checks rebases a temporary copy of the fork onto {into}."),
         StepState::Running => "Rebasing a temporary copy".to_string(),
@@ -2171,12 +2198,52 @@ fn checks_tab(shell: &Shell, project: &Project, f: &Fork, review: Option<&ForkRe
                 console(shell, cx, "check-log", &scroll, shown.into_iter(), count, source(&picked)).into_any_element()
             })
     };
+    // Why a refused merge stopped, in the person's checkout, and what is uncommitted there.
+    const LISTED: usize = 8;
+    let checkout = refused.then(|| {
+        let more = uncommitted.len().saturating_sub(LISTED);
+        div()
+            .id("merge-checkout")
+            .flex_none()
+            .mx(px(20.))
+            .mb(px(12.))
+            .p(px(12.))
+            .flex()
+            .gap(px(10.))
+            .rounded(px(10.))
+            .bg(alpha(theme::amber(), 0.08))
+            .border_1()
+            .border_color(alpha(theme::amber(), 0.4))
+            .child(div().mt(px(2.)).flex_none().child(icon("alert", 14., theme::warning())))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Your checkout has uncommitted changes"))
+                    .child(div().text_size(px(12.5)).text_color(theme::body()).child(format!(
+                        "coop merges only into a clean checkout, so nothing ran. Commit or stash the changes in {}, then merge again.",
+                        project.name
+                    )))
+                    .children(uncommitted.iter().take(LISTED).map(|path| mono(path.clone()).text_size(px(12.)).text_color(theme::body())))
+                    .when(more > 0, |d| d.child(div().text_size(px(12.)).text_color(theme::muted()).child(format!("and {more} more"))))
+                    .when(looping, |d| {
+                        d.child(div().text_size(px(12.5)).text_color(theme::warning()).child(concat!(
+                            "A loop is running in this checkout, so these changes can be its work in progress. ",
+                            "Let it finish before you commit or stash them."
+                        )))
+                    }),
+            )
+    });
     div()
         .flex_1()
         .min_h_0()
         .flex()
         .flex_col()
         .child(div().flex_none().px(px(20.)).pb(px(10.)).text_size(px(12.5)).child(lead))
+        .children(checkout)
         .child(steps)
         .child(output)
 }
@@ -2514,6 +2581,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     };
     let (name_a, project_a) = (f.name.clone(), project.name.clone());
     let broken = matches!(standing_of(shell, &project.name, f), "Failed" | "Checks failed");
+    // coop refused the last merge for the person's checkout: once it is clean, the same merge goes.
+    let refused = run_read(shell, &project.name, f).is_some_and(|r| r.refused && !r.stale);
+    let merge_label = if refused { "Merge again" } else { "Merge" };
 
     let actions = div()
         .flex()
@@ -2574,8 +2644,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         })
         .when(!broken, |d| {
             d.child(match held("merge") {
-                Some(why) => idle_button("fork-merge", "Merge", why).into_any_element(),
-                None if checked => button("fork-merge", "Merge", true)
+                Some(why) => idle_button("fork-merge", merge_label, why).into_any_element(),
+                None if checked || refused => button("fork-merge", merge_label, true)
+                    .when(refused, |d| d.tooltip(tip("Asks once more, then merges. Commit or stash the changes in your checkout first.")))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.confirm_discard = false;
                         this.confirm_merge = true;
@@ -2782,7 +2853,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     let ran = run_read(shell, &project.name, f);
     let check_mark = match &ran {
         Some(r) if r.exit.is_none() => Mark::Busy,
-        Some(r) if r.stale => Mark::Dot(theme::warning()),
+        Some(r) if r.stale || r.refused => Mark::Dot(theme::warning()),
         Some(r) if r.read.gate == StepState::Failed || r.read.rebase == StepState::Failed => Mark::Dot(theme::danger()),
         // With no run from this window, the fork's last review or merge tells.
         None if checks_changed(f, &head, None) => Mark::Dot(theme::warning()),
@@ -2809,6 +2880,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         cx,
     );
     let _ = mine;
+    // A loop in the project's own checkout, whose uncommitted work can be what stops a merge.
+    let looping = w.runs.iter().any(|r| r.project == project.name && r.kind == RunKind::Loop);
 
     // A file of an ordinary fork opens from the fork's folder. An isolated
     // fork's editor gets a private copy from coop, so only the whole fork opens.
@@ -2821,7 +2894,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     let body = match (shell.tab, &review) {
         (Tab::Activity, _) => fork_activity(shell, w, project, f, asked, cx),
         (Tab::Output, _) => fork_output(shell, w, project, f, cx),
-        (Tab::Checks, r) => checks_tab(shell, project, f, r.as_deref(), &into, cx),
+        (Tab::Checks, r) => checks_tab(shell, project, f, r.as_deref(), &into, looping, cx),
         (_, None) => blank("Reading the fork…", ""),
         (_, Some(r)) if !r.failed.is_empty() => fork_unread(project, f, &r.failed, cx),
         (Tab::Files, Some(r)) => well().child(review_bar(shell, w, cx)).child(diff_list(

@@ -9092,6 +9092,12 @@ impl Shell {
                         }
                     }
                 }
+                // coop refused the merge for the person's checkout: list what is uncommitted there.
+                if kind == OpKind::Merge && exit == MERGE_CHECKOUT_CHANGED {
+                    let dir = steps.first().map(|s| s.dir.as_str()).unwrap_or_default();
+                    let listed = crate::git::read(dir, &["status", "--porcelain=v1", "-z", "--untracked-files=no"]);
+                    op.state.lock().unwrap_or_else(|e| e.into_inner()).checkout = porcelain_paths(&listed.unwrap_or_default());
+                }
                 shared.poke.store(true, Ordering::Relaxed);
                 op.end(exit);
             });
@@ -9124,6 +9130,9 @@ impl Shell {
                     self.tab = Tab::Summary;
                 }
                 self.say(format!("Merged {}. Its commits are on the branch.", op.target), cx);
+            }
+            (OpKind::Merge, MERGE_CHECKOUT_CHANGED) => {
+                self.warn("coop did not merge it: your checkout has uncommitted changes. The Checks tab lists them.", cx)
             }
             (OpKind::Merge, _) => self.warn("coop did not merge it. The output says why.", cx),
             (OpKind::Sign, 0) => self.say("Signed.", cx),

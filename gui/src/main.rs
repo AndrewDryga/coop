@@ -1255,6 +1255,17 @@ fn main() {
                                     }
                                 });
                             }
+                            // "merge-dirty=<project>/<fork>:<exit>": a merge of that fork that coop
+                            // refused, with that exit code, because the checkout has uncommitted changes.
+                            ("merge-dirty", at) => {
+                                let (at, exit) = at.split_once(':').unwrap_or((at, "3"));
+                                let (project, fork) = at.split_once('/').unwrap_or((at, ""));
+                                let op = {
+                                    let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                                    demo::refused_merge(&world, project, fork, exit.parse().unwrap_or(3))
+                                };
+                                shell.check_runs.insert((true, project.to_string(), fork.to_string()), std::sync::Arc::new(op));
+                            }
                             // "host=<project>:build|approve|continue": the project's first todo
                             // task waits for the host, with that step still to do.
                             ("host", at) => {
@@ -5704,6 +5715,35 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         "a conflicting fork's hold names the rebase, and an isolated fork's does not",
         conflict.merge_hold().is_some_and(|why| why.contains("Rebase the fork"))
             && isolated.merge_hold().is_some_and(|why| !why.contains("Rebase")),
+    );
+    // A merge coop refused for the person's uncommitted checkout (exit 3) leaves the fork as it was,
+    // not "Checks failed" with only Restart loop; any other failed merge still reads as one.
+    let after_merge = |cx: &mut gpui::AsyncApp, exit: i32| {
+        window
+            .update(cx, |s, _, _| {
+                // A fork of its own: the self-test merged the simulated ones by now.
+                let f = model::Fork { name: "dirty-checkout".into(), state: "ready".into(), candidate: true, ..Default::default() };
+                let op = {
+                    let shared = s.demo.clone();
+                    let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+                    demo::refused_merge(&world, "atlas-api", &f.name, exit)
+                };
+                let key = (true, "atlas-api".to_string(), f.name.clone());
+                let kept = s.check_runs.insert(key.clone(), std::sync::Arc::new(op));
+                let standing = views::review::standing_of(s, "atlas-api", &f);
+                match kept {
+                    Some(op) => s.check_runs.insert(key, op),
+                    None => s.check_runs.remove(&key),
+                };
+                Some(standing)
+            })
+            .ok()
+            .flatten()
+    };
+    let (dirty, other) = (after_merge(cx, model::MERGE_CHECKOUT_CHANGED), after_merge(cx, 1));
+    check(
+        "a merge refused for an uncommitted checkout is not a checks failure, and another failed merge is",
+        dirty.is_some_and(|s| s != "Checks failed") && other == Some("Checks failed"),
     );
     // The question before a fork starts covers the window, and Escape closes it with no start.
     stage(cx, "ready");
