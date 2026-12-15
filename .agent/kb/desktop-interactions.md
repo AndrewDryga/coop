@@ -412,12 +412,22 @@ names tiles by their place in one task, so cards without an id gave the next car
 ids: a press lit up the tile below and the click never arrived. Any list that repeats a component
 with indexed ids needs an id on each repeat.
 
+Agents name a view folder's pictures loosely: `after.png` beside `before.png`, a before named more
+fully than its result (`approval-fork/before-console.png` with `after.png`), more states as
+`after-<word>.png`. `shot_place` reads one path, so `shot_places` reads each folder's pictures
+together: `after.png` is the folder's first result, and when the folder's own view lacks a before
+(or its results) and exactly one other view there has only that side, it joins the folder's view.
+Both sides are read across the task, so a view that has its pair elsewhere (a flat
+`after-console.png`) stays whole. Two candidates are left apart, not guessed. `shot_views` and the
+viewer's Compare both use it, and `shot_views` puts each folder's views that have a before first.
+
 The bottom bar decides which tabs fold from its middle part's width in the previous frame,
 `Shell::strip_w`. A canvas measures it and refreshes the window when it changes, so the first
 frame shows every tab and the next one folds. The "+N more" sits inside the measured part, which
 has `flex_1`, so its own width does not feed back into the measurement.
 
 ## Changelog
+- 2026-12-15 — `shot_places`: a view folder's loosely named before and after read as one view.
 - 2026-12-15 — each Screens card's id, and why repeated components need one.
 - 2026-12-14 — the Screens view's visit set, a header that opens its task, viewer comments to the Super agent.
 - 2026-12-14 — areas keep their measured size and shaped lines, and paint only the lines in view.

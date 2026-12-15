@@ -199,7 +199,7 @@ impl Lightbox {
         // The picture this one is compared with, and whether it goes on the left: a result is
         // compared with the view before the change, or with the result before it; the picture
         // from before the change is compared with the current result.
-        let places: Vec<Option<(String, ShotStage)>> = self.shots.iter().map(|s| shot_place(s)).collect();
+        let places = shot_places(&self.shots);
         let twin = places[self.at].as_ref().and_then(|(what, stage)| {
             let same = |i: &usize| places[*i].as_ref().is_some_and(|(w, _)| w == what) && *i != self.at;
             let version = |i: usize| match places[i] {

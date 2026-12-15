@@ -3503,15 +3503,19 @@ pub enum ShotStage {
 }
 
 /// What a screenshot shows and which picture of that view it is. A view has a folder:
-/// "login/before.png", then "login/v1.png", "login/v2.png". The older flat names still read:
-/// "before-login.png" and "after-login.png" are the before picture and the first result.
+/// "login/before.png", then "login/v1.png", "login/v2.png"; "login/after.png" is its first result.
+/// The older flat names still read: "before-login.png" and "after-login.png" are the before
+/// picture and the first result. `shot_places` reads a folder's pictures together.
 pub fn shot_place(path: &str) -> Option<(String, ShotStage)> {
     let mut parts = path.rsplit('/');
     let name = parts.next()?;
     let stem = name.rsplit_once('.').map(|(s, _)| s).unwrap_or(name).to_lowercase();
-    if let Some(what) = parts.next().filter(|f| *f != "screenshots" && !f.is_empty()) {
+    if let Some(what) = shot_folder(path) {
         if stem == "before" {
             return Some((what.to_string(), ShotStage::Before));
+        }
+        if stem == "after" {
+            return Some((what.to_string(), ShotStage::Version(1)));
         }
         if let Some(n) = stem.strip_prefix('v').and_then(|n| n.parse::<u32>().ok()) {
             return Some((what.to_string(), ShotStage::Version(n)));
@@ -3528,6 +3532,51 @@ pub fn shot_place(path: &str) -> Option<(String, ShotStage)> {
         }
     }
     None
+}
+
+/// The folder a screenshot is in, unless that is `screenshots/` itself: a view's folder.
+fn shot_folder(path: &str) -> Option<&str> {
+    path.rsplit('/').nth(1).filter(|f| *f != "screenshots" && !f.is_empty())
+}
+
+/// Each screenshot's place, read with the others in its folder. Agents name one picture of a
+/// pair more fully than the other ("approval/before-console.png" beside "approval/after.png"):
+/// when the folder's own view has results and no before, and just one other view in the folder
+/// has only a before, that before is the folder's. Both are read across the task, so a view with a
+/// pair elsewhere stays as it is. The reverse holds too.
+pub fn shot_places(shots: &[String]) -> Vec<Option<(String, ShotStage)>> {
+    let mut places: Vec<Option<(String, ShotStage)>> = shots.iter().map(|s| shot_place(s)).collect();
+    // Whether a view has a before and whether it has results, across the task.
+    let sides = |what: &str, places: &[Option<(String, ShotStage)>]| {
+        places.iter().flatten().filter(|p| p.0 == what).fold((false, false), |(before, after), p| match p.1 {
+            ShotStage::Before => (true, after),
+            ShotStage::Version(_) => (before, true),
+        })
+    };
+    let mut folders: Vec<&str> = shots.iter().filter_map(|s| shot_folder(s)).collect();
+    folders.sort_unstable();
+    folders.dedup();
+    for folder in folders {
+        let lacks_before = match sides(folder, &places) {
+            (false, true) => true,
+            (true, false) => false,
+            _ => continue,
+        };
+        let here = |i: usize| shot_folder(&shots[i]) == Some(folder);
+        let mut names: Vec<String> =
+            (0..shots.len()).filter(|i| here(*i)).filter_map(|i| places[i].as_ref().map(|p| p.0.clone())).collect();
+        names.sort_unstable();
+        names.dedup();
+        names.retain(|what| what != folder && sides(what, &places) == (lacks_before, !lacks_before));
+        if let [what] = &names[..] {
+            for i in (0..shots.len()).filter(|i| here(*i)) {
+                if let Some(place) = places[i].as_mut().filter(|p| p.0 == *what) {
+                    place.0 = folder.to_string();
+                }
+            }
+        }
+    }
+    places
 }
 
 /// The word for a screenshot's place: "Before", "v2", or "After" for an older flat name.
@@ -3627,6 +3676,60 @@ fn a_tasks_shown_pictures_are_each_views_first_and_last_and_the_loose_ones() {
 }
 
 #[test]
+fn a_view_folders_before_and_after_are_one_view_however_the_agent_named_them() {
+    let views = |names: &[&str]| {
+        let shots: Vec<String> = names.iter().map(|s| format!("/t/screenshots/{s}")).collect();
+        let (views, alone) = shot_views(&shots);
+        let short = |p: &String| p.trim_start_matches("/t/screenshots/").to_string();
+        let views: Vec<(String, Option<String>, Vec<String>)> =
+            views.iter().map(|v| (v.what.clone(), v.before.as_ref().map(short), v.versions.iter().map(short).collect())).collect();
+        (views, alone.iter().map(short).collect::<Vec<_>>())
+    };
+    let view = |what: &str, before: Option<&str>, versions: &[&str]| {
+        (what.to_string(), before.map(str::to_string), versions.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    };
+    // The folder's after.png is its result, and a before named more fully pairs with it.
+    assert_eq!(
+        views(&["fork/after.png", "fork/before-console.png"]),
+        (vec![view("fork", Some("fork/before-console.png"), &["fork/after.png"])], vec![])
+    );
+    // Each folder keeps its own after.png.
+    assert_eq!(
+        views(&["a/before.png", "a/after.png", "b/before.png", "b/after.png"]).0,
+        vec![view("a", Some("a/before.png"), &["a/after.png"]), view("b", Some("b/before.png"), &["b/after.png"])]
+    );
+    // Beside a full pair, another named result is a view of its own, after the pair.
+    assert_eq!(
+        views(&["rules/after-needs-you.png", "rules/after.png", "rules/before.png"]).0,
+        vec![view("rules", Some("rules/before.png"), &["rules/after.png"]), view("needs-you", None, &["rules/after-needs-you.png"])]
+    );
+    // The reverse: a folder with only its before takes the one view there that has only results.
+    assert_eq!(views(&["menu/before.png", "menu/after-open.png"]).0, vec![view("menu", Some("menu/before.png"), &["menu/after-open.png"])]);
+    // Two befores could each be the pair: none is guessed.
+    assert_eq!(
+        views(&["f/after.png", "f/before-x.png", "f/before-y.png"]).0,
+        vec![view("x", Some("f/before-x.png"), &[]), view("y", Some("f/before-y.png"), &[]), view("f", None, &["f/after.png"])]
+    );
+    // A view named outside the folder too is not taken: nothing is lost or moved off its pair.
+    assert_eq!(
+        views(&["before-fork.png", "fork/after.png", "fork/before-console.png"]).0,
+        vec![view("fork", Some("before-fork.png"), &["fork/after.png"]), view("console", Some("fork/before-console.png"), &[])]
+    );
+    assert_eq!(
+        views(&["after-console.png", "fork/after.png", "fork/before-console.png"]).0,
+        vec![view("console", Some("fork/before-console.png"), &["after-console.png"]), view("fork", None, &["fork/after.png"])]
+    );
+    // A folder's extra results stay with its folder, after its pair.
+    let order = views(&["a/after-x.png", "a/after.png", "a/before.png", "b/after.png", "b/before.png"]).0;
+    assert_eq!(order.iter().map(|v| v.0.as_str()).collect::<Vec<_>>(), ["a", "x", "b"]);
+    // Flat names read as before.
+    assert_eq!(
+        views(&["before-login.png", "after-login.png", "wide.png"]),
+        (vec![view("login", Some("before-login.png"), &["after-login.png"])], vec!["wide.png".to_string()])
+    );
+}
+
+#[test]
 fn an_opened_picture_stays_opened_across_a_move_and_is_new_once_drawn_again() {
     let root = std::env::temp_dir().join(format!("coop-gui-seen-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -3662,13 +3765,16 @@ fn an_opened_picture_stays_opened_across_a_move_and_is_new_once_drawn_again() {
 pub fn shot_views(shots: &[String]) -> (Vec<ShotView>, Vec<String>) {
     let (mut views, mut alone): (Vec<ShotView>, Vec<String>) = (Vec::new(), Vec::new());
     let mut numbered: Vec<(usize, u32, String)> = Vec::new();
-    for shot in shots {
-        let Some((what, stage)) = shot_place(shot) else {
+    // The folder each view was first seen in.
+    let mut homes: Vec<Option<&str>> = Vec::new();
+    for (shot, place) in shots.iter().zip(shot_places(shots)) {
+        let Some((what, stage)) = place else {
             alone.push(shot.clone());
             continue;
         };
         let at = views.iter().position(|v| v.what == what).unwrap_or_else(|| {
             views.push(ShotView { what, ..Default::default() });
+            homes.push(shot_folder(shot));
             views.len() - 1
         });
         match stage {
@@ -3680,7 +3786,12 @@ pub fn shot_views(shots: &[String]) -> (Vec<ShotView>, Vec<String>) {
     for (at, _, shot) in numbered {
         views[at].versions.push(shot);
     }
-    (views, alone)
+    // In each folder a before and its result lead: files list "after-keys.png" ahead of "before.png".
+    let keys: Vec<(usize, bool)> =
+        homes.iter().zip(&views).map(|(home, v)| (homes.iter().position(|h| h == home).unwrap_or(0), v.before.is_none())).collect();
+    let mut keyed: Vec<(ShotView, (usize, bool))> = views.into_iter().zip(keys).collect();
+    keyed.sort_by_key(|(_, key)| *key);
+    (keyed.into_iter().map(|(view, _)| view).collect(), alone)
 }
 
 /// The files under an artifacts/ folder, three folders deep at most and eighty at most. Links
