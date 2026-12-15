@@ -15,10 +15,12 @@ Under load one self-test step and its two draws can take seconds. A check waits 
 `draw_until` for what the window shows (a field's `drawn()` bounds and text, say) instead of a
 fixed timer. Time-based app rules run on the wall clock too: a held wheel gesture ends after 3 s
 without an event (`WHEEL_HELD` in `ui.rs`), so events whose meaning depends on arriving together
-go in one `send`. A hover waits for its target to be drawn in view (the timeline builds only the
-rows near its view) and then for the tooltip's card; the pointer leaves one mark before the next,
-as going straight from an open card to another mark left the second card unopened under load. A
-simulated toast can cover fixed click points, so a check that clicks there clears it first.
+go in one `send`. A hover uses `point_until`: what it points at moves while the window runs (the
+throughput chart scrolls with the clock, the simulation moves timeline rows, and the timeline builds
+only the rows near its view), so the pointer comes from blank space and then follows the target's
+place each frame until its card shows. Going straight from an open card to another mark left the
+second card unopened under load. A simulated toast can cover fixed click points, so a check that
+clicks there clears it first.
 
 GPUI pairs press and release for a focusable Div with a click handler. The
 `action` helper supplies its tab stop and visible focus. A key-down event alone
@@ -331,6 +333,7 @@ has `flex_1`, so its own width does not feed back into the measurement.
 - 2026-12-14 — opened screenshots: the seen store and its key, the Screens group, its thumbnails, and the Super agent's `screens` offer.
 - 2026-12-14 — the Super agent brief is written on the message's thread, skips unchanged conversations; the attachment sweep reads one file at a time.
 - 2026-12-14 — the drawer's "+N more" needs row, and the `needs=` and `wheel=` shot hooks.
+- 2026-12-14 — self-test hovers follow their target with `point_until` (the throughput chart, timeline marks).
 - 2026-12-14 — self-test waits: `draw_until`, `TextInput::drawn`, the wheel at a list's end, timeline hovers, toasts.
 - 2026-12-14 — the open task's parsed documents are kept until their text changes.
 - 2026-12-14 — the Tasks board's cached lists and the columns built only near the view.

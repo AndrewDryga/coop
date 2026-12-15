@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **The desktop self-test points at moving marks until their card opens.** Its chart and Timeline hover checks follow a mark that moves with the clock, so they no longer fail on a busy computer.
 - **Git commands Coop prints for a fork can no longer run the fork's transport programs.** A shallow fork's refusal now tells you to run `git fetch --unshallow` in your checkout and start a new fork, naming your checkout's path when you run `coop loop` inside the fork, and it says the old fork's commits stay there to copy. It no longer prints a fetch inside the fork. Every Git command Coop prints for a fork also refuses all network transports, so a fork its agent turned into a partial clone cannot start a hidden fetch that runs a program from the fork's config.
 - **No more silent cuts on desktop tiles and links.** Tiles show a +N mark for what they leave out, Overview's links say how many there are, refused approval output scrolls, and the screenshot viewer always marks the current change.
 - **The Usage left tile stays readable with many accounts.** Past eleven accounts it draws the fullest nine and counts the rest.
