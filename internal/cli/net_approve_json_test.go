@@ -1,11 +1,8 @@
 package cli
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"maps"
-	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,7 +14,6 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/networkstate"
-	"golang.org/x/crypto/ssh/agent"
 )
 
 // approveJSONRun is coop approve --json: the document, and what it printed on stderr.
@@ -544,30 +540,6 @@ func TestApproveDocumentCarriesEveryApprovalField(t *testing.T) {
 	}
 }
 
-// A new box.ssh host's keys are read from the server only after the yes, so no digest covers them:
-// --json says a terminal is needed, and --yes refuses that review and saves nothing.
-func TestApproveYesRefusesSSHQuestionsAfterTheYes(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", "")
-	a, repo := servicesProject(t, "box:\n  ssh:\n    - host: git.example.com\n      key: "+testSSHKeyA.Fingerprint+"\n", "")
-	before := directoryListing(t, networkRoot(t), repo)
-	doc, _ := approveJSONRun(t, a)
-	const want = "coop approve reads the host keys of git.example.com:22 from the server after the yes and asks you to trust them."
-	if !doc.Pending || doc.NeedsTerminal != want || !validApproveDigest(doc.Digest) || len(doc.Approve.SSH) != 0 {
-		t.Fatalf("document %+v", doc)
-	}
-	code, out, err := approveYes(t, a, doc.Digest)
-	if code != 1 || err == nil || out != "" {
-		t.Fatalf("code=%d err=%v out=%s", code, err, out)
-	}
-	if block := usageBlock(t, err); !strings.Contains(block, "This review needs a terminal, so nothing was approved") ||
-		!strings.Contains(block, want) || !strings.Contains(block, "coop approve") {
-		t.Fatalf("refusal:\n%s", block)
-	}
-	if after := directoryListing(t, networkRoot(t), repo); after != before {
-		t.Fatalf("a refused --yes wrote something:\n%s\nwas\n%s", after, before)
-	}
-}
-
 // A box.ssh host with no client key asks nothing after the yes: it stays out of the approval, as at a
 // terminal, and --json and the closing line both name it.
 func TestApproveYesLeavesOutAnSSHHostWithNoKey(t *testing.T) {
@@ -753,76 +725,17 @@ func TestApproveYesSavesOnlyTheReviewBeforeTheServiceRulesOffer(t *testing.T) {
 	}
 }
 
-// An approved client key the SSH agent no longer holds, with one other key in the agent, is a question
-// the terminal asks after the yes: --yes refuses it and saves nothing.
-func TestApproveYesRefusesAClientKeyToReplace(t *testing.T) {
-	sockDir, err := os.MkdirTemp("/tmp", "coop-approve-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
-	keyring := agent.NewKeyring()
-	_, held, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := keyring.Add(agent.AddedKey{PrivateKey: held, Comment: "new-laptop"}); err != nil {
-		t.Fatal(err)
-	}
-	listener, err := net.Listen("unix", filepath.Join(sockDir, "agent.sock"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = listener.Close() })
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			go func() { _ = agent.ServeAgent(keyring, conn); _ = conn.Close() }()
-		}
-	}()
-	t.Setenv("SSH_AUTH_SOCK", listener.Addr().String())
-
-	a, repo := servicesProject(t, "box:\n  ssh:\n    - host: git.example.com\n", "")
-	store, err := networkstate.Open(networkRoot(t), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	gone := []networkstate.SSHGrant{{Host: "git.example.com", Port: 22, UseKey: testSSHKeyA.Fingerprint,
-		HostKeys: []string{networkstate.HostKeyLine(newHostKey(t))}}}
-	review, err := store.ReviewApproval(repo, egress.Filtered, nil, nil, nil, nil, gone)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Approve(t.Context(), repo, egress.Filtered, nil, nil, nil, nil, gone, review.Digest); err != nil {
-		t.Fatal(err)
-	}
-	before := directoryListing(t, networkRoot(t), repo)
-	doc, _ := approveJSONRun(t, a)
-	const want = "coop approve asks whether SSH to git.example.com:22 should use the one key your SSH agent holds now."
-	if !doc.Pending || doc.NeedsTerminal != want {
-		t.Fatalf("document %+v", doc)
-	}
-	if code, _, err := approveYes(t, a, doc.Digest); code != 1 || err == nil || !strings.Contains(usageBlock(t, err), want) {
-		t.Fatalf("code=%d err=%v", code, err)
-	}
-	if after := directoryListing(t, networkRoot(t), repo); after != before {
-		t.Fatalf("a refused --yes wrote something:\n%s\nwas\n%s", after, before)
-	}
-}
-
 func TestApproveCompletionOffersTheProgramPath(t *testing.T) {
 	a := &app{cfg: &config.Config{}}
-	for _, flag := range []string{"--case-exposure", "--json", "--digest", "--yes"} {
+	for _, flag := range approveOptions {
 		if !slices.Contains(a.completionCandidates([]string{"approve"}), flag) ||
 			!slices.Contains(a.completionCandidates([]string{"approve", "--case-exposure"}), flag) {
 			t.Errorf("no %s after coop approve", flag)
 		}
 	}
-	if got := a.completionCandidates([]string{"approve", "--digest"}); len(got) != 0 {
-		t.Errorf("offered %q for the digest itself", got)
+	for _, flag := range approveValueOptions {
+		if got := a.completionCandidates([]string{"approve", flag}); len(got) != 0 {
+			t.Errorf("offered %q for the value of %s", got, flag)
+		}
 	}
 }

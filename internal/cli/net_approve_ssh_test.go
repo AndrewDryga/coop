@@ -196,6 +196,23 @@ func TestApproveSSHNoToTrustApprovesEverythingElse(t *testing.T) {
 	}
 }
 
+// A no to the general question pins nothing and asks about no changed key, as before the questions
+// were shared with coop approve --yes.
+func TestApproveSSHNoToTrustAsksAboutNoChangedKey(t *testing.T) {
+	old := newHostKey(t)
+	f := newSSHFlow(t, box.SSHPlan{Entries: []box.SSHPlanEntry{newEntry("a.example.com", 22, testSSHKeyA), newEntry("b.example.com", 22, testSSHKeyA)}},
+		[]string{knownhosts.Line([]string{"b.example.com"}, old)})
+	f.servers["a.example.com"] = []ssh.PublicKey{newHostKey(t)}
+	f.servers["b.example.com"] = []ssh.PublicKey{newHostKey(t)}
+	f.answers["Pin the key"] = true
+	if _, err := f.run(true); err != nil || f.review.committed != 1 || len(f.used) != 0 {
+		t.Fatalf("err %v, committed %d, used %+v", err, f.review.committed, f.used)
+	}
+	if !slices.Equal(f.asked, []string{sshTrustPrompt}) || len(f.step.unsettled) != 2 {
+		t.Fatalf("asked %q, unsettled %+v", f.asked, f.step.unsettled)
+	}
+}
+
 // A key that differs from the person's own known_hosts is red, never covered by the general yes,
 // and pinned only on its own yes.
 func TestApproveSSHConflictNeedsItsOwnYes(t *testing.T) {

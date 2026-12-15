@@ -157,7 +157,7 @@ func TestApproveDigestLeavesOutDependenciesWithNoneWaiting(t *testing.T) {
 // JSON cannot carry a location that is not valid UTF-8 exactly, so only a terminal answers it.
 func TestApproveUsesLocationThatIsNotUTF8NeedsATerminal(t *testing.T) {
 	doc := approveReviewJSON{Project: "/p", Uses: []approveUseJSON{{Name: "api", Location: "/src/\xffapi"}}, Pending: true}
-	sealApproveReview(&doc, nil)
+	sealApproveReview(&doc)
 	if !strings.Contains(doc.NeedsTerminal, "not valid UTF-8") {
 		t.Errorf("needs_terminal %q", doc.NeedsTerminal)
 	}

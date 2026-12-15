@@ -2696,6 +2696,29 @@ pub fn fork_approval_json(w: &World, project: &str, fork: &str) -> Option<serde_
     }))
 }
 
+/// What `coop approve --json` would print when the project's box.ssh lists a new deploy host: coop
+/// reads its server's host keys only after the yes.
+pub fn ssh_approval_json(w: &World, project: &str) -> serde_json::Value {
+    use serde_json::json;
+    let mut doc = network_approval_json(w, project)
+        .filter(|d| d.get("approve").is_some())
+        .unwrap_or_else(|| json!({"version": 2, "project": project, "pending": true, "approve": {"mode": "filtered", "rules": []}}));
+    doc["why"] = "SSH servers changed since your last approval.".into();
+    doc["ssh_after_yes"] = json!([{"host": "deploy.ledger.example", "port": 22, "user": "deploy", "changed": true,
+        "use_key": "SHA256:u1YqY0h8m3GxWb2c7RkPq9sLd4ZtVf6HnJe1oAiUwXy",
+        "use_key_display": "ED25519 SHA256:u1YqY0h8m3GxWb2c7RkPq9sLd4ZtVf6HnJe1oAiUwXy  ~/.ssh/id_ed25519", "read_host_keys": true}]);
+    doc["digest"] = "a07c3e9d5b21".into();
+    doc
+}
+
+/// The host keys the deploy host's server offers after the yes, new to known_hosts.
+pub fn ssh_host_keys_json(project: &str) -> serde_json::Value {
+    serde_json::json!({"version": 2, "project": project, "review": "a07c3e9d5b21", "digest": "e4b1907fc2d8", "hosts": [
+        {"host": "deploy.ledger.example", "port": 22, "keys": [
+            {"type": "ED25519", "fingerprint": "SHA256:3vKcQ2fN8tWm1bLx9yR4pZ7hD0sJ6gE5aUoTiCkVnMq", "known": "new"},
+            {"type": "ECDSA", "fingerprint": "SHA256:Xq7Lm2Pd9Rf4Ts8Wb1Nc6Vh3Kj5Gy0ZaQe2UoIiYtEr", "known": "new"}]}]})
+}
+
 fn network_approval_json(w: &World, project: &str) -> Option<serde_json::Value> {
     use serde_json::json;
     let policy = w.project(project).and_then(|p| p.policy.as_ref())?;

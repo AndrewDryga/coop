@@ -8933,6 +8933,15 @@ impl Shell {
         cx.notify();
     }
 
+    /// A press of an answer button. The next question appears where the buttons were, so the second
+    /// click of a double-click is no answer: it would say yes to a question nobody read, such as
+    /// pinning a host key that differs from known_hosts.
+    pub fn answer_approval_click(&mut self, click: &gpui::ClickEvent, yes: bool, cx: &mut Context<Self>) {
+        if click.click_count() == 1 {
+            self.answer_approval(yes, cx);
+        }
+    }
+
     pub fn answer_approval(&mut self, yes: bool, cx: &mut Context<Self>) {
         if let Some(session) = &self.approve {
             session.answer(yes);

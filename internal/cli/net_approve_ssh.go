@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,7 +46,7 @@ const (
 // and their own known_hosts.
 func projectSSHApproval(review *box.ProjectNetworkApproval, ask func(string) bool) *sshApproval {
 	return &sshApproval{plan: review.SSHPlan(), grants: review.SSHGrants(), use: review.UseSSH, ask: ask,
-		scan: sshagent.ScanHostKeys, known: userKnownHosts, lookup: net.DefaultResolver.LookupHost}
+		scan: sshScanHostKeys, known: sshKnownHosts, lookup: sshLookupHost}
 }
 
 func userKnownHosts() (*sshagent.KnownHosts, error) {
@@ -138,20 +137,22 @@ func indentLines(text, pad string) string {
 	return pad + strings.ReplaceAll(text, "\n", "\n"+pad)
 }
 
+// sshAnswers is a person's answers to the box.ssh questions asked after the yes, by host address.
+type sshAnswers struct {
+	useAgentKey  map[string]bool // use the one key the SSH agent holds now
+	trust        bool            // the host keys that match known_hosts or are new to it
+	trustChanged map[string]bool // also the host keys that differ from known_hosts
+}
+
 // settle runs after the person approved the review. It offers each re-pick, then reads the host keys
 // of the hosts that need them, shows them against known_hosts and asks to trust them; a key that
 // differs from known_hosts needs its own yes. What it settles replaces the review's SSH grants.
 func (s *sshApproval) settle(ctx context.Context, out io.Writer, p ui.Palette) error {
-	byAddress := map[string]networkstate.SSHGrant{}
-	for _, grant := range s.grants {
-		byAddress[grant.Address()] = grant
-	}
-	changed := false
+	answers := sshAnswers{useAgentKey: map[string]bool{}, trustChanged: map[string]bool{}}
 	var scan []box.SSHPlanEntry
 	for _, entry := range s.plan.Entries {
 		switch {
 		case entry.KeyProblem != "":
-			s.unsettled = append(s.unsettled, sshUnsettled{entry.Request.Address(), sshNeedsKey})
 			continue
 		case entry.KeyNote != "":
 			fmt.Fprintln(out, indentLines(entry.KeyNote, ""))
@@ -159,14 +160,7 @@ func (s *sshApproval) settle(ctx context.Context, out io.Writer, p ui.Palette) e
 		if entry.Repick != nil && ctx.Err() == nil {
 			prompt := fmt.Sprintf("%s uses %s, which your SSH agent no longer holds. Use %s (%s), the one key it holds now?",
 				entry.Label(), entry.Key.Fingerprint, entry.Repick.Fingerprint, ui.SafeInline(entry.Repick.Comment))
-			if s.ask(prompt) {
-				if grant, ok := byAddress[entry.Request.Address()]; ok {
-					grant.UseKey = entry.Repick.Fingerprint
-					byAddress[entry.Request.Address()] = grant
-				}
-				entry.Key = *entry.Repick
-				changed = true
-			}
+			answers.useAgentKey[entry.Request.Address()] = s.ask(prompt)
 		}
 		if entry.NeedsHostKeys() {
 			scan = append(scan, entry)
@@ -175,18 +169,50 @@ func (s *sshApproval) settle(ctx context.Context, out io.Writer, p ui.Palette) e
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	var hosts []sshHostKeys
 	if len(scan) != 0 {
-		pinned, err := s.trustHostKeys(ctx, out, p, scan)
-		if err != nil {
+		var err error
+		if hosts, err = s.trustHostKeys(ctx, out, p, scan, &answers); err != nil {
 			return err
 		}
-		for _, entry := range scan {
-			if keys := pinned[entry.Request.Address()]; len(keys) != 0 {
-				byAddress[entry.Request.Address()] = entry.Grant(entry.Key.Fingerprint, keys)
-				changed = true
-			} else {
-				s.unsettled = append(s.unsettled, sshUnsettled{entry.Request.Address(), sshNeedsHostKey})
+	}
+	return s.apply(hosts, answers)
+}
+
+// apply settles the plan with the person's answers and the host keys read for it, and replaces the
+// review's SSH grants with the result. A host left unsettled stays out of the approval.
+func (s *sshApproval) apply(hosts []sshHostKeys, answers sshAnswers) error {
+	byAddress := map[string]networkstate.SSHGrant{}
+	for _, grant := range s.grants {
+		byAddress[grant.Address()] = grant
+	}
+	read := map[string]sshHostKeys{}
+	for _, host := range hosts {
+		read[host.entry.Request.Address()] = host
+	}
+	changed := false
+	for _, entry := range s.plan.Entries {
+		address := entry.Request.Address()
+		if entry.KeyProblem != "" {
+			s.unsettled = append(s.unsettled, sshUnsettled{address, sshNeedsKey})
+			continue
+		}
+		if entry.Repick != nil && answers.useAgentKey[address] {
+			if grant, ok := byAddress[address]; ok {
+				grant.UseKey = entry.Repick.Fingerprint
+				byAddress[address] = grant
 			}
+			entry.Key = *entry.Repick
+			changed = true
+		}
+		if !entry.NeedsHostKeys() {
+			continue
+		}
+		if keys := pinHostKeys(read[address], answers); len(keys) != 0 {
+			byAddress[address] = entry.Grant(entry.Key.Fingerprint, keys)
+			changed = true
+		} else {
+			s.unsettled = append(s.unsettled, sshUnsettled{address, sshNeedsHostKey})
 		}
 	}
 	if !changed {
@@ -203,58 +229,102 @@ func (s *sshApproval) settle(ctx context.Context, out io.Writer, p ui.Palette) e
 	return nil
 }
 
+// pinHostKeys is the keys of one server the answers trust: those that match known_hosts or are new to
+// it with the general yes, then those that differ only with their own.
+func pinHostKeys(host sshHostKeys, answers sshAnswers) []string {
+	var pinned []string
+	for _, k := range host.offered {
+		if answers.trust && (k.known.State == sshagent.KnownMatch || k.known.State == sshagent.KnownFirstUse) {
+			pinned = append(pinned, networkstate.HostKeyLine(k.key))
+		}
+	}
+	for _, k := range host.offered {
+		if answers.trustChanged[host.entry.Request.Address()] && k.known.State == sshagent.KnownDifferent {
+			pinned = append(pinned, networkstate.HostKeyLine(k.key))
+		}
+	}
+	return pinned
+}
+
 // scannedKey is one host key read from a server, and how it compares with known_hosts.
 type scannedKey struct {
 	key   ssh.PublicKey
 	known sshagent.KnownHostKey
 }
 
-// trustHostKeys reads each host's keys, prints them, and returns the keys the person trusted per
-// host. A key matching known_hosts or new to it is covered by the one general question; a key that
-// differs from known_hosts never is.
-func (s *sshApproval) trustHostKeys(ctx context.Context, out io.Writer, p ui.Palette, entries []box.SSHPlanEntry) (map[string][]string, error) {
-	known, err := s.known()
-	if err != nil {
-		fmt.Fprintf(out, "Coop could not read your %s, so it pinned no new host key: %v\n", knownHostsShown, err)
-		return nil, nil
+// sshHostKeys is what reading one server's host keys found: the keys it offered, each compared with
+// known_hosts, or why none of its keys can be trusted.
+type sshHostKeys struct {
+	entry   box.SSHPlanEntry
+	offered []scannedKey
+	problem string
+}
+
+// readHostKeys reads the host keys of each entry's server. knownErr is why known_hosts could not be
+// read; no server is then contacted, since no key could be compared with it.
+func (s *sshApproval) readHostKeys(ctx context.Context, entries []box.SSHPlanEntry) (hosts []sshHostKeys, knownErr, err error) {
+	known, knownErr := s.known()
+	if knownErr != nil {
+		return nil, knownErr, nil
 	}
-	scanned := map[string][]scannedKey{}
-	var b strings.Builder
-	fmt.Fprintf(&b, "\n%s\n", p.Bold(p.Cyan("SSH HOST KEYS")))
-	general, conflicts := false, []box.SSHPlanEntry{}
 	for _, entry := range entries {
-		address := entry.Request.Address()
-		fmt.Fprintf(&b, "  %s\n", address)
+		host := sshHostKeys{entry: entry}
 		keys, err := s.scan(ctx, entry.Request.Host, entry.Request.Port)
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if err != nil {
-			fmt.Fprintf(&b, "%s\n", p.Red("    "+ui.SafeInline(err.Error())))
+			host.problem = ui.SafeInline(err.Error())
+			hosts = append(hosts, host)
 			continue
 		}
 		var addresses []string
 		if s.lookup != nil {
 			addresses, _ = s.lookup(ctx, entry.Request.Host) // unresolvable: known_hosts is checked by name only
 		}
-		var offered []scannedKey
 		for _, key := range keys {
 			if entry.Request.HostKey != "" && ssh.FingerprintSHA256(key) != entry.Request.HostKey {
 				continue
 			}
-			offered = append(offered, scannedKey{key: key, known: checkKnown(known, entry.Request.Host, addresses, entry.Request.Port, key)})
+			host.offered = append(host.offered, scannedKey{key: key, known: checkKnown(known, entry.Request.Host, addresses, entry.Request.Port, key)})
 		}
-		if len(offered) == 0 {
-			fmt.Fprintf(&b, "%s\n", p.Red(fmt.Sprintf("    %s did not offer a host key with fingerprint %s — check host_key in %s with the server's owner",
-				address, entry.Request.HostKey, ".agent/project.yaml")))
+		if len(host.offered) == 0 {
+			host.problem = fmt.Sprintf("%s did not offer a host key with fingerprint %s — check host_key in %s with the server's owner",
+				entry.Request.Address(), entry.Request.HostKey, ".agent/project.yaml")
+		}
+		hosts = append(hosts, host)
+	}
+	return hosts, nil, nil
+}
+
+// trustHostKeys reads each host's keys, prints them, and asks which to trust. A key matching
+// known_hosts or new to it is covered by the one general question; a key that differs from
+// known_hosts never is.
+func (s *sshApproval) trustHostKeys(ctx context.Context, out io.Writer, p ui.Palette, entries []box.SSHPlanEntry, answers *sshAnswers) ([]sshHostKeys, error) {
+	hosts, knownErr, err := s.readHostKeys(ctx, entries)
+	if err != nil {
+		return nil, err
+	}
+	if knownErr != nil {
+		fmt.Fprintf(out, "Coop could not read your %s, so it pinned no new host key: %v\n", knownHostsShown, knownErr)
+		return nil, nil
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n%s\n", p.Bold(p.Cyan("SSH HOST KEYS")))
+	general, conflicts := false, []string{}
+	for _, host := range hosts {
+		address := host.entry.Request.Address()
+		fmt.Fprintf(&b, "  %s\n", address)
+		if host.problem != "" {
+			fmt.Fprintf(&b, "%s\n", p.Red("    "+host.problem))
 			continue
 		}
 		differs := false
-		common := commonKnown(offered)
+		common := commonKnown(host.offered)
 		if note := knownNote(common); note != "" {
 			fmt.Fprintf(&b, "    %s\n", note)
 		}
-		for _, k := range offered {
+		for _, k := range host.offered {
 			fmt.Fprintln(&b, scannedKeyLine(p, k, common))
 			switch k.known.State {
 			case sshagent.KnownMatch, sshagent.KnownFirstUse:
@@ -264,42 +334,29 @@ func (s *sshApproval) trustHostKeys(ctx context.Context, out io.Writer, p ui.Pal
 			}
 		}
 		if differs {
-			conflicts = append(conflicts, entry)
+			conflicts = append(conflicts, address)
 		}
-		scanned[address] = offered
 	}
 	if _, err := io.WriteString(out, b.String()); err != nil {
 		return nil, err
 	}
-	pinned := map[string][]string{}
 	if general {
-		if !s.ask(sshTrustPrompt) || ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		for address, keys := range scanned {
-			for _, k := range keys {
-				if k.known.State == sshagent.KnownMatch || k.known.State == sshagent.KnownFirstUse {
-					pinned[address] = append(pinned[address], networkstate.HostKeyLine(k.key))
-				}
-			}
+		if answers.trust = s.ask(sshTrustPrompt); !answers.trust || ctx.Err() != nil {
+			answers.trust = false
+			return hosts, ctx.Err()
 		}
 	}
-	for _, entry := range conflicts {
-		address := entry.Request.Address()
-		prompt := fmt.Sprintf("Pin the key that differs from your known_hosts for %s? Only if its owner told you it changed.", address)
-		if !s.ask(prompt) || ctx.Err() != nil {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		for _, k := range scanned[address] {
-			if k.known.State == sshagent.KnownDifferent {
-				pinned[address] = append(pinned[address], networkstate.HostKeyLine(k.key))
-			}
+	for _, address := range conflicts {
+		answers.trustChanged[address] = s.ask(sshChangedKeyPrompt(address))
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 	}
-	return pinned, nil
+	return hosts, nil
+}
+
+func sshChangedKeyPrompt(address string) string {
+	return fmt.Sprintf("Pin the key that differs from your known_hosts for %s? Only if its owner told you it changed.", address)
 }
 
 // checkKnown looks a scanned key up in known_hosts by the host name, then by each address the name

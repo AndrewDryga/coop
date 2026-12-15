@@ -1258,6 +1258,17 @@ fn main() {
                                     shell.run_coop_fix(&origin, &dir, &["coop".into(), "approve".into()], cx);
                                 }
                             }
+                            // A box.ssh host whose host keys coop reads after the yes: the review,
+                            // and with "approval-ssh-keys" the keys read after Approve, to trust.
+                            (hook @ ("approval-ssh" | "approval-ssh-keys"), project) => {
+                                shell.open_approval(project, cx);
+                                let doc = shell.shared().world.lock().ok().map(|w| demo::ssh_approval_json(&w, project));
+                                let session = approve::Session::simulated_with_keys(project, doc, Some(demo::ssh_host_keys_json(project)));
+                                if hook == "approval-ssh-keys" {
+                                    session.answer(true);
+                                }
+                                shell.approve = Some(session);
+                            }
                             // A review coop answers only at a terminal.
                             ("approval-terminal", project) => {
                                 shell.open_approval(project, cx);
@@ -2109,6 +2120,33 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     let _ = window.update(cx, |shell, _, cx| shell.answer_approval(true, cx));
     cx.background_executor().timer(Duration::from_millis(300)).await;
     check("approving a fork leaves the project's own request as it was", parent_request(cx) == before);
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_approval(cx);
+        shell.scope = Default::default();
+    });
+
+    // A box.ssh server's host keys are read after Approve and trusted in the panel, never a console.
+    let asked = window
+        .update(cx, |shell, _, cx| {
+            shell.open_approval("orbit-web", cx);
+            let doc = shell.shared().world.lock().ok().map(|w| demo::ssh_approval_json(&w, "orbit-web"));
+            shell.approve = Some(approve::Session::simulated_with_keys("orbit-web", doc, Some(demo::ssh_host_keys_json("orbit-web"))));
+            let consoles = shell.consoles.len();
+            shell.answer_approval(true, cx);
+            let review = shell.approve.as_ref().map(|s| s.review()).unwrap_or_default();
+            let keys = review.parts.iter().any(|p| p.title == "SSH host keys" && p.rows.iter().any(|r| r.text.contains("SHA256:3vKc")));
+            (review.question, keys, review.done, shell.consoles.len() == consoles)
+        })
+        .ok();
+    check(
+        "a box.ssh server's host keys are asked about in the panel after the yes",
+        asked.as_ref().is_some_and(|(question, keys, done, no_console)| {
+            question.as_deref() == Some("Trust these host keys?") && *keys && done.is_none() && *no_console
+        }),
+    );
+    let _ = window.update(cx, |shell, _, cx| shell.answer_approval(true, cx));
+    let settled = window.update(cx, |shell, _, _| shell.approve.as_ref().and_then(|s| s.done())).ok().flatten();
+    check("trusting them in the panel saves the review", settled == Some(true));
     let _ = window.update(cx, |shell, _, cx| {
         shell.close_approval(cx);
         shell.scope = Default::default();

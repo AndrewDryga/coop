@@ -862,6 +862,8 @@ fn review_row(row: &crate::approve::Row) -> Div {
     let (sign, color, tint) = match row.mark {
         '+' => ("+", theme::warning(), Some(alpha(theme::warning(), 0.09))),
         '-' => ("−", theme::danger(), Some(alpha(theme::danger(), 0.08))),
+        // A warning about the line itself, such as a host key that differs from known_hosts.
+        '!' => ("!", theme::danger(), Some(alpha(theme::danger(), 0.08))),
         _ => ("", theme::muted(), None),
     };
     // A line that ends in a colon names the rows under it; a deeper unmarked line is a detail.
@@ -1068,10 +1070,11 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                 ),
             )
         }
-        // coop's question is not repeated: the two buttons are the answer to it.
-        (Some(_), _) => {
+        // The review's own question is not repeated: the two buttons are the answer to it. A question
+        // after the yes, such as whether to trust a server's host keys, is shown above them.
+        (Some(question), _) => {
             let first = review.answered.is_empty();
-            foot.child(
+            foot.children((!first).then(|| said(question.clone(), theme::text()))).child(
                 div()
                     .flex()
                     .items_center()
@@ -1081,13 +1084,13 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                         button("approval-no", if first { "Decline" } else { "No" }, false)
                             .h(px(32.))
                             .px(px(16.))
-                            .on_click(cx.listener(|this, _, _, cx| this.answer_approval(false, cx))),
+                            .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| this.answer_approval_click(e, false, cx))),
                     )
                     .child(
                         button("approval-yes", if first { review.yes } else { "Yes" }, true)
                             .h(px(32.))
                             .px(px(16.))
-                            .on_click(cx.listener(|this, _, _, cx| this.answer_approval(true, cx))),
+                            .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| this.answer_approval_click(e, true, cx))),
                     ),
             )
         }
@@ -1138,7 +1141,14 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                     ),
             ),
         (None, None) => foot
-            .child(said(if review.answered.is_empty() { "Reading the request…".into() } else { "coop is working…".into() }, theme::muted()))
+            .child(said(
+                match review.working {
+                    Some(working) => working.into(),
+                    None if review.answered.is_empty() => "Reading the request…".into(),
+                    None => "coop is working…".into(),
+                },
+                theme::muted(),
+            ))
             .children(review.after.iter().map(|l| said(l.clone(), theme::body()))),
     };
 

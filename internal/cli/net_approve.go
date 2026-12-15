@@ -23,25 +23,50 @@ import (
 
 const approveUsage = "coop approve [--case-exposure] [--json | --digest <digest> --yes]"
 
+// approveOptions is every option of coop approve; approveValueOptions the ones that take a value.
+var (
+	approveOptions = []string{"--case-exposure", "--json", "--digest", "--yes", "--host-keys", "--host-keys-digest",
+		"--trust-host-keys", "--trust-changed-key", "--use-agent-key"}
+	approveValueOptions = []string{"--digest", "--host-keys-digest", "--trust-changed-key", "--use-agent-key"}
+)
+
 // cmdApprove is the ONE verb that turns a repository's request into host
 // authority. The mode and the rules it approves come from .agent/project.yaml
 // and nowhere else — to change access, edit the file and review it again. A
 // person answers at a terminal, where a pipe that answers "y" is refused. A host
 // program answers with two commands instead: --json prints the review and its
 // digest, and --digest <digest> --yes saves that review if it has not changed.
+// A review that reads box.ssh host keys after the yes takes one more: --digest
+// <digest> --host-keys reads them, and --yes saves them by their own digest.
 func (a *app) cmdApprove(args []string) (int, error) {
-	var caseExposure, asJSON, yes, digestSet bool
-	var digest string
+	var caseExposure, asJSON, yes, hostKeys bool
+	var digest, hostKeysDigest *string
+	var ssh approveSSHFlags
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if value, n, ok, err := flagValue(args, i, "--digest"); ok {
+		if name, value, n, ok, err := approveValueFlag(args, i); ok {
 			if err != nil {
-				return 2, ui.MissingOptionValue("--digest", "coop approve", "coop approve --digest <digest> --yes")
+				return 2, ui.MissingOptionValue(name, "coop approve", approveUsage)
 			}
-			if digestSet {
-				return 2, ui.RepeatedOption("--digest", "coop approve")
+			switch name {
+			case "--digest", "--host-keys-digest":
+				target := &digest
+				if name == "--host-keys-digest" {
+					target = &hostKeysDigest
+				}
+				if *target != nil {
+					return 2, ui.RepeatedOption(name, "coop approve")
+				}
+				if !validApproveDigest(value) {
+					return 2, ui.InvalidOptionValue(value, name, "coop approve",
+						"Use the digest coop approve printed: 64 lowercase hexadecimal characters.", "coop approve --digest <digest> --yes")
+				}
+				*target = &value
+			case "--trust-changed-key":
+				ssh.trustChanged = append(ssh.trustChanged, value)
+			case "--use-agent-key":
+				ssh.useAgentKey = append(ssh.useAgentKey, value)
 			}
-			digest, digestSet = value, true
 			i += n - 1
 			continue
 		}
@@ -53,28 +78,41 @@ func (a *app) cmdApprove(args []string) (int, error) {
 			flag = &asJSON
 		case "--yes":
 			flag = &yes
+		case "--host-keys":
+			flag = &hostKeys
+		case "--trust-host-keys":
+			flag = &ssh.trust
 		default:
-			return 2, extraArgErr(arg, "coop approve", approveUsage, []string{"--case-exposure", "--json", "--digest", "--yes"})
+			return 2, extraArgErr(arg, "coop approve", approveUsage, approveOptions)
 		}
 		if *flag {
 			return 2, ui.RepeatedOption(arg, "coop approve")
 		}
 		*flag = true
 	}
+	answered := hostKeysDigest != nil || ssh.trust || len(ssh.trustChanged) != 0 || len(ssh.useAgentKey) != 0
 	switch {
 	case asJSON && yes:
 		return 2, ui.ConflictingOptions("--json", "--yes", "coop approve")
-	case asJSON && digestSet:
+	case asJSON && digest != nil:
 		return 2, ui.ConflictingOptions("--json", "--digest", "coop approve")
-	case yes && !digestSet:
+	case hostKeys && yes:
+		return 2, ui.ConflictingOptions("--host-keys", "--yes", "coop approve")
+	case yes && digest == nil:
 		return 2, ui.OptionNeedsAnother("--yes", "--digest", "coop approve")
-	case digestSet && !yes:
+	case hostKeys && digest == nil:
+		return 2, ui.OptionNeedsAnother("--host-keys", "--digest", "coop approve")
+	case digest != nil && !yes && !hostKeys:
 		return 2, ui.OptionNeedsAnother("--digest", "--yes", "coop approve")
-	case digestSet && !validApproveDigest(digest):
-		return 2, ui.InvalidOptionValue(digest, "--digest", "coop approve",
-			"Use the digest coop approve --json printed: 64 lowercase hexadecimal characters.", "coop approve --digest <digest> --yes")
+	case answered && !yes:
+		return 2, ui.OptionNeedsAnother(approveAnswerFlag(hostKeysDigest, ssh), "--yes", "coop approve")
+	case (ssh.trust || len(ssh.trustChanged) != 0) && hostKeysDigest == nil:
+		return 2, ui.OptionNeedsAnother(approveAnswerFlag(nil, ssh), "--host-keys-digest", "coop approve")
 	}
-	if !asJSON && !yes && (!ui.IsTerminal(os.Stdin) || !ui.IsTerminal(os.Stderr)) {
+	if hostKeysDigest != nil {
+		ssh.hostKeysDigest = *hostKeysDigest
+	}
+	if !asJSON && !yes && !hostKeys && (!ui.IsTerminal(os.Stdin) || !ui.IsTerminal(os.Stderr)) {
 		return a.approveWithoutTerminal(caseExposure)
 	}
 	repo, err := netApprovalProject(a.cfg.RepoOverride)
@@ -86,12 +124,38 @@ func (a *app) cmdApprove(args []string) (int, error) {
 	}
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
+	if hostKeys {
+		return a.approveHostKeys(ctx, repo, caseExposure, *digest)
+	}
 	if yes {
-		return a.approveWithDigest(ctx, repo, caseExposure, digest)
+		return a.approveWithDigest(ctx, repo, caseExposure, *digest, ssh)
 	}
 	return a.approveProject(ctx, repo, caseExposure, func(prompt string) bool {
 		return confirmTerminalPrompt(ctx, prompt)
 	})
+}
+
+// approveValueFlag reads one of coop approve's options that take a value.
+func approveValueFlag(args []string, i int) (name, value string, consumed int, ok bool, err error) {
+	for _, name := range approveValueOptions {
+		if value, consumed, ok, err := flagValue(args, i, name); ok {
+			return name, value, consumed, ok, err
+		}
+	}
+	return "", "", 0, false, nil
+}
+
+// approveAnswerFlag names the first answer given, for a refusal that says what it needs.
+func approveAnswerFlag(hostKeysDigest *string, ssh approveSSHFlags) string {
+	switch {
+	case hostKeysDigest != nil:
+		return "--host-keys-digest"
+	case ssh.trust:
+		return "--trust-host-keys"
+	case len(ssh.trustChanged) != 0:
+		return "--trust-changed-key"
+	}
+	return "--use-agent-key"
 }
 
 func (a *app) approveProject(ctx context.Context, repo string, caseExposure bool, confirm func(string) bool) (int, error) {

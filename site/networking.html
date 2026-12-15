@@ -1395,7 +1395,7 @@ coop approve --digest &lt;digest&gt; --yes    # save that review
 <tbody>
 <tr>
 <td><code>version</code></td>
-<td><code>2</code>. Version 1 had no <code>service_<wbr/>rules</code>, <code>uses</code> or <code>mcp</code>, so a pending review always had <code>approve</code> or <code>file_<wbr/>access</code></td>
+<td><code>2</code>. Version 1 had no <code>service_<wbr/>rules</code>, <code>uses</code> or <code>mcp</code>, so a pending review always had <code>approve</code> or <code>file_<wbr/>access</code>, and no <code>ssh_<wbr/>after_<wbr/>yes</code>: it set <code>needs_<wbr/>terminal</code> for the <code>box.ssh</code> questions asked after the yes</td>
 </tr>
 <tr>
 <td><code>pending</code></td>
@@ -1438,8 +1438,12 @@ coop approve --digest &lt;digest&gt; --yes    # save that review
 <td>each <code>box.ssh</code> host a yes leaves out, and why</td>
 </tr>
 <tr>
+<td><code>ssh_<wbr/>after_<wbr/>yes</code></td>
+<td>each <code>box.ssh</code> host with questions after the yes: its <code>host</code>, <code>port</code>, <code>user</code>, <code>key</code> and <code>host_<wbr/>key</code> as written in <code>box.ssh</code>, <code>changed</code> when it&#39;s new or asks for something else, the client key it uses as <code>use_<wbr/>key</code> and <code>use_<wbr/>key_<wbr/>display</code>, and <code>key_<wbr/>note</code> when the approval keeps a key your SSH agent no longer holds. <code>read_<wbr/>host_<wbr/>keys</code> is set when co:op reads its server&#39;s host keys after the yes. <code>agent_<wbr/>key</code> and <code>agent_<wbr/>key_<wbr/>display</code> are the one key your SSH agent holds now, offered in place of <code>use_<wbr/>key</code></td>
+</tr>
+<tr>
 <td><code>needs_<wbr/>terminal</code></td>
-<td>why only <code>coop approve</code> in a terminal can answer this review; <code>--yes</code> refuses it</td>
+<td>why only <code>coop approve</code> in a terminal can answer this review, a path that is not valid UTF-8; <code>--yes</code> refuses it</td>
 </tr>
 <tr>
 <td><code>services_<wbr/>need_<wbr/>rules</code></td>
@@ -1468,14 +1472,76 @@ review. Pass <code>--case-exposure</code> to both commands or to neither.</p>
 and approves them, as a yes in a terminal does. If anything else in <code>.agent/project.yaml</code> changed by
 then, it saves no approval and names what changed; the added rules stay in the file for the next
 review.</p>
-<p>The second command saves only what the digest covers, so these stay with <code>coop approve</code> in a
-terminal:</p>
-<ul>
-<li><code>box.ssh</code> hosts whose host keys co:op reads from the server after the yes, or that need a new
-client key</li>
-<li>a project or file path that is not valid UTF-8, which JSON can&#39;t carry exactly</li>
-</ul>
+<p>The second command saves only what the digest covers, so a project or file path that is not valid
+UTF-8, which JSON can&#39;t carry exactly, stays with <code>coop approve</code> in a terminal.</p>
 <p>Any program that runs as you on the host can use these commands. A box can&#39;t.</p>
+<h4 id="ssh-questions-after-the-yes">SSH questions after the yes</h4>
+<p>co:op reads a <code>box.ssh</code> server&#39;s host keys only after the yes, because the project file chose the
+server. When a host in <code>ssh_after_yes</code> has <code>read_host_keys</code>, a program reads them between the two
+commands, and answers with the second:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="SSH questions after the yes code example" tabindex="0"><code class="language-bash">coop approve --digest &lt;digest&gt; --host-keys     # read the servers&#39; host keys; saves nothing
+coop approve --digest &lt;digest&gt; --yes --host-keys-digest &lt;keys-digest&gt; --trust-host-keys
+</code></pre></div>
+<p><code>--host-keys</code> reads the keys only while the review still has <code>&lt;digest&gt;</code>, and prints them as JSON:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="SSH questions after the yes table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Field</th>
+<th scope="col">Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>version</code> and <code>project</code></td>
+<td>as in the review</td>
+</tr>
+<tr>
+<td><code>review</code></td>
+<td>the review&#39;s digest</td>
+</tr>
+<tr>
+<td><code>hosts</code></td>
+<td>each server read, with its <code>host</code>, <code>port</code> and <code>keys</code>, and <code>problem</code> when none of its keys can be trusted, such as a server that couldn&#39;t be reached</td>
+</tr>
+<tr>
+<td><code>keys</code></td>
+<td>each key the server offered: its <code>type</code>, <code>fingerprint</code>, and <code>known</code>, how it compares with your <code>~/.ssh/known_<wbr/>hosts</code>: <code>match</code>, <code>new</code>, <code>different</code> (with <code>known_<wbr/>fingerprint</code> and <code>known_<wbr/>line</code>, the key it replaces), <code>other_<wbr/>type</code> or <code>revoked</code>. <code>via</code> is the address <code>known_<wbr/>hosts</code> knows the server by, when it isn&#39;t the host name</td>
+</tr>
+<tr>
+<td><code>known_<wbr/>hosts_<wbr/>problem</code></td>
+<td>why your <code>~/.ssh/known_<wbr/>hosts</code> couldn&#39;t be read. No server was contacted, and no key can be trusted</td>
+</tr>
+<tr>
+<td><code>digest</code></td>
+<td>a SHA-256 of the review&#39;s digest and each server&#39;s keys, as <code>--host-keys-digest</code> takes it</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>The answers are the questions a terminal asks:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="SSH questions after the yes table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Option</th>
+<th scope="col">Answer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--use-agent-key &lt;host:port&gt;</code></td>
+<td>use the one key your SSH agent holds now, offered in <code>agent_<wbr/>key</code>. A review that reads no host keys needs only this answer</td>
+</tr>
+<tr>
+<td><code>--trust-host-keys</code></td>
+<td>trust the keys that match <code>known_<wbr/>hosts</code> or are new to it</td>
+</tr>
+<tr>
+<td><code>--trust-changed-key &lt;host:port&gt;</code></td>
+<td>also trust that server&#39;s keys that differ from <code>known_<wbr/>hosts</code>, only when its owner said they changed. When other keys match or are new, it needs <code>--trust-host-keys</code> too, as a terminal asks about a changed key only after a yes to those</td>
+</tr>
+</tbody>
+</table></div></div>
+<p><code>--yes</code> reads the keys again and saves nothing unless they still have <code>&lt;keys-digest&gt;</code>. A host whose
+keys aren&#39;t trusted stays out of the approval and stays pending, as after a no in a terminal.</p>
 <h3 id="pending-requests">Pending requests</h3>
 <p>If the project&#39;s request differs from your saved approval, co:op treats it as pending:</p>
 <ul>

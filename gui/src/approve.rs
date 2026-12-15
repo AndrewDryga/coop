@@ -10,8 +10,13 @@
 //! a yes writes them to `.agent/project.yaml` and approves them. A save can leave another review
 //! waiting, as a terminal asks the access first and the rules after, so the session reads the next one.
 //!
-//! A review coop can answer only at a terminal (`needs_terminal`: SSH host keys read after the
-//! yes, a new client key, a path JSON cannot carry) goes to `coop approve` in the window's console.
+//! A review with `box.ssh` questions after the yes (`ssh_after_yes`) asks them after the person's
+//! Approve, as a terminal does: coop reads the servers' host keys only then, with
+//! `coop approve --digest <digest> --host-keys`, the panel shows them and asks which to trust, and the
+//! save passes the answers with the keys' own digest, so it pins only the keys shown.
+//!
+//! A review coop can answer only at a terminal (`needs_terminal`: a path JSON cannot carry) goes to
+//! `coop approve` in the window's console.
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -48,6 +53,26 @@ struct State {
     declined: bool,
     /// What coop said after each review saved before the one shown, in order.
     earlier: Vec<String>,
+    /// The person said yes to the review shown; its box.ssh questions follow.
+    said_yes: bool,
+    /// Each box.ssh question answered since, with its words and the answer.
+    ssh: Vec<(Ssh, String, bool)>,
+    /// `coop approve --digest <digest> --host-keys`, once it has printed, and whether it is running.
+    keys: Option<Value>,
+    reading: bool,
+    /// The host keys the simulated data reads after the yes.
+    simulated_keys: Option<Value>,
+}
+
+/// A box.ssh question a terminal asks after the yes.
+#[derive(Clone, PartialEq, Debug)]
+enum Ssh {
+    /// Use the one key the SSH agent holds now for this host:port.
+    AgentKey(String),
+    /// Trust the host keys that match known_hosts or are new to it.
+    Trust,
+    /// Also trust this host:port's keys that differ from known_hosts.
+    Changed(String),
 }
 
 /// One line of the review.
@@ -86,6 +111,8 @@ pub struct Review {
     /// What coop said after the answer: its result, or its reason for refusing.
     pub after: Vec<String>,
     pub done: Option<bool>,
+    /// What coop is doing while no question waits, such as reading host keys.
+    pub working: Option<&'static str>,
 }
 
 /// The questions the two buttons answer. coop asks them in these words at a terminal, one for each
@@ -95,6 +122,9 @@ const RULES_QUESTION: &str = "Add these rules and approve them for new runs and 
 const USES_QUESTION: &str = "Approve these dependencies for coop up and new runs?";
 const MCP_QUESTION: &str = "Run these MCP servers in this project's boxes?";
 const ALL_QUESTION: &str = "Approve all of the above for this project?";
+/// coop's questions after the yes, in its words.
+const TRUST_QUESTION: &str = "Trust these host keys?";
+const READING_KEYS: &str = "Reading the servers' host keys…";
 
 impl Session {
     /// Reads the project's review with `coop approve --json` in `dir`, in the background.
@@ -127,11 +157,16 @@ impl Session {
 
     /// A session that runs no command, on a review the simulated data made.
     pub fn simulated(project: &str, doc: Option<Value>) -> Arc<Session> {
+        Session::simulated_with_keys(project, doc, None)
+    }
+
+    /// The same, with the host keys its servers offer after the yes.
+    pub fn simulated_with_keys(project: &str, doc: Option<Value>, keys: Option<Value>) -> Arc<Session> {
         Arc::new(Session {
             project: project.to_string(),
             dir: String::new(),
             program: PathBuf::new(),
-            state: Mutex::new(State { doc, ..Default::default() }),
+            state: Mutex::new(State { doc, simulated_keys: keys, ..Default::default() }),
             told: AtomicBool::new(false),
         })
     }
@@ -140,44 +175,90 @@ impl Session {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The person's answer. A yes saves the review shown, by its digest; a no saves nothing.
+    /// The person's answer to the question shown. A no to the review saves nothing; a yes saves it
+    /// by its digest once its box.ssh questions, if any, are answered too.
     pub fn answer(self: &Arc<Session>, yes: bool) {
-        let digest = {
+        let read = {
             let mut state = self.lock();
             if state.done.is_some() || state.saving {
                 return;
             }
-            if !yes {
+            if state.said_yes {
+                let Some((question, words)) = next_ssh(&state) else { return };
+                state.ssh.push((question, words, yes));
+                None
+            } else if !yes {
                 state.declined = true;
                 state.after = vec!["Nothing was approved.".into()];
                 state.done = Some(false);
                 return;
-            }
-            let digest = state.doc.as_ref().and_then(|d| d.get("digest")).and_then(Value::as_str).unwrap_or("").to_string();
-            if self.dir.is_empty() {
+            } else {
+                state.said_yes = true;
+                // The servers' host keys are read only now, after the yes: the project file chose them.
                 let doc = state.doc.clone().unwrap_or_default();
-                state.after = if offers_rules(&doc) {
-                    vec!["Rules added and approved for new runs and running editor sessions".into()]
+                if !reads_host_keys(&doc) {
+                    None
+                } else if self.dir.is_empty() {
+                    state.keys = state.simulated_keys.clone();
+                    None
                 } else {
-                    asked(&doc)
-                        .iter()
-                        .map(|part| match *part {
-                            USES_QUESTION => "Dependencies approved",
-                            MCP_QUESTION => "MCP servers approved",
-                            _ => "Approved for new runs and running editor sessions",
-                        })
-                        .map(String::from)
-                        .collect()
-                };
+                    state.reading = true;
+                    Some(digest(&doc))
+                }
+            }
+        };
+        if let Some(digest) = read {
+            let shared = self.clone();
+            std::thread::spawn(move || {
+                let out = shared.coop(&["approve", "--digest", &digest, "--host-keys"]);
+                {
+                    let mut state = shared.lock();
+                    state.reading = false;
+                    match out {
+                        Ok((true, stdout, _)) => match serde_json::from_str::<Value>(&stdout) {
+                            Ok(keys) => state.keys = Some(keys),
+                            Err(_) => {
+                                state.after = vec!["coop approve --host-keys printed no host keys.".into()];
+                                state.done = Some(false);
+                            }
+                        },
+                        Ok((false, stdout, stderr)) => {
+                            state.after = vec![crate::model::command_failure(stdout.as_bytes(), stderr.as_bytes())
+                                .unwrap_or_else(|| "coop could not read the host keys.".into())];
+                            state.done = Some(false);
+                        }
+                        Err(err) => {
+                            state.after = vec![format!("Could not run coop: {err}")];
+                            state.done = Some(false);
+                        }
+                    }
+                }
+                shared.save_when_answered();
+            });
+        }
+        self.save_when_answered();
+    }
+
+    /// Saves the review once every question about it is answered and its host keys are read.
+    fn save_when_answered(self: &Arc<Session>) {
+        let args = {
+            let mut state = self.lock();
+            if !state.said_yes || state.done.is_some() || state.saving || state.reading || next_ssh(&state).is_some() {
+                return;
+            }
+            let doc = state.doc.clone().unwrap_or_default();
+            if self.dir.is_empty() {
+                state.after = simulated_after(&doc, &state.ssh);
                 state.done = Some(true);
                 return;
             }
             state.saving = true;
-            digest
+            save_args(&doc, state.keys.as_ref(), &state.ssh)
         };
         let shared = self.clone();
         std::thread::spawn(move || {
-            let out = shared.coop(&["approve", "--digest", &digest, "--yes"]);
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let out = shared.coop(&args);
             // A terminal would ask its next question now, such as the rules after the access. It is
             // read while the panel still shows the save, so the buttons of the review just saved
             // never come back in between.
@@ -210,6 +291,9 @@ impl Session {
                             }
                             state.earlier.extend(done);
                             state.doc = Some(doc);
+                            state.said_yes = false;
+                            state.ssh.clear();
+                            state.keys = None;
                         }
                         None => {
                             state.after = after;
@@ -279,10 +363,19 @@ impl Session {
                 _ => ALL_QUESTION,
             }
         };
-        if state.saving || state.done.is_some() {
-            review.answered.push((question.into(), !state.declined));
-        } else {
+        // The keys read after the yes come first: the questions now waiting are about them.
+        if let Some(keys) = &state.keys {
+            review.parts.insert(0, host_keys_part(keys));
+        }
+        if !state.said_yes && !state.saving && state.done.is_none() {
             review.question = Some(question.into());
+            return review;
+        }
+        review.answered.push((question.into(), !state.declined));
+        review.answered.extend(state.ssh.iter().map(|(_, words, yes)| (words.clone(), *yes)));
+        if !state.saving && state.done.is_none() {
+            review.question = next_ssh(&state).map(|(_, words)| words);
+            review.working = state.reading.then_some(READING_KEYS);
         }
         review
     }
@@ -290,6 +383,166 @@ impl Session {
 
 /// Where coop writes the rules it adds, relative to the project.
 pub const PROJECT_FILE: &str = ".agent/project.yaml";
+
+fn digest(doc: &Value) -> String {
+    doc.get("digest").and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+fn list(v: &Value, k: &str) -> Vec<Value> {
+    v.get(k).and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+fn text(v: &Value, k: &str) -> String {
+    v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// A box.ssh host as `host:port`, as coop names it in its answers.
+fn address(host: &Value) -> String {
+    format!("{}:{}", text(host, "host"), host.get("port").and_then(Value::as_i64).unwrap_or(22))
+}
+
+/// Whether coop reads a box.ssh server's host keys after the yes to this review.
+fn reads_host_keys(doc: &Value) -> bool {
+    list(doc, "ssh_after_yes").iter().any(|h| h.get("read_host_keys").and_then(Value::as_bool).unwrap_or(false))
+}
+
+/// The box.ssh questions a terminal asks after the yes, in its order and words: each offer of the
+/// agent's one key, then, once the host keys are read, whether to trust the ones that match
+/// known_hosts or are new to it, and each server's keys that differ from it.
+fn ssh_questions(doc: &Value, keys: Option<&Value>) -> Vec<(Ssh, String)> {
+    let mut questions = Vec::new();
+    for host in list(doc, "ssh_after_yes") {
+        let offer = text(&host, "agent_key");
+        if !offer.is_empty() {
+            let label = if host.get("port").and_then(Value::as_i64) == Some(22) { text(&host, "host") } else { address(&host) };
+            let words =
+                format!("{label} uses {}, which your SSH agent no longer holds. Use {offer}, the one key it holds now?", text(&host, "use_key"));
+            questions.push((Ssh::AgentKey(address(&host)), words));
+        }
+    }
+    let Some(keys) = keys else { return questions };
+    let hosts = list(keys, "hosts");
+    let known = |h: &Value, states: &[&str]| list(h, "keys").iter().any(|k| states.contains(&text(k, "known").as_str()));
+    if hosts.iter().any(|h| known(h, &["match", "new"])) {
+        questions.push((Ssh::Trust, TRUST_QUESTION.into()));
+    }
+    for host in hosts.iter().filter(|h| known(h, &["different"])) {
+        let words = format!("Pin the key that differs from your known_hosts for {}? Only if its owner told you it changed.", address(host));
+        questions.push((Ssh::Changed(address(host)), words));
+    }
+    questions
+}
+
+/// The next question after the yes that waits for an answer. After a no to trusting the keys, a
+/// terminal asks about none that differ.
+fn next_ssh(state: &State) -> Option<(Ssh, String)> {
+    let doc = state.doc.as_ref()?;
+    let distrusted = state.ssh.iter().any(|(q, _, yes)| *q == Ssh::Trust && !yes);
+    ssh_questions(doc, state.keys.as_ref())
+        .into_iter()
+        .filter(|(q, _)| !(distrusted && matches!(q, Ssh::Changed(_))))
+        .find(|(q, _)| !state.ssh.iter().any(|(answered, _, _)| answered == q))
+}
+
+/// `coop approve --digest <digest> --yes` with the answers to the questions after the yes.
+fn save_args(doc: &Value, keys: Option<&Value>, ssh: &[(Ssh, String, bool)]) -> Vec<String> {
+    let mut args: Vec<String> = ["approve", "--digest", &digest(doc), "--yes"].map(String::from).to_vec();
+    if let Some(keys) = keys {
+        args.extend(["--host-keys-digest".into(), digest(keys)]);
+    }
+    for (question, _, _) in ssh.iter().filter(|(_, _, yes)| *yes) {
+        match question {
+            Ssh::AgentKey(at) => args.extend(["--use-agent-key".into(), at.clone()]),
+            Ssh::Trust => args.push("--trust-host-keys".into()),
+            Ssh::Changed(at) => args.extend(["--trust-changed-key".into(), at.clone()]),
+        }
+    }
+    args
+}
+
+/// What the simulated data says after a save: coop's words for each part it saved.
+fn simulated_after(doc: &Value, ssh: &[(Ssh, String, bool)]) -> Vec<String> {
+    if offers_rules(doc) {
+        return vec!["Rules added and approved for new runs and running editor sessions".into()];
+    }
+    let trusted = ssh.iter().any(|(q, _, yes)| *q == Ssh::Trust && *yes);
+    let left: Vec<String> = list(doc, "ssh_after_yes")
+        .iter()
+        .filter(|h| h.get("read_host_keys").and_then(Value::as_bool).unwrap_or(false) && !trusted)
+        .map(address)
+        .collect();
+    asked(doc)
+        .iter()
+        .map(|part| match *part {
+            USES_QUESTION => "Dependencies approved".to_string(),
+            MCP_QUESTION => "MCP servers approved".to_string(),
+            _ if !left.is_empty() => format!(
+                "⚠ Approved, except SSH to {}, which still needs a trusted host key. Runs stop until you approve it.",
+                left.join(" and ")
+            ),
+            _ => "Approved for new runs and running editor sessions".to_string(),
+        })
+        .collect()
+}
+
+/// The host keys coop read after the yes, as a terminal lists them under SSH HOST KEYS.
+fn host_keys_part(keys: &Value) -> Part {
+    const KNOWN: &str = "~/.ssh/known_hosts";
+    let mut rows = Vec::new();
+    let problem = text(keys, "known_hosts_problem");
+    if !problem.is_empty() {
+        rows.push(Row { mark: '!', depth: 0, text: problem });
+    }
+    for host in list(keys, "hosts") {
+        rows.push(Row { mark: ' ', depth: 0, text: address(&host) });
+        let problem = text(&host, "problem");
+        if !problem.is_empty() {
+            rows.push(Row { mark: '!', depth: 1, text: problem });
+            continue;
+        }
+        let read = list(&host, "keys");
+        // One state for every key is said once, above them.
+        let common =
+            read.first().map(|k| (text(k, "known"), via(k))).filter(|(known, at)| read.iter().all(|k| text(k, "known") == *known && via(k) == *at));
+        match &common {
+            Some((known, via)) if known == "match" => rows.push(Row { mark: ' ', depth: 1, text: format!("✓ match your {KNOWN}{via}") }),
+            Some((known, _)) if known == "new" => rows.push(Row {
+                mark: ' ',
+                depth: 1,
+                text: format!("New to your {KNOWN}: compare them with the fingerprints the server's owner publishes."),
+            }),
+            _ => {}
+        }
+        let plain = common.as_ref().is_some_and(|(known, _)| known == "match" || known == "new");
+        for k in &read {
+            let head = format!("{}  {}", text(k, "type"), text(k, "fingerprint"));
+            let (mark, line) = match text(k, "known").as_str() {
+                _ if plain => (' ', head),
+                "match" => (' ', format!("{head}  matches your {KNOWN}{}", via(k))),
+                "new" => (' ', format!("{head}  new to your {KNOWN}")),
+                "different" => (
+                    '!',
+                    format!(
+                        "{head}  DIFFERENT from the key in your {KNOWN}{} ({}, line {})",
+                        via(k),
+                        text(k, "known_fingerprint"),
+                        k.get("known_line").and_then(Value::as_i64).unwrap_or(0)
+                    ),
+                ),
+                "other_type" => (' ', format!("{head}  not pinned: your {KNOWN} knows this server by other keys")),
+                _ => ('!', format!("{head}  not pinned: revoked in your {KNOWN}")),
+            };
+            rows.push(Row { mark, depth: 1, text: line });
+        }
+    }
+    Part { title: "SSH host keys".into(), legend: "read after your yes".into(), rows }
+}
+
+/// The address known_hosts knows a server by, when it is not the host name, as " (as …)".
+fn via(k: &Value) -> String {
+    let via = text(k, "via");
+    if via.is_empty() { String::new() } else { format!(" (as {via})") }
+}
 
 /// Whether a yes on this review saves anything.
 fn pending(doc: &Value) -> bool {
@@ -429,14 +682,37 @@ fn parts(doc: &Value) -> Vec<Part> {
             let port = g.get("port").and_then(Value::as_i64).unwrap_or(22);
             if user.is_empty() { format!("{}:{port}", s("host")) } else { format!("{user}@{}:{port}", s("host")) }
         };
-        let (was, now): (Vec<String>, Vec<String>) =
-            (list(before, "ssh").iter().map(host).collect(), list(after, "ssh").iter().map(host).collect());
+        // A host asked about after the yes is listed once, with those questions, never as removed.
+        let asked: Vec<String> = list(doc, "ssh_after_yes").iter().map(address).collect();
+        let listed = |v: &Value| list(v, "ssh").into_iter().filter(|g| !asked.contains(&address(g))).map(|g| host(&g)).collect::<Vec<_>>();
+        let (was, now) = (listed(before), listed(after));
         let mut rows: Vec<Row> =
             now.iter().map(|h| Row { mark: if was.contains(h) { ' ' } else { '+' }, depth: 0, text: h.clone() }).collect();
         rows.extend(was.iter().filter(|h| !now.contains(h)).map(|h| Row { mark: '-', depth: 0, text: h.clone() }));
+        for entry in list(doc, "ssh_after_yes") {
+            let changed = entry.get("changed").and_then(Value::as_bool).unwrap_or(false);
+            rows.push(Row { mark: if changed { '+' } else { ' ' }, depth: 0, text: host(&entry) });
+            rows.push(Row { mark: ' ', depth: 1, text: format!("key {}", text(&entry, "use_key_display")) });
+            rows.extend(text(&entry, "key_note").lines().map(|l| Row { mark: ' ', depth: 1, text: l.trim().to_string() }));
+            if entry.get("read_host_keys").and_then(Value::as_bool).unwrap_or(false) {
+                rows.push(Row { mark: ' ', depth: 1, text: "host keys are read from the server after you approve".into() });
+            }
+            let offer = text(&entry, "agent_key_display");
+            if !offer.is_empty() {
+                rows.push(Row { mark: ' ', depth: 1, text: format!("your SSH agent now holds {offer}") });
+            }
+        }
         for left in list(doc, "ssh_not_approved") {
             rows.push(Row { mark: ' ', depth: 0, text: format!("Left out: {}", host(&left)) });
             rows.push(Row { mark: ' ', depth: 1, text: left.get("reason").and_then(Value::as_str).unwrap_or("").to_string() });
+        }
+        if !rows.is_empty() {
+            // As a terminal says it under SSH, once: what one approved host allows.
+            rows.push(Row {
+                mark: ' ',
+                depth: 0,
+                text: "A sign-in opens a whole session: a shell on the server and its network reach (ssh -D, -L, -W, ProxyJump). Every server with the same host key is covered too.".into(),
+            });
         }
         parts.push(Part { title: "SSH".into(), legend: "+ new, - removed".into(), rows });
     }
@@ -533,8 +809,9 @@ fn parts(doc: &Value) -> Vec<Part> {
     parts
 }
 
-/// `--approve-probe <dir> <y|n|wait-y|wait-n>`: reads one review with no window, prints what the panel would
-/// show, then answers it. For checking against a real coop in a scratch project.
+/// `--approve-probe <dir> <y|n|wait-y|wait-n>[,…]`: reads one review with no window, prints what the panel
+/// would show, then answers it and each question after it in turn. For checking against a real coop in a
+/// scratch project.
 pub fn probe(dir: &str, answer: &str) -> i32 {
     let session = Session::start("probe", dir);
     let wait = |until: &dyn Fn(&Review) -> bool| {
@@ -564,7 +841,9 @@ pub fn probe(dir: &str, answer: &str) -> i32 {
         println!("done: {:?}", r.done);
     };
     show(&session.review());
-    if session.review().question.is_some() {
+    // "y,n": one answer for each question in turn, such as the review and then its host keys.
+    for answer in answer.split(',') {
+        let Some(asked) = session.review().question else { break };
         // "wait-y": answers after 8 s, time to change the project and see the refusal.
         let answer = match answer.strip_prefix("wait-") {
             Some(rest) => {
@@ -575,7 +854,7 @@ pub fn probe(dir: &str, answer: &str) -> i32 {
             None => answer,
         };
         session.answer(answer == "y");
-        wait(&|r| r.done.is_some());
+        wait(&|r| r.done.is_some() || r.question.as_ref().is_some_and(|q| *q != asked));
         println!("---");
         show(&session.review());
     }
@@ -751,6 +1030,153 @@ esac
         let next = wait_for(&session, |r| r.question.is_some() && r.question.as_deref() != Some(QUESTION));
         assert_eq!(next.earlier, ["⚠ Approved, except SSH to git.example.com:22, which needs a key", "MCP servers approved"]);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A review with two box.ssh hosts whose keys are read after the yes, and the keys coop reads:
+    /// one server new to known_hosts, one whose key differs from it.
+    fn ssh_review() -> (Value, Value) {
+        let host = |name: &str| {
+            json!({"host": name, "port": 22, "user": "git", "changed": true, "use_key": "SHA256:client",
+                "use_key_display": "ED25519 SHA256:client  ~/.ssh/id_ed25519", "read_host_keys": true})
+        };
+        let doc = json!({"version": 2, "project": "/p", "pending": true, "approve": {"mode": "filtered", "rules": []},
+            "ssh_after_yes": [host("a.example.com"), host("b.example.com")], "digest": "d1"});
+        let keys = json!({"version": 2, "project": "/p", "review": "d1", "digest": "k1", "hosts": [
+            {"host": "a.example.com", "port": 22, "keys": [{"type": "ED25519", "fingerprint": "SHA256:new", "known": "new"}]},
+            {"host": "b.example.com", "port": 22, "keys": [{"type": "ED25519", "fingerprint": "SHA256:moved", "known": "different",
+                "known_fingerprint": "SHA256:old", "known_line": 4}]}]});
+        (doc, keys)
+    }
+
+    #[test]
+    fn ssh_hosts_asked_about_after_the_yes_show_with_their_key() {
+        let (doc, _) = ssh_review();
+        let review = Session::simulated("p", Some(doc)).review();
+        assert_eq!(review.question.as_deref(), Some(QUESTION));
+        let rows: Vec<(char, usize, String)> =
+            review.parts.iter().find(|p| p.title == "SSH").unwrap().rows.iter().map(|r| (r.mark, r.depth, r.text.clone())).collect();
+        assert_eq!(rows[..3], [
+            ('+', 0, "git@a.example.com:22".to_string()),
+            (' ', 1, "key ED25519 SHA256:client  ~/.ssh/id_ed25519".to_string()),
+            (' ', 1, "host keys are read from the server after you approve".to_string()),
+        ]);
+        assert!(rows.last().unwrap().2.starts_with("A sign-in opens a whole session"));
+        // No host key is read, and nothing asked about it, before the yes.
+        assert!(review.parts.iter().all(|p| p.title != "SSH host keys"));
+    }
+
+    /// A fake coop for an SSH review: it prints the review, the host keys after the yes, and records
+    /// the save's arguments.
+    fn fake_ssh_coop(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("coop-gui-approve-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (doc, keys) = ssh_review();
+        std::fs::write(dir.join("review.json"), doc.to_string()).unwrap();
+        std::fs::write(dir.join("keys.json"), keys.to_string()).unwrap();
+        let script = r#"#!/bin/sh
+d=$(dirname "$0")
+case "$*" in
+  "approve --json") if [ -f "$d/saved" ]; then echo '{"version": 2, "project": "/p", "pending": false}'; else cat "$d/review.json"; fi ;;
+  "approve --digest d1 --host-keys") cat "$d/keys.json" ;;
+  "approve --digest d1 --yes "*) echo "$*" > "$d/saved"; printf '✓ Approved for new runs and running editor sessions
+' >&2 ;;
+  *) echo "unexpected: $*" >&2; exit 2 ;;
+esac
+"#;
+        let program = dir.join("coop");
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (dir, program)
+    }
+
+    #[test]
+    fn a_yes_reads_the_host_keys_then_asks_about_them_and_saves_the_answers() {
+        let (dir, program) = fake_ssh_coop("ssh");
+        let session = Session::start_with("p", dir.to_str().unwrap(), program);
+        wait_for(&session, |r| r.question.as_deref() == Some(QUESTION));
+        session.answer(true);
+        let trust = wait_for(&session, |r| r.question.is_some() && r.question.as_deref() != Some(QUESTION));
+        assert_eq!(trust.question.as_deref(), Some(TRUST_QUESTION));
+        assert_eq!(trust.answered, [(QUESTION.to_string(), true)]);
+        let keys: Vec<(char, String)> =
+            trust.parts.iter().find(|p| p.title == "SSH host keys").unwrap().rows.iter().map(|r| (r.mark, r.text.clone())).collect();
+        assert_eq!(keys, [
+            (' ', "a.example.com:22".to_string()),
+            (' ', "New to your ~/.ssh/known_hosts: compare them with the fingerprints the server's owner publishes.".to_string()),
+            (' ', "ED25519  SHA256:new".to_string()),
+            (' ', "b.example.com:22".to_string()),
+            ('!', "ED25519  SHA256:moved  DIFFERENT from the key in your ~/.ssh/known_hosts (SHA256:old, line 4)".to_string()),
+        ]);
+        session.answer(true);
+        let changed = wait_for(&session, |r| r.question.as_deref() != Some(TRUST_QUESTION));
+        assert_eq!(
+            changed.question.as_deref(),
+            Some("Pin the key that differs from your known_hosts for b.example.com:22? Only if its owner told you it changed.")
+        );
+        session.answer(true);
+        let done = wait_for(&session, |r| r.done.is_some());
+        assert_eq!((done.done, done.after.as_slice()), (Some(true), ["Approved for new runs and running editor sessions".to_string()].as_slice()));
+        let saved = std::fs::read_to_string(dir.join("saved")).unwrap();
+        assert_eq!(saved.trim(), "approve --digest d1 --yes --host-keys-digest k1 --trust-host-keys --trust-changed-key b.example.com:22");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_no_to_trust_asks_about_no_changed_key_and_leaves_the_hosts_out() {
+        let (doc, keys) = ssh_review();
+        let session = Session::simulated_with_keys("p", Some(doc.clone()), Some(keys.clone()));
+        session.answer(true);
+        assert_eq!(session.review().question.as_deref(), Some(TRUST_QUESTION));
+        session.answer(false);
+        let review = session.review();
+        assert_eq!(review.done, Some(true));
+        assert!(review.after[0].starts_with("⚠ Approved, except SSH to a.example.com:22 and b.example.com:22"), "{:?}", review.after);
+        let state = session.lock();
+        assert_eq!(save_args(&doc, Some(&keys), &state.ssh), ["approve", "--digest", "d1", "--yes", "--host-keys-digest", "k1"]);
+    }
+
+    #[test]
+    fn the_agent_s_one_key_is_offered_after_the_yes_without_reading_host_keys() {
+        let doc = json!({"version": 2, "project": "/p", "pending": true, "approve": {"mode": "filtered", "rules": []}, "digest": "d1",
+            "ssh_after_yes": [{"host": "git.example.com", "port": 2222, "use_key": "SHA256:gone", "use_key_display": "SHA256:gone (not in your SSH agent now)",
+                "agent_key": "SHA256:held", "agent_key_display": "ED25519 SHA256:held  new-laptop"}]});
+        let session = Session::simulated("p", Some(doc.clone()));
+        assert!(session.review().parts.iter().find(|p| p.title == "SSH").unwrap().rows.iter().any(|r| r.text == "your SSH agent now holds ED25519 SHA256:held  new-laptop"));
+        session.answer(true);
+        assert_eq!(
+            session.review().question.as_deref(),
+            Some("git.example.com:2222 uses SHA256:gone, which your SSH agent no longer holds. Use SHA256:held, the one key it holds now?")
+        );
+        session.answer(true);
+        assert_eq!(session.review().done, Some(true));
+        let state = session.lock();
+        assert!(state.keys.is_none());
+        assert_eq!(save_args(&doc, None, &state.ssh), ["approve", "--digest", "d1", "--yes", "--use-agent-key", "git.example.com:2222"]);
+    }
+
+    #[test]
+    fn host_keys_coop_could_not_read_say_why() {
+        let mut keys = json!({"digest": "k1", "known_hosts_problem": "Coop could not read your ~/.ssh/known_hosts, so no host key can be trusted: denied",
+            "hosts": [{"host": "a.example.com", "port": 22, "keys": []},
+                {"host": "b.example.com", "port": 22, "keys": [], "problem": "could not read the host keys of b.example.com:22: refused"},
+                {"host": "c.example.com", "port": 22, "keys": [{"type": "ED25519", "fingerprint": "SHA256:m", "known": "match", "via": "192.0.2.1"},
+                    {"type": "RSA", "fingerprint": "SHA256:r", "known": "other_type"}]}]});
+        let rows: Vec<(char, usize, String)> = host_keys_part(&keys).rows.into_iter().map(|r| (r.mark, r.depth, r.text)).collect();
+        assert_eq!(rows, [
+            ('!', 0, "Coop could not read your ~/.ssh/known_hosts, so no host key can be trusted: denied".to_string()),
+            (' ', 0, "a.example.com:22".to_string()),
+            (' ', 0, "b.example.com:22".to_string()),
+            ('!', 1, "could not read the host keys of b.example.com:22: refused".to_string()),
+            (' ', 0, "c.example.com:22".to_string()),
+            (' ', 1, "ED25519  SHA256:m  matches your ~/.ssh/known_hosts (as 192.0.2.1)".to_string()),
+            (' ', 1, "RSA  SHA256:r  not pinned: your ~/.ssh/known_hosts knows this server by other keys".to_string()),
+        ]);
+        // Only a key that matches or is new is asked about; one known by other keys never is.
+        assert_eq!(ssh_questions(&json!({}), Some(&keys)), [(Ssh::Trust, TRUST_QUESTION.to_string())]);
+        keys["hosts"][2]["keys"].as_array_mut().unwrap().remove(0);
+        assert!(ssh_questions(&json!({}), Some(&keys)).is_empty());
     }
 
     #[test]

@@ -11,7 +11,6 @@ import (
 	"os"
 	"slices"
 	"strconv"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/box"
@@ -46,8 +45,12 @@ type approveReviewJSON struct {
 	UsesProblem string `json:"uses_problem,omitempty"`
 	// SSHNotApproved is each box.ssh host a yes leaves out of the approval, and why.
 	SSHNotApproved []approveSSHHostJSON `json:"ssh_not_approved,omitempty"`
-	// NeedsTerminal says why only coop approve at a terminal can answer this review: box.ssh
-	// questions that come after the yes, or a path JSON cannot carry exactly. --yes refuses it.
+	// SSHAfterYes is each box.ssh host with questions after the yes: its server's host keys, read only
+	// then because the project file chose the server, and the offer of the one key the SSH agent holds
+	// now. coop approve --digest <digest> --host-keys reads the keys. The digest covers these hosts.
+	SSHAfterYes []approveSSHAfterYesJSON `json:"ssh_after_yes,omitempty"`
+	// NeedsTerminal says why only coop approve at a terminal can answer this review: a path JSON
+	// cannot carry exactly. --yes refuses it.
 	NeedsTerminal string `json:"needs_terminal,omitempty"`
 	// ServicesNeedRules is set when no access review is pending but the project's services have no
 	// network rules, which refuses every filtered launch.
@@ -136,6 +139,29 @@ type approveMCPServerJSON struct {
 	Skipped string `json:"skipped,omitempty"`
 }
 
+// approveSSHAfterYesJSON is a box.ssh host with questions after the yes: the request, the client key
+// SSH to it uses, and what is asked.
+type approveSSHAfterYesJSON struct {
+	Host    string `json:"host"`
+	Port    int    `json:"port"`
+	User    string `json:"user,omitempty"`
+	Key     string `json:"key,omitempty"`      // box.ssh key: as written
+	HostKey string `json:"host_key,omitempty"` // box.ssh host_key: only a server key with this fingerprint is offered
+	// Changed is a host that is new or asks for something else than its approval.
+	Changed bool `json:"changed,omitempty"`
+	// UseKey is the fingerprint of the client key SSH to it uses, and UseKeyDisplay that key as a
+	// terminal shows it. KeyNote says why the approval keeps a key the SSH agent no longer holds.
+	UseKey        string `json:"use_key"`
+	UseKeyDisplay string `json:"use_key_display"`
+	KeyNote       string `json:"key_note,omitempty"`
+	// ReadHostKeys is set when its server's host keys are read after the yes.
+	ReadHostKeys bool `json:"read_host_keys,omitempty"`
+	// AgentKey is the one key the SSH agent holds now, offered in place of UseKey, which it no longer
+	// holds; --use-agent-key takes the offer.
+	AgentKey        string `json:"agent_key,omitempty"`
+	AgentKeyDisplay string `json:"agent_key_display,omitempty"`
+}
+
 type approveSSHHostJSON struct {
 	Host   string `json:"host"`
 	Port   int    `json:"port"`
@@ -151,13 +177,13 @@ const approveDocumentVersion = 2
 const approveDigestVersion = "coop-approve-review-v1"
 
 // approveReviewDigest is the SHA-256 of approveDigestVersion and the JSON of everything a yes saves:
-// the project, the network approval it replaces and the one it saves, the file access paths, and the
-// uses: and mcp: reviews. Both --json and --yes compute it here from the document's own values.
+// the project, the network approval it replaces and the one it saves, the file access paths, the
+// uses: and mcp: reviews, and the box.ssh hosts with questions after the yes. Both --json and --yes compute it here from the document's own values.
 // encoding/json writes struct fields in order and map keys sorted, and every list is in the canonical
 // order an approval stores it in, so one review always has one digest, and a review that saves
 // anything else has another. The one exception, a value that is not valid UTF-8, sets NeedsTerminal,
-// so --yes never answers it. The uses: and mcp: reviews and the service rules offer are left out when
-// there are none, so every other review keeps the digest it had before.
+// so --yes never answers it. The uses: and mcp: reviews, the service rules offer and the box.ssh
+// questions are left out when there are none, so every other review keeps the digest it had before.
 func approveReviewDigest(doc approveReviewJSON) string {
 	type offer struct {
 		Add      []approveServiceRuleJSON `json:"add"`
@@ -168,14 +194,15 @@ func approveReviewDigest(doc approveReviewJSON) string {
 		rules = &offer{doc.ServiceRules.Add, doc.ServiceRules.Services}
 	}
 	data, err := json.Marshal(struct {
-		Project      string             `json:"project"`
-		Approved     *approveAccessJSON `json:"approved"`
-		Approve      *approveAccessJSON `json:"approve"`
-		FileAccess   []string           `json:"file_access,omitempty"`
-		Uses         []approveUseJSON   `json:"uses,omitempty"`
-		MCP          *approveMCPJSON    `json:"mcp,omitempty"`
-		ServiceRules *offer             `json:"service_rules,omitempty"`
-	}{doc.Project, doc.Approved, doc.Approve, doc.FileAccess, doc.Uses, doc.MCP, rules})
+		Project      string                   `json:"project"`
+		Approved     *approveAccessJSON       `json:"approved"`
+		Approve      *approveAccessJSON       `json:"approve"`
+		FileAccess   []string                 `json:"file_access,omitempty"`
+		Uses         []approveUseJSON         `json:"uses,omitempty"`
+		MCP          *approveMCPJSON          `json:"mcp,omitempty"`
+		ServiceRules *offer                   `json:"service_rules,omitempty"`
+		SSHAfterYes  []approveSSHAfterYesJSON `json:"ssh_after_yes,omitempty"`
+	}{doc.Project, doc.Approved, doc.Approve, doc.FileAccess, doc.Uses, doc.MCP, rules, doc.SSHAfterYes})
 	if err != nil {
 		panic(err) // plain strings, maps and slices: encoding them cannot fail
 	}
@@ -199,25 +226,18 @@ func validApproveDigest(digest string) bool {
 // review; both are read from the same inputs, so one request gives one document.
 func approveReviewDocument(review *box.ProjectNetworkApproval, cases *box.CaseExposureReview, project approveProjectReviews) approveReviewJSON {
 	doc := approveReviewJSON{Version: approveDocumentVersion, Project: review.Project()}
-	var terminal []string
 	if !review.Unchanged() && review.After() != nil {
 		doc.Why = review.Pending().Sentence()
 		doc.Approved, doc.Approve = approveAccess(review.Before()), approveAccess(review.After())
-		var hostKeys, keys []string
 		for _, entry := range review.SSHPlan().Entries {
-			if entry.KeyProblem != "" {
+			switch {
+			case entry.KeyProblem != "":
 				doc.SSHNotApproved = append(doc.SSHNotApproved, approveSSHHostJSON{Host: entry.Request.Host,
 					Port: entry.Request.Port, User: entry.Request.User, Reason: entry.KeyProblem})
-				continue
-			}
-			if entry.NeedsHostKeys() {
-				hostKeys = append(hostKeys, entry.Request.Address())
-			}
-			if entry.Repick != nil {
-				keys = append(keys, entry.Request.Address())
+			case entry.NeedsHostKeys() || entry.Repick != nil:
+				doc.SSHAfterYes = append(doc.SSHAfterYes, approveSSHAfterYes(entry))
 			}
 		}
-		terminal = sshAfterTheYes(hostKeys, keys)
 	}
 	if cases != nil && len(cases.Pending) != 0 {
 		doc.FileAccess = slices.Clone(cases.Paths)
@@ -231,15 +251,25 @@ func approveReviewDocument(review *box.ProjectNetworkApproval, cases *box.CaseEx
 	}
 	doc.Pending = doc.Approve != nil || len(doc.FileAccess) != 0 || doc.Uses != nil || doc.MCP != nil
 	if doc.Pending {
-		sealApproveReview(&doc, terminal)
+		sealApproveReview(&doc)
 	}
 	return doc
+}
+
+func approveSSHAfterYes(entry box.SSHPlanEntry) approveSSHAfterYesJSON {
+	host := approveSSHAfterYesJSON{Host: entry.Request.Host, Port: entry.Request.Port, User: entry.Request.User,
+		Key: entry.Request.Key, HostKey: entry.Request.HostKey, Changed: entry.Changed, UseKey: entry.Key.Fingerprint,
+		UseKeyDisplay: sshKeyText(entry.Key, entry.Held), KeyNote: entry.KeyNote, ReadHostKeys: entry.NeedsHostKeys()}
+	if entry.Repick != nil {
+		host.AgentKey, host.AgentKeyDisplay = entry.Repick.Fingerprint, sshKeyText(*entry.Repick, true)
+	}
+	return host
 }
 
 // sealApproveReview finishes a pending review: why only a terminal can answer it, if anything, and its
 // digest. JSON writes each invalid UTF-8 byte as U+FFFD, so two such values would share a digest while
 // a yes saves the raw bytes.
-func sealApproveReview(doc *approveReviewJSON, terminal []string) {
+func sealApproveReview(doc *approveReviewJSON) {
 	values := append([]string{doc.Project}, doc.FileAccess...)
 	for _, use := range doc.Uses {
 		values = append(values, use.Location)
@@ -250,10 +280,7 @@ func sealApproveReview(doc *approveReviewJSON, terminal []string) {
 			values = slices.AppendSeq(values, maps.Values(server.Env))
 		}
 	}
-	if sentence := notUTF8(values); sentence != "" {
-		terminal = append(terminal, sentence)
-	}
-	doc.NeedsTerminal = strings.Join(terminal, "\n")
+	doc.NeedsTerminal = notUTF8(values)
 	doc.Digest = approveReviewDigest(*doc)
 }
 
@@ -393,19 +420,6 @@ func approveAccess(approval *networkstate.Approval) *approveAccessJSON {
 		Secrets: approval.Secrets, Optional: approval.OptionalSecrets, SSH: approval.SSH}
 }
 
-// sshAfterTheYes names the box.ssh questions coop approve asks after the yes. A server's host keys are
-// read only then, since the project file chose the server, so no digest can cover them beforehand.
-func sshAfterTheYes(hostKeys, keys []string) []string {
-	var sentences []string
-	if len(hostKeys) != 0 {
-		sentences = append(sentences, fmt.Sprintf("coop approve reads the host keys of %s from the server after the yes and asks you to trust them.", joinAnd(hostKeys)))
-	}
-	if len(keys) != 0 {
-		sentences = append(sentences, fmt.Sprintf("coop approve asks whether SSH to %s should use the one key your SSH agent holds now.", joinAnd(keys)))
-	}
-	return sentences
-}
-
 // approvePreview is the review coop approve would show now, read without creating, locking or
 // writing anything. With no access review pending, it is the service rules offer, as at a terminal,
 // and the refusal that offer comes from is returned with it.
@@ -463,7 +477,7 @@ func offerServiceRulesDocument(doc *approveReviewJSON, services *box.ServicesNee
 		rules.Services = services.OfferedDefinitions()
 		doc.Approved = approveAccess(approved)
 		doc.Pending = true
-		sealApproveReview(doc, nil)
+		sealApproveReview(doc)
 	}
 }
 
@@ -494,13 +508,24 @@ var afterApprovePreview func()
 // digest is still the one given, and nothing else. The read-only check comes first, so a changed review
 // creates nothing; the real review is then checked again, since it reads the project a second time,
 // and the store's own digest fences its commit.
-func (a *app) approveWithDigest(ctx context.Context, repo string, caseExposure bool, digest string) (int, error) {
+func (a *app) approveWithDigest(ctx context.Context, repo string, caseExposure bool, digest string, flags approveSSHFlags) (int, error) {
 	shown, services, err := a.approvePreview(ctx, repo, caseExposure)
 	if err != nil {
 		return 1, err
 	}
 	if err := approveAnswerable(shown, digest, caseExposure); err != nil {
 		return 1, err
+	}
+	answers, err := approveSSHAnswers(shown, flags, digest, caseExposure)
+	if err != nil {
+		return 1, err
+	}
+	// The digest names the review the person said yes to, so only now are its servers contacted.
+	var hosts []sshHostKeys
+	if flags.hostKeysDigest != "" {
+		if hosts, err = approveReadHostKeysAgain(ctx, shown, flags, digest, caseExposure); err != nil {
+			return 1, err
+		}
 	}
 	if afterApprovePreview != nil {
 		afterApprovePreview()
@@ -539,11 +564,19 @@ func (a *app) approveWithDigest(ctx context.Context, repo string, caseExposure b
 		if doc.Approve == nil {
 			done = netCaseExposureApproved
 		}
-		var unsettled []sshUnsettled
-		for _, host := range doc.SSHNotApproved {
-			unsettled = append(unsettled, sshUnsettled{fmt.Sprintf("%s:%d", host.Host, host.Port), sshNeedsKey})
+		// The answers settle the hosts the digest covers, with the keys read under the second digest; a
+		// host left unsettled stays out of the approval, as at a terminal.
+		ssh := projectSSHApproval(review, nil)
+		var err error
+		if doc.Approve != nil { // as at a terminal, box.ssh is settled only with a network approval
+			err = ssh.apply(hosts, answers)
 		}
-		if code, err = reportApproval(errors.Join(commitProjectApproval(ctx, review, cases), review.Close()), done, approvedExcept(unsettled)); err != nil {
+		if err != nil {
+			err = fmt.Errorf("nothing was approved: %w", errors.Join(err, review.Discard(context.WithoutCancel(ctx))))
+		} else {
+			err = commitProjectApproval(ctx, review, cases)
+		}
+		if code, err = reportApproval(errors.Join(err, review.Close()), done, approvedExcept(ssh.unsettled)); err != nil {
 			return code, err
 		}
 	} else if err := review.Close(); err != nil {
@@ -568,12 +601,9 @@ func (a *app) approveWithDigest(ctx context.Context, repo string, caseExposure b
 }
 
 // approveAnswerable refuses a --yes the review in doc cannot take: nothing pending, a digest that is
-// not this review's, or SSH questions that come after the yes.
+// not this review's, or a path JSON cannot carry.
 func approveAnswerable(doc approveReviewJSON, digest string, caseExposure bool) error {
-	command := "coop approve"
-	if caseExposure {
-		command = "coop approve --case-exposure"
-	}
+	command := approveCommand(caseExposure)
 	switch {
 	case !doc.Pending:
 		return ui.CommandFailed("Nothing is pending for this project, so nothing was approved", "",

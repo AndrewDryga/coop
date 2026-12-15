@@ -275,8 +275,8 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 			return appendCompletionCandidates(updateOptions)
 		}
 	case "approve":
-		if prev[len(prev)-1] != "--digest" {
-			return []string{"--case-exposure", "--json", "--digest", "--yes"}
+		if !slices.Contains(approveValueOptions, prev[len(prev)-1]) {
+			return slices.Clone(approveOptions)
 		}
 	case "setup":
 		if len(prev) == 1 {

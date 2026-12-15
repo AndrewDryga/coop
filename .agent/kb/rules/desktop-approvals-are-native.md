@@ -50,3 +50,7 @@ in the self-test (`--selftest`) that the button opens the panel and a yes settle
   (2026-12-14-approve-a-project-s-mcp-servers-and-uses-depende). A fork's access review opens in
   the panel for the fork's folder (2026-12-14-review-a-fork-s-access-request-in-the-desktop-ap).
   Two remain: `coop up`'s questions and `box.ssh` keys.
+- 2026-12-14 — `box.ssh` host keys and the agent's one key are asked in the panel after the yes:
+  `coop approve --digest <digest> --host-keys` reads the keys, and `--yes` saves the answers by
+  their own digest (2026-12-14-trust-box-ssh-host-keys-and-the-ssh-client-key-i). `needs_terminal`
+  is left only for a path that is not valid UTF-8. One remains: `coop up`'s questions.

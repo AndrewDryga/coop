@@ -215,8 +215,11 @@ may reach.
   the network mode, the rules, secrets and SSH hosts added or removed, and the file access in
   coop's own display form. Approve runs `coop approve --digest <digest> --yes` with the digest of
   the review shown, so a project changed since then is refused and the panel shows coop's reason.
-  Decline saves nothing. A review coop answers only at a terminal (`needs_terminal`, or services
-  that need rules) shows coop's reason and a button that runs `coop approve` in the console.
+  Decline saves nothing. For `box.ssh` hosts, Approve first reads the servers' host keys with
+  `coop approve --digest <digest> --host-keys`; the panel shows them and asks coop's questions
+  about them, and the save passes the answers with the keys' digest, so it pins only the keys
+  shown. A review coop answers only at a terminal (`needs_terminal`, a path that is not valid
+  UTF-8) shows coop's reason and a button that runs `coop approve` in the console.
 - Provider hosts carry the mark of their agent. The window asks `coop net check` about each host
   the networking guide lists for an agent, and shows only the ones coop confirms.
 - With a box whose agent is known, only that agent's provider hosts are listed. With none, every

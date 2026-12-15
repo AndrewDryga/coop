@@ -1144,7 +1144,7 @@ coop approve --digest <digest> --yes    # save that review
 
 | Field | Value |
 | --- | --- |
-| `version` | `2`. Version 1 had no `service_rules`, `uses` or `mcp`, so a pending review always had `approve` or `file_access` |
+| `version` | `2`. Version 1 had no `service_rules`, `uses` or `mcp`, so a pending review always had `approve` or `file_access`, and no `ssh_after_yes`: it set `needs_terminal` for the `box.ssh` questions asked after the yes |
 | `pending` | `false` when nothing needs approval; the document then has no `digest` |
 | `why` | the reason the terminal prints under `Why approval is needed:` |
 | `approved` | the network approval a yes replaces, if there is one; for the service rules offer, the approval a yes adds the rules to |
@@ -1155,7 +1155,8 @@ coop approve --digest <digest> --yes    # save that review
 | `mcp` | the project's `mcp:` servers a yes approves, when they changed since your last approval: `servers`, each with its `name`, `command`, `args`, `env`, `command_line` and `env_display` as the terminal prints them, and `skipped` (`shared` or `agent`) when one of your own servers has the name and runs instead; `replaces_agent_servers` when you have no shared MCP servers, so these replace each agent's own in the project's boxes |
 | `uses_problem` | why the project's `uses:` dependencies could not be read, such as a dependency with no checkout on this computer. It isn't an approval: `coop up` refuses until it's fixed, and a yes saves the rest of the review and repeats it as a warning |
 | `ssh_not_approved` | each `box.ssh` host a yes leaves out, and why |
-| `needs_terminal` | why only `coop approve` in a terminal can answer this review; `--yes` refuses it |
+| `ssh_after_yes` | each `box.ssh` host with questions after the yes: its `host`, `port`, `user`, `key` and `host_key` as written in `box.ssh`, `changed` when it's new or asks for something else, the client key it uses as `use_key` and `use_key_display`, and `key_note` when the approval keeps a key your SSH agent no longer holds. `read_host_keys` is set when co:op reads its server's host keys after the yes. `agent_key` and `agent_key_display` are the one key your SSH agent holds now, offered in place of `use_key` |
+| `needs_terminal` | why only `coop approve` in a terminal can answer this review, a path that is not valid UTF-8; `--yes` refuses it |
 | `services_need_rules` | with no access review pending, why a filtered box can't start because its services have no rules |
 | `service_rules` | the rules co:op offers to add for those services: `add`, each service a yes writes a rule for with its TCP `ports`; `services`, the digest of each Compose service definition those rules pin; `paste`, each service co:op adds no rule for, such as one whose port it can't tell, with the `rule` to add by hand; `turn_off`, how to start without the services instead. When `add` isn't empty, the offer is the review: `pending` is `true` and the document has a `digest` |
 | `services_missing_files` | the files the approved services need and the host does not have, each with its `service` and its `path` in the repository; a filtered start is refused until they exist |
@@ -1172,14 +1173,43 @@ and approves them, as a yes in a terminal does. If anything else in `.agent/proj
 then, it saves no approval and names what changed; the added rules stay in the file for the next
 review.
 
-The second command saves only what the digest covers, so these stay with `coop approve` in a
-terminal:
-
-- `box.ssh` hosts whose host keys co:op reads from the server after the yes, or that need a new
-  client key
-- a project or file path that is not valid UTF-8, which JSON can't carry exactly
+The second command saves only what the digest covers, so a project or file path that is not valid
+UTF-8, which JSON can't carry exactly, stays with `coop approve` in a terminal.
 
 Any program that runs as you on the host can use these commands. A box can't.
+
+#### SSH questions after the yes
+
+co:op reads a `box.ssh` server's host keys only after the yes, because the project file chose the
+server. When a host in `ssh_after_yes` has `read_host_keys`, a program reads them between the two
+commands, and answers with the second:
+
+```bash
+coop approve --digest <digest> --host-keys     # read the servers' host keys; saves nothing
+coop approve --digest <digest> --yes --host-keys-digest <keys-digest> --trust-host-keys
+```
+
+`--host-keys` reads the keys only while the review still has `<digest>`, and prints them as JSON:
+
+| Field | Value |
+| --- | --- |
+| `version` and `project` | as in the review |
+| `review` | the review's digest |
+| `hosts` | each server read, with its `host`, `port` and `keys`, and `problem` when none of its keys can be trusted, such as a server that couldn't be reached |
+| `keys` | each key the server offered: its `type`, `fingerprint`, and `known`, how it compares with your `~/.ssh/known_hosts`: `match`, `new`, `different` (with `known_fingerprint` and `known_line`, the key it replaces), `other_type` or `revoked`. `via` is the address `known_hosts` knows the server by, when it isn't the host name |
+| `known_hosts_problem` | why your `~/.ssh/known_hosts` couldn't be read. No server was contacted, and no key can be trusted |
+| `digest` | a SHA-256 of the review's digest and each server's keys, as `--host-keys-digest` takes it |
+
+The answers are the questions a terminal asks:
+
+| Option | Answer |
+| --- | --- |
+| `--use-agent-key <host:port>` | use the one key your SSH agent holds now, offered in `agent_key`. A review that reads no host keys needs only this answer |
+| `--trust-host-keys` | trust the keys that match `known_hosts` or are new to it |
+| `--trust-changed-key <host:port>` | also trust that server's keys that differ from `known_hosts`, only when its owner said they changed. When other keys match or are new, it needs `--trust-host-keys` too, as a terminal asks about a changed key only after a yes to those |
+
+`--yes` reads the keys again and saves nothing unless they still have `<keys-digest>`. A host whose
+keys aren't trusted stays out of the approval and stays pending, as after a no in a terminal.
 
 ### Pending requests
 

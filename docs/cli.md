@@ -2019,6 +2019,8 @@ OPTIONS
   --json             print the review and its digest as JSON; saves nothing
   --digest <digest>  with --yes, save the review only if it has this digest
   --yes              answer yes without a terminal; needs --digest
+  --host-keys        with --digest, print the box.ssh host keys the review
+                     reads after the yes as JSON; saves nothing
 
   Use --case-exposure only when a launch refuses hidden files that stay
   readable under another letter case. Approval applies to those paths and
@@ -2028,12 +2030,24 @@ OPTIONS
 
   A program answers with --json, then --digest <digest> --yes. If the review
   changed in between, or nothing is pending, --yes saves nothing and exits 1.
-  --yes adds no service rules, and refuses a review with box.ssh questions
-  after the yes.
+  When the review reads box.ssh host keys after the yes, the program runs
+  --digest <digest> --host-keys between the two, and --yes saves the answers
+  only while the servers offer the keys it printed. A host left untrusted
+  stays out of the approval.
 
   Running boxes keep the rules they started with. A running editor session
   (coop acp) that has network rules moves to a new box with these rules
   between prompts.
+
+SSH ANSWERS
+  --host-keys-digest <digest>      with --yes, save only if the host keys
+                                   still have the digest --host-keys printed
+  --trust-host-keys                trust the keys that match your
+                                   ~/.ssh/known_hosts or are new to it
+  --trust-changed-key <host:port>  also trust that server's keys that
+                                   differ from your ~/.ssh/known_hosts
+  --use-agent-key <host:port>      with --yes, use the one key your SSH
+                                   agent holds now
 
 See current access: coop net
 
