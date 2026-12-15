@@ -320,8 +320,14 @@ mode a thumbnail loaded after the first frame needs `wait=…,grow` to be drawn;
 `screens=<dir>`, `seen=`, `seen-half=`, `show-seen`, `feed-scroll=`, `pick-screens` and
 `agent=screens` set up the view. Fork review tiles carry no eye marks yet.
 
+The bottom bar decides which tabs fold from its middle part's width in the previous frame,
+`Shell::strip_w`. A canvas measures it and refreshes the window when it changes, so the first
+frame shows every tab and the next one folds. The "+N more" sits inside the measured part, which
+has `flex_1`, so its own width does not feed back into the measurement.
+
 ## Changelog
 - 2026-12-14 — the rail lists every project; git readers stay capped, the open one is read, rows page through `rows_shown`.
+- 2026-12-14 — the bottom bar's folded tabs: the measured width and why the count sits inside it.
 - 2026-12-14 — opened screenshots: the seen store and its key, the Screens group, its thumbnails, and the Super agent's `screens` offer.
 - 2026-12-14 — the Super agent brief is written on the message's thread, skips unchanged conversations; the attachment sweep reads one file at a time.
 - 2026-12-14 — the drawer's "+N more" needs row, and the `needs=` and `wheel=` shot hooks.

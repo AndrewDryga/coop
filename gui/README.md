@@ -34,6 +34,9 @@ agent to narrow every page except Accounts to it. "All projects", or the × besi
 header, widens it again. On the Network page a click on a box in the diagram narrows to that box.
 A project lists up to six agents. Past that it lists five, the open one, the ones that wait for you
 and the loops and forks first, and a **+N more** row lists the rest in place until **Show fewer**.
+The bar at the foot of the window has a tab for each command and agent conversation. Tabs that do
+not fit, even narrowed, are listed under **+N more** at the end of the bar; the open tab always
+shows.
 
 Git history is read for up to 40 projects: every project you added, every one with a box running,
 then the ones coop ran in most recently. The rest show their coop status, and a project's history

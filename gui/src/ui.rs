@@ -250,6 +250,10 @@ fn digit_ids(w: &World, p: &Project) -> Vec<(String, String, bool)> {
 pub const CONSOLE_H: f32 = 320.;
 /// The strip of console tabs under the page, shown while any console exists.
 pub const CONSOLE_TABS_H: f32 = 34.;
+/// The narrowest a tab in the bottom bar gets before tabs fold behind a "+N more".
+const TAB_MIN: f32 = 160.;
+/// The room the bottom bar keeps for its "+N more" when tabs fold.
+const TAB_MORE: f32 = 84.;
 
 /// One part of a command the window runs: a line to print, a command to run
 /// in a folder, or both.
@@ -943,6 +947,8 @@ pub struct Shell {
     /// The card being dragged on the Tasks board, and the width of the cards there.
     pub drag_task: Rc<RefCell<Option<(String, String)>>>,
     pub card_w: Rc<Cell<f32>>,
+    /// How wide the bottom bar's middle part, its tabs and their "+N more", was drawn last.
+    pub strip_w: Rc<Cell<f32>>,
     /// How wide the Tasks toolbar, its left controls and its label chips were drawn last.
     pub toolbar_w: Rc<Cell<[f32; 3]>>,
     /// The Tasks board's filtered and sorted lists, kept until a task, the search or the labels change.
@@ -1432,6 +1438,7 @@ impl Shell {
             step: None,
             drag_task: Default::default(),
             card_w: Rc::new(Cell::new(280.)),
+            strip_w: Rc::new(Cell::new(0.)),
             toolbar_w: Rc::new(Cell::new([0.0; 3])),
             board: RefCell::default(),
             task_prose: RefCell::default(),
@@ -3130,6 +3137,9 @@ impl Shell {
         // Other projects' conversations are not tabs: with every project showing they are in the
         // line's list, and with one selected they are behind the count with its other tabs.
         let mut tabs: Vec<gpui::Stateful<Div>> = Vec::new();
+        // What each tab is, in the same order, for the menu of the tabs that do not fit.
+        // Each one's label, project, what it opens, whether it is open, and its dot: at work, or its color.
+        let mut kept: Vec<(String, Option<String>, StripTab, bool, bool, gpui::Hsla)> = Vec::new();
         if scoped.is_some() {
             let mut agents: Vec<&String> =
                 self.project_threads.iter().filter(|(p, t)| line.as_ref() != Some(*p) && !t.is_empty()).map(|(p, _)| p).collect();
@@ -3170,15 +3180,18 @@ impl Shell {
                     .into_any_element()
             };
             let unread = thread.unread();
+            let color = if unread { theme::cyan() } else { theme::white(0.3) };
+            kept.push((label.clone(), Some(project.clone()), tab.clone(), open, thread.busy(), color));
             let (busy, rest, goes) = (thread.busy(), thread.clone(), (project.clone(), tab.clone()));
             tabs.push(
                 action(("talk-tab", i))
                     .h_full()
                     .max_w(px(260.))
+                    .min_w(px(TAB_MIN))
                     .pl(px(14.))
                     .pr(px(8.))
                     .flex()
-                    .flex_none()
+                    .flex_shrink(1.)
                     .items_center()
                     .gap(px(8.))
 
@@ -3229,16 +3242,19 @@ impl Shell {
                 (Some(_), Some(p)) => console.label.strip_suffix(&format!(" · {p}")).unwrap_or(&console.label).to_string(),
                 _ => console.label.clone(),
             };
+            let color = if exit.is_some_and(|code| code != 0) { theme::danger() } else { theme::white(0.3) };
+            kept.push((label.clone(), project.clone(), StripTab::Console(console.clone()), open, exit.is_none(), color));
             let console = console.clone();
             tabs.push(
                 action(("console-tab", i))
                     .h_full()
                     .max_w(px(300.))
+                    .min_w(px(TAB_MIN))
                     .pl(px(14.))
                     // A close button at the end sits nearer the edge than text does.
                     .pr(px(if exit.is_some() || console.follows { 8. } else { 14. }))
                     .flex()
-                    .flex_none()
+                    .flex_shrink(1.)
                     .items_center()
                     .gap(px(8.))
                     .border_r_1()
@@ -3298,6 +3314,85 @@ impl Shell {
                     })),
             );
         }
+        // The tabs that do not fit, even shrunk, behind a count with a menu of them.
+        let open: Vec<usize> = kept.iter().enumerate().filter(|(_, k)| k.3).map(|(i, _)| i).collect();
+        let shown = fold_tabs(tabs.len(), &open, self.strip_w.get());
+        let mut folded: Vec<(String, Option<String>, StripTab, bool, gpui::Hsla)> = Vec::new();
+        let tabs: Vec<gpui::Stateful<Div>> = tabs
+            .into_iter()
+            .zip(kept)
+            .enumerate()
+            .filter_map(|(i, (tab, (label, project, what, _, busy, color)))| {
+                if shown.contains(&i) {
+                    return Some(tab);
+                }
+                folded.push((label, project, what, busy, color));
+                None
+            })
+            .collect();
+        let fold_menu = self.run_menu == Some("strip-more");
+        // A menu left open from when tabs folded closes once they all fit again.
+        if fold_menu && folded.is_empty() {
+            let me = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = me.update(cx, |this, cx| {
+                    if this.run_menu == Some("strip-more") {
+                        this.run_menu = None;
+                        cx.notify();
+                    }
+                });
+            });
+        }
+        let dot = |busy: bool, color: gpui::Hsla, phase: f32| {
+            if busy {
+                crate::charts::pulse(theme::success(), phase).size(px(10.)).flex_none().into_any_element()
+            } else {
+                div().size(px(6.)).flex_none().rounded(px(3.)).bg(color).into_any_element()
+            }
+        };
+        // The count shows when a folded tab is at work, or replied and was not read.
+        let folded_busy = folded.iter().any(|f| f.3);
+        let folded_unread = folded.iter().any(|f| f.4 == theme::cyan());
+        let fold = (!folded.is_empty()).then(|| {
+            action("strip-more")
+                .h_full()
+                .px(px(12.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .relative()
+                .border_l_1()
+                .border_color(theme::rule())
+                .when(fold_menu, |d| d.bg(theme::white(0.06)))
+                .hover(|s| s.bg(theme::white(0.06)))
+                .text_size(px(12.))
+                .text_color(theme::muted())
+                .gap(px(7.))
+                .tooltip(tip("The tabs that do not fit here"))
+                .when(folded_busy || folded_unread, |d| d.text_color(theme::body()).child(dot(folded_busy, theme::cyan(), 0.2)))
+                .child(format!("+{} more", folded.len()))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("strip-more", "", cx)))
+                .when(fold_menu, |d| {
+                    d.child(gpui::deferred(
+                        views::tasks::menu_card("menu-strip-more", 320., cx).bottom(relative(1.)).right(px(8.)).mb(px(6.)).children(
+                            folded.into_iter().enumerate().map(|(i, (label, project, tab, busy, color))| {
+                                let mark = Some(dot(busy, color, i as f32 * 0.31));
+                                menu_row(("strip-more", i), mark, label, None, false).on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.run_menu = None;
+                                    match &tab {
+                                        StripTab::Console(console) => this.show_console(console.clone(), cx),
+                                        StripTab::Task(id) => this.open_task_talk(project.as_deref().unwrap_or_default(), id, cx),
+                                        StripTab::Fork(name) => this.open_fork_talk(project.as_deref().unwrap_or_default(), name, cx),
+                                        StripTab::Agent => {}
+                                    }
+                                }))
+                            }),
+                        ),
+                    ))
+                })
+        });
+        let measured = self.strip_w.clone();
         // What other projects have open: a count, and a list that goes to one of them.
         let menu = self.run_menu == Some("strip-others");
         let more = (!others.is_empty()).then(|| {
@@ -3359,7 +3454,32 @@ impl Shell {
                 .border_t_1()
                 .border_color(theme::white(0.10))
                 .children(ask)
-                .child(div().flex_1().min_w_0().h_full().flex().items_stretch().overflow_hidden().children(tabs))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .relative()
+                        .flex()
+                        .items_stretch()
+                        // The width decides which tabs fold, so a change draws the bar again.
+                        .child(
+                            gpui::canvas(
+                                move |bounds, window, _| {
+                                    let width = f32::from(bounds.size.width);
+                                    if (measured.get() - width).abs() > 0.5 {
+                                        measured.set(width);
+                                        window.refresh();
+                                    }
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_full(),
+                        )
+                        .child(div().flex_1().min_w_0().h_full().flex().items_stretch().overflow_hidden().children(tabs))
+                        .children(fold),
+                )
                 .children(more),
         )
     }
@@ -13194,6 +13314,21 @@ fn forget_unheld<K, V>(
     cache.retain(|k, _| live.contains(&of(k)) || Some(of(k)) == besides);
 }
 
+/// Which of `n` tabs the bottom bar shows in `room` points: every one while each can have
+/// `TAB_MIN`, otherwise as many as fit beside the "+N more", every open one among them. A
+/// conversation's tab and a console's can both be open. Before the bar was measured, every one.
+fn fold_tabs(n: usize, open: &[usize], room: f32) -> Vec<usize> {
+    if room <= 0. || n as f32 * TAB_MIN <= room {
+        return (0..n).collect();
+    }
+    let fit = (((room - TAB_MORE) / TAB_MIN).floor().max(1.) as usize).min(n);
+    let mut shown: Vec<usize> = open.iter().copied().filter(|&o| o < n).collect();
+    let room_left = fit.saturating_sub(shown.len());
+    shown.extend((0..n).filter(|i| !open.contains(i)).take(room_left));
+    shown.sort_unstable();
+    shown
+}
+
 /// The most agent rows the rail shows under one project; one "+N more" row stands for the rest.
 const RAIL_RUNS: usize = 5;
 
@@ -13295,6 +13430,27 @@ mod page_tests {
             shown = page_rows(shown, 0.0, max(shown.0).max(1.0), page, short);
         }
         assert_eq!(shown, (250, false));
+    }
+}
+
+#[cfg(test)]
+mod tab_tests {
+    use super::fold_tabs;
+
+    /// Tabs that fit at their narrowest all show; past that the ones that fit beside the count
+    /// do, and the open one takes the last place when it would be folded.
+    #[test]
+    fn tabs_past_the_room_fold_and_the_open_one_stays() {
+        assert_eq!(fold_tabs(3, &[], 0.), [0, 1, 2]);
+        assert_eq!(fold_tabs(5, &[4], 800.), [0, 1, 2, 3, 4]);
+        assert_eq!(fold_tabs(17, &[], 700.), [0, 1, 2]);
+        assert_eq!(fold_tabs(17, &[16], 700.), [0, 1, 16]);
+        assert_eq!(fold_tabs(17, &[2], 700.), [0, 1, 2]);
+        assert_eq!(fold_tabs(17, &[9], 150.), [9]);
+        // A conversation's tab and a console's both open: neither folds.
+        assert_eq!(fold_tabs(17, &[5, 16], 700.), [0, 5, 16]);
+        assert_eq!(fold_tabs(17, &[1, 16], 700.), [0, 1, 16]);
+        assert_eq!(fold_tabs(17, &[2, 16], 700.), [0, 2, 16]);
     }
 }
 

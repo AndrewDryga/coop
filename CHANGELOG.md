@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Every tab in the bottom bar can be reached.** Tabs that do not fit go under a +N more menu at the end of the bar that marks busy and unread tabs, and the open tabs always stay visible.
 - **Long project names no longer crowd need rows.** A long worktree name ends in an ellipsis, so the row's detail stays visible.
 - **Projects with many agents stay short in the rail.** Past six agents a project lists five, open and waiting ones first, and a +N more row opens the full list in place.
 - **Short toasts after Fetch and rebase.** The toast names each failed project with its reason when there are up to three, and otherwise names three and counts the rest; its copy button holds every project's reason and output.
