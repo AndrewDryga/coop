@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **No more silent cuts on desktop tiles and links.** Tiles show a +N mark for what they leave out, Overview's links say how many there are, refused approval output scrolls, and the screenshot viewer always marks the current change.
 - **The Usage left tile stays readable with many accounts.** Past eleven accounts it draws the fullest nine and counts the rest.
 - **Every tab in the bottom bar can be reached.** Tabs that do not fit go under a +N more menu at the end of the bar that marks busy and unread tabs, and the open tabs always stay visible.
 - **Long project names no longer crowd need rows.** A long worktree name ends in an ellipsis, so the row's detail stays visible.

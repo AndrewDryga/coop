@@ -181,7 +181,8 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
     let accounts: usize = w.providers.iter().map(|p| p.accounts.len()).sum();
     let need_login = w.providers.iter().flat_map(|p| &p.accounts).filter(|a| !a.ok).count();
     // The same tiles as the Overview: a figure, what is behind it, and a small picture.
-    let marks = div().size_full().flex().items_end().justify_end().gap(px(6.)).children(w.providers.iter().take(4).map(|p| {
+    let (drawn, more) = tile_marks(w.providers.len());
+    let marks = div().size_full().flex().items_end().justify_end().gap(px(6.)).children(w.providers.iter().take(drawn).map(|p| {
         let out = p.accounts.iter().any(|a| !a.ok);
         div()
             .size(px(26.))
@@ -191,7 +192,8 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
             .rounded(px(7.))
             .bg(if out { theme::alpha(theme::warning(), 0.12) } else { theme::white(0.06) })
             .child(agent_icon(&p.name, RunKind::Run, 14., if out { theme::warning() } else { theme::text() }))
-    }));
+    }))
+    .when(more > 0, |d| d.child(more_mark(more)));
     // One thin column per account: how much of its tightest limit is left.
     let quota = w.quota();
     let all: Vec<&Account> = w.providers.iter().flat_map(|p| &p.accounts).collect();

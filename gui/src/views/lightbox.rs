@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use gpui::Focusable;
-use gpui::{Context, Div, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px};
+use gpui::{Context, Div, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px, uniform_list};
 
 use crate::model::*;
 use crate::theme::{self, alpha};
@@ -60,6 +60,8 @@ pub struct Lightbox {
     /// What the last frame drew: a pane's size, and the picture's size at zoom 1. For the
     /// actions that have no pointer to measure from.
     frame: Cell<(f32, f32, f32, f32)>,
+    /// Where the list of pictures to compare with is scrolled.
+    picker: gpui::UniformListScrollHandle,
 }
 
 /// Two pictures compared.
@@ -110,6 +112,7 @@ impl Lightbox {
             fit_scale: Cell::new(1.0),
             sizes,
             frame: Cell::new((1.0, 1.0, 1.0, 1.0)),
+            picker: gpui::UniformListScrollHandle::new(),
         }
     }
 
@@ -481,6 +484,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
     let marked = |d: gpui::Stateful<Div>| -> gpui::Stateful<Div> {
         let Some(m) = marks.as_ref() else { return d };
         let numbered = m.regions.len() <= 40;
+        let current = view.change.filter(|&c| c >= 400).and_then(|c| m.regions.get(c).map(|r| (c, r)));
         d.child(
             gpui::img(m.mask.clone())
                 .absolute()
@@ -490,7 +494,8 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 .h(px(m.area.1 as f32 * scale))
                 .object_fit(gpui::ObjectFit::Fill),
         )
-        .children(m.regions.iter().enumerate().take(400).map(|(i, (x, y, w, h))| {
+        // The first 400 boxes, and always the one the view went to.
+        .children(m.regions.iter().enumerate().take(400).chain(current).map(|(i, (x, y, w, h))| {
             let on = view.change == Some(i);
             const PAD: f32 = 5.0;
             div()
@@ -1023,17 +1028,58 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 )
             })
             .when(picking, |d| {
-                // The other pictures, to choose the one this is compared with.
+                // The other pictures, to choose the one this is compared with, three to a row. Only
+                // the rows in view are built, so a task with hundreds of pictures opens as fast.
                 let cell = ((pw - 2.0 * 16.0 - 2.0 * 12.0) / 3.0).max(120.0);
+                let others = view.shots.len().saturating_sub(1);
+                let rows = uniform_list(
+                    "shot-picker",
+                    others.div_ceil(3),
+                    cx.processor(move |this: &mut Shell, range: std::ops::Range<usize>, _, cx| {
+                        let Some(view) = this.lightbox.as_ref() else { return Vec::new() };
+                        let at = view.at;
+                        range
+                            .map(|row| {
+                                // The n-th other picture skips the one on screen.
+                                let cells = (row * 3..(row * 3 + 3).min(others)).map(|n| n + usize::from(n >= at));
+                                div().pb(px(12.)).flex().gap(px(12.)).children(cells.map(|i| {
+                                    let shot = &view.shots[i];
+                                    action(("pick-shot", i))
+                                        .w(px(cell))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(6.))
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .h(px(cell * 0.62))
+                                                .rounded(px(8.))
+                                                .overflow_hidden()
+                                                .border_1()
+                                                .border_color(theme::ring())
+                                                .bg(theme::bg())
+                                                .hover(|s| s.border_color(alpha(theme::cyan(), 0.7)))
+                                                .child(
+                                                    gpui::img(PathBuf::from(shot.as_str())).size_full().object_fit(gpui::ObjectFit::Cover),
+                                                ),
+                                        )
+                                        .child(div().truncate().text_size(px(12.)).text_color(theme::muted()).child(name_of(shot)))
+                                        .on_click(cx.listener(move |this, _, _, cx| this.lightbox_pick(i, cx)))
+                                }))
+                            })
+                            .collect::<Vec<_>>()
+                    }),
+                )
+                .track_scroll(&view.picker)
+                .flex_1();
                 d.child(
                     div()
-                        .id("shot-picker")
+                        .id("shot-picker-panel")
                         .absolute()
                         .left(px(EDGE + pw + GAP))
                         .top(px(BAR))
                         .w(px(pw))
                         .h(px(ph))
-                        .overflow_y_scroll()
                         .rounded(px(10.))
                         .bg(theme::inset())
                         .border_1()
@@ -1043,30 +1089,16 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         .flex_col()
                         .gap(px(12.))
                         .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Compare with"))
-                        .child(div().flex().flex_wrap().gap(px(12.)).children(
-                            view.shots.iter().enumerate().filter(|(i, _)| *i != view.at).map(|(i, shot)| {
-                                action(("pick-shot", i))
-                                    .w(px(cell))
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(6.))
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .h(px(cell * 0.62))
-                                            .rounded(px(8.))
-                                            .overflow_hidden()
-                                            .border_1()
-                                            .border_color(theme::ring())
-                                            .bg(theme::bg())
-                                            .hover(|s| s.border_color(alpha(theme::cyan(), 0.7)))
-                                            .child(gpui::img(PathBuf::from(shot.as_str())).size_full().object_fit(gpui::ObjectFit::Cover)),
-                                    )
-                                    .child(div().truncate().text_size(px(12.)).text_color(theme::muted()).child(name_of(shot)))
-                                    .on_click(cx.listener(move |this, _, _, cx| this.lightbox_pick(i, cx)))
-                            }),
-                        ))
-                        .scrolled(&shell.scroll("shot-picker")),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .relative()
+                                .flex()
+                                .flex_col()
+                                .child(rows)
+                                .child(shell.scroll("shot-picker").uniform_bar(&view.picker)),
+                        ),
                 )
             })
             .when(many && !comparing && !picking, |d| {

@@ -1098,20 +1098,30 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             review.after.last().map(|l| l.trim_start_matches('✓').trim().to_string()).unwrap_or_else(|| "Approved".into()),
             theme::success(),
         ))),
+        // All of coop's output, in a box that scrolls past six lines. Its id names the request, so
+        // another refused request opens at its top.
         (None, Some(false)) => foot
-            .children(
-                review
-                    .after
-                    .iter()
-                    .chain(
+            .child(
+                div()
+                    .id(SharedString::from(format!("approval-refused-{name}-{}", pending.map(|p| p.headline.as_str()).unwrap_or_default())))
+                    .max_h(px(6. * 19. + 5. * 12.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .children(
                         review
-                            .parts
+                            .after
                             .iter()
-                            .filter(|_| review.answered.is_empty() && review.after.is_empty())
-                            .flat_map(|p| p.rows.iter().map(|r| &r.text)),
-                    )
-                    .take(6)
-                    .map(|l| said(l.trim_start_matches('✗').trim().to_string(), theme::body())),
+                            .chain(
+                                review
+                                    .parts
+                                    .iter()
+                                    .filter(|_| review.answered.is_empty() && review.after.is_empty())
+                                    .flat_map(|p| p.rows.iter().map(|r| &r.text)),
+                            )
+                            .map(|l| said(l.trim_start_matches('✗').trim().to_string(), theme::body())),
+                    ),
             )
             .child(
                 div()

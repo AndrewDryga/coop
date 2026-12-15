@@ -399,7 +399,8 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
             kinds.push(n.kind);
         }
     }
-    let need_marks = div().size_full().flex().items_end().justify_end().gap(px(6.)).children(kinds.into_iter().take(4).map(|kind| {
+    let (drawn, more) = tile_marks(kinds.len());
+    let need_marks = div().size_full().flex().items_end().justify_end().gap(px(6.)).children(kinds.into_iter().take(drawn).map(|kind| {
         let (glyph, color) = need_look(kind);
         div()
             .size(px(26.))
@@ -409,7 +410,8 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
             .rounded(px(7.))
             .bg(theme::alpha(color, 0.10))
             .child(icon(glyph, 14., color))
-    }));
+    }))
+    .when(more > 0, |d| d.child(more_mark(more)));
 
     let tile = |id: &'static str, page: Page, tile: Div, cx: &mut Context<Shell>| {
         interactive(tile.id(id))
@@ -467,7 +469,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .min_w_0()
         .flex()
         .flex_col()
-        .child(panel_head("Needs you", page_link("all-needs", "All", Page::Needs, cx)))
+        .child(panel_head("Needs you", page_link("all-needs", format!("All {}", needs.len()), Page::Needs, cx)))
         .children(if needs.is_empty() {
             vec![empty_state("check-circle", "Nothing waits for you", "").into_any_element()]
         } else {
@@ -507,7 +509,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .min_w_0()
         .flex()
         .flex_col()
-        .child(panel_head("Account limits", page_link("all-accounts", "All", Page::Accounts, cx)))
+        .child(panel_head("Account limits", page_link("all-accounts", format!("All {}", accounts.len()), Page::Accounts, cx)))
         .children(if accounts.is_empty() {
             vec![super::accounts::sign_in_offer(w, cx).into_any_element()]
         } else {

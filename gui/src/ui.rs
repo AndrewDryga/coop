@@ -12432,6 +12432,31 @@ pub fn figure(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
+/// How many marks fit a stat tile's picture, and which of `n` of them to draw: past that the
+/// first few and a "+N" in the last place.
+pub const TILE_MARKS: usize = 4;
+
+pub fn tile_marks(n: usize) -> (usize, usize) {
+    if n <= TILE_MARKS { (n, 0) } else { (TILE_MARKS - 1, n - (TILE_MARKS - 1)) }
+}
+
+/// The last mark of a stat tile's picture when more than fit: how many are not drawn.
+pub fn more_mark(n: usize) -> Div {
+    div()
+        .size(px(26.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(px(7.))
+        .bg(theme::white(0.06))
+        .text_size(px(11.))
+        .font_features(tnum())
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme::muted())
+        .child(format!("+{n}"))
+}
+
 /// A figure with its label above, its trend beside it and one line of context below.
 pub fn stat_tile(glyph: &str, label: &str, value: String, caption: String, chart: impl IntoElement) -> Div {
     panel()
@@ -13430,6 +13455,16 @@ mod page_tests {
             shown = page_rows(shown, 0.0, max(shown.0).max(1.0), page, short);
         }
         assert_eq!(shown, (250, false));
+    }
+}
+
+#[cfg(test)]
+mod mark_tests {
+    /// Four marks fit; past that three are drawn and the fourth place counts the rest.
+    #[test]
+    fn marks_past_four_count_the_rest() {
+        assert_eq!(super::tile_marks(4), (4, 0));
+        assert_eq!(super::tile_marks(9), (3, 6));
     }
 }
 

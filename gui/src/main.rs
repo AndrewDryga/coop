@@ -928,6 +928,19 @@ fn main() {
                             ("pan", n) => shell.timeline_pan = n.parse().unwrap_or(0.0),
                             ("zoom", n) if shell.lightbox.is_none() => shell.timeline_scale = n.parse().unwrap_or(1.0),
                             ("backlog", _) => shell.show_backlog = true,
+                            // "picker=<dir>": the viewer on the pictures in that folder, choosing what to compare with.
+                            ("picker", dir) => {
+                                let mut shots: Vec<String> = std::fs::read_dir(dir)
+                                    .into_iter()
+                                    .flatten()
+                                    .flatten()
+                                    .map(|e| e.path().to_string_lossy().into_owned())
+                                    .filter(|p| p.ends_with(".png"))
+                                    .collect();
+                                shots.sort();
+                                shell.open_lightbox(shots, 0, cx);
+                                shell.lightbox_compare(cx);
+                            }
                             // "consoles=<n>": that many finished commands' tabs, the last one open.
                             ("consoles", n) => {
                                 for k in 1..=n.parse::<usize>().unwrap_or(0) {

@@ -475,7 +475,8 @@ simulated one.
 `COOP_GUI_GROW` gives the simulation more than it has, for a picture of a crowded page: a comma
 list of `runs` (twenty more boxes in one project), `long-name` (a need from a project with a
 60-character name), `accounts` (twenty accounts), `providers` (a fifth provider) and `needs`
-(thirty more needs of every kind). `consoles=<n>` in `COOP_GUI_TASKS` opens that many command tabs.
+(thirty more needs of every kind). `consoles=<n>` in `COOP_GUI_TASKS` opens that many command tabs,
+and `picker=<dir>` opens the screenshot viewer on that folder's pictures, choosing one to compare.
 
 ## The code
 
