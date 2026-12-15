@@ -662,6 +662,13 @@ pub fn plain_line(raw: &str) -> String {
 #[derive(Clone, Default)]
 pub struct TaskList(Arc<Vec<Task>>);
 
+impl TaskList {
+    /// The same snapshot: nothing in it changed since it was shared.
+    pub fn same(&self, other: &TaskList) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 impl From<Vec<Task>> for TaskList {
     fn from(tasks: Vec<Task>) -> Self {
         Self(Arc::new(tasks))

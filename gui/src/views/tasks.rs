@@ -1104,7 +1104,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
 }
 
 /// Whether a task passes the page's search and labels.
-fn passes(shell: &Shell, search: &str, t: &Task) -> bool {
+fn passes(search: &str, labels: &[String], t: &Task) -> bool {
     if !search.is_empty()
         && !t.title.to_lowercase().contains(search)
         && !t.id.contains(search)
@@ -1112,7 +1112,7 @@ fn passes(shell: &Shell, search: &str, t: &Task) -> bool {
     {
         return false;
     }
-    if !shell.task_labels.is_empty() && !t.more.labels.iter().any(|l| shell.task_labels.contains(l)) {
+    if !labels.is_empty() && !t.more.labels.iter().any(|l| labels.contains(l)) {
         return false;
     }
     true
@@ -1719,12 +1719,153 @@ struct Column<'a> {
     title: String,
     color: gpui::Hsla,
     count: usize,
-    tasks: Vec<(&'a Project, &'a Task)>,
+    tasks: &'a [At],
     empty: &'static str,
     form: bool,
 }
 
-pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
+/// A task on the board: its project's place among the projects in view, whether it is an idea
+/// in the backlog, and its place in that list.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct At {
+    project: u32,
+    backlog: bool,
+    task: u32,
+}
+
+impl At {
+    fn of<'a>(self, projects: &[&'a Project]) -> (&'a Project, &'a Task) {
+        let p = projects[self.project as usize];
+        (p, if self.backlog { &p.backlog[self.task as usize] } else { &p.tasks[self.task as usize] })
+    }
+}
+
+/// What the board's lists are made from. Each project's lists count as one snapshot, so a
+/// status reading that changed no task keeps the board.
+pub struct BoardKey {
+    lists: Vec<(String, TaskList, TaskList)>,
+    search: String,
+    labels: Vec<String>,
+    group: TaskGroup,
+    /// The ideas whose investigation files them for the queue: their cards stand in Todo.
+    held: Vec<(String, String)>,
+}
+
+impl BoardKey {
+    fn same(&self, o: &BoardKey) -> bool {
+        (&self.search, &self.labels, self.group, &self.held) == (&o.search, &o.labels, o.group, &o.held)
+            && self.lists.len() == o.lists.len()
+            && self.lists.iter().zip(&o.lists).all(|(a, b)| a.0 == b.0 && a.1.same(&b.1) && a.2.same(&b.2))
+    }
+}
+
+/// The board's lists, filtered and sorted when what they are made from changes, not on every frame.
+pub struct Board {
+    key: BoardKey,
+    /// Every task, and the ideas that stand in Todo.
+    all: Vec<At>,
+    /// Of those, the ones the search and the labels let through.
+    shown: Vec<At>,
+    /// The backlog's ideas that pass, for its column.
+    ideas: Vec<At>,
+    /// Every label of an open task, and the ones picked, sorted.
+    labels: Vec<String>,
+    /// Each column's cards in order: one per state, per project, or per label and then "No label".
+    columns: Vec<Vec<At>>,
+}
+
+fn board(key: BoardKey, projects: &[&Project]) -> Board {
+    let task = |a: &At| a.of(projects).1;
+    let held = |p: &Project, t: &Task| t.more.backlog && key.held.iter().any(|(project, path)| *project == p.name && *path == t.path);
+    let pass = |a: &At| passes(&key.search, &key.labels, task(a));
+    let at = |project: usize, backlog: bool, task: usize| At { project: project as u32, backlog, task: task as u32 };
+    let mut all: Vec<At> =
+        projects.iter().enumerate().flat_map(|(pi, p)| (0..p.tasks.len()).map(move |ti| at(pi, false, ti))).collect();
+    let mut ideas = Vec::new();
+    for (pi, p) in projects.iter().enumerate() {
+        for (ti, t) in p.backlog.iter().enumerate() {
+            if held(p, t) { all.push(at(pi, true, ti)) } else { ideas.push(at(pi, true, ti)) }
+        }
+    }
+    ideas.retain(pass);
+    let shown: Vec<At> = all.iter().copied().filter(pass).collect();
+    let open = |list: &[At]| -> Vec<At> { list.iter().copied().filter(|a| task(a).state != TaskState::Done).collect() };
+    let mut labels: Vec<String> = open(&all).iter().flat_map(|a| task(a).more.labels.iter().cloned()).collect();
+    // A selected label may have disappeared from the open tasks after a scope or status change.
+    labels.extend(key.labels.iter().cloned());
+    labels.sort();
+    labels.dedup();
+    let columns = match key.group {
+        TaskGroup::State => TaskState::ALL
+            .iter()
+            .map(|&state| {
+                let mut tasks: Vec<At> = shown.iter().copied().filter(|a| task(a).state == state).collect();
+                // Ids start with the day a task was filed: open work oldest first, the archive newest first.
+                tasks.sort_by(|a, b| {
+                    let (a, b) = (task(a), task(b));
+                    if state == TaskState::Done {
+                        task_target(&b.id).1.cmp(task_target(&a.id).1)
+                    } else {
+                        a.queue_order().cmp(&b.queue_order()).then_with(|| task_target(&a.id).1.cmp(task_target(&b.id).1))
+                    }
+                });
+                tasks
+            })
+            .collect(),
+        TaskGroup::Project => projects
+            .iter()
+            .map(|p| {
+                let mut tasks: Vec<At> = open(&shown).into_iter().filter(|a| a.of(projects).0.name == p.name).collect();
+                tasks.sort_by_key(|a| {
+                    let t = task(a);
+                    (t.state != TaskState::InProgress, t.state != TaskState::Blocked, t.id.clone())
+                });
+                tasks
+            })
+            .collect(),
+        TaskGroup::Label => {
+            let open = open(&shown);
+            let mut columns: Vec<Vec<At>> =
+                labels.iter().map(|l| open.iter().copied().filter(|a| task(a).more.labels.contains(l)).collect()).collect();
+            columns.push(open.iter().copied().filter(|a| task(a).more.labels.is_empty()).collect());
+            columns
+        }
+        TaskGroup::Timeline => Vec::new(),
+    };
+    Board { key, all, shown, ideas, labels, columns }
+}
+
+/// Whether column `ci` of `count`, on a board scrolled `left` pixels across and at most `view`
+/// wide, is in view or beside it. The scroll place is the one drawn last: with fewer columns now
+/// it is past the end, where the board stops.
+fn column_in_view(ci: usize, count: usize, width: f32, left: f32, view: f32) -> bool {
+    let step = width + 14.;
+    let left = left.min((count as f32 * step - 14. - view).max(0.));
+    let x = ci as f32 * step;
+    x + width >= left - step && x <= left + view + step
+}
+
+/// The board's lists for this frame: the ones kept, unless what they are made from changed.
+fn board_for(shell: &Shell, projects: &[&Project], search: String) -> std::rc::Rc<Board> {
+    let mut labels: Vec<String> = shell.task_labels.iter().cloned().collect();
+    labels.sort();
+    let key = BoardKey {
+        lists: projects.iter().map(|p| (p.name.clone(), p.tasks.clone(), p.backlog.clone())).collect(),
+        search,
+        labels,
+        group: shell.task_group,
+        held: shell.investigations.iter().filter(|i| i.to_queue).map(|i| (i.project.clone(), i.path.clone())).collect(),
+    };
+    let mut kept = shell.board.borrow_mut();
+    if let Some(board) = kept.as_ref().filter(|b| b.key.same(&key)) {
+        return board.clone();
+    }
+    let made = std::rc::Rc::new(board(key, projects));
+    *kept = Some(made.clone());
+    made
+}
+
+pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
     let projects: Vec<&Project> = w.projects.iter().filter(|p| shell.scope.has_project(&p.name)).collect();
     if projects.is_empty() && !w.projects_interrupted {
         // Before coop has answered there is nothing to say about projects yet.
@@ -1745,30 +1886,15 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
     }
     let one = projects.len() == 1;
     let search = shell.task_search.read(cx).text().trim().to_lowercase();
+    let filtering = !search.is_empty() || !shell.task_labels.is_empty();
     // A task an agent is describing for the queue waits in the backlog, and its card stands in
     // Todo, where it goes once it is described.
-    let held = |p: &Project, t: &Task| shell.held_for_todo(&p.name, t);
-    let all: Vec<(&Project, &Task)> = projects
-        .iter()
-        .flat_map(|p| p.tasks.iter().map(move |t| (*p, t)))
-        .chain(projects.iter().flat_map(|p| p.backlog.iter().map(move |t| (*p, t))).filter(|(p, t)| held(p, t)))
-        .collect();
-    let shown: Vec<(&Project, &Task)> = all.iter().copied().filter(|(_, t)| passes(shell, &search, t)).collect();
-    let filtering = !search.is_empty() || !shell.task_labels.is_empty();
-    let ideas: Vec<(&Project, &Task)> = projects
-        .iter()
-        .flat_map(|p| p.backlog.iter().map(move |t| (*p, t)))
-        .filter(|(p, t)| !held(p, t) && passes(shell, &search, t))
-        .collect();
+    let lists = board_for(shell, &projects, search);
     let backlog_total: usize = projects.iter().map(|p| p.backlog.len()).sum();
 
     // The toolbar: search, quick filters with what each would show, labels, grouping, backlog, new.
-    let open_tasks = || all.iter().filter(|(_, t)| t.state != TaskState::Done);
-    let mut labels: Vec<String> = open_tasks().flat_map(|(_, t)| t.more.labels.iter().cloned()).collect();
-    // A selected label may have disappeared from the open tasks after a scope or status change.
-    labels.extend(shell.task_labels.iter().cloned());
-    labels.sort();
-    labels.dedup();
+    let open_tasks = || lists.all.iter().map(|a| a.of(&projects)).filter(|(_, t)| t.state != TaskState::Done);
+    let labels = &lists.labels;
     let group = |cx: &mut Context<Shell>, g: TaskGroup, label: &'static str| {
         segment(label, label, shell.task_group == g, g == TaskGroup::State).on_click(cx.listener(move |this, _, _, cx| {
             this.task_group = g;
@@ -1911,22 +2037,14 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                     key: "backlog".into(),
                     title: "Backlog".into(),
                     color: theme::cyan(),
-                    count: ideas.len(),
-                    tasks: ideas.clone(),
+                    count: lists.ideas.len(),
+                    tasks: &lists.ideas,
                     empty: "No ideas saved",
                     form: false,
                 });
             }
             for state in TaskState::ALL {
-                let mut tasks: Vec<(&Project, &Task)> = shown.iter().copied().filter(|(_, t)| t.state == state).collect();
-                // Ids start with the day a task was filed: open work oldest first, the archive newest first.
-                tasks.sort_by(|a, b| {
-                    if state == TaskState::Done {
-                        task_target(&b.1.id).1.cmp(task_target(&a.1.id).1)
-                    } else {
-                        a.1.queue_order().cmp(&b.1.queue_order()).then_with(|| task_target(&a.1.id).1.cmp(task_target(&b.1.id).1))
-                    }
-                });
+                let tasks = &lists.columns[state.index()];
                 let total = projects.iter().map(|p| p.counts[state.index()] as usize).sum::<usize>();
                 let count = if filtering { tasks.len() } else { total.max(tasks.len()) };
                 columns.push(Column {
@@ -1946,10 +2064,7 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
             }
         }
         TaskGroup::Project => {
-            for (i, p) in projects.iter().enumerate() {
-                let mut tasks: Vec<(&Project, &Task)> =
-                    shown.iter().copied().filter(|(q, t)| q.name == p.name && t.state != TaskState::Done).collect();
-                tasks.sort_by_key(|(_, t)| (t.state != TaskState::InProgress, t.state != TaskState::Blocked, t.id.clone()));
+            for (i, (p, tasks)) in projects.iter().zip(&lists.columns).enumerate() {
                 columns.push(Column {
                     key: format!("p{i}"),
                     title: p.name.clone(),
@@ -1963,9 +2078,7 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
         }
         TaskGroup::Timeline => {}
         TaskGroup::Label => {
-            let open: Vec<(&Project, &Task)> = shown.iter().copied().filter(|(_, t)| t.state != TaskState::Done).collect();
-            for (i, l) in labels.iter().enumerate() {
-                let tasks: Vec<(&Project, &Task)> = open.iter().copied().filter(|(_, t)| t.more.labels.contains(l)).collect();
+            for (i, (l, tasks)) in labels.iter().zip(&lists.columns).enumerate() {
                 if !tasks.is_empty() {
                     columns.push(Column {
                         key: format!("l{i}"),
@@ -1978,7 +2091,7 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                     });
                 }
             }
-            let bare: Vec<(&Project, &Task)> = open.iter().copied().filter(|(_, t)| t.more.labels.is_empty()).collect();
+            let bare = &lists.columns[labels.len()];
             columns.push(Column {
                 key: "l-none".into(),
                 title: "No label".into(),
@@ -1991,7 +2104,12 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
         }
     }
 
-    let timeline = if shell.task_group == TaskGroup::Timeline { super::timeline::render(shell, w, &projects, &shown, cx) } else { div() };
+    let timeline = if shell.task_group == TaskGroup::Timeline {
+        let shown: Vec<(&Project, &Task)> = lists.shown.iter().map(|a| a.of(&projects)).collect();
+        super::timeline::render(shell, w, &projects, &shown, cx)
+    } else {
+        div()
+    };
     // The card in a person's hand. A drag that ended leaves none.
     if !cx.has_active_drag() {
         shell.drag_task.borrow_mut().take();
@@ -2003,6 +2121,15 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
     let one_project = projects.len() == 1;
     // Side panels can leave less space than a single card per column.
     let scroll_board = !by_state || (total > 0. && total < 160. * columns.len() as f32);
+    let column_w = if by_state { 200. } else { 300. };
+    // A board wider than the window builds the cards of the columns in view and one on each side.
+    // The others keep their header and their width.
+    let board_scroll = shell.scroll("board").handle;
+    // The board is never wider than the window, which a drawn width from the last frame can be
+    // short of after the window grows or a side panel closes.
+    let (left, view) = (-f32::from(board_scroll.offset().x), f32::from(window.viewport_size().width));
+    let count = columns.len();
+    let in_view = |ci: usize| !scroll_board || column_in_view(ci, count, column_w, left, view);
     let board = columns.into_iter().enumerate().map(|(ci, col)| {
         let zone = match col.key.as_str() {
             "backlog" => Some(true),
@@ -2028,7 +2155,7 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
         };
         column
             .when(!scroll_board, |d| d.w_0().flex_1())
-            .when(scroll_board, |d| d.w(px(if by_state { 200. } else { 300. })).flex_none())
+            .when(scroll_board, |d| d.w(px(column_w)).flex_none())
             .min_w_0()
             .h_full()
             .flex()
@@ -2046,7 +2173,7 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                     .child(num(fmt_count(col.count as u64)).text_color(theme::muted()))
                     // The Todo column starts and stops the loop that works it.
                     .when(col.key == format!("s{}", TaskState::Todo.index()), |d| {
-                        let mut names: Vec<&str> = col.tasks.iter().map(|(p, _)| p.name.as_str()).collect();
+                        let mut names: Vec<&str> = col.tasks.iter().map(|a| a.of(&projects).0.name.as_str()).collect();
                         names.sort();
                         names.dedup();
                         let small = |id: &'static str, glyph: &'static str, color: gpui::Hsla| action(id).size(px(24.)).flex().flex_none().items_center().justify_center().rounded(px(6.)).hover(|s| s.bg(theme::white(0.08))).child(icon(glyph, 13., color));
@@ -2072,7 +2199,7 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                         }
                     }),
             )
-            .child(
+            .when(in_view(ci), |d| d.child(
                 div()
                     .id(("column", ci))
                     .flex_1()
@@ -2084,7 +2211,9 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                     .flex_col()
                     .gap(px(8.))
                     .children(col_drafts.iter().map(|d| draft_card(d, !one_project && shell.task_group != TaskGroup::Project, cx)))
-                    .children(col.tasks.iter().take(shell.rows_shown(&format!("column-{}", col.key), CARDS_PAGE, col.tasks.len())).enumerate().map(|(i, (p, t))| {
+                    .children(col.tasks.iter().take(shell.rows_shown(&format!("column-{}", col.key), CARDS_PAGE, col.tasks.len()))
+                        .enumerate().map(|(i, a)| {
+                        let (p, t) = a.of(&projects);
                         let picked = shell.picked.iter().any(|(project, id)| *project == p.name && *id == t.id);
                         let on = picked || selected.as_ref().is_some_and(|(project, id)| *project == p.name && *id == t.id);
                         let it = card(Some(shell), w, p, t, CardStyle { labeled: !one && shell.task_group != TaskGroup::Project, show_state: !by_state, on, picked, column: &col.key, index: i }, Some(cx));
@@ -2099,7 +2228,7 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                         d.child(div().h(px(64.)).flex_none().flex().items_center().justify_center().rounded(px(10.)).border_1().border_dashed().border_color(theme::white(0.10)).text_size(px(12.5)).text_color(theme::muted()).child(if filtering { "Nothing matches" } else { col.empty }))
                     })
                     .scrolled(&shell.scroll(&format!("column-{}",col.key))),
-            )
+            ))
     });
 
     div()
@@ -2116,6 +2245,7 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                     .min_h_0()
                     .flex()
                     .gap(px(14.))
+                    .track_scroll(&board_scroll)
                     .when(scroll_board, |d| d.overflow_x_scroll())
                     .children(board)
                     .into_any_element()
@@ -5578,6 +5708,90 @@ mod choice_tests {
         assert_eq!(crate::model::option_letter("A. Drop the button"), Some(("A", "Drop the button")));
         assert_eq!(crate::model::option_letter("Yes, after you free disk space. Then I run both."), None);
         assert_eq!(crate::model::option_letter("No: you try it yourself."), None);
+    }
+}
+
+#[cfg(test)]
+mod board_tests {
+    use super::*;
+
+    fn task(id: &str, state: TaskState, labels: &[&str]) -> Task {
+        Task {
+            id: id.into(),
+            title: format!("Title of {id}"),
+            state,
+            path: format!("/q/{id}"),
+            done: 0,
+            total: 0,
+            waits: None,
+            needs_answer: false,
+            worker: None,
+            docs: None,
+            fork: None,
+            phase: String::new(),
+            subtasks: Vec::new(),
+            more: TaskMore { labels: labels.iter().map(|l| l.to_string()).collect(), ..Default::default() },
+        }
+    }
+
+    /// 25 projects of 40 tasks each, a quarter of them done, every third one labeled.
+    fn projects() -> Vec<Project> {
+        (0..25)
+            .map(|p| {
+                let tasks: Vec<Task> = (0..40)
+                    .map(|i| {
+                        let state = if i % 4 == 0 { TaskState::Done } else { TaskState::Todo };
+                        task(&format!("2026-12-{:02}-p{p}-t{i}", 1 + i % 28), state, if i % 3 == 0 { &["perf"] } else { &[] })
+                    })
+                    .collect();
+                Project { name: format!("project-{p:02}"), tasks: tasks.into(), loaded: true, ..Default::default() }
+            })
+            .collect()
+    }
+
+    fn key(projects: &[&Project], search: &str, group: TaskGroup) -> BoardKey {
+        BoardKey {
+            lists: projects.iter().map(|p| (p.name.clone(), p.tasks.clone(), p.backlog.clone())).collect(),
+            search: search.into(),
+            labels: Vec::new(),
+            group,
+            held: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_board_is_kept_until_a_task_or_the_search_changes() {
+        let mut world = projects();
+        let view: Vec<&Project> = world.iter().collect();
+        let made = board(key(&view, "", TaskGroup::Project), &view);
+        assert_eq!(made.columns.len(), 25);
+        assert!(made.columns.iter().all(|c| c.len() == 30), "a column holds its project's open tasks");
+        assert_eq!(made.labels, vec!["perf".to_string()]);
+        // A status reading that shares the same lists is the same board.
+        assert!(made.key.same(&key(&view, "", TaskGroup::Project)));
+        assert!(!made.key.same(&key(&view, "t1", TaskGroup::Project)), "a search makes another board");
+        assert!(!made.key.same(&key(&view, "", TaskGroup::Label)), "a grouping makes another board");
+        let found = board(key(&view, "p3-t1", TaskGroup::State), &view);
+        assert_eq!(found.shown.len(), 11, "the search reaches every project's tasks");
+        // One task changed in one project: its list is a new snapshot.
+        world[7].tasks[0].state = TaskState::Todo;
+        let view: Vec<&Project> = world.iter().collect();
+        assert!(!made.key.same(&key(&view, "", TaskGroup::Project)));
+        assert_eq!(board(key(&view, "", TaskGroup::Project), &view).columns[7].len(), 31);
+    }
+
+    #[test]
+    fn only_the_columns_near_the_view_are_built() {
+        // 300-wide columns 14 apart, a 1000-wide view scrolled to the sixth column.
+        let built = |count: usize, left: f32, view: f32| -> Vec<usize> {
+            (0..count).filter(|&ci| column_in_view(ci, count, 300., left, view)).collect()
+        };
+        assert_eq!(built(25, 5. * 314., 1000.), vec![4, 5, 6, 7, 8, 9]);
+        // A search left six columns while the board stood at the 21st: the board is at its end.
+        assert_eq!(built(6, 20. * 314., 1000.), vec![1, 2, 3, 4, 5]);
+        assert_eq!(built(3, 20. * 314., 1000.), vec![0, 1, 2], "a board narrower than the window builds every column");
+        // The window grew to 2,500 pixels: the columns it shows now are built.
+        assert_eq!(built(25, 0., 2500.), (0..9).collect::<Vec<_>>());
     }
 }
 

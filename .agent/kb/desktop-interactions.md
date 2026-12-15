@@ -218,7 +218,17 @@ conversation mark. The same pass drops readers, parsed and mentioned text, rows,
 open steps of every conversation no map holds; a note's readers are keyed by its thread for that.
 `snippets` keeps the lines of the last eight files notes showed.
 
+The Tasks board filters and sorts once per change: `views::tasks::board_for` keeps a `Board` in
+`Shell::board` while each project's `TaskList` is the same snapshot (`TaskList::same`, an `Arc`
+compare), and the search, picked labels, grouping and ideas held for Todo are unchanged. The lists
+hold `At` places, not references, because the world lock is taken again each frame. A board wider
+than the window builds cards only in the columns in view and one on each side
+(`column_in_view`); the others draw their header and width. The scroll place read in render is
+the last frame's, so it is clamped to the end of the columns there are now, and the width is the
+window's, which a grown window or a closed side panel cannot outrun.
+
 ## Changelog
+- 2026-12-14 — the Tasks board's cached lists and the columns built only near the view.
 - 2026-12-14 — idle task conversations and the caches of conversations no longer held are let go each second.
 - 2026-12-14 — conversations draw only the rows near the view; their caches go by thread key and item version.
 - 2026-12-14 — the diff's item list is cached by rows, comments and folds; comments are shared.
