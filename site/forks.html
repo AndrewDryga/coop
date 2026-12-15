@@ -400,6 +400,12 @@ make in the copy are never merged.</p>
 <p>Use only an editor, difftool or review command you trust to run on your computer. <code>coop fork open</code>
 opens the agent&#39;s own files, not a private copy, and Git or editor settings in those files may run
 code on your computer.</p>
+<p>The agent also writes the fork&#39;s Git hooks and Git config, and plain <code>git</code> in the fork runs the
+programs they name on your computer. So every Git command co:op prints for you to run in a fork
+starts with <code>git -C &lt;fork&gt; --no-replace-objects -c core.hooksPath=/dev/null -c core.fsmonitor= …</code>,
+the settings co:op&#39;s own Git commands use. With them, the fork&#39;s hooks, fsmonitor, pager, editor
+and signing programs don&#39;t run. Filter and merge drivers that the fork&#39;s Git config names still
+run.</p>
 <h3 id="merging-an-isolated-fork">Merging an isolated fork</h3>
 <p>Before the merge, your checkout must be clean and on a branch. co:op also checks the exact Git index
 and the contents of tracked files. Hidden index flags, or an <code>index.lock</code> that co:op can&#39;t account
@@ -863,7 +869,8 @@ instead, and no agent runs. Hooks and the filter, merge and diff drivers named i
 config do not run during that rebase, and the box still cannot read the hidden file. When the rebase
 applies cleanly, the loop runs the check-only pass and the full review on the result, as after your
 own rebase. When it conflicts, co:op aborts it, leaves the fork unchanged, names the conflicting
-files and prints the <code>git rebase</code> command for you to run and resolve. Run the loop again after that.</p>
+files and prints the <code>git rebase</code> command for you to run and resolve, and the command that continues
+it after you resolve them. Run the loop again after that.</p>
 <p>If the loop stops before the review, run <code>coop fork &lt;name&gt; --loop</code> again. A finished rebase goes
 straight to review. An unfinished rebase, even one stopped halfway, is redone, so never reset the
 fork yourself. Pressing Ctrl-C once during the rebase pass, the check-only pass or a review lets
@@ -939,10 +946,9 @@ started in a shallow checkout is refused before co:op makes the fork or takes a 
 already exists and is shallow is refused the same way and stays as it was. Without <code>--loop</code>, co:op
 still creates a fork from a shallow checkout, with a warning, and refuses its merge.
 <code>coop fork ls</code> shows a reviewed ordinary fork as <code>changed after review</code>.</p>
-<p>Fetch the full history into your checkout first. For an ordinary fork, fetch it into the fork too:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Shallow checkouts code example" tabindex="0"><code class="language-bash">git fetch --unshallow                             # your checkout
-git -C &#34;$(coop fork path api)&#34; fetch --unshallow  # an ordinary fork
-</code></pre></div>
+<p>Fetch the full history into your checkout first with <code>git fetch --unshallow</code>. For an ordinary fork,
+then run the <code>git -C &lt;fork&gt; … fetch --unshallow</code> command that co:op prints, which fetches it into
+the fork too.</p>
 <p>If the fork is still shallow after that, your checkout&#39;s <code>origin</code> lacks the full history too, so
 start a new fork from a full clone. An isolated fork has no <code>origin</code> to fetch from, so start a new
 isolated fork once your checkout has the full history. Never delete <code>.git/shallow</code> or a line of it.

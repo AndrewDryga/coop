@@ -564,6 +564,9 @@ func DownServices(rt runtime.Runtime, workspace, policyRepo string, volumes bool
 	return DownServicesFile(rt, workspace, file, volumes, stdout, stderr, append([]string{policyRepo}, exposedRoots...)...)
 }
 
+// serviceTeardownTimeout bounds removing a stopped project's networks and its workspace volume.
+var serviceTeardownTimeout = 15 * time.Second
+
 // DownServicesFile stops services from an explicit Compose file. Review runs use it to
 // remove their short-lived project, network, and volumes before the disposable candidate goes away.
 func DownServicesFile(rt runtime.Runtime, workspace, file string, volumes bool, stdout, stderr io.Writer, exposedRoots ...string) error {
@@ -589,11 +592,16 @@ func DownServicesFile(rt runtime.Runtime, workspace, file string, volumes bool, 
 		return err
 	}
 	// The original file does not declare networks added by the filtered-service override.
-	ctx, cancel = context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel = context.WithTimeout(context.Background(), serviceTeardownTimeout)
 	defer cancel()
 	_, err = RemoveProjectNetworks(ctx, bound, ComposeProject(workspace))
 	volumeErr := removeWorkspaceVolume(ctx, bound, ComposeProject(workspace))
-	_, filesystemErr := RecoverFilesystemAdmissions(ctx, bound, workspace)
+	// Releasing the filesystem custody is the work closing an admission does, a dozen Docker calls
+	// and an exec into the controller, so it has that budget of its own. On what the steps above left
+	// of theirs, a loaded host kept the custody with "context deadline exceeded".
+	release, cancelRelease := context.WithTimeout(context.Background(), filesystemCloseTimeout)
+	defer cancelRelease()
+	_, filesystemErr := RecoverFilesystemAdmissions(release, bound, workspace)
 	return errors.Join(err, volumeErr, filesystemErr)
 }
 

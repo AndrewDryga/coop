@@ -360,7 +360,10 @@ removal keeps reporting it, with the time it settles, until `unfinishedCreateSet
 record without a pending create. A record from before it is dated by its last write, which every
 retried cleanup moved: that kept `coop down` refusing for as long as someone retried it. A create Docker
 refused (`runtime.DockerCreateLeftNothing`) clears `Pending` at once, so the failed launch removes
-its helper and state folder itself. A record's scope
+its helper and state folder itself. A release in `coop down` (`DownServicesFile`) runs on its own
+`filesystemCloseTimeout`, the budget `close` has, not on what network and volume removal left of
+`serviceTeardownTimeout`: about a dozen slow Docker calls on a loaded host outlasted that remainder,
+and the custody stayed with "context deadline exceeded". A record's scope
 check allows a gone workspace, since a path spelled through a link no longer resolves to its scope;
 an unreadable record would also block every controller recovery (`controllerReferenced`).
 
@@ -411,6 +414,10 @@ that branch (`rt.Name != "docker"` skips admission), so `TestFilesystemBoxRunNam
 is its proof; a missing stop line on an offline or open run points here first.
 
 ## Changelog
+
+- 2026-12-14 — `coop down` releases filesystem custody on its own 60-second budget instead of the
+  rest of the 15 seconds it shared with network and volume removal
+  (TestDownServicesReleasesFilesystemCustodyOnASlowDocker).
 
 - 2026-12-14 — a pending create is dated by `PendingSince`, not by `record.json`'s modification
   time, and the refusal names when it settles.

@@ -471,10 +471,14 @@ func retireFilesystem(closeFilesystem func() error, sections *launchSections, st
 	return closed, failure
 }
 
+// filesystemCloseTimeout bounds releasing one admission's custody: its Docker calls, slow on a
+// loaded host. A release that does not finish in it keeps the custody, as any uncertain step does.
+const filesystemCloseTimeout = 60 * time.Second
+
 // close retains both enforcement and records whenever a consumer's removal or
 // daemon observation is uncertain. It is safe to retry after any completed step.
 func (a *filesystemAdmission) close() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), filesystemCloseTimeout)
 	defer cancel()
 	return a.closeContext(ctx)
 }

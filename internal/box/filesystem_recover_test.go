@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -308,6 +309,8 @@ type filesystemRecoveryDaemon struct {
 	image      string          // what every container on it was created from
 	endpoint   string
 	rt         runtime.Runtime
+	delay      time.Duration // how long each container request takes, as on a loaded host
+	slowCalls  int           // container requests answered after delay
 }
 
 func newFilesystemRecoveryDaemon(t *testing.T) *filesystemRecoveryDaemon {
@@ -326,7 +329,16 @@ func newFilesystemRecoveryDaemon(t *testing.T) *filesystemRecoveryDaemon {
 
 func (d *filesystemRecoveryDaemon) serve(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
+	delay := d.delay
+	d.mu.Unlock()
+	if delay > 0 && strings.HasPrefix(r.URL.Path, "/containers/") {
+		time.Sleep(delay)
+	}
+	d.mu.Lock()
 	defer d.mu.Unlock()
+	if delay > 0 && strings.HasPrefix(r.URL.Path, "/containers/") {
+		d.slowCalls++
+	}
 	if r.URL.Path == "/info" {
 		_ = json.NewEncoder(w).Encode(dockersock.Info{ID: "fixture-daemon", OSType: "linux", Architecture: "arm64", ServerVersion: "29.4.0", KernelVersion: "fixture"})
 		return
@@ -668,5 +680,44 @@ func TestPendingCreateSettlesFromItsOwnDate(t *testing.T) {
 	want := "controller creation outcome remains unknown until " + since.Add(unfinishedCreateSettle).Local().Format("15:04")
 	if err := pendingCreateUnknown("controller", dir, &since); err == nil || err.Error() != want {
 		t.Fatalf("refusal = %v, want %q", err, want)
+	}
+}
+
+// At load average 50, coop down removed the services and then kept the filesystem custody with
+// "context deadline exceeded": its release ran on what the project's network and volume removal had
+// left of one 15-second budget, and each of its Docker calls was slow. The release has the budget
+// closing an admission has, so it finishes on a slow Docker, by the same proof as before.
+func TestDownServicesReleasesFilesystemCustodyOnASlowDocker(t *testing.T) {
+	t.Setenv(ServiceStateRootEnv, t.TempDir())
+	state, err := serviceStateRoot("filesystem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := newFilesystemRecoveryDaemon(t)
+	repo := testComposeRepo(t)
+	parent := "coop-fs-" + strings.Repeat("d", 32)
+	record := filesystemRecord{Version: 1, Parent: parent, Endpoint: d.endpoint, DaemonID: "fixture-daemon", Workspace: repo,
+		Supervisor: goneSupervisorLabel(t, repo), Helper: filesystemRef(parent, "owner"),
+		Services: true, Consumers: []runtime.DockerRef{filesystemRef(parent, "service")}}
+	dir := writeFilesystemCustody(t, state, record)
+	d.add(record.Helper)
+	teardown := serviceTeardownTimeout
+	serviceTeardownTimeout = 2 * time.Second
+	t.Cleanup(func() { serviceTeardownTimeout = teardown })
+	d.mu.Lock()
+	d.delay = 500 * time.Millisecond
+	d.mu.Unlock()
+
+	if err := DownServices(d.rt, repo, repo, false, io.Discard, io.Discard); err != nil {
+		t.Fatalf("coop down on a slow Docker = %v, want the custody released", err)
+	}
+	if exists(dir) || d.has(record.Helper.Name) {
+		t.Fatalf("custody left: %v, helper left: %v; want both gone", exists(dir), d.has(record.Helper.Name))
+	}
+	d.mu.Lock()
+	slow := time.Duration(d.slowCalls) * d.delay
+	d.mu.Unlock()
+	if slow <= serviceTeardownTimeout {
+		t.Fatalf("the release took %v of slow Docker calls, within the teardown's own %v: this proves nothing", slow, serviceTeardownTimeout)
 	}
 }
