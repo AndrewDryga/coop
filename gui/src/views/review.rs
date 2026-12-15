@@ -3688,18 +3688,32 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(scramble(34, 1).text_size(px(13.5)).line_height(px(19.)))
+                // A commit row's parts and colors, its text changing, its size squares gray.
+                .child(scramble(34, 1).text_size(px(13.5)).line_height(px(19.)).font_weight(FontWeight::MEDIUM).text_color(theme::text()))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(10.))
+                        .gap(px(6.))
                         .text_size(px(12.))
-                        .child(scramble(6, 2))
-                        .child(scramble(7, 3))
-                        .child(scramble(5, 4))
+                        .child(icon("commit", 13., theme::muted()))
+                        .child(scramble(9, 2).text_color(theme::body()))
+                        .child(dot_sep())
+                        .child(scramble(7, 3).text_color(theme::muted()))
+                        .child(dot_sep())
+                        .child(scramble(5, 4).text_color(theme::muted()))
                         .child(div().flex_1())
-                        .child(scramble(6, 5)),
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(7.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(div().flex().text_color(theme::success()).child("+").child(scramble(2, 5).text_color(theme::success())))
+                                .child(div().flex().text_color(theme::danger()).child("−").child(scramble(2, 6).text_color(theme::danger())))
+                                .child(blocks(0, 0)),
+                        ),
                 )
                 .into_any_element(),
         );
