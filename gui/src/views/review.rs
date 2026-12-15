@@ -414,6 +414,50 @@ fn diff_items(
     (items, headers)
 }
 
+/// The diff as the list lays it out, kept between frames: the window draws many times a
+/// second, and a diff has up to 6000 rows. It holds the rows and the comments it was made
+/// from. A change to the comments replaces their shared list, so a new pointer means new
+/// comments, and holding the old list keeps its address from being reused.
+pub struct DiffLayout {
+    rows: Arc<Vec<DiffRow>>,
+    comments: Option<Arc<Vec<Comment>>>,
+    /// The folded files and the open comment field it was laid out with.
+    key: u64,
+    items: Arc<Vec<Item>>,
+    headers: Arc<Vec<usize>>,
+    /// The lines that can be commented on, in the order shown.
+    lines: Vec<usize>,
+}
+
+impl DiffLayout {
+    fn new(
+        rows: &Arc<Vec<DiffRow>>,
+        comments: Option<Arc<Vec<Comment>>>,
+        key: u64,
+        composing: Option<usize>,
+        files: &[FileSpan],
+        folded: impl Fn(&FileSpan) -> bool,
+    ) -> Self {
+        let (items, headers) = diff_items(rows, comments.as_deref().map_or(&[], Vec::as_slice), composing, files, folded);
+        let lines = items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Row(r) if !matches!(rows[*r].kind, RowKind::File | RowKind::Hunk | RowKind::Note) => Some(*r),
+                _ => None,
+            })
+            .collect();
+        DiffLayout { rows: rows.clone(), comments, key, items: Arc::new(items), headers: Arc::new(headers), lines }
+    }
+
+    fn fits(&self, rows: &Arc<Vec<DiffRow>>, comments: Option<&Arc<Vec<Comment>>>, key: u64) -> bool {
+        let same = match (&self.comments, comments) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        self.key == key && same && Arc::ptr_eq(&self.rows, rows)
+    }
+}
+
 /// Where a comment and the comment field start: under the code, past the two
 /// columns of line numbers.
 const UNDER_CODE: f32 = 108.0;
@@ -742,9 +786,8 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
     if rows.is_empty() {
         return blank("No text changed", "");
     }
-    let comments: Arc<Vec<Comment>> = Arc::new(shell.open_comments().to_vec());
+    let comments = shell.open_comments_shared();
     let files = shell.open_files();
-    let (items, headers) = diff_items(&rows, &comments, shell.composing, &files, |f| shell.is_folded(f));
     // The list keeps each row's measured height, so it has to be told when
     // its rows change. A different diff starts at the top. A comment added
     // to the same diff, or a file folded in it, keeps the place it was scrolled to.
@@ -756,20 +799,27 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
     for file in files.iter() {
         shell.is_folded(file).hash(&mut hasher);
     }
-    (items.len(), shell.composing, shell.replying).hash(&mut hasher);
+    (shape, shell.composing).hash(&mut hasher);
+    let layout = hasher.finish();
+    let (items, headers) = {
+        let mut kept = shell.diff_layout.borrow_mut();
+        if !kept.as_ref().is_some_and(|k| k.fits(&rows, comments.as_ref(), layout)) {
+            let laid = DiffLayout::new(&rows, comments.clone(), layout, shell.composing, &files, |f| shell.is_folded(f));
+            *shell.diff_lines.borrow_mut() = laid.lines.clone();
+            *kept = Some(laid);
+        }
+        let laid = kept.as_ref().expect("laid out above");
+        (laid.items.clone(), laid.headers.clone())
+    };
+    let comments = comments.unwrap_or_default();
+    let mut hasher = DefaultHasher::new();
+    (layout, items.len(), shell.replying).hash(&mut hasher);
     // A thread that grew, or closed, is measured again.
-    for c in shell.open_comments() {
+    for c in comments.iter() {
         (c.replies.len(), c.resolved, c.sent.is_some()).hash(&mut hasher);
     }
     let folds = hasher.finish();
     let state = shell.diff_rows.clone();
-    *shell.diff_lines.borrow_mut() = items
-        .iter()
-        .filter_map(|item| match item {
-            Item::Row(r) if !matches!(rows[*r].kind, RowKind::File | RowKind::Hunk | RowKind::Note) => Some(*r),
-            _ => None,
-        })
-        .collect();
     if shell.diff_shape.replace(shape) != shape {
         shell.line_at.set(None);
         state.reset(items.len());
@@ -3834,5 +3884,75 @@ mod shipped_tests {
         let w = world(Vec::new(), vec![Project { name: "api".into(), branch: Some(branch), ..Default::default() }]);
         let (list, _) = shipped_list(&w, &Scope::default());
         assert!(list.iter().all(|c| c.sha != "a1"));
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    /// A diff at the window's cap: 6000 rows over 300 files of a header, a hunk and 18 lines.
+    pub(super) fn big_diff() -> Arc<Vec<DiffRow>> {
+        let row = |kind, text: String, new| DiffRow { kind, text, old: None, new, counts: (0, 0) };
+        let mut rows = Vec::new();
+        for f in 0..300 {
+            rows.push(row(RowKind::File, format!("src/file{f}.rs"), None));
+            rows.push(row(RowKind::Hunk, "@@ -1 +1,18 @@".into(), None));
+            rows.extend((1..=18).map(|n| row(RowKind::Add, format!("line {n} of file {f}"), Some(n))));
+        }
+        Arc::new(rows)
+    }
+
+    fn comment(row: usize) -> Comment {
+        Comment {
+            row: Some(row),
+            file: String::new(),
+            line: 0,
+            removed: false,
+            code: String::new(),
+            text: "Why?".into(),
+            sent: None,
+            above: Vec::new(),
+            first: 0,
+            id: 0,
+            replies: Vec::new(),
+            resolved: false,
+            noted: false,
+            question: false,
+            suggested: false,
+        }
+    }
+
+    #[test]
+    fn a_laid_out_diff_is_kept_until_its_rows_comments_or_folds_change() {
+        let rows = big_diff();
+        let files = file_spans(&rows);
+        let mut comments = Some(Arc::new((0..40).map(|i| comment(2 + i * 20)).collect::<Vec<_>>()));
+        let laid = DiffLayout::new(&rows, comments.clone(), 1, None, &files, |_| false);
+        // Every row, every comment, and a gap between two files.
+        assert_eq!(laid.items.len(), 6000 + 40 + 299);
+        assert_eq!(laid.headers.len(), 300);
+        assert_eq!(laid.lines.len(), 300 * 18);
+        assert!(laid.fits(&rows, comments.as_ref(), 1));
+
+        // A new comment replaces the shared list, because the layout still holds the old one.
+        Arc::make_mut(comments.as_mut().unwrap()).push(comment(3));
+        assert!(!laid.fits(&rows, comments.as_ref(), 1), "a new comment is laid out");
+        let laid = DiffLayout::new(&rows, comments.clone(), 1, None, &files, |_| false);
+        assert_eq!(laid.items.len(), 6000 + 41 + 299);
+        // A reply or a close changes a comment in place, which also makes a new list.
+        Arc::make_mut(comments.as_mut().unwrap())[0].resolved = true;
+        assert!(!laid.fits(&rows, comments.as_ref(), 1), "a changed comment is laid out");
+        assert!(!laid.fits(&rows, None, 1), "comments removed");
+
+        let laid = DiffLayout::new(&rows, comments.clone(), 1, None, &files, |_| false);
+        assert!(!laid.fits(&rows, comments.as_ref(), 2), "a fold or an open comment field");
+        let same_text = Arc::new(rows.to_vec());
+        assert!(!laid.fits(&same_text, comments.as_ref(), 1), "a diff read again");
+
+        // A folded file is its header alone, and its comments go with its lines.
+        let folded = DiffLayout::new(&rows, comments, 1, None, &files, |f| f.row == 0);
+        assert_eq!(folded.items.len(), laid.items.len() - 19 - 2);
+        assert_eq!(folded.lines.len(), laid.lines.len() - 18);
     }
 }

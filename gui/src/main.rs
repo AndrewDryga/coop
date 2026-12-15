@@ -2920,7 +2920,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             let thread = acp::Thread::shown(vec![acp::Item::Agent("Read it.\n\n```review\nnote a.py:3: This name can be empty.\n```".into())], acp::State::Waiting);
             shell.fork_threads.insert(key.clone(), thread.clone());
             shell.take_answers_now();
-            if let Some(c) = shell.comments.get_mut(&landing).and_then(|l| l.first_mut()) {
+            if let Some(c) = shell.comments.get_mut(&landing).map(Arc::make_mut).and_then(|l| l.first_mut()) {
                 c.line = 9;
             }
             thread.push(acp::Item::Agent("Anything else?".into()));

@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Faster review of large diffs.** The desktop app no longer rebuilds a diff's rows and copies its comments on every frame; it does that work only when the diff, its comments or its folds change.
 - **Following a log starts at the current run.** `coop fork logs -f` and `coop loop logs -f` start where the latest run began instead of replaying every earlier run; add `--all` to follow from the first run.
 - **`coop fork ls` ends with a summary.** The last line counts the forks and names the ones that failed, conflict with your branch, or are ready to merge, so a long listing doesn't hide them.
 - **Fork listings stay fast with long run histories.** `coop fork ls` reads each fork's cost from a per-run cache instead of re-reading every run file, and says when a fork has more than 4,096 run files instead of leaving its cost out.

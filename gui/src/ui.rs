@@ -675,7 +675,7 @@ pub struct Shell {
     pub diff: Option<Arc<Diff>>,
     pub tab: Tab,
     /// Review comments, by what they are on. They live as long as the window.
-    pub comments: HashMap<Landing, Vec<Comment>>,
+    pub comments: HashMap<Landing, Arc<Vec<Comment>>>,
     /// The diff row whose comment field is open, and what is typed in it.
     pub composing: Option<usize>,
     /// The comment whose thread a reply is being written in, by its place in the open list.
@@ -847,6 +847,8 @@ pub struct Shell {
     pub diff_focus: gpui::FocusHandle,
     pub line_at: Cell<Option<usize>>,
     pub diff_lines: RefCell<Vec<usize>>,
+    /// The open diff as its list was last laid out, until its rows, comments or folds change.
+    pub diff_layout: RefCell<Option<views::review::DiffLayout>>,
     pub line_reveal: Cell<Option<usize>>,
     pub diff_anchor: Rc<Cell<Option<usize>>>,
     pub wide_diff: bool,
@@ -1210,6 +1212,7 @@ impl Shell {
             diff_focus: cx.focus_handle(),
             line_at: Cell::new(None),
             diff_lines: RefCell::new(Vec::new()),
+            diff_layout: RefCell::new(None),
             line_reveal: Cell::new(None),
             diff_anchor: Rc::default(),
             wide_diff: false,
@@ -1983,7 +1986,7 @@ impl Shell {
         let mut comments = Vec::new();
         for (landing, list) in &self.comments {
             let Landing::Fork { project, name } = landing else { continue };
-            for c in list {
+            for c in list.iter() {
                 let replies: Vec<serde_json::Value> = c.replies.iter().map(|r| serde_json::json!({"mine": r.mine, "kind": match r.kind { ReplyKind::Fixed => "fixed", ReplyKind::Disagrees => "disagree", ReplyKind::Asks => "question", ReplyKind::Said => "said" }, "text": r.text, "commit": r.commit, "sent": r.sent})).collect();
                 comments.push(serde_json::json!({"project": project, "fork": name, "file": c.file, "line": c.line, "removed": c.removed, "code": c.code, "text": c.text, "above": c.above, "first": c.first, "sent": c.sent, "id": c.id, "resolved": c.resolved, "noted": c.noted, "question": c.question, "suggested": c.suggested, "replies": replies}));
             }
@@ -2108,7 +2111,8 @@ impl Shell {
                 })
                 .collect();
             // Its row is found again when the fork's diff is read.
-            let list = self.comments.entry(Landing::Fork { project: project.to_string(), name: name.to_string() }).or_default();
+            let landing = Landing::Fork { project: project.to_string(), name: name.to_string() };
+            let list = Arc::make_mut(self.comments.entry(landing).or_default());
             // An agent's note saved more than once, before notes were matched without their line.
             if c["noted"].as_bool().unwrap_or(false) && list.iter().any(|k| k.noted && k.file == file && k.text == said) {
                 continue;
@@ -6779,7 +6783,13 @@ impl Shell {
 
     /// The comments on what is open, sent or not.
     pub fn open_comments(&self) -> &[Comment] {
-        self.landing.as_ref().and_then(|l| self.comments.get(l)).map(Vec::as_slice).unwrap_or(&[])
+        self.landing.as_ref().and_then(|l| self.comments.get(l)).map(|c| c.as_slice()).unwrap_or(&[])
+    }
+
+    /// The same, as the shared list: a change to the comments replaces it, so a diff laid out
+    /// for this list holds while it is the one here.
+    pub fn open_comments_shared(&self) -> Option<Arc<Vec<Comment>>> {
+        self.landing.as_ref().and_then(|l| self.comments.get(l)).cloned()
     }
 
     /// After a diff was read: comments go back on their lines, and a comment
@@ -6790,7 +6800,7 @@ impl Shell {
         self.compose_from = None;
         self.selecting = None;
         let (Some(landing), Some(rows)) = (self.landing.clone(), self.open_rows()) else { return };
-        if let Some(comments) = self.comments.get_mut(&landing) {
+        if let Some(comments) = self.comments.get_mut(&landing).map(Arc::make_mut) {
             reanchor(comments, &rows);
         }
         if let (Landing::Fork { project, name }, Some(review)) = (&landing, &self.review)
@@ -6982,7 +6992,7 @@ impl Shell {
             return;
         }
         if let Some((ix, original)) = &self.editing {
-            let target = self.comments.get_mut(&landing).and_then(|list| list.get_mut(*ix));
+            let target = self.comments.get_mut(&landing).map(Arc::make_mut).and_then(|list| list.get_mut(*ix));
             let Some(target) = target.filter(|c| **c == *original) else {
                 return self.warn("That comment changed. Copy your edit before reopening it.", cx);
             };
@@ -6994,11 +7004,11 @@ impl Shell {
         let first = rows[from].new.or(rows[from].old).unwrap_or(line);
         // A fork's comments are numbered: its agent answers each by its number.
         let id = if matches!(landing, Landing::Fork { .. }) {
-            self.comments.get(&landing).into_iter().flatten().map(|c| c.id).max().unwrap_or(0) + 1
+            self.comments.get(&landing).into_iter().flat_map(|c| c.iter()).map(|c| c.id).max().unwrap_or(0) + 1
         } else {
             0
         };
-        self.comments.entry(landing).or_default().push(Comment {
+        Arc::make_mut(self.comments.entry(landing).or_default()).push(Comment {
             row: Some(row),
             file,
             line,
@@ -7046,7 +7056,7 @@ impl Shell {
                 continue;
             }
             let landing = Landing::Fork { project: key.0.clone(), name: key.1.clone() };
-            let comments = self.comments.entry(landing.clone()).or_default();
+            let comments = Arc::make_mut(self.comments.entry(landing.clone()).or_default());
             let mut noted = false;
             for line in lines {
                 if line.id == 0 {
@@ -7087,7 +7097,7 @@ impl Shell {
             }
             if noted
                 && self.landing.as_ref() == Some(&landing)
-                && let (Some(rows), Some(comments)) = (self.open_rows(), self.comments.get_mut(&landing))
+                && let (Some(rows), Some(comments)) = (self.open_rows(), self.comments.get_mut(&landing).map(Arc::make_mut))
             {
                 reanchor(comments, &rows);
             }
@@ -7099,9 +7109,12 @@ impl Shell {
     pub fn ask_comment(&mut self, cx: &mut Context<Self>) {
         let Some(Landing::Fork { project, name }) = self.landing.clone() else { return };
         let landing = Landing::Fork { project: project.clone(), name: name.clone() };
-        let before = self.comments.get(&landing).map(Vec::len).unwrap_or(0);
+        let before = self.comments.get(&landing).map(|c| c.len()).unwrap_or(0);
         self.add_comment(cx);
-        let Some(asked) = self.comments.get_mut(&landing).filter(|c| c.len() > before).and_then(|c| c.last_mut()) else { return };
+        let Some(asked) = self.comments.get_mut(&landing).map(Arc::make_mut).filter(|c| c.len() > before).and_then(|c| c.last_mut())
+        else {
+            return;
+        };
         asked.question = true;
         let (text, shown) = (review_message(&name, std::slice::from_ref(asked), ""), review_shown(std::slice::from_ref(asked), ""));
         let busy = self.fork_thread(&project, &name).is_some_and(|t| t.busy()) || self.task_fork_running(&project, &name);
@@ -7109,7 +7122,7 @@ impl Shell {
             return self.say("The fork's agent is working. Your question goes out with your next send.", cx);
         }
         if self.say_to_fork(&project, &name, text, Some(shown), cx)
-            && let Some(c) = self.comments.get_mut(&landing).and_then(|c| c.last_mut())
+            && let Some(c) = self.comments.get_mut(&landing).map(Arc::make_mut).and_then(|c| c.last_mut())
         {
             c.sent = Some("the fork's agent".to_string());
         }
@@ -7141,7 +7154,7 @@ impl Shell {
     /// Makes a first reader's finding the person's own comment, to go out with the next send.
     pub fn take_suggestion(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(landing) = self.landing.clone() else { return };
-        if let Some(c) = self.comments.get_mut(&landing).and_then(|c| c.get_mut(ix)) {
+        if let Some(c) = self.comments.get_mut(&landing).map(Arc::make_mut).and_then(|c| c.get_mut(ix)) {
             (c.suggested, c.noted, c.sent) = (false, false, None);
         }
         cx.notify();
@@ -7174,7 +7187,7 @@ impl Shell {
             // Simulated: two findings on lines the fork added.
             let landing = key.clone();
             let rows = self.open_rows().unwrap_or_default();
-            let comments = self.comments.entry(landing).or_default();
+            let comments = Arc::make_mut(self.comments.entry(landing).or_default());
             let mut file = String::new();
             let mut found = 0;
             // The first added line and one from the middle, whatever the diff's size.
@@ -7290,7 +7303,7 @@ impl Shell {
                 .filter(|l| l.id == 0)
                 .collect();
             let landing = key.clone();
-            let comments = self.comments.entry(landing.clone()).or_default();
+            let comments = Arc::make_mut(self.comments.entry(landing.clone()).or_default());
             let mut found = 0;
             for note in notes {
                 let Some((file, at)) = note.place.rsplit_once(':') else { continue };
@@ -7319,7 +7332,7 @@ impl Shell {
                 found += 1;
             }
             if self.landing.as_ref() == Some(&landing)
-                && let (Some(rows), Some(comments)) = (self.open_rows(), self.comments.get_mut(&landing))
+                && let (Some(rows), Some(comments)) = (self.open_rows(), self.comments.get_mut(&landing).map(Arc::make_mut))
             {
                 reanchor(comments, &rows);
             }
@@ -7450,7 +7463,7 @@ impl Shell {
         if text.is_empty() {
             return;
         }
-        if let Some(c) = self.comments.get_mut(&landing).and_then(|c| c.get_mut(ix)) {
+        if let Some(c) = self.comments.get_mut(&landing).map(Arc::make_mut).and_then(|c| c.get_mut(ix)) {
             c.replies.push(Reply { mine: true, kind: ReplyKind::Said, text, commit: String::new(), sent: false });
             c.resolved = false;
         }
@@ -7462,7 +7475,7 @@ impl Shell {
     /// Takes back a reply that was not sent.
     pub fn remove_reply(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(landing) = self.landing.clone() else { return };
-        if let Some(c) = self.comments.get_mut(&landing).and_then(|c| c.get_mut(ix))
+        if let Some(c) = self.comments.get_mut(&landing).map(Arc::make_mut).and_then(|c| c.get_mut(ix))
             && c.replies.last().is_some_and(|r| r.mine && !r.sent)
         {
             c.replies.pop();
@@ -7473,7 +7486,7 @@ impl Shell {
     /// Closes a comment's thread, or opens it again.
     pub fn resolve_comment(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(landing) = self.landing.clone() else { return };
-        if let Some(c) = self.comments.get_mut(&landing).and_then(|c| c.get_mut(ix)) {
+        if let Some(c) = self.comments.get_mut(&landing).map(Arc::make_mut).and_then(|c| c.get_mut(ix)) {
             c.resolved = !c.resolved;
         }
         if self.replying == Some(ix) {
@@ -7484,7 +7497,7 @@ impl Shell {
 
     pub fn remove_comment(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(landing) = self.landing.clone() else { return };
-        if let Some(comments) = self.comments.get_mut(&landing).filter(|c| ix < c.len()) {
+        if let Some(comments) = self.comments.get_mut(&landing).map(Arc::make_mut).filter(|c| ix < c.len()) {
             comments.remove(ix);
             if self.replying.is_some_and(|i| i >= ix) || self.editing.as_ref().is_some_and(|(i, _)| *i >= ix) {
                 self.cancel_comment(cx);
@@ -7496,7 +7509,7 @@ impl Shell {
     /// Takes a comment that was not sent back into the field, to change it.
     pub fn edit_comment(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(landing) = self.landing.clone() else { return };
-        let Some(comments) = self.comments.get_mut(&landing).filter(|c| ix < c.len()) else { return };
+        let Some(comments) = self.comments.get_mut(&landing).map(Arc::make_mut).filter(|c| ix < c.len()) else { return };
         if comments[ix].sent.is_some() || comments[ix].row.is_none() {
             return;
         }
@@ -7554,7 +7567,7 @@ impl Shell {
         self.review_note.update(cx, |i, cx| i.set_text("", cx));
         let mut dropped = usize::from(note);
         if let Some(landing) = self.landing.clone()
-            && let Some(comments) = self.comments.get_mut(&landing)
+            && let Some(comments) = self.comments.get_mut(&landing).map(Arc::make_mut)
         {
             let before = comments.len();
             comments.retain(|c| c.sent.is_some() || c.noted || c.suggested);
@@ -7595,7 +7608,7 @@ impl Shell {
             self.drafts.remove(&key);
         }
         // The CLI may finish after a new comment, edit or page change.
-        if let Some(current) = self.comments.get_mut(landing) {
+        if let Some(current) = self.comments.get_mut(landing).map(Arc::make_mut) {
             for original in submitted {
                 if let Some(c) = current.iter_mut().find(|c| **c == *original) {
                     if c.sent.is_none() && !c.noted {

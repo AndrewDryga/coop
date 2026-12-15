@@ -22,6 +22,11 @@ the actual context stack for a focused text input. Its virtual list can clamp
 several file headers to the same scroll offset, so the requested row remains
 the navigation cursor until the reader scrolls or the diff changes.
 
+Review keeps the diff's laid-out items in `Shell::diff_layout` until the rows, the comments,
+a fold or the open comment field change. Comments are `Arc<Vec<Comment>>` per landing: change
+them only through `Arc::make_mut`. The layout holds the list it was made from, so any change
+makes a new list and the pointer comparison sees it.
+
 The list reserves a file row at its natural height. Its sibling canvas uses
 measured list bounds to place that one header, with the next header pushing
 it away. The title blocks clicks but passes wheel events through to the list.
@@ -216,6 +221,7 @@ open steps of every conversation no map holds; a note's readers are keyed by its
 ## Changelog
 - 2026-12-14 — idle task conversations and the caches of conversations no longer held are let go each second.
 - 2026-12-14 — conversations draw only the rows near the view; their caches go by thread key and item version.
+- 2026-12-14 — the diff's item list is cached by rows, comments and folds; comments are shared.
 - 2026-12-14 — network records, `net_box` and eased values stay bounded while runs are live.
 - 2026-12-14 — the projects part of `publish` is built only when a project changes (`update` against `update_net`).
 - 2026-12-14 — a worktree's waiting approval: per-checkout approvals, the row rule, the panel label and the shot hook.
