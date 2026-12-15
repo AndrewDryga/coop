@@ -718,6 +718,19 @@ impl Thread {
             && matches!(locked(&self.items).last(), Some(Item::Agent(_) | Item::Note(_)))
     }
 
+    /// Nothing is lost when the window lets this conversation go: its agent has ended, what it
+    /// said was read, and the file it is kept in holds it, with no save still on its way. One
+    /// told to work here is kept: the file does not hold that.
+    pub fn idle(&self) -> bool {
+        self.state() == State::Off
+            && !self.busy()
+            && !self.unread()
+            && !self.works.load(Ordering::Relaxed)
+            && self.saves.load(Ordering::Acquire) == 0
+            && !self.spec.file.is_empty()
+            && std::path::Path::new(&self.spec.file).exists()
+    }
+
     /// Seconds the agent has been on the message it is answering.
     pub fn busy_for(&self) -> f64 {
         locked(&self.asked).elapsed().as_secs_f64()

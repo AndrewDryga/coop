@@ -161,7 +161,7 @@ impl<'a> Doc<'a> {
 
     /// A note in a conversation, which stays as long as the conversation's own messages do.
     fn of_note(shell: &'a Shell, thread: usize, ix: usize) -> Self {
-        Doc { shell, kind: crate::ui::NOTE_READERS, slot: Self::slot(&(thread, ix)), next: Default::default() }
+        Doc { shell, kind: thread, slot: ix + (1 << 41), next: Default::default() }
     }
 
     fn slot(of: &impl std::hash::Hash) -> usize {
@@ -1529,9 +1529,10 @@ fn card(
                         })
                         .child(div().flex_1())
                         // A conversation with an agent about this task: green while the agent is up.
-                        .when_some(
-                            talk.clone().filter(|th| !th.is_empty() && th.state() == crate::acp::State::Off && !th.unread()),
-                            |d, _| {
+                        .when(
+                            talk.as_ref().is_some_and(|th| !th.is_empty() && th.state() == crate::acp::State::Off && !th.unread())
+                                || talk.is_none() && shell.is_some_and(|s| s.talks_let_go.contains(&(p.name.clone(), t.id.clone()))),
+                            |d| {
                                 d.child(
                                     div()
                                         .id(SharedString::from(format!("talk-{key}")))

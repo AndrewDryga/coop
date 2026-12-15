@@ -202,7 +202,19 @@ thread can reuse. They are refreshed by `Thread::version(ix)`, which is 0 once a
 change: only the newest item grows, and a step gets its title and result late only during its
 own answer.
 
+Each second `Shell::forget_threads` lets go of a task's conversation that is not open, not held by
+an investigation and `Thread::idle`: its agent ended, its answer was read, it was not told to
+work here, and its file exists with no save on the way. A thread holding the person's unsent
+work (`Shell::unsent_in`: note replies, question picks and answers, pressed offers) stays, since
+that work is keyed by `Thread::key()` and a thread read back gets a new key. A run's last save
+lands before its state reads Off, and a quit waits for saves in progress (`acp::finish_saves`).
+Opening the task reads it back through `kept_thread`, and `talks_let_go` keeps the card's
+conversation mark. The same pass drops readers, parsed and mentioned text, rows, heights and
+open steps of every conversation no map holds; a note's readers are keyed by its thread for that.
+`snippets` keeps the lines of the last eight files notes showed.
+
 ## Changelog
+- 2026-12-14 — idle task conversations and the caches of conversations no longer held are let go each second.
 - 2026-12-14 — conversations draw only the rows near the view; their caches go by thread key and item version.
 - 2026-12-14 — network records, `net_box` and eased values stay bounded while runs are live.
 - 2026-12-14 — the projects part of `publish` is built only when a project changes (`update` against `update_net`).

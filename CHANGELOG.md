@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **The desktop app gives back memory as you browse tasks.** Conversations you have left and read are let go and reload from disk when you open the task again; one with an unsent reply or answer, a running agent or a save in progress stays.
 - **Long agent conversations scroll smoothly.** The task panel, the Super agent drawer and a fork's review draw only the messages near what you see.
 - **Sending to an agent no longer hitches, and saved conversations stay small.** The desktop app saves a conversation in the background, waits for those saves when it quits, and keeps every message, but only the newest 1 MB of what its commands ran and returned.
 - **Long agent conversations no longer slow every frame.** The desktop app stopped copying a whole conversation each time it redraws.

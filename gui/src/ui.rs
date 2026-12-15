@@ -292,8 +292,8 @@ type Readers = HashMap<(usize, usize, usize), (gpui::Entity<crate::input::TextIn
 /// The first part of a reader's key for the documents of the open task. A conversation's
 /// readers start with the key of their thread, which is never this high.
 pub const DOC_READERS: usize = usize::MAX - 1;
-/// And for a note in a conversation that is drawn as a task document is.
-pub const NOTE_READERS: usize = usize::MAX - 2;
+/// How many files the lines notes show are kept from: those shown last.
+const SNIPPET_FILES: usize = 8;
 type ParsedMessages = HashMap<(usize, usize), (usize, Rc<Vec<crate::markdown::Block>>)>;
 type Snippet = (Vec<(u32, String, bool)>, Option<usize>);
 type Mentions = HashMap<(usize, usize), (u64, Rc<crate::markdown::Rich>)>;
@@ -638,8 +638,9 @@ pub struct Shell {
     pub note_drafts: Vec<(usize, String, String, String)>,
     /// The conversation whose note replies the message being sent carries.
     note_out: Cell<usize>,
-    /// The lines of each file a note in a conversation pointed at, by its path. `None` for one that could not be read.
-    snippets: RefCell<HashMap<String, Option<Vec<String>>>>,
+    /// The lines of the files notes in a conversation pointed at last, by path, newest last: a
+    /// few files, which can be large. `None` for one that could not be read.
+    snippets: RefCell<Vec<(String, Option<Vec<String>>)>>,
     /// What each note drawn in a conversation says, by its conversation and place, for a reply to quote.
     pub note_text: RefCell<HashMap<(usize, String), String>>,
     /// Whether the pointer is on a context ring, and on its card.
@@ -746,6 +747,8 @@ pub struct Shell {
     pub delete_armed: Option<(String, std::time::Instant)>,
     /// The runs of agent steps shown in full: the conversation and where the run starts in it.
     pub steps_open: RefCell<std::collections::HashSet<(usize, usize)>>,
+    /// The tasks whose idle conversation `forget_threads` let go: their cards still say they have one.
+    pub talks_let_go: std::collections::HashSet<(String, String)>,
     /// Each conversation's rows as last worked out, by the conversation's key.
     pub talk_rows: RefCell<HashMap<usize, Rc<views::tasks::TalkRows>>>,
     /// Each conversation row's height as last drawn, by the conversation's key and the row's
@@ -985,6 +988,7 @@ impl Shell {
                     if std::time::Instant::now() >= next_sync {
                         next_sync = std::time::Instant::now() + Duration::from_secs(1);
                         this.keep_state(cx);
+                        this.forget_threads(cx);
                         this.notify_new_needs(cx);
                         this.refresh_review(cx);
                         this.refresh_open_docs(cx);
@@ -1124,7 +1128,7 @@ impl Shell {
             note_replying: None,
             note_drafts: Vec::new(),
             note_out: Cell::new(0),
-            snippets: RefCell::new(HashMap::new()),
+            snippets: RefCell::default(),
             note_text: RefCell::new(HashMap::new()),
             context_in: Cell::new((false, false)),
             fork_tags: Vec::new(),
@@ -1170,6 +1174,7 @@ impl Shell {
             talk_top: RefCell::new(None),
             delete_armed: None,
             steps_open: RefCell::new(std::collections::HashSet::new()),
+            talks_let_go: Default::default(),
             talk_rows: RefCell::default(),
             talk_heights: Rc::default(),
             talk_drawn: Cell::new((0, 0)),
@@ -2504,14 +2509,24 @@ impl Shell {
         // Read once per file: a conversation is drawn many times a second.
         let path = format!("{dir}/{file}");
         let mut kept = self.snippets.borrow_mut();
-        let text = kept.entry(path.clone()).or_insert_with(|| {
-            std::fs::metadata(&path)
-                .ok()
-                .filter(|m| m.is_file() && m.len() < 2_000_000)
-                .and_then(|_| std::fs::read_to_string(&path).ok())
-                .map(|t| t.lines().map(str::to_string).collect())
-        });
-        let all = text.as_ref()?;
+        match kept.iter().position(|(p, _)| *p == path) {
+            Some(at) => {
+                let file = kept.remove(at);
+                kept.push(file);
+            }
+            None => {
+                let text = std::fs::metadata(&path)
+                    .ok()
+                    .filter(|m| m.is_file() && m.len() < 2_000_000)
+                    .and_then(|_| std::fs::read_to_string(&path).ok())
+                    .map(|t| t.lines().map(str::to_string).collect());
+                kept.push((path, text));
+                if kept.len() > SNIPPET_FILES {
+                    kept.remove(0);
+                }
+            }
+        }
+        let all = kept.last()?.1.as_ref()?;
         let at = line as usize;
         (at >= 1 && at <= all.len())
             .then(|| ((at.saturating_sub(2).max(1)..=at).map(|n| (n as u32, all[n - 1].clone(), false)).collect(), None))
@@ -4301,6 +4316,45 @@ impl Shell {
         window.focus(&focus, cx);
         self.scroll("task-body").handle.set_offset(gpui::point(px(0.), px(0.)));
         cx.notify();
+    }
+
+    /// The conversations, by key, that hold something of the person's keyed to them: a reply
+    /// to a note, picks or a written answer to a question, or an offer or answer pressed.
+    fn unsent_in(&self, cx: &App) -> std::collections::HashSet<usize> {
+        let fields = self.ask_inputs.borrow();
+        let written = fields.iter().filter(|(_, f)| !f.read(cx).text().trim().is_empty()).map(|(k, _)| k.0);
+        self.note_drafts
+            .iter()
+            .map(|d| d.0)
+            .chain(self.note_replying.iter().map(|n| n.0))
+            .chain(self.asks.keys().map(|k| k.0))
+            .chain(self.offers_taken.iter().map(|k| k.0))
+            .chain(self.answers_taken.iter().map(|k| k.0))
+            .chain(written)
+            .collect()
+    }
+
+    /// Lets go of task conversations that are not open and whose agent is idle, and of the
+    /// fields and cached text of any conversation the window no longer holds. A task's
+    /// conversation reads back from its file when it opens again.
+    fn forget_threads(&mut self, cx: &App) {
+        if self.mode == Mode::Live {
+            let open = self.task.clone();
+            let held: Vec<(String, String)> = self.investigations.iter().map(|i| (i.project.clone(), i.talk.clone())).collect();
+            let unsent = self.unsent_in(cx);
+            let gone = let_go_idle(&mut self.threads, |key, t| {
+                Some(key) == open.as_ref() || held.contains(key) || unsent.contains(&t.key())
+            });
+            self.talks_let_go.extend(gone);
+        }
+        let live: std::collections::HashSet<usize> =
+            self.threads.values().chain(self.fork_threads.values()).chain(self.project_threads.values()).map(|t| t.key()).collect();
+        forget_unheld(&live, &mut self.readers.borrow_mut(), |k| k.0, Some(DOC_READERS));
+        forget_unheld(&live, &mut self.parsed.borrow_mut(), |k| k.0, None);
+        forget_unheld(&live, &mut self.said.borrow_mut(), |k| k.0, None);
+        forget_unheld(&live, &mut self.talk_rows.borrow_mut(), |k| *k, None);
+        forget_unheld(&live, &mut self.talk_heights.borrow_mut(), |k| k.0, None);
+        self.steps_open.borrow_mut().retain(|k| live.contains(&k.0));
     }
 
     /// Each frame: the open task is read again when its agent said or did something, since the
@@ -12770,6 +12824,33 @@ fn color_or(color: Hsla, plain: Hsla) -> Hsla {
     if color == theme::muted() { plain } else { color }
 }
 
+/// Drops the idle conversations `keep` does not ask for, and names those that said something.
+fn let_go_idle(
+    threads: &mut HashMap<(String, String), Arc<crate::acp::Thread>>,
+    keep: impl Fn(&(String, String), &crate::acp::Thread) -> bool,
+) -> Vec<(String, String)> {
+    let mut gone = Vec::new();
+    threads.retain(|key, t| {
+        let stays = keep(key, t) || !t.idle();
+        if !stays && !t.is_empty() {
+            gone.push(key.clone());
+        }
+        stays
+    });
+    gone
+}
+
+/// Drops the entries of `cache` whose conversation, as `of` reads it from the key, is not in
+/// `live`. Entries of `besides` stay: they belong to no conversation.
+fn forget_unheld<K, V>(
+    live: &std::collections::HashSet<usize>,
+    cache: &mut HashMap<K, V>,
+    of: impl Fn(&K) -> usize,
+    besides: Option<usize>,
+) {
+    cache.retain(|k, _| live.contains(&of(k)) || Some(of(k)) == besides);
+}
+
 /// A container's name without coop's prefix and its long hash: "fs-controller-555af31d".
 fn short_container(name: &str) -> String {
     let name = name.strip_prefix("coop-").unwrap_or(name);
@@ -12791,6 +12872,51 @@ mod pull_tests {
         ]);
         let dirs: Vec<Vec<&str>> = groups.iter().map(|g| g.iter().map(|(dir, _)| dir.as_str()).collect()).collect();
         assert_eq!(dirs, [vec!["/p/infra", "/r/v0.13.7/infra", "/r/v0.13.8/infra"], vec!["/p/api"]]);
+    }
+}
+
+#[cfg(test)]
+mod forget_tests {
+    use super::{forget_unheld, let_go_idle};
+    use crate::acp::{Item, Spec, State, Thread};
+    use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn leaving_three_hundred_tasks_lets_their_idle_conversations_go() {
+        let dir = std::env::temp_dir().join(format!("coop-gui-forget-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("saved.json").to_string_lossy().to_string();
+        std::fs::write(&file, "{}").unwrap();
+        let mut threads = HashMap::new();
+        for n in 0..300 {
+            let t = Thread::open(Spec { file: file.clone(), ..Default::default() });
+            t.push(Item::You(format!("hi {n}")));
+            t.mark_read();
+            threads.insert(("p".to_string(), format!("task-{n}")), t);
+        }
+        // Still running, or with an answer nobody read: kept.
+        let key = |n: usize| ("p".to_string(), format!("task-{n}"));
+        let shown = Thread::shown(vec![Item::Agent("Done.".into())], State::Waiting);
+        threads.insert(key(1), shown);
+        let unread = Thread::open(Spec { file: file.clone(), ..Default::default() });
+        unread.push(Item::Note("Changed in the checkout: a.rs".into()));
+        threads.insert(key(2), unread);
+        // Told to work here, or holding a reply the person has not sent: kept.
+        threads[&key(3)].works.store(true, std::sync::atomic::Ordering::Relaxed);
+        let unsent = threads[&key(4)].key();
+        let caches: Vec<usize> = threads.values().map(|t| t.key()).collect();
+        let gone = let_go_idle(&mut threads, |k, t| *k == key(0) || t.key() == unsent);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(gone.len(), 295);
+        let mut left: Vec<&(String, String)> = threads.keys().collect();
+        left.sort();
+        assert_eq!(left, vec![&key(0), &key(1), &key(2), &key(3), &key(4)]);
+        // The fields and text cached for what went go with it; a task document's stay.
+        let live: HashSet<usize> = threads.values().map(|t| t.key()).collect();
+        let mut readers: HashMap<(usize, usize, usize), ()> = caches.iter().map(|k| ((*k, 0, 0), ())).collect();
+        readers.insert((usize::MAX - 1, 5, 0), ());
+        forget_unheld(&live, &mut readers, |k| k.0, Some(usize::MAX - 1));
+        assert_eq!(readers.len(), 6);
     }
 }
 
