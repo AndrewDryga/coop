@@ -277,6 +277,8 @@ pub const RAIL: f32 = 248.0;
 /// The column beside a project's conversation.
 /// As wide as a task's side panel, so the two line up.
 const AGENT_SIDE: f32 = PANEL_WIDTH;
+/// The needs the Super agent drawer lists before a "+N more" that opens the Needs you page.
+const DRAWER_NEEDS: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -5462,14 +5464,35 @@ impl Shell {
                     )
                 }),
         );
-        // What waits for the person in this project, as on the Needs you page.
-        let needs: Vec<&Need> = w.needs.iter().filter(|n| n.project == project).take(8).collect();
+        // What waits for the person in this project, as on the Needs you page, which has the rest.
+        let needs: Vec<&Need> = w.needs.iter().filter(|n| n.project == project).collect();
         if !needs.is_empty() {
             col = col.child(title("Waiting for you"));
-            for (ix, n) in needs.into_iter().enumerate() {
+            for (ix, n) in needs.iter().take(DRAWER_NEEDS).enumerate() {
                 // Its own range of ids: the Needs you page may be drawn behind the drawer.
                 col = col.child(need_row(100_000 + ix, n, false, cx));
             }
+        }
+        if needs.len() > DRAWER_NEEDS {
+            let name = project.to_string();
+            col = col.child(
+                action("agent-side-needs-more")
+                    .mx(px(16.))
+                    .py(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::cyan())
+                    .hover(|s| s.text_color(theme::text()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_scope(Some(name.clone()), None, cx);
+                        this.go(Page::Needs, cx);
+                    }))
+                    .child(format!("+{} more", needs.len() - DRAWER_NEEDS))
+                    .child(icon("arrow", 13., theme::cyan())),
+            );
         }
         // Questions that fit what is there now. A press writes one into the message box.
         let mut asks: Vec<&'static str> = vec!["What is happening right now?"];

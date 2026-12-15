@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **The Super agent drawer reaches every need.** When a project has more than eight things waiting for you, the drawer's list ends with a "+N more" link that opens Needs you for that project.
 - **The Super agent sees other projects' active work first.** Its brief lists each other project's in-progress and blocked tasks before its todos, and says how many tasks it left out.
 - **The Timeline counts and reaches every finished task.** The Done group shows the true count, a "+N more finished in this window" row lists the rest, and only rows on screen are drawn so big projects stay fast.
 - **Task Activity shows the newest log entries.** It lists the last 40 entries of log.md, with a row that says how many earlier ones exist and opens the file.

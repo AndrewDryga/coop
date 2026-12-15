@@ -1147,6 +1147,14 @@ fn main() {
                                 shell.toggle_filter_menu("labels", window, cx);
                                 shell.menu_filter.update(cx, |i, cx| i.set_text(typed, cx));
                             }
+                            // "needs=<n>": copies of atlas-api's first need until it has n.
+                            ("needs", n) => shell.shared().update(|w| {
+                                let Some(first) = w.needs.iter().find(|x| x.project == "atlas-api").cloned() else { return };
+                                let have = w.needs.iter().filter(|x| x.project == "atlas-api").count();
+                                for i in have..n.parse::<usize>().unwrap_or(20) {
+                                    w.needs.push(model::Need { title: format!("{} ({})", first.title, i + 1), ..first.clone() });
+                                }
+                            }),
                             // "projects=<n>": copies of the simulated projects until there are n.
                             ("projects", n) => shell.shared().update(|w| {
                                 let first = w.projects.len();
@@ -1344,6 +1352,22 @@ fn main() {
                     window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: gpui::point(gpui::px(x), gpui::px(y)), pressed_button: None, modifiers: Default::default() }), cx);
                 });
                 cx.background_executor().timer(Duration::from_millis(900)).await;
+            }
+            // "wheel=<x>x<y>x<dy>" in COOP_GUI_TASKS: one wheel turn at that point, as a page of pixels.
+            if let Some((x, y, dy)) = std::env::var("COOP_GUI_TASKS").ok().and_then(|v| {
+                v.split(',').find_map(|k| {
+                    let mut at = k.strip_prefix("wheel=")?.split('x').map(|n| n.parse::<f32>().ok());
+                    Some((at.next()??, at.next()??, at.next()??))
+                })
+            }) {
+                let _ = cx.update_window(any, |_, window, cx| {
+                    let delta = gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(dy)));
+                    let position = gpui::point(gpui::px(x), gpui::px(y));
+                    window.dispatch_event(gpui::PlatformInput::Scroll(gpui::ScrollEvent { position, delta, ..Default::default() }), cx);
+                    // A frame at the new place, so a click after it finds what is drawn there now.
+                    window.draw(cx).clear(cx);
+                });
+                cx.background_executor().timer(Duration::from_millis(400)).await;
             }
             // "click=<x>x<y>" in COOP_GUI_TASKS, any number of times: a click at each point in turn.
             for (x, y) in std::env::var("COOP_GUI_TASKS").ok().into_iter().flat_map(|v| v.split(',').filter_map(|k| k.strip_prefix("click=").and_then(|at| at.split_once('x')).and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?)))).collect::<Vec<_>>()) {

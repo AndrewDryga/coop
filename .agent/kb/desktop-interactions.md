@@ -134,6 +134,11 @@ picks the agent in memory, where `pick_run` would write the person's saved choic
 `then-as=`, `then-say=` and `then-wait=` change the agent and send a message after that
 wait, for a first agent that could not start.
 
+The Super agent drawer's side column lists `DRAWER_NEEDS` of the project's needs and then a
+"+N more" row that scopes the window to the project and opens Needs you. Shot hooks:
+`needs=<n>` copies atlas-api's first need until it has n; `wheel=<x>x<y>x<dy>` turns the wheel
+once at that point and draws a frame, so a `click=` after it hits what scrolled into view.
+
 A commit mark on the timeline shows `Shipped::card` in its tooltip. The history reader
 in `watch_project` reads HEAD with `git rev-parse HEAD --tags --remotes --symbolic-full-name
 HEAD`; the last line is HEAD's branch. That output is
@@ -283,6 +288,7 @@ mode a thumbnail loaded after the first frame needs `wait=…,grow` to be drawn;
 
 ## Changelog
 - 2026-12-14 — opened screenshots: the seen store and its key, the Screens group, its thumbnails, and the Super agent's `screens` offer.
+- 2026-12-14 — the drawer's "+N more" needs row, and the `needs=` and `wheel=` shot hooks.
 - 2026-12-14 — the open task's parsed documents are kept until their text changes.
 - 2026-12-14 — the Tasks board's cached lists and the columns built only near the view.
 - 2026-12-14 — a fork's commits and files and a branch's commits page with `rows_shown`, which shrinks back at the top.
