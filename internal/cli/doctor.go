@@ -18,6 +18,7 @@ import (
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/taskmcp"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -261,6 +262,8 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 	defer cancel()
 	gone, err := box.GoneCheckoutDataVolumes(gctx, a.rt)
 	reportGoneCheckoutVolumes(report, a.rt.Name, gone, err)
+	networkRoot, unretained, err := unretainedNetworkRecords()
+	reportUnretainedNetworkRecords(report, networkRoot, unretained, err)
 	return report.print(), nil
 }
 
@@ -285,6 +288,49 @@ func reportGoneCheckoutVolumes(report *doctorReport, rtName string, gone []box.G
 			reason:  rtName + " volume rm " + strings.Join(project.Volumes, " "),
 			footer:  "Coop never removes a project's data volumes."})
 	}
+}
+
+// unretainedNetworkRecords counts the network store's files no retention rule removes, in the
+// store's folder. A host that never recorded a filtered run has none.
+func unretainedNetworkRecords() (string, []networkstate.UnretainedKind, error) {
+	root, err := box.NetworkStatePath()
+	if err != nil {
+		return "", nil, err
+	}
+	evidence, err := networkstate.OpenEvidence(root, nil)
+	if errors.Is(err, fs.ErrNotExist) {
+		return root, nil, nil
+	}
+	if err != nil {
+		return root, nil, err
+	}
+	defer evidence.Close()
+	kinds, err := evidence.UnretainedFiles()
+	return root, kinds, err
+}
+
+// reportUnretainedNetworkRecords adds the network store's files that no retention rule removes,
+// counted by kind. Doctor only counts them and Coop removes none, since it cannot tell what still
+// needs them. It prints nothing when there are none.
+func reportUnretainedNetworkRecords(report *doctorReport, root string, kinds []networkstate.UnretainedKind, err error) {
+	const title = "Network records kept with no time limit"
+	if err != nil {
+		report.section(title).add(doctorRow{outcome: doctorNote,
+			label: "Could not count the network records no retention rule removes", reason: sentence(firstLine(err))})
+		return
+	}
+	if len(kinds) == 0 {
+		return
+	}
+	files, size := 0, int64(0)
+	details := make([]string, 0, len(kinds))
+	for _, kind := range kinds {
+		files, size = files+kind.Files, size+kind.Bytes
+		details = append(details, fmt.Sprintf("%s: %s, %s", kind.Kind, ui.Count(kind.Files, "file"), ui.Bytes(uint64(kind.Bytes))))
+	}
+	report.section(title).add(doctorRow{outcome: doctorNote,
+		label:   fmt.Sprintf("%s (%s) in %s that no retention rule removes", ui.Count(files, "file"), ui.Bytes(uint64(size)), root),
+		details: details})
 }
 
 // doctorHeader says what is being checked, and on what. Naming the default shared image every

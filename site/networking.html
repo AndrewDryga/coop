@@ -1225,10 +1225,12 @@ coop net watch --all-projects --json    # every project&#39;s runs
 </code></pre></div>
 <h3 id="how-long-records-are-kept">How long records are kept</h3>
 <p>co:op keeps a finished run&#39;s record for 90 days after it ends. If cleanup is still pending, co:op
-keeps the record until cleanup finishes. A worker session&#39;s runs are kept while the session is
-open, so its network evidence and final record don&#39;t change. When the session has been closed or
-discarded for more than 90 days, and each of its runs ended more than 90 days ago with its cleanup
-finished, the worker removes those runs and the session&#39;s copy of the rules together.</p>
+keeps the record until cleanup finishes. An editor session&#39;s runs are removed together, once each
+of them ended more than 90 days ago, so a session with a box still running keeps all of them. A
+worker session&#39;s runs are kept while the session is open, so its network evidence and final record
+don&#39;t change. When the session has been closed or discarded for more than 90 days, and each of its
+runs ended more than 90 days ago with its cleanup finished, the worker removes those runs and the
+session&#39;s copy of the rules together.</p>
 <p>Each run also keeps a copy of the rules it started with, which
 <a href="#check-a-destination-before-a-run"><code>coop net check --run</code></a> reads. co:op removes the saved copy of
 a launch&#39;s rules only when no retained run record refers to it and no launch has used it for 90
@@ -1237,6 +1239,9 @@ session that starts no box for 90 days may need to be started again. A copy made
 <code>coop net setup</code> is removed along with that check&#39;s run record. Each <code>coop net setup</code> also keeps a
 record of what it proved. When a newer setup proves the same images, co:op removes the older
 record once no running box uses it and nothing has used it for 90 days.</p>
+<p>No rule removes the other files in co:op&#39;s network folder, such as the records of built images
+and copies of rules saved before co:op marked the copies it may remove. <code>coop doctor</code> counts
+those files and their size by kind. co:op does not remove them.</p>
 <h3 id="check-a-destination-before-a-run">Check a destination before a run</h3>
 <p><code>coop net check &lt;url-or-host&gt;</code> tells you whether the rules would allow a normal new run in this
 project to reach a destination. The command gives one answer and one reason, based on the approved

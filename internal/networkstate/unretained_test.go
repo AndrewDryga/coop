@@ -1,0 +1,63 @@
+package networkstate
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The count names only files no rule removes, by kind, and never removes one: the records a run,
+// a launch, a setup check and a worker session leave are not counted.
+func TestUnretainedFilesCountsOnlyWhatNoRuleRemoves(t *testing.T) {
+	s, live := executionFixture(t)
+	finishedRun(t, s, live)
+	// A worker session's job snapshot, named by its run: its session service removes it.
+	sessionRun(t, s, live, JobSnapshotRef{JobDigest: strings.Repeat("a", 64), SessionID: "remote_one"})
+	planted := map[string]int{
+		"snapshot-" + strings.Repeat("1", 64) + ".json":               3, // no admitted mark, no session run
+		"imagetree-" + strings.Repeat("2", 64) + ".json":              5,
+		"imagetree-" + strings.Repeat("3", 64) + ".json":              7,
+		"bundle-" + strings.Repeat("4", 64) + ".json":                 11, // an older Coop's
+		"qualification-evidence-" + strings.Repeat("5", 32) + ".json": 13,
+		".publish-" + strings.Repeat("6", 32):                         17,
+	}
+	for name, size := range planted {
+		if err := os.WriteFile(filepath.Join(s.Path(), name), make([]byte, size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	evidence, err := OpenEvidence(s.Path(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer evidence.Close()
+	got, err := evidence.UnretainedFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []UnretainedKind{
+		{Kind: ".publish-*", Files: 1, Bytes: 17},
+		{Kind: "qualification-evidence-*.json", Files: 1, Bytes: 13},
+		{Kind: "imagetree-*.json", Files: 2, Bytes: 12},
+		{Kind: "bundle-*.json", Files: 1, Bytes: 11},
+		{Kind: "snapshot-*.json with no admitted mark", Files: 1, Bytes: 3},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("UnretainedFiles = %+v\nwant %+v", got, want)
+	}
+	for name := range planted {
+		if _, err := os.Lstat(filepath.Join(s.Path(), name)); err != nil {
+			t.Fatalf("counting removed %s: %v", name, err)
+		}
+	}
+
+	// An unread run record may be the worker session run that names a snapshot: no count at all.
+	if err := os.WriteFile(filepath.Join(s.Path(), "execution-"+strings.Repeat("7", 32)+".json"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := evidence.UnretainedFiles(); err == nil {
+		t.Fatalf("UnretainedFiles with an unreadable run record = %+v, want an error", got)
+	}
+}

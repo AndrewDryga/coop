@@ -2,8 +2,8 @@
 name: doctor-report-accounting
 description: how `coop doctor` counts — the 40 or 43 checks, the outcomes a row can have, and why a failed probe adds one failure plus the checks it was carrying
 subsystem: doctor
-sources: [internal/cli/doctor.go, internal/cli/doctor_report.go, internal/cli/doctor_checks.go, internal/cli/doctor_ssh.go, internal/box/ssh_doctor.go, internal/cli/doctor_test.go, internal/cli/approved_doctor_test.go, tools/gendocs/scenes.go, Makefile]
-updated: 2026-11-30
+sources: [internal/cli/doctor.go, internal/networkstate/unretained.go, internal/cli/doctor_report.go, internal/cli/doctor_checks.go, internal/cli/doctor_ssh.go, internal/box/ssh_doctor.go, internal/cli/doctor_test.go, internal/cli/approved_doctor_test.go, tools/gendocs/scenes.go, Makefile]
+updated: 2026-12-14
 ---
 
 `coop doctor` is the one command whose point IS the ledger: the person asked coop to perform
@@ -35,8 +35,10 @@ Row outcomes (doctor_report.go), because the easy version lies:
 - `doctorProbeFail` — the probe died: ONE failure plus `covers` checks counted as uncompleted, so
   the totals still add to 40 (or 43) instead of shrinking into something that reads clean.
 - `doctorUnrun` — checks a failure elsewhere prevented; neither performed nor skipped.
-- `doctorNote` — the abandoned-box survey and the leftover run folder count
-  (`box.LeftoverRunFolders`), outside the tally entirely.
+- `doctorNote` — the abandoned-box survey, the leftover run folder count
+  (`box.LeftoverRunFolders`) and the network store's files no retention rule removes, by kind
+  (`networkstate.Evidence.UnretainedFiles`; it only counts, and any unreadable run record makes it
+  a "Could not count" note), outside the tally entirely.
 - `doctorInfo` — neutral context, also uncounted: the filesystem backend (`filesystemRow`, with a
   mount fallback's cause on the line under it) and the `Settings folder` section that says when
   Coop's settings sync through Dropbox or another service. Selection is not a successful isolation
@@ -77,6 +79,8 @@ traverse a foreign-owned private bind. A real image keeps its configured USER so
 detects incompatible image ownership. Docker Desktop has a different host UID mapping.
 
 ## Changelog
+- 2026-12-14 — a host note counts the network store's files no retention rule removes, by kind
+  (task 2026-12-14-report-network-store-files-no-retention-rule-cov).
 - 2026-11-30 — added the `SSH access` section (three checks, 40/43 totals, approved 18y–18z2) and its
   uncounted host notes (box.ssh task, slice 7).
 - 2026-11-30 — the owner called a real run messy. Rows after a block now start after a blank line,

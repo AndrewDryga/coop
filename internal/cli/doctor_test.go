@@ -17,10 +17,43 @@ import (
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/secretname"
 	"github.com/AndrewDryga/coop/internal/shadowpath"
 	"github.com/AndrewDryga/coop/internal/testutil/wait"
 )
+
+// Doctor counts the network records no retention rule removes, by kind, says nothing when there
+// are none, and says when it could not count them.
+func TestDoctorCountsNetworkRecordsNoRetentionRuleRemoves(t *testing.T) {
+	render := func(kinds []networkstate.UnretainedKind, err error) string {
+		return captureStderr(t, func() {
+			report := &doctorReport{}
+			reportUnretainedNetworkRecords(report, "/state/coop/network", kinds, err)
+			report.print()
+		})
+	}
+	out := render([]networkstate.UnretainedKind{{Kind: "imagetree-*.json", Files: 2, Bytes: 2500}, {Kind: "bundle-*.json", Files: 1, Bytes: 11}}, nil)
+	for _, want := range []string{
+		"3 files (2.5 KB) in /state/coop/network that no retention rule removes",
+		"imagetree-*.json: 2 files, 2.5 KB",
+		"bundle-*.json: 1 file, 11 B",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("doctor does not say %q:\n%s", want, out)
+		}
+	}
+	if out := render(nil, nil); strings.Contains(strings.ToLower(out), "network records") {
+		t.Errorf("doctor reports with nothing to report:\n%s", out)
+	}
+	if out := render(nil, errors.New("2 network run records could not be read")); !strings.Contains(out, "Could not count the network records no retention rule removes") {
+		t.Errorf("doctor hides a failed count:\n%s", out)
+	}
+	// A host that never recorded a filtered run has no store, and nothing to count.
+	if _, kinds, err := unretainedNetworkRecords(); err != nil || len(kinds) != 0 {
+		t.Fatalf("unretainedNetworkRecords with no network store = %v, %v", kinds, err)
+	}
+}
 
 // Doctor's probes skip launch admission and check the ordinary image, so they keep open networking
 // unless COOP_EGRESS chose a mode: the filtered default would refuse them before any check ran.

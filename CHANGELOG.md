@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **`coop doctor` counts network records nothing removes.** It lists, by kind, the files in Coop's network folder that no retention rule removes, with their count and size. Coop still removes none of them.
 - **Editor sessions' network records expire.** The run records of a filtered `coop acp` session are removed together 90 days after its last box ended. A session with a box still running keeps every record.
 - **Task-ID completion offers the tasks a command can act on.** `coop tasks unblock` completes blocked tasks, `release` todo and in-progress ones, and so on; in Bash, any part of an ID completes when no ID starts with it.
 - **Find tasks and ideas by label, project or text.** `coop tasks ls` takes `--label`, `--project` and a word to match in a title or ID; `coop backlog ls` takes the word and `--project`.

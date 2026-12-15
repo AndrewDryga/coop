@@ -1007,6 +1007,10 @@ session that starts no box for 90 days may need to be started again. A copy made
 record of what it proved. When a newer setup proves the same images, co:op removes the older
 record once no running box uses it and nothing has used it for 90 days.
 
+No rule removes the other files in co:op's network folder, such as the records of built images
+and copies of rules saved before co:op marked the copies it may remove. `coop doctor` counts
+those files and their size by kind. co:op does not remove them.
+
 ### Check a destination before a run
 
 `coop net check <url-or-host>` tells you whether the rules would allow a normal new run in this

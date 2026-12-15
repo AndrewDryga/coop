@@ -2,7 +2,7 @@
 name: network-consumers
 description: how the loop, direct/ACP runs and remote sessions consume one frozen network capture per box, and which surface reads which evidence
 subsystem: networking
-sources: [internal/networkstate/execution.go, internal/networkstate/diagnostic.go, internal/egress/snapshot.go, internal/networkreport/report.go, internal/box/run.go, internal/box/launch_sections.go, internal/box/network_summary.go, internal/box/network_admission.go, internal/cli/launch_box.go, internal/loop/network.go, internal/loop/host.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/acpctl/warm.go, internal/cli/fork_cmd.go, internal/cli/fork_acp.go, internal/cli/boxsweep.go, internal/forkctl/meta.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/forkctl/ls.go, internal/cli/net_cmd.go, internal/cli/net_diagnostic.go, internal/cli/net_ssh.go, internal/sshagent/record.go, internal/box/network_session.go, internal/box/network_recover.go, internal/sessionsvc/network.go, internal/sessionsvc/service.go, internal/sessionsvc/acp.go, internal/sessionsvc/http.go, internal/networkstate/admission.go, internal/networkstate/job.go, internal/networkstate/execution_retention.go, internal/networkstate/session_retention.go, internal/sessionsvc/network_retention.go, internal/networkstate/snapshot_retention.go, internal/networkstate/qualification.go, internal/box/network_setup.go, internal/session/schema.go, internal/workerproto/protocol.go, internal/cli/acp_refresh.go, internal/networkgateway/resolver.go, internal/networkgateway/collector.go, internal/networkstate/inspection.go, internal/box/project_preparation.go, internal/box/derived_image.go, internal/box/credential_broker.go, internal/box/network_bundles.go, internal/box/staleness.go, internal/ui/section.go, internal/box/repo.go]
+sources: [internal/networkstate/execution.go, internal/networkstate/diagnostic.go, internal/egress/snapshot.go, internal/networkreport/report.go, internal/box/run.go, internal/box/launch_sections.go, internal/box/network_summary.go, internal/box/network_admission.go, internal/cli/launch_box.go, internal/loop/network.go, internal/loop/host.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/acpctl/warm.go, internal/cli/fork_cmd.go, internal/cli/fork_acp.go, internal/cli/boxsweep.go, internal/forkctl/meta.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/forkctl/ls.go, internal/cli/net_cmd.go, internal/cli/net_diagnostic.go, internal/cli/net_ssh.go, internal/sshagent/record.go, internal/box/network_session.go, internal/box/network_recover.go, internal/sessionsvc/network.go, internal/sessionsvc/service.go, internal/sessionsvc/acp.go, internal/sessionsvc/http.go, internal/networkstate/admission.go, internal/networkstate/job.go, internal/networkstate/execution_retention.go, internal/networkstate/session_retention.go, internal/sessionsvc/network_retention.go, internal/networkstate/snapshot_retention.go, internal/networkstate/unretained.go, internal/networkstate/qualification.go, internal/box/network_setup.go, internal/session/schema.go, internal/workerproto/protocol.go, internal/cli/acp_refresh.go, internal/networkgateway/resolver.go, internal/networkgateway/collector.go, internal/networkstate/inspection.go, internal/box/project_preparation.go, internal/box/derived_image.go, internal/box/credential_broker.go, internal/box/network_bundles.go, internal/box/staleness.go, internal/ui/section.go, internal/box/repo.go]
 updated: 2026-12-14
 ---
 
@@ -170,6 +170,13 @@ lost the snapshot it had just admitted. Accepted limit: a process holding a capt
 box for 90 days after its last run ended (an idle `coop acp` supervisor) can find its snapshot gone;
 its next child is refused with "start the session again" (`CapturedEgressFromReference`).
 
+**What no rule removes** — image tree/file records, project build records and their locks, unmarked
+snapshots no worker session's run names, `.publish-*` leftovers and any name this Coop does not
+write (an older Coop's `bundle-*`, `qualification-evidence-*`) — `coop doctor` only counts, by kind
+with ids folded to `*` (`networkstate/unretained.go`, `UnretainedFiles`, from a run listing read
+whole). `retainedName` is the list of names a rule or a person's `coop net forget` owns: a new
+record kind must be added there or it shows as unretained.
+
 **SSH logs** (`<state>/coop/ssh-runs/<run>.jsonl`, `sshagent.RunLog`) are the only record of a run's
 SSH agent, and the only record at all of an open run. `sshagent.ReadRunLog`/`RunLogs` read them
 bounded (4,096 decisions + the `lost` line, 4 KiB a line; another run's line, unknown fields or junk
@@ -241,6 +248,7 @@ daemon's StartedAt evidence; the open path's plain client exit): the recorded ho
 number — never Ctrl-C inferred from 130.
 
 ## Changelog
+- 2026-12-14 — `coop doctor` counts the store's files no retention rule removes (`UnretainedFiles`; task 2026-12-14-report-network-store-files-no-retention-rule-cov).
 - 2026-12-14 — an ended `coop acp` editor session's runs expire together by the ordinary rule (`ExecutionPage.Expired`; task 2026-12-14-expire-network-records-of-coop-acp-editor-runs).
 - 2026-12-14 — the session service removes a closed session's runs and job snapshot 90 days after it closed (`RemoveClosedSessions`; task 2026-12-14-expire-the-network-records-the-90-day-retention, owner decision A).
 - 2026-12-12 — `coop net check <ip> --run` allows an approved service's bound address on its rule's ports: the run record keeps the launch's service bindings (`Execution.Services`), which `Why` matches after `egress.Snapshot.Address` refuses.
