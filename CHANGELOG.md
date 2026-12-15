@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **No repeated project name when one project is selected.** Review's Shipped and fork rows leave out the project name when the window shows only that project; All projects still names the project on every row, and a worktree's rows keep their own name.
 - **Review's commit rows stay inside the list.** With large line counts such as +25814 −6815, a Shipped row shows only the numbers and drops the five squares instead of drawing them over the detail pane; a long project name shortens first. Clicking the short sha in a commit's header copies the full sha.
 - **Every part of the desktop Tasks timeline is hoverable.** Commits drawn over each other share one tooltip that lists each of them, every task bar says its state, dates and agent, and long tooltip text wraps inside the card instead of painting over the next line.
 - **Timeline commit marks show up within seconds of starting the desktop app.** The newest finished tasks get their commits and +N −M counts first and the rest follow; counts are kept between refreshes, so the app no longer re-diffs two weeks of commits every five minutes.

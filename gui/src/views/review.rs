@@ -3497,6 +3497,15 @@ fn repo_name(w: &World, project: &str) -> String {
     })
 }
 
+/// A list row's project label, or None when the window is scoped to that project: every row would
+/// repeat it. A worktree listed under its repository's scope keeps its own name, which tells rows apart.
+fn shown_label(w: &World, scope: &Scope, label: String) -> Option<String> {
+    match scope.project.as_deref() {
+        Some(s) if label == s || label == repo_name(w, s) => None,
+        _ => Some(label),
+    }
+}
+
 /// How long ago, while that reads at a glance, else the day: "586d ago" says less than "Apr 1, 2025".
 fn commit_age(at: SystemTime) -> String {
     if elapsed(at) < 30 * 86_400 { fmt_ago(at) } else { fmt_day(&iso_day(local_day(at))) }
@@ -3668,15 +3677,17 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                                         .text_color(theme::text())
                                         .child(f.name.clone()),
                                 )
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .max_w(px(110.))
-                                        .truncate()
-                                        .text_size(px(12.))
-                                        .text_color(theme::muted())
-                                        .child(p.name.clone()),
-                                ),
+                                .when_some(shown_label(w, &shell.scope, p.name.clone()), |d, name| {
+                                    d.child(
+                                        div()
+                                            .flex_none()
+                                            .max_w(px(110.))
+                                            .truncate()
+                                            .text_size(px(12.))
+                                            .text_color(theme::muted())
+                                            .child(name),
+                                    )
+                                }),
                         )
                         .child(
                             div()
@@ -4059,8 +4070,10 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                                 .text_color(theme::muted())
                                 .child(mark)
                                 // The name gives way first, so the sha, age and counts stay whole.
-                                .child(div().min_w_0().max_w(px(110.)).truncate().text_color(theme::body()).child(repo_name(w, &c.project)))
-                                .child(dot_sep())
+                                .when_some(shown_label(w, &shell.scope, repo_name(w, &c.project)), |d, name| {
+                                    let name = div().min_w_0().max_w(px(110.)).truncate().text_color(theme::body()).child(name);
+                                    d.child(name).child(dot_sep())
+                                })
                                 .child(mono(c.sha.chars().take(7).collect::<String>()))
                                 .child(dot_sep())
                                 .child(num(commit_age(c.at)))
@@ -4294,6 +4307,31 @@ mod shipped_tests {
         // A repository the list does not follow is named by its folder.
         let w = World { projects: vec![project("infra", "/r/rollout/infra", "/r/blitz-infra")], ..w };
         assert_eq!(repo_name(&w, "infra"), "blitz-infra");
+    }
+
+    /// A row's project label shows under All projects, and only where it tells rows apart under one.
+    #[test]
+    fn a_row_hides_the_project_label_the_scope_already_names() {
+        let project = |name: &str, path: &str, of: &str| Project {
+            name: name.into(),
+            path: path.into(),
+            worktree_of: of.into(),
+            ..Default::default()
+        };
+        let w = World {
+            projects: vec![project("infra", "/r/rollout/infra", "/r/blitz-infra"), project("blitz-infra", "/r/blitz-infra", "")],
+            ..Default::default()
+        };
+        let scope = |p: Option<&str>| Scope { project: p.map(Into::into), ..Default::default() };
+        let label = |project: &str, s: Option<&str>| shown_label(&w, &scope(s), repo_name(&w, project));
+        assert_eq!(label("blitz-infra", None), Some("blitz-infra".into()));
+        assert_eq!(label("blitz-infra", Some("blitz-infra")), None);
+        // Scoped to the worktree, its commits' repository label says nothing new either.
+        assert_eq!(label("infra", Some("infra")), None);
+        // A fork row names its project: the worktree's own name shows under its repository's scope.
+        assert_eq!(shown_label(&w, &scope(Some("blitz-infra")), "infra".into()), Some("infra".into()));
+        assert_eq!(shown_label(&w, &scope(Some("infra")), "infra".into()), None);
+        assert_eq!(shown_label(&w, &scope(Some("blitz-infra")), "ledger".into()), Some("ledger".into()));
     }
 
     /// A list row keeps its squares while its counts are short, and drops them whole past that.
