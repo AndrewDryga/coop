@@ -11,6 +11,15 @@ shared controls and readers. `cargo build --locked` followed by
 `target/debug/coop-gui --selftest` drives the hidden macOS window. Set
 `COOP_GUI_SNAPS` to an existing directory to inspect the rendered checkpoints.
 
+Under load one self-test step and its two draws can take seconds. A check waits with
+`draw_until` for what the window shows (a field's `drawn()` bounds and text, say) instead of a
+fixed timer. Time-based app rules run on the wall clock too: a held wheel gesture ends after 3 s
+without an event (`WHEEL_HELD` in `ui.rs`), so events whose meaning depends on arriving together
+go in one `send`. A hover waits for its target to be drawn in view (the timeline builds only the
+rows near its view) and then for the tooltip's card; the pointer leaves one mark before the next,
+as going straight from an open card to another mark left the second card unopened under load. A
+simulated toast can cover fixed click points, so a check that clicks there clears it first.
+
 GPUI pairs press and release for a focusable Div with a click handler. The
 `action` helper supplies its tab stop and visible focus. A key-down event alone
 misses both that activation and the platform text input path. The answer probe
@@ -300,6 +309,7 @@ mode a thumbnail loaded after the first frame needs `wait=…,grow` to be drawn;
 - 2026-12-14 — opened screenshots: the seen store and its key, the Screens group, its thumbnails, and the Super agent's `screens` offer.
 - 2026-12-14 — the Super agent brief is written on the message's thread, skips unchanged conversations; the attachment sweep reads one file at a time.
 - 2026-12-14 — the drawer's "+N more" needs row, and the `needs=` and `wheel=` shot hooks.
+- 2026-12-14 — self-test waits: `draw_until`, `TextInput::drawn`, the wheel at a list's end, timeline hovers, toasts.
 - 2026-12-14 — the open task's parsed documents are kept until their text changes.
 - 2026-12-14 — the Tasks board's cached lists and the columns built only near the view.
 - 2026-12-14 — a fork's commits and files and a branch's commits page with `rows_shown`, which shrinks back at the top.

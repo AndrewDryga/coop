@@ -1489,6 +1489,29 @@ fn capture(_window: &mut gpui::Window) -> anyhow::Result<image::RgbaImage> {
     anyhow::bail!("this build has no off-screen renderer; build with the shots feature")
 }
 
+/// Draws the window until `ready` holds, for at most ten seconds, so a check acts on what the
+/// window shows rather than on what a fixed wait hoped it would show. False, naming `what`, when
+/// it never did.
+async fn draw_until(
+    window: gpui::AnyWindowHandle,
+    cx: &mut gpui::AsyncApp,
+    what: &str,
+    mut ready: impl FnMut(&mut gpui::AsyncApp) -> bool,
+) -> bool {
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let _ = cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx));
+        if ready(cx) {
+            return true;
+        }
+        if std::time::Instant::now() > until {
+            println!("     not ready after 10 s: {what}");
+            return false;
+        }
+        cx.background_executor().timer(Duration::from_millis(50)).await;
+    }
+}
+
 /// Sends real mouse and key events into the hidden window and checks what the
 /// view did with them. Positions assume the 1440x900 layout on simulated data.
 async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool {
@@ -3210,6 +3233,19 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         cx.notify();
     });
     send(cx, vec![]);
+    // A row is built only near the list's view, and a tooltip opens a moment after the pointer
+    // stops, so each hover waits for its mark to be drawn in view and then for its card.
+    let in_view = |shell: &Shell, row: usize, x: f32| {
+        let (rows, area) = (shell.scroll("timeline").handle, shell.timeline_box.get());
+        let at = point(area.origin.x + px(x), rows.bounds().origin.y + rows.offset().y + px(row as f32 * 36. + 18.));
+        (at.y > rows.bounds().top() && at.y < rows.bounds().bottom()).then_some(at)
+    };
+    let hover = |cx: &mut gpui::AsyncApp, position| {
+        send(cx, vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() })]);
+    };
+    // Blank header space, where no tooltip opens.
+    let away = point(px(700.), px(40.));
+    let commit_card = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.commit_card.borrow().clone()).ok().flatten();
     // A commit written well before it reached main: a ring, a line and a filled mark.
     let waited = |m: &&(usize, Option<f32>, Option<f32>, bool)| m.1.is_some_and(|x| x > 0.) && m.2.is_some();
     // Scrolled so the first such commit's row is in view.
@@ -3220,19 +3256,24 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         }
         cx.notify();
     });
-    send(cx, vec![]);
-    let at = window.update(cx, |shell, _, _| {
-        let (rows, area) = (shell.scroll("timeline").handle, shell.timeline_box.get());
-        let (row, x, ..) = shell.timeline_marks.borrow().iter().find(waited).copied()?;
-        Some(point(area.origin.x + px(x?), rows.bounds().origin.y + rows.offset().y + px(row as f32 * 36. + 18.)))
-    }).ok().flatten();
+    let mut at = None;
+    draw_until(any, cx, "the first commit that waited to land, drawn in the timeline's view", |cx| {
+        at = window
+            .update(cx, |shell, _, _| {
+                let (row, x, ..) = shell.timeline_marks.borrow().iter().find(waited).copied()?;
+                in_view(shell, row, x?)
+            })
+            .ok()
+            .flatten();
+        at.is_some()
+    })
+    .await;
     if let Some(position) = at {
-        send(cx, vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() })]);
-        cx.background_executor().timer(Duration::from_millis(900)).await;
-        send(cx, vec![]);
+        hover(cx, position);
+        draw_until(any, cx, "the commit mark's tooltip card", |cx| commit_card(cx).is_some()).await;
     }
     snap(cx, "commit-tip");
-    let card = window.update(cx, |shell, _, _| shell.commit_card.borrow().clone()).ok().flatten();
+    let card = commit_card(cx);
     let alone = window.update(cx, |shell, _, _| shell.timeline_marks.borrow().iter().any(|m| m.1.is_some() && m.2.is_none()));
     let alone = alone.unwrap_or(false);
     // A fork's commit that has not landed: a ring alone, whose tooltip names the fork.
@@ -3242,37 +3283,55 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         if let Some((row, ..)) = first {
             shell.scroll("timeline").handle.set_offset(point(px(0.), px(-(row as f32 * 36. - 200.).max(0.))));
         }
+        shell.commit_card.replace(None);
         cx.notify();
     });
-    send(cx, vec![]);
-    let ring = window.update(cx, |shell, _, _| {
-        let (rows, area) = (shell.scroll("timeline").handle, shell.timeline_box.get());
-        let (row, _, x, _) = shell.timeline_marks.borrow().iter().find(in_fork).copied()?;
-        Some(point(area.origin.x + px(x?), rows.bounds().origin.y + rows.offset().y + px(row as f32 * 36. + 18.)))
-    }).ok().flatten();
+    // Off the first mark before the next one: going straight from a mark whose card is open to
+    // another left the second card unopened under load.
+    hover(cx, away);
+    let mut ring = None;
+    draw_until(any, cx, "the first fork commit's ring, drawn in the timeline's view", |cx| {
+        ring = window
+            .update(cx, |shell, _, _| {
+                let (row, _, x, _) = shell.timeline_marks.borrow().iter().find(in_fork).copied()?;
+                in_view(shell, row, x?)
+            })
+            .ok()
+            .flatten();
+        ring.is_some()
+    })
+    .await;
     if let Some(position) = ring {
-        send(cx, vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() })]);
-        cx.background_executor().timer(Duration::from_millis(900)).await;
-        send(cx, vec![]);
+        hover(cx, position);
+        draw_until(any, cx, "the fork commit's tooltip card", |cx| commit_card(cx).is_some()).await;
     }
     snap(cx, "fork-commit-tip");
-    let waits = window.update(cx, |shell, _, _| shell.commit_card.borrow().clone()).ok().flatten();
+    let waits = commit_card(cx);
     // The demo's two releases, hours apart, are two lines under one label in their project's header row.
     let _ = window.update(cx, |shell, _, cx| {
         shell.scroll("timeline").handle.set_offset(point(px(0.), px(0.)));
         shell.release_card.replace(None);
         cx.notify();
     });
-    send(cx, vec![]);
-    let label = window.update(cx, |shell, _, _| {
-        let (rows, area) = (shell.scroll("timeline").handle, shell.timeline_box.get());
-        let (row, x, ..) = shell.timeline_releases.borrow().first().cloned()?;
-        Some(point(area.origin.x + px(x + 14.), rows.bounds().origin.y + rows.offset().y + px(row as f32 * 36. + 18.)))
-    }).ok().flatten();
+    hover(cx, away);
+    let mut label = None;
+    draw_until(any, cx, "the first release label, drawn in the timeline's view", |cx| {
+        label = window
+            .update(cx, |shell, _, _| {
+                let (row, x, ..) = shell.timeline_releases.borrow().first().cloned()?;
+                in_view(shell, row, x + 14.)
+            })
+            .ok()
+            .flatten();
+        label.is_some()
+    })
+    .await;
     if let Some(position) = label {
-        send(cx, vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() })]);
-        cx.background_executor().timer(Duration::from_millis(900)).await;
-        send(cx, vec![]);
+        hover(cx, position);
+        draw_until(any, cx, "the release label's tooltip card", |cx| {
+            window.update(cx, |shell, _, _| shell.release_card.borrow().is_some()).unwrap_or(false)
+        })
+        .await;
     }
     snap(cx, "release-tip");
     let merged = window.update(cx, |shell, _, _| shell.timeline_releases.borrow().iter().any(|r| r.2 == "v2.3.0" && r.3 == 1));
@@ -3480,25 +3539,35 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             window.update(cx, |shell, _, _| (shell.scroll("net-log").handle, shell.scroll("network").handle)).unwrap_or_default();
         let over = list.bounds().center();
         let at = |h: &gpui::ScrollHandle| f32::from(h.offset().y);
-        let turn = |cx: &mut gpui::AsyncApp, dy: f32, touch_phase: gpui::TouchPhase| {
-            send(
-                cx,
-                vec![PlatformInput::Scroll(gpui::ScrollEvent {
-                    position: over,
-                    delta: gpui::ScrollDelta::Pixels(point(px(0.), px(dy))),
-                    modifiers: Modifiers::default(),
-                    touch_phase,
-                    source: Default::default(),
-                })],
-            );
+        let event = |dy: f32, touch_phase: gpui::TouchPhase| {
+            PlatformInput::Scroll(gpui::ScrollEvent {
+                position: over,
+                delta: gpui::ScrollDelta::Pixels(point(px(0.), px(dy))),
+                modifiers: Modifiers::default(),
+                touch_phase,
+                source: Default::default(),
+            })
         };
+        let turn = |cx: &mut gpui::AsyncApp, dy: f32, touch_phase: gpui::TouchPhase| send(cx, vec![event(dy, touch_phase)]);
         let room = (f32::from(list.max_offset().y), f32::from(page.max_offset().y));
         turn(cx, -40., gpui::TouchPhase::Started);
         turn(cx, -40., gpui::TouchPhase::Moved);
         let first = (at(&list), at(&page));
-        for _ in 0..40 {
+        // The list draws more rows as it nears its end, so it is at its last row once a turn
+        // leaves it at the end of what it drew.
+        let mut turns = 0;
+        while at(&list) > 0.5 - f32::from(list.max_offset().y) && turns < 100 {
             turn(cx, -400., gpui::TouchPhase::Moved);
+            turns += 1;
         }
+        if turns == 100 {
+            println!("     the list never reached its last row: at {} of {}", at(&list), f32::from(list.max_offset().y));
+        }
+        // A held gesture ends after 3 s without an event, and under load one turn and its two
+        // draws can take that long. So the turn that reaches the end and the turns past it go
+        // together, as a trackpad sends them: back up a row, which only the list can do, then
+        // down to the end and past it.
+        send(cx, vec![event(100., gpui::TouchPhase::Moved), event(-400., gpui::TouchPhase::Moved), event(-400., gpui::TouchPhase::Moved)]);
         let (ended, end) = ((at(&list), at(&page)), -f32::from(list.max_offset().y));
         turn(cx, 0., gpui::TouchPhase::Ended);
         turn(cx, -40., gpui::TouchPhase::Started);
@@ -3721,9 +3790,26 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             shell.task_group = model::TaskGroup::State;
             shell.open_task_titled("Store API keys hashed", cx);
             shell.thread_input.update(cx, |i, cx| i.set_text("one two three four five", cx));
+            // A toast from the simulation (the super agent's review, say) sits over the box's left half.
+            shell.toast = None;
         });
-        cx.background_executor().timer(Duration::from_millis(300)).await;
-        send(cx, vec![]);
+        // The clicks below land at fixed points, so the box must be drawn under both, holding its
+        // text, with no toast over it: a simulated agent can raise one while the window draws.
+        let drawn = |cx: &mut gpui::AsyncApp| {
+            window.update(cx, |shell, _, cx| (shell.thread_input.read(cx).drawn(), shell.toast.as_ref().map(|t| t.text.clone()))).ok()
+        };
+        let laid_out = draw_until(any, cx, "the task's message box under (1040, 830) and (1090, 830), holding its text, no toast", |cx| {
+            drawn(cx).is_some_and(|(box_, toast)| {
+                toast.is_none()
+                    && box_.is_some_and(|(bounds, text)| {
+                        [1040., 1090.].iter().all(|&x| bounds.contains(&point(px(x), px(830.)))) && text == "one two three four five"
+                    })
+            })
+        })
+        .await;
+        if !laid_out {
+            println!("     the box and the toast: {:?}", drawn(cx));
+        }
         let caret = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, cx| shell.thread_input.read(cx).caret()).unwrap_or(999);
         let end = caret(cx);
         snap(cx, "composer");
@@ -3769,7 +3855,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         println!("     arrows: caret {before}, after two lefts {lefted}, after a right {righted}");
         check("the arrow keys move the caret in a task's message box", lefted + 2 == before && righted + 1 == before);
         println!("     caret: end {end}, after a click at 1040 {near}, at 1090 {far}");
-        check("a click in a task's message box moves the caret there", near > 0 && near < far && far < end);
+        check("a click in a task's message box moves the caret there", laid_out && near > 0 && near < far && far < end);
     }
     // A reply of several lines goes into the answer field of a blocked task and is drawn.
     {

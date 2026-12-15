@@ -463,6 +463,15 @@ impl TextInput {
         self.content.to_string()
     }
 
+    /// Where the last frame drew the field and the text it drew there, placeholder included.
+    pub fn drawn(&self) -> Option<(Bounds<Pixels>, String)> {
+        let text = match &self.last_layout {
+            Some(line) if !self.area => line.text.to_string(),
+            _ => self.last_area.iter().map(|(_, line, _)| line.text.as_ref()).collect::<Vec<_>>().join("\n"),
+        };
+        self.last_bounds.map(|bounds| (bounds, text))
+    }
+
     fn tab_next(&mut self, _: &TabNext, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab_adds && !self.content.trim().is_empty() {
             return cx.emit(Submitted);
