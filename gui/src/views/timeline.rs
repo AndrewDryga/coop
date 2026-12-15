@@ -63,6 +63,8 @@ enum Line<'a> {
     /// The rest of a project, by what they wait for.
     Group(&'static str, usize),
     Task(Item<'a>),
+    /// The finished tasks in view past the newest `CLOSED_SHOWN`: a click lists them all.
+    More(&'a Project, usize),
 }
 
 /// About how wide a release label is: the tag, and "+N" when it stands for N more.
@@ -87,6 +89,23 @@ fn merge_labels(marks: &[(f32, &str)]) -> Vec<Vec<usize>> {
         groups.push(vec![k]);
     }
     groups
+}
+
+/// Keeps the first `CLOSED_SHOWN` of a project's finished tasks, newest first, unless `all`.
+/// Returns how many it left out.
+fn keep_newest<T>(done: &mut Vec<T>, all: bool) -> usize {
+    let more = if all { 0 } else { done.len().saturating_sub(CLOSED_SHOWN) };
+    done.truncate(done.len() - more);
+    more
+}
+
+/// The rows, as a range of `count`, that a view `seen` pixels tall scrolled `top` down shows,
+/// with a few past each edge. `top` is the last frame's: past the end of fewer rows now, the
+/// view shows their end.
+fn rows_in_view(top: f32, seen: f32, count: usize) -> (usize, usize) {
+    let top = top.min((count as f32 * ROW + 24. - seen).max(0.));
+    let first = ((top / ROW) as usize).saturating_sub(4).min(count);
+    (first, (((top + seen) / ROW).ceil() as usize + 4).clamp(first, count))
 }
 
 /// A day's filing time is not recorded, only its date: a task is drawn from that morning.
@@ -379,7 +398,7 @@ impl Shell {
     }
 }
 
-pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Project, &Task)], cx: &mut Context<Shell>) -> Div {
+pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Project, &Task)], tall: f32, cx: &mut Context<Shell>) -> Div {
     let now = day_frac(SystemTime::now());
     let span = span(shell);
     // With a panel open the chart is half as wide: shorter titles.
@@ -491,9 +510,10 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         // The open task keeps its row wherever the window moves, in its place by date.
         let open = |i: &Item| shell.task.as_ref().is_some_and(|(pr, id)| *pr == p.name && *id == i.t.id);
         let kept = done.iter().position(|i| open(i)).map(|ix| done.remove(ix));
-        done.retain(|i| i.end >= start && i.begin <= start + total);
+        // The newest of them are listed; the group counts them all and a row after it lists the rest.
+        done.retain(|i| i.end >= start && i.begin <= start + total && shown(i));
         done.sort_by(|a, b| b.end.total_cmp(&a.end).then(a.t.id.cmp(&b.t.id)));
-        done.truncate(CLOSED_SHOWN);
+        let more = keep_newest(&mut done, shell.timeline_all_done.contains(&p.name));
         if let Some(item) = kept {
             let at = done.iter().position(|i| i.end < item.end).unwrap_or(done.len());
             done.insert(at, item);
@@ -502,11 +522,14 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         let mut blocked = blocked;
         let since = |t: &Task| waits(t, now).1.map_or(now, |w| w.0);
         blocked.sort_by(|a, b| since(a.t).total_cmp(&since(b.t)));
-        for (name, mut items) in [("Queue", queued), ("Blocked", blocked), ("Done", done)] {
+        for (name, mut items, more) in [("Queue", queued, 0), ("Blocked", blocked, 0), ("Done", done, more)] {
             items.retain(shown);
             if !items.is_empty() {
-                body.push(Line::Group(name, items.len()));
+                body.push(Line::Group(name, items.len() + more));
                 body.extend(items.into_iter().map(Line::Task));
+            }
+            if more > 0 {
+                body.push(Line::More(p, more));
             }
         }
         if body.is_empty() {
@@ -596,12 +619,15 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     // was on screen: the rows scroll by as much as they moved.
     let at = selected.as_ref().and_then(|(pr, id)| bars.get(&(pr.as_str(), id.as_str())).map(|b| b.0));
     let key = selected.as_ref().map(|(pr, id)| format!("{pr}\t{id}"));
+    // The rows' height as last laid out, or the window's before the first layout.
+    let handle = shell.scroll("timeline").handle;
+    let laid = Some(f32::from(handle.bounds().size.height)).filter(|h| *h > 0.).unwrap_or(tall);
     if let (Some(key), Some(now_at)) = (key.clone(), at) {
         if let Some((_, was_at)) = shell.timeline_anchor.take().filter(|(k, _)| *k == key) {
             if was_at != now_at {
-                let handle = shell.scroll("timeline").handle;
                 let off = handle.offset();
-                handle.set_offset(point(off.x, (off.y - px((now_at as f32 - was_at as f32) * ROW)).min(px(0.))));
+                let lowest = px(-(lines.len() as f32 * ROW + 24. - laid).max(0.));
+                handle.set_offset(point(off.x, (off.y - px((now_at as f32 - was_at as f32) * ROW)).clamp(lowest, px(0.))));
             }
         }
     }
@@ -770,9 +796,46 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     // What a run, a group or a bar says sits just past now, or at the chart's left edge when
     // now is off to the left.
     let pinned = (x(now) + 14.).clamp(10., (width - 240.).max(10.));
-    shell.timeline_marks.borrow_mut().clear();
-    shell.timeline_releases.borrow_mut().clear();
-    let rows = lines.into_iter().enumerate().map(|(i, line)| match line {
+    *shell.timeline_releases.borrow_mut() = spans
+        .iter()
+        .flat_map(|(_, head, _)| {
+            releases.get(head).into_iter().flatten().map(move |(at, tags)| (*head, *at, tags[tags.len() - 1].name.clone(), tags.len() - 1))
+        })
+        .collect();
+    // The commits that carry each task's trailer, by row: the middle of the filled mark when it
+    // reached main, of the ring when it was written apart from that mark or off main, and whether
+    // it waits in a fork. A fork's commit that has not landed is among them, though not among what shipped.
+    let mut by_task: HashMap<(&str, &str), Vec<&Shipped>> = HashMap::new();
+    for c in w.shipped.iter().chain(&w.unlanded) {
+        by_task.entry((c.project.as_str(), c.task.as_str())).or_default().push(c);
+    }
+    let at = |d: f64| x(d).clamp(-12., width + 12.);
+    let commits: Vec<Vec<(Option<f32>, Option<f32>, bool, &Shipped)>> = lines
+        .iter()
+        .map(|line| {
+            let Line::Task(it) = line else { return Vec::new() };
+            let mine = by_task.get(&(it.p.name.as_str(), it.t.id.as_str())).into_iter().flatten();
+            mine.map(|c| (c.landed_at().map(day_frac), day_frac(c.authored), *c))
+                .filter(|c| c.0.into_iter().chain([c.1]).any(|d| d >= start && d <= end))
+                .map(|(landed, written, c)| {
+                    let dot = landed.map(at);
+                    let ring = Some(at(written)).filter(|r| dot.is_none_or(|d| (d - r).abs() > 10.));
+                    (dot, ring, matches!(c.landed, Some(Landed::Fork(_))), c)
+                })
+                .collect()
+        })
+        .collect();
+    *shell.timeline_marks.borrow_mut() =
+        commits.iter().enumerate().flat_map(|(i, row)| row.iter().map(move |(dot, ring, waiting, _)| (i, *dot, *ring, *waiting))).collect();
+    // Only the rows in view, and a few past each edge, are built; a gap stands for the rest.
+    // The offset and height are the last layout's: the window may have grown since, so the larger
+    // of the list's and the window's height is drawn.
+    let top = (-f32::from(handle.offset().y)).max(0.);
+    let seen = laid.max(tall);
+    let count = lines.len();
+    let (first, last) = rows_in_view(top, seen, count);
+    let gap = |rows: usize| div().flex_none().h(px(ROW * rows as f32));
+    let rows = lines.into_iter().zip(commits).enumerate().take(last).skip(first).map(|(i, (line, commits))| match line {
         Line::Head(p, open, live) => div()
             .id(("timeline-head", i))
             .relative()
@@ -803,7 +866,6 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .when_some(releases.get(&i), |d, groups| {
                 let labels = groups.iter().enumerate().map(|(k, (at, tags))| {
                     let newest = tags[tags.len() - 1];
-                    shell.timeline_releases.borrow_mut().push((i, *at, newest.name.clone(), tags.len() - 1));
                     div()
                         .id(("release", i * 64 + k))
                         .absolute()
@@ -886,6 +948,26 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .text_size(px(11.5))
             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(name))
             .child(num(count.to_string()).text_color(alpha(theme::muted(), 0.7))),
+        Line::More(p, more) => {
+            let project = p.name.clone();
+            action(("timeline-more", i))
+                .h(px(ROW))
+                .flex_none()
+                .flex()
+                .items_center()
+                .pl(px(19.))
+                .rounded(px(7.))
+                .text_size(px(12.5))
+                .text_color(theme::muted())
+                .hover(|s| s.bg(theme::white(0.04)).text_color(theme::text()))
+                .child(format!("+{} more finished in this window", fmt_count(more as u64)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !std::mem::take(&mut this.timeline_moved) {
+                        this.timeline_all_done.insert(project.clone());
+                        cx.notify();
+                    }
+                }))
+        }
         Line::Task(it) => {
             let (p, t) = (it.p, it.t);
             let run = t.run(&p.name, &w.runs);
@@ -980,16 +1062,6 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             let recorded = !segs.is_empty();
             // When it waited for the person before, and since when it waits now.
             let (ended, asked) = waits(t, now);
-            // The commits that carry its trailer: when each reached main, if it has, and when it was written.
-            // A fork's commit that has not landed is among them, though not among what shipped.
-            let commits: Vec<(Option<f64>, f64, &Shipped)> = w
-                .shipped
-                .iter()
-                .chain(&w.unlanded)
-                .filter(|c| c.project == p.name && c.task == t.id)
-                .map(|c| (c.landed_at().map(day_frac), day_frac(c.authored), c))
-                .filter(|c| c.0.into_iter().chain([c.1]).any(|d| d >= start && d <= end))
-                .collect();
             // The part of the bar an agent is on right now.
             let live = run.filter(|_| it.kind == Kind::Open).and_then(|r| r.started).map(|at| (x(day_frac(at)).clamp(left, right), right));
             let bar = div().absolute().top(px(11.)).h(px(14.)).left(px(left)).w(px((right - left).max(5.))).rounded(px(5.));
@@ -1138,12 +1210,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         // written, drawn when it is apart from the filled mark or off main. The line between
                         // is how long it waited to land, and a dashed line to now that it still waits in a fork.
                         // A press on either mark opens the commit, or the fork that holds it.
-                        .children(commits.into_iter().enumerate().flat_map(|(k, (landed, written, c))| {
-                            let at = |d: f64| x(d).clamp(-12., width + 12.);
-                            let dot = landed.map(at);
-                            let ring = Some(at(written)).filter(|r| dot.is_none_or(|d| (d - r).abs() > 10.));
-                            let waiting = matches!(c.landed, Some(Landed::Fork(_)));
-                            shell.timeline_marks.borrow_mut().push((i, dot, ring, waiting));
+                        .children(commits.into_iter().enumerate().flat_map(|(k, (dot, ring, waiting, c))| {
                             let mark = |id: &'static str, middle: f32| {
                                 let (project, sha, fork) = (p.name.clone(), c.sha.clone(), c.fork.clone().filter(|_| waiting));
                                 div()
@@ -1243,7 +1310,9 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                             .pb(px(24.))
                             .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| this.timeline_wheel(ev, cx)))
                             .child(under)
-                            .children(rows),
+                            .child(gap(first))
+                            .children(rows)
+                            .child(gap(count - last)),
                     )
                     .scrolled(&shell.scroll("timeline")),
             ),
@@ -1256,6 +1325,26 @@ pub const RANGES: [(&str, u32); 3] = [("24h", 1), ("7d", 7), ("30d", 30)];
 /// A range's chip id.
 pub fn range_id(days: u32) -> SharedString {
     SharedString::from(format!("range-{days}"))
+}
+
+#[test]
+fn many_finished_tasks_are_counted_and_only_rows_in_view_are_built() {
+    // 150 finished: the newest 40 are listed and 110 left for the "+N more" row, or all of them.
+    let mut done: Vec<usize> = (0..150).collect();
+    assert_eq!((keep_newest(&mut done, false), done.len(), done[39]), (110, 40, 39));
+    let mut done: Vec<usize> = (0..150).collect();
+    assert_eq!((keep_newest(&mut done, true), done.len()), (0, 150));
+    let mut few: Vec<usize> = (0..7).collect();
+    assert_eq!((keep_newest(&mut few, false), few.len()), (0, 7));
+    // 5,000 rows, 20 in view: about 28 are built wherever the view is, and never past the end.
+    let (first, last) = rows_in_view(100. * ROW, 20. * ROW, 5000);
+    assert_eq!((first, last), (96, 124));
+    assert_eq!(rows_in_view(0., 20. * ROW, 5000), (0, 24));
+    assert_eq!(rows_in_view(4980. * ROW, 20. * ROW, 5000), (4976, 5000));
+    assert_eq!(rows_in_view(0., 20. * ROW, 3), (0, 3));
+    // Scrolled to row 220, then a shorter range leaves 20 rows: their end is built, not nothing.
+    assert_eq!(rows_in_view(220. * ROW, 20. * ROW, 20), (0, 20));
+    assert_eq!(rows_in_view(220. * ROW, 10. * ROW, 100), (86, 100));
 }
 
 #[test]

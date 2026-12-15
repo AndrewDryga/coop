@@ -621,6 +621,8 @@ pub struct Shell {
     /// The timeline's zoom on top of that range, and how many days it is moved from now.
     pub timeline_scale: f64,
     pub timeline_pan: f64,
+    /// The projects whose timeline lists every finished task in view, not only the newest.
+    pub timeline_all_done: HashSet<String>,
     /// Where each queued task's bar starts on the timeline as last drawn, by project and task.
     pub timeline_starts: RefCell<HashMap<(String, String), f32>>,
     /// Where each commit's marks sit on the timeline as last drawn: its row, the middle of the
@@ -1207,6 +1209,7 @@ impl Shell {
             agent_last: None,
             timeline_scale: 1.0,
             timeline_pan: 0.0,
+            timeline_all_done: HashSet::new(),
             timeline_starts: RefCell::new(HashMap::new()),
             timeline_marks: RefCell::new(Vec::new()),
             commit_card: Rc::new(RefCell::new(None)),

@@ -909,6 +909,16 @@ fn main() {
                                 .handle
                                 .set_offset(gpui::point(gpui::px(0.), gpui::px(-y.parse::<f32>().unwrap_or(0.)))),
                             ("days", n) => shell.timeline_days = n.parse().unwrap_or(7),
+                            // "done=<n>": n more finished tasks in the first project.
+                            ("done", n) => {
+                                let mut world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                                demo::add_finished(&mut world, n.parse().unwrap_or(0))
+                            }
+                            // "down=<px>": the timeline's rows scrolled down that far.
+                            ("down", n) => {
+                                let down = px(-n.parse::<f32>().unwrap_or(0.));
+                                shell.scroll("timeline").handle.set_offset(gpui::point(px(0.), down))
+                            }
                             // The timeline moved by some days and zoomed by a factor.
                             ("pan", n) => shell.timeline_pan = n.parse().unwrap_or(0.0),
                             ("zoom", n) if shell.lightbox.is_none() => shell.timeline_scale = n.parse().unwrap_or(1.0),

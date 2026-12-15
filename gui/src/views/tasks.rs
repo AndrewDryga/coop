@@ -2472,6 +2472,8 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.timeline_days = days;
                                     (this.timeline_scale, this.timeline_pan) = (1.0, 0.0);
+                                    // Another range: each project lists its newest finished tasks again.
+                                    this.timeline_all_done.clear();
                                     cx.notify();
                                 }))
                             }))
@@ -2577,7 +2579,8 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
 
     let timeline = if shell.task_group == TaskGroup::Timeline {
         let shown: Vec<(&Project, &Task)> = lists.shown.iter().map(|a| a.of(&projects)).collect();
-        super::timeline::render(shell, w, &projects, &shown, cx)
+        let tall = f32::from(window.viewport_size().height);
+        super::timeline::render(shell, w, &projects, &shown, tall, cx)
     } else {
         div()
     };

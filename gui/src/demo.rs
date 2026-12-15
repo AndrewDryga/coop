@@ -1768,6 +1768,18 @@ fn fork_commits(f: &Fork) -> Vec<String> {
     subjects
 }
 
+/// `n` more finished tasks in the first project, closed over the last six days, for a picture of
+/// a project with more finished work than the timeline lists at once.
+pub fn add_finished(w: &mut World, n: usize) {
+    let Some(p) = w.projects.first_mut() else { return };
+    for i in 0..n {
+        let mut t = task(&day_ago(1 + i * 6 / n.max(1)), &format!("{} ({})", DONE_POOL[i % DONE_POOL.len()], i + 1), TaskState::Done, 2, 2);
+        t.more.changed = Some(ago(3600 + (i * 6 * 86_400 / n.max(1)) as u64));
+        p.tasks.push(t);
+    }
+    p.recount();
+}
+
 /// What `coop tasks add` does in the simulated world: one more task in the
 /// project's todo, with the text the real command would write. Returns its id.
 pub fn add_task(w: &mut World, project: &str, argv: &[String]) -> String {

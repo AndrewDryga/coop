@@ -143,6 +143,10 @@ the cache key for where each commit went. When it changes, `release_states` runs
 `--no-undefined` it would fail the whole call when one commit has no tag. A screenshot
 can open a tooltip with `hover=<x>x<y>` in `COOP_GUI_TASKS`. The self-test finds a
 mark through `timeline_marks` and reads the shown card back from `commit_card`.
+The timeline builds only the rows in view, with a gap for the rest, so it fills
+`timeline_marks` and `timeline_releases` for every row before it builds any. A Done group
+counts every finished task in the window; `done=<n>` and `down=<px>` in `COOP_GUI_TASKS` add
+finished tasks and scroll the rows for a picture of that.
 
 A commit's filled mark sits where it reached main, and a ring where it was written.
 Git does not record when a commit joined a branch, so `Landings` walks main's reflog
@@ -306,3 +310,4 @@ mode a thumbnail loaded after the first frame needs `wait=…,grow` to be drawn;
 - 2026-12-13 — a task panel's Changes list scrolls in its card; `ScrollHandle::bounds_for_item` gives a row's laid-out place, so a check adds `offset()` before it clicks a row in a scrolled list.
 - 2026-12-14 — Shipped on Review reads the paged `World::history`; recorded the world-then-parts lock order a call from a page's render must respect.
 - 2026-12-14 — Shipped's loader row, Fetch and rebase as one tracked job, and `git_failure` for git's own messages.
+- 2026-12-14 — the timeline windows its rows and records marks and release labels for all of them first.
