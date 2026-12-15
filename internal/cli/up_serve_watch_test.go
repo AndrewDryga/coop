@@ -69,7 +69,8 @@ func newWatchHarness(t *testing.T, egress, body string, env ...string) *watchHar
 
 func writeFile(t *testing.T, name, body string) {
 	t.Helper()
-	if err := os.WriteFile(name, []byte(body), 0o644); err != nil {
+	// Publish one complete edit. The watcher can poll between truncation and write.
+	if err := config.WriteFileAtomicMode(name, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }

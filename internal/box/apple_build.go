@@ -103,7 +103,7 @@ func (b *PreparedProjectBuild) appleBuildControls(match *patternmatcher.PatternM
 			return "", err
 		}
 		if before != after {
-			return "", fmt.Errorf("Apple build would change visibility of %q", name)
+			return "", fmt.Errorf("building with Apple Container would change visibility of %q", name)
 		}
 	}
 	recipe, err := readRepositoryRegularFileNoFollow(b.dir, b.dockerfile, imageInputFileLimit)
