@@ -259,6 +259,57 @@ func checkAppleTraffic(t *testing.T) {
 	for _, failure := range []string{"supervisor-loss", "observer-loss"} {
 		t.Run(failure, func(t *testing.T) { checkAppleInterruption(t, rt, store, failure) })
 	}
+	t.Run("deny-all", func(t *testing.T) {
+		mode := egress.Filtered
+		policy, err := store.Admit(repo, networkstate.Admission{InvocationMode: &mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reports []NetworkReport
+		var output bytes.Buffer
+		code, err := Run(cfg, rt, RunSpec{Repo: repo, Workdir: "/workspace", Image: appleBase(), Batch: true, Quiet: true, Ctx: t.Context(), Stdout: &output, Stderr: &output,
+			CapturedEgress:  &CapturedEgress{Store: store, Project: repo, Fingerprint: policy.Fingerprint, QualificationID: appleQualification + id},
+			OnNetworkReport: func(r NetworkReport) { reports = append(reports, r) },
+			Cmd: []string{"python3", "-c", `
+import os, socket
+if os.listdir("/sys/class/net") != ["lo"]:
+    raise RuntimeError("unexpected interface")
+try:
+    socket.getaddrinfo("example.com", 443)
+except socket.gaierror:
+    pass
+else:
+    raise RuntimeError("unexpected DNS answer")
+`}})
+		if err != nil || code != 0 || len(reports) != 1 || bytes.Contains(output.Bytes(), []byte("Networking stats:")) {
+			t.Fatalf("deny-all: %v (%d), %d reports, %s", err, code, len(reports), output.String())
+		}
+		evidence, err := networkstate.OpenEvidence(store.Path(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer evidence.Close()
+		found := false
+		_, err = evidence.VisitExecutions(func(r networkstate.Execution) {
+			if r.ID != reports[0].RunID {
+				return
+			}
+			if r.Project != repo || r.Receipt == nil || r.Receipt.Finality != "final" || r.Receipt.Completeness != "complete" || r.Resources[0].State != "gone" {
+				t.Fatalf("incomplete deny-all run: %v", r.ID)
+			}
+			snap := r.Receipt.Snapshot
+			c := snap.Counters
+			if c == nil || c.DeniedDNSQueries == nil || *c.DeniedDNSQueries == 0 || c.MaintenanceQueries == nil || *c.MaintenanceQueries != 0 {
+				t.Fatal("denied DNS must be recorded without any upstream lookups")
+			}
+			found = slices.ContainsFunc(snap.Denials, func(d networkview.Denial) bool {
+				return d.Name == "example.com" && d.Kind == "dns_denied" && d.Basis == "observed" && d.Reason == "unapproved_name"
+			})
+		})
+		if err != nil || !found {
+			t.Fatalf("missing DNS denial: %v", err)
+		}
+	})
 	// The same store must still admit and seal a successful run after recovery.
 	mode := egress.Filtered
 	policy, err := store.Admit(repo, networkstate.Admission{InvocationMode: &mode, Operator: []egress.Input{{Origin: egress.Origin{Kind: "operator"}, Rules: []egress.Rule{{To: egress.Destination{Domain: "example.com"}, Protocol: "tls", Ports: []int{443}}}}}})

@@ -2359,11 +2359,6 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				if spec.appleNIC == "" {
 					spec.appleNIC = "default"
 				}
-				if len(appleNetwork.TLSPorts()) > 0 {
-					spec.ExtraArgs = append(spec.ExtraArgs, "--dns", "127.0.0.53")
-				} else {
-					spec.ExtraArgs = append(spec.ExtraArgs, "--no-dns")
-				}
 			}
 			path, e := appendAppleHosts(&spec, artifacts.parent, hosts)
 			if e != nil {
@@ -2406,7 +2401,10 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			}
 		}
 		if appleGuard != nil {
-			if appleNetwork != nil && !spec.CapturedEgress.appleSmoke && !spec.HandshakeOnly {
+			if appleNetwork != nil {
+				// Even a VM with only loopback needs to account for denied lookups.
+				// No network interface or TLS grant is added for DNS.
+				spec.ExtraArgs = append(spec.ExtraArgs, "--dns", "127.0.0.53")
 				if spec.appleNIC == "" {
 					rules, e := networkgateway.AppleRules(*appleNetwork, nil, nil)
 					if e != nil {
@@ -2416,6 +2414,11 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 						return finish(-1, e)
 					}
 				}
+				if e := appleGuard.update("Direct", true); e != nil {
+					return finish(-1, e)
+				}
+			}
+			if appleNetwork != nil && !spec.CapturedEgress.appleSmoke && !spec.HandshakeOnly {
 				if e := appleGuard.update("Observe", true); e != nil {
 					return finish(-1, e)
 				}
@@ -2445,7 +2448,13 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 					// Settlement owns the stack now. Do not retire a service
 					// until the agent with access to its address is gone.
 					appleServices = nil
-					result = errors.Join(result, execution.finish(rt, stepCtx.Err() != nil, result))
+					cleanupErr := execution.finish(rt, stepCtx.Err() != nil, result)
+					if cleanupErr != nil {
+						result = errors.Join(result, cleanupErr)
+						teardownErr = errors.Join(teardownErr, cleanupErr)
+						return
+					}
+					sections.networkResult(execution.record, *appleNetwork, spec.OnNetworkReport, execution.record.WorkloadStarted, stopped)
 				}()
 			}
 		}
@@ -2649,7 +2658,10 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			runErr = errors.Join(runErr, cleanupErr)
 		}
 		if started {
-			sections.stopped(stopReason(code, runErr, interrupt))
+			stopped = stopReason(code, runErr, interrupt)
+			if appleGuard == nil || appleGuard.execution == nil {
+				sections.stopped(stopped)
+			}
 		}
 		return finish(code, runErr)
 	}

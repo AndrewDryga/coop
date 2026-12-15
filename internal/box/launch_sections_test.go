@@ -965,7 +965,22 @@ func TestInlineRunResultIsTheStandaloneProjection(t *testing.T) {
 	if _, err := f.cleanup("exited"); err != nil {
 		t.Fatal(err)
 	}
-	got := captureStderr(t, f.printRun)
+	for _, interactive := range []bool{false, true} {
+		calls := 0
+		got := captureStderr(t, func() {
+			s := launchSections{interactive: interactive}
+			s.networkResult(f.record, f.policy, func(r NetworkReport) {
+				calls++
+				if r.RunID != f.record.ID {
+					t.Error("wrong report")
+				}
+			}, !interactive, "")
+		})
+		if calls != 1 || got != "" {
+			t.Fatalf("quiet or pre-workload run: %d reports, %q", calls, got)
+		}
+	}
+	got := captureStderr(t, func() { s := launchSections{interactive: true}; s.networkResult(f.record, f.policy, nil, true, "") })
 	inspection, err := networkstate.InspectExecution(f.record, time.Now(), true)
 	if err != nil {
 		t.Fatal(err)

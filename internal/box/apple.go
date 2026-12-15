@@ -281,7 +281,7 @@ func startAppleBridge(ctx context.Context, spec *RunSpec, policy *egress.Snapsho
 		routes["G"] = "/tmp/coop-gate.sock"
 		b.routes['G'] = func(c net.Conn) { serveAppleGate(ctx, cache, c) }
 	}
-	if policy != nil && len(policy.TLSPorts()) > 0 {
+	if policy != nil {
 		spec.ExtraArgs = append(spec.ExtraArgs, b.direct(dir, spec.appleMeter, "")...)
 	}
 	if spec.ssh.active() {

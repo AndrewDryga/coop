@@ -117,11 +117,6 @@ func (a *appleAdmission) firewall(ctx context.Context, rt runtime.Runtime, polic
 	if err != nil {
 		return err
 	}
-	if len(policy.TLSPorts()) > 0 {
-		if err = a.update("Direct", true); err != nil {
-			return err
-		}
-	}
 	return a.update("Rules", rules)
 }
 

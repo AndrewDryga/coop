@@ -174,7 +174,10 @@ func (e *appleExecution) finish(rt runtime.Runtime, cancelled bool, runErr error
 	if cancelled {
 		outcome = "cancelled"
 	}
-	_, err = e.store.SealExecution(ctx, r.ID, r.Revision, outcome)
+	sealed, err := e.store.SealExecution(ctx, r.ID, r.Revision, outcome)
+	if err == nil {
+		e.record = sealed
+	}
 	return err
 }
 
