@@ -12477,6 +12477,10 @@ pub fn diff_squares(added: u64, removed: u64) -> Div {
     }))
 }
 
+/// The widest a need row's project name gets: a worktree's long name ends in an ellipsis rather
+/// than pushing the detail and the counts out of the row.
+const NEED_PROJECT_W: f32 = 180.0;
+
 pub fn need_row(ix: usize, n: &Need, wide: bool, cx: &mut Context<Shell>) -> Stateful<Div> {
     let (glyph, color) = need_look(n.kind);
     let does = match (&n.task, &n.fork, n.kind) {
@@ -12563,7 +12567,7 @@ pub fn need_row(ix: usize, n: &Need, wide: bool, cx: &mut Context<Shell>) -> Sta
                         .gap(px(6.))
                         .text_size(px(12.5))
                         .text_color(theme::muted())
-                        .child(div().flex_none().text_color(theme::body()).child(n.project.clone()))
+                        .child(div().flex_none().max_w(px(NEED_PROJECT_W)).truncate().text_color(theme::body()).child(n.project.clone()))
                         .child(dot_sep())
                         .child(
                             div()
@@ -12603,7 +12607,7 @@ pub fn need_row(ix: usize, n: &Need, wide: bool, cx: &mut Context<Shell>) -> Sta
                         .gap(px(6.))
                         .text_size(px(12.5))
                         .text_color(theme::muted())
-                        .child(div().flex_none().text_color(theme::body()).child(n.project.clone()))
+                        .child(div().flex_none().max_w(px(NEED_PROJECT_W)).truncate().text_color(theme::body()).child(n.project.clone()))
                         .child(dot_sep())
                         .child(div().min_w_0().truncate().child(n.detail.clone()))
                         .into_any_element(),

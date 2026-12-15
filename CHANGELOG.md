@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Long project names no longer crowd need rows.** A long worktree name ends in an ellipsis, so the row's detail stays visible.
 - **Projects with many agents stay short in the rail.** Past six agents a project lists five, open and waiting ones first, and a +N more row opens the full list in place.
 - **Short toasts after Fetch and rebase.** The toast names each failed project with its reason when there are up to three, and otherwise names three and counts the rest; its copy button holds every project's reason and output.
 - **The desktop demo no longer lists a commit twice in Review.** Commits waiting to be pushed in the demo appeared under both Not pushed and Shipped. They now appear only under Not pushed, as they do with real data.

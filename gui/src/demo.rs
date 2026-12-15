@@ -1070,8 +1070,9 @@ fn grow(w: &mut World, spec: Option<&str>) {
                 }));
             }
             "long-name" => {
-                if let Some(n) = w.needs.iter_mut().find(|n| n.kind == NeedKind::Blocked) {
-                    n.project = "orbit-web-worktree-for-the-calendar-time-zone-rework-2026-q4".into();
+                if let Some(n) = w.needs.iter().find(|n| n.kind == NeedKind::SignIn) {
+                    let project = "orbit-web-worktree-for-the-calendar-time-zone-rework-2026-q4".into();
+                    w.needs.insert(0, Need { project, ..n.clone() });
                 }
             }
             "accounts" => {
