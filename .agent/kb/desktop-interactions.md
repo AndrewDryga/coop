@@ -243,7 +243,11 @@ failed or made) with the change time it was made for; `want_thumbs` asks for 24 
 and makes one again once the file changed, and a panel shows one only when its time matches the
 file's. The viewer's Compare picker shows a picture's thumbnail once it is made and the picture
 itself before that or when Quick Look has none. The viewer reads a picture's size from its header
-the first time it shows it.
+the first time it shows it. GPUI keeps a decoded `img(path)` by its path alone, so a screenshot
+drawn again under its name would keep its old picture: `Shell::forget_redrawn` records each shown
+picture's change time and drops a changed one with `ImageSource::remove_asset` when the viewer
+opens or the open task's files are read again, which a change of its screenshots' seen keys
+triggers (`docs_version`). Self-test: "a screenshot drawn again shows its new picture".
 
 `housekeeping::daily` runs once a day in live mode only (the self-test and the demo never sweep),
 stamped by `~/.cache/coop-gui/housekeeping`. It goes by modification time: the lightbox rewrites a
@@ -498,3 +502,4 @@ has `flex_1`, so its own width does not feed back into the measurement.
 - 2026-12-14 — artifacts read with their size and change time; thumbnails keyed by change time and used by the Compare picker; picture sizes read when shown.
 - 2026-12-14 — `WorldIndex`: per-revision lookups of a task's closing commit and an idea by folder.
 - 2026-12-14 — messages linked again without parsing when names change; one-pass `LinkNames`.
+- 2026-12-14 — a screenshot drawn again under its name: `forget_redrawn` and the change-time-keyed thumbnails.

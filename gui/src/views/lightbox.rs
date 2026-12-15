@@ -124,6 +124,17 @@ impl Lightbox {
         }
     }
 
+    /// Forgets what was read of a picture drawn again: its size, and a comparison it is in.
+    /// True when that comparison is gone.
+    pub fn forget(&mut self, shot: &str) -> bool {
+        self.sizes.get_mut().remove(shot);
+        let compared = self.diff.as_ref().is_some_and(|d| d.a == shot || d.b == shot);
+        if compared {
+            self.diff = None;
+        }
+        compared
+    }
+
     fn size(&self, shot: &str) -> (f32, f32) {
         let known = self.sizes.borrow().get(shot).copied();
         let read = known.unwrap_or_else(|| {
@@ -1161,6 +1172,23 @@ mod tests {
         assert!(view.sizes.borrow().is_empty());
         assert_eq!(view.shown_size(), (30, 20));
         assert_eq!(view.sizes.borrow().len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_picture_drawn_again_is_measured_and_compared_again() {
+        let dir = std::env::temp_dir().join(format!("coop-gui-lightbox-again-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let shots: Vec<String> = ["before.png", "after.png"].iter().map(|n| dir.join(n).to_string_lossy().into_owned()).collect();
+        image::RgbaImage::new(30, 20).save(&shots[1]).unwrap();
+        let mut view = Lightbox::new(shots.clone(), 1);
+        assert_eq!(view.shown_size(), (30, 20));
+        view.diff = Some(super::Diff { a: shots[0].clone(), b: shots[1].clone(), result: None });
+        image::RgbaImage::new(50, 10).save(&shots[1]).unwrap();
+        // A picture the comparison does not hold leaves it alone.
+        assert!(!view.forget("/elsewhere.png") && view.diff.is_some());
+        assert!(view.forget(&shots[1]) && view.diff.is_none());
+        assert_eq!(view.shown_size(), (50, 10));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

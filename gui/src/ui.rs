@@ -550,7 +550,10 @@ pub struct Shell {
     pub picked: Vec<(String, String)>,
     /// The open task's files, read when it was opened.
     pub docs: Option<TaskDocs>,
-    docs_version: Option<(String, Option<std::time::SystemTime>, TaskState)>,
+    /// Also the seen keys of its screenshots, which change when a picture is drawn again.
+    docs_version: Option<(String, Option<std::time::SystemTime>, TaskState, u64)>,
+    /// The pictures shown whole, by path, with the change time they had then: see `forget_redrawn`.
+    picture_times: HashMap<String, Option<std::time::SystemTime>>,
     pub toast: Option<Toast>,
     /// A fork start that waits for an answer: the project's setup files are not committed.
     pub fork_ask: Option<ForkAsk>,
@@ -1426,6 +1429,7 @@ impl Shell {
             picked: Vec::new(),
             docs: None,
             docs_version: None,
+            picture_times: HashMap::new(),
             toast: None,
             fork_ask: None,
             fork_checked: false,
@@ -4744,7 +4748,9 @@ impl Shell {
             let docs = read_docs(&path);
             // An artifact the agent rewrote gets a new thumbnail.
             self.want_thumbs(docs.files.iter().filter(|f| !is_image(&f.path)).cloned().collect(), cx);
+            self.forget_redrawn(&docs.shots, cx);
             self.docs = Some(docs);
+            self.forget_redrawn_files(cx);
         }
         if !thread.busy() {
             self.live.poke.store(true, Ordering::Relaxed);
@@ -7344,6 +7350,31 @@ impl Shell {
         .detach();
     }
 
+    /// Drops each picture drawn again under its name, or seen here for the first time, from GPUI's
+    /// image cache, which keeps a decoded picture by its path alone, so the next frame loads the
+    /// new one. The open viewer reads its size and compares it again.
+    pub fn forget_redrawn(&mut self, pictures: &[String], cx: &mut Context<Self>) {
+        let mut compared = false;
+        for path in pictures {
+            let now = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+            if redrawn(&mut self.picture_times, path, now) {
+                gpui::ImageSource::from(std::path::PathBuf::from(path)).remove_asset(cx);
+                compared |= self.lightbox.as_mut().is_some_and(|view| view.forget(path));
+            }
+        }
+        if compared {
+            self.lightbox_compared(cx);
+        }
+    }
+
+    /// `forget_redrawn` for the open task's files that are pictures, which its file list draws
+    /// whole.
+    fn forget_redrawn_files(&mut self, cx: &mut Context<Self>) {
+        let files = self.docs.iter().flat_map(|d| &d.files);
+        let pictures: Vec<String> = files.map(|f| f.path.clone()).filter(|p| is_image(p)).collect();
+        self.forget_redrawn(&pictures, cx);
+    }
+
     /// Shows a file in a Quick Look window: a page, a document, a table, a film. The file is
     /// drawn, never run.
     pub fn quick_look(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -8524,6 +8555,10 @@ impl Shell {
                     }
                     this.review = Some(review);
                     this.settle_comments();
+                    // The fork's tiles draw its pictures by their paths.
+                    let files = this.fork_files.iter().map(|f| f.path.clone()).filter(|p| is_image(p));
+                    let pictures: Vec<String> = this.fork_shots.iter().cloned().chain(files).collect();
+                    this.forget_redrawn(&pictures, cx);
                     this.load_round(cx);
                     cx.notify();
                 }
@@ -9172,6 +9207,7 @@ impl Shell {
 
     pub fn open_lightbox(&mut self, shots: Vec<String>, at: usize, cx: &mut Context<Self>) {
         if !shots.is_empty() {
+            self.forget_redrawn(&shots, cx);
             self.mark_opened(shots.get(at).cloned(), cx);
             let mut view = views::lightbox::Lightbox::new(shots, at);
             // The pictures belong to the fork on the Review page, or to the open task.
@@ -11206,7 +11242,9 @@ impl Shell {
             let shared = self.shared().clone();
             let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
             let Some(task) = world.project(project).and_then(|p| p.find_task(id)) else { return };
-            let version = (task.path.clone(), task.more.changed, task.state);
+            let mut shots = DefaultHasher::new();
+            task.more.shots.iter().for_each(|s| (&s.path, &s.key).hash(&mut shots));
+            let version = (task.path.clone(), task.more.changed, task.state, shots.finish());
             let key = self.answer_draft_key(project, task);
             if self.docs_version.as_ref() == Some(&version) && self.answer_key == key {
                 return;
@@ -11227,8 +11265,10 @@ impl Shell {
         // Directory moves change the path even when the file timestamp is unchanged.
         let docs = snapshot.unwrap_or_else(|| read_docs(&version.0));
         self.want_thumbs(docs.files.iter().filter(|f| !is_image(&f.path)).cloned().collect(), cx);
+        self.forget_redrawn(&docs.shots, cx);
         self.docs = Some(docs);
         self.docs_version = Some(version);
+        self.forget_redrawn_files(cx);
     }
 
     pub fn open_task(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
@@ -12480,6 +12520,12 @@ fn diagnostic_buttons_are_bound_to_the_original_action_and_project() {
     assert!(close_retry(message, "sample"));
     assert!(!close_retry(message, "other"));
     assert!(!close_retry(&format!("{message} --from-fork f"), "sample"));
+}
+
+/// Records a picture's change time; true when it changed since it was last recorded, and the
+/// first time: a tile may have drawn the picture before this saw it.
+fn redrawn(times: &mut HashMap<String, Option<std::time::SystemTime>>, path: &str, now: Option<std::time::SystemTime>) -> bool {
+    times.insert(path.to_string(), now).is_none_or(|was| was != now)
 }
 
 /// A file's thumbnail as `Shell::want_thumbs` left it.
@@ -14540,6 +14586,45 @@ mod docs_due_tests {
 mod artifact_tests {
     use super::*;
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn a_screenshot_drawn_again_wants_a_new_thumbnail() {
+        let dir = std::env::temp_dir().join(format!("coop-gui-shotkey-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("t/screenshots")).unwrap();
+        let path = dir.join("t/screenshots/view.png");
+        std::fs::write(&path, "first").unwrap();
+        let path_text = path.to_string_lossy().into_owned();
+        let read = || {
+            let key = shot_key(&path_text).unwrap();
+            Artifact { path: path_text.clone(), size: None, modified: shot_modified(&key) }
+        };
+        // The seen key holds the very time a file's own read gives, so both ask for one thumbnail.
+        let first = read();
+        assert_eq!(first.modified, std::fs::metadata(&path).unwrap().modified().ok());
+        let mut thumbs = HashMap::new();
+        thumbs.insert(path_text.clone(), (first.modified, Thumb::Made("/c/view.png".into())));
+        assert!(!wants_thumb(&thumbs, &first));
+        // Drawn again under the same name a moment later.
+        std::fs::write(&path, "second").unwrap();
+        let later = SystemTime::now() + Duration::from_secs(5);
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(later).unwrap();
+        assert!(wants_thumb(&thumbs, &read()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_picture_drawn_again_is_dropped_once() {
+        let then = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+        let mut times = HashMap::new();
+        // First seen, seen again unchanged, drawn again, then unchanged since.
+        assert!(redrawn(&mut times, "/t/screenshots/a.png", Some(then)));
+        assert!(!redrawn(&mut times, "/t/screenshots/a.png", Some(then)));
+        assert!(redrawn(&mut times, "/t/screenshots/a.png", Some(then + Duration::from_secs(1))));
+        assert!(!redrawn(&mut times, "/t/screenshots/a.png", Some(then + Duration::from_secs(1))));
+        // Removed, then back.
+        assert!(redrawn(&mut times, "/t/screenshots/a.png", None));
+        assert!(redrawn(&mut times, "/t/screenshots/a.png", Some(then)));
+    }
 
     #[test]
     fn a_thumbnail_is_made_again_when_its_file_changes() {

@@ -1854,6 +1854,53 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     });
     let sides = window.update(cx, |shell, _, _| shell.lightbox.as_ref().map(|v| (v.at, v.other))).ok().flatten();
     check("comparing an after picture puts its before on the left", sides == Some((2, Some(0))));
+    // A screenshot drawn again under its name: opening the viewer again shows the new picture, not
+    // the one GPUI decoded first.
+    let redrawn = std::env::temp_dir().join(format!("coop-gui-redrawn-{}", std::process::id())).join("screenshots/view.png");
+    let _ = std::fs::create_dir_all(redrawn.parent().unwrap_or(&redrawn));
+    let loaded = |cx: &mut gpui::AsyncApp| {
+        let source = gpui::Resource::Path(redrawn.clone().into());
+        cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            cx.fetch_asset::<gpui::ImgResourceLoader>(&source).and_then(Result::ok).map(|image| image.size(0))
+        })
+        .ok()
+        .flatten()
+        .map(|size| (i32::from(size.width), i32::from(size.height)))
+    };
+    // A tile decoded the picture before the viewer first saw it, then it was drawn again.
+    let _ = image::RgbaImage::new(20, 10).save(&redrawn);
+    for _ in 0..20 {
+        if loaded(cx) == Some((20, 10)) {
+            break;
+        }
+        cx.background_executor().timer(Duration::from_millis(100)).await;
+    }
+    let mut sizes = Vec::new();
+    for (width, height) in [(40u32, 30u32), (60, 20)] {
+        let _ = image::RgbaImage::new(width, height).save(&redrawn);
+        // A later change time, as a picture drawn a moment later has.
+        let later = std::time::SystemTime::now() + Duration::from_secs(sizes.len() as u64 * 5);
+        let _ = std::fs::File::options().write(true).open(&redrawn).and_then(|f| f.set_modified(later));
+        let open = redrawn.to_string_lossy().into_owned();
+        let _ = window.update(cx, |shell, _, cx| shell.open_lightbox(vec![open], 0, cx));
+        let mut size = None;
+        for _ in 0..20 {
+            size = loaded(cx);
+            if size == Some((width as i32, height as i32)) {
+                break;
+            }
+            cx.background_executor().timer(Duration::from_millis(100)).await;
+        }
+        sizes.push(size);
+        let _ = window.update(cx, |shell, _, cx| shell.close_lightbox(cx));
+    }
+    let _ = std::fs::remove_dir_all(redrawn.parent().and_then(|p| p.parent()).unwrap_or(&redrawn));
+    let shown = sizes == [Some((40, 30)), Some((60, 20))];
+    check("a screenshot drawn again, also before the viewer first saw it, shows its new picture", shown);
+    if !shown {
+        println!("     loaded sizes: {sizes:?}");
+    }
     // A view's folder: before.png, then numbered results. A result is compared with before.
     let folder: Vec<String> = [
         "/t/screenshots/login/before.png",
