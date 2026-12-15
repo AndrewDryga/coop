@@ -196,7 +196,11 @@ func (b *PreparedProjectBuild) buildApple(ctx context.Context, rt runtime.Runtim
 		defer cancel()
 		_ = rt.RemoveImage(clean, pending)
 	}()
-	if err := runBuild(ctx, rt, nil, out, out, projectBuildArgs(b.dir, b.dockerfile, pending, appleBase(), true, false)...); err != nil {
+	dockerfile, err := b.appleDockerfile()
+	if err != nil {
+		return ImageChange{}, err
+	}
+	if err := runBuild(ctx, rt, nil, out, out, projectBuildArgs(b.dir, dockerfile, pending, appleBase(), true, false)...); err != nil {
 		return ImageChange{}, err
 	}
 	change.After = rt.ImageIDContext(ctx, pending)
