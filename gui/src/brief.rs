@@ -5,7 +5,7 @@
 //! was said in this project's other conversations, and the end of the loop's output. git
 //! ignores that folder.
 
-use crate::model::{NeedKind, RunKind, TaskState, World};
+use crate::model::{NeedKind, RunKind, Task, TaskState, World};
 use std::fmt::Write as _;
 
 /// The folder, from the project's own.
@@ -74,19 +74,15 @@ pub fn status(w: &World, project: &str, copies: &[(String, &'static str)]) -> St
             return;
         }
         let _ = writeln!(out, "\n{title}:");
-        for t in tasks.iter().take(40) {
-            let _ = writeln!(
-                out,
-                "- {} — {}{}{}",
+        capped(out, &tasks, |t| {
+            format!(
+                "{} — {}{}{}",
                 t.id,
                 t.title,
                 t.worker.as_ref().map(|a| format!(" (worker: {a})")).unwrap_or_default(),
                 t.fork.as_ref().map(|f| format!(" (fork: {f})")).unwrap_or_default()
-            );
-        }
-        if tasks.len() > 40 {
-            let _ = writeln!(out, "- and {} more", tasks.len() - 40);
-        }
+            )
+        });
     };
     listed(&mut out, "In progress", TaskState::InProgress);
     listed(&mut out, "Blocked, waiting for the person's answer (the question is in the task's decision.md)", TaskState::Blocked);
@@ -164,19 +160,21 @@ pub fn status(w: &World, project: &str, copies: &[(String, &'static str)]) -> St
                 o.name,
                 if looping { "running" } else { "not running" }
             );
-            for t in o.tasks.iter().filter(|t| t.state != TaskState::Done).take(40) {
-                let _ = writeln!(
-                    out,
-                    "- {}: {} — {}",
-                    match t.state {
-                        TaskState::Blocked => "blocked",
-                        TaskState::InProgress => "in progress",
-                        _ => "todo",
-                    },
-                    t.id,
-                    t.title
-                );
-            }
+            // Work under way and waiting comes before the cut, so a long Todo cannot hide it.
+            let mut open: Vec<_> = o.tasks.iter().filter(|t| t.state != TaskState::Done).collect();
+            open.sort_by_key(|t| match t.state {
+                TaskState::InProgress => 0,
+                TaskState::Blocked => 1,
+                _ => 2,
+            });
+            capped(&mut out, &open, |t| {
+                let state = match t.state {
+                    TaskState::Blocked => "blocked",
+                    TaskState::InProgress => "in progress",
+                    _ => "todo",
+                };
+                format!("{state}: {} — {}", t.id, t.title)
+            });
             for f in &o.forks {
                 let _ = writeln!(out, "- fork `{}`: {}{}", f.name, f.state, if f.ready() { ", ready to merge" } else { "" });
             }
@@ -187,6 +185,19 @@ pub fn status(w: &World, project: &str, copies: &[(String, &'static str)]) -> St
         }
     }
     out
+}
+
+/// How many tasks a list in the brief names before it counts the rest.
+const LISTED: usize = 40;
+
+/// One line per task, the first `LISTED` of them, then how many more there are.
+fn capped(out: &mut String, tasks: &[&Task], line: impl Fn(&Task) -> String) {
+    for t in tasks.iter().take(LISTED) {
+        let _ = writeln!(out, "- {}", line(t));
+    }
+    if tasks.len() > LISTED {
+        let _ = writeln!(out, "- and {} more", tasks.len() - LISTED);
+    }
 }
 
 /// One saved conversation as plain text: who said what, and the tools the agent ran.
@@ -295,5 +306,61 @@ pub fn loop_log(dir: &str, path: Option<&str>) {
         _ => {
             let _ = std::fs::remove_file(log);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Project, TaskMore};
+
+    fn task(n: usize, state: TaskState) -> Task {
+        Task {
+            id: format!("t{n}"),
+            title: format!("task {n}"),
+            state,
+            path: String::new(),
+            done: 0,
+            total: 0,
+            waits: None,
+            needs_answer: false,
+            worker: None,
+            docs: None,
+            fork: None,
+            phase: String::new(),
+            subtasks: Vec::new(),
+            more: TaskMore::default(),
+        }
+    }
+
+    #[test]
+    fn other_projects_list_work_in_progress_and_blocked_first_and_count_the_rest() {
+        // 50 todos come first in the files, then a blocked and an in-progress task.
+        let mut tasks: Vec<Task> = (0..50).map(|n| task(n, TaskState::Todo)).collect();
+        tasks.push(task(50, TaskState::Blocked));
+        tasks.push(task(51, TaskState::InProgress));
+        tasks.push(task(52, TaskState::Done));
+        let mut w = World::default();
+        w.projects.push(Project { name: "here".into(), ..Default::default() });
+        w.projects.push(Project { name: "there".into(), tasks: tasks.into(), ..Default::default() });
+        let out = status(&w, "here", &[]);
+        let lines: Vec<_> = out.lines().skip_while(|l| *l != "### there").filter(|l| l.starts_with("- ")).collect();
+        assert_eq!(lines[0], "- in progress: t51 — task 51");
+        assert_eq!(lines[1], "- blocked: t50 — task 50");
+        assert_eq!(lines[2], "- todo: t0 — task 0");
+        assert_eq!(lines.len(), LISTED + 1);
+        assert_eq!(lines[LISTED], "- and 12 more");
+        assert!(!out.contains("t52"));
+    }
+
+    #[test]
+    fn a_short_list_has_no_count() {
+        let mut w = World::default();
+        w.projects.push(Project { name: "here".into(), ..Default::default() });
+        let tasks: Vec<Task> = (0..LISTED).map(|n| task(n, TaskState::Todo)).collect();
+        w.projects.push(Project { name: "there".into(), tasks: tasks.into(), ..Default::default() });
+        let out = status(&w, "here", &[]);
+        assert!(out.contains("- todo: t39 — task 39"));
+        assert!(!out.contains("more"));
     }
 }
