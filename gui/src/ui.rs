@@ -861,6 +861,8 @@ pub struct Shell {
     /// The projects a push was asked for and waits for its second press,
     /// and whether it was asked for every branch on the page.
     pub confirm_push: Option<(Vec<String>, bool)>,
+    /// The projects Fetch and rebase is pulling now. Its button says so until their pulls end.
+    pub pulling: Vec<String>,
     /// The last check or merge run on each fork, by (simulated, project, fork).
     pub check_runs: HashMap<(bool, String, String), Arc<Op>>,
     /// The step whose output the Checks tab shows, when one was clicked.
@@ -1317,6 +1319,7 @@ impl Shell {
             op_settled: true,
             confirm_merge: false,
             confirm_push: None,
+            pulling: Vec::new(),
             check_runs: HashMap::new(),
             step: None,
             drag_task: Default::default(),
@@ -7789,6 +7792,11 @@ impl Shell {
         self.op.as_ref().is_some_and(|op| op.state.lock().map(|s| s.exit.is_none()).unwrap_or(false))
     }
 
+    /// A push is running, and it pushes this project.
+    pub fn pushing(&self, project: &str) -> bool {
+        self.op.as_ref().is_some_and(|op| op.kind == OpKind::Push && op.covers(project)) && self.op_running()
+    }
+
     /// The last check or merge this window ran on a fork.
     pub fn check_run(&self, project: &str, fork: &str) -> Option<Arc<Op>> {
         self.check_runs.get(&(self.mode == Mode::Demo, project.to_string(), fork.to_string())).cloned()
@@ -7995,7 +8003,7 @@ impl Shell {
     /// Signs what is unsigned and pushes, at once: the button is the decision. `listed` is true
     /// when it is every branch on the page.
     pub fn ask_push(&mut self, projects: Vec<String>, listed: bool, cx: &mut Context<Self>) {
-        if projects.is_empty() || self.op_running() {
+        if projects.is_empty() || self.op_running() || projects.iter().any(|p| self.pulling.contains(p)) {
             return;
         }
         self.confirm_merge = false;
@@ -8017,35 +8025,97 @@ impl Shell {
         self.run_quiet(dir, argv, if pull { "Pulled.".into() } else { "Fetched.".into() }, cx);
     }
 
-    /// Fetches the remote of every project in view and rebases its branch onto it. A project
-    /// whose loop is running is left alone: its agent is committing on that branch.
+    /// Fetches the remote of every project in view and rebases its branch onto it, all at once,
+    /// and says how each went when the last one ends. A project whose loop is running is left
+    /// alone: its agent is committing on that branch.
     pub fn fetch_and_rebase(&mut self, cx: &mut Context<Self>) {
-        if self.mode == Mode::Demo {
-            return self.say("Simulated: fetched and rebased", cx);
+        // A push signs and moves the branch a rebase moves, so one waits for the other.
+        if self.op.as_ref().is_some_and(|op| matches!(op.kind, OpKind::Push | OpKind::Sign)) && self.op_running() {
+            return self.say("A push is running. Fetch and rebase once it has finished.", cx);
         }
+        let demo = self.mode == Mode::Demo;
         let (mut run, mut skipped) = (Vec::new(), Vec::new());
         {
-            let world = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
-            for p in world.projects.iter().filter(|p| self.scope.has_project(&p.name)) {
-                if p.branch.as_ref().is_none_or(|b| b.upstream.is_empty()) {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            for p in world.projects.iter().filter(|p| self.scope.has_project(&p.name) && !self.pulling.contains(&p.name)) {
+                if p.branch.as_ref().is_none_or(|b| b.upstream.is_empty()) || !(demo || std::path::Path::new(&p.path).is_dir()) {
                     continue;
                 }
                 if p.background_loop == Some(true) {
                     skipped.push(p.name.clone());
                 } else {
-                    run.push(p.name.clone());
+                    // A repository and its worktrees share their remote branches, and two fetches
+                    // at once fail to update them, so they are pulled one after another.
+                    let repo = if p.worktree_of.is_empty() { p.path.clone() } else { p.worktree_of.clone() };
+                    run.push((repo, p.path.clone(), p.name.clone()));
                 }
             }
         }
-        if !skipped.is_empty() {
-            self.say(format!("Skipped {}: a loop is running there", crate::setup::list(&skipped)), cx);
-        } else if run.is_empty() {
-            self.say("No branch here follows a remote", cx);
+        let skipped = (!skipped.is_empty()).then(|| format!("Skipped {}: a loop is running there.", crate::setup::list(&skipped)));
+        if run.is_empty() {
+            if self.pulling.iter().any(|n| self.scope.has_project(n)) {
+                return;
+            }
+            return self.say(skipped.unwrap_or_else(|| "No branch here follows a remote".into()), cx);
         }
-        for name in run {
-            let Some(dir) = self.project_path(&name) else { continue };
-            self.run_quiet(dir, words("git pull --rebase"), format!("Fetched and rebased {name}."), cx);
+        let names: Vec<String> = run.iter().map(|(_, _, name)| name.clone()).collect();
+        self.pulling.extend(names.iter().cloned());
+        cx.notify();
+        if demo {
+            // A real pull takes a few seconds, so the simulated one does too.
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(2500)).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.pulling.retain(|n| !names.contains(n));
+                    this.say("Simulated: fetched and rebased", cx)
+                });
+            })
+            .detach();
+            return;
         }
+        let groups = by_repository(run);
+        let shared = self.live.clone();
+        cx.spawn(async move |this, cx| {
+            let pulled = cx
+                .background_executor()
+                .spawn(async move {
+                    std::thread::scope(|s| {
+                        let pulls: Vec<_> = groups
+                            .iter()
+                            .map(|group| (group, s.spawn(move || group.iter().map(|(dir, _)| live::pull_rebase(dir)).collect::<Vec<_>>())))
+                            .collect();
+                        let mut pulled = Vec::new();
+                        for (group, pull) in pulls {
+                            let ended = pull.join().unwrap_or_else(|_| group.iter().map(|_| Err(("git stopped".into(), String::new()))).collect());
+                            pulled.extend(group.iter().cloned().zip(ended));
+                        }
+                        pulled
+                    })
+                })
+                .await;
+            shared.poke.store(true, Ordering::Relaxed);
+            let _ = this.update(cx, |this, cx| {
+                this.pulling.retain(|n| !names.contains(n));
+                let done: Vec<String> = pulled.iter().filter(|(_, r)| r.is_ok()).map(|((_, name), _)| name.clone()).collect();
+                let mut said: Vec<String> = Vec::new();
+                if !done.is_empty() {
+                    said.push(format!("Fetched and rebased {}.", crate::setup::list(&done)));
+                }
+                let mut failed = None;
+                for ((dir, name), result) in &pulled {
+                    if let Err((why, all)) = result {
+                        said.push(format!("Could not rebase {name}: {}.", why.trim_end_matches('.')));
+                        failed.get_or_insert((dir.clone(), all.clone()));
+                    }
+                }
+                said.extend(skipped);
+                match failed {
+                    None => this.say(said.join(" "), cx),
+                    Some((dir, all)) => this.say_failed(said.join(" "), &dir, &all, cx),
+                }
+            });
+        })
+        .detach();
     }
 
     /// Runs `git push` in the console, for a remote that asks for a password or a key.
@@ -11851,6 +11921,20 @@ pub fn stat_tile(glyph: &str, label: &str, value: String, caption: String, chart
         .when(!caption.is_empty(), |d| d.child(div().mt(px(6.)).text_size(px(12.5)).line_height(relative(1.4)).text_color(theme::muted()).child(caption)))
 }
 
+/// Checkouts as (repository, folder, project), grouped by repository in the order first met, each
+/// as (folder, project). A repository's worktrees share its remote branches, so a group is pulled
+/// one checkout at a time.
+fn by_repository(checkouts: Vec<(String, String, String)>) -> Vec<Vec<(String, String)>> {
+    let mut groups: Vec<(String, Vec<(String, String)>)> = Vec::new();
+    for (repo, dir, name) in checkouts {
+        match groups.iter_mut().find(|(r, _)| *r == repo) {
+            Some((_, group)) => group.push((dir, name)),
+            None => groups.push((repo, vec![(dir, name)])),
+        }
+    }
+    groups.into_iter().map(|(_, group)| group).collect()
+}
+
 /// Stands where a figure will be while it is read: characters that keep changing.
 pub fn scramble(chars: usize, seed: usize) -> Div {
     const GLYPHS: &[u8] = b"abcdef0123456789#%&*+=<>/\\";
@@ -12649,6 +12733,24 @@ fn color_or(color: Hsla, plain: Hsla) -> Hsla {
 fn short_container(name: &str) -> String {
     let name = name.strip_prefix("coop-").unwrap_or(name);
     name.split('-').map(|part| if part.len() > 12 && part.chars().all(|c| c.is_ascii_hexdigit()) { &part[..8] } else { part }).collect::<Vec<_>>().join("-")
+}
+
+#[cfg(test)]
+mod pull_tests {
+    /// A repository and its worktrees are pulled in one group, one after another; other
+    /// repositories get groups of their own.
+    #[test]
+    fn checkouts_of_one_repository_are_pulled_together() {
+        let c = |repo: &str, dir: &str| (repo.to_string(), dir.to_string(), dir.rsplit('/').next().unwrap().to_string());
+        let groups = super::by_repository(vec![
+            c("/p/infra", "/p/infra"),
+            c("/p/api", "/p/api"),
+            c("/p/infra", "/r/v0.13.7/infra"),
+            c("/p/infra", "/r/v0.13.8/infra"),
+        ]);
+        let dirs: Vec<Vec<&str>> = groups.iter().map(|g| g.iter().map(|(dir, _)| dir.as_str()).collect()).collect();
+        assert_eq!(dirs, [vec!["/p/infra", "/r/v0.13.7/infra", "/r/v0.13.8/infra"], vec!["/p/api"]]);
+    }
 }
 
 #[cfg(test)]

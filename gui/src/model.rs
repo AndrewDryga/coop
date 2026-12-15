@@ -2881,8 +2881,6 @@ impl ReviewChecks {
     }
 }
 
-/// Reads `coop fork review <name> --json` into what the Review page shows. The files keep the
-/// review's groups, written the way the printed review lists them.
 /// coop's reason from a failed `--json` command: its JSON error on stdout, else the first line of
 /// stderr after its ✗ mark.
 pub fn command_failure(stdout: &[u8], stderr: &[u8]) -> Option<String> {
@@ -2915,6 +2913,36 @@ pub fn command_failure(stdout: &[u8], stderr: &[u8]) -> Option<String> {
     Some(if cause.is_empty() { headline } else { format!("{}. {}", headline.trim_end_matches('.'), cause.join(" ")) })
 }
 
+/// git's reason from a failed command, in one line. A pull prints its fetch first, a line per
+/// branch that moved, so the reason is the line git marks, not the first one.
+pub fn git_failure(output: &str) -> String {
+    // The branch a pull follows was deleted on the remote: git says so over two lines.
+    if output.contains("but no such ref was fetched") {
+        let branch = output.split("'refs/heads/").nth(1).and_then(|rest| rest.split('\'').next());
+        return match branch {
+            Some(branch) => format!("the remote no longer has {branch}"),
+            None => "the remote no longer has the branch this one follows".into(),
+        };
+    }
+    let lines: Vec<&str> = output.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let marked = |l: &&str| l.starts_with("fatal: ") || l.starts_with("error: ");
+    if let Some(at) = lines.iter().position(marked) {
+        // git only says it could not reach the remote: ssh said why on the line before.
+        if lines[at] == "fatal: Could not read from remote repository." && at > 0 {
+            return lines[at - 1].to_string();
+        }
+        return lines[at]["fatal: ".len()..].to_string();
+    }
+    // Unmarked: the last line that is not advice or a fetch's progress.
+    lines
+        .iter()
+        .rev()
+        .find(|l| !l.starts_with("hint:") && !l.starts_with("From ") && !l.contains(" -> "))
+        .map_or_else(|| "git printed nothing".into(), |l| l.to_string())
+}
+
+/// Reads `coop fork review <name> --json` into what the Review page shows. The files keep the
+/// review's groups, written the way the printed review lists them.
 pub fn parse_review_json(text: &str) -> ForkReview {
     use serde_json::Value;
     let Ok(v) = serde_json::from_str::<Value>(text) else { return ForkReview::default() };
@@ -3742,6 +3770,26 @@ mod preset_tests {
         let several =
             "✗ Could not start the loop\n\n      Fork api is shallow.\n\n  Fetch: git fetch --unshallow\n  Or remove: coop fork rm api\n";
         assert_eq!(super::command_failure(b"", several.as_bytes()).as_deref(), Some("Could not start the loop. Fork api is shallow."));
+    }
+
+    /// A failed pull is told by git's reason, not by the fetch it printed first.
+    #[test]
+    fn a_git_failure_is_its_reason_not_the_fetch_before_it() {
+        // As git 2.x prints it, on a worktree whose branch GitHub deleted after its pull request merged.
+        let gone = "From https://github.com/acme/infra\n + 66f01697...49fbb6c6 cd/web-dev -> origin/cd/web-dev  (forced update)\n   c6c1cb3d..0d2b5201  feat/x -> origin/feat/x\nYour configuration specifies to merge with the ref 'refs/heads/deploy/va1-0.13.7-c'\nfrom the remote, but no such ref was fetched.\n";
+        assert_eq!(super::git_failure(gone), "the remote no longer has deploy/va1-0.13.7-c");
+        let conflict = "Auto-merging a.txt\nCONFLICT (content): Merge conflict in a.txt\nerror: could not apply 1a2b3c4... Change a\nhint: Resolve all conflicts manually, mark them as resolved with\nhint: \"git add/rm <conflicted_files>\", then run \"git rebase --continue\".\nCould not apply 1a2b3c4... Change a\n";
+        assert_eq!(super::git_failure(conflict), "could not apply 1a2b3c4... Change a");
+        let offline = "fatal: unable to access 'https://github.com/acme/infra/': Could not resolve host: github.com\n";
+        assert_eq!(super::git_failure(offline), "unable to access 'https://github.com/acme/infra/': Could not resolve host: github.com");
+        let ssh = "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n";
+        assert_eq!(super::git_failure(ssh), "git@github.com: Permission denied (publickey).");
+        let dirty = "error: cannot pull with rebase: You have unstaged changes.\nerror: Please commit or stash them.\n";
+        assert_eq!(super::git_failure(dirty), "cannot pull with rebase: You have unstaged changes.");
+        // A reason git does not mark is its last line that is not a fetch's progress or advice.
+        let unmarked = "From https://github.com/acme/infra\n * branch main -> FETCH_HEAD\nThe remote hung up.\nhint: Try again.\n";
+        assert_eq!(super::git_failure(unmarked), "The remote hung up.");
+        assert_eq!(super::git_failure("\n"), "git printed nothing");
     }
 
     #[test]

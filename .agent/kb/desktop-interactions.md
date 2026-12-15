@@ -76,7 +76,16 @@ The watcher reads it again when HEAD moves; `live::more_history` reads the next
 page when the list is drawn at its end. That call runs while the window holds
 the world lock, so it must not lock `Live::parts` on that thread: `Live::update`
 takes parts, then the world, and the window froze when both met. Look commits up
-with `World::commit`, which falls back from `shipped` to `history`. Review reads the newest commit first. An active
+with `World::commit`, which falls back from `shipped` to `history`. While more
+commits can come (rows not drawn yet, or `history_more` names a project), the
+list ends with a `ui::scramble` row, so its end never looks like the history's.
+Fetch and rebase runs `live::pull_rebase` in one job for every project in view
+that follows a remote and runs no loop, listed in `Shell::pulling` until it
+reports once. A repository and its worktrees share remote branches, so their
+pulls run one after another: at once, one fails with "cannot lock ref". Push and
+the pull wait for each other. Read git's reason with `git_failure`, not
+`command_failure`, which reads coop's output and took a pull's fetch lines for
+the reason. Review reads the newest commit first. An active
 check keeps its output, while a saved result for that commit supersedes the
 window's finished run for an older revision.
 
@@ -202,3 +211,4 @@ listed before its repository as on the owner's Mac.
 - 2026-12-12 — verified against the shared controls, GPUI event tests and a disposable CLI project.
 - 2026-12-13 — a task panel's Changes list scrolls in its card; `ScrollHandle::bounds_for_item` gives a row's laid-out place, so a check adds `offset()` before it clicks a row in a scrolled list.
 - 2026-12-14 — Shipped on Review reads the paged `World::history`; recorded the world-then-parts lock order a call from a page's render must respect.
+- 2026-12-14 — Shipped's loader row, Fetch and rebase as one tracked job, and `git_failure` for git's own messages.

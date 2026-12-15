@@ -699,7 +699,9 @@ fn main() {
             }
             // COOP_GUI_DO presses one thing on the fork or commit that --land opened, for a check
             // against a real project: "rework:<note>" requests changes with that note, "discard"
-            // confirms and discards the fork, "autoreview" starts the automatic review.
+            // confirms and discards the fork, "autoreview" starts the automatic review, "pull"
+            // fetches and rebases, "push" pushes every branch on simulated data, "end" scrolls the
+            // list to its end.
             if let Ok(what) = std::env::var("COOP_GUI_DO") {
                 cx.background_executor().timer(Duration::from_millis(if mode == Mode::Demo { 600 } else { 6000 })).await;
                 let _ = window.update(cx, |shell, _, cx| match what.split_once(':').unwrap_or((what.as_str(), "")) {
@@ -714,6 +716,27 @@ fn main() {
                         }
                     }
                     ("autoreview", _) => shell.first_read(cx),
+                    // Fetch and rebase, as Shipped's header presses it. It pulls for real in every
+                    // project in view, so give it scratch projects.
+                    ("pull", _) => shell.fetch_and_rebase(cx),
+                    // The Review list scrolled to its end, where older commits are read next.
+                    ("end", _) => {
+                        shell.scroll("landing").handle.scroll_to_bottom();
+                        cx.notify();
+                    }
+                    // Push all, on simulated data only: it would push for real.
+                    ("push", _) if mode == Mode::Demo => {
+                        let projects: Vec<String> = shell
+                            .shared()
+                            .world
+                            .lock()
+                            .map(|w| {
+                                let ahead = |p: &&model::Project| p.branch.as_ref().is_some_and(|b| !b.upstream.is_empty() && !b.ahead.is_empty());
+                                w.projects.iter().filter(ahead).map(|p| p.name.clone()).collect()
+                            })
+                            .unwrap_or_default();
+                        shell.ask_push(projects, true, cx);
+                    }
                     // A setup the last window was closed on, as the next window opens it again.
                     ("resume", dir) => shell.resume_setup(dir.to_string(), cx),
                     // The sample project as the welcome page opens it, with its way back.

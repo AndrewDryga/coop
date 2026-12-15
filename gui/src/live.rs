@@ -110,6 +110,38 @@ fn run(program: &Path, args: &[&str], cwd: Option<&str>) -> Option<String> {
     (out.status.success() || usage_error).then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// Runs `git pull --rebase` in a checkout. A failure gives git's reason in one line, and all
+/// that git printed. Nothing here can answer a question, so git and ssh may not ask one: they
+/// would wait for ever. A fetch that stalls gives up too.
+pub fn pull_rebase(dir: &str) -> Result<(), (String, String)> {
+    use std::os::unix::process::CommandExt;
+    let mut command = Command::new(find("git"));
+    command
+        .args(["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=30", "pull", "--rebase"])
+        .current_dir(dir)
+        .env("PATH", child_path())
+        .env("NO_COLOR", "1")
+        // git's messages are read for the reason, so they are in English.
+        .env("LC_ALL", "C")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null());
+    // SAFETY: only setsid runs between fork and exec, and it is async-signal-safe. A session of
+    // its own has no terminal, so ssh fails at once instead of asking for a passphrase on the
+    // terminal the window was started from.
+    unsafe {
+        command.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let out = command.output().map_err(|err| (format!("could not run git: {err}"), String::new()))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    Err((git_failure(&all), all))
+}
+
 fn text(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
@@ -4965,6 +4997,32 @@ mod tests {
         let s = states(&head);
         assert_eq!((s.get(&shas[1]), s.get(&shas[0])), (Some(&Release::Pushed), Some(&Release::NotPushed)));
         assert_eq!(s.get(&shas[3]), Some(&Release::In("v1.0".into())));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Fetch and rebase moves a branch to its remote, and a branch whose remote branch was
+    /// deleted says so.
+    #[test]
+    fn a_pull_rebases_onto_the_remote_and_names_a_deleted_remote_branch() {
+        let (dir, git) = scratch_repo("pull");
+        git(&["init", "-q", "--bare", "origin.git"]);
+        git(&["clone", "-q", "origin.git", "work"]);
+        git(&["clone", "-q", "origin.git", "other"]);
+        git(&["-C", "work", "commit", "-q", "--allow-empty", "-m", "First"]);
+        git(&["-C", "work", "push", "-q", "-u", "origin", "HEAD:main"]);
+        git(&["-C", "other", "pull", "-q", "origin", "main"]);
+        git(&["-C", "other", "commit", "-q", "--allow-empty", "-m", "Second"]);
+        git(&["-C", "other", "push", "-q", "origin", "HEAD:main"]);
+        let work = dir.join("work").to_string_lossy().into_owned();
+        assert_eq!(pull_rebase(&work), Ok(()));
+        assert_eq!(git(&["-C", "work", "log", "-1", "--format=%s"]), "Second");
+
+        git(&["-C", "work", "checkout", "-q", "-b", "deploy/x"]);
+        git(&["-C", "work", "push", "-q", "-u", "origin", "deploy/x"]);
+        git(&["-C", "other", "push", "-q", "origin", "--delete", "deploy/x"]);
+        let (why, all) = pull_rebase(&work).unwrap_err();
+        assert_eq!(why, "the remote no longer has deploy/x");
+        assert!(all.contains("no such ref was fetched"), "{all}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

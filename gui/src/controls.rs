@@ -127,6 +127,10 @@ pub fn segment(id: impl Into<ElementId>, label: impl Into<SharedString>, on: boo
 }
 
 fn button_frame(base: Stateful<Div>, label: &'static str) -> Stateful<Div> {
+    frame(base).child(label)
+}
+
+fn frame(base: Stateful<Div>) -> Stateful<Div> {
     base.h(px(28.))
         .px(px(12.))
         .flex()
@@ -137,7 +141,6 @@ fn button_frame(base: Stateful<Div>, label: &'static str) -> Stateful<Div> {
         .text_size(px(12.5))
         .font_weight(FontWeight::SEMIBOLD)
         .whitespace_nowrap()
-        .child(label)
 }
 
 pub fn button(id: impl Into<ElementId>, label: &'static str, primary: bool) -> Stateful<Div> {
@@ -164,6 +167,19 @@ pub fn idle_button(id: impl Into<ElementId>, label: &'static str, why: impl Into
         .text_color(theme::white(0.36))
         .tooltip(tip(why))
         .tooltip_show_delay(std::time::Duration::from_millis(120))
+}
+
+/// A button whose command is running: a dot that breathes, and what it is doing. It takes no
+/// press until the command ends.
+pub fn busy_button(id: impl Into<ElementId>, doing: &'static str) -> Stateful<Div> {
+    frame(div().id(id))
+        .gap(px(7.))
+        .border_1()
+        .border_color(theme::white(0.10))
+        .bg(theme::white(0.04))
+        .text_color(theme::body())
+        .child(crate::charts::pulse(theme::cyan(), 0.0).size(px(10.)).flex_none())
+        .child(doing)
 }
 
 /// A filter or option that is on or off: its word, a count when it has one, and its color when on.

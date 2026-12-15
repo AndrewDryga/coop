@@ -2768,6 +2768,8 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
     let held = |signing: bool| -> Option<&'static str> {
         if busy {
             Some("Another command is running. Wait for it to finish.")
+        } else if shell.pulling.contains(&project.name) {
+            Some("Fetch and rebase is running here. Wait for it to finish.")
         } else if b.upstream.is_empty() {
             Some("This branch tracks no upstream. Set one in a terminal first: git push -u origin <branch>")
         } else if b.ahead.is_empty() {
@@ -2819,6 +2821,9 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
                 .items_center()
                 .gap(px(1.))
                 .child(match held(false) {
+                    _ if shell.pushing(&project.name) => {
+                        busy_button("branch-push", if unsigned > 0 { "Signing and pushing" } else { "Pushing" }).rounded_r(px(0.))
+                    }
                     Some(why) => idle_button("branch-push", if unsigned > 0 { "Sign and push" } else { "Push" }, why).rounded_r(px(0.)),
                     None => button("branch-push", if unsigned > 0 { "Sign and push" } else { "Push" }, true)
                         .rounded_r(px(0.))
@@ -3413,7 +3418,18 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
             section("Not pushed", branches.iter().map(|(_, b)| b.ahead.len()).sum::<usize>())
                 .child(div().flex_1())
                 .when(!pushable.is_empty(), |d| {
-                    d.child(if shell.op_running() {
+                    let signing: usize = branches.iter().filter(|(p, _)| shell.pushing(&p.name)).map(|(_, b)| b.unsigned()).sum();
+                    d.child(if pushable.iter().any(|p| shell.pushing(p)) {
+                        busy_button("push-all", if signing > 0 { "Signing and pushing" } else { "Pushing" })
+                            .h(px(24.))
+                            .px(px(9.))
+                            .text_size(px(12.))
+                    } else if pushable.iter().any(|p| shell.pulling.contains(p)) {
+                        idle_button("push-all", label, "Fetch and rebase is running. Wait for it to finish.")
+                            .h(px(24.))
+                            .px(px(9.))
+                            .text_size(px(12.))
+                    } else if shell.op_running() {
                         idle_button("push-all", label, "Another command is running. Wait for it to finish.")
                             .h(px(24.))
                             .px(px(9.))
@@ -3564,20 +3580,34 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         }
     }
     if !commits.is_empty() {
-        let sync = action("shipped-sync")
-            .h(px(22.))
-            .px(px(8.))
-            .flex()
-            .items_center()
-            .rounded(px(6.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme::body())
-            .hover(|s| s.bg(theme::white(0.06)).text_color(theme::text()))
-            .tooltip(tip(
-                "Runs git pull --rebase in each project shown here that follows a remote. A project whose loop is running is skipped.",
-            ))
-            .child("Fetch and rebase")
-            .on_click(cx.listener(|this, _, _, cx| this.fetch_and_rebase(cx)));
+        let sync = if shell.pulling.iter().any(|n| shell.scope.has_project(n)) {
+            div()
+                .id("shipped-sync")
+                .h(px(22.))
+                .px(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme::body())
+                .child(charts::pulse(theme::cyan(), 0.0).size(px(9.)).flex_none())
+                .child("Fetching and rebasing")
+        } else {
+            action("shipped-sync")
+                .h(px(22.))
+                .px(px(8.))
+                .flex()
+                .items_center()
+                .rounded(px(6.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme::body())
+                .hover(|s| s.bg(theme::white(0.06)).text_color(theme::text()))
+                .tooltip(tip(
+                    "Runs git pull --rebase in each project shown here that follows a remote, all at once. A project whose loop is running is skipped.",
+                ))
+                .child("Fetch and rebase")
+                .on_click(cx.listener(|this, _, _, cx| this.fetch_and_rebase(cx)))
+        };
         let count = if older.is_empty() { commits.len().to_string() } else { format!("{}+", commits.len()) };
         list.push(section("Shipped", count).child(div().flex_1()).child(sync).into_any_element());
     }
@@ -3640,6 +3670,36 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                                 .child(div().flex_1())
                                 .child(counts(c.added, c.removed)),
                         ),
+                )
+                .into_any_element(),
+        );
+    }
+    // More commits are coming: a row of changing characters where the next one will be, so the
+    // end of what is read so far does not look like the end of the history.
+    if !commits.is_empty() && (shown < commits.len() || !older.is_empty()) {
+        list.push(
+            div()
+                .id("commit-loading")
+                .flex_none()
+                .px(px(14.))
+                .py(px(10.))
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(scramble(34, 1).text_size(px(13.5)).line_height(px(19.)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .text_size(px(12.))
+                        .child(scramble(6, 2))
+                        .child(scramble(7, 3))
+                        .child(scramble(5, 4))
+                        .child(div().flex_1())
+                        .child(scramble(6, 5)),
                 )
                 .into_any_element(),
         );
