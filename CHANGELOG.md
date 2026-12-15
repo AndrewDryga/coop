@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Every part of the desktop Tasks timeline is hoverable.** Commits drawn over each other share one tooltip that lists each of them, every task bar says its state, dates and agent, and long tooltip text wraps inside the card instead of painting over the next line.
 - **Timeline commit marks show up within seconds of starting the desktop app.** The newest finished tasks get their commits and +N −M counts first and the rest follow; counts are kept between refreshes, so the app no longer re-diffs two weeks of commits every five minutes.
 - **coop down in a project, and Stop services on the desktop Boxes page, also stop its dev server when another project's coop up started it for uses:.** A dev server you started yourself keeps running.
 - **The desktop Screens feed lets go of thumbnails far off screen.** Scrolling through many screenshots keeps memory bounded: thumbnails more than a view-height away are released and decoded again when they come back.

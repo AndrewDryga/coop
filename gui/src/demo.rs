@@ -1921,6 +1921,22 @@ pub fn add_finished(w: &mut World, n: usize) {
     p.recount();
 }
 
+/// Gives the newest task commit `n` more commits of its task, minutes apart, the first with a
+/// subject long enough to wrap in its tooltip: marks too close on the timeline to point at one.
+pub fn stack_commits(w: &mut World, n: usize) {
+    let Some(newest) = w.shipped.iter().filter(|c| !c.task.is_empty()).max_by_key(|c| c.at).cloned() else { return };
+    for k in 1..=n {
+        let at = newest.at - Duration::from_secs(90 * k as u64);
+        let subject = match k {
+            1 => "Keep the review list's scroll position when a fork's commits arrive while the reader is far down the list".into(),
+            _ => format!("Follow-up {k} to {}", newest.subject),
+        };
+        let sha = format!("{:x}{}", 0xc0ffee + k, &newest.sha[newest.sha.len().min(7)..]);
+        w.shipped.push(Shipped { sha, at, authored: at, subject, landed: Some(Landed::Main(at)), ..newest.clone() });
+    }
+    w.revision += 1;
+}
+
 /// What `coop tasks add` does in the simulated world: one more task in the
 /// project's todo, with the text the real command would write. Returns its id.
 pub fn add_task(w: &mut World, project: &str, argv: &[String]) -> String {

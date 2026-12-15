@@ -204,7 +204,14 @@ The Super agent drawer's side column lists `DRAWER_NEEDS` of the project's needs
 `needs=<n>` copies atlas-api's first need until it has n; each `wheel=<x>x<y>x<dy>` turns the wheel
 once at that point and draws a frame, so a `click=` after it hits what scrolled into view.
 
-A commit mark on the timeline shows `Shipped::card` in its tooltip. The history reader
+A commit mark on the timeline shows `Shipped::card` in its tooltip. The marks themselves take
+no pointer: `stacks` groups a row's marks whose middles are under 10 points apart, and each group
+gets one target (`commit-spot`) whose tooltip is `commit_tip` for one commit or `commits_tip`
+listing each (the self-test reads `stack_card`); a press opens the newest. Every task bar has a
+`span_lines` tooltip (state, filed and closed or started, agent; `span_card`), under the stage and
+wait segments, which keep their own. GPUI lays a tooltip out at min-content size, where text
+measures as one unwrapped line, then paints it wrapped at the card's `max_w`: `wraps` shapes the
+text and gives the card its full width when it would wrap. Shot hook: `stacked=<n>`. The history reader
 in `watch_project` reads HEAD with `git rev-parse HEAD --tags --remotes --symbolic-full-name
 HEAD`; the last line is HEAD's branch. That output is
 the cache key for where each commit went. When it changes, `release_states` runs one
@@ -541,6 +548,7 @@ get a badge beside the labels. The Screens group and individual pictures keep th
 
 ## Changelog
 
+- 2026-12-15 — timeline: one target per stack of close commit marks, tooltips on every bar, wrapped tooltip text.
 - 2026-12-15 — the history reader counts task commits newest first, keeps counts by sha, and shares patch ids.
 - 2026-12-15 — fixed date and commit positions on finished task cards.
 - 2026-12-15 — thumbnails not drawn in the last frame are dropped from GPUI's cache; far Screens rows draw marks.

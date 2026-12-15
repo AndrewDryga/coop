@@ -1072,7 +1072,17 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             let (ended, asked) = waits(t, now);
             // The part of the bar an agent is on right now.
             let live = run.filter(|_| it.kind == Kind::Open).and_then(|r| r.started).map(|at| (x(day_frac(at)).clamp(left, right), right));
-            let bar = div().absolute().top(px(11.)).h(px(14.)).left(px(left)).w(px((right - left).max(5.))).rounded(px(5.));
+            // What the bar says when the pointer rests on it. The stages and waits drawn over it say their own.
+            let span_says = span_lines(&it, now, stuck.clone(), run, stages.map(Vec::as_slice));
+            let bar = div()
+                .id(("timeline-bar", i))
+                .absolute()
+                .top(px(11.))
+                .h(px(14.))
+                .left(px(left))
+                .w(px((right - left).max(5.)))
+                .rounded(px(5.))
+                .tooltip(lines_tip(span_says, shell.span_card.clone()));
             action(("timeline-row", i))
                 .h(px(ROW))
                 .flex_none()
@@ -1217,41 +1227,49 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         // Each commit of the task: a filled mark when it reached main, and a ring when it was
                         // written, drawn when it is apart from the filled mark or off main. The line between
                         // is how long it waited to land, and a dashed line to now that it still waits in a fork.
-                        // A press on either mark opens the commit, or the fork that holds it.
-                        .children(commits.into_iter().enumerate().flat_map(|(k, (dot, ring, waiting, c))| {
-                            let mark = |id: &'static str, middle: f32| {
-                                let (project, sha, fork) = (p.name.clone(), c.sha.clone(), c.fork.clone().filter(|_| waiting));
-                                div()
-                                    .id((id, i * 64 + k))
-                                    .absolute()
-                                    .top(px(13.))
-                                    .left(px(middle - 5.))
-                                    .size(px(10.))
-                                    .rounded_full()
-                                    .border_2()
-                                    .cursor_pointer()
-                                    .tooltip(commit_tip(c, shell.commit_card.clone()))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        match &fork {
-                                            Some(fork) => this.open_fork(&project, fork, cx),
-                                            None => this.open_commit(&project, &sha, cx),
-                                        }
-                                    }))
-                            };
+                        .children(commits.iter().flat_map(|(dot, ring, waiting, _)| {
+                            let mark = |middle: f32| div().absolute().top(px(13.)).left(px(middle - 5.)).size(px(10.)).rounded_full();
+                            let mark = |middle: f32| mark(middle).border_2();
                             let (green, rail) = (theme::success(), theme::rail());
-                            let line = dot.zip(ring).map(|(d, r)| {
+                            let line = dot.zip(*ring).map(|(d, r)| {
                                 let line = div().absolute().top(px(17.25)).h(px(1.5)).left(px(d.min(r))).w(px((d - r).abs()));
                                 line.bg(green).into_any_element()
                             });
                             let line = line.or_else(|| {
-                                let (r, to) = (ring.filter(|_| waiting)?, x(now).min(width + 12.));
+                                let (r, to) = (ring.filter(|_| *waiting)?, x(now).min(width + 12.));
                                 let line = div().absolute().top(px(17.25)).h(px(0.)).left(px(r)).w(px((to - r).max(0.)));
                                 Some(line.border_t(px(1.5)).border_dashed().border_color(green).into_any_element())
                             });
-                            let ring = ring.map(|r| mark("commit-ring", r).bg(rail).border_color(green).into_any_element());
-                            let dot = dot.map(|d| mark("commit-mark", d).bg(green).border_color(rail).into_any_element());
+                            let ring = ring.map(|r| mark(r).bg(rail).border_color(green).into_any_element());
+                            let dot = dot.map(|d| mark(d).bg(green).border_color(rail).into_any_element());
                             [line, ring, dot].into_iter().flatten()
+                        }))
+                        // Over the marks, one target for each run of marks too close to point at one alone: its
+                        // tooltip lists every commit in it, and a press opens the newest, or the fork that holds it.
+                        .children(stacks(&commits).into_iter().enumerate().map(|(k, (from, to, picked))| {
+                            let list: Vec<&Shipped> = picked.iter().map(|n| commits[*n].3).collect();
+                            let newest = picked.iter().copied().max_by_key(|n| commits[*n].3.at).unwrap_or(picked[0]);
+                            let (_, _, waiting, c) = commits[newest];
+                            let (project, sha, fork) = (p.name.clone(), c.sha.clone(), c.fork.clone().filter(|_| waiting));
+                            let spot = div()
+                                .id(("commit-spot", i * 64 + k))
+                                .absolute()
+                                .top(px(13.))
+                                .left(px(from - 5.))
+                                .w(px(to - from + 10.))
+                                .h(px(10.))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    match &fork {
+                                        Some(fork) => this.open_fork(&project, fork, cx),
+                                        None => this.open_commit(&project, &sha, cx),
+                                    }
+                                }));
+                            match list[..] {
+                                [one] => spot.tooltip(commit_tip(one, shell.commit_card.clone())),
+                                _ => spot.tooltip(commits_tip(&list, shell.stack_card.clone())),
+                            }
                         }))
                         .when(done && w.task_commit(&p.name, &t.id).is_none(), |d| {
                             d.child(div().absolute().top(px(14.5)).left(px(right - 4.)).size(px(7.)).rounded(px(4.)).bg(theme::success()))
@@ -1325,6 +1343,64 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                     .scrolled(&shell.scroll("timeline")),
             ),
     )
+}
+
+/// The runs of a row's commit marks drawn too close to point at one alone, left to right: where the
+/// first and last mark's middle is, and the commits whose marks are in it, each once. A mark is 10
+/// points wide, so two whose middles are nearer than that overlap.
+fn stacks(commits: &[(Option<f32>, Option<f32>, bool, &Shipped)]) -> Vec<(f32, f32, Vec<usize>)> {
+    let mut marks: Vec<(f32, usize)> =
+        commits.iter().enumerate().flat_map(|(n, c)| c.0.into_iter().chain(c.1).map(move |x| (x, n))).collect();
+    marks.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut runs: Vec<(f32, f32, Vec<usize>)> = Vec::new();
+    for (x, n) in marks {
+        match runs.last_mut() {
+            Some(run) if x - run.1 < 10. => {
+                run.1 = x;
+                if !run.2.contains(&n) {
+                    run.2.push(n);
+                }
+            }
+            _ => runs.push((x, x, vec![n])),
+        }
+    }
+    runs
+}
+
+/// What a task's bar says in its tooltip: its state, when it was filed and when it closed, started
+/// or is expected to finish, and the agent on it, or the agent of its last recorded stage.
+fn span_lines(it: &Item, now: f64, stuck: Option<String>, run: Option<&Run>, stages: Option<&[crate::history::Seg]>) -> Vec<String> {
+    let t = it.t;
+    // Only the day a task was filed is recorded.
+    let filed = format!("Filed {}", fmt_daynum(it.filed.floor() as i64).0);
+    let mut lines = match it.kind {
+        _ if t.more.needs_host.is_some() => vec!["Needs a host session".to_string(), filed],
+        Kind::Done => vec!["Done".to_string(), format!("{filed} · closed {}", clock(it.end, now))],
+        Kind::Open => {
+            let started = run.and_then(|r| r.started);
+            let started = started.map(|at| format!(" · started {}, {} ago", clock(day_frac(at), now), fmt_dur(elapsed(at))));
+            vec![stuck.unwrap_or_else(|| "In progress".to_string()), format!("{filed}{}", started.unwrap_or_default())]
+        }
+        Kind::Blocked => {
+            let since = waits(t, now).1.map(|(at, _)| format!(" · waiting since {}", clock(at, now)));
+            let state = if t.needs_answer { "Needs your answer" } else { "Blocked" };
+            vec![state.to_string(), format!("{filed}{}", since.unwrap_or_default())]
+        }
+        Kind::Plan { held: true, .. } => vec!["Queued, waiting on a dependency".to_string(), filed],
+        Kind::Plan { order, .. } => {
+            let queued = fmt_dur(((now - it.filed).max(0.0) * 86_400.0) as u64);
+            let mut lines = vec![format!("Queued, number {} in line", order + 1), format!("{filed} · waiting {queued}")];
+            lines.extend(it.due.map(|due| format!("Expected done about {}", clock(due, now))));
+            lines
+        }
+    };
+    let agent = run
+        .map(|r| r.agent.clone())
+        .filter(|a| !a.is_empty())
+        .or_else(|| t.worker.as_ref().map(|who| who.split(" · ").next().unwrap_or("").to_string()).filter(|a| !a.is_empty()))
+        .or_else(|| stages?.iter().rev().find(|s| !s.agent.is_empty()).map(|s| s.agent.clone()));
+    lines.extend(agent.map(|a| format!("Agent {a}")));
+    lines
 }
 
 /// The ranges the timeline offers, as (label, days).
@@ -1455,4 +1531,70 @@ fn every_blocked_period_is_a_wait_and_counts_toward_the_share() {
     assert_eq!(hours(task("blocked-before-periods"), "2026-12-09T00:00:00Z"), 6.0);
     assert_eq!(waits(task("never-blocked"), now), (vec![], None));
     assert_eq!(hours(task("never-blocked"), "2026-12-09T00:00:00Z"), 0.0);
+}
+
+#[test]
+fn commit_marks_too_close_to_point_at_one_share_one_target_listing_each_commit() {
+    let at = SystemTime::now();
+    let c = |sha: &str| Shipped {
+        sha: sha.into(),
+        project: "p".into(),
+        at,
+        subject: sha.into(),
+        task: "t".into(),
+        files: 0,
+        added: 0,
+        removed: 0,
+        authored: at,
+        author: String::new(),
+        coauthors: Vec::new(),
+        top: Vec::new(),
+        release: None,
+        landed: None,
+        fork: None,
+    };
+    let (a, b, d, e) = (c("a"), c("b"), c("d"), c("e"));
+    // a's mark and b's ring overlap, and b's mark is 9 points from that: one run of a and b. d's
+    // mark alone, 10 points on, and e's ring and mark far apart: a run each.
+    let marks = [
+        (Some(100.), None, false, &a),
+        (Some(113.), Some(104.), false, &b),
+        (Some(123.), None, false, &d),
+        (Some(300.), Some(200.), false, &e),
+    ];
+    assert_eq!(stacks(&marks), vec![(100., 113., vec![0, 1]), (123., 123., vec![2]), (200., 200., vec![3]), (300., 300., vec![3])]);
+    assert!(stacks(&[]).is_empty());
+}
+
+#[test]
+fn every_bar_says_its_state_its_dates_and_its_agent() {
+    let (tasks, _) = crate::live::tasks_from(&serde_json::json!({"tasks":[
+        {"id":"2026-12-01-shipped","state":"done"},{"id":"2026-12-02-asks","state":"blocked"},{"id":"2026-12-03-next","state":"todo"}
+    ]}));
+    let p = Project { tasks: tasks.into(), ..Default::default() };
+    let now = day_of("2026-12-04").unwrap() as f64 + 0.5;
+    let item = |id: &str, kind: Kind, end: f64, due: Option<f64>| {
+        let t = p.tasks.iter().find(|t| t.id == id).unwrap();
+        Item { p: &p, t, filed: filed_of(t).unwrap(), begin: filed_of(t).unwrap(), end, due, kind }
+    };
+    let done = item("2026-12-01-shipped", Kind::Done, day_of("2026-12-02").unwrap() as f64 + 0.25, None);
+    let stage = crate::history::Seg {
+        phase: crate::history::Phase::Work,
+        stage: "work".into(),
+        begin: 0.0,
+        end: 0.0,
+        ok: true,
+        agent: "claude:fable".into(),
+        cost: 0.0,
+        tokens: 0,
+        sent_back: false,
+        task: None,
+    };
+    let says = span_lines(&done, now, None, None, Some(&[stage]));
+    assert_eq!(says, ["Done", "Filed Dec 1 · closed Dec 2 06:00", "Agent claude:fable"]);
+    let blocked = item("2026-12-02-asks", Kind::Blocked, now, None);
+    assert_eq!(span_lines(&blocked, now, None, None, None)[..1], ["Blocked"]);
+    let next = item("2026-12-03-next", Kind::Plan { order: 1, held: false, led: true }, now + 0.1, Some(now + 0.25));
+    let says = span_lines(&next, now, None, None, None);
+    assert_eq!(says, ["Queued, number 2 in line", "Filed Dec 3 · waiting 1d 3h", "Expected done about 18:00"]);
 }

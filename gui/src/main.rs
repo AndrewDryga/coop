@@ -949,6 +949,11 @@ fn main() {
                                 let mut world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
                                 demo::add_finished(&mut world, n.parse().unwrap_or(0))
                             }
+                            // "stacked=<n>": n more commits, minutes apart, on the newest task commit's task.
+                            ("stacked", n) => {
+                                let mut world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                                demo::stack_commits(&mut world, n.parse().unwrap_or(0))
+                            }
                             // "down=<px>": the timeline's rows scrolled down that far.
                             ("down", n) => {
                                 let down = px(-n.parse::<f32>().unwrap_or(0.));
@@ -3982,6 +3987,47 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     .await;
     snap(cx, "fork-commit-tip");
     let waits = commit_card(cx);
+    // Commits minutes apart on one task draw marks over each other: one target whose card lists each.
+    hold(cx, true);
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.shared().update(|w| demo::stack_commits(w, 2));
+        shell.stack_card.replace(None);
+        cx.notify();
+    });
+    send(cx, vec![]);
+    let stacked = |shell: &Shell| {
+        let marks = shell.timeline_marks.borrow();
+        marks.iter().find_map(|a| {
+            let x = a.1?;
+            let near = |b: &(usize, Option<f32>, Option<f32>, bool)| b.1.is_some_and(|y| (y - x).abs() < 10.);
+            marks.iter().any(|b| !std::ptr::eq(a, b) && b.0 == a.0 && near(b)).then_some((a.0, x))
+        })
+    };
+    let _ = window.update(cx, |shell, _, cx| {
+        if let Some((row, _)) = stacked(shell) {
+            shell.scroll("timeline").handle.set_offset(point(px(0.), px(-(row as f32 * 36. - 200.).max(0.))));
+        }
+        cx.notify();
+    });
+    let stack_at = point_until(
+        window,
+        cx,
+        "commit marks too close to point at one, and their card",
+        |shell| {
+            let (row, x) = stacked(shell)?;
+            in_view(shell, row, x)
+        },
+        |shell| shell.stack_card.borrow().is_some(),
+    )
+    .await;
+    snap(cx, "stacked-commits-tip");
+    let stack = window.update(cx, |shell, _, _| shell.stack_card.borrow().clone()).ok().flatten();
+    hold(cx, false);
+    check(
+        "commit marks too close to point at one share a tooltip that lists each commit",
+        stack.as_ref().is_some_and(|cards| cards.len() >= 3 && cards.iter().all(|c| !c.written.is_empty())),
+    );
+    if stack.is_none() { println!("      at {stack_at:?}"); }
     // The demo's two releases, hours apart, are two lines under one label in their project's header row.
     let _ = window.update(cx, |shell, _, cx| {
         shell.scroll("timeline").handle.set_offset(point(px(0.), px(0.)));

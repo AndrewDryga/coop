@@ -663,6 +663,10 @@ pub struct Shell {
     pub timeline_marks: RefCell<Vec<(usize, Option<f32>, Option<f32>, bool)>>,
     /// The card the last commit tooltip showed.
     pub commit_card: Rc<RefCell<Option<CommitCard>>>,
+    /// The cards the last tooltip over commit marks too close to tell apart showed.
+    pub stack_card: Rc<RefCell<Option<Vec<CommitCard>>>>,
+    /// The lines the last tooltip over a task's bar on the timeline showed.
+    pub span_card: Rc<RefCell<Option<Vec<String>>>>,
     /// Each release label on the timeline as last drawn: its project's header row, where its line
     /// is, and the newest tag with how many more it holds.
     pub timeline_releases: RefCell<Vec<(usize, f32, String, usize)>>,
@@ -1303,6 +1307,8 @@ impl Shell {
             timeline_starts: RefCell::new(HashMap::new()),
             timeline_marks: RefCell::new(Vec::new()),
             commit_card: Rc::new(RefCell::new(None)),
+            stack_card: Rc::new(RefCell::new(None)),
+            span_card: Rc::new(RefCell::new(None)),
             timeline_releases: RefCell::new(Vec::new()),
             release_card: Rc::new(RefCell::new(None)),
             timeline_box: Rc::new(Cell::new(Bounds::default())),
@@ -13143,10 +13149,13 @@ pub fn notice(tone: Tone, title: impl Into<SharedString>, detail: impl Into<Shar
 
 struct Tip(SharedString);
 
+/// How wide a tooltip can be.
+const TIP: f32 = 340.;
+
 /// The raised card every tooltip is drawn on.
 fn tip_frame() -> Div {
     div()
-        .max_w(px(340.))
+        .max_w(px(TIP))
         .px(px(10.))
         .py(px(7.))
         .rounded(px(8.))
@@ -13167,8 +13176,9 @@ fn tip_frame() -> Div {
 }
 
 impl Render for Tip {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        tip_frame().child(self.0.clone())
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let wide = wraps(window, &self.0, FontWeight::NORMAL, TIP - 22.);
+        tip_frame().when(wide, |d| d.w(px(TIP))).child(self.0.clone())
     }
 }
 
@@ -13178,14 +13188,30 @@ pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> A
     move |_, cx| cx.new(|_| Tip(text.clone())).into()
 }
 
+/// Whether `text` at a tooltip's size, in `weight`, is wider than `room`. GPUI lays a tooltip out at
+/// its smallest size, where a text measures as one line however long, then paints it wrapped at the
+/// card's width: the wrapped rows painted over what came after. A tooltip whose text wraps is given
+/// its width, so the text is measured at that width.
+fn wraps(window: &mut Window, text: &SharedString, weight: FontWeight, room: f32) -> bool {
+    let font = gpui::Font { weight, ..gpui::font(SANS) };
+    let run = gpui::TextRun { len: text.len(), font, color: theme::text(), background_color: None, underline: None, strikethrough: None };
+    window.text_system().shape_line(text.clone(), px(12.5), &[run], None).width > px(room)
+}
+
+/// How wide a commit's tooltip can be, and the room for text inside its padding and border.
+const COMMIT_TIP: f32 = 380.;
+const COMMIT_TIP_ROOM: f32 = COMMIT_TIP - 22.;
+
 struct CommitTip(SharedString, CommitCard);
 
 impl Render for CommitTip {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let CommitTip(subject, card) = self;
         let line = |text: String| div().text_color(theme::muted()).child(text);
+        let wide = wraps(window, subject, FontWeight::NORMAL, COMMIT_TIP_ROOM);
         tip_frame()
-            .max_w(px(380.))
+            .max_w(px(COMMIT_TIP))
+            .when(wide, |d| d.w(px(COMMIT_TIP)))
             .flex()
             .flex_col()
             .gap(px(2.))
@@ -13215,6 +13241,52 @@ pub fn commit_tip(c: &Shipped, seen: Rc<RefCell<Option<CommitCard>>>) -> impl Fn
         let card = c.card();
         *seen.borrow_mut() = Some(card.clone());
         cx.new(|_| CommitTip(subject.clone(), card)).into()
+    }
+}
+
+/// The most commits a tooltip for marks too close to tell apart lists.
+const STACK_LISTED: usize = 8;
+
+struct CommitsTip(Vec<(SharedString, CommitCard)>);
+
+impl Render for CommitsTip {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let wide = self.0.iter().take(STACK_LISTED).any(|(subject, _)| wraps(window, subject, FontWeight::MEDIUM, COMMIT_TIP_ROOM));
+        let line = |text: String| div().text_color(theme::muted()).child(text);
+        let more = self.0.len().saturating_sub(STACK_LISTED);
+        tip_frame()
+            .max_w(px(COMMIT_TIP))
+            .when(wide, |d| d.w(px(COMMIT_TIP)))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(line(format!("{} commits", self.0.len())))
+            .children(self.0.iter().take(STACK_LISTED).map(|(subject, card)| {
+                let facts: Vec<&str> = [Some(card.written.as_str()), card.files.as_deref()].into_iter().flatten().collect();
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(div().font_weight(FontWeight::MEDIUM).child(subject.clone()))
+                    .child(line(facts.join(" · ")))
+                    .when(!card.shipped.is_empty(), |d| d.child(line(card.shipped.join(" · "))))
+            }))
+            .when(more > 0, |d| d.child(line(format!("and {more} more"))))
+    }
+}
+
+/// What to pass to `.tooltip(..)` for commit marks drawn too close to point at one: each commit's
+/// subject over when it was written, what it changed and where it went, newest first. `seen` keeps
+/// the cards for the window's self-test.
+pub fn commits_tip(
+    commits: &[&Shipped],
+    seen: Rc<RefCell<Option<Vec<CommitCard>>>>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let mut commits: Vec<Shipped> = commits.iter().map(|c| (*c).clone()).collect();
+    commits.sort_by_key(|c| std::cmp::Reverse(c.at));
+    move |_, cx| {
+        let cards: Vec<(SharedString, CommitCard)> = commits.iter().map(|c| (SharedString::from(c.subject.clone()), c.card())).collect();
+        *seen.borrow_mut() = Some(cards.iter().map(|c| c.1.clone()).collect());
+        cx.new(|_| CommitsTip(cards)).into()
     }
 }
 
