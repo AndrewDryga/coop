@@ -292,7 +292,7 @@ pub enum Mode {
 
 type AgentQuestion = ((usize, usize, usize), String, Vec<String>);
 type Drafts = HashMap<String, (String, Vec<(String, String)>)>;
-type MentionTargets = HashMap<String, Rc<Vec<(String, String, bool)>>>;
+type MentionTargets = HashMap<String, Rc<crate::markdown::LinkNames>>;
 type Readers = HashMap<(usize, usize, usize), (gpui::Entity<crate::input::TextInput>, usize)>;
 
 /// The first part of a reader's key for the documents of the open task. A conversation's
@@ -300,7 +300,18 @@ type Readers = HashMap<(usize, usize, usize), (gpui::Entity<crate::input::TextIn
 pub const DOC_READERS: usize = usize::MAX - 1;
 /// How many files the lines notes show are kept from: those shown last.
 const SNIPPET_FILES: usize = 8;
-type ParsedMessages = HashMap<(usize, usize), (usize, Rc<Vec<crate::markdown::Block>>)>;
+type ParsedMessages = HashMap<(usize, usize), ParsedMessage>;
+
+/// A message's markdown, parsed once for each version and folder, and linked again without
+/// parsing when the names it can link change: `names` is the generation of `Shell::names` and
+/// the list picked from it.
+struct ParsedMessage {
+    version: u64,
+    dir: String,
+    plain: Rc<Vec<crate::markdown::Block>>,
+    names: (u64, usize),
+    linked: Rc<Vec<crate::markdown::Block>>,
+}
 type Snippet = (Vec<(u32, String, bool)>, Option<usize>);
 /// Each added or unchanged line of a diff, by its file and its number in the new file: its
 /// row, and the first row after its file's header.
@@ -6065,44 +6076,27 @@ impl Shell {
         rich
     }
 
-    /// A message's markdown as blocks, parsed again when `version` (as `Thread::version`) moves.
+    /// A message's markdown as blocks, parsed again when `version` (as `Thread::version`) moves,
+    /// and linked again when the names of the project's tasks, forks and commits change.
     pub fn blocks(&self, key: (usize, usize), version: u64, text: &str, dir: &str) -> Rc<Vec<crate::markdown::Block>> {
+        // The project's tasks and forks open from their names; a fork's name only as code.
+        let (names, generation) = {
+            let names = self.names.borrow();
+            (names.1.get(dir).or_else(|| self.task.as_ref().and_then(|t| names.1.get(&t.0))).cloned(), names.0)
+        };
+        let mark = (generation, names.as_ref().map_or(0, |n| Rc::as_ptr(n) as usize));
         let mut parsed = self.parsed.borrow_mut();
-        let signature = version as usize;
-        match parsed.get(&key) {
-            Some((saved, blocks)) if *saved == signature => blocks.clone(),
+        let plain = match parsed.get(&key) {
+            Some(m) if m.version == version && m.dir == dir && m.names == mark => return m.linked.clone(),
+            Some(m) if m.version == version && m.dir == dir => m.plain.clone(),
             _ => {
                 let base = (!dir.is_empty() && self.mode != Mode::Demo).then(|| std::path::Path::new(dir));
-                let mut blocks = crate::markdown::parse(text, base);
-                // The project's tasks and forks open from their names; a fork's name only as code.
-                let names = {
-                    let names = self.names.borrow();
-                    names.1.get(dir).or_else(|| self.task.as_ref().and_then(|t| names.1.get(&t.0))).cloned().unwrap_or_default()
-                };
-                crate::markdown::link_names(&mut blocks, &names);
-                // A commit link carries the project it is in.
-                let placed = |rich: &mut crate::markdown::Rich| {
-                    for (_, target) in rich.links.iter_mut().filter(|l| l.1.starts_with("commit:")) {
-                        *target = format!("commit:{dir}\t{}", &target[7..]);
-                    }
-                };
-                for block in &mut blocks {
-                    match block {
-                        crate::markdown::Block::Text(rich)
-                        | crate::markdown::Block::Heading(_, rich)
-                        | crate::markdown::Block::Quote(rich) => placed(rich),
-                        crate::markdown::Block::Checks(items) => items.iter_mut().for_each(|(_, rich)| placed(rich)),
-                        crate::markdown::Block::Table { head, rows, .. } => {
-                            head.iter_mut().chain(rows.iter_mut().flatten()).for_each(placed)
-                        }
-                        _ => {}
-                    }
-                }
-                let blocks = Rc::new(blocks);
-                parsed.insert(key, (signature, blocks.clone()));
-                blocks
+                Rc::new(crate::markdown::parse(text, base))
             }
-        }
+        };
+        let linked = Rc::new(link_message(&plain, &names.unwrap_or_default(), dir));
+        parsed.insert(key, ParsedMessage { version, dir: dir.to_string(), plain, names: mark, linked: linked.clone() });
+        linked
     }
 
     /// Opens what a link in a message names: a web address or a page of the project in the
@@ -6302,20 +6296,19 @@ impl Shell {
         names.0 = hash.finish();
         names.1.clear();
         for p in &w.projects {
-            let targets = Rc::new(
-                p.tasks
-                    .iter()
-                    .chain(p.backlog.iter())
-                    .map(|t| (t.id.clone(), format!("task:{}\t{}", p.name, t.id), false))
-                    .chain(p.forks.iter().map(|f| (f.name.clone(), format!("fork:{}\t{}", p.name, f.name), true)))
-                    .chain(digit_ids(w, p))
-                    .collect(),
-            );
+            let targets: Vec<(String, String, bool)> = p
+                .tasks
+                .iter()
+                .chain(p.backlog.iter())
+                .map(|t| (t.id.clone(), format!("task:{}\t{}", p.name, t.id), false))
+                .chain(p.forks.iter().map(|f| (f.name.clone(), format!("fork:{}\t{}", p.name, f.name), true)))
+                .chain(digit_ids(w, p))
+                .collect();
+            let targets = Rc::new(crate::markdown::LinkNames::new(&targets));
             names.1.insert(p.path.clone(), Rc::clone(&targets));
             names.1.insert(p.name.clone(), targets);
         }
-        // What was cut into blocks before the names were known is cut again, and shown again.
-        self.parsed.borrow_mut().clear();
+        // What was linked before the names were known is linked again by `blocks`, and shown again.
         self.readers.borrow_mut().values_mut().for_each(|(_, shown)| *shown = usize::MAX);
     }
 
@@ -12569,6 +12562,28 @@ fn thumbnail(path: &str) -> Option<std::path::PathBuf> {
         }
     }
     out.is_file().then_some(out)
+}
+
+/// A parsed message with the names it can open made into links, and each commit link
+/// carrying the project it is in.
+fn link_message(plain: &[crate::markdown::Block], names: &crate::markdown::LinkNames, dir: &str) -> Vec<crate::markdown::Block> {
+    use crate::markdown::Block;
+    let mut blocks = plain.to_vec();
+    crate::markdown::link_names(&mut blocks, names);
+    let placed = |rich: &mut crate::markdown::Rich| {
+        for (_, target) in rich.links.iter_mut().filter(|l| l.1.starts_with("commit:")) {
+            *target = format!("commit:{dir}\t{}", &target[7..]);
+        }
+    };
+    for block in &mut blocks {
+        match block {
+            Block::Text(rich) | Block::Heading(_, rich) | Block::Quote(rich) => placed(rich),
+            Block::Checks(items) => items.iter_mut().for_each(|(_, rich)| placed(rich)),
+            Block::Table { head, rows, .. } => head.iter_mut().chain(rows.iter_mut().flatten()).for_each(placed),
+            _ => {}
+        }
+    }
+    blocks
 }
 
 /// Whether a change in the open conversation reads its task's files again now. Every streamed chunk

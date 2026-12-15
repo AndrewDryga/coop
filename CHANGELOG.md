@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Long conversations stay smooth as projects change.** A new task, fork or commit no longer makes the desktop app parse every shown message again, and task and commit names are linked in one pass.
 - **Big projects stay responsive.** Task cards, the Timeline and queued investigations look up closing commits and backlog ideas from an index instead of scanning every task and commit.
 - **Tasks with many artifacts and screenshots open faster.** File sizes are read once with the task, and the Compare picker shows thumbnails instead of full-size pictures once they are ready.
 - **Charts cost less per frame.** Overview, Boxes and Network add up only the points they draw.

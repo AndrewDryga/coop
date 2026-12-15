@@ -361,6 +361,12 @@ Opening the task reads it back through `kept_thread`, and `talks_let_go` keeps t
 conversation mark. The same pass drops readers, parsed and mentioned text, rows, heights and
 open steps of every conversation no map holds; a note's readers are keyed by its thread for that.
 `snippets` keeps the lines of the last eight files notes showed.
+`Shell::blocks` keeps each message parsed once per version and folder (`ParsedMessage`), and links
+it again, without parsing, when the generation of `Shell::names` or the list picked from it
+changes. `markdown::LinkNames` looks each word up once, keeping per name the first entry that
+counts anywhere and the first that counts only as code. A parse looks at each path on disk once,
+and a message keeps the file links of its parse: a path that becomes a file later links only when
+that message changes.
 
 The Tasks board filters and sorts once per change: `views::tasks::board_for` keeps a `Board` in
 `Shell::board` while each project's `TaskList` is the same snapshot (`TaskList::same`, an `Arc`
@@ -491,3 +497,4 @@ has `flex_1`, so its own width does not feed back into the measurement.
 - 2026-12-14 — the timeline windows its rows and records marks and release labels for all of them first.
 - 2026-12-14 — artifacts read with their size and change time; thumbnails keyed by change time and used by the Compare picker; picture sizes read when shown.
 - 2026-12-14 — `WorldIndex`: per-revision lookups of a task's closing commit and an idea by folder.
+- 2026-12-14 — messages linked again without parsing when names change; one-pass `LinkNames`.

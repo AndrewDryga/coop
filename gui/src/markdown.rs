@@ -185,30 +185,72 @@ pub fn review_line(line: &str) -> Option<ReviewLine> {
     (!text.trim().is_empty()).then(|| ReviewLine { id, kind, commit, place: String::new(), text: text.trim().to_string() })
 }
 
-/// Makes the names of things the window can open into links: each name with what it opens,
-/// and whether it counts only when written as code. A commit's id written as code links too,
-/// to `commit:<id>`.
-pub fn link_names(blocks: &mut [Block], names: &[(String, String, bool)]) {
-    let part_of_name = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '/' | '.');
-    let mut mark = |rich: &mut Rich| {
-        for (name, target, code_only) in names.iter().filter(|n| n.0.len() >= 3) {
-            let mut from = 0;
-            while let Some(found) = rich.text[from..].find(name.as_str()) {
-                let (start, end) = (from + found, from + found + name.len());
-                from = end;
-                // A full stop that ends the sentence is not part of the name; one inside a file name is.
-                let mut after = rich.text[end..].chars();
-                let ends = match after.next() {
-                    Some('.') => !after.next().is_some_and(|c| c.is_alphanumeric()),
-                    Some(c) => !part_of_name(c),
-                    None => true,
-                };
-                let alone = !rich.text[..start].chars().next_back().is_some_and(part_of_name) && ends;
-                let as_code = rich.spans.iter().any(|(r, kind)| kind & MONO != 0 && r.start <= start && end <= r.end);
-                if alone && (as_code || !code_only) {
-                    rich.link(start..end, target);
-                }
+/// The names of things the window can open, ready to look up: each with what it opens, and
+/// whether it counts only when written as code. Built once per change of names, so linking a
+/// message is one pass over its words, not one search per name.
+#[derive(Default, Debug)]
+pub struct LinkNames {
+    /// By name: the first entry that counts anywhere and the first that counts only as code,
+    /// each with its place in the list given (the first place wins words two names share) and
+    /// what it opens. Code-only text falls through to a later plain entry, as a search per name did.
+    by_name: std::collections::HashMap<String, [Option<(usize, String)>; 2]>,
+}
+
+impl LinkNames {
+    pub fn new(names: &[(String, String, bool)]) -> LinkNames {
+        let mut by_name: std::collections::HashMap<String, [Option<(usize, String)>; 2]> = Default::default();
+        // A name is written as one word of `part_of_name` letters; others could never match.
+        let words = names.iter().enumerate().filter(|(_, n)| n.0.len() >= 3 && n.0.chars().all(part_of_name));
+        for (at, (name, target, code_only)) in words {
+            by_name.entry(name.clone()).or_default()[usize::from(*code_only)].get_or_insert((at, target.clone()));
+        }
+        LinkNames { by_name }
+    }
+}
+
+/// The letters a name is made of: a word with these around it is a longer name, not this one.
+fn part_of_name(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '-' | '_' | '/' | '.')
+}
+
+/// Makes the names of things the window can open into links. A commit's id written as code
+/// links too, to `commit:<id>`.
+pub fn link_names(blocks: &mut [Block], names: &LinkNames) {
+    let mark = |rich: &mut Rich| {
+        // Each run of name letters is one word. The name is the whole word, or the word up to a
+        // full stop that ends the sentence; one inside a file name is part of the word.
+        let mut found: Vec<(Range<usize>, &String)> = Vec::new();
+        let text = rich.text.as_str();
+        let mut at = 0;
+        while at < text.len() {
+            let Some(start) = text[at..].find(part_of_name).map(|i| at + i) else { break };
+            let end = text[start..].find(|c: char| !part_of_name(c)).map_or(text.len(), |i| start + i);
+            at = end;
+            let word = &text[start..end];
+            let ends = |len: usize| match word[len..].chars().next() {
+                None => true,
+                Some('.') => !word[len + 1..].chars().next().is_some_and(char::is_alphanumeric),
+                Some(_) => false,
+            };
+            let as_code = |len: usize| rich.spans.iter().any(|(r, kind)| kind & MONO != 0 && r.start <= start && start + len <= r.end);
+            let best = word
+                .char_indices()
+                .map(|(i, _)| i)
+                .skip(1)
+                .chain([word.len()])
+                .filter(|len| ends(*len))
+                .filter_map(|len| names.by_name.get(&word[..len]).map(|n| (len, n)))
+                .flat_map(|(len, [plain, code])| {
+                    let code = code.as_ref().filter(|_| as_code(len));
+                    [plain.as_ref(), code].into_iter().flatten().map(move |n| (len, n))
+                })
+                .min_by_key(|(_, (place, _))| *place);
+            if let Some((len, (_, target))) = best {
+                found.push((start..start + len, target));
             }
+        }
+        for (range, target) in found {
+            rich.link(range, target);
         }
         let ids: Vec<Range<usize>> =
             rich.spans.iter().filter(|(r, kind)| kind & MONO != 0 && is_commit(&rich.text[r.clone()])).map(|(r, _)| r.clone()).collect();
@@ -221,7 +263,7 @@ pub fn link_names(blocks: &mut [Block], names: &[(String, String, bool)]) {
         match block {
             Block::Text(rich) | Block::Heading(_, rich) | Block::Quote(rich) => mark(rich),
             Block::Checks(items) => items.iter_mut().for_each(|(_, rich)| mark(rich)),
-            Block::Table { head, rows, .. } => head.iter_mut().chain(rows.iter_mut().flatten()).for_each(&mut mark),
+            Block::Table { head, rows, .. } => head.iter_mut().chain(rows.iter_mut().flatten()).for_each(&mark),
             _ => {}
         }
     }
@@ -391,9 +433,44 @@ pub fn code_spans(lang: &str, body: &str) -> Vec<(Range<usize>, u16)> {
     spans
 }
 
+thread_local! {
+    /// Whether each path is a file, for the parse running: a message names a file many times, and
+    /// each look is a disk read on the window's thread. Emptied when the parse ends, so a file
+    /// made later is seen by the next parse.
+    static FILES: std::cell::RefCell<Option<std::collections::HashMap<std::path::PathBuf, bool>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn is_file(path: &Path) -> bool {
+    if let Some(known) = FILES.with_borrow(|seen| seen.as_ref().and_then(|seen| seen.get(path).copied())) {
+        return known;
+    }
+    let found = path.is_file();
+    FILES.with_borrow_mut(|seen| {
+        if let Some(seen) = seen {
+            seen.insert(path.to_path_buf(), found);
+        }
+    });
+    found
+}
+
 /// Cuts markdown into blocks. `base` is the project folder: a path that names a file in it
 /// becomes a link to that file.
 pub fn parse(text: &str, base: Option<&Path>) -> Vec<Block> {
+    /// Ends the outermost parse's record of files, also when the parse panics.
+    struct Forget;
+    impl Drop for Forget {
+        fn drop(&mut self) {
+            FILES.with_borrow_mut(|seen| *seen = None);
+        }
+    }
+    let _outer = FILES
+        .with_borrow_mut(|seen| seen.is_none() && seen.replace(std::collections::HashMap::new()).is_none())
+        .then_some(Forget);
+    parse_blocks(text, base)
+}
+
+fn parse_blocks(text: &str, base: Option<&Path>) -> Vec<Block> {
     let lines: Vec<&str> = text.lines().collect();
     let mut blocks: Vec<Block> = Vec::new();
     let mut run = Rich::default();
@@ -668,14 +745,14 @@ pub fn local(path: &str, base: Option<&Path>) -> Option<String> {
     }
     let found = if path.starts_with('/') {
         let whole = Path::new(path);
-        if whole.is_file() {
+        if is_file(whole) {
             Some(whole.to_path_buf())
         } else {
             let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
-            base.and_then(|base| (1..parts.len()).map(|from| base.join(parts[from..].join("/"))).find(|p| p.is_file()))
+            base.and_then(|base| (1..parts.len()).map(|from| base.join(parts[from..].join("/"))).find(|p| is_file(p)))
         }
     } else {
-        base.map(|base| base.join(path.trim_start_matches("./"))).filter(|p| p.is_file())
+        base.map(|base| base.join(path.trim_start_matches("./"))).filter(|p| is_file(p))
     };
     found.and_then(|p| p.to_str().map(str::to_string))
 }
@@ -1021,7 +1098,7 @@ fn file_ref(text: &str, base: Option<&Path>) -> Option<String> {
     if !named || !plain || path.starts_with('/') || path.split('/').any(|p| p == ".." || p.is_empty()) {
         return None;
     }
-    base.join(path).to_str().filter(|_| base.join(path).is_file()).map(|file| format!("file:{file}:{}", line.flatten().unwrap_or(1)))
+    base.join(path).to_str().filter(|_| is_file(&base.join(path))).map(|file| format!("file:{file}:{}", line.flatten().unwrap_or(1)))
 }
 
 /// Checks the parser against writing an agent sends. Returns what failed.
@@ -1159,7 +1236,8 @@ pub fn selftest() -> Vec<String> {
         "Task 2026-12-11-test-task is done in `1a804a79` on `atlas`, not atlas-api or xatlas, see [atlas](https://example.com).\n\n```actions\nrun 2026-12-11-test-task\ntask Fix the flaky check\nrm -rf /\n```",
         None,
     );
-    link_names(&mut b, &[("2026-12-11-test-task".into(), "task:t".into(), false), ("atlas".into(), "fork:f".into(), true)]);
+    let names = [("2026-12-11-test-task".into(), "task:t".into(), false), ("atlas".into(), "fork:f".into(), true)];
+    link_names(&mut b, &LinkNames::new(&names));
     let targets: Vec<&str> = match b.first() {
         Some(Block::Text(r)) => r.links.iter().map(|l| l.1.as_str()).collect(),
         _ => Vec::new(),
@@ -1170,7 +1248,7 @@ pub fn selftest() -> Vec<String> {
         matches!(b.first(), Some(Block::Text(r)) if r.spans.windows(2).all(|w| w[0].0.end <= w[1].0.start)),
     );
     let mut dotted = parse("It is in the fork `atlas`. See notes.md too.", None);
-    link_names(&mut dotted, &[("atlas".into(), "fork:f".into(), true), ("notes".into(), "task:n".into(), false)]);
+    link_names(&mut dotted, &LinkNames::new(&[("atlas".into(), "fork:f".into(), true), ("notes".into(), "task:n".into(), false)]));
     expect(
         "a name before a full stop is a link, one inside a file name is not",
         matches!(dotted.first(), Some(Block::Text(r)) if r.links.len() == 1 && r.links[0].1 == "fork:f"),
@@ -1258,4 +1336,143 @@ fn a_mention_inside_a_file_target_is_not_a_second_tag() {
     let message = mentions("[@a]([@b](c)) tail", None);
     assert!(message.text.ends_with(" tail"));
     assert_eq!(message.spans.len(), 3);
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+
+    /// The linking it replaced: one search per name over each text.
+    fn link_by_search(blocks: &mut [Block], names: &[(String, String, bool)]) {
+        let mut mark = |rich: &mut Rich| {
+            for (name, target, code_only) in names.iter().filter(|n| n.0.len() >= 3) {
+                let mut from = 0;
+                while let Some(found) = rich.text[from..].find(name.as_str()) {
+                    let (start, end) = (from + found, from + found + name.len());
+                    from = end;
+                    let mut after = rich.text[end..].chars();
+                    let ends = match after.next() {
+                        Some('.') => !after.next().is_some_and(|c| c.is_alphanumeric()),
+                        Some(c) => !part_of_name(c),
+                        None => true,
+                    };
+                    let alone = !rich.text[..start].chars().next_back().is_some_and(part_of_name) && ends;
+                    let as_code = rich.spans.iter().any(|(r, kind)| kind & MONO != 0 && r.start <= start && end <= r.end);
+                    if alone && (as_code || !code_only) {
+                        rich.link(start..end, target);
+                    }
+                }
+            }
+            let ids: Vec<Range<usize>> = rich
+                .spans
+                .iter()
+                .filter(|(r, kind)| kind & MONO != 0 && is_commit(&rich.text[r.clone()]))
+                .map(|(r, _)| r.clone())
+                .collect();
+            for range in ids {
+                let target = format!("commit:{}", &rich.text[range.clone()]);
+                rich.link(range, &target);
+            }
+        };
+        for block in blocks {
+            match block {
+                Block::Text(rich) | Block::Heading(_, rich) | Block::Quote(rich) => mark(rich),
+                Block::Checks(items) => items.iter_mut().for_each(|(_, rich)| mark(rich)),
+                Block::Table { head, rows, .. } => head.iter_mut().chain(rows.iter_mut().flatten()).for_each(&mut mark),
+                _ => {}
+            }
+        }
+    }
+
+    /// 300 tasks, 30 forks named only as code, and commit ids, with names inside longer names.
+    fn names() -> Vec<(String, String, bool)> {
+        let mut names: Vec<(String, String, bool)> =
+            (0..300).map(|n| (format!("2026-12-{:02}-task-{n}", n % 28 + 1), format!("task:{n}"), false)).collect();
+        names.extend((0..30).map(|n| (format!("fork{n}"), format!("fork:{n}"), true)));
+        names.extend((0..30).map(|n| (format!("{n:07}"), format!("commit:{n}"), false)));
+        names.push(("2026-12-02-task-1".into(), "task:again".into(), false));
+        names.push(("notes.md".into(), "task:notes".into(), false));
+        names.push(("notes".into(), "task:n".into(), false));
+        names
+    }
+
+    #[test]
+    fn a_name_only_as_code_leaves_plain_text_to_a_later_name() {
+        // Either order: a fork's name only as code, a task with the same name anywhere.
+        let fork = ("atlas".to_string(), "fork:f".to_string(), true);
+        let task = ("atlas".to_string(), "task:a".to_string(), false);
+        for names in [vec![fork.clone(), task.clone()], vec![task.clone(), fork.clone()], vec![fork.clone(), fork.clone(), task.clone()]] {
+            let plain = parse("See atlas and `atlas`.", None);
+            let mut searched = plain.clone();
+            link_by_search(&mut searched, &names);
+            let mut passed = plain.clone();
+            link_names(&mut passed, &LinkNames::new(&names));
+            assert_eq!(passed, searched);
+        }
+        let mut b = parse("See atlas and `atlas`.", None);
+        link_names(&mut b, &LinkNames::new(&[fork, task]));
+        let targets: Vec<&str> = match b.first() {
+            Some(Block::Text(r)) => r.links.iter().map(|l| l.1.as_str()).collect(),
+            _ => Vec::new(),
+        };
+        assert_eq!(targets, ["task:a", "fork:f"]);
+    }
+
+    fn message() -> String {
+        let mut text = String::new();
+        for n in 0..300 {
+            let (day, fork) = (n % 28 + 1, n % 30);
+            text.push_str(&format!(
+                "Task 2026-12-{day:02}-task-{n} is done in `fork{fork}`, not fork{fork} or xfork{fork}, see notes.md and notes. \
+                 Also 2026-12-{day:02}-task-{n}.md, 2026-12-{day:02}-task-{n}.. and {:07}, `abc1234`.\n\n\
+                 - [ ] `2026-12-02-task-1`/fork3 and _fork4_ ok.\n\n| a | b |\n|--|--|\n| fork5 | `fork6` |\n\n",
+                n % 40
+            ));
+        }
+        text
+    }
+
+    #[test]
+    fn one_pass_links_what_a_search_per_name_linked() {
+        let names = names();
+        let plain = parse(&message(), None);
+        let mut searched = plain.clone();
+        link_by_search(&mut searched, &names);
+        let mut passed = plain.clone();
+        link_names(&mut passed, &LinkNames::new(&names));
+        assert!(searched.iter().any(|b| matches!(b, Block::Text(r) if r.links.len() > 3)));
+        assert_eq!(passed, searched);
+    }
+
+    #[test]
+    #[ignore = "a measurement: cargo test link_cost -- --ignored --nocapture"]
+    fn link_cost() {
+        let names = names();
+        let plain = parse(&message(), None);
+        let start = std::time::Instant::now();
+        link_by_search(&mut plain.clone(), &names);
+        let searched = start.elapsed();
+        let index = LinkNames::new(&names);
+        let start = std::time::Instant::now();
+        link_names(&mut plain.clone(), &index);
+        let (count, bytes, passed) = (names.len(), message().len(), start.elapsed());
+        println!("{count} names over {bytes} bytes: a search per name {searched:?}, one pass {passed:?}");
+    }
+
+    #[test]
+    fn a_file_made_after_a_parse_links_in_the_next() {
+        let dir = std::env::temp_dir().join(format!("coop-gui-files-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let text = "See src/new.rs and src/new.rs:4.";
+        let links = |b: &[Block]| match b.first() {
+            Some(Block::Text(r)) => r.links.len(),
+            _ => 0,
+        };
+        assert_eq!(links(&parse(text, Some(&dir))), 0);
+        std::fs::write(dir.join("src/new.rs"), "fn main() {}\n").unwrap();
+        assert_eq!(links(&parse(text, Some(&dir))), 2);
+        // Nothing is kept between parses.
+        assert!(FILES.with_borrow(|seen| seen.is_none()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

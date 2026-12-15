@@ -4979,6 +4979,18 @@ fn styled(rich: &crate::markdown::Rich) -> gpui::StyledText {
     gpui::StyledText::new(rich.text.clone()).with_highlights(marks.collect::<Vec<_>>())
 }
 
+/// Each column's share of a table's width: its longest cell in characters, within bounds. One
+/// pass over the cells, not one per drawn cell.
+fn column_weights(head: &[crate::markdown::Rich], rows: &[Vec<crate::markdown::Rich>]) -> Vec<f32> {
+    let mut longest = vec![0usize; head.len().max(1)];
+    for cells in std::iter::once(head).chain(rows.iter().map(Vec::as_slice)) {
+        for (c, cell) in cells.iter().enumerate().take(longest.len()) {
+            longest[c] = longest[c].max(cell.text.chars().count());
+        }
+    }
+    longest.into_iter().map(|n| n.clamp(5, 34) as f32).collect()
+}
+
 /// A table as a grid. Each column gets room by its longest cell, within bounds, so one long
 /// cell does not starve the rest.
 fn table_view(
@@ -4989,16 +5001,9 @@ fn table_view(
 ) -> Div {
     use crate::markdown::Rich;
     let cols = head.len().max(1);
-    let weight = |c: usize| {
-        std::iter::once(head.get(c))
-            .chain(rows.iter().map(move |r| r.get(c)))
-            .flatten()
-            .map(|r| r.text.chars().count())
-            .max()
-            .unwrap_or(0)
-            .clamp(5, 34) as f32
-    };
-    let total: f32 = (0..cols).map(weight).sum();
+    let weights = column_weights(head, rows);
+    let weight = |c: usize| weights[c];
+    let total: f32 = weights.iter().sum();
     let mut row = |cells: &[Rich], top: bool, at: usize| {
         let mut line = div()
             .flex()
@@ -6751,4 +6756,27 @@ pub fn fork_ask(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful
             .justify_center()
             .child(card),
     )
+}
+
+#[cfg(test)]
+mod table_tests {
+    use super::column_weights;
+    use crate::markdown::Rich;
+
+    #[test]
+    fn column_weights_are_each_columns_longest_cell_within_bounds() {
+        // 200 rows of 6 columns, some short of cells, one cell long.
+        let head: Vec<Rich> = (0..6).map(|c| Rich::plain(&format!("Head {c}"))).collect();
+        let rows: Vec<Vec<Rich>> =
+            (0..200).map(|r| (0..(r % 6 + 1)).map(|c| Rich::plain(&"x".repeat((r * 7 + c * 3) % 20))).collect()).collect();
+        let mut rows = rows;
+        rows[50][0] = Rich::plain(&"long ".repeat(30));
+        // The scan it replaced: every row again for each column.
+        let scan = |c: usize| {
+            let cells = std::iter::once(head.get(c)).chain(rows.iter().map(|r| r.get(c))).flatten();
+            cells.map(|r| r.text.chars().count()).max().unwrap_or(0).clamp(5, 34) as f32
+        };
+        assert_eq!(column_weights(&head, &rows), (0..6).map(scan).collect::<Vec<_>>());
+        assert_eq!(column_weights(&[], &[]), [5.0]);
+    }
 }
