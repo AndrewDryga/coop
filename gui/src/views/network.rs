@@ -744,8 +744,8 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     let (map, map_h) = diagram(shell, w, &sources, &hosts, cx);
     // For one project, coop's own sentence about what a new run can reach.
     let policy = shell.scope.project.as_ref().and_then(|name| w.project(name)).and_then(|p| p.policy.as_ref());
-    // A waiting request has its own panel; any other line that needs the person shows in amber here.
-    let attention = policy.is_some_and(|p| !p.attention.is_empty() && p.pending.is_none());
+    // A waiting request and services with no rules have their own panel; any other line that needs the person shows in amber here.
+    let attention = policy.is_some_and(|p| !p.attention.is_empty() && p.pending.is_none() && !p.services_need_rules);
     let about = match policy {
         // coop's summary would describe the access that waits, which no run has yet.
         Some(p) if p.pending.is_some() => String::new(),
@@ -777,37 +777,13 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .flex_col()
         .child(panel_head(
             "What each session reaches",
-            match (policy.and_then(|p| p.pending.as_ref()), shell.scope.project.clone()) {
-                // A waiting request is not here: the panel under the counters names it.
-                // Services with no rules: the button opens coop's offer to add them.
-                (None, Some(project)) if policy.is_some_and(|p| p.services_need_rules) => action("add-service-rules")
-                    .h(px(26.))
-                    .px(px(10.))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(7.))
-                    .rounded(px(13.))
-                    .bg(alpha(theme::warning(), 0.12))
-                    .border_1()
-                    .border_color(alpha(theme::warning(), 0.35))
-                    .hover(|s| s.bg(alpha(theme::warning(), 0.2)))
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme::warning())
-                    .child(icon("lock", 13., theme::warning()))
-                    .child("Services need network rules")
-                    .child(icon("right", 13., theme::warning()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&project, cx)))
-                    .into_any_element(),
-                _ => div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(12.5))
-                    .text_color(if attention { theme::warning() } else { theme::muted() })
-                    .child(about)
-                    .into_any_element(),
-            },
+            // A waiting request, or services with no rules, is not here: the panel under the counters names it.
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.5))
+                .text_color(if attention { theme::warning() } else { theme::muted() })
+                .child(about),
         ))
         .child(div().px(px(4.)).pb(px(8.)).child(map))
         .child(legend);
@@ -880,10 +856,17 @@ fn waiting_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
         .filter(|p| shell.scope.has_project(&p.name))
         // The request open beside the page is already shown there.
         .filter(|p| !(approval_open(shell, w) && shell.approval_fork.is_none() && shell.approval.as_deref() == Some(p.name.as_str())))
-        .filter_map(|p| match p.policy.as_ref().and_then(|policy| policy.pending.as_ref()) {
-            Some(pending) => Some((p.name.as_str(), pending.clone(), true)),
-            // Only MCP servers or dependencies wait: the same row, in the app's words.
-            None => p.unapproved_words().map(|(headline, detail)| {
+        .filter_map(|p| match p.policy.as_ref().map(|policy| (policy.pending.as_ref(), policy)) {
+            Some((Some(pending), _)) => Some((p.name.as_str(), pending.clone(), true)),
+            // Its services have no rules: no box starts until coop's offer to add them is answered. As in
+            // Needs you, unapproved MCP servers or dependencies come first.
+            Some((None, policy)) if policy.services_need_rules && p.unapproved.is_empty() => {
+                let reason = policy.attention.split_once(". ").map_or(policy.attention.clone(), |x| x.1.to_string());
+                let headline = "Services need network rules".into();
+                Some((p.name.as_str(), Pending { headline, reason, ..Default::default() }, true))
+            }
+            // MCP servers or dependencies wait: the same row, in the app's words.
+            _ => p.unapproved_words().map(|(headline, detail)| {
                 (p.name.as_str(), Pending { reason: format!("{headline}. {detail}"), headline, ..Default::default() }, false)
             }),
         })

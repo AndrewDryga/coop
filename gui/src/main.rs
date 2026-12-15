@@ -1349,6 +1349,8 @@ fn main() {
                                     .map(|q| (q, true))
                                     .collect();
                             }),
+                            // "service-rules=<project>": its services have no network rules, so new runs wait.
+                            ("service-rules", project) => shell.demo.update(|w| demo::services_need_rules(w, project)),
                             ("approval", project) => shell.open_approval(project, cx),
                             ("blocked", at) => {
                                 let (project, host) = at.split_once(':').unwrap_or((at, ""));
@@ -2450,6 +2452,29 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     check("Review on a waiting project's row opens its request", opened == (Some("orbit-web".into()), Some("orbit-web".into())));
     let _ = window.update(cx, |shell, _, cx| {
         shell.close_approval(cx);
+        shell.scope = Default::default();
+    });
+    // A project whose services have no rules is a row too, first as atlas-api is listed first, and
+    // its Review opens coop's offer to add them.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.demo.update(|w| demo::services_need_rules(w, "atlas-api"));
+        shell.go(Page::Network, cx);
+    });
+    send(cx, vec![]);
+    click(cx, 1356., 228.);
+    cx.background_executor().timer(Duration::from_millis(200)).await;
+    let offered = window
+        .update(cx, |shell, _, _| {
+            let question = shell.approve.as_ref().and_then(|s| s.review().question).unwrap_or_default();
+            shell.approval.as_deref() == Some("atlas-api") && question.starts_with("Add these rules")
+        })
+        .unwrap_or(false);
+    check("a project whose services need rules is a waiting row whose Review opens coop's offer", offered);
+    // Settled outside the panel, so a click that opened another request leaves it waiting. atlas-api
+    // keeps the two service rules the offer adds; no later check reads them.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_approval(cx);
+        shell.demo.update(|w| demo::approve(w, "atlas-api"));
         shell.scope = Default::default();
     });
 

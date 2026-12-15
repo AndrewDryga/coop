@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **The Network page lists projects whose services need network rules.** They appear in the waiting panel with every project in view, and Review opens coop's offer to add the rules; the pill above the map is gone.
 - **Demo approval reviews show only their own project's access.** A simulated project's approval panel no longer lists ledger's API secret and SSH host.
 - **Pick a subproject from a filtered list.** In the desktop New task form, a project with more than five task queues shows one Subproject button that opens a searchable list of every queue, instead of rows of long path buttons.
 - **A stranded consult no longer makes the loop rerun a finished task.** When an agent exited while a coop-consult was still waiting for its answer, the box counted the waiting consult as the agent's own background work and handed the task back to run again. The consult is now stopped and the task stays finished.

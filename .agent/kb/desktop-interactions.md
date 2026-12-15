@@ -347,6 +347,9 @@ other projects' pending rules, so a worktree listed before its repository cannot
 repository's approved rule. The approval panel's header adds "worktree of <repo>" (`main_of`).
 Shot hook: `COOP_GUI_TASKS=worktree-wait=<project>` adds the worktree `<project>-rollout`,
 listed before its repository as on the owner's Mac.
+The waiting panel under the counters also lists a project whose services have no rules
+(`services_need_rules`, no `pending`), in place of the map header's old pill. Shot hook:
+`service-rules=<project>` takes the project's service rules away.
 
 The rail lists every project coop knows (`pick_projects` in `live.rs`); only the git readers
 (`watch_project`) stop at `MAX_PROJECTS`, plus the added and running ones and the last three
@@ -487,6 +490,7 @@ frame shows every tab and the next one folds. The "+N more" sits inside the meas
 has `flex_1`, so its own width does not feed back into the measurement.
 
 ## Changelog
+- 2026-12-15 — a project whose services need rules is a row of the Network page's waiting panel; `service-rules=` hook.
 - 2026-12-15 — the New task form's subproject menu past five queues, and its shot hooks.
 - 2026-12-15 — `shot_places`: a view folder's loosely named before and after read as one view.
 - 2026-12-15 — each Screens card's id, and why repeated components need one.
