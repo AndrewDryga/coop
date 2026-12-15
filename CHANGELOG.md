@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **The sidebar's Network row counts projects whose services need network rules.** It counts the same rows as the Network page's waiting panel.
 - **The desktop setup page no longer fetches inside a fork.** Opened on a coop fork's folder, the page names the fork and its checkout, offers to open the checkout, and disables setup writes there; a fork folder is never added as a project.
 - **A coop test no longer fails on a busy host.** The `uses:` start tests open the fake producer's ports only after coop starts it.
 - **The desktop app no longer runs programs a project's `.git` names.** Every git command the app runs, the background readers included, uses a coop-owned copy of the repository's settings that keeps only data: hooks, file monitors, filters, diff and merge drivers, and repository-level ssh, credential and password programs never run, while your global settings still apply. Fetch, Pull and Push reach remotes only over https, ssh or git, leave no reflog lines, and a failure names any repository setting the app ignored; a Push of a Git LFS repository runs `git lfs push` first, and a Fetch and rebase that hits a conflict is undone.

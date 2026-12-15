@@ -11676,10 +11676,9 @@ impl Shell {
             let (parts, number, wants): (Vec<(u32, Hsla)>, u32, bool) = match page {
                 Page::Overview => (Vec::new(), 0, false),
                 Page::Network => {
-                    // Settings nobody has approved yet: the network access holds new runs, the
-                    // MCP servers and dependencies hold what they serve. The page that approves them
-                    // says so.
-                    let asks = w.projects.iter().filter(|p| self.scope.has_project(&p.name)).filter(|p| p.waits_for_approval()).count();
+                    // The Network page's waiting rows: settings nobody has approved yet, and services
+                    // with no network rules. The page that approves them says what each holds up.
+                    let asks = w.projects.iter().filter(|p| self.scope.has_project(&p.name)).filter(|p| p.waits_on_network()).count();
                     if asks > 0 {
                         figure = "Approve".into();
                     }

@@ -359,7 +359,8 @@ Shot hook: `COOP_GUI_TASKS=worktree-wait=<project>` adds the worktree `<project>
 listed before its repository as on the owner's Mac.
 The waiting panel under the counters also lists a project whose services have no rules
 (`services_need_rules`, no `pending`), in place of the map header's old pill. Shot hook:
-`service-rules=<project>` takes the project's service rules away.
+`service-rules=<project>` takes the project's service rules away. Each row comes from
+`Project::network_ask`, and the sidebar's Network row counts the same, so the two agree.
 
 The rail lists every project coop knows (`pick_projects` in `live.rs`); only the git readers
 (`watch_project`) stop at `MAX_PROJECTS`, plus the added and running ones and the last three
@@ -513,6 +514,7 @@ frame shows every tab and the next one folds. The "+N more" sits inside the meas
 has `flex_1`, so its own width does not feed back into the measurement.
 
 ## Changelog
+- 2026-12-15 — the sidebar's Network row counts the waiting panel's rows (`Project::network_ask`).
 - 2026-12-15 — a project whose services need rules is a row of the Network page's waiting panel; `service-rules=` hook.
 - 2026-12-15 — the New task form's subproject menu past five queues, and its shot hooks.
 - 2026-12-15 — a refused Reopen offers a follow-up task, by `coop tasks reopen`'s exit code 3.

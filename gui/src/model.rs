@@ -3602,6 +3602,30 @@ impl Project {
         self.policy.as_ref().is_some_and(|p| p.pending.is_some()) || !self.unapproved.is_empty()
     }
 
+    /// Whether the Network page lists this project in its waiting panel: what the sidebar's
+    /// Network row counts, without building the row. Always `network_ask().is_some()`.
+    pub fn waits_on_network(&self) -> bool {
+        self.waits_for_approval() || self.policy.as_ref().is_some_and(|p| p.services_need_rules)
+    }
+
+    /// The Network page's waiting row for this project, with whether it is network access, which
+    /// holds new runs.
+    pub fn network_ask(&self) -> Option<(Pending, bool)> {
+        match self.policy.as_ref().map(|policy| (policy.pending.as_ref(), policy)) {
+            Some((Some(pending), _)) => Some((pending.clone(), true)),
+            // Its services have no rules: no box starts until coop's offer to add them is answered. As in
+            // Needs you, unapproved MCP servers or dependencies come first.
+            Some((None, policy)) if policy.services_need_rules && self.unapproved.is_empty() => {
+                let reason = policy.attention.split_once(". ").map_or(policy.attention.clone(), |x| x.1.to_string());
+                Some((Pending { headline: "Services need network rules".into(), reason, ..Default::default() }, true))
+            }
+            // MCP servers or dependencies wait: the same row, in the app's words.
+            _ => self
+                .unapproved_words()
+                .map(|(headline, detail)| (Pending { reason: format!("{headline}. {detail}"), headline, ..Default::default() }, false)),
+        }
+    }
+
     /// What waits when only the MCP servers or dependencies do: a headline and what it holds up.
     pub fn unapproved_words(&self) -> Option<(String, String)> {
         let (uses, mcp) = (self.unapproved.iter().any(|n| n == "uses"), self.unapproved.iter().any(|n| n == "mcp"));
@@ -4961,5 +4985,31 @@ mod followup_tests {
         f.finish(Some("2026-12-15-follow-up".into()));
         assert_eq!(f.state, FollowUpState::Made("2026-12-15-follow-up".into()));
         assert!(!f.start(), "a filed follow-up is not filed again");
+    }
+}
+
+#[cfg(test)]
+mod network_ask_tests {
+    use super::*;
+
+    /// The sidebar's Network row counts the waiting panel's rows: services with no rules are one,
+    /// and unapproved MCP servers or dependencies take that project's row first.
+    #[test]
+    fn services_with_no_rules_wait_on_the_network_page() {
+        let mut p = Project::default();
+        assert!(p.network_ask().is_none() && !p.waits_on_network());
+        p.policy = Some(Policy::default());
+        assert!(p.network_ask().is_none() && !p.waits_on_network());
+        let attention = "Services need network rules. No box starts".to_string();
+        p.policy = Some(Policy { services_need_rules: true, attention, ..Default::default() });
+        let (pending, network) = p.network_ask().expect("services with no rules wait");
+        assert_eq!((pending.headline.as_str(), pending.reason.as_str(), network), ("Services need network rules", "No box starts", true));
+        assert!(p.waits_on_network());
+        p.unapproved = vec!["mcp".into()];
+        let ask = p.network_ask().map(|(pending, network)| (pending.headline, network));
+        assert_eq!(ask, Some(("MCP servers are not approved".into(), false)));
+        assert!(p.waits_on_network());
+        p.policy = Some(Policy { pending: Some(Pending::default()), ..Default::default() });
+        assert!(p.network_ask().is_some_and(|(_, network)| network) && p.waits_on_network());
     }
 }

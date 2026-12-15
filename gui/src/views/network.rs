@@ -856,20 +856,7 @@ fn waiting_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
         .filter(|p| shell.scope.has_project(&p.name))
         // The request open beside the page is already shown there.
         .filter(|p| !(approval_open(shell, w) && shell.approval_fork.is_none() && shell.approval.as_deref() == Some(p.name.as_str())))
-        .filter_map(|p| match p.policy.as_ref().map(|policy| (policy.pending.as_ref(), policy)) {
-            Some((Some(pending), _)) => Some((p.name.as_str(), pending.clone(), true)),
-            // Its services have no rules: no box starts until coop's offer to add them is answered. As in
-            // Needs you, unapproved MCP servers or dependencies come first.
-            Some((None, policy)) if policy.services_need_rules && p.unapproved.is_empty() => {
-                let reason = policy.attention.split_once(". ").map_or(policy.attention.clone(), |x| x.1.to_string());
-                let headline = "Services need network rules".into();
-                Some((p.name.as_str(), Pending { headline, reason, ..Default::default() }, true))
-            }
-            // MCP servers or dependencies wait: the same row, in the app's words.
-            _ => p.unapproved_words().map(|(headline, detail)| {
-                (p.name.as_str(), Pending { reason: format!("{headline}. {detail}"), headline, ..Default::default() }, false)
-            }),
-        })
+        .filter_map(|p| p.network_ask().map(|(pending, network)| (p.name.as_str(), pending, network)))
         .collect();
     // coop's headline when every request shares it; a request coop refuses says why in red.
     let first = asks.first()?.1.headline.clone();
@@ -943,7 +930,7 @@ fn approval_open(shell: &Shell, w: &World) -> bool {
     shell.approval.as_ref().is_some_and(|name| {
         shell.scope.project.as_ref() == Some(name)
             && w.project(name).is_some_and(|p| {
-                shell.approval_fork.is_some() || p.waits_for_approval() || p.policy.as_ref().is_some_and(|p| p.services_need_rules)
+                shell.approval_fork.is_some() || p.waits_on_network()
             })
     })
 }
