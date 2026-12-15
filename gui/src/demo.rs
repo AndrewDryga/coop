@@ -1053,8 +1053,8 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
 /// `COOP_GUI_GROW`, for a screenshot of what the simulation has too little of: a comma list of
 /// "runs" (atlas-api gets twenty more boxes), "long-name" (a need from a project with a
 /// 60-character name), "accounts" (twenty accounts), "providers" (a fifth provider), "needs"
-/// (thirty more needs, of every kind), "hosts" (sixteen more hosts reached) and "net-runs" (forty
-/// ended network runs).
+/// (thirty more needs, of every kind), "hosts" (sixteen more hosts reached), "net-runs" (forty
+/// ended network runs) and "ports" (five ports on atlas-api's database).
 fn grow(w: &mut World, spec: Option<&str>) {
     let Some(spec) = spec else { return };
     for key in spec.split(',') {
@@ -1108,6 +1108,11 @@ fn grow(w: &mut World, spec: Option<&str>) {
                         let hist = Series::default();
                         w.net.links.push(Link { src, dst, rate: 0.0, conns: 3, sent: 4_000, recv: 90_000, seen: f64::MIN, hist });
                     }
+                }
+            }
+            "ports" => {
+                if let Some(b) = w.boxes.iter_mut().find(|b| b.container == "atlas-api-postgres") {
+                    b.ports = (0..5).map(|i| format!("localhost:{}", 31372 + i)).collect();
                 }
             }
             "net-runs" => {

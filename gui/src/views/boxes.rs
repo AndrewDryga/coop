@@ -1,4 +1,4 @@
-use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, SharedString, div, prelude::*, px, relative};
 
 use crate::charts;
 use crate::model::*;
@@ -164,24 +164,58 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                 .text_size(px(12.5))
                 .text_color(theme::body())
                 .child(div().flex_none().child(role))
-                .when(!b.ports.is_empty(), |d| {
+                .when_some(b.ports.first(), |d, first| {
                     // Each address opens in the browser. The click stays here: it does not open the log.
-                    d.child(div().min_w_0().flex().items_center().gap(px(8.)).overflow_hidden().children(b.ports.iter().enumerate().map(
-                        |(i, port)| {
-                            let url = format!("http://{}", port.replace("0.0.0.0:", "localhost:"));
-                            action(SharedString::from(format!("port-{}-{i}", b.container)))
-                                .flex_none()
+                    let first_url = port_url(first);
+                    let link = action(SharedString::from(format!("port-{}-0", b.container)))
+                        .min_w_0()
+                        .truncate()
+                        .font_family(MONO)
+                        .text_size(px(11.5))
+                        .text_color(theme::cyan())
+                        .hover(|s| s.underline())
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            cx.open_url(&first_url)
+                        })
+                        .child(first.clone());
+                    // The column holds one address. A "+N" opens a menu of all of them.
+                    let more = (b.ports.len() > 1).then(|| {
+                        let open = shell.run_menu == Some("ports") && shell.ports_of.as_deref() == Some(b.container.as_str());
+                        let key = b.container.clone();
+                        let rows = |cx: &mut Context<Shell>| b.ports.iter().enumerate().map(|(i, port)| {
+                            let url = port_url(port);
+                            menu_row(SharedString::from(format!("ports-{}-{i}", b.container)), None, port.clone(), None, false)
+                                .font_family(MONO)
+                                .text_color(theme::cyan())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.shut_run_menu(cx);
+                                    cx.open_url(&url)
+                                }))
+                        }).collect::<Vec<_>>();
+                        div().relative().flex_none().child(
+                            action(SharedString::from(format!("ports-{}", b.container)))
+                                .px(px(6.))
+                                .rounded(px(5.))
+                                .bg(theme::white(if open { 0.14 } else { 0.08 }))
+                                .hover(|s| s.bg(theme::white(0.14)))
                                 .font_family(MONO)
                                 .text_size(px(11.5))
-                                .text_color(theme::cyan())
-                                .hover(|s| s.underline())
-                                .on_click(move |_, _, cx| {
+                                .text_color(theme::body())
+                                .child(format!("+{}", b.ports.len() - 1))
+                                .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
-                                    cx.open_url(&url)
-                                })
-                                .child(port.clone())
-                        },
-                    )))
+                                    this.ports_of = Some(key.clone());
+                                    this.toggle_run_menu("ports", "", cx)
+                                }))
+                                .when(open, |d| {
+                                    let menu = super::tasks::menu_card("menu-ports", 220., cx).top(relative(1.)).right_0().mt(px(4.));
+                                    d.child(gpui::deferred(menu.children(rows(cx))))
+                                }),
+                        )
+                    });
+                    d.child(div().min_w_0().flex().items_center().gap(px(6.)).child(link).children(more))
                 })
         })
         .child(div().w(px(cols.uptime)).flex_none().text_size(px(12.5)).text_color(theme::muted()).truncate().child(b.uptime.clone()))
@@ -317,6 +351,17 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
         .into_any_element()
 }
 
+/// Where a published port opens in the browser: on this Mac, and the first port of a range
+/// ("0.0.0.0:8000-8010" opens port 8000).
+fn port_url(port: &str) -> String {
+    let port = port.replace("0.0.0.0:", "localhost:");
+    let first = match port.rsplit_once(':') {
+        Some((host, range)) => format!("{host}:{}", range.split('-').next().unwrap_or(range)),
+        None => port,
+    };
+    format!("http://{first}")
+}
+
 fn group_row() -> Div {
     div()
         .h(px(40.))
@@ -423,6 +468,12 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         Columns { role: 176., uptime: 92., graph: 100., meter: 60., gap: 14. }
     };
     let boxes: Vec<&BoxStat> = w.boxes_in(&shell.scope).collect();
+    // The ports menu's box is gone or has one port left: the menu has no chip to hang from.
+    let held = |b: &&BoxStat| shell.ports_of.as_deref() == Some(b.container.as_str()) && b.ports.len() > 1;
+    if shell.run_menu == Some("ports") && !boxes.iter().any(held) {
+        let shell = cx.entity();
+        cx.defer(move |cx| shell.update(cx, |this, cx| this.shut_run_menu(cx)));
+    }
     // An empty sum of floats is negative zero, which prints as -0.
     let cpu: f32 = boxes.iter().map(|b| b.cpu).sum::<f32>() + 0.0;
     let mem: u64 = boxes.iter().map(|b| b.mem).sum();
@@ -673,4 +724,17 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .scrolled(&shell.scroll("boxes"));
 
     div().flex_1().min_h_0().flex().flex_col().child(table).when_some(shell.tail.clone(), |d, tail| d.child(log_panel(shell, &tail, cx)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_port_opens_on_this_mac_and_a_range_at_its_first_port() {
+        assert_eq!(port_url("localhost:31372"), "http://localhost:31372");
+        assert_eq!(port_url("0.0.0.0:4310"), "http://localhost:4310");
+        assert_eq!(port_url("0.0.0.0:8000-8010"), "http://localhost:8000");
+        assert_eq!(port_url("192.168.1.5:9000-9001"), "http://192.168.1.5:9000");
+    }
 }

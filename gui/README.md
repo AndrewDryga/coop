@@ -400,6 +400,8 @@ notification. Items already waiting when the window opens do not.
 - The window reads container figures from Docker. Session totals include the helpers that
   belong to that session. The network filter sees traffic twice, so the totals skip its
   copy of the traffic.
+- On Boxes, a container's first published port is a link that opens in the browser. With more
+  ports, **+N** beside it opens a menu of every port as a link.
 - Recorded runs lists the newest 60 network runs on this Mac, the newest five of each project and
   every live one, and loads more as you scroll. Under the last one it counts the older runs in
   scope and names the command that lists them: `coop net runs --all` in a project, and
@@ -509,8 +511,8 @@ simulated one.
 `COOP_GUI_GROW` gives the simulation more than it has, for a picture of a crowded page: a comma
 list of `runs` (twenty more boxes in one project), `long-name` (a need from a project with a
 60-character name), `accounts` (twenty accounts), `providers` (a fifth provider), `needs`
-(thirty more needs of every kind), `hosts` (sixteen more hosts on the network map) and
-`net-runs` (forty ended network runs). `consoles=<n>` in `COOP_GUI_TASKS` opens that many
+(thirty more needs of every kind), `hosts` (sixteen more hosts on the network map),
+`net-runs` (forty ended network runs) and `ports` (five ports on one database). `consoles=<n>` in `COOP_GUI_TASKS` opens that many
 command tabs, and `picker=<dir>` opens the screenshot viewer on that folder's pictures, choosing one to compare.
 
 ## The code

@@ -679,6 +679,8 @@ pub struct Shell {
     pub run_effort: Option<String>,
     /// Which of the run bar's menus is open: "agent", "model" or "options".
     pub run_menu: Option<&'static str>,
+    /// The container whose ports the "ports" menu lists.
+    pub ports_of: Option<String>,
     /// Which row of agent pickers the open menu belongs to: a task's, the drawer's, a fork's,
     /// a new task's. Two rows can be on screen at once.
     pub picker_at: Cell<u8>,
@@ -1384,6 +1386,7 @@ impl Shell {
             run_model,
             run_effort,
             run_menu: None,
+            ports_of: None,
             run_menu_shut: ("", 0.0),
             run_presets: Vec::new(),
             preset_cache: HashMap::new(),
