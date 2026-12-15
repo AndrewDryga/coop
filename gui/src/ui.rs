@@ -1755,11 +1755,7 @@ impl Shell {
             return Some(format!("fork:{fork}"));
         }
         let p = w.project(project)?;
-        p.tasks
-            .iter()
-            .chain(p.backlog.iter())
-            .find(|t| session_label("Task", &t.title) == name && self.threads.contains_key(&(project.to_string(), t.id.clone())))
-            .map(|t| t.id.clone())
+        talk_for_label(p, self.threads.keys().filter(|(p, _)| p == project).map(|(_, id)| id.as_str()), name)
     }
 
     /// How the Boxes page can stop a row's box: a loop and a fork's loop through coop, and an
@@ -12835,6 +12831,19 @@ pub fn limit_look(used: Option<f32>) -> (Hsla, &'static str) {
     }
 }
 
+/// The task of `p` with an open conversation (`open` ids) whose session is labelled `name`; the
+/// first in board order when two share a label. Labels only the open conversations' tasks, so a
+/// box row costs what the project has open, not its task count.
+fn talk_for_label<'a>(p: &Project, open: impl Iterator<Item = &'a str>, name: &str) -> Option<String> {
+    let mut hits: Vec<&str> =
+        open.filter(|id| p.find_task(id).is_some_and(|t| session_label("Task", &t.title) == name)).collect();
+    if hits.len() > 1 {
+        let order = |id: &str| p.tasks.iter().chain(p.backlog.iter()).position(|t| t.id == id);
+        hits.sort_by_key(|id| order(id));
+    }
+    hits.first().map(|id| id.to_string())
+}
+
 /// The name coop shows for an agent this app started: what it is about, within the 40
 /// printable characters `coop acp --label` takes.
 fn session_label(kind: &str, about: &str) -> String {
@@ -14358,3 +14367,63 @@ mod row_index_tests {
         assert!(!is_open_fork_thread(None, &threads, at(&quota)));
     }
 }
+
+#[cfg(test)]
+mod run_talk_tests {
+    use super::*;
+
+    fn task(id: &str, title: &str) -> Task {
+        Task {
+            id: id.into(),
+            title: title.into(),
+            state: TaskState::Todo,
+            path: String::new(),
+            done: 0,
+            total: 0,
+            waits: None,
+            needs_answer: false,
+            worker: None,
+            docs: None,
+            fork: None,
+            phase: String::new(),
+            subtasks: Vec::new(),
+            more: TaskMore::default(),
+        }
+    }
+
+    /// The scan it replaced: the first task or idea, in board order, labelled `name` with an open conversation.
+    fn scan(p: &Project, open: &HashSet<&str>, name: &str) -> Option<String> {
+        p.tasks
+            .iter()
+            .chain(p.backlog.iter())
+            .find(|t| session_label("Task", &t.title) == name && open.contains(t.id.as_str()))
+            .map(|t| t.id.clone())
+    }
+
+    #[test]
+    fn labels_only_open_conversations_and_answers_as_the_scan_did() {
+        // 600 tasks and ideas, long titles cut to the same label, and one title shared by two.
+        let mut p = Project::default();
+        for n in 0..500 {
+            p.tasks.push(task(&format!("t{n}"), &format!("Task number {n} with a title long enough to be cut short")));
+        }
+        for n in 0..100 {
+            p.backlog.push(task(&format!("b{n}"), &format!("Idea {n}")));
+        }
+        p.tasks[7].title = "Twin".into();
+        p.backlog[3].title = "Twin".into();
+        let open: HashSet<&str> = ["t3", "t450", "b3", "t7", "b99", "gone"].into();
+        let mut names: Vec<String> = p.tasks.iter().chain(p.backlog.iter()).map(|t| session_label("Task", &t.title)).collect();
+        names.extend(["Task: nothing".to_string(), String::new()]);
+        for name in &names {
+            assert_eq!(talk_for_label(&p, open.iter().copied(), name), scan(&p, &open, name), "{name}");
+        }
+        // Either order of the open conversations gives the twin that comes first on the board.
+        let twin = session_label("Task", "Twin");
+        assert_eq!(talk_for_label(&p, ["b3", "t7"].into_iter(), &twin).as_deref(), Some("t7"));
+        assert_eq!(talk_for_label(&p, ["t7", "b3"].into_iter(), &twin).as_deref(), Some("t7"));
+        // A conversation that closes stops matching.
+        assert_eq!(talk_for_label(&p, ["t3"].into_iter(), &session_label("Task", &p.tasks[450].title)), None);
+    }
+}
+
