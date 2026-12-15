@@ -147,6 +147,18 @@ func killFilteredSupervisor(t *testing.T, store *networkstate.Store, candidate n
 	cmd := exec.Command(os.Args[0], "-test.run=^TestKilledFilteredRunSupervisor$")
 	cmd.Env = append(os.Environ(), killedSupervisorEnv+"="+string(launch))
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	// Network recovery settles the gateway, not the filesystem owner.
+	// Register first so this runs after network cleanup and before repo removal.
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		n, err := recoverFilesystemAdmissions(ctx, runtime.Runtime{Name: "docker"}, repo)
+		if err != nil {
+			t.Errorf("recover killed supervisor's filesystem: %v", err)
+		} else {
+			t.Logf("retired %d filesystem admissions for the killed supervisor", n)
+		}
+	})
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +197,7 @@ func killFilteredSupervisor(t *testing.T, store *networkstate.Store, candidate n
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		if _, err := RecoverNetworkRuns(ctx, runtime.Runtime{Name: "docker"}, runID); err != nil {
-			t.Logf("cleanup could not settle run %s: %v", runID, err)
+			t.Errorf("cleanup could not settle run %s: %v", runID, err)
 		}
 	})
 	record := func() networkstate.Execution {

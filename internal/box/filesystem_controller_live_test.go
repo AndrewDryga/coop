@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,58 +17,6 @@ import (
 	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
-
-func init() { cleanupFilesystemRuntime = cleanupTestFilesystemControllers }
-
-// TestMain runs this before removing its private host state. Stop only the
-// exact controllers named in that isolated registry, and exercise real recovery.
-func cleanupTestFilesystemControllers() error { return cleanupTestFilesystemControllerImage("") }
-
-func cleanupTestFilesystemControllerImage(image string) error {
-	if os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
-		return nil
-	}
-	state, err := serviceStateRoot("filesystem-controllers")
-	if err != nil {
-		return err
-	}
-	entries, err := os.ReadDir(state)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	var problems []error
-	rt := runtime.Runtime{Name: "docker"}
-	for _, entry := range entries {
-		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "coop-fs-controller-") {
-			continue
-		}
-		r, err := readFilesystemController(filepath.Join(state, entry.Name()))
-		if err != nil {
-			problems = append(problems, err)
-			continue
-		}
-		if image != "" && r.Image != image {
-			continue
-		}
-		docker, err := runtime.BindDockerForSetup(ctx, rt, r.Endpoint, r.DaemonID)
-		if err != nil {
-			problems = append(problems, err)
-			continue
-		}
-		err = docker.RemoveContainer(ctx, r.Container)
-		docker.Close()
-		if err != nil {
-			problems = append(problems, err)
-		}
-	}
-	_, err = recoverFilesystemControllers(ctx, rt, nil)
-	return errors.Join(append(problems, err)...)
-}
 
 func TestFilesystemSharedControllerRuntime(t *testing.T) {
 	if os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" || os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE") == "" {

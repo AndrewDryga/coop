@@ -30,8 +30,9 @@ func TestMain(m *testing.M) {
 		code := m.Run()
 		if ownsState && cleanupFilesystemRuntime != nil {
 			if err := cleanupFilesystemRuntime(); err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				return 1
+				// Returning through Isolate would erase the only receipts for a retry.
+				fmt.Fprintf(os.Stderr, "filesystem cleanup failed, test state retained at %s: %v\n", teststate.Dir(), err)
+				os.Exit(1)
 			}
 		}
 		return code
