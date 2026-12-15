@@ -3501,6 +3501,50 @@ fn listed_worktree(w: &World, p: &Project) -> bool {
     !p.worktree_of.is_empty() && p.branch.is_some() && w.projects.iter().any(|m| m.path == p.worktree_of)
 }
 
+/// Whether `hay` holds `typed`, which is in lower case, in any case. Without allocating for ASCII,
+/// because the list asks this of every commit read so far.
+fn holds(hay: &str, typed: &str) -> bool {
+    if typed.is_empty() {
+        return true;
+    }
+    if hay.is_ascii() {
+        hay.as_bytes().windows(typed.len()).any(|w| w.eq_ignore_ascii_case(typed.as_bytes()))
+    } else {
+        hay.to_lowercase().contains(typed)
+    }
+}
+
+/// A Shipped commit the search finds: by its subject, its sha's start, its task, or its project.
+/// `repo` is the repository's name for a worktree's commit, which `repos` works out once per frame.
+fn commit_found(c: &Shipped, typed: &str, repo: Option<&str>) -> bool {
+    holds(&c.subject, typed)
+        || c.sha.starts_with(typed)
+        || holds(&c.task, typed)
+        || holds(&c.project, typed)
+        || repo.is_some_and(|r| holds(r, typed))
+}
+
+/// The repository name of each listed project that is a git worktree.
+fn repos(w: &World) -> std::collections::HashMap<&str, String> {
+    w.projects.iter().filter(|p| !p.worktree_of.is_empty()).map(|p| (p.name.as_str(), repo_name(w, &p.name))).collect()
+}
+
+/// An unpushed branch under a search: `None` when it is not listed, `Some(None)` when its name or
+/// project matches and it lists its commits as usual, else the commits the search finds.
+fn branch_found(p: &Project, b: &Branch, typed: &str) -> Option<Option<Vec<usize>>> {
+    if holds(&p.name, typed) || holds(&b.name, typed) {
+        return Some(None);
+    }
+    let found: Vec<usize> =
+        (0..b.ahead.len()).filter(|&n| holds(&b.ahead[n].subject, typed) || b.ahead[n].sha.starts_with(typed)).collect();
+    (!found.is_empty()).then_some(Some(found))
+}
+
+/// A section's count: all of it, or what the search shows of it.
+fn shown_of(shown: usize, total: usize) -> String {
+    if shown == total { total.to_string() } else { format!("{shown} of {total}") }
+}
+
 /// Whether the scope has anything to land. Without it Review shows its empty state and no list,
 /// so the window's header draws no line at the list's edge either.
 pub fn has_list(w: &World, scope: &Scope) -> bool {
@@ -3513,7 +3557,10 @@ pub fn has_list(w: &World, scope: &Scope) -> bool {
 
 pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoElement {
     let projects: Vec<&Project> = w.projects.iter().filter(|p| shell.scope.has_project(&p.name)).collect();
-    let (commits, older) = shipped_list(w, &shell.scope);
+    let (mut commits, older) = shipped_list(w, &shell.scope);
+    // The search narrows every section by name, subject, project and sha.
+    let typed = shell.review_search.read(cx).text().trim().to_lowercase();
+    let q = typed.as_str();
 
     // Forks: what waits to merge first, then what is still being worked on.
     let mut forks: Vec<(&Project, &Fork)> = projects.iter().flat_map(|p| p.forks.iter().map(move |f| (*p, f))).collect();
@@ -3525,8 +3572,25 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         "Running" => 4,
         _ => 5,
     });
-    let branches: Vec<(&Project, &Branch)> = projects.iter().filter_map(|p| unpushed(p).map(|b| (*p, b))).collect();
-    let worktrees: Vec<&Project> = projects.iter().copied().filter(|p| listed_worktree(w, p)).collect();
+    forks.retain(|(p, f)| holds(&f.name, q) || holds(&p.name, q) || holds(&f.branch, q));
+    // A branch whose name or project matches lists its commits as usual; otherwise only the
+    // commits the search finds, and none means the branch is not listed.
+    // Push all and its count cover every unpushed branch, listed or not.
+    let unpushed_all: Vec<(&Project, &Branch)> = projects.iter().filter_map(|p| unpushed(p).map(|b| (*p, b))).collect();
+    let branches: Vec<(&Project, &Branch, Option<Vec<usize>>)> =
+        unpushed_all.iter().filter_map(|&(p, b)| branch_found(p, b, q).map(|found| (p, b, found))).collect();
+    let worktrees: Vec<&Project> = projects
+        .iter()
+        .copied()
+        .filter(|p| listed_worktree(w, p))
+        .filter(|p| holds(&p.name, q) || holds(&repo_name(w, &p.name), q) || p.branch.as_ref().is_some_and(|b| holds(&b.name, q)))
+        .collect();
+    if !q.is_empty() {
+        let repos = repos(w);
+        commits.retain(|c| commit_found(c, q, repos.get(c.project.as_str()).map(String::as_str)));
+    }
+    // Older commits read for a search: until they arrive, an empty list is not "Nothing matches".
+    let reading = !q.is_empty() && live::reading_history();
     if !has_list(w, &shell.scope) {
         if projects.iter().any(|p| p.history_unread) {
             return blank("Reading the history…", "").into_any_element();
@@ -3535,6 +3599,9 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
     }
 
     let mut list: Vec<AnyElement> = Vec::new();
+    if forks.is_empty() && branches.is_empty() && worktrees.is_empty() && commits.is_empty() && !reading {
+        list.push(div().px(px(16.)).py(px(10.)).text_color(theme::muted()).child("Nothing matches").into_any_element());
+    }
     if !forks.is_empty() {
         list.push(section("Forks", forks.len()).into_any_element());
     }
@@ -3577,7 +3644,15 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                                         .text_color(theme::text())
                                         .child(f.name.clone()),
                                 )
-                                .child(div().flex_none().text_size(px(12.)).text_color(theme::muted()).child(p.name.clone())),
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .max_w(px(110.))
+                                        .truncate()
+                                        .text_size(px(12.))
+                                        .text_color(theme::muted())
+                                        .child(p.name.clone()),
+                                ),
                         )
                         .child(
                             div()
@@ -3670,7 +3745,9 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                                         .text_color(theme::text())
                                         .child(shown),
                                 )
-                                .child(div().flex_none().text_size(px(12.)).text_color(theme::muted()).child(main)),
+                                .child(
+                                    div().flex_none().max_w(px(110.)).truncate().text_size(px(12.)).text_color(theme::muted()).child(main),
+                                ),
                         )
                         .child(
                             div().flex().items_center().gap(px(8.)).child(worktree_standing(p, b)).child(
@@ -3689,8 +3766,9 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
     }
     if !branches.is_empty() {
         // Every branch here has somewhere to push to: one button lands them all.
-        let pushable: Vec<String> = branches.iter().map(|(p, _)| p.name.clone()).collect();
-        let unsigned: usize = branches.iter().map(|(_, b)| b.unsigned()).sum();
+        let pushable: Vec<String> = unpushed_all.iter().map(|(p, _)| p.name.clone()).collect();
+        let unsigned: usize = unpushed_all.iter().map(|(_, b)| b.unsigned()).sum();
+        let shown: usize = branches.iter().map(|(_, b, found)| found.as_ref().map_or(b.ahead.len(), Vec::len)).sum();
         let label = match (unsigned > 0, pushable.len() > 1) {
             (true, true) => "Sign and push all",
             (true, false) => "Sign and push",
@@ -3698,10 +3776,10 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
             (false, false) => "Push",
         };
         list.push(
-            section("Not pushed", branches.iter().map(|(_, b)| b.ahead.len()).sum::<usize>())
+            section("Not pushed", shown_of(shown, unpushed_all.iter().map(|(_, b)| b.ahead.len()).sum()))
                 .child(div().flex_1())
                 .when(!pushable.is_empty(), |d| {
-                    let signing: usize = branches.iter().filter(|(p, _)| shell.pushing(&p.name)).map(|(_, b)| b.unsigned()).sum();
+                    let signing: usize = unpushed_all.iter().filter(|(p, _)| shell.pushing(&p.name)).map(|(_, b)| b.unsigned()).sum();
                     d.child(if pushable.iter().any(|p| shell.pushing(p)) {
                         busy_button("push-all", if signing > 0 { "Signing and pushing" } else { "Pushing" })
                             .h(px(24.))
@@ -3730,7 +3808,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                 .into_any_element(),
         );
     }
-    for (i, (p, b)) in branches.iter().enumerate() {
+    for (i, (p, b, found)) in branches.iter().enumerate() {
         let on = shell.landing == Some(Landing::Branch { project: p.name.clone() });
         let project = p.name.clone();
         let unsigned = b.unsigned();
@@ -3739,7 +3817,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
             Some(Landing::Commit { project, sha }) if *project == p.name => b.ahead.iter().position(|c| c.sha == *sha),
             _ => None,
         };
-        let folded = shell.branch_rows.get(&p.name) == Some(&0);
+        let folded = found.is_none() && shell.branch_rows.get(&p.name) == Some(&0);
         let rows = match folded {
             true => 0,
             false => shell.branch_rows.get(&p.name).copied().unwrap_or(BRANCH_ROWS).max(open_at.map_or(0, |at| at + 1)).min(b.ahead.len()),
@@ -3789,7 +3867,14 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                                         .child(p.name.clone()),
                                 )
                                 .child(
-                                    div().flex_none().font_family(MONO).text_size(px(12.)).text_color(theme::muted()).child(b.name.clone()),
+                                    div()
+                                        .flex_none()
+                                        .max_w(px(110.))
+                                        .truncate()
+                                        .font_family(MONO)
+                                        .text_size(px(12.))
+                                        .text_color(theme::muted())
+                                        .child(b.name.clone()),
                                 ),
                         )
                         .child(div().flex().items_center().gap(px(8.)).child(if unsigned > 0 {
@@ -3801,7 +3886,10 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                 .child(num(format!("{} ahead", b.ahead.len())).flex_none().text_size(px(12.)).text_color(theme::muted()))
                 .into_any_element(),
         );
-        for (n, c) in b.ahead.iter().take(rows).enumerate() {
+        // Under a search, every commit it found and nothing else.
+        let listed: Vec<usize> = found.clone().unwrap_or_else(|| (0..rows).collect());
+        for n in listed {
+            let c = &b.ahead[n];
             let lit = open_at == Some(n);
             let (project, sha) = (p.name.clone(), c.sha.clone());
             list.push(
@@ -3842,7 +3930,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                     .into_any_element(),
             );
         }
-        if !folded && rows < b.ahead.len() {
+        if found.is_none() && !folded && rows < b.ahead.len() {
             let more = p.name.clone();
             list.push(
                 action(("branch-more", i))
@@ -3896,7 +3984,8 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
     }
     let shown = shell.rows_shown("landing", 60, commits.len());
     // A list the wide diff hides keeps its last place, which may be its end.
-    if !wide(shell, w) && shown >= commits.len() && shell.near_end("landing") {
+    // Under a search the end of the list is always in view, so older commits are read on a press.
+    if q.is_empty() && !wide(shell, w) && shown >= commits.len() && shell.near_end("landing") {
         for name in &older {
             if let Some(p) = w.project(name) {
                 live::more_history(&p.path);
@@ -3961,7 +4050,44 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
     }
     // More commits are coming: a row of changing characters where the next one will be, so the
     // end of what is read so far does not look like the end of the history.
-    if !commits.is_empty() && (shown < commits.len() || !older.is_empty()) {
+    if reading {
+        list.push(
+            div()
+                .flex_none()
+                .h(px(30.))
+                .px(px(14.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(12.5))
+                .text_color(theme::muted())
+                .child(charts::pulse(theme::cyan(), 0.0).size(px(9.)).flex_none())
+                .child("Reading older commits…")
+                .into_any_element(),
+        );
+    } else if !q.is_empty() && shown >= commits.len() && !older.is_empty() {
+        let older: Vec<String> = older.iter().filter_map(|n| w.project(n)).map(|p| p.path.clone()).collect();
+        list.push(
+            action("commit-search-older")
+                .flex_none()
+                .h(px(30.))
+                .px(px(14.))
+                .flex()
+                .items_center()
+                .rounded(px(8.))
+                .text_size(px(12.5))
+                .text_color(theme::muted())
+                .hover(|s| s.bg(theme::white(0.035)).text_color(theme::text()))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    for path in &older {
+                        live::more_history(path);
+                    }
+                    cx.notify();
+                }))
+                .child("Search older commits")
+                .into_any_element(),
+        );
+    } else if !commits.is_empty() && (shown < commits.len() || !older.is_empty()) {
         list.push(
             div()
                 .id("commit-loading")
@@ -4025,20 +4151,29 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         .flex()
         .when(!wide(shell, w), |d| {
             d.child(
-                div().w(px(LIST_W)).flex_none().h_full().flex().flex_col().border_r_1().border_color(theme::rule()).child(
-                    div()
-                        .id("landing")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .px(px(12.))
-                        .pb(px(20.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .children(list)
-                        .scrolled(&shell.scroll("landing")),
-                ),
+                div()
+                    .w(px(LIST_W))
+                    .flex_none()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .border_r_1()
+                    .border_color(theme::rule())
+                    .child(div().flex_none().px(px(12.)).pb(px(4.)).child(search_field("review-search-clear", &shell.review_search, cx)))
+                    .child(
+                        div()
+                            .id("landing")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .px(px(12.))
+                            .pb(px(20.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .children(list)
+                            .scrolled(&shell.scroll("landing")),
+                    ),
             )
         })
         .child(div().flex_1().min_w_0().h_full().flex().flex_col().child(detail))
@@ -4069,6 +4204,45 @@ mod shipped_tests {
             landed: None,
             fork: None,
         }
+    }
+
+    /// The search finds a commit by its subject, the start of its sha, its task or its project, in
+    /// any case, and over the whole of a long history read so far.
+    #[test]
+    fn the_list_search_finds_commits_by_subject_sha_task_and_project() {
+        assert!(holds("Fix the Quota path", "quota p") && holds("anything", "") && !holds("ab", "abc"));
+        assert!(holds("Größe ändern", "größe") && !holds("Größe", "grosse"));
+        let mut c = commit("blitz-infra", "0a1b2c3d", 1, "2026-12-01-fix");
+        c.subject = "Cap the check output".into();
+        for found in ["check out", "CAP", "0a1b", "12-01-fix", "blitz"] {
+            assert!(commit_found(&c, &found.to_lowercase(), None), "{found}");
+        }
+        for missed in ["1b2c", "uncap", "ledger", "rollout"] {
+            assert!(!commit_found(&c, missed, None), "{missed}");
+        }
+        // A worktree's commit is found by its repository's name too.
+        assert!(commit_found(&c, "rollout", Some("rollout-tools")));
+        let history: Vec<Shipped> = (0..20_000u64)
+            .map(|i| Shipped { subject: format!("Commit number {i}"), ..commit("blitz-infra", &format!("{i:08x}"), i % 1000, "") })
+            .collect();
+        let hits = history.iter().filter(|c| commit_found(c, "number 1999", None)).count();
+        assert_eq!(hits, 11, "1999 and 19990 to 19999");
+    }
+
+    /// A branch found by one of its five unpushed commits lists that one, and the section counts it
+    /// out of all five, which Push all still pushes.
+    #[test]
+    fn a_branch_narrowed_by_the_search_lists_what_matched_and_counts_the_rest() {
+        let ahead = |n: usize| Ahead { sha: format!("{n:07x}0"), subject: format!("Step {n}"), signed: false, at: SystemTime::UNIX_EPOCH };
+        let branch =
+            Branch { name: "main".into(), upstream: "origin/main".into(), ahead: (1..=5).map(ahead).collect(), ..Default::default() };
+        let p = Project { name: "ledger".into(), ..Default::default() };
+        assert_eq!(branch_found(&p, &branch, "step 3"), Some(Some(vec![2])));
+        assert_eq!(branch_found(&p, &branch, "ledg"), Some(None), "the project's name lists every commit");
+        assert_eq!(branch_found(&p, &branch, "main"), Some(None), "so does the branch's");
+        assert_eq!(branch_found(&p, &branch, "zzz"), None);
+        assert_eq!(shown_of(1, 5), "1 of 5");
+        assert_eq!(shown_of(5, 5), "5");
     }
 
     /// A commit a worktree and its repository share is listed under the repository, and a commit

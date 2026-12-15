@@ -122,6 +122,15 @@ request #N from …" links its pull request only then. Shipped lists a commit a 
 `repo_name` labels a worktree-only commit with the repository's name. GPUI's `line_clamp`
 clamps wrapped rows, not lines after a break, so the folded body also keeps its first lines.
 Shot hook: `--land commit:<project>/<text>` opens the newest commit whose subject holds the text.
+The search above Review's list (`Shell::review_search`) filters each section in render with `holds`,
+which compares ASCII without allocating, because Shipped runs it over every commit read; a
+worktree's repository name comes from `repos`, made once per frame. Not pushed counts and Push all
+use every unpushed branch (`unpushed_all`), not only the ones the search lists. Under a
+search the list's end is always in view, so `near_end` no longer reads the next page: a
+**Search older commits** row calls `more_history` on a press, or a search would read the whole
+history; while `live::reading_history` holds, the row reads "Reading older commits…".
+Shot hooks: `COOP_GUI_TASKS=review-search=<typed>` and `long-project` (a project with
+forks under a 60-character name).
 Fetch and rebase runs `live::pull_rebase` in one job for every project in view
 that follows a remote and runs no loop, listed in `Shell::pulling` until it
 reports once. A repository and its worktrees share remote branches, so their
@@ -466,6 +475,7 @@ has `flex_1`, so its own width does not feed back into the measurement.
 - 2026-12-15 — each Screens card's id, and why repeated components need one.
 - 2026-12-14 — the Screens view's visit set, a header that opens its task, viewer comments to the Super agent.
 - 2026-12-14 — areas keep their measured size and shaped lines, and paint only the lines in view.
+- 2026-12-14 — Review's list search: what it matches, and why older commits are read on a press.
 - 2026-12-14 — the rail lists every project; git readers stay capped, the open one is read, rows page through `rows_shown`.
 - 2026-12-14 — the bottom bar's folded tabs: the measured width and why the count sits inside it.
 - 2026-12-14 — the commit page's body, author, pull request link and repository name.

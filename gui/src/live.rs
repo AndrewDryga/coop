@@ -2089,6 +2089,11 @@ pub fn refresh_worktree(path: &str) {
 /// The projects whose older commits are being read, by path, so a list held at its end asks once.
 static LOG_READING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// Older commits are being read for some project now.
+pub fn reading_history() -> bool {
+    !LOG_READING.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+}
+
 /// Reads the next page of a project's older commits for the Review list. The window calls it
 /// while it draws, holding the world, so the parts are locked only in the thread: `Live::update`
 /// takes them in the other order.

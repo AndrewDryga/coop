@@ -1249,6 +1249,15 @@ fn main() {
                                     w.projects.push(p);
                                 }
                             }),
+                            // "review-search=<typed>": that in the search above the Review page's list.
+                            ("review-search", typed) => shell.review_search.update(cx, |i, cx| i.set_text(typed, cx)),
+                            // "long-project": a copy of the first project with forks, under a 60-character name.
+                            ("long-project", _) => shell.shared().update(|w| {
+                                let Some(mut p) = w.projects.iter().find(|p| !p.forks.is_empty()).cloned() else { return };
+                                p.name = "orbit-web-worktree-for-the-calendar-time-zone-rework-2026-q4".into();
+                                p.path = format!("/tmp/{}", p.name);
+                                w.projects.push(p);
+                            }),
                             // "project-menu=<typed>": the New task form's project menu open, with that in its filter.
                             ("project-menu", typed) => {
                                 shell.toggle_filter_menu("create-project", window, cx);
@@ -4886,17 +4895,18 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     });
     send(cx, vec![]);
     snap(cx, "review-unpushed");
-    click(cx, 428., 422.);
+    // The list starts under its search field.
+    click(cx, 428., 454.);
     send(cx, vec![]);
     let opened = window
         .update(cx, |s, _, _| {
             matches!(&s.landing, Some(ui::Landing::Commit { project, .. }) if project == "atlas-api") && s.commit_from.as_deref() == Some("atlas-api")
         })
         .unwrap_or(false);
-    click(cx, 290., 374.);
+    click(cx, 290., 406.);
     send(cx, vec![]);
     let folded = window.update(cx, |s, _, _| s.branch_rows.get("atlas-api") == Some(&0)).unwrap_or(false);
-    click(cx, 290., 374.);
+    click(cx, 290., 406.);
     send(cx, vec![]);
     let shown = window.update(cx, |s, _, _| !s.branch_rows.contains_key("atlas-api")).unwrap_or(false);
     check("an unpushed commit opens from under its branch row, and the row's arrow folds and shows them", opened && folded && shown);

@@ -593,6 +593,8 @@ pub struct Shell {
     /// The Tasks page: what is typed in its search, which quick filters and labels are on, how
     /// the board is grouped, and whether the backlog lane shows.
     pub task_search: gpui::Entity<crate::input::TextInput>,
+    /// What narrows the Review page's list of forks, branches, worktrees and commits.
+    pub review_search: gpui::Entity<crate::input::TextInput>,
     /// What narrows the list of a diff's files that the viewed count opens.
     pub file_filter: gpui::Entity<crate::input::TextInput>,
     pub task_labels: HashSet<String>,
@@ -1169,6 +1171,8 @@ impl Shell {
         cx.subscribe(&answer_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.send_answer(cx)).detach();
         let task_search = cx.new(|cx| crate::input::TextInput::new("Search", cx).bare());
         cx.observe(&task_search, |_, _, cx| cx.notify()).detach();
+        let review_search = cx.new(|cx| crate::input::TextInput::new("Search forks and commits", cx).bare());
+        cx.observe(&review_search, |_, _, cx| cx.notify()).detach();
         let file_filter = cx.new(|cx| crate::input::TextInput::new("Filter files", cx).bare());
         cx.observe(&file_filter, |_, _, cx| cx.notify()).detach();
         let menu_filter = cx.new(|cx| crate::input::TextInput::new("Filter", cx).bare());
@@ -1386,6 +1390,7 @@ impl Shell {
             timeline_days: 7,
             timeline_anchor: Cell::new(None),
             task_search,
+            review_search,
             file_filter,
             menu_filter,
             task_labels: HashSet::new(),

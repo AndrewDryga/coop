@@ -280,6 +280,13 @@ The Review page follows work from a fork to the remote:
    A commit a repository and one of its worktrees share is listed under the repository, and a
    commit only a worktree has carries the repository's name.
 
+The search above the list narrows all four sections. It finds a fork by its name, project or
+branch, a worktree by its name, branch or repository, an unpushed branch by its name or project,
+and a commit by its subject, task, project, repository or the start of its sha. A branch found only
+by some of its commits lists just those, and Not pushed then counts them out of all its commits:
+**Push all** still pushes every branch. The search covers the commits read so far; **Search older
+commits** at the end of the list reads the next 60.
+
 A fork's meter counts reviewed tasks as done. Tasks currently under review and
 blocked tasks are included in the total. Discard returns assignments to Todo,
 including those that passed review. Blocked tasks stay blocked. Stop controls
