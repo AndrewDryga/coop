@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Task cards keep labels tidy.** A card shows three labels, a long one is shortened with its full name on hover, and "+N" lists the rest.
 - **The Tasks board stays fast with many projects.** It sorts and filters its lists only when something changes, and builds cards only for the columns on screen.
 - **Jump to any file in a diff.** In the desktop app's review, click the viewed count to list every changed file with its viewed mark and size, filter it by typing, and choose one to scroll the diff to it. The next-unviewed jump moved to the arrow beside the count.
 - **Read long lines in a diff.** The wrap button above a diff in the desktop app wraps long lines so every character can be read, and the app remembers the choice.

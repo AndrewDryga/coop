@@ -226,6 +226,9 @@ than the window builds cards only in the columns in view and one on each side
 (`column_in_view`); the others draw their header and width. The scroll place read in render is
 the last frame's, so it is clamped to the end of the columns there are now, and the width is the
 window's, which a grown window or a closed side panel cannot outrun.
+A card shows `CARD_LABELS` labels, each cut to a chip's width, and a "+N" chip for the rest; the
+tooltips hold the full names. Shot hook: `COOP_GUI_TASKS=labels=<n>` gives the tasks n labels,
+one of them long, and up to six on a card.
 
 ## Changelog
 - 2026-12-14 — the Tasks board's cached lists and the columns built only near the view.

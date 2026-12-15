@@ -1011,6 +1011,22 @@ fn main() {
                                     (p.tasks, p.counts) = (Vec::new().into(), [0; 4]);
                                 }
                             }),
+                            // "labels=<n>": the tasks share n labels, one of them long, up to six on a card.
+                            ("labels", n) => shell.shared().update(|w| {
+                                let n = n.parse::<usize>().unwrap_or(40).max(2);
+                                let words = ["api", "auth", "billing", "build", "cache", "cli", "docs", "export", "infra", "perf", "search", "ux"];
+                                let name = |i: usize| match i {
+                                    1 => "needs-design-review-before-anyone-starts".to_string(),
+                                    i if i < words.len() => words[i].to_string(),
+                                    i => format!("{}-{}", words[i % words.len()], i / words.len() + 1),
+                                };
+                                let tasks = w.projects.iter_mut().flat_map(|p| p.tasks.iter_mut());
+                                for (k, t) in tasks.enumerate() {
+                                    t.more.labels = (0..k % 7).map(|j| name((k * 5 + j * 11) % n)).collect();
+                                    t.more.labels.sort();
+                                    t.more.labels.dedup();
+                                }
+                            }),
                             // Two files a service of the project needs are not on this Mac.
                             ("missing", project) => shell.shared().update(|w| {
                                 let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };

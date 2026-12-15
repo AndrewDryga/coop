@@ -9,6 +9,8 @@ use crate::ui::*;
 /// The done column shows its newest cards; the count above it is the whole archive.
 /// The cards a column draws at first, and how many more each time its end comes near.
 const CARDS_PAGE: usize = 40;
+/// The labels a card shows before a "+N" chip stands for the rest.
+const CARD_LABELS: usize = 3;
 
 pub(super) fn state_color(s: TaskState) -> gpui::Hsla {
     match s {
@@ -1493,10 +1495,15 @@ fn card(
                         )
                     }))
                 })
+                // The first labels, each cut to a chip's width, and a count of the rest. The
+                // tooltips hold the whole names.
                 .when(!t.more.labels.is_empty(), |d| {
-                    d.child(div().flex().flex_wrap().gap(px(5.)).children(t.more.labels.iter().map(|l| {
+                    let (first, more) = card_labels(&t.more.labels);
+                    let chip = |at: usize, text: String, full: String| {
                         div()
+                            .id(SharedString::from(format!("card-label-{key}-{at}")))
                             .h(px(18.))
+                            .max_w(px(120.))
                             .px(px(6.))
                             .flex()
                             .items_center()
@@ -1504,8 +1511,17 @@ fn card(
                             .bg(theme::white(0.05))
                             .text_size(px(11.))
                             .text_color(theme::body())
-                            .child(l.clone())
-                    })))
+                            .tooltip(tip(full))
+                            .child(div().min_w_0().truncate().child(text))
+                    };
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(5.))
+                            .children(first.iter().enumerate().map(|(i, l)| chip(i, l.clone(), l.clone())))
+                            .when_some(more, |d, (count, names)| d.child(chip(first.len(), count, names))),
+                    )
                 })
                 .child(
                     div()
@@ -1712,6 +1728,12 @@ fn card(
                     .when_some(since, |d, s| d.child(num(s).flex_none().text_color(theme::muted()))),
             )
         })
+}
+
+/// The labels a card shows, and when there are more, the "+N" chip's text and the names it stands for.
+fn card_labels(labels: &[String]) -> (&[String], Option<(String, String)>) {
+    let (first, rest) = labels.split_at(labels.len().min(CARD_LABELS));
+    (first, (!rest.is_empty()).then(|| (format!("+{}", rest.len()), rest.join(", "))))
 }
 
 struct Column<'a> {
@@ -5778,6 +5800,16 @@ mod board_tests {
         let view: Vec<&Project> = world.iter().collect();
         assert!(!made.key.same(&key(&view, "", TaskGroup::Project)));
         assert_eq!(board(key(&view, "", TaskGroup::Project), &view).columns[7].len(), 31);
+    }
+
+    #[test]
+    fn a_card_shows_three_labels_and_counts_the_rest() {
+        let labels: Vec<String> = ["api", "bug", "ux", "perf", "docs", "a-very-long-label-name"].map(String::from).to_vec();
+        let (first, more) = card_labels(&labels);
+        assert_eq!(first, &labels[..3]);
+        assert_eq!(more, Some(("+3".to_string(), "perf, docs, a-very-long-label-name".to_string())));
+        let (first, more) = card_labels(&labels[..3]);
+        assert_eq!((first.len(), more), (3, None), "three labels need no count");
     }
 
     #[test]
