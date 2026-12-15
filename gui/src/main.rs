@@ -928,6 +928,15 @@ fn main() {
                             ("pan", n) => shell.timeline_pan = n.parse().unwrap_or(0.0),
                             ("zoom", n) if shell.lightbox.is_none() => shell.timeline_scale = n.parse().unwrap_or(1.0),
                             ("backlog", _) => shell.show_backlog = true,
+                            // "consoles=<n>": that many finished commands' tabs, the last one open.
+                            ("consoles", n) => {
+                                for k in 1..=n.parse::<usize>().unwrap_or(0) {
+                                    let argv = ["sh".to_string(), "-c".to_string(), format!("echo check {k}")];
+                                    if let Some(c) = shell.start_console(&format!("Check {k} · atlas-api"), "/tmp", &argv, false, cx) {
+                                        shell.show_console(c, cx);
+                                    }
+                                }
+                            }
                             // The console after a command that printed a few lines. Live mode only.
                             ("console", _) => shell.console("Loop · Say hi", "/tmp", &["sh".to_string(), "-c".to_string(), std::env::var("COOP_GUI_CONSOLE_CMD").unwrap_or_else(|_| "echo first line; seq 1 30; echo a long line that should wrap when the window is narrow enough to need it: the quick brown fox jumps over the lazy dog again and again and again and again and again and again and again and again and again and again".to_string())], false, cx),
                             ("discard", _) => shell.confirm_discard = true,

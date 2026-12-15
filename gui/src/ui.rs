@@ -514,6 +514,8 @@ pub struct Shell {
     pub staged_bare: bool,
     /// A project was opened in this window, so the welcome page is behind it for good.
     pub opened_project: bool,
+    /// The projects whose every agent the rail lists, past the few it shows folded.
+    pub rail_open: HashSet<String>,
     /// The folder being read before its setup page or project opens.
     pub opening: Option<String>,
     pub page: Page,
@@ -1368,6 +1370,7 @@ impl Shell {
             visiting_demo: false,
             staged_bare: false,
             opened_project: false,
+            rail_open: HashSet::new(),
             opening: None,
             page,
             scope: Scope::default(),
@@ -10886,19 +10889,12 @@ impl Shell {
                 .into_any_element(),
         );
         // A git worktree is listed under the repository it belongs to, when that is listed too.
-        let at: HashMap<&str, usize> = w.projects.iter().enumerate().map(|(i, p)| (p.path.as_str(), i)).collect();
-        let main_of = |p: &Project| at.get(p.worktree_of.as_str()).copied().filter(|_| !p.worktree_of.is_empty());
-        let mut under: HashMap<usize, Vec<usize>> = HashMap::new();
-        for (k, p) in w.projects.iter().enumerate() {
-            if let Some(m) = main_of(p) {
-                under.entry(m).or_default().push(k);
-            }
-        }
         let mut order: Vec<(usize, Option<usize>)> = Vec::new();
-        for (i, p) in w.projects.iter().enumerate() {
-            if main_of(p).is_none() {
+        let (main_of, under) = worktree_tree(&w.projects);
+        for (i, main) in main_of.iter().enumerate() {
+            if main.is_none() {
                 order.push((i, None));
-                order.extend(under.get(&i).into_iter().flatten().map(|&k| (k, Some(i))));
+                order.extend(under[i].iter().map(|&k| (k, Some(i))));
             }
         }
         // Every project, drawn a page at a time as the list scrolls to its end, and always as far
@@ -10986,7 +10982,14 @@ impl Shell {
                     )
                     .into_any_element(),
             );
-            for (k, r) in w.runs.iter().filter(|r| r.project == p.name).enumerate() {
+            let runs: Vec<&Run> = w.runs.iter().filter(|r| r.project == p.name).collect();
+            let needs: Vec<&Need> = w.needs.iter().filter(|n| n.project == p.name).collect();
+            let (mut shown, mut folded) = rail_runs(&runs, &needs, self.scope.run.as_deref());
+            let unfolded = folded > 0 && self.rail_open.contains(&p.name);
+            if unfolded {
+                (shown, folded) = ((0..runs.len()).collect(), 0);
+            }
+            for (k, r) in shown.into_iter().map(|k| (k, runs[k])) {
                 let on = self.scope.run.as_deref() == Some(r.id.as_str());
                 let (project, run) = (p.name.clone(), r.id.clone());
                 let talk = self.run_talk(w, &p.name, &r.name).map(|task| (p.name.clone(), task));
@@ -11052,6 +11055,27 @@ impl Shell {
                                     })),
                             )
                         })
+                        .into_any_element(),
+                );
+            }
+            // The rest of the project's agents, listed in place, and the row that folds them again.
+            if folded > 0 || unfolded {
+                let project = p.name.clone();
+                tree.push(
+                    interactive(row(false).id(("agents-more", i)))
+                        .h(px(26.))
+                        .pl(px(36.))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.rail_open.remove(&project) {
+                                this.rail_open.insert(project.clone());
+                            }
+                            cx.notify();
+                        }))
+                        .child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(theme::muted()).child(if unfolded {
+                            "Show fewer".to_string()
+                        } else {
+                            format!("+{folded} more")
+                        }))
                         .into_any_element(),
                 );
             }
@@ -13166,6 +13190,51 @@ fn forget_unheld<K, V>(
     cache.retain(|k, _| live.contains(&of(k)) || Some(of(k)) == besides);
 }
 
+/// The most agent rows the rail shows under one project; one "+N more" row stands for the rest.
+const RAIL_RUNS: usize = 5;
+
+/// Which of a project's runs the rail lists, by their place in `runs`, and how many it folds.
+/// Past `RAIL_RUNS` the open one comes first, then the ones a need is about, then loops and
+/// forks; the rows keep their order. One more run than the cap is shown rather than folded.
+fn rail_runs(runs: &[&Run], needs: &[&Need], open: Option<&str>) -> (Vec<usize>, usize) {
+    if runs.len() <= RAIL_RUNS + 1 {
+        return ((0..runs.len()).collect(), 0);
+    }
+    let rank = |r: &Run| {
+        let fork = r.name.strip_prefix("fork ");
+        let needed = needs
+            .iter()
+            .any(|n| (!r.task.is_empty() && n.task.as_deref() == Some(r.task.as_str())) || (fork.is_some() && n.fork.as_deref() == fork));
+        match () {
+            _ if open == Some(r.id.as_str()) => 0,
+            _ if needed => 1,
+            _ if matches!(r.kind, RunKind::Loop | RunKind::Fork) => 2,
+            _ => 3,
+        }
+    };
+    let mut shown: Vec<usize> = (0..runs.len()).collect();
+    shown.sort_by_key(|&k| rank(runs[k]));
+    shown.truncate(RAIL_RUNS);
+    shown.sort_unstable();
+    (shown, runs.len() - RAIL_RUNS)
+}
+
+/// Each project's repository when that is listed too, and the worktrees listed under each, from
+/// one map of the paths rather than a search of the list per project.
+fn worktree_tree(projects: &[Project]) -> (Vec<Option<usize>>, Vec<Vec<usize>>) {
+    // Built from the end, so a path listed twice keeps its first project, as a search would.
+    let at: HashMap<&str, usize> = projects.iter().enumerate().rev().map(|(i, p)| (p.path.as_str(), i)).collect();
+    let main_of: Vec<Option<usize>> =
+        projects.iter().map(|p| if p.worktree_of.is_empty() { None } else { at.get(p.worktree_of.as_str()).copied() }).collect();
+    let mut under = vec![Vec::new(); projects.len()];
+    for (k, main) in main_of.iter().enumerate() {
+        if let Some(m) = main {
+            under[*m].push(k);
+        }
+    }
+    (main_of, under)
+}
+
 /// What Fetch and rebase's toast leaves out when it counts projects instead of naming them: each
 /// failure's reason and output, and every skipped project. None when the line names them all.
 fn pull_report(failures: &[(String, String, String)], skipped: &[String]) -> Option<String> {
@@ -13222,6 +13291,76 @@ mod page_tests {
             shown = page_rows(shown, 0.0, max(shown.0).max(1.0), page, short);
         }
         assert_eq!(shown, (250, false));
+    }
+}
+
+#[cfg(test)]
+mod rail_tests {
+    use super::*;
+
+    fn run(id: &str, kind: RunKind, name: &str, task: &str) -> Run {
+        Run {
+            id: id.into(),
+            project: "p".into(),
+            kind,
+            name: name.into(),
+            agent: "claude".into(),
+            title: String::new(),
+            step: String::new(),
+            target: String::new(),
+            started: None,
+            tokens: None,
+            cost: None,
+            last: String::new(),
+            progress: None,
+            egress: String::new(),
+            peers: Vec::new(),
+            task: task.into(),
+            load: Default::default(),
+            loading: false,
+        }
+    }
+
+    /// Six runs are all listed; past that five are, the open one and the ones a need is about
+    /// first, then loops and forks, in their order, and the rest are counted.
+    #[test]
+    fn a_project_with_many_runs_lists_five_and_counts_the_rest() {
+        let few: Vec<Run> = (0..6).map(|n| run(&format!("b{n}"), RunKind::Run, &format!("box {n}"), "")).collect();
+        let few: Vec<&Run> = few.iter().collect();
+        assert_eq!(rail_runs(&few, &[], None), (vec![0, 1, 2, 3, 4, 5], 0));
+
+        let mut many: Vec<Run> = (0..24).map(|n| run(&format!("b{n}"), RunKind::Run, &format!("box {n}"), "")).collect();
+        many[20] = run("l", RunKind::Loop, "loop", "t1");
+        many[21] = run("f", RunKind::Fork, "fork search", "");
+        many[22] = run("g", RunKind::Fork, "fork leases", "");
+        many[23] = run("e", RunKind::Editor, "editor", "t9");
+        let need = |task: Option<&str>, fork: Option<&str>| Need {
+            kind: NeedKind::Review,
+            title: String::new(),
+            project: "p".into(),
+            detail: String::new(),
+            since: None,
+            action: "Review",
+            argv: Vec::new(),
+            task: task.map(String::from),
+            fork: fork.map(String::from),
+        };
+        let needs = [need(Some("t9"), None), need(None, Some("leases"))];
+        let needs: Vec<&Need> = needs.iter().collect();
+        let many: Vec<&Run> = many.iter().collect();
+        assert_eq!(rail_runs(&many, &needs, Some("b7")), (vec![7, 20, 21, 22, 23], 19));
+        assert_eq!(rail_runs(&many, &[], None), (vec![0, 1, 20, 21, 22], 19));
+    }
+
+    /// A worktree goes under the first project at its repository's path, and a project whose
+    /// repository is not listed stands alone.
+    #[test]
+    fn worktrees_are_found_under_their_repository() {
+        let p = |path: &str, of: &str| Project { path: path.into(), worktree_of: of.into(), ..Default::default() };
+        let projects = [p("/a", ""), p("/a-wt", "/a"), p("/b", ""), p("/c-wt", "/c"), p("/a", ""), p("/b-wt", "/b")];
+        let (main_of, under) = worktree_tree(&projects);
+        assert_eq!(main_of, [None, Some(0), None, None, None, Some(2)]);
+        assert_eq!(under, [vec![1], vec![], vec![5], vec![], vec![], vec![]]);
     }
 }
 

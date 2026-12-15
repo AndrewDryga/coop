@@ -32,6 +32,8 @@ and skips the real project, account, network and Docker readers.
 The rail lists every project and, under each one, the agents running in it. Click a project or an
 agent to narrow every page except Accounts to it. "All projects", or the × beside the name in the
 header, widens it again. On the Network page a click on a box in the diagram narrows to that box.
+A project lists up to six agents. Past that it lists five, the open one, the ones that wait for you
+and the loops and forks first, and a **+N more** row lists the rest in place until **Show fewer**.
 
 Git history is read for up to 40 projects: every project you added, every one with a box running,
 then the ones coop ran in most recently. The rest show their coop status, and a project's history
@@ -467,6 +469,10 @@ and checks coop then has nothing left to write. Give it a scratch folder and thr
 the comment field on one.
 `COOP_GUI_DIFF=<file>` shows that file's diff, for example `git show` output, in place of every
 simulated one.
+`COOP_GUI_GROW` gives the simulation more than it has, for a picture of a crowded page: a comma
+list of `runs` (twenty more boxes in one project), `long-name` (a need from a project with a
+60-character name), `accounts` (twenty accounts), `providers` (a fifth provider) and `needs`
+(thirty more needs of every kind). `consoles=<n>` in `COOP_GUI_TASKS` opens that many command tabs.
 
 ## The code
 

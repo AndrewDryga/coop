@@ -1042,7 +1042,80 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     }
     refresh_blocked(&mut w);
     unsigned_needs(&mut w, SystemTime::now());
+    // Tests see the simulation as it is, whatever the shell running them has set.
+    grow(&mut w, if cfg!(test) { None } else { std::env::var("COOP_GUI_GROW").ok() }.as_deref());
     (w, links)
+}
+
+/// `COOP_GUI_GROW`, for a screenshot of what the simulation has too little of: a comma list of
+/// "runs" (atlas-api gets twenty more boxes), "long-name" (a need from a project with a
+/// 60-character name), "accounts" (twenty accounts), "providers" (a fifth provider) and "needs"
+/// (thirty more needs, of every kind).
+fn grow(w: &mut World, spec: Option<&str>) {
+    let Some(spec) = spec else { return };
+    for key in spec.split(',') {
+        match key {
+            "runs" => {
+                let base = w.runs[0].clone();
+                w.runs.extend((1..=20).map(|n| Run {
+                    id: format!("b{n:03}"),
+                    kind: RunKind::Run,
+                    name: format!("box {n}"),
+                    title: format!("coop run {n}"),
+                    step: String::new(),
+                    task: String::new(),
+                    progress: None,
+                    peers: Vec::new(),
+                    ..base.clone()
+                }));
+            }
+            "long-name" => {
+                if let Some(n) = w.needs.iter_mut().find(|n| n.kind == NeedKind::Blocked) {
+                    n.project = "orbit-web-worktree-for-the-calendar-time-zone-rework-2026-q4".into();
+                }
+            }
+            "accounts" => {
+                for (p, more) in w.providers.iter_mut().zip([5, 5, 4]) {
+                    let base = p.accounts[0].clone();
+                    p.accounts.extend((1..=more).map(|n| Account {
+                        name: format!("team-{n}"),
+                        default: false,
+                        limits: base
+                            .limits
+                            .iter()
+                            .map(|l| Limit { used: l.used.map(|u| (u + 17.0 * n as f32) % 100.0), ..l.clone() })
+                            .collect(),
+                        ..base.clone()
+                    }));
+                }
+            }
+            "providers" => {
+                let base = w.providers[2].clone();
+                w.providers.push(Provider { name: "Kimi".into(), ..base });
+            }
+            "needs" => {
+                let kinds = [
+                    NeedKind::Decision,
+                    NeedKind::Host,
+                    NeedKind::Review,
+                    NeedKind::SignIn,
+                    NeedKind::Blocked,
+                    NeedKind::Approval,
+                    NeedKind::Unsigned,
+                    NeedKind::Files,
+                    NeedKind::Reply,
+                ];
+                let base = w.needs[1].clone();
+                w.needs.extend((1..=30).map(|n| Need {
+                    kind: kinds[n % kinds.len()],
+                    title: format!("Simulated need {n}"),
+                    since: Some(ago(n as u64 * 600)),
+                    ..base.clone()
+                }));
+            }
+            _ => {}
+        }
+    }
 }
 
 pub fn attempts(net: &Net, project: &str, host: &str) -> u64 {
@@ -1459,7 +1532,7 @@ pub fn spawn(shared: Arc<Shared>) {
             rng,
             links,
             src_rate: Vec::new(),
-            timers: vec![19.0, 33.0, 41.0, 6.0, 12.0][..runs].to_vec(),
+            timers: vec![19.0, 33.0, 41.0, 6.0, 12.0][..runs.min(5)].to_vec(),
             block_in: 2.0,
             need_in: 18.0,
             sample_in: 0.0,

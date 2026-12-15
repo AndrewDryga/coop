@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Projects with many agents stay short in the rail.** Past six agents a project lists five, open and waiting ones first, and a +N more row opens the full list in place.
 - **Short toasts after Fetch and rebase.** The toast names each failed project with its reason when there are up to three, and otherwise names three and counts the rest; its copy button holds every project's reason and output.
 - **The desktop demo no longer lists a commit twice in Review.** Commits waiting to be pushed in the demo appeared under both Not pushed and Shipped. They now appear only under Not pushed, as they do with real data.
 - **The desktop app lists every project in one scrolling list.** Projects past the first 40 now appear in the rail like the rest and open with one click. Git history is still read in the background for at most 40 projects. A project you open, and the last three you opened, are read at once, and Review says the history is being read until it is.
