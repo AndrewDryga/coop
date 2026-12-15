@@ -603,7 +603,7 @@ fn fork_box_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div
         .gap(px(10.))
         .child(div().text_size(px(12.5)).text_color(theme::muted()).child(says))
         .child(diff_panel(shell, "setup-tool-versions-content", s.tool_versions_rows(), &s.tool_versions_scroll, cx))
-        .child(div().flex().justify_end().gap(px(8.)).child(cancel).child(commit));
+        .child(div().flex().justify_end().gap(px(8.)).when(!s.committing_tool_versions, |d| d.child(cancel)).child(commit));
     Some(div().flex().flex_col().child(line).child(preview))
 }
 

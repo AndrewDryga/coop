@@ -182,7 +182,10 @@ a preview shows every byte of it. It is committed as mode 100644 whatever its mo
 `coop init --commit <digest> --tool-versions --json` commits that path alone as "Add
 .tool-versions" (`toolVersionsCommit`, `commitPaths`); a changed file prints `"stale": true` with
 the file as it is now under `tool_versions` (`uncommitted` stays empty), and a link, a file the last commit has, or another staged version is refused.
-The desktop setup page shows the text and commits it on a second press.
+The desktop setup page shows the text and commits it on a second press. Once confirmed, the
+operation runs to completion. After moving the ref, a two-tree `read-tree -i -m` merges the
+addition into the index under Git's own lock. A different version staged during the commit
+survives and the error names the commit that landed. The working tree stays untouched.
 
 **A linked `.tool-versions`.** `PinTools` refuses it (`ErrNotRegular`, "is a link, and Coop edits
 only a regular file") and checks again after the open, since `os.Root` follows a link that stays
@@ -191,6 +194,7 @@ inside the project. The plan does not get that far: `planToolchains` sees the li
 and returns a notice with the lines to add to the link's target.
 
 ## Changelog
+- 2026-12-15 — documented how the one-file commit preserves concurrent staging.
 - 2026-12-15 — documented the instructions preview limits and manual fallback.
 - 2026-12-15: the setup-files commit stores the bytes the digest read (task
   2026-12-15-commit-setup-files-from-the-bytes-coop-showed-no).

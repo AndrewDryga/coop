@@ -663,7 +663,7 @@ var beforeSetupStore func()
 // Git never reads the paths. Step 1 stores the bytes that were read for the digest, with no filter
 // of .gitattributes, and refuses before step 2 when the stored blobs are not what the digest names.
 // With toolVersions the one path is the project's own .tool-versions, and step 1 also refuses when
-// the person staged another version of the file, which step 4 would otherwise replace.
+// the person staged another version. Step 4 checks again under Git’s index lock.
 func commitPaths(repo string, setup uncommittedSetup, message string, toolVersions bool) (string, error) {
 	ctx := context.Background()
 	failed := setupCommitFailed
@@ -707,6 +707,24 @@ func commitPaths(repo string, setup uncommittedSetup, message string, toolVersio
 	if head != "" {
 		if _, err := private("", "read-tree", head); err != nil {
 			return "", err
+		}
+	}
+	base := head
+	if toolVersions {
+		// The branch may have gained the file since the plan was checked.
+		entry, err := private("", "ls-files", "-z", "--", toolVersionsFile)
+		if err != nil {
+			return "", err
+		}
+		if entry != "" {
+			return "", initFailed(failed, "The last commit already has .tool-versions.", "No commit was made.")
+		}
+		if head == "" {
+			empty, err := private("", "write-tree")
+			if err != nil {
+				return "", err
+			}
+			base = strings.TrimSpace(empty)
 		}
 	}
 	if beforeSetupStore != nil {
@@ -761,14 +779,15 @@ func commitPaths(repo string, setup uncommittedSetup, message string, toolVersio
 	if text, err := move.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git update-ref: %s", lastLine(string(text), err))
 	}
-	var staged strings.Builder
 	if toolVersions {
-		// A version the person staged while the commit was made stays staged.
-		if err := toolVersionsStagedAs(repo, entries); err != nil {
-			return "", initFailed("Committed .tool-versions, and another version of it is staged",
-				"The staged version was kept.", "Commit: "+shortCommitID(id)+" "+message)
+		if err := recordToolVersions(repo, base, id); err != nil {
+			return "", initFailed("Committed .tool-versions, and could not update the index",
+				sentence(ui.SafeInline(firstLine(err))), "Commit: "+shortCommitID(id)+" "+message,
+				"Check what is still staged: git diff --cached -- .tool-versions")
 		}
+		return id, nil
 	}
+	var staged strings.Builder
 	for _, entry := range strings.Split(entries, "\x00") {
 		// "<mode> <object> <stage>\t<path>", for the listed paths only.
 		if _, p, ok := strings.Cut(entry, "\t"); ok && slices.Contains(setup.paths, p) {
@@ -788,6 +807,15 @@ func commitPaths(repo string, setup uncommittedSetup, message string, toolVersio
 			"Commit: "+shortCommitID(id)+" "+message, "Update the index: git reset -- "+ui.SafeInline(shellWords(setup.paths)))
 	}
 	return id, nil
+}
+
+// A two-tree merge checks and updates the index under one Git lock. The trees
+// differ only at .tool-versions. A competing staged edit makes the merge refuse
+// instead of being overwritten between ls-files and update-index. -i leaves
+// the working tree alone, including any newer edit of the file.
+func recordToolVersions(repo, base, commit string) error {
+	_, err := forkspace.GitOutErr(repo, "read-tree", "--no-sparse-checkout", "--no-recurse-submodules", "-i", "-m", base, commit)
+	return err
 }
 
 // stillShown refuses the commit when the blobs Coop's own index holds for setup's paths are not

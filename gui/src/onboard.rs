@@ -1345,7 +1345,7 @@ impl Shell {
 
     /// Closes the preview. Nothing was committed.
     pub fn setup_close_tool_versions(&mut self, cx: &mut Context<Self>) {
-        if let Some(s) = self.setup.as_mut() {
+        if let Some(s) = self.setup.as_mut().filter(|s| !s.committing_tool_versions) {
             (s.tool_versions_preview, s.tool_versions_error) = (None, None);
             cx.notify();
         }
@@ -1379,9 +1379,14 @@ impl Shell {
                         s.tool_versions_error = Some(why.into());
                         this.setup_replan(cx);
                     }
-                    // coop's words say what to do next and that nothing changed. The preview stays
-                    // open, so the same file can be committed once the cause is fixed.
-                    Err(why) => s.tool_versions_error = Some(why),
+                    // The commit may have landed before Git refused a conflicting index edit.
+                    // Close the preview so replanning cannot report it as an uncommitted edit.
+                    Err(why) => {
+                        s.tool_versions_preview = None;
+                        s.tool_versions_error = Some(why.clone());
+                        this.say(why, cx);
+                        this.setup_replan(cx);
+                    }
                 }
                 cx.notify();
             });

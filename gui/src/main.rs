@@ -5575,6 +5575,12 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         "Commit .tool-versions shows the file before any commit, and Cancel commits nothing",
         offered.is_some() && closed == Some((false, false)) && open == Some((true, false)) && shown(cx) == Some((false, false)),
     );
+    let _ = window.update(cx, |s, _, cx| {
+        s.setup_preview_tool_versions(cx);
+        s.setup.as_mut().unwrap().committing_tool_versions = true;
+        s.setup_close_tool_versions(cx);
+    });
+    check("Cancel cannot dismiss a commit in progress", shown(cx) == Some((true, true)));
     // A project whose setup files are not in the last commit lists them, and a saved tool check
     // that found a tool missing says so.
     let rows = |cx: &mut gpui::AsyncApp| {

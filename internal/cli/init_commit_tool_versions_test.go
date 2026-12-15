@@ -105,6 +105,31 @@ func TestInitCommitToolVersionsCommitsOnlyThatFile(t *testing.T) {
 	}
 }
 
+// A concurrent git add can happen after the initial check, even after the
+// commit landed. Recreate that instant with the previous tree in the index.
+func TestRecordToolVersionsPreservesConcurrentStaging(t *testing.T) {
+	_, repo := neverCommittedProject(t, nil)
+	base := projectGit(t, repo, "rev-parse", "HEAD")
+	projectGit(t, repo, "add", ".tool-versions")
+	projectGit(t, repo, "commit", "-qm", "Reviewed version")
+	id := projectGit(t, repo, "rev-parse", "HEAD")
+	projectGit(t, repo, "read-tree", base)
+	writeSetupFile(t, repo, "README.md", "other edit\n")
+	writeSetupFile(t, repo, ".tool-versions", "nodejs 25.0.0\n")
+	projectGit(t, repo, "add", "README.md", ".tool-versions")
+	writeSetupFile(t, repo, ".tool-versions", "nodejs 24.0.0\n")
+	before := projectGit(t, repo, "write-tree")
+	if err := recordToolVersions(repo, base, id); err == nil {
+		t.Fatal("overwrote a competing staged version")
+	}
+	if projectGit(t, repo, "write-tree") != before || projectGit(t, repo, "show", ":.tool-versions") != "nodejs 25.0.0" {
+		t.Fatal("the staged changes were lost")
+	}
+	if data, err := os.ReadFile(filepath.Join(repo, ".tool-versions")); err != nil || string(data) != "nodejs 24.0.0\n" {
+		t.Fatalf("working file changed: %q, %v", data, err)
+	}
+}
+
 // What was shown is what is committed: a file edited since, another staged version, a link, a
 // folder that is not a repository and a file the project ignores each get their answer, and a
 // refusal changes nothing.
