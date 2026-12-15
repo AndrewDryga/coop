@@ -1287,6 +1287,12 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
             task.more.needs_host = Some(text(t, "needs_host")).filter(|why| !why.trim().is_empty());
         }
         task.more.labels = list(t, "labels").iter().filter_map(|l| l.as_str().map(str::to_string)).collect();
+        // Named inside the task's screenshots/ folder; ordered by the whole path, as the panel reads them.
+        let shots = std::path::Path::new(&task.path).join("screenshots");
+        let mut paths: Vec<String> =
+            list(t, "screenshots").iter().filter_map(|s| s.as_str()).map(|s| shots.join(s).to_string_lossy().into_owned()).collect();
+        paths.sort();
+        task.more.shots = paths.into_iter().map(|path| Shot { path, key: None }).collect();
         task.more.changed = time_of(t, "updated_at");
         if state == TaskState::Blocked {
             task.more.decision = open_decision(t).map(Arc::new);
@@ -3738,6 +3744,10 @@ fn apply_document(live: &Live, path: &str, line: &str, v: Value, persist: bool) 
     let mut running = running_from(&v);
     let tasks = (!unavailable).then(|| {
         let (mut tasks, counts) = tasks_from(&v);
+        // Each picture's size and time, read here so the window never reads them to draw a card.
+        for shot in tasks.iter_mut().flat_map(|t| t.more.shots.iter_mut()) {
+            shot.key = shot_key(&shot.path);
+        }
         let mut backlog = backlog_from(&v);
         qualify_cards(&mut tasks, &mut backlog, &v, &mut running);
         (tasks, backlog, counts)
@@ -5575,6 +5585,53 @@ mod tests {
         status["project"] = json!("/other");
         assert!(!apply_status(&live, path, &status.to_string(), false));
         assert_eq!(snapshot().counts, [3, 0, 0, 48]);
+    }
+
+    #[test]
+    fn a_status_read_lists_each_tasks_screenshots_with_their_marks() {
+        let root = std::env::temp_dir().join(format!("coop-gui-shots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let task = root.join(".agent/tasks/99_done/2026-12-14-a-task");
+        std::fs::create_dir_all(task.join("screenshots/login")).unwrap();
+        for name in ["before.png", "v1.png"] {
+            std::fs::write(task.join("screenshots/login").join(name), name).unwrap();
+        }
+        let path = root.to_string_lossy().into_owned();
+        let part = ProjectPart {
+            project: Project { path: path.clone(), ..Default::default() },
+            unsigned: false,
+            commits: vec![],
+            unlanded: vec![],
+            running: vec![],
+            history_stale: false,
+            log: vec![],
+            log_head: String::new(),
+            log_more: false,
+        };
+        let live = Live {
+            shared: Arc::new(Shared::default()),
+            parts: Mutex::new(Parts { projects: vec![part], ..Default::default() }),
+            coop: PathBuf::new(),
+            git: PathBuf::new(),
+            docker: PathBuf::new(),
+            watching: Mutex::new(HashSet::new()),
+            snapshots: Mutex::default(),
+        };
+        let status = json!({"project":path,"version":2,"queues":[{"counts":{"done":1}}],"tasks":[
+            {"state":"done","id":"2026-12-14-a-task","path":task,"screenshots":["login/v1.png","login/before.png"]}
+        ]});
+        assert!(apply_status(&live, &path, &status.to_string(), false));
+        let shots = live.parts.lock().unwrap().projects[0].project.tasks[0].more.shots.clone();
+        let at = |name: &str| task.join("screenshots/login").join(name).to_string_lossy().into_owned();
+        assert_eq!(
+            shots,
+            vec![
+                Shot { path: at("before.png"), key: shot_key(&at("before.png")) },
+                Shot { path: at("v1.png"), key: shot_key(&at("v1.png")) },
+            ]
+        );
+        assert!(shots.iter().all(|s| s.key.is_some()));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

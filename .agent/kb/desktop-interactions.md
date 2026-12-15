@@ -246,7 +246,24 @@ the document's `Doc` slot and a hash of the file's text, so an edit made in plac
 the `grow` shot hook) shows at once. The hash, not `docs_version`, is the version for that
 reason. The decision's text without its choices is another document (`decision-choices`).
 
+Screenshots a person opened are remembered in `seen.txt` under `live::state_dir()`, one key per
+line, appended off the window's thread and only while `Shell::save_seen` (live mode, not a `--shot`
+run). `shot_key` is the task folder's name, the path inside its `screenshots/`, the size and the
+modification time, so a mark survives the folder moving between states and a picture drawn again
+counts as new. A task's pictures come from the status JSON's `screenshots` list, and
+`apply_document` stamps their keys on the reader thread; a picture with no key is not counted. The
+lightbox marks the picture it opens and the one it compares against. The Screens group
+(`TaskGroup::Screens`) shows finished tasks with unopened pictures from `Board::pictured_shown`, so
+a frame only checks marks; its tiles are Quick Look thumbnails from `want_picture_thumbs`, because
+GPUI's image cache keeps every decoded picture for the life of the window. The Super agent's
+`screens <id> …` offer sets `screens_pick`, which shows those tasks numbered by its order whatever
+their state, scope or search, and names the ids that match no task (`picked_tasks`). In `--shot`
+mode a thumbnail loaded after the first frame needs `wait=…,grow` to be drawn; the hooks
+`screens=<dir>`, `seen=`, `seen-half=`, `show-seen`, `feed-scroll=`, `pick-screens` and
+`agent=screens` set up the view. Fork review tiles carry no eye marks yet.
+
 ## Changelog
+- 2026-12-14 — opened screenshots: the seen store and its key, the Screens group, its thumbnails, and the Super agent's `screens` offer.
 - 2026-12-14 — the open task's parsed documents are kept until their text changes.
 - 2026-12-14 — the Tasks board's cached lists and the columns built only near the view.
 - 2026-12-14 — idle task conversations and the caches of conversations no longer held are let go each second.

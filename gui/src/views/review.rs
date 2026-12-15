@@ -2824,7 +2824,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                     d.child(block(
                         "Screenshots",
                         Some(shell.fork_shots.len().to_string()),
-                        super::tasks::screenshots(&shell.fork_shots, cx).pt(px(0.)),
+                        super::tasks::screenshots(shell, &shell.fork_shots, &Default::default(), false, cx).pt(px(0.)),
                     ))
                 })
                 .when(!shell.fork_files.is_empty(), |d| {

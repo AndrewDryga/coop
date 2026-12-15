@@ -169,6 +169,15 @@ pub struct TaskMore {
     /// Each time it waited in blocked for a person, oldest first. Empty for a task last
     /// blocked before coop recorded these.
     pub blocked_periods: Vec<BlockedPeriod>,
+    /// The pictures in its screenshots/ folder, as `coop status --json` lists them, in name order.
+    pub shots: Vec<Shot>,
+}
+
+/// A picture in a task's screenshots/ folder, and its `shot_key` when the file could be read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shot {
+    pub path: String,
+    pub key: Option<String>,
 }
 
 /// One of a task's `blocked_periods` in `coop status --json`.
@@ -3346,6 +3355,98 @@ impl ShotView {
     }
 }
 
+/// The pictures the task panel draws as tiles: for each view the picture it replaced and its
+/// latest result, and every picture outside a view. Seeing a task's screenshots is seeing these.
+pub fn shown_shots(shots: &[String]) -> Vec<String> {
+    let (views, alone) = shot_views(shots);
+    let mut out = Vec::new();
+    for view in &views {
+        let set = view.all();
+        let last = set.len() - 1;
+        let from = if view.before.is_some() { Some(0) } else { last.checked_sub(1) }.filter(|f| *f != last);
+        out.extend(from.map(|f| set[f].clone()));
+        out.push(set[last].clone());
+    }
+    out.extend(alone);
+    out
+}
+
+/// What marks a picture as opened: its task folder's name, its path inside that folder, and the
+/// file's size and time. The folder's name stays when the task moves between states; a picture
+/// drawn again has a new time, so it is new again. None when the file cannot be read.
+pub fn shot_key(path: &str) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    let time = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_nanos();
+    let inner = match path.rfind("/screenshots/") {
+        Some(at) => {
+            let task = path[..at].rsplit('/').next().unwrap_or_default();
+            format!("{task}{}", &path[at..])
+        }
+        None => path.to_string(),
+    };
+    Some(format!("{inner}\t{}\t{time}", meta.len()))
+}
+
+/// The opened pictures' keys, one a line. A file that cannot be read marks none.
+pub fn read_seen(file: &std::path::Path) -> std::collections::HashSet<String> {
+    std::fs::read_to_string(file).unwrap_or_default().lines().filter(|l| !l.is_empty()).map(str::to_string).collect()
+}
+
+/// Adds keys to the file of opened pictures.
+pub fn add_seen(file: &std::path::Path, keys: &[String]) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let text: String = keys.iter().map(|k| format!("{k}\n")).collect();
+    std::fs::OpenOptions::new().create(true).append(true).open(file)?.write_all(text.as_bytes())
+}
+
+#[test]
+fn a_tasks_shown_pictures_are_each_views_first_and_last_and_the_loose_ones() {
+    let names = ["login/before.png", "login/v1.png", "login/v2.png", "menu/v1.png", "menu/v2.png", "menu/v3.png", "new/v1.png", "wide.png"];
+    let shots: Vec<String> = names
+        .iter()
+        .map(|s| format!("/t/screenshots/{s}"))
+        .collect();
+    let at = |s: &str| format!("/t/screenshots/{s}");
+    assert_eq!(
+        shown_shots(&shots),
+        vec![at("login/before.png"), at("login/v2.png"), at("menu/v2.png"), at("menu/v3.png"), at("new/v1.png"), at("wide.png")]
+    );
+}
+
+#[test]
+fn an_opened_picture_stays_opened_across_a_move_and_is_new_once_drawn_again() {
+    let root = std::env::temp_dir().join(format!("coop-gui-seen-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let task = root.join("10_in_progress/2026-12-14-a-task/screenshots/login");
+    std::fs::create_dir_all(&task).unwrap();
+    let picture = task.join("v1.png");
+    std::fs::write(&picture, b"first").unwrap();
+    let key = shot_key(&picture.to_string_lossy()).unwrap();
+    assert!(key.starts_with("2026-12-14-a-task/screenshots/login/v1.png\t5\t"), "{key}");
+    let store = root.join("state/seen.txt");
+    assert!(read_seen(&store).is_empty());
+    add_seen(&store, std::slice::from_ref(&key)).unwrap();
+    add_seen(&store, &["other\t1\t2".to_string()]).unwrap();
+    assert_eq!(read_seen(&store), [key.clone(), "other\t1\t2".to_string()].into_iter().collect());
+
+    // Moving the task folder to done keeps the picture opened.
+    std::fs::create_dir_all(root.join("99_done")).unwrap();
+    std::fs::rename(root.join("10_in_progress/2026-12-14-a-task"), root.join("99_done/2026-12-14-a-task")).unwrap();
+    let moved = root.join("99_done/2026-12-14-a-task/screenshots/login/v1.png");
+    assert_eq!(shot_key(&moved.to_string_lossy()).as_ref(), Some(&key));
+
+    // Drawn again, it is new, even at the same size.
+    let later = std::time::SystemTime::now() + Duration::from_secs(5);
+    std::fs::write(&moved, b"again").unwrap();
+    std::fs::File::options().write(true).open(&moved).unwrap().set_modified(later).unwrap();
+    assert_ne!(shot_key(&moved.to_string_lossy()).as_ref(), Some(&key));
+    assert_eq!(shot_key(&root.join("gone.png").to_string_lossy()), None);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A task's screenshots as the panel lays them out: each view with its history, then the
 /// pictures whose names place them in no view.
 pub fn shot_views(shots: &[String]) -> (Vec<ShotView>, Vec<String>) {
@@ -3644,6 +3745,8 @@ pub enum TaskGroup {
     Label,
     /// Not a grouping of the board: the tasks drawn along a time axis.
     Timeline,
+    /// Not a grouping either: finished tasks' screenshots to look through, newest first.
+    Screens,
 }
 
 #[test]

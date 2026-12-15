@@ -619,6 +619,10 @@ fn main() {
                 }
             };
             cx.update(|cx| cx.set_global(Main(window)));
+            if shot.is_some() {
+                // A screenshot run shows the person's marks but never adds to them.
+                let _ = window.update(cx, |shell, _, _| shell.save_seen = false);
+            }
             if remember {
                 let _ = window.update(cx, |shell, _, cx| shell.restore_last(cx));
             }
@@ -824,6 +828,86 @@ fn main() {
                             ("group", "project") => shell.task_group = model::TaskGroup::Project,
                             ("group", "label") => shell.task_group = model::TaskGroup::Label,
                             ("group", "timeline") => shell.task_group = model::TaskGroup::Timeline,
+                            ("group", "screens") => shell.task_group = model::TaskGroup::Screens,
+                            // "screens=<dir>": each folder in it, with a title.txt and a screenshots/ folder,
+                            // becomes the pictures of a finished task, newest task first.
+                            ("screens", dir) => {
+                                let mut samples: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+                                    .into_iter()
+                                    .flatten()
+                                    .flatten()
+                                    .map(|e| e.path())
+                                    .filter(|p| p.is_dir())
+                                    .collect();
+                                samples.sort();
+                                shell.shared().update(|w| {
+                                    let mut done: Vec<(usize, usize, String)> = Vec::new();
+                                    for (pi, p) in w.projects.iter().enumerate() {
+                                        for (ti, t) in p.tasks.iter().enumerate().filter(|(_, t)| t.state == model::TaskState::Done) {
+                                            done.push((pi, ti, model::task_target(&t.id).1.to_string()));
+                                        }
+                                    }
+                                    done.sort_by(|a, b| b.2.cmp(&a.2));
+                                    // A sample with an `in-progress` file is work not done yet.
+                                    let open: Vec<(usize, usize)> = w
+                                        .projects
+                                        .iter()
+                                        .enumerate()
+                                        .flat_map(|(pi, p)| {
+                                            let open = p.tasks.iter().enumerate().filter(|(_, t)| t.state == model::TaskState::InProgress);
+                                            open.map(move |(ti, _)| (pi, ti))
+                                        })
+                                        .collect();
+                                    let (mut done, mut open) = (done.into_iter().map(|(pi, ti, _)| (pi, ti)), open.into_iter());
+                                    for sample in &samples {
+                                        let place = if sample.join("in-progress").exists() { open.next() } else { done.next() };
+                                        let Some((pi, ti)) = place else { continue };
+                                        let t = &mut w.projects[pi].tasks[ti];
+                                        t.title = std::fs::read_to_string(sample.join("title.txt")).unwrap_or_default().trim().to_string();
+                                        let shots = model::read_shots(&sample.join("screenshots"));
+                                        t.more.shots =
+                                            shots.iter().map(|p| model::Shot { path: p.clone(), key: model::shot_key(p) }).collect();
+                                        t.docs.get_or_insert_with(Default::default).shots = shots;
+                                    }
+                                });
+                            }
+                            // "seen=<title part>", "seen-half=<title part>": that task's shown pictures, or half of
+                            // them, opened.
+                            (how @ ("seen" | "seen-half"), title) => {
+                                let shots = {
+                                    let shared = shell.shared().clone();
+                                    let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+                                    let mut tasks = world.projects.iter().flat_map(|p| p.tasks.iter());
+                                    tasks.find(|t| t.title.contains(title)).map(|t| t.more.shots.clone())
+                                }
+                                .unwrap_or_default();
+                                let paths: Vec<String> = shots.iter().map(|s| s.path.clone()).collect();
+                                let shown = model::shown_shots(&paths);
+                                let take = if how == "seen" { shown.len() } else { shown.len() / 2 };
+                                let keys = shown.iter().take(take).filter_map(|p| shots.iter().find(|s| s.path == *p)?.key.clone());
+                                shell.mark_seen(keys.collect::<Vec<_>>(), cx);
+                            }
+                            ("show-seen", _) => shell.screens_show_seen = true,
+                            // "pick-screens": the Screens view on every task with screenshots, as an agent's offer opens it.
+                            ("pick-screens", _) => {
+                                let pick: Vec<(String, String)> = {
+                                    let shared = shell.shared().clone();
+                                    let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+                                    world
+                                        .projects
+                                        .iter()
+                                        .flat_map(|p| p.tasks.iter().map(move |t| (p, t)))
+                                        .filter(|(_, t)| !t.more.shots.is_empty())
+                                        .map(|(p, t)| (p.name.clone(), t.id.clone()))
+                                        .collect()
+                                };
+                                shell.show_screens(pick, cx);
+                            }
+                            // "feed-scroll=<points>": the Screens view scrolled down.
+                            ("feed-scroll", y) => shell
+                                .scroll("screens-feed")
+                                .handle
+                                .set_offset(gpui::point(gpui::px(0.), gpui::px(-y.parse::<f32>().unwrap_or(0.)))),
                             ("days", n) => shell.timeline_days = n.parse().unwrap_or(7),
                             // The timeline moved by some days and zoomed by a factor.
                             ("pan", n) => shell.timeline_pan = n.parse().unwrap_or(0.0),
@@ -849,6 +933,27 @@ fn main() {
                                             let said = format!("Answer {n}.\n\n- {file} holds it.\n- A test covers it.");
                                             t.push(acp::Item::Agent(said));
                                         }
+                                    }
+                                    // "agent=screens", after "screens=<dir>": the agent offers those tasks' screenshots.
+                                    if how == "screens" {
+                                        let named: Vec<String> = {
+                                            let shared = shell.shared().clone();
+                                            let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+                                            world
+                                                .projects
+                                                .iter()
+                                                .flat_map(|p| p.tasks.iter().filter(|t| !t.more.shots.is_empty()).map(move |t| (p, t)))
+                                                .map(|(p, t)| {
+                                                    if p.name == "atlas-api" { t.id.clone() } else { format!("{}/{}", p.name, t.id) }
+                                                })
+                                                .collect()
+                                        };
+                                        t.push(acp::Item::You("Show me today's GUI changes with before and after screenshots".into()));
+                                        t.push(acp::Item::Agent(format!(
+                                            "{} tasks changed the desktop app today and saved screenshots.\n\n```actions\nscreens {}\n```",
+                                            named.len(),
+                                            named.join(" ")
+                                        )));
                                     }
                                     // "agent=long": a conversation longer than the drawer, and a file in the message.
                                     if how == "long" {
@@ -1541,6 +1646,77 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         "the current result is compared with the picture from before",
         sides == Some(("/t/screenshots/login/before.png".to_string(), "/t/screenshots/login/v10.png".to_string())),
     );
+    // Opening a picture marks it seen, comparing marks the picture beside it, and a picture drawn
+    // again is new. The simulated world writes no marks to the person's own state.
+    let store = live::state_dir().join("seen.txt");
+    let login = std::env::temp_dir().join(format!("coop-gui-seen-{}/2026-12-14-a-task/screenshots/login", std::process::id()));
+    let _ = std::fs::create_dir_all(&login);
+    let named = |name: &str| login.join(name).to_string_lossy().into_owned();
+    let (before, first, second) = (named("before.png"), named("v1.png"), named("v2.png"));
+    for p in [&before, &first, &second] {
+        let _ = std::fs::write(p, p.as_bytes());
+    }
+    let marked = |cx: &mut gpui::AsyncApp, p: &str| {
+        window.update(cx, |shell, _, _| model::shot_key(p).is_some_and(|k| shell.seen.contains(&k))).unwrap_or(false)
+    };
+    let set = vec![before.clone(), first.clone(), second.clone()];
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_lightbox(cx);
+        shell.open_lightbox(set, 1, cx);
+    });
+    check("opening a picture marks it seen, and only it", marked(cx, &first) && !marked(cx, &before) && !marked(cx, &second));
+    let _ = window.update(cx, |shell, _, cx| shell.lightbox_compare(cx));
+    check("comparing a picture marks the picture beside it seen", marked(cx, &before) && !marked(cx, &second));
+    let made: Vec<String> = [&before, &first].into_iter().filter_map(|p| model::shot_key(p)).collect();
+    let later = std::time::SystemTime::now() + Duration::from_secs(5);
+    let _ = std::fs::write(&first, b"drawn again").and_then(|()| std::fs::File::options().write(true).open(&first)?.set_modified(later));
+    check("a picture drawn again after it was opened is new", !marked(cx, &first));
+    let _ = window.update(cx, |shell, _, cx| shell.close_lightbox(cx));
+    let _ = std::fs::remove_dir_all(login.ancestors().nth(2).unwrap_or(&login));
+    // A mark is saved off the window's thread: give a save time to land before looking for it.
+    cx.background_executor().timer(Duration::from_millis(500)).await;
+    let kept = model::read_seen(&store);
+    check("simulated marks stay out of the person's seen.txt", made.len() == 2 && !kept.iter().any(|k| made.contains(k)));
+    // An agent's `screens` offer opens the Screens view on the tasks it names, in its order, and
+    // stays pressable: it only opens a view.
+    let picture = std::env::temp_dir().join(format!("coop-gui-offer-{}/t/screenshots/v1.png", std::process::id()));
+    let _ = std::fs::create_dir_all(picture.parent().unwrap_or(&picture));
+    let _ = std::fs::write(&picture, b"picture");
+    let named = window
+        .update(cx, |shell, _, _| {
+            let mut named = None;
+            shell.shared().update(|w| {
+                let Some(p) = w.projects.iter_mut().find(|p| p.tasks.iter().any(|t| t.state == model::TaskState::Done)) else { return };
+                let Some(t) = p.tasks.iter_mut().find(|t| t.state == model::TaskState::Done) else { return };
+                let path = picture.to_string_lossy().into_owned();
+                t.more.shots = vec![model::Shot { key: model::shot_key(&path), path }];
+                named = Some((p.path.clone(), p.name.clone(), t.id.clone()));
+            });
+            named
+        })
+        .ok()
+        .flatten();
+    let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+    if let Some((dir, project, id)) = named {
+        let key = (usize::MAX, 0, 0);
+        let _ = window.update(cx, |shell, _, cx| shell.take_offer(key, &dir, "screens", &format!("{id} 2026-01-01-missing"), cx));
+        let opened = window
+            .update(cx, |shell, _, _| {
+                shell.task_group == model::TaskGroup::Screens
+                    && shell.screens_pick == Some(vec![(project.clone(), id.clone()), (project.clone(), "2026-01-01-missing".to_string())])
+                    && !shell.offers_taken.contains(&key)
+            })
+            .unwrap_or(false);
+        check("an agent's screens offer opens those tasks' screenshots and can be pressed again", opened);
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.screens_pick = None;
+            shell.task_group = model::TaskGroup::State;
+            cx.notify();
+        });
+    } else {
+        check("the simulated world has a finished task to show screenshots of", false);
+    }
+    let _ = std::fs::remove_dir_all(picture.ancestors().nth(3).unwrap_or(&picture));
     // Two pictures that differ in two places far apart, one of them two marks close together.
     let dir = std::env::temp_dir().join(format!("coop-gui-diff-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
