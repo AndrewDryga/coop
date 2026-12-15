@@ -180,7 +180,22 @@ fn git_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
             ],
         );
     }
-    if plan.git_repository && plan.history_unreadable {
+    // A fork's .git/config is its agent's, and a fetch there would run what it names.
+    if let Some((name, checkout)) = plan.fork.clone() {
+        let says = format!("This folder is fork {name} of {checkout}. Setup and Git fetches belong in the checkout.");
+        return row(
+            Mark::Problem,
+            "This folder is a fork",
+            says,
+            vec![
+                button("setup-open-checkout", "Open the checkout", false)
+                    .tooltip(tip("Opens the checkout's setup page. Nothing runs in this folder."))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_folders(vec![checkout.clone()], cx)))
+                    .into_any_element(),
+            ],
+        );
+    }
+    if plan.offers_fetch() {
         return row(
             Mark::Problem,
             "The Git history is incomplete",
@@ -495,6 +510,13 @@ fn instructions_preview(shell: &Shell, p: &crate::onboard::Proposal, cx: &mut Co
         .child(div().flex().justify_end().gap(px(8.)).child(cancel).child(accept))
 }
 
+/// Why a press that writes, commits or builds waits in a fork's folder: its setup is the checkout's.
+const IN_FORK: &str = "This folder is a fork; set up the checkout.";
+
+fn in_fork(s: &Setup) -> bool {
+    s.plan.as_ref().is_some_and(|p| p.fork.is_some())
+}
+
 /// The setup files the last commit lacks, with the press that commits them and nothing else.
 /// `None` when the last commit holds them all, and before the files are written.
 fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
@@ -511,11 +533,15 @@ fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
         lines.push(format!("and {} more", n - shown));
     }
     lines.extend(s.commit_error.clone());
-    let commit = button("setup-commit-files", "Commit the setup files", false)
-        .tooltip(tip("One commit named “Set up Coop” with only these files. No commit hook runs. Your other changes stay as they are."))
-        .on_click(cx.listener(|this, _, _, cx| this.setup_commit_files(cx)));
+    let commit = match in_fork(s) {
+        true => idle_button("setup-commit-files", "Commit the setup files", IN_FORK).into_any_element(),
+        false => button("setup-commit-files", "Commit the setup files", false)
+            .tooltip(tip("One commit named “Set up Coop” with only these files. No commit hook runs. Your other changes stay as they are."))
+            .on_click(cx.listener(|this, _, _, cx| this.setup_commit_files(cx)))
+            .into_any_element(),
+    };
     let mark = if s.commit_error.is_some() { Mark::Problem } else { Mark::Todo };
-    Some(row(mark, title, lines.join("\n"), vec![commit.into_any_element()]))
+    Some(row(mark, title, lines.join("\n"), vec![commit]))
 }
 
 /// A file the box Dockerfile copies that the last commit lacks and setup did not write, in coop's
@@ -531,6 +557,7 @@ fn fork_box_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div
         detail = format!("{detail}\n{why}");
     }
     let actions = match (offered, &s.tool_versions_preview) {
+        (true, None) if in_fork(s) => vec![idle_button("setup-commit-tool-versions", "Commit .tool-versions", IN_FORK).into_any_element()],
         (true, None) => vec![
             button("setup-commit-tool-versions", "Commit .tool-versions", false)
                 .tooltip(tip("Shows the file first. Nothing is committed until you confirm."))
@@ -632,6 +659,7 @@ fn tool_check_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) 
     let mut actions = vec![press];
     if !check.fixable().is_empty() {
         let fix = match (stopped, s.prepare.is_some() || s.base.is_some()) {
+            _ if in_fork(s) => idle_button("setup-fix-tools", "Fix missing tools", IN_FORK).into_any_element(),
             (true, _) => {
                 idle_button("setup-fix-tools", "Fix missing tools", "Needs the container runtime to be running.").into_any_element()
             }
@@ -809,6 +837,7 @@ fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
     let label = if s.prepare_failed { "Try again" } else { "Prepare now" };
     // The build needs the runtime and the project's files. It does not need an account.
     let why = match s.step(w) {
+        _ if in_fork(s) => Some(IN_FORK),
         Step::GetRuntime | Step::StartRuntime => Some("Needs the container runtime to be running."),
         _ if s.base.is_some() => Some("Starts by itself when the sandbox image above is built."),
         _ if s.plan.as_ref().is_some_and(|p| p.set_up()) => None,
@@ -1071,6 +1100,15 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                     .into_any_element()
             }
         },
+        // A fork's folder is set up through its checkout, which the Git line opens.
+        Step::Write | Step::Prepare | Step::Open if in_fork(s) => {
+            let label = match step {
+                Step::Write => "Write these files",
+                Step::Prepare => "Prepare the sandbox",
+                _ => "Open the project",
+            };
+            idle_button("setup-next", label, IN_FORK).h(px(38.)).px(px(18.)).into_any_element()
+        }
         Step::Write if s.plan_error.is_some() => {
             big("setup-next", "Try again", true).on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx))).into_any_element()
         }
@@ -1123,7 +1161,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
             d.child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_size(px(12.5)).text_color(theme::muted()).child(to))
         })
         // Once the files are there the project works; preparing the sandbox can wait for the first task.
-        .when(matches!(step, Step::Prepare), |d| {
+        .when(matches!(step, Step::Prepare) && !in_fork(s), |d| {
             d.child(big("setup-skip", "Open the project", false).on_click(cx.listener(|this, _, window, cx| this.setup_finish(window, cx))))
         })
         .child(primary)

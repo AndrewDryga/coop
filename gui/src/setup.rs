@@ -126,6 +126,9 @@ pub struct Plan {
     /// A shallow clone whose history coop cannot read to check an attempt: no task runs there
     /// until the full history is fetched.
     pub history_unreadable: bool,
+    /// The fork's name and its checkout, when the folder is a coop fork. The fork's agent writes
+    /// its .git/config, so the app runs no Git command there.
+    pub fork: Option<(String, String)>,
     /// The setup files the last commit does not hold as they are now, and the digest that names
     /// them to `coop init --commit`. A fork starts from the last commit, so it lacks these.
     pub uncommitted: Vec<String>,
@@ -163,6 +166,11 @@ impl Plan {
     /// such as files a newer Coop writes: the project works without them, so they are an offer.
     pub fn set_up(&self) -> bool {
         self.ready && self.initialized
+    }
+
+    /// Whether the page offers git fetch --unshallow: in a shallow checkout, never in a fork.
+    pub fn offers_fetch(&self) -> bool {
+        self.git_repository && self.history_unreadable && self.fork.is_none()
     }
 
     /// Nothing is left for setup to do.
@@ -214,6 +222,7 @@ pub fn parse_plan(v: &Value) -> Option<Plan> {
         ready: v["ready"].as_bool().unwrap_or(false),
         git_repository: v["git"]["repository"].as_bool().unwrap_or(false),
         history_unreadable: v["git"]["history_unreadable"].as_bool().unwrap_or(false),
+        fork: v["fork"]["name"].as_str().map(|name| (name.to_string(), text(&v["fork"]["checkout"]))),
         uncommitted: strings(&v["git"]["uncommitted"]),
         uncommitted_digest: text(&v["git"]["uncommitted_digest"]),
         uncommitted_tool_versions: v["git"]["tool_versions"]["digest"].as_str().filter(|d| !d.is_empty()).map(|digest| ToolVersions {
@@ -788,7 +797,17 @@ mod tests {
         let mut shallow = sample();
         shallow["git"] = json!({"repository": true, "init": false, "history_unreadable": true});
         let plan = parse_plan(&shallow).unwrap();
-        assert!(plan.git_repository && plan.history_unreadable);
+        assert!(plan.git_repository && plan.history_unreadable && plan.offers_fetch());
+    }
+
+    #[test]
+    fn a_shallow_fork_names_its_checkout_and_offers_no_fetch() {
+        let mut fork = sample();
+        fork["git"] = json!({"repository": true, "init": false, "history_unreadable": true});
+        fork["fork"] = json!({"name": "api", "checkout": "/Users/me/atlas"});
+        let plan = parse_plan(&fork).unwrap();
+        assert_eq!(plan.fork, Some(("api".into(), "/Users/me/atlas".into())));
+        assert!(plan.history_unreadable && !plan.offers_fetch());
     }
 
     #[test]

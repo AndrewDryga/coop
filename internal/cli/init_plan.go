@@ -193,9 +193,17 @@ type initPlanJSON struct {
 	// Effects are changes outside the project's files.
 	Effects []initEffectJSON `json:"effects"`
 	Digest  string           `json:"digest"`
+	// Fork names the checkout when the folder is one of its coop forks. Its agent writes the
+	// fork's .git/config, so no Git command meant for the person's checkout belongs there.
+	Fork *initForkJSON `json:"fork,omitempty"`
 	// ToolCheck is the last coop init --check-tools result, present only while the image and the
 	// project's requirements are the ones it was checked against. The digest does not cover it.
 	ToolCheck *toolCheckJSON `json:"tool_check,omitempty"`
+}
+
+type initForkJSON struct {
+	Name     string `json:"name"`
+	Checkout string `json:"checkout"`
 }
 
 type initPlanGitJSON struct {
@@ -586,6 +594,13 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 		Notices:     []initNoticeJSON{},
 		Changes:     []initChangeJSON{},
 		Effects:     []initEffectJSON{},
+	}
+	checkout, fork, err := forkspace.ResolveProjectBinding(repo)
+	if err != nil {
+		return nil, initFailed("Could not read the fork's binding", sentence(ui.SafeInline(firstLine(err))), "No files were changed.")
+	}
+	if fork != nil {
+		plan.Fork = &initForkJSON{Name: fork.Name, Checkout: checkout}
 	}
 	c.langs = scaffold.DetectStacks(repo)
 	subs, err := scaffold.DetectSubprojects(repo)

@@ -333,7 +333,9 @@ new fork. Coop cannot do that fetch itself either: `fetch --unshallow` under the
 unlinks the view's `shallow` link, not the fork's file, so the fork stays shallow (measured
 2026-12-14). Run inside a fork's own folder (`tasks.ForkFolder`, from
 `forkspace.ResolveProjectBinding`), the loop's start and `auditShallowRefusal` name the project's
-checkout by path (`git -C <checkout> fetch --unshallow`), never "this checkout".
+checkout by path (`git -C <checkout> fetch --unshallow`), never "this checkout". The desktop setup
+page follows suit: `coop init --plan --json` names a fork folder's `fork` (name, checkout), and the
+page then offers no fetch (`Plan::offers_fetch`) and opens the checkout instead.
 
 **Implicit fetches.** A command that never asks to fetch still fetches when the repository is a
 partial clone (`core.repositoryformatversion=1`, `extensions.partialClone=<remote>`,
@@ -429,6 +431,7 @@ agent can force a conflict to get printed.
   checkout, push destinations, and the dropped transport keys named on failure; then network
   transports only for ops, op views with their own reflogs, alternates refused for ops (task
   2026-12-14-run-the-desktop-app-s-git-on-projects-without-a).
+- 2026-12-15 — the init plan names a fork folder's checkout; the desktop setup page fetches only outside a fork.
 - 2026-12-14 — shallow-fork refusals print no fetch into the fork, only the checkout fetch and a
   new fork, by the checkout's path when run in the fork's folder; `PersonGitArgs` refuses every
   transport, which closes the partial-clone lazy fetch; the planted-transport tests run the printed

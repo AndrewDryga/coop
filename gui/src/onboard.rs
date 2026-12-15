@@ -661,13 +661,10 @@ impl Shell {
                 let plan = cx.background_executor().spawn(async move { setup::plan(&asked, &Choices::default()) }).await;
                 let _ = this.update(cx, |this, cx| {
                     this.opening = None;
-                    match plan {
-                        Ok(plan) if plan.done() => this.add_ready_project(&plan.root, cx),
-                        Ok(plan) => this.open_setup(plan, choices, cx),
-                        // Coop could not work out what setup would change, which it does for a
-                        // large project. One it set up before needs no setup, so it is added.
-                        Err(_) if live::has_tasks(&dir) => this.add_ready_project(&dir, cx),
-                        Err(why) => this.warn(format!("{}: {why}", folder_name(&dir)), cx),
+                    match route_opened(&dir, plan, live::has_tasks(&dir)) {
+                        Opened::Ready(root) => this.add_ready_project(&root, cx),
+                        Opened::Setup(plan) => this.open_setup(plan, choices, cx),
+                        Opened::Refused(why) => this.warn(format!("{}: {why}", folder_name(&dir)), cx),
                     }
                     cx.notify();
                 });
@@ -747,7 +744,7 @@ impl Shell {
 
     /// Puts the window in one stage of a first launch, from a plan saved from a real project:
     /// welcome, first (no runtime, no account), stopped, building, connect, tools, review, prepare, ready,
-    /// shallow (ready, in a shallow clone), or add
+    /// shallow (ready, in a shallow clone), shallow-fork (the same in a fork's folder), or add
     /// (a second project, on a Mac that lists others).
     #[cfg(feature = "shots")]
     pub fn stage_setup(&mut self, stage: &str, cx: &mut Context<Self>) {
@@ -811,7 +808,7 @@ impl Shell {
                 }
                 staged_change = Some(change);
             }
-            "prepare" | "ready" | "shallow" | "uncommitted" | "tool-versions" | "tool-versions-preview" | "tools-unchecked"
+            "prepare" | "ready" | "shallow" | "shallow-fork" | "uncommitted" | "tool-versions" | "tool-versions-preview" | "tools-unchecked"
             | "tools-found" | "tools-missing" | "tools-fix" | "tools-fix-building" | "tools-fix-failed" => {
                 if stage.starts_with("tool-versions") {
                     let text = "golang 1.27.5\nnodejs 26.2.0\n".to_string();
@@ -843,7 +840,11 @@ impl Shell {
                     let missing = setup::Tool { pins, next, option: "--pin-tools".into(), ..tool("Cargo", "missing", "") };
                     plan.tool_check = Some(setup::ToolCheck { ok: false, tools: vec![go, missing] });
                 }
-                plan.history_unreadable = stage == "shallow";
+                plan.history_unreadable = stage.starts_with("shallow");
+                if stage == "shallow-fork" {
+                    plan.fork = Some(("api".into(), plan.root.clone()));
+                    plan.root = format!("{}-forks/api", plan.root);
+                }
                 plan.initialized = true;
                 plan.changes.clear();
                 plan.effects.clear();
@@ -889,7 +890,7 @@ impl Shell {
                 s.tool_versions_preview = s.plan.as_ref().and_then(|p| p.uncommitted_tool_versions.clone());
             }
             let prepared = [
-                "ready", "shallow", "uncommitted", "tool-versions", "tool-versions-preview",
+                "ready", "shallow", "shallow-fork", "uncommitted", "tool-versions", "tool-versions-preview",
                 "tools-unchecked", "tools-found", "tools-missing",
             ];
             let built = prepared.contains(&stage);
@@ -1551,15 +1552,17 @@ impl Shell {
         }
     }
 
-    /// Asks macOS to install Apple's command line tools, which include Git.
     /// Fetches the rest of a shallow clone's history, in a console the person watches. The
-    /// person asked for it; setup never fetches by itself.
+    /// person asked for it; setup never fetches by itself, and never in a fork, whose agent
+    /// writes the .git/config a fetch obeys.
     pub fn setup_fetch_history(&mut self, cx: &mut Context<Self>) {
-        let Some(dir) = self.setup.as_ref().map(|s| s.dir.clone()) else { return };
+        let Some(s) = self.setup.as_ref().filter(|s| s.plan.as_ref().is_some_and(Plan::offers_fetch)) else { return };
+        let dir = s.dir.clone();
         let argv = ["git", "fetch", "--unshallow"].map(String::from);
         self.console("Fetch the full history", &dir, &argv, false, cx);
     }
 
+    /// Asks macOS to install Apple's command line tools, which include Git.
     pub fn setup_install_git(&mut self, cx: &mut Context<Self>) {
         match std::process::Command::new("/usr/bin/xcode-select").arg("--install").spawn() {
             Ok(_) => self.say("macOS is asking to install its developer tools, which include Git", cx),
@@ -1804,9 +1807,43 @@ pub fn folder_name(path: &str) -> String {
     std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string())
 }
 
+/// Where an opened folder goes.
+#[derive(Debug, PartialEq)]
+enum Opened {
+    Ready(String),
+    Setup(Plan),
+    Refused(String),
+}
+
+/// A folder Coop set up joins the list; any other opens the setup page. A fork never joins the
+/// list: its agent writes the .git/config the project's Git buttons would obey, so its setup page
+/// names the checkout instead.
+fn route_opened(dir: &str, plan: Result<Plan, String>, has_tasks: bool) -> Opened {
+    // coop's -forks folder layout, for a plan that could not say which fork it is.
+    let in_forks = std::path::Path::new(dir).parent().and_then(|d| d.file_name()).is_some_and(|n| n.to_string_lossy().ends_with("-forks"));
+    match plan {
+        Ok(plan) if plan.done() && plan.fork.is_none() => Opened::Ready(plan.root),
+        Ok(plan) => Opened::Setup(plan),
+        // Coop could not work out what setup would change, which it does for a large project.
+        // One it set up before needs no setup, so it is added.
+        Err(_) if has_tasks && !in_forks => Opened::Ready(dir.to_string()),
+        Err(why) => Opened::Refused(why),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fork_folder_never_joins_the_project_list() {
+        let done = Plan { ready: true, initialized: true, root: "/p/atlas".into(), ..Plan::default() };
+        assert_eq!(route_opened("/p/atlas", Ok(done.clone()), true), Opened::Ready("/p/atlas".into()));
+        let fork = Plan { fork: Some(("api".into(), "/p/atlas".into())), root: "/p/atlas-forks/api".into(), ..done };
+        assert_eq!(route_opened("/p/atlas-forks/api", Ok(fork.clone()), true), Opened::Setup(fork));
+        assert_eq!(route_opened("/p/atlas", Err("large".into()), true), Opened::Ready("/p/atlas".into()));
+        assert_eq!(route_opened("/p/atlas-forks/api", Err("large".into()), true), Opened::Refused("large".into()));
+    }
 
     fn words(line: &str) -> Vec<String> {
         line.split(' ').map(String::from).collect()

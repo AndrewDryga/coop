@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/scaffold"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
@@ -356,6 +357,41 @@ func TestInitPlanReportsAShallowCloneNoTaskCanRunIn(t *testing.T) {
 	runInitJSON(t, b, []string{"--plan", "--json"}, &whole)
 	if whole.Git.HistoryUnreadable {
 		t.Fatalf("plan of a whole checkout = git %+v", whole.Git)
+	}
+}
+
+// A fork's folder names its checkout, so the desktop app runs no Git command meant for the
+// person's checkout in it; the checkout itself names no fork.
+func TestInitPlanNamesTheCheckoutOfAFork(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	src, err := filepath.EvalSymlinks(initRepo(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := forkspace.Workspace(src, "api")
+	git(t, filepath.Dir(src), "clone", "-q", src, ws)
+	unlock, err := forkspace.LockState(src, "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = forkspace.EnsureGenerationLocked(src, "api")
+	unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan initPlanJSON
+	a := initAppOnDocker(ws, t.TempDir())
+	signIn(t, a, "claude")
+	runInitJSON(t, a, []string{"--plan", "--json"}, &plan)
+	if plan.Fork == nil || plan.Fork.Name != "api" || plan.Fork.Checkout != src {
+		t.Fatalf("plan of fork api of %s names fork %+v", src, plan.Fork)
+	}
+	b := initAppOnDocker(src, t.TempDir())
+	signIn(t, b, "claude")
+	var whole initPlanJSON
+	runInitJSON(t, b, []string{"--plan", "--json"}, &whole)
+	if whole.Fork != nil {
+		t.Fatalf("plan of the checkout names fork %+v", whole.Fork)
 	}
 }
 
