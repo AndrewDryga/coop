@@ -232,6 +232,11 @@ line in the `under` layer from below its project's header row to its last row, a
 the header row merge with `merge_labels` when they would overlap. The self-test reads them from
 `timeline_releases` and the hovered tooltip from `release_card`.
 
+Lookups a page makes per card or row over the whole world go through `World::task_commit` (the
+commit that closed a task) and `World::idea_at` (a backlog idea by folder). Their `WorldIndex` is
+built on the first use after the revision changed, so a change must go through `Shared::update`
+or bump `World::revision` itself, as the self-test does when it edits `shipped`.
+
 A task's or fork's artifacts are read with their size and change time (`model::Artifact`) when the
 list is read, so a frame reads no file. `Shell::thumbs` keeps each thumbnail (`Thumb`: waiting,
 failed or made) with the change time it was made for; `want_thumbs` asks for 24 at most at a time
@@ -485,3 +490,4 @@ has `flex_1`, so its own width does not feed back into the measurement.
 - 2026-12-14 — Shipped's loader row, Fetch and rebase as one tracked job, and `git_failure` for git's own messages.
 - 2026-12-14 — the timeline windows its rows and records marks and release labels for all of them first.
 - 2026-12-14 — artifacts read with their size and change time; thumbnails keyed by change time and used by the Compare picker; picture sizes read when shown.
+- 2026-12-14 — `WorldIndex`: per-revision lookups of a task's closing commit and an idea by folder.

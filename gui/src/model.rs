@@ -2116,6 +2116,35 @@ pub struct World {
     pub listed: bool,
     /// Simulated data only: changes a person asked a fork's agent for.
     pub rounds: Vec<Round>,
+    /// Lookups built on the first use after a change: see `WorldIndex`.
+    pub(crate) index: std::cell::RefCell<WorldIndex>,
+}
+
+/// Lookups a frame makes once per card or row, built once per world revision so a frame does
+/// work for what it draws, not for every task and commit. Built from the world as `Shared::update`
+/// left it, and again after the next update.
+#[derive(Default)]
+pub(crate) struct WorldIndex {
+    revision: Option<u64>,
+    /// The first commit in `World::shipped` that closed each task, by project and task id.
+    shipped: std::collections::HashMap<String, std::collections::HashMap<String, usize>>,
+    /// Each backlog idea's place in its project's backlog, by project and the idea's folder.
+    ideas: std::collections::HashMap<String, std::collections::HashMap<String, usize>>,
+}
+
+impl WorldIndex {
+    fn build(w: &World) -> WorldIndex {
+        let mut shipped: std::collections::HashMap<String, std::collections::HashMap<String, usize>> = Default::default();
+        for (at, c) in w.shipped.iter().enumerate().filter(|(_, c)| !c.task.is_empty()) {
+            shipped.entry(c.project.clone()).or_default().entry(c.task.clone()).or_insert(at);
+        }
+        let ideas = w
+            .projects
+            .iter()
+            .map(|p| (p.name.clone(), p.backlog.iter().enumerate().rev().map(|(at, t)| (t.path.clone(), at)).collect()))
+            .collect();
+        WorldIndex { revision: Some(w.revision), shipped, ideas }
+    }
 }
 
 /// Simulated data only: one request for changes on a fork.
@@ -2214,6 +2243,26 @@ impl World {
             .filter(|id| id.starts_with(prefix));
         let first = hits.next()?;
         hits.all(|id| id == first).then_some(first)
+    }
+
+    /// The index for this revision, built when it is the first use since a change.
+    fn index(&self) -> std::cell::Ref<'_, WorldIndex> {
+        if self.index.borrow().revision != Some(self.revision) {
+            *self.index.borrow_mut() = WorldIndex::build(self);
+        }
+        self.index.borrow()
+    }
+
+    /// The commit that closed a task: the newest in `shipped` with its trailer.
+    pub fn task_commit(&self, project: &str, task: &str) -> Option<&Shipped> {
+        let at = *self.index().shipped.get(project)?.get(task)?;
+        self.shipped.get(at).filter(|c| c.project == project && c.task == task)
+    }
+
+    /// The backlog idea kept in the folder `path`, the first the backlog lists.
+    pub fn idea_at(&self, project: &str, path: &str) -> Option<&Task> {
+        let at = *self.index().ideas.get(project)?.get(path)?;
+        self.project(project)?.backlog.get(at).filter(|t| t.path == path)
     }
 
     /// A commit by its full id: a task commit as the figures know it, else from the history the
@@ -4612,5 +4661,99 @@ mod sum_tail_tests {
         let (chart, _) = time(&|| sum_tail(all.iter(), 80, 900.0 - 125.0).len());
         let (spark, _) = time(&|| sum_tail(all.iter(), 60, f64::INFINITY).len());
         println!("240 histories: every point {full:?}, a chart's 125 s {chart:?}, a sparkline's 60 sums {spark:?}");
+    }
+}
+
+#[cfg(test)]
+mod world_index_tests {
+    use super::*;
+
+    fn task(id: String, path: String) -> Task {
+        Task {
+            id,
+            title: String::new(),
+            state: TaskState::Done,
+            path,
+            done: 0,
+            total: 0,
+            waits: None,
+            needs_answer: false,
+            worker: None,
+            docs: None,
+            fork: None,
+            phase: String::new(),
+            subtasks: Vec::new(),
+            more: TaskMore::default(),
+        }
+    }
+
+    fn commit(project: &str, task: &str, n: usize) -> Shipped {
+        Shipped {
+            project: project.into(),
+            sha: format!("{n:040x}"),
+            at: UNIX_EPOCH + Duration::from_secs(n as u64),
+            subject: String::new(),
+            task: task.into(),
+            files: 1,
+            added: 1,
+            removed: 0,
+            authored: UNIX_EPOCH,
+            author: String::new(),
+            coauthors: Vec::new(),
+            top: Vec::new(),
+            release: None,
+            landed: None,
+            fork: None,
+        }
+    }
+
+    /// 20 projects of 300 tasks and 100 ideas, and 6,000 commits: two for most tasks, one task id
+    /// shared by two projects, and two ideas in one folder.
+    fn world() -> World {
+        let mut w = World::default();
+        for p in 0..20 {
+            let name = format!("p{p}");
+            let tasks: Vec<Task> = (0..300).map(|n| task(format!("t{n}"), format!("/{name}/done/t{n}"))).collect();
+            let mut ideas: Vec<Task> = (0..100).map(|n| task(format!("i{n}"), format!("/{name}/backlog/i{n}"))).collect();
+            ideas[9].path = ideas[8].path.clone();
+            w.projects.push(Project { name, tasks: tasks.into(), backlog: ideas.into(), ..Default::default() });
+        }
+        for n in 0..6000 {
+            let task = if n % 7 == 0 { String::new() } else { format!("t{}", n % 290) };
+            w.shipped.push(commit(&format!("p{}", n % 20), &task, n));
+        }
+        w
+    }
+
+    #[test]
+    fn the_index_answers_as_a_scan_and_follows_each_change() {
+        let shared = Shared::default();
+        *shared.world.lock().unwrap() = world();
+        let check = |w: &World| {
+            for p in &w.projects {
+                for t in p.tasks.iter() {
+                    let scan = w.shipped.iter().find(|c| c.project == p.name && c.task == t.id).map(|c| &c.sha);
+                    assert_eq!(w.task_commit(&p.name, &t.id).map(|c| &c.sha), scan, "{} {}", p.name, t.id);
+                }
+                for t in p.backlog.iter() {
+                    let scan = p.backlog.iter().find(|i| i.path == t.path).map(|i| &i.id);
+                    assert_eq!(w.idea_at(&p.name, &t.path).map(|i| &i.id), scan);
+                }
+            }
+            assert!(w.task_commit("p0", "").is_none() && w.idea_at("nowhere", "/x").is_none());
+        };
+        check(&shared.world.lock().unwrap());
+        // A newer commit, an idea moved to the queue and one filed: the next look sees them.
+        shared.update(|w| {
+            w.shipped.insert(0, commit("p3", "t299", 9_999));
+            let p = &mut w.projects[3];
+            p.backlog.remove(0);
+            p.backlog.push(task("new".into(), "/p3/backlog/new".into()));
+        });
+        let w = shared.world.lock().unwrap();
+        assert_eq!(w.task_commit("p3", "t299").map(|c| c.at), Some(UNIX_EPOCH + Duration::from_secs(9_999)));
+        assert!(w.idea_at("p3", "/p3/backlog/i0").is_none());
+        assert_eq!(w.idea_at("p3", "/p3/backlog/new").map(|t| t.id.as_str()), Some("new"));
+        check(&w);
     }
 }

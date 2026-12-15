@@ -4742,7 +4742,11 @@ impl Shell {
 
     /// The investigation a backlog task is under.
     fn investigation(&self, project: &str, t: &Task) -> Option<&Investigation> {
-        self.investigations.iter().find(|i| t.more.backlog && i.project == project && i.path == t.path)
+        // Only an idea can be under one: a queue card looks at none of them.
+        if !t.more.backlog {
+            return None;
+        }
+        self.investigations.iter().find(|i| i.project == project && i.path == t.path)
     }
 
     /// A backlog task whose card stands in the Todo column: it was filed for the queue and
@@ -4827,7 +4831,7 @@ impl Shell {
                 .iter()
                 .map(|i| {
                     let p = world.project(&i.project);
-                    (p.and_then(|p| p.backlog.iter().find(|t| t.path == i.path)).map(|t| t.id.clone()), p.is_none_or(|p| p.loaded))
+                    (world.idea_at(&i.project, &i.path).map(|t| t.id.clone()), p.is_none_or(|p| p.loaded))
                 })
                 .collect()
         };

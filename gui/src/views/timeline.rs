@@ -419,24 +419,16 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     let slot = length.max(46.0 * total / width as f64);
     let gap = 8.0 * total / width as f64;
 
-    // A project may have years of archived cards. Index the newest closing
-    // commit once, before deciding which bars fall inside the visible dates.
-    let mut closed_at = HashMap::new();
-    for c in &w.shipped {
-        closed_at.entry((c.project.as_str(), c.task.as_str())).or_insert(c.at);
+    // The tasks the filters leave, by project, in one pass.
+    let mut visible_in: HashMap<&str, std::collections::HashSet<&str>> = HashMap::new();
+    for (q, t) in shown.iter().filter(|(_, t)| !t.more.backlog) {
+        visible_in.entry(q.name.as_str()).or_default().insert(t.id.as_str());
     }
     let mut lines: Vec<Line> = Vec::new();
     // Each project's header row, and how many rows it has under it.
     let mut spans: Vec<(&Project, usize, usize)> = Vec::new();
     for p in projects {
-        let visible: std::collections::HashSet<&str> = shown
-            .iter()
-            .filter(|(q, t)| q.name == p.name && !t.more.backlog)
-            .map(|(_, t)| t.id.as_str())
-            .collect();
-        if visible.is_empty() {
-            continue;
-        }
+        let Some(visible) = visible_in.get(p.name.as_str()) else { continue };
         // A filter hides rows, never the work ahead of them.
         let all: Vec<_> = p.tasks.iter().filter(|t| t.state != TaskState::Done || visible.contains(t.id.as_str())).collect();
         let shown = |item: &Item| visible.contains(item.t.id.as_str());
@@ -498,7 +490,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .copied()
             .filter(|t| t.state == TaskState::Done)
             .filter_map(|t| {
-                let closed = closed_at.get(&(p.name.as_str(), t.id.as_str())).copied().or(t.more.changed).map(day_frac)?;
+                // A project may have years of archived cards: its closing commit comes from the world's index.
+                let closed = w.task_commit(&p.name, &t.id).map(|c| c.at).or(t.more.changed).map(day_frac)?;
                 // The id gives only the day a task was filed, and the chart puts that at mid-morning.
                 // A task closed earlier that day was filed before it closed, never after.
                 let filed = filed_of(t)?.min(closed - 0.02);
@@ -1245,7 +1238,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                             let dot = dot.map(|d| mark("commit-mark", d).bg(green).border_color(rail).into_any_element());
                             [line, ring, dot].into_iter().flatten()
                         }))
-                        .when(done && !w.shipped.iter().any(|c| c.project == p.name && c.task == t.id), |d| {
+                        .when(done && w.task_commit(&p.name, &t.id).is_none(), |d| {
                             d.child(div().absolute().top(px(14.5)).left(px(right - 4.)).size(px(7.)).rounded(px(4.)).bg(theme::success()))
                         })
                         .when_some(live, |d, (from, to)| {

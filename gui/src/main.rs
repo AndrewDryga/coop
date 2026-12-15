@@ -3956,6 +3956,8 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
                 for i in 0..12 {
                     w.shipped.push(model::Shipped { sha: format!("{:040x}", i + 1), subject: format!("Change {}", i + 1), ..one.clone() });
                 }
+                // As `Shared::update` marks a change.
+                w.revision += 1;
                 Some((project, task))
             });
             if let Some((project, task)) = &found {

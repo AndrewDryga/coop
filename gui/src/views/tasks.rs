@@ -1463,7 +1463,7 @@ fn screens_feed(
 
 /// The commit that closed a task, when one carries its id.
 pub(super) fn proof<'a>(w: &'a World, project: &str, t: &Task) -> Option<&'a Shipped> {
-    w.shipped.iter().find(|c| c.project == project && c.task == t.id)
+    w.task_commit(project, &t.id)
 }
 
 /// One task on the board. Beyond its title and progress it shows what is live about it: the agent
