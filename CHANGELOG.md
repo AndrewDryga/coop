@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Every file row gets a thumbnail.** A task's file list shows a thumbnail for every picture, not only the first 24, and previews are made only for files inside a project or fork folder.
 - **A redrawn screenshot shows its new picture.** When an agent saves a new picture under the same file name, thumbnails and previews show the new one instead of the old.
 - **Long conversations stay smooth as projects change.** A new task, fork or commit no longer makes the desktop app parse every shown message again, and task and commit names are linked in one pass.
 - **Big projects stay responsive.** Task cards, the Timeline and queued investigations look up closing commits and backlog ideas from an index instead of scanning every task and commit.

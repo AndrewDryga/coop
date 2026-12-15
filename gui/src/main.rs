@@ -1433,11 +1433,9 @@ fn main() {
                             }
                             // The open task with the artifacts named.
                             ("files", list) => {
-                                let files: Vec<model::Artifact> = list.split(';').map(model::Artifact::read).collect();
                                 if let Some(docs) = shell.docs.as_mut() {
-                                    docs.files = files.clone();
+                                    docs.files = list.split(';').map(model::Artifact::read).collect();
                                 }
-                                shell.want_thumbs(files.into_iter().filter(|f| !model::is_image(&f.path)).collect(), cx);
                             }
                             // A fork's Summary with the pictures named.
                             ("fork-shots", list) => shell.fork_shots = list.split(';').map(String::from).collect(),
@@ -1900,6 +1898,42 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     check("a screenshot drawn again, also before the viewer first saw it, shows its new picture", shown);
     if !shown {
         println!("     loaded sizes: {sizes:?}");
+    }
+    // A task with two hundred files: the drawn list asks for a thumbnail of every file, not only
+    // of the first 24, so later rows fill in without a reload.
+    let many = std::env::temp_dir().join(format!("coop-gui-files-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&many);
+    let files: Vec<model::Artifact> = (0..200)
+        .map(|i| {
+            let path = many.join(format!("note-{i:03}.txt"));
+            let _ = std::fs::write(&path, "a note\n");
+            model::Artifact::read(&path.to_string_lossy().into_owned())
+        })
+        .collect();
+    let _ = window.update(cx, |shell, _, cx| shell.open_task_titled("Store API keys hashed", cx));
+    let mut asked = 0;
+    for _ in 0..50 {
+        // Set again each time: the open task's own files, read again, would replace them.
+        let _ = window.update(cx, |shell, _, _| {
+            if let Some(docs) = shell.docs.as_mut() {
+                docs.files = files.clone();
+            }
+        });
+        let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+        cx.background_executor().timer(Duration::from_millis(200)).await;
+        asked = window.update(cx, |shell, _, _| files.iter().filter(|f| shell.thumbs.contains_key(&f.path)).count()).unwrap_or(0);
+        if asked == files.len() {
+            break;
+        }
+    }
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.thumb_queue.clear();
+        shell.close_task(cx);
+    });
+    let _ = std::fs::remove_dir_all(&many);
+    check("a long file list asks for a thumbnail of every file", asked == files.len());
+    if asked != files.len() {
+        println!("     thumbnails asked for: {asked}");
     }
     // A view's folder: before.png, then numbered results. A result is compared with before.
     let folder: Vec<String> = [

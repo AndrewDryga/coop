@@ -753,6 +753,10 @@ pub struct Shell {
     /// A small picture of each file Quick Look could draw, by the file's path, with the change
     /// time it was made for.
     pub thumbs: HashMap<String, (Option<std::time::SystemTime>, Thumb)>,
+    /// The files waiting for a thumbnail, newest request first, and whether one worker is
+    /// making them.
+    pub thumb_queue: std::collections::VecDeque<Artifact>,
+    thumbing: bool,
     /// The file link the pointer rests on in a message. Its preview is drawn over the page.
     pub link_hover: Option<LinkHover>,
     /// The Quick Look window this app opened last, closed when the next one opens.
@@ -1460,6 +1464,8 @@ impl Shell {
             screens_visit: RefCell::default(),
             fork_files: Vec::new(),
             thumbs: HashMap::new(),
+            thumb_queue: Default::default(),
+            thumbing: false,
             link_hover: None,
             quick_look: None,
             diff: None,
@@ -4746,8 +4752,6 @@ impl Shell {
         };
         if let Some(path) = path {
             let docs = read_docs(&path);
-            // An artifact the agent rewrote gets a new thumbnail.
-            self.want_thumbs(docs.files.iter().filter(|f| !is_image(&f.path)).cloned().collect(), cx);
             self.forget_redrawn(&docs.shots, cx);
             self.docs = Some(docs);
             self.forget_redrawn_files(cx);
@@ -7321,21 +7325,50 @@ impl Shell {
         self.load_review(project, name, cx);
     }
 
-    /// Asks Quick Look for a small picture of each file, off the window's thread, one at a time:
-    /// a document's first page, or a screenshot small enough that a view showing many does not
-    /// hold every picture whole. Quick Look draws the file; it does not run it. A file that changed
-    /// since its thumbnail was made gets a new one.
-    pub fn want_thumbs(&mut self, files: Vec<Artifact>, cx: &mut Context<Self>) {
-        // At most what a panel or the picker shows at once; Quick Look makes them one at a time.
-        let new: Vec<Artifact> = files.into_iter().filter(|f| wants_thumb(&self.thumbs, f)).take(24).collect();
+    /// Asks Quick Look for a small picture of each file of a list, off the window's thread, one at
+    /// a time: a document's first page, or a screenshot small enough that a view showing many does
+    /// not hold every picture whole. Quick Look draws the file; it does not run it. A file that
+    /// changed since its thumbnail was made gets a new one.
+    pub fn want_thumbs(&mut self, list: Vec<Artifact>, cx: &mut Context<Self>) {
+        let new: Vec<Artifact> = list.iter().filter(|f| wants_thumb(&self.thumbs, f)).cloned().collect();
         if new.is_empty() {
             return;
         }
-        for f in &new {
-            self.thumbs.insert(f.path.clone(), (f.modified, Thumb::Waiting));
+        // Only a file in a project's or a fork's folder, links followed: a list can name any file.
+        // The simulated world has no folders.
+        let roots: Option<Vec<std::path::PathBuf>> = (self.mode != Mode::Demo).then(|| {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            let dirs = world.projects.iter().flat_map(|p| std::iter::once(&p.path).chain(p.forks.iter().map(|f| &f.path)));
+            dirs.filter_map(|dir| std::fs::canonicalize(dir).ok()).collect()
+        });
+        let mut queued = Vec::new();
+        for f in new {
+            let inside = roots.as_ref().is_none_or(|roots| in_folders(roots, &f.path));
+            let thumb = if inside { Thumb::Waiting } else { Thumb::Failed };
+            // The one made before the file changed is not drawn again.
+            if let Some((_, Thumb::Made(old))) = self.thumbs.insert(f.path.clone(), (f.modified, thumb)) {
+                gpui::ImageSource::from(old).remove_asset(cx);
+            }
+            if inside {
+                queued.push(f);
+            }
         }
+        enqueue(&mut self.thumb_queue, &list, queued);
+        if self.thumbing || self.thumb_queue.is_empty() {
+            return;
+        }
+        self.thumbing = true;
         cx.spawn(async move |this, cx| {
-            for file in new {
+            // One Quick Look at a time for the whole window.
+            let next = |this: &mut Self, cx: &mut Context<Self>| {
+                let next = this.thumb_queue.pop_front();
+                this.thumbing = next.is_some();
+                if this.thumb_queue.is_empty() {
+                    cx.notify();
+                }
+                next
+            };
+            while let Ok(Some(file)) = this.update(cx, next) {
                 let path = file.path.clone();
                 let made = cx.background_executor().spawn(async move { thumbnail(&path) }).await;
                 let _ = this.update(cx, |this, cx| {
@@ -8551,7 +8584,6 @@ impl Shell {
                     if review.failed.is_empty() {
                         this.fork_shots = review.shots.clone();
                         this.fork_files = review.artifacts.iter().map(Artifact::read).collect();
-                        this.want_thumbs(this.fork_files.iter().filter(|f| !is_image(&f.path)).cloned().collect(), cx);
                     }
                     this.review = Some(review);
                     this.settle_comments();
@@ -11264,7 +11296,6 @@ impl Shell {
         }
         // Directory moves change the path even when the file timestamp is unchanged.
         let docs = snapshot.unwrap_or_else(|| read_docs(&version.0));
-        self.want_thumbs(docs.files.iter().filter(|f| !is_image(&f.path)).cloned().collect(), cx);
         self.forget_redrawn(&docs.shots, cx);
         self.docs = Some(docs);
         self.docs_version = Some(version);
@@ -12551,6 +12582,24 @@ impl Thumb {
 /// changed since.
 pub fn wants_thumb(thumbs: &HashMap<String, (Option<std::time::SystemTime>, Thumb)>, f: &Artifact) -> bool {
     thumbs.get(&f.path).is_none_or(|t| t.0 != f.modified)
+}
+
+/// Puts a list's files into the thumbnail queue after that list's files already in it, or ahead
+/// of every other list when it has none there: a list fills in from its top, and the list on
+/// screen comes before one the person left. A file queued for an older change moves.
+fn enqueue(queue: &mut std::collections::VecDeque<Artifact>, list: &[Artifact], new: Vec<Artifact>) {
+    let moved: HashSet<&str> = new.iter().map(|f| f.path.as_str()).collect();
+    queue.retain(|q| !moved.contains(q.path.as_str()));
+    let listed: HashSet<&str> = list.iter().map(|f| f.path.as_str()).collect();
+    let at = queue.iter().rposition(|q| listed.contains(q.path.as_str())).map_or(0, |i| i + 1);
+    for (i, f) in new.into_iter().enumerate() {
+        queue.insert(at + i, f);
+    }
+}
+
+/// Whether a file is inside one of the folders, links followed.
+fn in_folders(roots: &[std::path::PathBuf], path: &str) -> bool {
+    std::fs::canonicalize(path).is_ok_and(|file| roots.iter().any(|root| file.starts_with(root)))
 }
 
 /// What a tile of a picture draws: the thumbnail made for the picture as it was at `modified`,
@@ -14635,6 +14684,56 @@ mod artifact_tests {
         thumbs.insert("/t/artifacts/a.pdf".to_string(), (Some(then), Thumb::Made("/c/a.pdf.png".into())));
         assert!(!wants_thumb(&thumbs, &file(Some(then))));
         assert!(wants_thumb(&thumbs, &file(Some(then + Duration::from_secs(1)))));
+    }
+
+    #[test]
+    fn a_list_fills_in_from_its_top_and_the_newest_list_first() {
+        let file = |name: &str, modified: u64| Artifact {
+            path: format!("/t/{name}"),
+            size: None,
+            modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(modified)),
+        };
+        let order = |queue: &std::collections::VecDeque<Artifact>| queue.iter().map(|f| f.path[3..].to_string()).collect::<Vec<_>>();
+        let mut queue = std::collections::VecDeque::new();
+        let old = [file("a1", 1), file("a2", 1)];
+        enqueue(&mut queue, &old, old.to_vec());
+        // A list opened later goes first, in its own order.
+        let shown = [file("b1", 1), file("b2", 1)];
+        enqueue(&mut queue, &shown, shown.to_vec());
+        assert_eq!(order(&queue), ["b1", "b2", "a1", "a2"]);
+        // More of it drawn: after its own files, not ahead of them.
+        let longer = [file("b1", 1), file("b2", 1), file("b3", 1)];
+        enqueue(&mut queue, &longer, vec![file("b3", 1)]);
+        assert_eq!(order(&queue), ["b1", "b2", "b3", "a1", "a2"]);
+        // A file changed while it waited is queued once, for its new change.
+        enqueue(&mut queue, &old, vec![file("a2", 2)]);
+        assert_eq!(order(&queue), ["b1", "b2", "b3", "a1", "a2"]);
+        assert_eq!(queue.iter().filter(|f| f.path == "/t/a2").count(), 1);
+        assert_eq!(queue[4].modified, file("a2", 2).modified);
+        // Its earlier files made, a list goes first again.
+        queue.retain(|f| !f.path.starts_with("/t/b"));
+        enqueue(&mut queue, &longer, vec![file("b3", 2)]);
+        assert_eq!(order(&queue), ["b3", "a1", "a2"]);
+    }
+
+    #[test]
+    fn quick_look_draws_only_files_in_a_known_folder() {
+        let dir = std::env::temp_dir().join(format!("coop-gui-in-folders-{}", std::process::id()));
+        let (project, elsewhere) = (dir.join("project"), dir.join("elsewhere"));
+        std::fs::create_dir_all(project.join("artifacts")).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(project.join("artifacts/report.pdf"), "x").unwrap();
+        std::fs::write(elsewhere.join("secret.pdf"), "x").unwrap();
+        std::os::unix::fs::symlink(elsewhere.join("secret.pdf"), project.join("artifacts/link.pdf")).unwrap();
+        let roots = vec![std::fs::canonicalize(&project).unwrap()];
+        let at = |p: std::path::PathBuf| p.to_string_lossy().into_owned();
+        assert!(in_folders(&roots, &at(project.join("artifacts/report.pdf"))));
+        assert!(!in_folders(&roots, &at(elsewhere.join("secret.pdf"))));
+        // A link out of the folder, and a path that climbs out of it, are elsewhere.
+        assert!(!in_folders(&roots, &at(project.join("artifacts/link.pdf"))));
+        assert!(!in_folders(&roots, &at(project.join("../elsewhere/secret.pdf"))));
+        assert!(!in_folders(&roots, &at(project.join("artifacts/gone.pdf"))));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

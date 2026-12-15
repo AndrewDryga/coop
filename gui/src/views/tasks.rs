@@ -1329,15 +1329,10 @@ fn screens_feed(
     let shown = shell.rows_shown("screens-feed", 8, total);
     // Small copies for the tiles, made off the window's thread; a tile shows a mark until its
     // copy is made, and its picture only when Quick Look has none.
-    let missing: Vec<Artifact> = list
-        .iter()
-        .take(shown)
-        .flat_map(|screen| screen.shots.iter().map(shot_file))
-        .filter(|f| wants_thumb(&shell.thumbs, f))
-        .collect();
-    if !missing.is_empty() {
+    let files: Vec<Artifact> = list.iter().take(shown).flat_map(|screen| screen.shots.iter().map(shot_file)).collect();
+    if files.iter().any(|f| wants_thumb(&shell.thumbs, f)) {
         cx.spawn(async move |this, cx| {
-            let _ = this.update(cx, |this, cx| this.want_thumbs(missing, cx));
+            let _ = this.update(cx, |this, cx| this.want_thumbs(files, cx));
         })
         .detach();
     }
@@ -3500,6 +3495,15 @@ fn create_button(shell: &Shell, placed: bool, titled: bool, cx: &mut Context<She
 /// has no picture of it. A click opens a picture in the viewer and any other file in a Quick
 /// Look window; the small button shows the file in the Finder. Nothing here runs a file.
 pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> Div {
+    // Thumbnails for the files drawn, and a new one for a file changed since its own was made.
+    let documents = || files.iter().filter(|f| !is_image(&f.path));
+    if documents().any(|f| wants_thumb(&shell.thumbs, f)) {
+        let list: Vec<Artifact> = documents().cloned().collect();
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |this, cx| this.want_thumbs(list, cx));
+        })
+        .detach();
+    }
     // One list for every picture's click, not a copy each.
     let pictures: Rc<Vec<String>> = Rc::new(files.iter().map(|f| &f.path).filter(|f| is_image(f)).cloned().collect());
     // What the files have in common is left out of their names: the folder they are all in.

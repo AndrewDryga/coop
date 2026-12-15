@@ -239,15 +239,25 @@ or bump `World::revision` itself, as the self-test does when it edits `shipped`.
 
 A task's or fork's artifacts are read with their size and change time (`model::Artifact`) when the
 list is read, so a frame reads no file. `Shell::thumbs` keeps each thumbnail (`Thumb`: waiting,
-failed or made) with the change time it was made for; `want_thumbs` asks for 24 at most at a time
-and makes one again once the file changed, and a panel shows one only when its time matches the
-file's. The viewer's Compare picker shows a picture's thumbnail once it is made and the picture
-itself before that or when Quick Look has none. The viewer reads a picture's size from its header
+failed or made) with the change time it was made for, and a tile shows one only when its time
+matches the file's. A list asks `want_thumbs` as it is drawn (`artifacts()`, the Screens feed, the
+Compare picker when it opens) with all its files; the ones without a thumbnail for their change
+time go into `thumb_queue` after that list's files already there, or ahead of every other list, and
+one worker makes them one at a time, notifying when the queue empties. Quick Look runs only for a
+file inside a project's or a fork's folder, links followed (`in_folders`; the demo has no folders);
+any other file is `Failed`. A thumbnail made again drops the old one from GPUI's image cache. The
+Screens tiles and the Compare picker draw the same way (`thumb_or_picture`): the thumbnail, a mark
+while it is made, and the picture itself only when Quick Look has none, since GPUI keeps every
+decoded picture for the life of the window. The viewer reads a picture's size from its header
 the first time it shows it. GPUI keeps a decoded `img(path)` by its path alone, so a screenshot
 drawn again under its name would keep its old picture: `Shell::forget_redrawn` records each shown
-picture's change time and drops a changed one with `ImageSource::remove_asset` when the viewer
-opens or the open task's files are read again, which a change of its screenshots' seen keys
-triggers (`docs_version`). Self-test: "a screenshot drawn again shows its new picture".
+picture's change time and drops it with `ImageSource::remove_asset` the first time it sees it (a
+tile may have drawn it already) and whenever it changed; the open viewer then reads its size and
+compares it again. It runs when the viewer opens, when the open task's files are read again (its
+screenshots and its image files; a change of its screenshots' seen keys triggers a read,
+`docs_version`) and when a fork's review is read. Self-tests: "a screenshot drawn again, also
+before the viewer first saw it, shows its new picture" and "a long file list asks for a thumbnail
+of every file".
 
 `housekeeping::daily` runs once a day in live mode only (the self-test and the demo never sweep),
 stamped by `~/.cache/coop-gui/housekeeping`. It goes by modification time: the lightbox rewrites a
@@ -503,3 +513,4 @@ has `flex_1`, so its own width does not feed back into the measurement.
 - 2026-12-14 — `WorldIndex`: per-revision lookups of a task's closing commit and an idea by folder.
 - 2026-12-14 — messages linked again without parsing when names change; one-pass `LinkNames`.
 - 2026-12-14 — a screenshot drawn again under its name: `forget_redrawn` and the change-time-keyed thumbnails.
+- 2026-12-14 — thumbnails: one queue and worker in list order, asked for by drawn lists; only inside project and fork folders; picker draws like Screens.
