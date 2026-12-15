@@ -930,6 +930,8 @@ pub struct Shell {
     pub toolbar_w: Rc<Cell<[f32; 3]>>,
     /// The Tasks board's filtered and sorted lists, kept until a task, the search or the labels change.
     pub board: RefCell<Option<Rc<views::tasks::Board>>>,
+    /// The open task's documents as drawn, kept until their text changes.
+    pub task_prose: views::tasks::ProseKept,
     /// The console that is open, of `consoles`. None while they are all collapsed.
     pub console: Option<Arc<Console>>,
     /// Every console of this window, in the order they were started: the tabs.
@@ -1408,6 +1410,7 @@ impl Shell {
             card_w: Rc::new(Cell::new(280.)),
             toolbar_w: Rc::new(Cell::new([0.0; 3])),
             board: RefCell::default(),
+            task_prose: RefCell::default(),
             console: None,
             consoles: Vec::new(),
             console_input,

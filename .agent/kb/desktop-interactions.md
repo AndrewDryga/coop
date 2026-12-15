@@ -240,7 +240,14 @@ The New task form offers its projects as chips up to `PROJECT_CHIPS`, and past t
 `projects=<n>` copies the demo's projects until there are n, and `project-menu=<typed>` opens the
 form's project menu (after `new`).
 
+The open task's documents (task, subtasks, decision, state) are cut into `Prose` blocks by
+`parse_prose` and drawn by `draw_prose`. `kept_prose` keeps the blocks in `Shell::task_prose` by
+the document's `Doc` slot and a hash of the file's text, so an edit made in place (a docs refresh,
+the `grow` shot hook) shows at once. The hash, not `docs_version`, is the version for that
+reason. The decision's text without its choices is another document (`decision-choices`).
+
 ## Changelog
+- 2026-12-14 — the open task's parsed documents are kept until their text changes.
 - 2026-12-14 — the Tasks board's cached lists and the columns built only near the view.
 - 2026-12-14 — idle task conversations and the caches of conversations no longer held are let go each second.
 - 2026-12-14 — conversations draw only the rows near the view; their caches go by thread key and item version.
