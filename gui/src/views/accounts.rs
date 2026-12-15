@@ -159,6 +159,24 @@ fn account(provider: &str, a: &Account, ix: usize, cx: &mut Context<Shell>) -> D
         )
 }
 
+/// The most account columns that fit the Usage left tile at a readable width.
+const TILE_COLUMNS: usize = 11;
+
+/// Which accounts the Usage left tile draws a column for, by their place in `accounts`, and how
+/// many it counts instead. Past `TILE_COLUMNS` it draws nine, the signed-out ones and then the
+/// ones with least left first, in their order, and a count of the rest beside them.
+fn tile_columns(accounts: &[&Account]) -> (Vec<usize>, usize) {
+    if accounts.len() <= TILE_COLUMNS {
+        return ((0..accounts.len()).collect(), 0);
+    }
+    let fullness = |a: &Account| if a.ok { a.tightest().and_then(|l| l.used).unwrap_or(-1.0) } else { f32::MAX };
+    let mut shown: Vec<usize> = (0..accounts.len()).collect();
+    shown.sort_by(|&x, &y| fullness(accounts[y]).total_cmp(&fullness(accounts[x])));
+    shown.truncate(TILE_COLUMNS - 2);
+    shown.sort_unstable();
+    (shown, accounts.len() - (TILE_COLUMNS - 2))
+}
+
 pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoElement {
     let accounts: usize = w.providers.iter().map(|p| p.accounts.len()).sum();
     let need_login = w.providers.iter().flat_map(|p| &p.accounts).filter(|a| !a.ok).count();
@@ -176,8 +194,9 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
     }));
     // One thin column per account: how much of its tightest limit is left.
     let quota = w.quota();
-    let columns =
-        div().size_full().flex().items_end().justify_end().gap(px(4.)).children(w.providers.iter().flat_map(|p| &p.accounts).map(|a| {
+    let all: Vec<&Account> = w.providers.iter().flat_map(|p| &p.accounts).collect();
+    let (shown, rest) = tile_columns(&all);
+    let columns = div().size_full().flex().items_end().justify_end().gap(px(4.)).children(shown.into_iter().map(|i| all[i]).map(|a| {
             let Some(used) = a.tightest().and_then(|l| l.used) else {
                 return div().w(px(7.)).h_full().rounded(px(2.)).bg(if a.ok {
                     theme::white(0.08)
@@ -202,7 +221,10 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                 .bg(theme::white(0.08))
                 .overflow_hidden()
                 .child(div().w_full().h(gpui::relative(((100.0 - used) / 100.0).clamp(0., 1.))).bg(color.opacity(0.85)))
-        }));
+    }))
+    .when(rest > 0, |d| {
+        d.child(num(format!("+{rest}")).flex_none().text_size(px(11.)).line_height(px(11.)).text_color(theme::muted()))
+    });
     let estimate = w.total_estimate.as_deref().map(|e| fmt_money(e).trim_end_matches("/30d").to_string());
     let summary = div()
         .flex()
@@ -351,4 +373,24 @@ pub fn sign_in_offer(w: &World, cx: &mut Context<Shell>) -> Div {
     });
     empty_state("key", "No account is signed in", "Agents run on a subscription you already have. Coop keeps the sign-in on this Mac.")
         .child(div().mt(px(10.)).flex().flex_wrap().justify_center().gap(px(8.)).children(buttons))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn account(ok: bool, used: f32) -> Account {
+        Account { ok, limits: vec![Limit { used: Some(used), ..Default::default() }], ..Default::default() }
+    }
+
+    /// Eleven accounts get a column each; twenty get nine, signed out and fullest first, kept in
+    /// their order, and a count of the eleven others.
+    #[test]
+    fn many_accounts_draw_the_fullest_and_count_the_rest() {
+        let few: Vec<Account> = (0..11).map(|n| account(true, n as f32)).collect();
+        assert_eq!(tile_columns(&few.iter().collect::<Vec<_>>()), ((0..11).collect(), 0));
+        let mut many: Vec<Account> = (0..20).map(|n| account(true, n as f32)).collect();
+        many[3] = account(false, 0.);
+        assert_eq!(tile_columns(&many.iter().collect::<Vec<_>>()), (vec![3, 12, 13, 14, 15, 16, 17, 18, 19], 11));
+    }
 }

@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **The Usage left tile stays readable with many accounts.** Past eleven accounts it draws the fullest nine and counts the rest.
 - **Every tab in the bottom bar can be reached.** Tabs that do not fit go under a +N more menu at the end of the bar that marks busy and unread tabs, and the open tabs always stay visible.
 - **Long project names no longer crowd need rows.** A long worktree name ends in an ellipsis, so the row's detail stays visible.
 - **Projects with many agents stay short in the rail.** Past six agents a project lists five, open and waiting ones first, and a +N more row opens the full list in place.
