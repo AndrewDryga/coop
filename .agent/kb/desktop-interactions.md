@@ -232,6 +232,14 @@ line in the `under` layer from below its project's header row to its last row, a
 the header row merge with `merge_labels` when they would overlap. The self-test reads them from
 `timeline_releases` and the hovered tooltip from `release_card`.
 
+A task's or fork's artifacts are read with their size and change time (`model::Artifact`) when the
+list is read, so a frame reads no file. `Shell::thumbs` keeps each thumbnail (`Thumb`: waiting,
+failed or made) with the change time it was made for; `want_thumbs` asks for 24 at most at a time
+and makes one again once the file changed, and a panel shows one only when its time matches the
+file's. The viewer's Compare picker shows a picture's thumbnail once it is made and the picture
+itself before that or when Quick Look has none. The viewer reads a picture's size from its header
+the first time it shows it.
+
 `housekeeping::daily` runs once a day in live mode only (the self-test and the demo never sweep),
 stamped by `~/.cache/coop-gui/housekeeping`. It goes by modification time: the lightbox rewrites a
 diff mask on each compare, and `thumbnail` dates a reused picture as used. A thread file is named
@@ -385,8 +393,10 @@ counts as new. A task's pictures come from the status JSON's `screenshots` list,
 `apply_document` stamps their keys on the reader thread; a picture with no key is not counted. The
 lightbox marks the picture it opens and the one it compares against. The Screens group
 (`TaskGroup::Screens`) shows finished tasks with unopened pictures from `Board::pictured_shown`, so
-a frame only checks marks; its tiles are Quick Look thumbnails from `want_picture_thumbs`, because
-GPUI's image cache keeps every decoded picture for the life of the window. The Super agent's
+a frame only checks marks; its tiles are Quick Look thumbnails from `want_thumbs`, keyed by the
+change time in each picture's seen key (`shot_modified`), because GPUI's image cache keeps every
+decoded picture for the life of the window. A tile shows a mark while its thumbnail is made and the
+picture itself only when Quick Look has none. The Super agent's
 `screens <id> …` offer sets `screens_pick`, which shows those tasks numbered by its order whatever
 their state, scope or search, and names the ids that match no task (`picked_tasks`). In `--shot`
 mode a thumbnail loaded after the first frame needs `wait=…,grow` to be drawn; the hooks
@@ -474,3 +484,4 @@ has `flex_1`, so its own width does not feed back into the measurement.
 - 2026-12-14 — Shipped on Review reads the paged `World::history`; recorded the world-then-parts lock order a call from a page's render must respect.
 - 2026-12-14 — Shipped's loader row, Fetch and rebase as one tracked job, and `git_failure` for git's own messages.
 - 2026-12-14 — the timeline windows its rows and records marks and release labels for all of them first.
+- 2026-12-14 — artifacts read with their size and change time; thumbnails keyed by change time and used by the Compare picker; picture sizes read when shown.

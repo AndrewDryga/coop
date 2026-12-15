@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Tasks with many artifacts and screenshots open faster.** File sizes are read once with the task, and the Compare picker shows thumbnails instead of full-size pictures once they are ready.
 - **Charts cost less per frame.** Overview, Boxes and Network add up only the points they draw.
 - **Less disk reading while an agent answers.** The open task's files are read at most once a second while its agent streams, and once more when it stops.
 - **The Boxes page and project sidebar do less work per frame.** Matching a box to its conversation looks only at open conversations, not every task.

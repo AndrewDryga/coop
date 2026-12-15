@@ -69,8 +69,25 @@ pub struct TaskDocs {
     pub log: Vec<String>,
     /// The image files in the task's screenshots/ folder, as paths, in name order.
     pub shots: Vec<String>,
-    /// The files in the task's artifacts/ folder, as paths, in name order.
-    pub files: Vec<String>,
+    /// The files in the task's artifacts/ folder, in name order.
+    pub files: Vec<Artifact>,
+}
+
+/// A file of a task's or a fork's artifacts, with its size and change time read once with the
+/// list, never while a frame is drawn.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Artifact {
+    pub path: String,
+    pub size: Option<u64>,
+    pub modified: Option<std::time::SystemTime>,
+}
+
+impl Artifact {
+    pub fn read(path: impl Into<String>) -> Artifact {
+        let path = path.into();
+        let meta = std::fs::metadata(&path).ok();
+        Artifact { size: meta.as_ref().map(|m| m.len()), modified: meta.and_then(|m| m.modified().ok()), path }
+    }
 }
 
 /// Keep the question and its CLI number together, including after a partial answer.
@@ -3700,6 +3717,12 @@ pub fn shot_key(path: &str) -> Option<String> {
     Some(format!("{inner}\t{}\t{time}", meta.len()))
 }
 
+/// The change time a `shot_key` holds.
+pub fn shot_modified(key: &str) -> Option<SystemTime> {
+    let nanos: u64 = key.rsplit('\t').next()?.parse().ok()?;
+    Some(UNIX_EPOCH + Duration::from_nanos(nanos))
+}
+
 /// The opened pictures' keys, one a line. A file that cannot be read marks none.
 pub fn read_seen(file: &std::path::Path) -> std::collections::HashSet<String> {
     std::fs::read_to_string(file).unwrap_or_default().lines().filter(|l| !l.is_empty()).map(str::to_string).collect()
@@ -3850,8 +3873,8 @@ pub fn shot_views(shots: &[String]) -> (Vec<ShotView>, Vec<String>) {
 
 /// The files under an artifacts/ folder, three folders deep at most and eighty at most. Links
 /// are skipped: a link could name anything on the disk.
-pub fn read_files(folder: &std::path::Path) -> Vec<String> {
-    fn walk(dir: &std::path::Path, depth: u32, out: &mut Vec<String>) {
+pub fn read_files(folder: &std::path::Path) -> Vec<Artifact> {
+    fn walk(dir: &std::path::Path, depth: u32, out: &mut Vec<Artifact>) {
         let mut entries: Vec<std::fs::DirEntry> = std::fs::read_dir(dir).map(|d| d.flatten().collect()).unwrap_or_default();
         entries.sort_by_key(|e| e.file_name());
         for e in entries {
@@ -3860,7 +3883,12 @@ pub fn read_files(folder: &std::path::Path) -> Vec<String> {
                 continue;
             }
             if kind.is_file() {
-                out.push(e.path().to_string_lossy().into_owned());
+                let meta = e.metadata().ok();
+                out.push(Artifact {
+                    path: e.path().to_string_lossy().into_owned(),
+                    size: meta.as_ref().map(|m| m.len()),
+                    modified: meta.and_then(|m| m.modified().ok()),
+                });
             } else if kind.is_dir() && depth < 3 {
                 walk(&e.path(), depth + 1, out);
             }

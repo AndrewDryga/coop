@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::Focusable;
 use gpui::{Context, Div, FontWeight, IntoElement, SharedString, Window, div, prelude::*, px, relative};
 
@@ -1296,6 +1298,17 @@ fn picked_tasks<'a>(projects: &'a [Project], pick: &[(String, String)]) -> (Vec<
     (tasks, unknown)
 }
 
+/// A screenshot as `Shell::want_thumbs` takes it: its change time is the one its seen key holds.
+fn shot_file(shot: &Shot) -> Artifact {
+    Artifact { path: shot.path.clone(), size: None, modified: shot.key.as_deref().and_then(shot_modified) }
+}
+
+/// What a Screens tile draws, for the picture as its seen key last found it.
+fn feed_thumb(shell: &Shell, path: &str, shots: &[Shot]) -> Option<std::path::PathBuf> {
+    let modified = shots.iter().find(|s| s.path == path).map(shot_file).and_then(|f| f.modified);
+    thumb_or_picture(&shell.thumbs, path, modified)
+}
+
 /// The Screens view: finished tasks with screenshots, newest first, each with its pictures large
 /// enough to judge, or the tasks an agent named and the names it gave that match none.
 fn screens_feed(
@@ -1314,16 +1327,17 @@ fn screens_feed(
     }
     let total = list.len();
     let shown = shell.rows_shown("screens-feed", 8, total);
-    // Small copies for the tiles, made off the window's thread; a tile waits for its copy.
-    let missing: Vec<String> = list
+    // Small copies for the tiles, made off the window's thread; a tile shows a mark until its
+    // copy is made, and its picture only when Quick Look has none.
+    let missing: Vec<Artifact> = list
         .iter()
         .take(shown)
-        .flat_map(|screen| screen.shots.iter().map(|s| s.path.clone()))
-        .filter(|p| !shell.thumbs.contains_key(p))
+        .flat_map(|screen| screen.shots.iter().map(shot_file))
+        .filter(|f| wants_thumb(&shell.thumbs, f))
         .collect();
     if !missing.is_empty() {
         cx.spawn(async move |this, cx| {
-            let _ = this.update(cx, |this, cx| this.want_picture_thumbs(missing, cx));
+            let _ = this.update(cx, |this, cx| this.want_thumbs(missing, cx));
         })
         .detach();
     }
@@ -1429,7 +1443,7 @@ fn screens_feed(
                         )
                     }),
             )
-            .child(screenshots(shell, &paths, &opened_paths(shell, t), Some((project, id)), cx).pt(px(4.)))
+            .child(screenshots(shell, &paths, &opened_paths(shell, t), Some((project, id, &t.more.shots)), cx).pt(px(4.)))
     });
     div()
         .id("screens-feed")
@@ -3485,11 +3499,13 @@ fn create_button(shell: &Shell, placed: bool, titled: bool, cx: &mut Context<She
 /// A task's other files, two to a row: each as Quick Look draws it, or as its kind when Quick Look
 /// has no picture of it. A click opens a picture in the viewer and any other file in a Quick
 /// Look window; the small button shows the file in the Finder. Nothing here runs a file.
-pub fn artifacts(shell: &Shell, files: &[String], cx: &mut Context<Shell>) -> Div {
-    let pictures: Vec<String> = files.iter().filter(|f| is_image(f)).cloned().collect();
+pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> Div {
+    // One list for every picture's click, not a copy each.
+    let pictures: Rc<Vec<String>> = Rc::new(files.iter().map(|f| &f.path).filter(|f| is_image(f)).cloned().collect());
     // What the files have in common is left out of their names: the folder they are all in.
     let root = files
         .iter()
+        .map(|f| &f.path)
         .map(|f| f.rfind("/artifacts/").map(|i| i + 11).unwrap_or_else(|| f.rfind('/').map(|i| i + 1).unwrap_or(0)))
         .collect::<Vec<_>>();
     let mut out = div().pt(px(12.)).flex().flex_col().gap(px(14.));
@@ -3498,16 +3514,21 @@ pub fn artifacts(shell: &Shell, files: &[String], cx: &mut Context<Shell>) -> Di
             div()
                 .flex()
                 .gap(px(10.))
-                .children(row.iter().enumerate().map(|(c, path)| {
+                .children(row.iter().enumerate().map(|(c, file)| {
                     let at = r * 2 + c;
+                    let path = &file.path;
                     let name = path[root[at]..].to_string();
                     let kind =
                         path.rsplit('/').next().and_then(|n| n.rsplit_once('.')).map(|(_, ext)| ext.to_uppercase()).unwrap_or_default();
-                    let size = std::fs::metadata(path).map(|m| fmt_size(m.len())).unwrap_or_default();
-                    let thumb =
-                        if is_image(path) { Some(std::path::PathBuf::from(path)) } else { shell.thumbs.get(path).cloned().flatten() };
+                    let size = file.size.map(fmt_size).unwrap_or_default();
+                    let thumb = if is_image(path) {
+                        Some(std::path::PathBuf::from(path))
+                    } else {
+                        // One made for the file as it was read, not before it changed.
+                        shell.thumbs.get(path).filter(|t| t.0 == file.modified).and_then(|t| t.1.made().cloned())
+                    };
                     let (open, show) = (path.clone(), path.clone());
-                    let set = pictures.clone();
+                    let set = Rc::clone(&pictures);
                     div()
                         .flex_1()
                         .min_w_0()
@@ -3524,7 +3545,7 @@ pub fn artifacts(shell: &Shell, files: &[String], cx: &mut Context<Shell>) -> Di
                                 .bg(theme::inset())
                                 .hover(|s| s.border_color(alpha(theme::cyan(), 0.6)))
                                 .on_click(cx.listener(move |this, _, _, cx| match set.iter().position(|p| *p == open) {
-                                    Some(i) => this.open_lightbox(set.clone(), i, cx),
+                                    Some(i) => this.open_lightbox(set.to_vec(), i, cx),
                                     None => this.quick_look(&open, cx),
                                 }))
                                 .map(|d| match thumb {
@@ -3595,21 +3616,24 @@ pub fn artifacts(shell: &Shell, files: &[String], cx: &mut Context<Shell>) -> Di
 
 /// A task's screenshots as tiles: each view's picture before the change beside its latest, then
 /// the loose pictures, with an eye on each one opened. A tile opens the viewer on its view's whole
-/// history. `feed` is the Screens view's task, by project and id: its larger tiles, two views a
-/// row, are drawn from small copies of the pictures, and the viewer's comments go to the project's
-/// agent.
+/// history. `feed` is the Screens view's task, by project and id, with its shots and their seen
+/// keys: its larger tiles, two views a row, are drawn from small copies of the pictures made for
+/// them as they are now, and the viewer's comments go to the project's agent.
 pub fn screenshots(
     shell: &Shell,
     shots: &[String],
     opened: &std::collections::HashSet<String>,
-    feed: Option<(String, String)>,
+    feed: Option<(String, String, &[Shot])>,
     cx: &mut Context<Shell>,
 ) -> Div {
     let (views, alone) = shot_views(shots);
     let caption = |text: String| div().mt(px(5.)).truncate().text_size(px(11.5)).text_color(theme::muted()).child(text);
-    let picture = |cx: &mut Context<Shell>, id: String, path: &str, set: Vec<String>, at: usize| {
-        let source = if feed.is_some() { shell.thumbs.get(path).cloned().flatten() } else { Some(std::path::PathBuf::from(path)) };
-        let of = feed.clone();
+    let picture = |cx: &mut Context<Shell>, id: String, path: &str, set: Rc<Vec<String>>, at: usize| {
+        let source = match &feed {
+            Some((_, _, shots)) => feed_thumb(shell, path, shots),
+            None => Some(std::path::PathBuf::from(path)),
+        };
+        let of = feed.as_ref().map(|(project, id, _)| (project.clone(), id.clone()));
         action(SharedString::from(id))
             .relative()
             .w_full()
@@ -3621,8 +3645,8 @@ pub fn screenshots(
             .bg(theme::inset())
             .hover(|s| s.border_color(alpha(theme::cyan(), 0.6)))
             .on_click(cx.listener(move |this, _, _, cx| match &of {
-                Some((project, id)) => this.open_screen(project, id, set.clone(), at, cx),
-                None => this.open_lightbox(set.clone(), at, cx),
+                Some((project, id)) => this.open_screen(project, id, set.to_vec(), at, cx),
+                None => this.open_lightbox(set.to_vec(), at, cx),
             }))
             .map(|d| match source {
                 Some(file) => d.child(gpui::img(file).size_full().object_fit(gpui::ObjectFit::Cover)),
@@ -3646,7 +3670,7 @@ pub fn screenshots(
     };
     let mut out = div().pt(px(12.)).gap(px(14.)).map(|d| if feed.is_some() { d.grid().grid_cols(2) } else { d.flex().flex_col() });
     for (i, view) in views.iter().enumerate() {
-        let set = view.all();
+        let set = Rc::new(view.all());
         // The current result on the right; on the left what it replaced: the picture from
         // before the change, or the result before it when the view is new.
         let last = set.len() - 1;
@@ -3693,7 +3717,7 @@ pub fn screenshots(
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .child(picture(cx, format!("shot-from-{i}"), &set[from], set.clone(), from))
+                                        .child(picture(cx, format!("shot-from-{i}"), &set[from], Rc::clone(&set), from))
                                         .child(caption(label(from))),
                                 )
                             })
@@ -3706,6 +3730,7 @@ pub fn screenshots(
                     ),
             );
     }
+    let alone = Rc::new(alone);
     for (r, row) in alone.chunks(2).enumerate() {
         out = out.child(
             div()
@@ -3716,7 +3741,7 @@ pub fn screenshots(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(picture(cx, format!("shot-{at}"), path, alone.clone(), at))
+                        .child(picture(cx, format!("shot-{at}"), path, Rc::clone(&alone), at))
                         .child(caption(shot_name(path)))
                 }))
                 .when(row.len() == 1, |d| d.child(div().flex_1())),

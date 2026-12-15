@@ -1433,11 +1433,11 @@ fn main() {
                             }
                             // The open task with the artifacts named.
                             ("files", list) => {
-                                let files: Vec<String> = list.split(';').map(String::from).collect();
+                                let files: Vec<model::Artifact> = list.split(';').map(model::Artifact::read).collect();
                                 if let Some(docs) = shell.docs.as_mut() {
                                     docs.files = files.clone();
                                 }
-                                shell.want_thumbs(files, cx);
+                                shell.want_thumbs(files.into_iter().filter(|f| !model::is_image(&f.path)).collect(), cx);
                             }
                             // A fork's Summary with the pictures named.
                             ("fork-shots", list) => shell.fork_shots = list.split(';').map(String::from).collect(),

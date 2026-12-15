@@ -2,7 +2,7 @@
 //! a divider that slides across them. Each place where they differ is outlined and numbered, the
 //! rest is dimmed, and the arrows up and down go from one change to the next.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -29,6 +29,9 @@ pub struct Lightbox {
     /// The comparison waits for the person to pick its second picture: no file is named as this
     /// one's before or after, and taking the next file would compare pictures of different things.
     pub picking: bool,
+    /// Each picture's change time when the picker was opened, so a picker tile shows the
+    /// thumbnail made for the picture as it was then.
+    pub picked: HashMap<String, Option<std::time::SystemTime>>,
     /// Whether differences are marked.
     pub marks: bool,
     pub diff: Option<Diff>,
@@ -58,8 +61,9 @@ pub struct Lightbox {
     place: Cell<(f32, f32, f32)>,
     /// The scale that fits the pictures to a pane, from the last frame.
     fit_scale: Cell<f32>,
-    /// Each picture's size in its own pixels.
-    sizes: HashMap<String, (u32, u32)>,
+    /// Each picture's size in its own pixels, read from its header the first time it is shown,
+    /// so a task with many pictures opens without reading them all.
+    sizes: RefCell<HashMap<String, Option<(u32, u32)>>>,
     /// What the last frame drew: a pane's size, and the picture's size at zoom 1. For the
     /// actions that have no pointer to measure from.
     frame: Cell<(f32, f32, f32, f32)>,
@@ -91,7 +95,6 @@ pub struct Marks {
 
 impl Lightbox {
     pub fn new(shots: Vec<String>, at: usize) -> Self {
-        let sizes = shots.iter().filter_map(|s| image::image_dimensions(s).ok().map(|d| (s.clone(), d))).collect();
         Lightbox {
             about: None,
             task: None,
@@ -104,6 +107,7 @@ impl Lightbox {
             shots,
             other: None,
             picking: false,
+            picked: HashMap::new(),
             zoom: 1.0,
             pan: (0.0, 0.0),
             drag: None,
@@ -114,14 +118,20 @@ impl Lightbox {
             sliding: false,
             change: None,
             fit_scale: Cell::new(1.0),
-            sizes,
+            sizes: RefCell::default(),
             frame: Cell::new((1.0, 1.0, 1.0, 1.0)),
             picker: gpui::UniformListScrollHandle::new(),
         }
     }
 
     fn size(&self, shot: &str) -> (f32, f32) {
-        self.sizes.get(shot).map(|(w, h)| (*w as f32, *h as f32)).unwrap_or((1600.0, 1000.0))
+        let known = self.sizes.borrow().get(shot).copied();
+        let read = known.unwrap_or_else(|| {
+            let read = image::image_dimensions(shot).ok();
+            self.sizes.borrow_mut().insert(shot.to_string(), read);
+            read
+        });
+        read.map(|(w, h)| (w as f32, h as f32)).unwrap_or((1600.0, 1000.0))
     }
 
     /// The point of the shown picture, in its own pixels, under a point of the window.
@@ -1048,6 +1058,9 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                 let cells = (row * 3..(row * 3 + 3).min(others)).map(|n| n + usize::from(n >= at));
                                 div().pb(px(12.)).flex().gap(px(12.)).children(cells.map(|i| {
                                     let shot = &view.shots[i];
+                                    // A thumbnail, not the picture decoded whole: a task can hold a hundred.
+                                    let modified = view.picked.get(shot.as_str()).copied().flatten();
+                                    let shown = thumb_or_picture(&this.thumbs, shot, modified);
                                     action(("pick-shot", i))
                                         .w(px(cell))
                                         .flex()
@@ -1063,9 +1076,12 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                                 .border_color(theme::ring())
                                                 .bg(theme::bg())
                                                 .hover(|s| s.border_color(alpha(theme::cyan(), 0.7)))
-                                                .child(
-                                                    gpui::img(PathBuf::from(shot.as_str())).size_full().object_fit(gpui::ObjectFit::Cover),
-                                                ),
+                                                .map(|d| match shown {
+                                                    Some(file) => d.child(gpui::img(file).size_full().object_fit(gpui::ObjectFit::Cover)),
+                                                    None => {
+                                                        d.flex().items_center().justify_center().child(icon("image", 16., theme::muted()))
+                                                    }
+                                                }),
                                         )
                                         .child(div().truncate().text_size(px(12.)).text_color(theme::muted()).child(name_of(shot)))
                                         .on_click(cx.listener(move |this, _, _, cx| this.lightbox_pick(i, cx)))
@@ -1127,4 +1143,24 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                     .child(arrow("lightbox-next", "right", 1, cx).right(px(EDGE + 12.)))
             }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Lightbox;
+
+    #[test]
+    fn a_viewer_reads_only_the_sizes_of_the_pictures_it_shows() {
+        let dir = std::env::temp_dir().join(format!("coop-gui-lightbox-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let shots: Vec<String> = (0..100).map(|n| dir.join(format!("v{n}.png")).to_string_lossy().into_owned()).collect();
+        for shot in &shots {
+            image::RgbaImage::new(30, 20).save(shot).unwrap();
+        }
+        let view = Lightbox::new(shots.clone(), 7);
+        assert!(view.sizes.borrow().is_empty());
+        assert_eq!(view.shown_size(), (30, 20));
+        assert_eq!(view.sizes.borrow().len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

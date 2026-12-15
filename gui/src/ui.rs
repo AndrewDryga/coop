@@ -735,10 +735,10 @@ pub struct Shell {
     /// list does not move under them.
     pub screens_visit: RefCell<HashSet<(String, String)>>,
     /// The files in the artifacts/ folders of the open fork's tasks.
-    pub fork_files: Vec<String>,
-    /// A small picture of each artifact Quick Look could draw, by the file's path. A file that
-    /// was tried and has none maps to nothing.
-    pub thumbs: HashMap<String, Option<std::path::PathBuf>>,
+    pub fork_files: Vec<Artifact>,
+    /// A small picture of each file Quick Look could draw, by the file's path, with the change
+    /// time it was made for.
+    pub thumbs: HashMap<String, (Option<std::time::SystemTime>, Thumb)>,
     /// The file link the pointer rests on in a message. Its preview is drawn over the page.
     pub link_hover: Option<LinkHover>,
     /// The Quick Look window this app opened last, closed when the next one opens.
@@ -4653,7 +4653,7 @@ impl Shell {
 
     /// Each frame: the open task is read again when its agent said or did something, since the
     /// agent edits the task's files, and an agent nobody has talked to for ten minutes ends.
-    fn sync_thread(&mut self, _cx: &mut Context<Self>) {
+    fn sync_thread(&mut self, cx: &mut Context<Self>) {
         if let Some(t) = self.agent_open.as_ref().and_then(|p| self.project_threads.get(p)) {
             t.mark_read();
         }
@@ -4730,7 +4730,10 @@ impl Shell {
             world.project(&project).and_then(|p| p.find_task(&id)).map(|t| t.path.clone())
         };
         if let Some(path) = path {
-            self.docs = Some(read_docs(&path));
+            let docs = read_docs(&path);
+            // An artifact the agent rewrote gets a new thumbnail.
+            self.want_thumbs(docs.files.iter().filter(|f| !is_image(&f.path)).cloned().collect(), cx);
+            self.docs = Some(docs);
         }
         if !thread.busy() {
             self.live.poke.store(true, Ordering::Relaxed);
@@ -6112,13 +6115,14 @@ impl Shell {
     ) {
         match hover.filter(|(target, _, _)| target.starts_with("file:") || target.starts_with("gone:")) {
             Some((target, at, top)) => {
-                let picture = link_file(&target).filter(|p| is_image(p) && self.in_a_checkout(p));
-                if let Some(path) = picture.clone() {
-                    self.want_picture_thumbs(vec![path], cx);
+                let picture = link_file(&target).filter(|p| is_image(p) && self.in_a_checkout(p)).map(|p| Artifact::read(&p));
+                let modified = picture.as_ref().and_then(|p| p.modified);
+                let thumb = picture.is_some();
+                if let Some(picture) = picture {
+                    self.want_thumbs(vec![picture], cx);
                 }
                 let drawn = crate::input::painted_at(field.entity_id());
-                self.link_hover =
-                    Some(LinkHover { field: field.downgrade(), target, at, top, drawn, thumb: picture.is_some() });
+                self.link_hover = Some(LinkHover { field: field.downgrade(), target, at, top, drawn, thumb, modified });
             }
             None if self.link_hover.as_ref().is_some_and(|h| h.field.entity_id() == field.entity_id()) => self.link_hover = None,
             None => return,
@@ -6151,7 +6155,7 @@ impl Shell {
     /// The preview of the file link the pointer rests on, under the link or over it near the
     /// window's foot. It takes no press: the link stays the thing to click.
     fn link_preview(&self, window: &Window) -> Option<gpui::AnyElement> {
-        let LinkHover { target, at, top, thumb: near, .. } = self.link_hover.as_ref()?;
+        let LinkHover { target, at, top, thumb: near, modified, .. } = self.link_hover.as_ref()?;
         let (path, gone) = match target.strip_prefix("gone:") {
             Some(path) => (path.to_string(), true),
             None => (link_file(target)?, false),
@@ -6179,7 +6183,8 @@ impl Shell {
             format!("{ext} file · opens in the editor")
         };
         let framed = *near && !gone;
-        let thumb = framed.then(|| self.thumbs.get(&path).cloned().flatten()).flatten();
+        let made = |t: &(Option<std::time::SystemTime>, Thumb)| t.1.made().cloned().filter(|_| t.0 == *modified);
+        let thumb = framed.then(|| self.thumbs.get(&path).and_then(made)).flatten();
         let card = tip_frame()
             .w(px(260.))
             .flex()
@@ -7313,33 +7318,29 @@ impl Shell {
         self.load_review(project, name, cx);
     }
 
-    /// Asks Quick Look for a small picture of each file that is not a picture itself, off the
-    /// main thread. Quick Look draws the file; it does not run it.
-    pub fn want_thumbs(&mut self, files: Vec<String>, cx: &mut Context<Self>) {
-        self.make_thumbs(files.into_iter().filter(|f| !is_image(f)).collect(), cx);
-    }
-
-    /// Small copies of screenshots, for a view that shows many: a full picture held for every tile
-    /// would take tens of megabytes each.
-    pub fn want_picture_thumbs(&mut self, pictures: Vec<String>, cx: &mut Context<Self>) {
-        self.make_thumbs(pictures.into_iter().filter(|f| is_image(f)).collect(), cx);
-    }
-
-    fn make_thumbs(&mut self, files: Vec<String>, cx: &mut Context<Self>) {
-        let new: Vec<String> = files.into_iter().filter(|f| !self.thumbs.contains_key(f)).take(24).collect();
+    /// Asks Quick Look for a small picture of each file, off the window's thread, one at a time:
+    /// a document's first page, or a screenshot small enough that a view showing many does not
+    /// hold every picture whole. Quick Look draws the file; it does not run it. A file that changed
+    /// since its thumbnail was made gets a new one.
+    pub fn want_thumbs(&mut self, files: Vec<Artifact>, cx: &mut Context<Self>) {
+        // At most what a panel or the picker shows at once; Quick Look makes them one at a time.
+        let new: Vec<Artifact> = files.into_iter().filter(|f| wants_thumb(&self.thumbs, f)).take(24).collect();
         if new.is_empty() {
             return;
         }
         for f in &new {
-            self.thumbs.insert(f.clone(), None);
+            self.thumbs.insert(f.path.clone(), (f.modified, Thumb::Waiting));
         }
         cx.spawn(async move |this, cx| {
             for file in new {
-                let path = file.clone();
+                let path = file.path.clone();
                 let made = cx.background_executor().spawn(async move { thumbnail(&path) }).await;
                 let _ = this.update(cx, |this, cx| {
-                    this.thumbs.insert(file, made);
-                    cx.notify();
+                    // A later change asked for a newer one.
+                    if let Some(entry) = this.thumbs.get_mut(&file.path).filter(|t| t.0 == file.modified) {
+                        entry.1 = made.map_or(Thumb::Failed, Thumb::Made);
+                        cx.notify();
+                    }
                 });
             }
         })
@@ -8521,8 +8522,8 @@ impl Shell {
                 if this.review_request == request && this.landing.as_ref() == Some(&want) {
                     if review.failed.is_empty() {
                         this.fork_shots = review.shots.clone();
-                        this.fork_files = review.artifacts.clone();
-                        this.want_thumbs(this.fork_files.clone(), cx);
+                        this.fork_files = review.artifacts.iter().map(Artifact::read).collect();
+                        this.want_thumbs(this.fork_files.iter().filter(|f| !is_image(&f.path)).cloned().collect(), cx);
                     }
                     this.review = Some(review);
                     this.settle_comments();
@@ -9293,9 +9294,16 @@ impl Shell {
     }
 
     pub fn lightbox_compare(&mut self, cx: &mut Context<Self>) {
+        let mut picking = Vec::new();
         if let Some(view) = self.lightbox.as_mut() {
             view.compare();
+            if view.picking {
+                picking = view.shots.iter().enumerate().filter(|(i, _)| *i != view.at).map(|(_, s)| Artifact::read(s)).collect();
+                view.picked = picking.iter().map(|f| (f.path.clone(), f.modified)).collect();
+            }
         }
+        // The picker shows each picture as its thumbnail once it is made, not decoded whole.
+        self.want_thumbs(picking, cx);
         self.lightbox_compared(cx);
     }
 
@@ -11221,7 +11229,7 @@ impl Shell {
         }
         // Directory moves change the path even when the file timestamp is unchanged.
         let docs = snapshot.unwrap_or_else(|| read_docs(&version.0));
-        self.want_thumbs(docs.files.clone(), cx);
+        self.want_thumbs(docs.files.iter().filter(|f| !is_image(&f.path)).cloned().collect(), cx);
         self.docs = Some(docs);
         self.docs_version = Some(version);
     }
@@ -12203,8 +12211,10 @@ pub struct LinkHover {
     top: Pixels,
     /// Where the reader was drawn when the pointer came to rest: the link's place on screen.
     drawn: Option<gpui::Point<Pixels>>,
-    /// A picture inside a project or fork folder, which the preview shows.
+    /// A picture inside a project or fork folder, which the preview shows, and its change time
+    /// then: the preview shows the thumbnail made for it as it was.
     thumb: bool,
+    modified: Option<std::time::SystemTime>,
 }
 
 /// The line at the foot of the window that says what just happened.
@@ -12473,6 +12483,47 @@ fn diagnostic_buttons_are_bound_to_the_original_action_and_project() {
     assert!(close_retry(message, "sample"));
     assert!(!close_retry(message, "other"));
     assert!(!close_retry(&format!("{message} --from-fork f"), "sample"));
+}
+
+/// A file's thumbnail as `Shell::want_thumbs` left it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Thumb {
+    /// Quick Look is making it, or will.
+    Waiting,
+    /// Quick Look had no picture of the file, or took too long.
+    Failed,
+    Made(std::path::PathBuf),
+}
+
+impl Thumb {
+    pub fn made(&self) -> Option<&std::path::PathBuf> {
+        match self {
+            Thumb::Made(path) => Some(path),
+            _ => None,
+        }
+    }
+}
+
+/// Whether a file has no thumbnail for the way it is now: none was asked for, or the file
+/// changed since.
+pub fn wants_thumb(thumbs: &HashMap<String, (Option<std::time::SystemTime>, Thumb)>, f: &Artifact) -> bool {
+    thumbs.get(&f.path).is_none_or(|t| t.0 != f.modified)
+}
+
+/// What a tile of a picture draws: the thumbnail made for the picture as it was at `modified`,
+/// or the picture itself when Quick Look has none. None while it is made: GPUI keeps every
+/// decoded picture for the life of the window, so a tile never decodes one only to bridge that
+/// wait.
+pub fn thumb_or_picture(
+    thumbs: &HashMap<String, (Option<std::time::SystemTime>, Thumb)>,
+    path: &str,
+    modified: Option<std::time::SystemTime>,
+) -> Option<std::path::PathBuf> {
+    match thumbs.get(path).filter(|t| t.0 == modified).map(|t| &t.1) {
+        Some(Thumb::Made(thumb)) => Some(thumb.clone()),
+        Some(Thumb::Failed) => Some(std::path::PathBuf::from(path)),
+        _ => None,
+    }
 }
 
 /// A small picture of a file, as Quick Look draws it, kept until the file changes. None when
@@ -14463,5 +14514,37 @@ mod docs_due_tests {
         // The agent stopped: its last edit is read at once.
         assert!(docs_due(false, ago(200)));
         assert!(docs_due(false, Some(now)));
+    }
+}
+
+#[cfg(test)]
+mod artifact_tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn a_thumbnail_is_made_again_when_its_file_changes() {
+        let then = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+        let file = |modified| Artifact { path: "/t/artifacts/a.pdf".into(), size: Some(3), modified };
+        let mut thumbs = HashMap::new();
+        assert!(wants_thumb(&thumbs, &file(Some(then))));
+        thumbs.insert("/t/artifacts/a.pdf".to_string(), (Some(then), Thumb::Made("/c/a.pdf.png".into())));
+        assert!(!wants_thumb(&thumbs, &file(Some(then))));
+        assert!(wants_thumb(&thumbs, &file(Some(then + Duration::from_secs(1)))));
+    }
+
+    #[test]
+    fn a_folder_of_many_files_is_read_once_with_sizes() {
+        let dir = std::env::temp_dir().join(format!("coop-gui-artifacts-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("artifacts/deep")).unwrap();
+        for n in 0..100 {
+            std::fs::write(dir.join(format!("artifacts/f{n:03}.txt")), "x".repeat(n)).unwrap();
+        }
+        let docs = read_docs(&dir.to_string_lossy());
+        // Eighty at most, in name order, each with the size it had when the docs were read.
+        assert_eq!(docs.files.len(), 80);
+        assert!(docs.files.iter().enumerate().all(|(n, f)| f.path.ends_with(&format!("f{n:03}.txt")) && f.size == Some(n as u64)));
+        assert!(docs.files.iter().all(|f| f.modified.is_some()));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
