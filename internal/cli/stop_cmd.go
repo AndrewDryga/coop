@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -143,12 +144,41 @@ func stopResolve(observations []forkspace.ExecutionObservation, problems []error
 }
 
 // stopRows is one row per box: the shortest prefix of its ID that no other box of the project
-// shares (forkspace.ShortExecutionID), then its kind and role.
+// shares (forkspace.ShortExecutionID), its kind, role and age, then its fork, so twenty boxes of one
+// kind still read apart. A box's task, whose name is long, takes a second line under the kind.
+// Columns are aligned, and a line is cut to the terminal's width (the block indents it two
+// columns) instead of wrapping.
 func stopRows(boxes, all []forkspace.ExecutionObservation) []string {
-	rows := make([]string, 0, len(boxes))
+	cells := make([][]string, 0, len(boxes))
+	widths := make([]int, 5)
 	for _, observation := range boxes {
-		short := forkspace.ShortExecutionID(observation.Record.ID, all)
-		rows = append(rows, fmt.Sprintf("%s  %s  %s", short, observation.Record.Kind, observation.Record.Role))
+		record := observation.Record
+		row := []string{forkspace.ShortExecutionID(record.ID, all), string(record.Kind), string(record.Role), ui.Ago(record.StartedAt), ""}
+		if record.Fork != nil {
+			row[4] = "fork " + record.Fork.Name
+		}
+		for i := range widths {
+			widths[i] = max(widths[i], utf8.RuneCountInString(row[i]))
+		}
+		cells = append(cells, row)
+	}
+	limit := max(ui.TermWidth(os.Stderr)-2, 40)
+	fit := func(text string) string {
+		if runes := []rune(text); len(runes) > limit {
+			return string(runes[:limit-1]) + "…"
+		}
+		return text
+	}
+	rows := make([]string, 0, len(cells))
+	for i, row := range cells {
+		var line strings.Builder
+		for j, cell := range row {
+			line.WriteString(padRight(cell, widths[j]+2))
+		}
+		rows = append(rows, fit(strings.TrimRight(line.String(), " ")))
+		if task := boxes[i].Record.Task; task != nil {
+			rows = append(rows, fit(strings.Repeat(" ", widths[0]+2)+"task "+task.ID))
+		}
 	}
 	return rows
 }

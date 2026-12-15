@@ -1323,7 +1323,7 @@ Usage: coop stop <id> [--kill] [--json]
 
   <id> is a box's id in coop status --json, under runs. A prefix of four
   characters or more is accepted when only one box has it. Without <id>,
-  the running boxes are listed.
+  the running boxes are listed with their kind, role, age, fork and task.
 
   The Coop process that runs the box gets SIGTERM and removes the box and
   what it started. A process still running after 15 seconds gets SIGKILL.

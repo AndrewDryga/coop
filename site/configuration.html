@@ -1162,7 +1162,8 @@ process is listed there too, with <code>kind</code> <code>local-loop</code> and 
 <p>One <code>coop acp</code> process keeps several boxes: the one the editor talks to and a warm one for each
 other provider. Each of them has the same <code>session</code>, and <code>label</code> when the session was started
 with <code>coop acp --label &lt;text&gt;</code>. Runs of other kinds have neither.</p>
-<p><code>coop stop &lt;id&gt;</code> stops one of <code>runs</code> by its <code>id</code>. The Coop process that runs the box gets SIGTERM,
+<p><code>coop stop &lt;id&gt;</code> stops one of <code>runs</code> by its <code>id</code>. Without an <code>id</code>, it lists the running boxes with
+their kind, role, age, fork and task. The Coop process that runs the box gets SIGTERM,
 then SIGKILL if it still runs after 15 seconds; <code>--kill</code> sends SIGKILL at once. Coop then removes
 the containers and the record a killed process left. Each box of an editor session has its own
 process, so stopping one box keeps the session. <code>--json</code> prints <code>id</code>, <code>kind</code>, <code>role</code>, <code>pid</code>,

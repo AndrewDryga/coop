@@ -1316,7 +1316,7 @@ Usage: coop stop <id> [--kill] [--json]
 
   <id> is a box's id in coop status --json, under runs. A prefix of four
   characters or more is accepted when only one box has it. Without <id>,
-  the running boxes are listed.
+  the running boxes are listed with their kind, role, age, fork and task.
 
   The Coop process that runs the box gets SIGTERM and removes the box and
   what it started. A process still running after 15 seconds gets SIGKILL.
@@ -1424,12 +1424,15 @@ Guide:           https://coop.dryga.com/evals.html
 
 coop eval runs: find recorded evaluation results
 
-Usage: coop eval runs
+Usage: coop eval runs [--all]
 
-  Shows newest first: run ID, suite, configurations, passes, grading coverage
-  and nonzero failure counts. A run without a final summary may be running or
-  interrupted. An unreadable record remains visible. Internal starter caches
-  do not appear.
+OPTIONS
+  --all  show every recorded run
+
+  Shows the 10 newest runs: run ID, suite, configurations, passes, grading
+  coverage and nonzero failure counts. A run without a final summary may be
+  running or interrupted. An unreadable record remains visible. Internal
+  starter caches do not appear.
 
 Inspect latest: coop eval inspect
 Inspect older:  coop eval inspect <run-id>
@@ -2055,7 +2058,7 @@ Usage: coop net runs [--all | --all-projects] [--json]
 
 OPTIONS
   --all           show every run for this project
-  --all-projects  show every project's runs on this host
+  --all-projects  show each project's 25 newest runs on this host
   --json          print the records for scripts
 
   By default, shows this project's 25 newest runs.
@@ -2271,14 +2274,19 @@ FALSE POSITIVES
 
 coop secrets ls: list saved secrets
 
-Usage: coop secrets ls
+Usage: coop secrets ls [--json]
+
+OPTIONS
+  --json  print every secret and all of its hosts for scripts
 
   Shows each secret's name, the hosts it may be sent to and how runs on this
   machine used it: how many requests carried it, when the last one did, and
-  any request Coop refused. Never its value.
+  any request Coop refused. Never its value. A secret with more than two
+  hosts shows the first two and how many more.
 
 EXAMPLES
   coop secrets ls
+  coop secrets ls --json
 
 ==============================================================================
 

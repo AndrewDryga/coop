@@ -1272,7 +1272,7 @@ EXIT STATUS
 
   &lt;id&gt; is a box&#39;s id in coop status --json, under runs. A prefix of four
   characters or more is accepted when only one box has it. Without &lt;id&gt;,
-  the running boxes are listed.
+  the running boxes are listed with their kind, role, age, fork and task.
 
   The Coop process that runs the box gets SIGTERM and removes the box and
   what it started. A process still running after 15 seconds gets SIGKILL.
@@ -1362,12 +1362,15 @@ EXIT STATUS
   2  rejected input, such as an unknown option, target or preset
 
 Read the result: coop eval inspect
-Guide:           https://coop.dryga.com/evals.html</code></pre></div></section><section class="doc-section reference-section" id="coop-eval-runs-find-recorded-evaluation-results"><h2>coop eval runs: find recorded evaluation results</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop eval runs: find recorded evaluation results code example" tabindex="0"><code>Usage: coop eval runs
+Guide:           https://coop.dryga.com/evals.html</code></pre></div></section><section class="doc-section reference-section" id="coop-eval-runs-find-recorded-evaluation-results"><h2>coop eval runs: find recorded evaluation results</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop eval runs: find recorded evaluation results code example" tabindex="0"><code>Usage: coop eval runs [--all]
 
-  Shows newest first: run ID, suite, configurations, passes, grading coverage
-  and nonzero failure counts. A run without a final summary may be running or
-  interrupted. An unreadable record remains visible. Internal starter caches
-  do not appear.
+OPTIONS
+  --all  show every recorded run
+
+  Shows the 10 newest runs: run ID, suite, configurations, passes, grading
+  coverage and nonzero failure counts. A run without a final summary may be
+  running or interrupted. An unreadable record remains visible. Internal
+  starter caches do not appear.
 
 Inspect latest: coop eval inspect
 Inspect older:  coop eval inspect &lt;run-id&gt;
@@ -1861,7 +1864,7 @@ Command options: coop help net &lt;command&gt;</code></pre></div></section><sect
 
 OPTIONS
   --all           show every run for this project
-  --all-projects  show every project&#39;s runs on this host
+  --all-projects  show each project&#39;s 25 newest runs on this host
   --json          print the records for scripts
 
   By default, shows this project&#39;s 25 newest runs.
@@ -2011,14 +2014,19 @@ FALSE POSITIVES
   or a removed entry, is checked again.
 
   .coopsecretsignore skips exact findings in this check.
-  .coopignore hides files from the box.</code></pre></div></section><section class="doc-section reference-section" id="coop-secrets-ls-list-saved-secrets"><h2>coop secrets ls: list saved secrets</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop secrets ls: list saved secrets code example" tabindex="0"><code>Usage: coop secrets ls
+  .coopignore hides files from the box.</code></pre></div></section><section class="doc-section reference-section" id="coop-secrets-ls-list-saved-secrets"><h2>coop secrets ls: list saved secrets</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop secrets ls: list saved secrets code example" tabindex="0"><code>Usage: coop secrets ls [--json]
+
+OPTIONS
+  --json  print every secret and all of its hosts for scripts
 
   Shows each secret&#39;s name, the hosts it may be sent to and how runs on this
   machine used it: how many requests carried it, when the last one did, and
-  any request Coop refused. Never its value.
+  any request Coop refused. Never its value. A secret with more than two
+  hosts shows the first two and how many more.
 
 EXAMPLES
-  coop secrets ls</code></pre></div></section><section class="doc-section reference-section" id="coop-secrets-add-save-a-secret-for-the-hosts-it-may-be-sent-to"><h2>coop secrets add: save a secret for the hosts it may be sent to</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop secrets add: save a secret for the hosts it may be sent to code example" tabindex="0"><code>Usage: coop secrets add &lt;NAME&gt; &lt;host&gt;...
+  coop secrets ls
+  coop secrets ls --json</code></pre></div></section><section class="doc-section reference-section" id="coop-secrets-add-save-a-secret-for-the-hosts-it-may-be-sent-to"><h2>coop secrets add: save a secret for the hosts it may be sent to</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop secrets add: save a secret for the hosts it may be sent to code example" tabindex="0"><code>Usage: coop secrets add &lt;NAME&gt; &lt;host&gt;...
 
   Asks for the value without showing what you type. It never comes from a
   pipe or an argument, so it stays out of shell history.

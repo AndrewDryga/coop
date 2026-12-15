@@ -1103,7 +1103,8 @@ Full details: coop net inspect e644f07a --json
 </code></pre></div>
 <p>The rest of the report lists problems: blocked attempts, alerts, missing evidence, parts of the
 network setup that didn&#39;t run normally, and unfinished cleanup. A clean run, like the one above,
-omits these sections.</p>
+omits these sections. Each list shows its first 10 rows, then a <code>+N more</code> row for the rest, which
+<code>--json</code> lists.</p>
 <p>At the end of an interactive filtered run, co:op saves the final network record and prints the same
 report on stderr under <code>Networking stats:</code>. Before the report, co:op prints why the box stopped, as
 in <code>The Coop box has stopped: main process exited with status 0.</code> When Ctrl-C reached <code>coop</code>, the
@@ -1178,7 +1179,7 @@ The listings use the same project as <code>coop run</code>: the Git repository y
 folder outside Git.</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Runs, checks and exports code example" tabindex="0"><code class="language-bash">coop net runs                  # this project&#39;s 25 newest runs
 coop net runs --all            # every run in this project
-coop net runs --all-projects   # every project&#39;s runs on this host
+coop net runs --all-projects   # each project&#39;s 25 newest runs on this host
 </code></pre></div>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Runs, checks and exports table"><table class="ref">
 <thead>
@@ -1194,7 +1195,7 @@ coop net runs --all-projects   # every project&#39;s runs on this host
 </tr>
 <tr>
 <td><code>--all-projects</code></td>
-<td>Shows runs from every project, each labeled with its project&#39;s folder and path.</td>
+<td>Shows each project&#39;s 25 newest runs, labeled with its folder and path. A project with more runs shows a count; <code>coop net runs --all</code> in that project lists them all. <code>--json</code> lists every run.</td>
 </tr>
 <tr>
 <td><code>--json</code></td>

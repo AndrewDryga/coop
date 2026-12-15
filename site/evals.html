@@ -195,7 +195,8 @@ coop eval inspect
 <li>
 <p>Change one thing, such as the model, preset, loop recipe or co:op version, and run the same
 suite again. Find the run IDs, then compare them:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Try it code example" tabindex="0"><code class="language-bash">coop eval runs
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Try it code example" tabindex="0"><code class="language-bash">coop eval runs        # the 10 newest runs
+coop eval runs --all  # every run
 coop eval compare &lt;before-id&gt; &lt;after-id&gt;
 </code></pre></div>
 <p>The first ID is the baseline, even if that run is the newer one. <code>inspect</code> and <code>compare</code> print

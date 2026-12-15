@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -372,7 +374,7 @@ func TestStopBoxRechecksIdentityBeforeEachSignal(t *testing.T) {
 func TestStopResolve(t *testing.T) {
 	observation := func(id string, role forkspace.ExecutionRole, running bool) forkspace.ExecutionObservation {
 		return forkspace.ExecutionObservation{
-			Record:  forkspace.ExecutionRecord{ID: id, Kind: forkspace.ExecutionACP, Role: role},
+			Record:  forkspace.ExecutionRecord{ID: id, Kind: forkspace.ExecutionACP, Role: role, StartedAt: time.Now().Add(-3*time.Hour - time.Minute)},
 			Running: running, Stale: !running,
 		}
 	}
@@ -388,7 +390,7 @@ func TestStopResolve(t *testing.T) {
 			t.Errorf("stopResolve(%q) = %s, %v", ref, got.Record.ID, err)
 		}
 	}
-	running := []string{"abcd11110  acp  active", "abcd11111  acp  warm", "ffff2222  acp  warm"}
+	running := []string{"abcd11110  acp  active  3 hours ago", "abcd11111  acp  warm    3 hours ago", "ffff2222   acp  warm    3 hours ago"}
 	for _, tc := range []struct {
 		ref, headline string
 		choices       []string
@@ -411,6 +413,42 @@ func TestStopResolve(t *testing.T) {
 	}
 	if got, err := stopResolve(all, unread, other); err != nil || got.Record.ID != other {
 		t.Errorf("a full ID in an unreadable registry = %s, %v", got.Record.ID, err)
+	}
+}
+
+// Twenty fork loops read apart by their fork, task and age, in aligned columns; a task takes the
+// line under its box, and one with a long name is cut to the terminal (80 columns when there is
+// none) rather than wrapped. A box with no fork or task is one line.
+func TestStopRowsTellBoxesApart(t *testing.T) {
+	var boxes []forkspace.ExecutionObservation
+	for i := range 20 {
+		task := fmt.Sprintf("2026-12-14-task-%02d", i)
+		if i == 19 {
+			task += "-" + strings.Repeat("with-a-very-long-name-", 4)
+		}
+		boxes = append(boxes, forkspace.ExecutionObservation{Running: true, Record: forkspace.ExecutionRecord{
+			ID: fmt.Sprintf("%08x", i) + strings.Repeat("0", 24), Kind: forkspace.ExecutionForkLoop, Role: forkspace.ExecutionRoleDetachedWorker,
+			Fork: &forkspace.Identity{Name: fmt.Sprintf("worker-%d", i)}, Task: &forkspace.ExecutionTaskRef{ID: task},
+			StartedAt: time.Now().Add(-time.Duration(i+2) * time.Hour)}})
+	}
+	boxes = append(boxes, forkspace.ExecutionObservation{Running: true, Record: forkspace.ExecutionRecord{
+		ID: "ffffffff" + strings.Repeat("0", 24), Kind: forkspace.ExecutionInteractive, Role: forkspace.ExecutionRoleSandbox, StartedAt: time.Now()}})
+	rows := stopRows(boxes, boxes)
+	for i, want := range map[int]string{
+		0:  "00000000  fork-loop    detached-worker  2 hours ago   fork worker-0",
+		1:  "          task 2026-12-14-task-00",
+		38: "00000013  fork-loop    detached-worker  21 hours ago  fork worker-19",
+		40: "ffffffff  interactive  sandbox          just now",
+	} {
+		if rows[i] != want {
+			t.Errorf("row %d = %q, want %q", i, rows[i], want)
+		}
+	}
+	if got := rows[39]; !strings.HasPrefix(got, "          task 2026-12-14-task-19-with-a-very") || !strings.HasSuffix(got, "…") || utf8.RuneCountInString(got) != 78 {
+		t.Errorf("long task row = %q", got)
+	}
+	if len(rows) != 41 {
+		t.Errorf("%d rows:\n%s", len(rows), strings.Join(rows, "\n"))
 	}
 }
 
