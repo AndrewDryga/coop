@@ -513,7 +513,12 @@ The bottom bar decides which tabs fold from its middle part's width in the previ
 frame shows every tab and the next one folds. The "+N more" sits inside the measured part, which
 has `flex_1`, so its own width does not feed back into the measurement.
 
+A finished board card keeps the date and commit on their own line. Only unread screenshots
+get a badge beside the labels. The Screens group and individual pictures keep their seen marks.
+
 ## Changelog
+
+- 2026-12-15 — fixed date and commit positions on finished task cards.
 - 2026-12-15 — the sidebar's Network row counts the waiting panel's rows (`Project::network_ask`).
 - 2026-12-15 — a project whose services need rules is a row of the Network page's waiting panel; `service-rules=` hook.
 - 2026-12-15 — the New task form's subproject menu past five queues, and its shot hooks.

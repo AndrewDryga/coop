@@ -1274,19 +1274,24 @@ fn task_screens(shell: &Shell, t: &Task) -> (Vec<Shot>, usize) {
     (shown, new)
 }
 
-/// A finished task's screenshots on its card: how many are new, or an eye once all were opened.
+/// Only unread pictures need space on the board. The Screens view keeps
+/// the history of pictures that have been opened.
 fn screens_chip(key: &str, total: usize, new: usize) -> gpui::Stateful<Div> {
-    let chip = div().id(SharedString::from(format!("screens-{key}"))).flex().flex_none().items_center().gap(px(4.)).px(px(5.)).h(px(18.));
-    if new > 0 {
-        chip.rounded(px(5.))
-            .bg(alpha(theme::cyan(), 0.12))
-            .text_color(theme::cyan())
-            .child(icon("image", 12., theme::cyan()))
-            .child(format!("{new} new"))
-            .tooltip(tip(format!("{new} of {total} screenshots not opened yet")))
-    } else {
-        chip.child(icon("eye", 13., opened_color())).tooltip(tip(format!("You opened all {total} screenshots")))
-    }
+    div()
+        .id(SharedString::from(format!("screens-{key}")))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(4.))
+        .px(px(5.))
+        .h(px(18.))
+        .rounded(px(5.))
+        .bg(alpha(theme::cyan(), 0.12))
+        .text_size(px(12.))
+        .text_color(theme::cyan())
+        .child(icon("image", 12., theme::cyan()))
+        .child(format!("{new} new"))
+        .tooltip(tip(format!("{new} of {total} screenshots not opened yet")))
 }
 
 /// Whether the Screens view lists a finished task: it has pictures not opened, the person asked for
@@ -1725,6 +1730,27 @@ fn draft_card(d: &DraftCard, labeled: bool, cx: &mut Context<Shell>) -> gpui::St
         )
 }
 
+// Give the two change counts the same space on every card. The commit
+// tooltip keeps the exact numbers for large changes.
+fn card_delta(sign: &str, lines: u32, color: gpui::Hsla) -> Div {
+    num(format!("{sign}{}", card_lines(lines)))
+        .w(px(36.))
+        .min_w_0()
+        .truncate()
+        .text_size(px(11.))
+        .text_align(gpui::TextAlign::Right)
+        .text_color(color)
+}
+
+fn card_lines(lines: u32) -> String {
+    match lines {
+        0..=9_999 => lines.to_string(),
+        10_000..=999_999 => format!("{}k", lines / 1_000),
+        1_000_000..=999_999_999 => format!("{}M", lines / 1_000_000),
+        _ => format!("{}B", lines / 1_000_000_000),
+    }
+}
+
 fn card(
     shell: Option<&Shell>,
     w: &World,
@@ -1745,7 +1771,13 @@ fn card(
     let talk = shell.and_then(|s| s.threads.get(&(p.name.clone(), t.id.clone())).cloned());
     let investigating = shell.and_then(|s| s.investigating(&p.name, t));
     let shipped = proof(w, &p.name, t);
-    let screens = shell.and_then(|s| screens_of(s, t)).map(|(shown, new)| (shown.iter().filter(|s| s.key.is_some()).count(), new));
+    let footer = !open || shipped.is_some();
+    let screens = shell
+        .and_then(|s| screens_of(s, t))
+        .filter(|(_, new)| *new > 0)
+        .map(|(shown, new)| (shown.iter().filter(|s| s.key.is_some()).count(), new));
+    let has_talk = talk.as_ref().is_some_and(|th| !th.is_empty() && th.state() == crate::acp::State::Off && !th.unread())
+        || talk.is_none() && shell.is_some_and(|s| s.talks_let_go.contains(&(p.name.clone(), t.id.clone())));
     let accent = if stuck.is_some() || t.needs_answer { Some(theme::amber()) } else { None };
     action_if(SharedString::from(format!("task-{key}")), shell.is_some())
         // An idea can be dragged to Todo, and a todo or blocked task to the backlog. A task an
@@ -1868,7 +1900,7 @@ fn card(
                 })
                 // The first labels, each cut to a chip's width, and a count of the rest. The
                 // tooltips hold the whole names.
-                .when(!t.more.labels.is_empty(), |d| {
+                .when(!t.more.labels.is_empty() || screens.is_some(), |d| {
                     let (first, more) = card_labels(&t.more.labels);
                     let chip = |at: usize, text: String, full: String| {
                         div()
@@ -1891,35 +1923,30 @@ fn card(
                             .flex_wrap()
                             .gap(px(5.))
                             .children(first.iter().enumerate().map(|(i, l)| chip(i, l.clone(), l.clone())))
-                            .when_some(more, |d, (count, names)| d.child(chip(first.len(), count, names))),
+                            .when_some(more, |d, (count, names)| d.child(chip(first.len(), count, names)))
+                            .when_some(screens, |d, (total, new)| d.child(screens_chip(&key, total, new))),
                     )
                 })
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_x(px(6.))
-                        .gap_y(px(5.))
-                        .text_size(px(12.))
-                        .text_color(theme::muted())
-                        .when(show_state, |d| {
-                            d.child(div().size(px(6.)).flex_none().rounded(px(3.)).bg(state_color(t.state)))
-                                .child(div().flex_none().child(t.state.label()))
-                                .when(labeled, |d| d.child(dot_sep()))
-                        })
-                        .when(labeled, |d| {
-                            d.child(div().flex_none().max_w(px(110.)).truncate().text_color(theme::body()).child(p.name.clone()))
-                        })
-                        .when(shipped.is_some(), |d| {
-                            d.when(labeled || show_state, |d| d.child(dot_sep())).child(div().flex_none().child(fmt_day(t.date())))
-                        })
-                        .child(div().flex_1())
-                        // A conversation with an agent about this task: green while the agent is up.
-                        .when(
-                            talk.as_ref().is_some_and(|th| !th.is_empty() && th.state() == crate::acp::State::Off && !th.unread())
-                                || talk.is_none() && shell.is_some_and(|s| s.talks_let_go.contains(&(p.name.clone(), t.id.clone()))),
-                            |d| {
+                .when(!footer || show_state || labeled || has_talk || t.more.cost.is_some(), |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_x(px(6.))
+                            .gap_y(px(5.))
+                            .text_size(px(12.))
+                            .text_color(theme::muted())
+                            .when(show_state, |d| {
+                                d.child(div().size(px(6.)).flex_none().rounded(px(3.)).bg(state_color(t.state)))
+                                    .child(div().flex_none().child(t.state.label()))
+                                    .when(labeled, |d| d.child(dot_sep()))
+                            })
+                            .when(labeled, |d| {
+                                d.child(div().flex_none().max_w(px(110.)).truncate().text_color(theme::body()).child(p.name.clone()))
+                            })
+                            .child(div().flex_1())
+                            .when(has_talk, |d| {
                                 d.child(
                                     div()
                                         .id(SharedString::from(format!("talk-{key}")))
@@ -1929,10 +1956,21 @@ fn card(
                                         .child(icon("comment", 12., theme::muted()))
                                         .tooltip(tip("This task has a conversation")),
                                 )
-                            },
-                        )
-                        .when(shipped.is_none(), |d| d.child(div().flex_none().child(fmt_day(t.date()))))
-                        .when_some(screens, |d, (total, new)| d.child(screens_chip(&key, total, new)))
+                            })
+                            .when(!footer, |d| d.child(div().flex_none().child(fmt_day(t.date()))))
+                            .when_some(t.more.cost, |d, cost| d.child(num(format!("${cost:.2}")).flex_none().text_color(theme::body()))),
+                    )
+                })
+                // Keep the date and commit on opposite ends of the last line.
+                .when(footer, |d| d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(5.))
+                        .text_size(px(12.))
+                        .text_color(theme::muted())
+                        .child(num(fmt_day(t.date())).flex_none())
                         // What it delivered: the commit that closed it.
                         .when_some(shipped, |d, c| {
                             let (project, sha) = (p.name.clone(), c.sha.clone());
@@ -1940,13 +1978,12 @@ fn card(
                                 div()
                                     .id(SharedString::from(format!("proof-{key}")))
                                     .flex()
-                                    .flex_none()
+                                    .min_w_0()
                                     .items_center()
-                                    .gap(px(6.))
-                                    .px(px(5.))
+                                    .gap(px(4.))
                                     .rounded(px(5.))
                                     .hover(|s| s.bg(theme::white(0.08)))
-                                    .tooltip(tip("Open the commit that closed this task"))
+                                    .tooltip(tip(format!("Open commit {} · +{} −{}", c.sha, c.added, c.removed)))
                                     .map(|d| match cx {
                                         Some(cx) => d.on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
@@ -1955,13 +1992,12 @@ fn card(
                                         None => d,
                                     })
                                     .child(icon("commit", 12., theme::success()))
-                                    .child(mono(c.sha.chars().take(7).collect::<String>()).text_size(px(11.5)).text_color(theme::body()))
-                                    .child(div().text_color(theme::success()).child(format!("+{}", c.added)))
-                                    .child(div().text_color(theme::danger()).child(format!("−{}", c.removed))),
+                                    .child(mono(c.sha.chars().take(7).collect::<String>()).flex_none().text_size(px(11.5)).text_color(theme::body()))
+                                    .child(card_delta("+", c.added, theme::success()))
+                                    .child(card_delta("−", c.removed, theme::danger())),
                             )
-                        })
-                        .when_some(t.more.cost, |d, cost| d.child(num(format!("${cost:.2}")).flex_none().text_color(theme::body()))),
-                ),
+                        }),
+                )),
         )
         // What it needs from the owner: the card's bottom edge, as the working state below is.
         .when(open && (t.needs_answer || stuck.is_some()), |d| {
@@ -2815,8 +2851,13 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     let drafts = shell.draft_cards(cx);
     let one_project = projects.len() == 1;
     // Side panels can leave less space than a single card per column.
-    let scroll_board = !by_state || (total > 0. && total < 160. * columns.len() as f32);
-    let column_w = if by_state { 200. } else { 300. };
+    // Leave room for a date and commit together in Done. Other columns
+    // can stay narrower when a side panel is open.
+    let done_key = format!("s{}", TaskState::Done.index());
+    let done_width = 232.;
+    let extra = if columns.iter().any(|col| col.key == done_key) { done_width - 160. } else { 0. };
+    let scroll_board = !by_state || (total > 0. && total < 160. * columns.len() as f32 + extra);
+    let column_w = if by_state { done_width } else { 300. };
     // A board wider than the window builds the cards of the columns in view and one on each side.
     // The others keep their header and their width.
     let board_scroll = shell.scroll("board").handle;
@@ -2852,6 +2893,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             .when(!scroll_board, |d| d.w_0().flex_1())
             .when(scroll_board, |d| d.w(px(column_w)).flex_none())
             .min_w_0()
+            .when(by_state && col.key == done_key, |d| d.min_w(px(done_width)))
             .h_full()
             .flex()
             .flex_col()
@@ -7026,6 +7068,13 @@ mod board_tests {
         assert_eq!(matching(labels.iter().copied(), "ROOT"), vec![0]);
         assert_eq!(matching(labels.iter().copied(), "va1"), vec![1, 2], "a shared prefix finds both");
         assert!(matching(labels.iter().copied(), "staging").is_empty());
+    }
+
+    #[test]
+    fn a_card_keeps_change_counts_in_their_columns() {
+        for (lines, shown) in [(5, "5"), (186, "186"), (9999, "9999"), (10_000, "10k"), (1_000_000, "1M"), (u32::MAX, "4B")] {
+            assert_eq!(card_lines(lines), shown);
+        }
     }
 
     #[test]
