@@ -1544,16 +1544,78 @@ fn forks_from(workspaces: &[Value]) -> Vec<Fork> {
 
 /// The task commits of the last 15 days in `head`, which may be a range.
 fn load_commits(path: &str, head: &str) -> Option<Vec<Commit>> {
+    let mut commits = task_headers(path, head)?;
+    count_changes(path, &mut commits, &mut Changed::new()).then_some(commits)
+}
+
+/// The task commits of the last 15 days in `head`, without what they changed.
+fn task_headers(path: &str, head: &str) -> Option<Vec<Commit>> {
     read_log(path, &["--since=15 days ago", "--regexp-ignore-case", "--grep=^Coop-Task:"], head, true)
+}
+
+/// What a commit changed: its files and their line counts. Its sha fixes them, so a reader keeps
+/// them across passes instead of diffing the same commits again.
+#[derive(Default)]
+struct Changes {
+    files: u32,
+    added: u32,
+    removed: u32,
+    list: Vec<FileChange>,
+}
+
+type Changed = HashMap<String, Changes>;
+
+/// Fills in each commit's files and line counts from `known`, after one numstat read of the
+/// commits it lacks, which it then keeps. False when that read failed.
+fn count_changes(path: &str, commits: &mut [Commit], known: &mut Changed) -> bool {
+    let mut missing: Vec<&str> = commits.iter().map(|c| c.sha.as_str()).filter(|sha| !known.contains_key(*sha)).collect();
+    if !missing.is_empty() {
+        missing.sort_unstable();
+        missing.dedup();
+        // git log prints no diff for a merge by default. Against its first parent, a merge counts
+        // the lines it brought onto the branch, as GitHub counts them.
+        let mut args = vec!["log", "--no-walk=unsorted", "--numstat", "--diff-merges=first-parent", "--no-textconv", "--no-ext-diff"];
+        args.push("--format=%x1e%H");
+        args.extend(missing);
+        args.push("--");
+        let Some(out) = crate::git::read(path, &args) else { return false };
+        let mut at: Option<&str> = None;
+        for line in out.lines() {
+            if let Some(sha) = line.strip_prefix('\x1e') {
+                known.entry(sha.trim().to_string()).or_default();
+                at = Some(sha.trim());
+                continue;
+            }
+            let mut cols = line.splitn(3, '\t');
+            let (Some(added), Some(removed), Some(file)) = (cols.next(), cols.next(), cols.next()) else { continue };
+            let Some(c) = at.and_then(|sha| known.get_mut(sha)) else { continue };
+            // A binary file has "-" for both counts.
+            let counts = added.parse().ok().zip(removed.parse().ok());
+            let (a, r) = counts.unwrap_or((0, 0));
+            c.files += 1;
+            c.added += a;
+            c.removed += r;
+            c.list.push(FileChange { path: renamed_to(file), counts });
+        }
+    }
+    for c in commits.iter_mut() {
+        let Some(k) = known.get(&c.sha) else { return false };
+        (c.files, c.added, c.removed, c.changes) = (k.files, k.added, k.removed, k.list.clone());
+    }
+    true
 }
 
 /// How many commits the Review list reads from a project's history at a time.
 const LOG_PAGE: usize = 60;
 
-/// Up to `count` commits of `head`'s history after its newest `skip`, task commits or not.
-fn load_log(path: &str, head: &str, skip: usize, count: usize) -> Option<Vec<Commit>> {
+/// Up to `count` commits of `head`'s history after its newest `skip`, task commits or not, with
+/// what they changed taken from `known` where it has it.
+fn load_log(path: &str, head: &str, skip: usize, count: usize, known: &mut Changed) -> Option<Vec<Commit>> {
     let (skip, count) = (format!("--skip={skip}"), format!("--max-count={count}"));
     let mut commits = read_log(path, &[&skip, &count], head, false)?;
+    if !count_changes(path, &mut commits, known) {
+        return None;
+    }
     // The list shows each commit's totals only, and the world copies this list on every change.
     for c in &mut commits {
         c.changes = Vec::new();
@@ -1570,61 +1632,39 @@ fn new_on_top(page: &[Commit], before: &[Commit]) -> Option<usize> {
     (rest.len() <= before.len() && rest.iter().zip(before).all(|(a, b)| a.sha == b.sha)).then_some(at)
 }
 
+/// One header a commit: what it is and who wrote it. `count_changes` reads what it changed.
 fn read_log(path: &str, filter: &[&str], head: &str, tasks_only: bool) -> Option<Vec<Commit>> {
-    // One header line per commit, marked so it cannot be mistaken for the
-    // per-file counts that follow it.
-    let format = "--format=%x1e%H%x1f%ct%x1f%s%x1f%(trailers:key=Coop-Task,valueonly,separator=%x20)%x1f%at%x1f%an\
+    let format = "--format=%H%x1f%ct%x1f%s%x1f%(trailers:key=Coop-Task,valueonly,separator=%x20)%x1f%at%x1f%an\
                   %x1f%(trailers:key=Co-Authored-By,valueonly,separator=%x1d)";
     let mut args = vec!["log"];
     args.extend_from_slice(filter);
-    // git log prints no diff for a merge by default. Against its first parent, a merge counts
-    // the lines it brought onto the branch, as GitHub counts them.
-    args.extend(["--numstat", "--diff-merges=first-parent", "--no-textconv", "--no-ext-diff", format, head, "--"]);
+    args.extend([format, head, "--"]);
     let out = crate::git::read(path, &args)?;
     let mut commits: Vec<Commit> = Vec::new();
-    let mut keep = false;
     for line in out.lines() {
-        if let Some(header) = line.strip_prefix('\x1e') {
-            let f: Vec<&str> = header.split('\x1f').collect();
-            keep = f.len() >= 7 && (!tasks_only || !f[3].trim().is_empty());
-            if !keep {
-                continue;
-            }
-            let (Ok(secs), Ok(written)) = (f[1].parse::<u64>(), f[4].parse::<u64>()) else {
-                keep = false;
-                continue;
-            };
-            // A trailer's value is a name and an address. The card shows the name.
-            let name = |v: &str| v.split_once(" <").map_or(v, |(n, _)| n).trim().to_string();
-            commits.push(Commit {
-                sha: f[0].to_string(),
-                at: SystemTime::UNIX_EPOCH + Duration::from_secs(secs),
-                subject: f[2].to_string(),
-                task: f[3].trim().to_string(),
-                files: 0,
-                added: 0,
-                removed: 0,
-                authored: SystemTime::UNIX_EPOCH + Duration::from_secs(written),
-                author: f[5].to_string(),
-                coauthors: f[6].split('\x1d').map(name).filter(|n| !n.is_empty()).collect(),
-                changes: Vec::new(),
-                release: None,
-                landed: None,
-                fork: None,
-            });
-        } else if keep {
-            let mut cols = line.splitn(3, '\t');
-            let (Some(added), Some(removed), Some(file)) = (cols.next(), cols.next(), cols.next()) else { continue };
-            if let Some(c) = commits.last_mut() {
-                // A binary file has "-" for both counts.
-                let counts = added.parse().ok().zip(removed.parse().ok());
-                let (a, r) = counts.unwrap_or((0, 0));
-                c.files += 1;
-                c.added += a;
-                c.removed += r;
-                c.changes.push(FileChange { path: renamed_to(file), counts });
-            }
+        let f: Vec<&str> = line.split('\x1f').collect();
+        if f.len() < 7 || (tasks_only && f[3].trim().is_empty()) {
+            continue;
         }
+        let (Ok(secs), Ok(written)) = (f[1].parse::<u64>(), f[4].parse::<u64>()) else { continue };
+        // A trailer's value is a name and an address. The card shows the name.
+        let name = |v: &str| v.split_once(" <").map_or(v, |(n, _)| n).trim().to_string();
+        commits.push(Commit {
+            sha: f[0].to_string(),
+            at: SystemTime::UNIX_EPOCH + Duration::from_secs(secs),
+            subject: f[2].to_string(),
+            task: f[3].trim().to_string(),
+            files: 0,
+            added: 0,
+            removed: 0,
+            authored: SystemTime::UNIX_EPOCH + Duration::from_secs(written),
+            author: f[5].to_string(),
+            coauthors: f[6].split('\x1d').map(name).filter(|n| !n.is_empty()).collect(),
+            changes: Vec::new(),
+            release: None,
+            landed: None,
+            fork: None,
+        });
     }
     Some(commits)
 }
@@ -1784,24 +1824,19 @@ fn main_branch(path: &str) -> Option<String> {
     origin.or(local).map(String::from)
 }
 
-/// Each commit's patch id. A commit with no diff, empty or a merge, has none.
+/// Each commit's patch id, from one `git log -p` piped into `git patch-id --stable`. A commit
+/// with no diff, empty or a merge, has none.
 fn patch_ids(path: &str, shas: &[&str]) -> HashMap<String, String> {
-    if shas.is_empty() {
-        return HashMap::new();
-    }
-    patch_ids_of(path, &[&["--no-walk=unsorted"][..], shas].concat())
-}
-
-/// The patch id of each commit `git log <revs>` lists, by sha, from one `git log -p` piped into
-/// `git patch-id --stable`.
-fn patch_ids_of(path: &str, revs: &[&str]) -> HashMap<String, String> {
     let mut ids = HashMap::new();
+    if shas.is_empty() {
+        return ids;
+    }
     let git_in = |args: &[&str]| crate::git::reader(path, args).map(|mut cmd| {
         cmd.stderr(Stdio::null());
         cmd
     });
-    let Ok(mut log) = git_in(&["log", "-p", "--no-color", "--no-ext-diff", "--no-textconv"]) else { return ids };
-    let Ok(mut log) = log.args(revs).arg("--").stdin(Stdio::null()).stdout(Stdio::piped()).spawn() else { return ids };
+    let Ok(mut log) = git_in(&["log", "-p", "--no-color", "--no-ext-diff", "--no-textconv", "--no-walk=unsorted"]) else { return ids };
+    let Ok(mut log) = log.args(shas).arg("--").stdin(Stdio::null()).stdout(Stdio::piped()).spawn() else { return ids };
     let out = log.stdout.take().and_then(|from| git_in(&["patch-id", "--stable"]).ok()?.stdin(from).output().ok());
     let _ = log.wait();
     // One "<patch id> <commit>" a line.
@@ -1970,14 +2005,16 @@ struct ForkView {
 impl ForkCommits {
     /// Reads what changed since the last pass: one `rev-parse` per fork, and only for a fork whose
     /// HEAD or base moved, one `load_commits` over its range and one patch-id listing. main's
-    /// window is listed again only when main's tip moves. A fork whose workspace cannot be read
-    /// is left out. Returns what the result depends on, to tell a change, with the result.
+    /// window is listed again only when main's tip moves, and its patch ids come from `known` (the
+    /// landings' patch ids, by sha) where it has them. A fork whose workspace cannot be read is
+    /// left out. Returns what the result depends on, to tell a change, with the result.
     fn read(
         &mut self,
         path: &str,
         main: Option<(&str, &str)>,
         forks: &[(String, String)],
         placed: &HashMap<String, Landed>,
+        known: &HashMap<String, String>,
     ) -> (String, ForkView) {
         self.forks.retain(|dir, _| forks.iter().any(|f| &f.1 == dir));
         let mut key = String::new();
@@ -2013,9 +2050,14 @@ impl ForkCommits {
         if let Some((main, tip)) = main.filter(|_| !self.seen.is_empty() || !self.off.is_empty())
             && self.main.as_ref().is_none_or(|m| m.0 != tip)
         {
-            // The task commits in the window load_commits reads, by patch id.
-            let args = ["--since=15 days ago", "--regexp-ignore-case", "--grep=^Coop-Task:", main];
-            let window = patch_ids_of(path, &args).into_iter().map(|(sha, id)| (id, sha)).collect();
+            // The task commits in the window load_commits reads, by patch id. The landings have
+            // diffed most of them already: a patch id costs a diff, seconds for two weeks of commits.
+            let args = ["log", "--format=%H", "--since=15 days ago", "--regexp-ignore-case", "--grep=^Coop-Task:", main, "--"];
+            let listed = crate::git::read(path, &args).unwrap_or_default();
+            let listed: Vec<&str> = listed.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+            let found = patch_ids(path, &listed.iter().copied().filter(|sha| !known.contains_key(*sha)).collect::<Vec<_>>());
+            let id_of = |sha: &str| known.get(sha).or_else(|| found.get(sha)).cloned();
+            let window = listed.iter().filter_map(|sha| Some((id_of(sha)?, sha.to_string()))).collect();
             self.main = Some((tip.to_string(), window));
         }
         key.push_str(main.map_or("", |m| m.1));
@@ -2159,7 +2201,7 @@ pub fn more_history(path: &str) {
             parts.projects.iter().find(|p| p.project.path == path && p.log_more).map(|p| (p.log_head.clone(), p.log.len()))
         };
         if let Some((head, have)) = from {
-            match load_log(&path, &head, have, LOG_PAGE + 1) {
+            match load_log(&path, &head, have, LOG_PAGE + 1, &mut Changed::new()) {
                 Some(mut page) => live.update(|parts| {
                     // HEAD moved or the list changed meanwhile: the page is dropped, and asked for again.
                     if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path && p.log_head == head && p.log.len() == have) {
@@ -4333,6 +4375,230 @@ fn forget_history(p: &mut ProjectPart) {
     (p.project.releases, p.project.unreleased, p.project.worktree, p.project.history_unread) = (Vec::new(), None, None, true);
 }
 
+/// How many task commits a project's first numstat read counts: about the finished rows its
+/// timeline shows, so those have their marks and counts before the rest of the window is diffed.
+const COUNTED_FIRST: usize = 40;
+/// How many more task commits each later numstat read counts.
+const COUNTED_NEXT: usize = 200;
+
+/// What a project's history reader keeps from one pass to the next.
+struct HistoryReader {
+    /// HEAD when the task commits were last read, and when.
+    last: Option<(String, Instant)>,
+    /// Where the commits have gone, kept until HEAD, a tag or a remote branch moves.
+    refs_seen: Option<String>,
+    released: HashMap<String, Release>,
+    /// When each change reached main, and where each listed commit is.
+    landings: Landings,
+    placed: HashMap<String, Landed>,
+    /// The forks' commits main lacks, and what the last view of them depended on.
+    forked: ForkCommits,
+    forks_seen: String,
+    releases: Releases,
+    /// HEAD when the Review list's first page was read, and that page's commits.
+    log_seen: Option<String>,
+    page: HashSet<String>,
+    /// What the listed commits changed, by sha: a pass diffs only the commits that are new.
+    changed: Changed,
+    read_once: bool,
+    /// Where a commit's pull request is: read once, as a remote rarely moves.
+    github: String,
+}
+
+impl HistoryReader {
+    fn new(path: &str) -> HistoryReader {
+        HistoryReader {
+            last: None,
+            refs_seen: None,
+            released: HashMap::new(),
+            landings: Landings::default(),
+            placed: HashMap::new(),
+            forked: ForkCommits::default(),
+            forks_seen: String::new(),
+            releases: Releases::default(),
+            log_seen: None,
+            page: HashSet::new(),
+            changed: Changed::new(),
+            read_once: false,
+            github: github_of(path),
+        }
+    }
+
+    /// Reads what moved in the project's history and publishes it. The task commits come first and
+    /// newest first, since a diff costs seconds over two weeks of a large repository's commits; the
+    /// tags, the landings and the forks follow, and their reads cost little once made.
+    fn pass(&mut self, live: &Live, path: &str, active: &AtomicBool) {
+        // HEAD on the first line, then every tag and remote branch, and last the branch HEAD
+        // is on: what the release states and the places depend on, in the one call that reads HEAD.
+        let args = ["rev-parse", "HEAD", "--tags", "--remotes", "--symbolic-full-name", "HEAD", "--"];
+        let refs = crate::git::read(path, &args);
+        let head = refs.as_deref().and_then(|r| r.lines().next()).map(|h| h.trim().to_string());
+        let branch = refs.as_deref().and_then(|r| r.lines().last()).map(|b| b.trim().to_string());
+        // Still read periodically for the moving date cutoff and deepened shallow clones.
+        let reload = !self.last.as_ref().is_some_and(|(sha, at)| Some(sha) == head.as_ref() && at.elapsed() < Duration::from_secs(300));
+        let mut commits = if reload { head.as_ref().and_then(|sha| task_headers(path, sha)) } else { None };
+        let mut counted = match (&mut commits, &branch) {
+            (Some(list), Some(branch)) => self.count(live, path, active, branch, list, COUNTED_FIRST),
+            _ => true,
+        };
+        // The Review list's commits, read again when HEAD moves. Most were just counted.
+        if let Some(sha) = head.as_ref().filter(|sha| self.log_seen.as_ref() != Some(*sha))
+            && let Some(mut page) = load_log(path, sha, 0, LOG_PAGE + 1, &mut self.changed)
+        {
+            self.log_seen = Some(sha.clone());
+            self.page = page.iter().map(|c| c.sha.clone()).collect();
+            live.update(|parts| {
+                let stays = active.load(Ordering::Acquire);
+                if let Some(p) = parts.projects.iter_mut().find(|p| stays && p.project.path == path) {
+                    match new_on_top(&page, &p.log) {
+                        Some(new) => {
+                            page.truncate(new);
+                            page.append(&mut p.log);
+                            p.log = page;
+                        }
+                        None => {
+                            p.log_more = page.len() > LOG_PAGE;
+                            page.truncate(LOG_PAGE);
+                            p.log = page;
+                        }
+                    }
+                    p.log_head = sha.clone();
+                }
+            });
+        }
+        if let (Some(list), Some(branch)) = (&mut commits, &branch) {
+            let mut upto = COUNTED_FIRST;
+            while counted && upto < list.len() && active.load(Ordering::Acquire) {
+                upto += COUNTED_NEXT;
+                counted = self.count(live, path, active, branch, list, upto);
+            }
+        }
+        if !counted {
+            commits = None;
+        }
+        if !active.load(Ordering::Acquire) {
+            return;
+        }
+        let moved = refs.is_some() && refs != self.refs_seen;
+        // The tags and HEAD are among the refs, so they can only have changed when the refs moved.
+        let tags = if moved { self.releases.read(path, head.as_deref()) } else { None };
+        let landed = self.landings.read(path);
+        if (reload || moved || landed) && let (Some(head), Some(branch)) = (&head, &branch) {
+            let listed: Vec<(String, SystemTime)> = match &commits {
+                Some(list) => list.iter().map(|c| (c.sha.clone(), c.at)).collect(),
+                None => {
+                    let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
+                    let p = parts.projects.iter().find(|p| p.project.path == path);
+                    p.map(|p| p.commits.iter().map(|c| (c.sha.clone(), c.at)).collect()).unwrap_or_default()
+                }
+            };
+            if moved {
+                let shas: Vec<String> = listed.iter().map(|c| c.0.clone()).collect();
+                self.released = release_states(path, head, &shas);
+                // A failed history read asks again next time, for the commits it then lists.
+                if !reload || commits.is_some() {
+                    self.refs_seen = refs.clone();
+                }
+            }
+            self.placed = self.landings.place(path, branch, &listed);
+        }
+        let forks: Vec<(String, String)> = {
+            let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
+            let p = parts.projects.iter().find(|p| p.project.path == path);
+            p.map(|p| p.project.forks.iter().map(|f| (f.name.clone(), f.path.clone())).collect()).unwrap_or_default()
+        };
+        let main = self.landings.main.as_ref().map(|m| format!("refs/heads/{m}"));
+        // Without a reflog, main's tip costs a call of its own.
+        let tip = self.landings.tip().map(String::from).or_else(|| {
+            let out = crate::git::read(path, &["rev-parse", main.as_deref()?, "--"])?;
+            Some(out.trim().to_string())
+        });
+        let (key, view) = self.forked.read(path, main.as_deref().zip(tip.as_deref()), &forks, &self.placed, &self.landings.pids);
+        let forks_moved = key != self.forks_seen;
+        self.forks_seen = key;
+        if reload {
+            self.last = commits.as_ref().and(head).map(|sha| (sha, Instant::now()));
+            // What a commit no longer listed changed is let go.
+            if let Some(list) = &commits {
+                let listed: HashSet<&str> = list.iter().map(|c| c.sha.as_str()).collect();
+                self.changed.retain(|sha, _| listed.contains(sha.as_str()) || self.page.contains(sha));
+            }
+        }
+        if reload || moved || landed || forks_moved || tags.is_some() {
+            live.update(|parts| {
+                let stays = active.load(Ordering::Acquire);
+                if let Some(p) = parts.projects.iter_mut().find(|p| stays && p.project.path == path) {
+                    if reload {
+                        p.history_stale = commits.is_none() && !p.commits.is_empty();
+                        if let Some(commits) = commits {
+                            p.commits = commits;
+                        }
+                    }
+                    for c in &mut p.commits {
+                        c.release = self.released.get(&c.sha).cloned();
+                        c.landed = match (self.placed.get(&c.sha), view.on_main.get(&c.sha)) {
+                            (Some(Landed::Off(branch)), Some(main)) => Some(Landed::OffAs(branch.clone(), main.clone())),
+                            (landed, _) => landed.cloned(),
+                        };
+                        c.fork = view.from.get(&c.sha).cloned();
+                    }
+                    p.unlanded = view.unlanded;
+                    p.project.github.clone_from(&self.github);
+                    if let Some((tags, unreleased)) = tags {
+                        (p.project.releases, p.project.unreleased) = (tags, unreleased);
+                    }
+                }
+            });
+        }
+        if !active.load(Ordering::Acquire) {
+            return;
+        }
+        read_worktree(live, path);
+        // The history has been read once: the views stop saying it is being read.
+        if !std::mem::replace(&mut self.read_once, true) {
+            live.update(|parts| {
+                let stays = active.load(Ordering::Acquire);
+                if let Some(p) = parts.projects.iter_mut().find(|p| stays && p.project.path == path) {
+                    p.project.history_unread = false;
+                }
+            });
+        }
+    }
+
+    /// Counts what the newest `upto` of `list` changed, diffing only the commits not counted
+    /// before, then shows every counted commit of the list at once, ahead of the slower reads
+    /// of the pass. False when the diff failed.
+    fn count(&mut self, live: &Live, path: &str, active: &AtomicBool, branch: &str, list: &mut [Commit], upto: usize) -> bool {
+        let n = upto.min(list.len());
+        let newest = &mut list[..n];
+        if newest.iter().all(|c| self.changed.contains_key(&c.sha)) {
+            return count_changes(path, newest, &mut self.changed);
+        }
+        if !count_changes(path, newest, &mut self.changed) {
+            return false;
+        }
+        let shown: Vec<&Commit> = list.iter().filter(|c| self.changed.contains_key(&c.sha)).collect();
+        // A commit shown before keeps where it went until the pass reads that again. A new one is
+        // placed by the landings read so far: before the first read, on main at its commit time.
+        if self.landings.main.is_none() {
+            self.landings.main = main_branch(path);
+        }
+        let listed: Vec<(String, SystemTime)> = shown.iter().map(|c| (c.sha.clone(), c.at)).collect();
+        let placed = self.landings.place(path, branch, &listed);
+        live.update(|parts| {
+            let stays = active.load(Ordering::Acquire);
+            let Some(p) = parts.projects.iter_mut().find(|p| stays && p.project.path == path) else { return };
+            let before: HashMap<&str, &Commit> = p.commits.iter().map(|c| (c.sha.as_str(), c)).collect();
+            let commits = shown.iter().map(|c| match before.get(c.sha.as_str()) {
+                Some(old) => Commit { release: old.release.clone(), landed: old.landed.clone(), fork: old.fork.clone(), ..(*c).clone() },
+                None => Commit { release: self.released.get(&c.sha).cloned(), landed: placed.get(&c.sha).cloned(), ..(*c).clone() },
+            });
+            p.commits = commits.collect();
+        });
+        true
+    }
+}
+
 /// Read the saved snapshot, then follow changes from coop status --json --watch.
 fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
     use std::io::BufRead;
@@ -4340,134 +4606,11 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
     {
         let (live, path) = (live.clone(), path.clone());
         std::thread::spawn(move || {
-            let mut last: Option<(String, Instant)> = None;
-            // Where the commits have gone, kept until HEAD, a tag or a remote branch moves.
-            let (mut refs_seen, mut released): (Option<String>, HashMap<String, Release>) = (None, HashMap::new());
-            // When each change reached main, and where each listed commit is.
-            let (mut landings, mut placed) = (Landings::default(), HashMap::new());
-            // The forks' commits main lacks, and what the last view of them depended on.
-            let (mut forked, mut forks_seen) = (ForkCommits::default(), String::new());
-            let mut releases = Releases::default();
-            let (mut log_seen, mut first): (Option<String>, bool) = (None, true);
-            // Where a commit's pull request is: read once, as a remote rarely moves.
-            let github = github_of(&path);
+            let mut history = HistoryReader::new(&path);
             while active.load(Ordering::Acquire) {
-                // HEAD on the first line, then every tag and remote branch, and last the branch HEAD
-                // is on: what the release states and the places depend on, in the one call that reads HEAD.
-                let args = ["rev-parse", "HEAD", "--tags", "--remotes", "--symbolic-full-name", "HEAD", "--"];
-                let refs = crate::git::read(&path, &args);
-                let head = refs.as_deref().and_then(|r| r.lines().next()).map(|h| h.trim().to_string());
-                let branch = refs.as_deref().and_then(|r| r.lines().last()).map(|b| b.trim().to_string());
-                // Diffing two weeks of commits costs seconds on a large repo. Still refresh
-                // periodically for the moving date cutoff and deepened shallow clones.
-                let reload = !last.as_ref().is_some_and(|(sha, at)| Some(sha) == head.as_ref() && at.elapsed() < Duration::from_secs(300));
-                // The Review list's commits, read again when HEAD moves. Shown at once: the reads
-                // below cost seconds on a large repository.
-                if let Some(sha) = head.as_ref().filter(|sha| log_seen.as_ref() != Some(*sha))
-                    && let Some(mut page) = load_log(&path, sha, 0, LOG_PAGE + 1)
-                {
-                    log_seen = Some(sha.clone());
-                    live.update(|parts| {
-                        let stays = active.load(Ordering::Acquire);
-                        if let Some(p) = parts.projects.iter_mut().find(|p| stays && p.project.path == path) {
-                            match new_on_top(&page, &p.log) {
-                                Some(new) => {
-                                    page.truncate(new);
-                                    page.append(&mut p.log);
-                                    p.log = page;
-                                }
-                                None => {
-                                    p.log_more = page.len() > LOG_PAGE;
-                                    page.truncate(LOG_PAGE);
-                                    p.log = page;
-                                }
-                            }
-                            p.log_head = sha.clone();
-                        }
-                    });
-                }
-                let commits = if reload { head.as_ref().and_then(|sha| load_commits(&path, sha)) } else { None };
+                history.pass(&live, &path, &active);
                 if !active.load(Ordering::Acquire) {
                     break;
-                }
-                let moved = refs.is_some() && refs != refs_seen;
-                // The tags and HEAD are among the refs, so they can only have changed when the refs moved.
-                let tags = if moved { releases.read(&path, head.as_deref()) } else { None };
-                let landed = landings.read(&path);
-                if (reload || moved || landed) && let (Some(head), Some(branch)) = (&head, &branch) {
-                    let listed: Vec<(String, SystemTime)> = match &commits {
-                        Some(list) => list.iter().map(|c| (c.sha.clone(), c.at)).collect(),
-                        None => {
-                            let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
-                            let p = parts.projects.iter().find(|p| p.project.path == path);
-                            p.map(|p| p.commits.iter().map(|c| (c.sha.clone(), c.at)).collect()).unwrap_or_default()
-                        }
-                    };
-                    if moved {
-                        let shas: Vec<String> = listed.iter().map(|c| c.0.clone()).collect();
-                        released = release_states(&path, head, &shas);
-                        // A failed history read asks again next time, for the commits it then lists.
-                        if !reload || commits.is_some() {
-                            refs_seen = refs.clone();
-                        }
-                    }
-                    placed = landings.place(&path, branch, &listed);
-                }
-                let forks: Vec<(String, String)> = {
-                    let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
-                    let p = parts.projects.iter().find(|p| p.project.path == path);
-                    p.map(|p| p.project.forks.iter().map(|f| (f.name.clone(), f.path.clone())).collect()).unwrap_or_default()
-                };
-                let main = landings.main.as_ref().map(|m| format!("refs/heads/{m}"));
-                // Without a reflog, main's tip costs a call of its own.
-                let tip = landings.tip().map(String::from).or_else(|| {
-                    let out = crate::git::read(&path, &["rev-parse", main.as_deref()?, "--"])?;
-                    Some(out.trim().to_string())
-                });
-                let (key, view) = forked.read(&path, main.as_deref().zip(tip.as_deref()), &forks, &placed);
-                let forks_moved = key != forks_seen;
-                forks_seen = key;
-                if reload {
-                    last = commits.as_ref().and(head).map(|sha| (sha, Instant::now()));
-                }
-                if reload || moved || landed || forks_moved || tags.is_some() {
-                    live.update(|parts| {
-                        let stays = active.load(Ordering::Acquire);
-                        if let Some(p) = parts.projects.iter_mut().find(|p| stays && p.project.path == path) {
-                            if reload {
-                                p.history_stale = commits.is_none() && !p.commits.is_empty();
-                                if let Some(commits) = commits {
-                                    p.commits = commits;
-                                }
-                            }
-                            for c in &mut p.commits {
-                                c.release = released.get(&c.sha).cloned();
-                                c.landed = match (placed.get(&c.sha), view.on_main.get(&c.sha)) {
-                                    (Some(Landed::Off(branch)), Some(main)) => Some(Landed::OffAs(branch.clone(), main.clone())),
-                                    (landed, _) => landed.cloned(),
-                                };
-                                c.fork = view.from.get(&c.sha).cloned();
-                            }
-                            p.unlanded = view.unlanded;
-                            p.project.github.clone_from(&github);
-                            if let Some((tags, unreleased)) = tags {
-                                (p.project.releases, p.project.unreleased) = (tags, unreleased);
-                            }
-                        }
-                    });
-                }
-                if !active.load(Ordering::Acquire) {
-                    break;
-                }
-                read_worktree(&live, &path);
-                // The history has been read once: the views stop saying it is being read.
-                if std::mem::take(&mut first) {
-                    live.update(|parts| {
-                        let stays = active.load(Ordering::Acquire);
-                        if let Some(p) = parts.projects.iter_mut().find(|p| stays && p.project.path == path) {
-                            p.project.history_unread = false;
-                        }
-                    });
                 }
                 live.shared.pause(Duration::from_secs(if busy(&live, &path) { 30 } else { 300 }));
             }
@@ -5320,7 +5463,7 @@ mod tests {
         git(&["config", "diff.evil.textconv", &program.to_string_lossy()]);
         git(&["config", "diff.external", &program.to_string_lossy()]);
         let path = dir.to_string_lossy().into_owned();
-        let log = load_log(&path, &head, 0, 10).unwrap();
+        let log = load_log(&path, &head, 0, 10, &mut Changed::new()).unwrap();
         // The walk still reaches the branch's commit through the merge's second parent.
         assert_eq!((log.len(), log[0].subject.as_str()), (4, "Merge feature"));
         assert!(log.iter().any(|c| c.subject == "Add b"));
@@ -5484,29 +5627,29 @@ mod tests {
         }
         let head = git(&["rev-parse", "HEAD"]);
         let path = dir.to_string_lossy().into_owned();
-        let first = load_log(&path, &head, 0, 3).unwrap();
+        let first = load_log(&path, &head, 0, 3, &mut Changed::new()).unwrap();
         assert_eq!(first.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), ["Change 5", "Change 4", "Change 3"]);
         assert!(first.iter().all(|c| c.task.is_empty()));
-        let rest = load_log(&path, &head, 3, 3).unwrap();
+        let rest = load_log(&path, &head, 3, 3, &mut Changed::new()).unwrap();
         assert_eq!(rest.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), ["Change 2", "Add a"]);
         assert_eq!((rest[1].task.as_str(), rest[1].files, rest[1].added), ("2026-12-01-add-a", 1, 1));
         assert!(rest[1].changes.is_empty(), "the list keeps totals only");
         // The task list still reads only commits that close a task.
         let tasks = load_commits(&path, &head).unwrap();
         assert_eq!(tasks.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), ["Add a"]);
-        assert!(load_log(&path, "0000000000000000000000000000000000000000", 0, 3).is_none());
+        assert!(load_log(&path, "0000000000000000000000000000000000000000", 0, 3, &mut Changed::new()).is_none());
 
         // After HEAD moves on, one page brings a list scrolled far back up to date.
         let before: Vec<Commit> = first.iter().chain(&rest).cloned().collect();
         git(&["commit", "-q", "--allow-empty", "-m", "Change 6"]);
         let head = git(&["rev-parse", "HEAD"]);
-        let page = load_log(&path, &head, 0, 3).unwrap();
+        let page = load_log(&path, &head, 0, 3, &mut Changed::new()).unwrap();
         assert_eq!(new_on_top(&page, &before), Some(1));
         // A rebased or reset branch does not continue the list: it is read again.
         git(&["reset", "-q", "--hard", "HEAD~2"]);
         git(&["commit", "-q", "--allow-empty", "-m", "Change 4 again"]);
         let head = git(&["rev-parse", "HEAD"]);
-        let page = load_log(&path, &head, 0, 3).unwrap();
+        let page = load_log(&path, &head, 0, 3, &mut Changed::new()).unwrap();
         assert_eq!(new_on_top(&page, &before), None);
         assert_eq!(new_on_top(&page, &[]), None);
         // A merge that brings older commits in reorders what follows the old head: read again.
@@ -5652,7 +5795,7 @@ mod tests {
             let placed = landings.place(&path, &branch, &listed);
             let main = landings.main.as_ref().map(|m| format!("refs/heads/{m}"));
             let tip = landings.tip().map(String::from);
-            let (_, view) = forked.read(&path, main.as_deref().zip(tip.as_deref()), &forks, &placed);
+            let (_, view) = forked.read(&path, main.as_deref().zip(tip.as_deref()), &forks, &placed, &landings.pids);
             let mut waiting: Vec<(String, String)> = view.unlanded.iter().map(|c| (c.task.clone(), c.fork.clone().unwrap())).collect();
             waiting.sort();
             (waiting, view.from, view.on_main)

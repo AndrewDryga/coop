@@ -218,6 +218,15 @@ The timeline builds only the rows in view, with a gap for the rest, so it fills
 counts every finished task in the window; `done=<n>` and `down=<px>` in `COOP_GUI_TASKS` add
 finished tasks and scroll the rows for a picture of that.
 
+`HistoryReader::pass` in `watch_project` reads the 15-day task commits as headers first (no
+diff), then their numstat through `count_changes`, newest first: `COUNTED_FIRST` commits, then
+`COUNTED_NEXT` at a time, publishing every counted commit after each read, before the tags, the
+landings and the forks. Diffs dominate the cost (seconds per hundred commits of a repository with
+large source files), and a sha fixes its counts, so `HistoryReader::changed` keeps them and a later
+pass, including the five-minute reload, diffs only new commits. A commit is published only once
+counted, so no row shows +0 −0 while its counts are read. `ForkCommits::read` takes the landings'
+patch ids and diffs only the window commits they lack.
+
 A commit's filled mark sits where it reached main, and a ring where it was written.
 Git does not record when a commit joined a branch, so `Landings` walks main's reflog
 (`git log -g --date=unix`; `%ct` is the commit's time, not the move's, which is in `%gd`).
@@ -532,6 +541,7 @@ get a badge beside the labels. The Screens group and individual pictures keep th
 
 ## Changelog
 
+- 2026-12-15 — the history reader counts task commits newest first, keeps counts by sha, and shares patch ids.
 - 2026-12-15 — fixed date and commit positions on finished task cards.
 - 2026-12-15 — thumbnails not drawn in the last frame are dropped from GPUI's cache; far Screens rows draw marks.
 - 2026-12-15 — the sidebar's Network row counts the waiting panel's rows (`Project::network_ask`).

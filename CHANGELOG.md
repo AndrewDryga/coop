@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Timeline commit marks show up within seconds of starting the desktop app.** The newest finished tasks get their commits and +N −M counts first and the rest follow; counts are kept between refreshes, so the app no longer re-diffs two weeks of commits every five minutes.
 - **coop down in a project, and Stop services on the desktop Boxes page, also stop its dev server when another project's coop up started it for uses:.** A dev server you started yourself keeps running.
 - **The desktop Screens feed lets go of thumbnails far off screen.** Scrolling through many screenshots keeps memory bounded: thumbnails more than a view-height away are released and decoded again when they come back.
 - **The desktop bottom bar sizes each tab to its label.** A short tab such as "Loop" is no longer padded out to a fixed width; when tabs are crowded they shrink and cut their labels, and the rest fold behind "+N more".
