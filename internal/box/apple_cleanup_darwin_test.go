@@ -1,0 +1,100 @@
+package box
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/AndrewDryga/coop/internal/networkstate"
+	"github.com/AndrewDryga/coop/internal/runtime"
+)
+
+func appleCleanupFixture(t *testing.T, script string) runtime.Runtime {
+	t.Helper()
+	cli := filepath.Join(t.TempDir(), "container")
+	const status = `#!/bin/sh
+if [ "$1" = system ]; then
+ echo '{"status":"running","host":{"architecture":"arm64"},"paths":{"appRoot":"/a","installRoot":"/i"},"server":{"version":"1.7.1","commit":"a"},"client":{"version":"1.7.1"}}'
+ exit 0
+fi
+`
+	if err := os.WriteFile(cli, []byte(status+script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	rt, err := runtime.DetectContext(t.Context(), cli)
+	if err != nil || !rt.AppleReady() {
+		t.Fatalf("fixture: %v", err)
+	}
+	return rt
+}
+
+func TestAppleTagCleanupRequiresProof(t *testing.T) {
+	const alias = "coop-apple-run:temporary"
+	id := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name, list string
+		removed    bool
+	}{
+		{"already gone", "[]", true},
+		{"invalid inventory", "null", false},
+		{"still present", fmt.Sprintf(`[{"configuration":{"name":"docker.io/library/%s"},"id":"%s"}]`, alias, id), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := fmt.Sprintf(`case "$1 $2" in
+  'image tag') exit 0 ;;
+  'image inspect') echo '[{"id":"%s"}]' ;;
+  'image rm') exit 1 ;;
+  'image list') echo '%s' ;;
+  *) exit 2 ;;
+esac
+`, id, tc.list)
+			rt := appleCleanupFixture(t, script)
+			release, err := pinAppleTag(t.Context(), rt, "source", alias, "sha256:"+id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = release(); (err == nil) != tc.removed {
+				t.Fatalf("alias cleanup: %v", err)
+			}
+		})
+	}
+}
+
+func TestAppleSettlementDuringAutoRemoval(t *testing.T) {
+	for _, tc := range []struct {
+		name, next string
+		gone       bool
+	}{
+		{"retired", "[]", true},
+		{"replaced", `[{"id":"box","configuration":{"labels":{"coop.apple.network":"other"}}}]`, false},
+		{"unreadable", "null", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := fmt.Sprintf(`case "$1" in
+ list)
+  if mkdir "$0.seen" 2>/dev/null; then
+    echo '[{"id":"box","configuration":{"labels":{"coop.apple.network":"run"}},"status":{"state":"stopped"}}]'
+  else
+    echo '%s'
+  fi ;;
+ rm) touch "$0.removed"; exit 1 ;;
+ *) exit 2 ;;
+esac
+`, tc.next)
+			rt := appleCleanupFixture(t, script)
+			id, root, err := rt.AppleIdentity(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := networkstate.Execution{ID: "run", DaemonID: id, Endpoint: root, WorkloadStarted: true, Resources: []networkstate.Resource{{Role: "agent", Name: "box"}}}
+			if _, err = settleAppleRun(t.Context(), rt, nil, r, false, nil); (err == nil) != tc.gone {
+				t.Fatalf("settle: %v", err)
+			}
+			if _, err := os.Stat(rt.Name + ".removed"); !os.IsNotExist(err) {
+				t.Fatal("forced removal raced auto-removal")
+			}
+		})
+	}
+}

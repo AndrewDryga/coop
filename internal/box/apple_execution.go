@@ -141,7 +141,9 @@ func (e *appleExecution) finish(rt runtime.Runtime, cancelled bool, runErr error
 		e.services.closeProxies()
 	}
 	closeErr := e.meter.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// A busy Apple store can queue removals behind an image export.
+	// Keep time for an independent inventory and the final receipt.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute+30*time.Second)
 	defer cancel()
 	// A lost observation or an unavailable store must not leave a
 	// running workload. Only evidence persisted after removal can seal it.
@@ -202,6 +204,7 @@ func settleAppleRun(ctx context.Context, rt runtime.Runtime, evidence *networkst
 	// attached CLI returns. A racing rm is neither success nor failure
 	// until the same store has confirmed the exact workload is gone.
 	var removeErr error
+	attempted := false
 	for attempt := 0; attempt < 5; attempt++ {
 		if attempt > 0 {
 			select {
@@ -218,13 +221,15 @@ func settleAppleRun(ctx context.Context, rt runtime.Runtime, evidence *networkst
 		if err != nil {
 			return r, err
 		}
-		found := false
+		found, stopped := false, false
 		for _, row := range rows {
 			matches := row.Configuration.Labels[appleRunLabel] == r.ID
 			if matches != (row.ID == agent.Name) {
 				return r, errors.New("the Apple Container name and run label disagree")
 			}
-			found = found || matches
+			if matches {
+				found, stopped = true, row.Status.State == "stopped"
+			}
 		}
 		if !found {
 			if services != nil {
@@ -241,10 +246,15 @@ func settleAppleRun(ctx context.Context, rt runtime.Runtime, evidence *networkst
 			}
 			return evidence.ConfirmResourceGone(ctx, r.ID, r.Revision, id, "agent", agent.Name)
 		}
-		if attempt != 0 {
+		// Give --rm a chance to finish before queueing another mutation.
+		if attempted || attempt == 0 && stopped && !recovery {
 			continue
 		}
-		if code, err := rt.RunInterruptible(ctx, nil, nil, nil, "rm", "-f", agent.Name); err != nil || code != 0 {
+		attempted = true
+		remove, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		code, err := rt.RunInterruptible(remove, nil, nil, nil, "rm", "-f", agent.Name)
+		cancel()
+		if err != nil || code != 0 {
 			removeErr = errors.Join(fmt.Errorf("remove network workload (exit %d)", code), err)
 		}
 	}

@@ -278,7 +278,9 @@ func admit(config string) error {
 	if err = os.WriteFile(dir+"/ready", nil, 0600); err != nil {
 		return err
 	}
-	deadline := time.Now().Add(45 * time.Second)
+	// Host admission releases up to two temporary image tags before
+	// revalidating the files. Each release can take 60s plus 10s to confirm.
+	deadline := time.Now().Add(3 * time.Minute)
 	for {
 		if _, err = os.Stat(dir + "/admit"); err == nil {
 			break

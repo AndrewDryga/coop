@@ -33,7 +33,12 @@ Apple accepts individual read-only files with `-v` while `--mount` expects a dir
 The ordinary TLS proxy checks CONNECT and ClientHello together. A fresh setup must
 prove the stock manifest and pass the real network smoke. Only the dedicated Apple
 admission path consumes that record. A random launch tag pins the inspected manifest
-through teardown. A project approval also covers the input digest and added OCI layers.
+until the VM holds the image open. A project approval also covers the input digest and added OCI layers.
+Large image transfers can delay other store mutations. The guest waits for the
+host to remove both temporary tags before admitting a workload. If removal fails,
+confirm absence in a valid inventory and verify the image ID before retrying.
+A stopped VM can still be retiring through `--rm`. Recheck its name, run label and
+installation before forcing removal. Reserve time to verify absence and seal the receipt.
 The Apple builder can close the stream on a long recipe before reporting a build step.
 Keep the stock recipe under the budget checked by TestAppleBaseRecipeSize.
 If a Docker ignore exception selects a file under an excluded parent, the Apple
@@ -491,6 +496,7 @@ Traps:
 direct runs and remote sessions consume one.
 
 ## Changelog
+- 2026-12-15 — Account for queued Apple mutations during admission and cleanup.
 - 2026-12-15 — Confirm the service instance before retrying failed probes.
 - 2026-12-15 — Document the Apple builder workaround for nested ignore exceptions.
 - 2026-12-14 — Keep broker provenance visible and the Apple socket bridge outside provider supervision.

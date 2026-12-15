@@ -254,10 +254,29 @@ func pinAppleImage(ctx context.Context, rt runtime.Runtime, spec *RunSpec, launc
 }
 
 func pinAppleTag(ctx context.Context, rt runtime.Runtime, tag, alias, id string) (func() error, error) {
+	// Removing a tag can queue behind an image export. A CLI timeout
+	// does not tell us whether the daemon completed the mutation.
+	retry := false
 	remove := func() error {
-		clean, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		clean, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		return rt.RemoveImage(clean, alias)
+		var err error
+		if retry && rt.ImageIDContext(clean, alias) != id {
+			err = errors.New("cannot verify the temporary Apple image before retrying removal")
+		} else {
+			err = rt.RemoveImage(clean, alias)
+			if err == nil {
+				return nil
+			}
+		}
+		retry = true
+		check, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		defer stop()
+		tags, listErr := rt.LocalImageTags(check)
+		if listErr == nil && !slices.Contains(tags, alias) {
+			return nil
+		}
+		return errors.Join(err, listErr)
 	}
 	// A warm editor box can be cancelled during the tag operation. Finish
 	// that one mutation so we know whether there is an alias to remove.
