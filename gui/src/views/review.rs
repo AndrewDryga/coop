@@ -2556,6 +2556,22 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                     .on_click(cx.listener(move |this, _, _, cx| this.restart_fork(&project_r, &name_r, &agent, cx))),
             })
         })
+        // A fork that changed after its review, where coop's next step is its loop: new commits
+        // to review, or a rebase onto the project branch to review. `-d` implies `--loop`.
+        .when(f.reviews_again(), |d| {
+            let (project_r, name_r, agent) = (project.name.clone(), f.name.clone(), f.agent.clone());
+            let what = match f.drift.as_str() {
+                "ahead" => "It reviews the commits added since the review.",
+                _ => "It rebases the fork onto the project branch and reviews the result.",
+            };
+            let says = format!("Starts the fork's own agent in the background. {what} The fork can merge once that review passes.");
+            d.child(match busy {
+                true => idle_button("fork-review-again", "Review again", "Another command is running. Wait for it to finish."),
+                false => button("fork-review-again", "Review again", true)
+                    .tooltip(tip(says))
+                    .on_click(cx.listener(move |this, _, _, cx| this.restart_fork(&project_r, &name_r, &agent, cx))),
+            })
+        })
         .when(!broken, |d| {
             d.child(match held("merge") {
                 Some(why) => idle_button("fork-merge", "Merge", why).into_any_element(),
@@ -2661,6 +2677,20 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                 .when_some(f.request_label(), |d, label| d.child(dot_sep()).child(label))
                 .when(!f.updated.is_empty(), |d| d.child(dot_sep()).child(div().flex_none().child(format!("updated {}", f.updated)))),
         )
+        // A change a new review cannot take: coop's own line says what moved and what to do.
+        .when(f.state == "changed" && !f.drift_line.is_empty() && !f.reviews_again(), |d| {
+            d.child(
+                div()
+                    .id("fork-drift")
+                    .flex()
+                    .items_start()
+                    .gap(px(8.))
+                    .text_size(px(12.5))
+                    .text_color(theme::warning())
+                    .child(div().mt(px(2.)).flex_none().child(icon("alert", 13., theme::warning())))
+                    .child(div().flex_1().min_w_0().child(f.drift_line.clone())),
+            )
+        })
         .when(shell.confirm_merge && held("merge").is_none(), |d| {
             // The second press. It says everything the merge will do.
             d.child(

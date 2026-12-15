@@ -121,6 +121,11 @@ func TestLandRefusesAChangeTheRebaseWouldAlter(t *testing.T) {
 		strings.Contains(strings.ToLower(listing), "conflict") {
 		t.Fatalf("fork ls after a changed land:\n%s", listing)
 	}
+	// --json gives the kind and the same line, so a tool offers coop's next step without reading prose.
+	_, _, status := listForkStatus(t, c, identity.Name)
+	if want := `"drift":"changed","drift_line":"` + s.driftLine() + `"`; !strings.Contains(status, want) {
+		t.Fatalf("fork ls --json after a changed land: %s\nwant %s", status, want)
+	}
 }
 
 // Reviewed commits A (removes the readme's line, bound to the task) and C (adds g.txt), on a branch
@@ -372,6 +377,14 @@ func TestForkLsShowsAShallowFork(t *testing.T) {
 	s := c.gatherForkStatus(repo, identity.Name, tasks.ReadProjectSnapshot(repo, nil))
 	if s.stateCell() != "changed" || s.driftLine() != "Changed: its repository is shallow; coop fork merge "+identity.Name+" says how to go on" {
 		t.Fatalf("shallow fork: state %q, %q", s.stateCell(), s.driftLine())
+	}
+	if c.cfg == nil {
+		c.cfg = &config.Config{}
+	}
+	c.cfg.RepoOverride = repo
+	want := `"drift":"shallow","drift_line":"Changed: its repository is shallow;`
+	if _, _, status := listForkStatus(t, c, identity.Name); !strings.Contains(status, want) {
+		t.Fatalf("shallow fork ls --json: %s", status)
 	}
 }
 

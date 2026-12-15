@@ -1529,6 +1529,8 @@ fn forks_from(workspaces: &[Value]) -> Vec<Fork> {
             error: if state == "idle" { text(status, "start_error") } else { text(status, "loop_error") },
             state,
             isolated: flag(status, "isolated"),
+            drift: text(status, "drift"),
+            drift_line: text(status, "drift_line"),
             agent: text(status, "agent"),
             branch: text(status, "branch"),
             added: number(status, "insertions") as u32,
@@ -5425,6 +5427,24 @@ mod tests {
         assert!(forks[3].ready() && forks[3].progress() == (3, 3));
         assert_eq!(forks[4].standing(), "Failed");
         assert!(forks[4].needs_review());
+    }
+
+    #[test]
+    fn a_fork_changed_after_review_is_reviewed_again_only_where_coop_says_its_loop_does() {
+        let line = "Changed: new commits since its review; review them: coop fork a --loop";
+        let forks = forks_from(&[
+            json!({"name":"a","status":{"state":"changed","candidate":true,"drift":"ahead","drift_line":line}}),
+            json!({"name":"b","status":{"state":"changed","candidate":true,"drift":"rebased","drift_line":"…"}}),
+            json!({"name":"c","status":{"state":"changed","candidate":true,"drift":"skipped","drift_line":"coop fork merge c says how"}}),
+            json!({"name":"d","status":{"state":"changed","candidate":true,"drift":"changed","isolated":true,"drift_line":"…"}}),
+            json!({"name":"e","status":{"state":"changed","candidate":true,"drift":"ahead","detached_running":true}}),
+            json!({"name":"f","status":{"state":"ready","candidate":true}}),
+        ]);
+        assert_eq!((forks[0].drift.as_str(), forks[0].drift_line.as_str()), ("ahead", line));
+        let again: Vec<bool> = forks.iter().map(|f| f.reviews_again()).collect();
+        assert_eq!(again, [true, true, false, false, false, false]);
+        assert!(forks[0].merge_hold().is_some_and(|why| why.contains("Review the changes again")));
+        assert!(forks[2].merge_hold().is_some_and(|why| why.contains("next step")));
     }
 
     #[test]

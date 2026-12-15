@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Review again for a fork that changed after its review.** A fork whose branch moved since its review now has a Review again button that runs its loop; when another review cannot help, the Review page shows coop's next step instead. coop fork ls --json and coop status --json carry drift and drift_line.
 - **No stuck Quick Look processes.** The desktop app no longer starts a thumbnail for a path that is not a file, which left qlmanage running for hours.
 - **Start services shows coop up's progress.** The desktop panel streams coop up's output as it runs, including a dependency's start and its latest log lines, instead of only "Starting services…"; coop up without a terminal now prints those lines.
 - **Run Coop with Apple Container on Apple silicon.** On macOS 26 or later, the CLI and desktop app can run agents and project services without Docker. Coop reads the project's Compose file directly. If Docker is running, Coop still prefers it. Set `COOP_RUNTIME=container` to choose Apple Container.

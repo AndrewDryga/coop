@@ -453,6 +453,7 @@ Each fork's `status` also carries what the listing prints:
 | `phases` | Its tasks by the phase of the fork's work: `in_progress`, `reviewing`, `ready` (passed review) and `blocked`. |
 | `start_error` | Why its first start stopped before the agent ran. |
 | `loop_error` | Why its loop stopped, when `state` is `failed`. |
+| `drift`, `drift_line` | When `state` is `changed` or `conflict`: what moved the branch off its reviewed commit (`ahead`, `rebased`, `changed`, `conflicts`, `rebasing`, `skipped`, `empty`, `merges`, `shallow`, `boundary` or `diverged`), and the listing's line for it with the next step. |
 | `last_loop` | Why its last loop took no task, when `state` is `idle`. |
 | `reported_cost_usd` | What its loops reported spending. Absent when none was reported. |
 | `last_checks` | The last run of the project's checks on the fork. See below. |

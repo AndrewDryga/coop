@@ -289,6 +289,8 @@ func (c *Control) ForkStatuses(repo string, services bool) (map[string]any, erro
 		Problems            []string         `json:"problems,omitempty"`
 		LoopError           string           `json:"loop_error,omitempty"`
 		LaunchWait          []string         `json:"launch_wait,omitempty"` // what a "launch-wait" fork's box waits for
+		Drift               string           `json:"drift,omitempty"`       // what moved a "changed" or "conflict" fork off its review
+		DriftLine           string           `json:"drift_line,omitempty"`  // the listing's line for it, with the next step
 		// The facts the text listing prints, as values, so a tool never parses the listing.
 		Agent       string         `json:"agent,omitempty"` // the saved target, agent[:model][@account]
 		Branch      string         `json:"branch,omitempty"`
@@ -368,6 +370,9 @@ func (c *Control) ForkStatuses(repo string, services bool) (map[string]any, erro
 		}
 		if s.stateCell() == "launch-wait" {
 			status.LaunchWait = s.LaunchWait
+		}
+		if s.stateCell() == "changed" || s.stateCell() == "conflict" {
+			status.Drift, status.DriftLine = driftNames[s.Drift], s.driftLine()
 		}
 		if state := s.requestState(); state != "" {
 			status.Request = &forkJSONRequest{State: state, AskedAt: s.Request.AskedAt, AnsweredAt: s.Request.AnsweredAt, Tasks: s.Request.Tasks}

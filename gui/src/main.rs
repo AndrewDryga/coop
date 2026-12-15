@@ -1242,6 +1242,19 @@ fn main() {
                                     }
                                 });
                             }
+                            // "changed=<project>/<fork>:<drift>": that fork changed after its review,
+                            // as coop fork ls --json names the drift, with coop's line for it.
+                            ("changed", at) => {
+                                let (at, drift) = at.split_once(':').unwrap_or((at, "ahead"));
+                                let (project, fork) = at.split_once('/').unwrap_or((at, ""));
+                                shell.shared().update(|w| {
+                                    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+                                    if let Some(f) = p.forks.iter_mut().find(|f| f.name == fork) {
+                                        (f.state, f.running, f.detached, f.drift) = ("changed".into(), false, false, drift.into());
+                                        f.drift_line = demo::drift_line(drift, fork);
+                                    }
+                                });
+                            }
                             // "host=<project>:build|approve|continue": the project's first todo
                             // task waits for the host, with that step still to do.
                             ("host", at) => {

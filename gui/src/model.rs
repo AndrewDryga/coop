@@ -315,6 +315,10 @@ pub struct Fork {
     pub uncommitted: bool,
     pub error: String,
     pub isolated: bool,
+    /// What moved a "changed" or "conflict" fork off its review (`drift` in `coop fork ls
+    /// --json`), and coop's line for it with the next step (`drift_line`).
+    pub drift: String,
+    pub drift_line: String,
     /// The fork's folder.
     pub path: String,
     /// The project tasks it was given.
@@ -372,12 +376,28 @@ impl Fork {
         match self.state.as_str() {
             "conflict" if self.isolated => Some("Resolve the conflict with the project branch before merging."),
             "conflict" => Some("This fork conflicts with the project branch. Rebase the fork first: the rebased work is reviewed again."),
+            "changed" if !self.drift_line.is_empty() && !self.drift_reviewable() => {
+                Some("The fork changed after review, and another review cannot take it. coop's next step is under the fork's name.")
+            }
             "changed" => Some("The fork changed after review. Review the changes again before merging."),
             _ if self.detached => Some("This fork is running. Stop it first."),
             _ if self.in_use() => Some(self.standing()),
             _ if !self.ready() && !self.candidate && self.progress().1 > 0 => Some("This fork's tasks still need a completed review."),
             _ => None,
         }
+    }
+
+    /// The drifts whose next step, as coop's `drift_line` says it, is the fork's own loop: it
+    /// reviews the new commits, or rebases onto the project branch and reviews that. An isolated
+    /// fork cannot rebase, and the others (a skipped task commit, a shallow repository, merge
+    /// commits, a branch rewritten by hand) need a person first.
+    fn drift_reviewable(&self) -> bool {
+        !self.isolated && matches!(self.drift.as_str(), "ahead" | "rebased" | "changed" | "rebasing")
+    }
+
+    /// A fork that changed after its review and that its loop can review again now.
+    pub fn reviews_again(&self) -> bool {
+        self.state == "changed" && !self.running && !self.detached && self.drift_reviewable()
     }
 
     pub fn progress(&self) -> (u32, u32) {

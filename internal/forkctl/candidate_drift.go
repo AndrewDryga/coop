@@ -30,6 +30,14 @@ const (
 	driftDiverged
 )
 
+// driftNames are the drift kinds as `coop fork ls --json` gives them in `drift`. They are a JSON
+// contract: a new kind adds a name, and none is renamed.
+var driftNames = map[candidateDrift]string{
+	driftAhead: "ahead", driftConflicts: "conflicts", driftChanged: "changed", driftSkipped: "skipped",
+	driftRebasing: "rebasing", driftEmpty: "empty", driftMerges: "merges", driftShallow: "shallow",
+	driftBoundary: "boundary", driftRebased: "rebased", driftDiverged: "diverged",
+}
+
 // forkCandidateDrift compares the fork's HEAD with its reviewed candidate. rebase is the open rebase
 // request, nil for none. A HEAD Coop cannot read is no drift: whatever reads it next says what is
 // wrong.

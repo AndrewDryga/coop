@@ -2634,6 +2634,18 @@ pub fn demo_checks(project: &str) -> Vec<Check> {
 pub const SEEDED_CHECKS: &[(&str, &str, bool, u64, f64)] =
     &[("atlas-api", "quota", true, 38, 72.0), ("ledger", "csv-export", false, 104, 41.0)];
 
+/// coop fork ls's line for a fork that changed after its review, as `drift_line` gives it.
+pub fn drift_line(drift: &str, fork: &str) -> String {
+    match drift {
+        "ahead" => format!("Changed: new commits since its review; review them: coop fork {fork} --loop"),
+        "skipped" => format!(
+            "Changed: main's history already has one of its task commits, which a rebase skips; coop fork merge {fork} says how to go on"
+        ),
+        "shallow" => format!("Changed: its repository is shallow; coop fork merge {fork} says how to go on"),
+        _ => format!("Changed: its branch no longer builds on the reviewed commit; coop fork merge {fork} says how to go on"),
+    }
+}
+
 /// What a seeded check run printed.
 pub fn seeded_check_lines(project: &str, fork: &str, passed: bool) -> Vec<String> {
     check_lines(project, fork, &demo_checks(project), passed, false).into_iter().map(|(_, line)| line).collect()
