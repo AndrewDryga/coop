@@ -24,6 +24,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/taskchannel"
+	"golang.org/x/sys/unix"
 )
 
 // An Apple volume is a disk that only one VM can attach. Bind just the
@@ -122,6 +123,32 @@ func removeApplePrivateFolders(local, checkout string) (int, error) {
 const appleLaunchLabel = "coop.apple.launch"
 
 func newAppleLaunchID() string { return randid.Hex(16) }
+
+//go:embed apple_gate.js
+var appleGateScript string
+
+// Guest flock is local to a VM even on the shared VirtioFS cache. Hold the
+// two project leases on the Mac, beside the cache and outside guest mounts.
+// The guest supplies neither a path nor a command. EOF releases the lease.
+func serveAppleGate(ctx context.Context, cache string, conn net.Conn) {
+	for i := range 2 {
+		path := filepath.Join(filepath.Dir(cache), fmt.Sprintf(".%s.gate-%d", filepath.Base(cache), i))
+		file, err := filesystemControllerLock(ctx, path, true, false)
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			continue
+		}
+		if err != nil {
+			return
+		}
+		defer file.Close()
+		if _, err := conn.Write([]byte{'G'}); err == nil {
+			var end [1]byte
+			_, _ = conn.Read(end[:])
+		}
+		return
+	}
+	_, _ = conn.Write([]byte{'B'})
+}
 
 //go:embed apple_bridge.js
 var appleBridgeScript string
@@ -249,6 +276,11 @@ func startAppleBridge(ctx context.Context, spec *RunSpec, policy *egress.Snapsho
 	b.routes = make(map[byte]func(net.Conn))
 	routes := map[string]any{}
 	b.useRoutes(routes, spec.appleUses)
+	if spec.appleGateCache != "" {
+		cache := spec.appleGateCache
+		routes["G"] = "/tmp/coop-gate.sock"
+		b.routes['G'] = func(c net.Conn) { serveAppleGate(ctx, cache, c) }
+	}
 	if policy != nil && len(policy.TLSPorts()) > 0 {
 		spec.ExtraArgs = append(spec.ExtraArgs, b.direct(dir, spec.appleMeter, "")...)
 	}
@@ -306,7 +338,13 @@ func startAppleBridge(ctx context.Context, spec *RunSpec, policy *egress.Snapsho
 		spec.ExtraArgs = append(spec.ExtraArgs, "--tmpfs", taskchannel.BoxSocketDir)
 	}
 	spec.ExtraArgs = append(spec.ExtraArgs, "--publish-socket", socket+":/tmp/coop-bridge.sock")
-	spec.Cmd = append([]string{"sh", "-c", appleStart, "coop-bridge", appleBridgeScript, task, port, string(routeJSON)}, spec.Cmd...)
+	if spec.SuperviseDescendants {
+		// Run the bridge before coop-entry execs the supervisor. This keeps
+		// the socket listener its direct child, like the stock forwarders,
+		// while the provider and its descendants stay in their own session.
+		spec.Cmd = append([]string{"/usr/local/bin/coop-entry"}, spec.Cmd...)
+	}
+	spec.Cmd = append([]string{"/bin/sh", "-c", appleStart, "coop-bridge", appleBridgeScript, task, port, string(routeJSON)}, spec.Cmd...)
 	ready := make(chan struct{})
 	done := make(chan struct{})
 	var serveErr error

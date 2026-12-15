@@ -911,7 +911,12 @@ type RepositorySnapshot struct {
 // InitRepository creates the clean committed repo used by live provider tests. Git config is
 // isolated by the process layout, so ambient aliases/hooks/signing cannot affect the fixture.
 func InitRepository(layout procharness.Layout) error {
-	if err := os.WriteFile(filepath.Join(layout.Repo, "README.md"), []byte("# provider live compatibility\n"), 0o600); err != nil {
+	return InitRepositoryWithREADME(layout, "# provider live compatibility\n")
+}
+
+// InitRepositoryWithREADME lets read-only probes require a nonce available only in a tracked file.
+func InitRepositoryWithREADME(layout procharness.Layout, readme string) error {
+	if err := os.WriteFile(filepath.Join(layout.Repo, "README.md"), []byte(readme), 0o600); err != nil {
 		return fmt.Errorf("write live repository fixture: %w", err)
 	}
 	if err := os.WriteFile(filepath.Join(layout.Repo, ".gitignore"), []byte(".agent/\n"), 0o600); err != nil {

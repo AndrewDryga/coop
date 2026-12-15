@@ -61,7 +61,7 @@ func acpHoldingChild() bool {
 	return os.Getenv("COOP_ACP_INNER") != "" && os.Getenv(acpHandshakeEnv) == "1"
 }
 
-// acpReportLaunch makes a filtered child tell its supervisor when its box is about to start: the proxy
+// acpReportLaunch makes a child without a runtime cidfile tell its supervisor when its box is about to start: the proxy
 // allows a box that has started a minute to answer, and everything before this point much longer. A
 // supervisor sets the path, and a failed write only leaves the box under the longer limit.
 func acpReportLaunch(spec *box.RunSpec) {

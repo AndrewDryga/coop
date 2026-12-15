@@ -71,7 +71,7 @@ install, and a binary cannot repair its own release source. This exits non-zero 
 
 A repository's first release has no `releases/latest` until it is published; check it again then.
 
-The filesystem and network live suites need Docker and stay out of the free gate, and their own
+The Docker filesystem and network live suites stay out of the free gate. Their own
 targets (`make filesystem-runtime-e2e`, `make network-runtime-e2e`) pass when a test skips because
 the host lacks something: "requires COOP_NETWORK_TRIAL_STATE and a local Docker daemon", "no
 protected address inside the bridge network on this runtime". A qualification of a host runs
@@ -86,6 +86,9 @@ result, the last line each failed or skipped test logged, and the allow-list nam
 skip. A rerun into the same OUT replaces both files, so give each run its own folder and keep the
 files as they are; a log is evidence only for the version its summary names.
 `QUALIFY_SUITES=network-runtime-e2e` runs one suite, as CI's network-runtime job does.
+With `COOP_RUNTIME=container`, the default is `apple-runtime-e2e`. Its nested Make targets
+pass the same JSON flag to every Go test. Apple uses per-VM policy and a host proxy, so the
+Docker controller and gateway fault tests remain specific to Docker.
 
 A new skip on some runtime fails the qualification until the host is fixed or the test is named in
 that platform's list with the reason. The lists hold only skips that are by design: the child
@@ -95,6 +98,7 @@ which run only on a host with a signed-in Claude. `TestAllowListsNameLiveTests` 
 that a live test in `internal/box` declares.
 
 ## Changelog
+- 2026-12-14 — route explicit Apple qualification through the strict live report.
 - 2026-12-11 — added `make live-qualification` and `tools/livequal` after a Fedora qualification
   artifact kept a pre-fix log with four service failures while its task claimed success (security
   review of 6aa18a96). The tool's tests use recorded `go test -json` output; the live suites were

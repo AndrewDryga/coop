@@ -53,6 +53,10 @@ func prepare(ctx context.Context, rt runtime.Runtime, out io.Writer, args ...str
 	return nil
 }
 
+func initImage() string {
+	return "coop-vminit:" + digest([]byte(layer + fsimage.Fingerprint() + digest(wrapper) + suffix))[:32]
+}
+
 func Ensure(ctx context.Context, rt runtime.Runtime, local string, out io.Writer) (Boot, error) {
 	if !rt.AppleReady() || !filepath.IsAbs(local) {
 		return Boot{}, errors.New("the Apple Container boot assets need a private state directory")
@@ -62,7 +66,7 @@ func Ensure(ctx context.Context, rt runtime.Runtime, local string, out io.Writer
 		return Boot{}, err
 	}
 	kernel := filepath.Join(dir, "Image-"+kernelHash[:32])
-	image := "coop-vminit:" + digest([]byte(layer + fsimage.Fingerprint() + digest(wrapper) + suffix))[:32]
+	image := initImage()
 	if !kernelReady(kernel) {
 		fmt.Fprintln(out, "Building the Apple Container kernel with filesystem protection (first run)")
 		if err := buildKernel(ctx, rt, dir, kernel, out); err != nil {

@@ -1106,9 +1106,20 @@ func TestBoxWaitPutsAHungBoxBehindWhatReadinessSays(t *testing.T) {
 	}
 }
 
-// A filtered child says when its box starts, through a file only its supervisor named: the proxy gives
-// a box a minute from then, not from the spawn.
+// A filtered child and any Apple child report the launch even without a cidfile.
 func TestSpawnedFilteredChildSaysWhenItsBoxStarts(t *testing.T) {
+	checkChildLaunchMarker(t, fakeDocker(t), true)
+}
+
+func TestSpawnedAppleChildReportsLaunchWithoutCIDFile(t *testing.T) {
+	for _, mode := range []string{"filtered", "open"} {
+		t.Run(mode, func(t *testing.T) {
+			checkChildLaunchMarker(t, filepath.Join(t.TempDir(), "container"), mode == "filtered")
+		})
+	}
+}
+
+func checkChildLaunchMarker(t *testing.T, engine string, filtered bool) {
 	cfg := &config.Config{ConfigDir: t.TempDir(), RepoOverride: t.TempDir(), Egress: "filtered"}
 	cfg.SetEgress("filtered")
 	cfg.SetActiveProfile("claude", "selected")
@@ -1121,8 +1132,13 @@ func TestSpawnedFilteredChildSaysWhenItsBoxStarts(t *testing.T) {
 	h := newBoxWaitHarness(t)
 	held := &box.CapturedEgress{Project: cfg.RepoOverride, Fingerprint: strings.Repeat("a", 64), QualificationID: strings.Repeat("b", 64),
 		Pending: &networkstate.PendingApproval{Reason: "this project asks for network access that has not been approved"}}
-	a := &app{cfg: cfg, rt: runtime.Runtime{Name: fakeDocker(t)}, rtSet: true, acpNetworkTargets: []agents.Target{target}, acpCapture: held, acpBoxWait: h.w}
-	child, err := a.spawnBox(t.Context(), shim, nil, "super", nil, target, "", true, io.Discard)
+	a := &app{cfg: cfg, rt: runtime.Runtime{Name: engine}, rtSet: true, acpNetworkTargets: []agents.Target{target}, acpCapture: held, acpBoxWait: h.w}
+	if !filtered {
+		a.acpCapture = nil
+		a.acpBoxWait = nil
+		cfg.SetEgress("open")
+	}
+	child, err := a.spawnBox(t.Context(), shim, []string{"acp"}, "super", nil, target, "", filtered, io.Discard, forkspace.ExecutionRoleProbe)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1136,7 +1152,7 @@ func TestSpawnedFilteredChildSaysWhenItsBoxStarts(t *testing.T) {
 	wait.For(t, "the child to report its box", child.Launched)
 }
 
-// An open child reports nothing itself: the cidfile it already writes says when its box has started,
+// An open Docker child reports nothing itself: the cidfile it already writes says when its box has started,
 // which is all a session needs when it takes a parked box (acpBoxWait.warmTaken).
 func TestSpawnedOpenChildLaunchIsItsCidfile(t *testing.T) {
 	shim := filepath.Join(t.TempDir(), "inner")

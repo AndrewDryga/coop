@@ -38,6 +38,38 @@ func TestRuntimeEntrypointDescendantSupervision(t *testing.T) {
 		})
 	}
 
+	if rt.AppleReady() {
+		t.Run("gate slots survive a killed holder", func(t *testing.T) {
+			// Two gates consume the slots. The third must wait for a released
+			// socket, then let its own nested command run in that same slot.
+			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+			defer cancel()
+			const command = `set -eu
+test -S /tmp/coop-gate.sock
+coop-gate-slot sh -c 'touch /tmp/first; exec sleep 75' &
+first=$!
+coop-gate-slot sh -c 'touch /tmp/second; exec sleep 75' &
+second=$!
+until test -f /tmp/first && test -f /tmp/second; do sleep .1; done
+coop-gate-slot -- coop-gate-slot sh -c 'test "$COOP_GATE_SLOT_HELD" = 1 && exit 17' 2>/tmp/waiting &
+third=$!
+until grep -q 'Waiting for another gate' /tmp/waiting; do kill -0 "$third" || exit 5; sleep .1; done
+kill -KILL "$first"
+wait "$first" || :
+wait "$third" && exit 6
+result=$?
+kill -0 "$second" || exit 7
+exit "$result"`
+			code, err := Run(cfg, rt, RunSpec{
+				Ctx: ctx, Image: appleBase(), Repo: repo, Workdir: "/workspace", Cache: true, Batch: true, Quiet: true,
+				Cmd: []string{"sh", "-c", command},
+			})
+			if err != nil || code != 17 {
+				t.Fatalf("gate slot handover = exit %d, err %v; want 17", code, err)
+			}
+		})
+	}
+
 	t.Run("clean provider exit stays successful", func(t *testing.T) {
 		code, err := run("exit 0", "-e", "COOP_DESCENDANT_TIMEOUT=1")
 		if err != nil || code != 0 {
@@ -62,6 +94,12 @@ func TestRuntimeEntrypointDescendantSupervision(t *testing.T) {
 		awaitRuntimeInitMarker(t, filepath.Join(repo, "term"), "term\n")
 	})
 
+	// A setsid wrapper still detaching with inherited output is real
+	// work. Join it and observe the final child before the provider exits.
+	awaitDetached := func(marker string) string {
+		return fmt.Sprintf("launcher=$!; wait \"$launcher\" || exit 97; i=0; while [ ! -e /workspace/%s ]; do i=$((i+1)); [ \"$i\" -lt %d ] || exit 97; sleep %g; done; ", marker, int(wait.Deadline/wait.Poll), wait.Poll.Seconds())
+	}
+
 	// A consult that outlives the provider that asked is coop's OWN work and is already worthless —
 	// nothing can read the reply. It must be reaped outright: no drain wait, and no handoff exit
 	// (which un-completes a finished task and re-runs it). The marker, not a deadline, is what
@@ -73,7 +111,8 @@ func TestRuntimeEntrypointDescendantSupervision(t *testing.T) {
 		// (provider exit → container exit, the part this test is about) versus container
 		// create/start/teardown under a starved runtime, which the whole-run bound also counts.
 		code, err := run(
-			"COOP_CONSULT_OWNED=1 setsid setsid sh -c 'trap \"\" TERM; while :; do sleep 1; done' & "+
+			`COOP_CONSULT_OWNED=1 setsid setsid sh -c 'trap "" TERM; test "$COOP_CONSULT_OWNED" = 1 || exit 97; : >/workspace/consult-ready; while :; do sleep 1; done' & `+
+				awaitDetached("consult-ready")+
 				"date +%s.%N > /workspace/provider-exit",
 			"-e", "COOP_DESCENDANT_TIMEOUT=30",
 		)
@@ -97,10 +136,8 @@ func TestRuntimeEntrypointDescendantSupervision(t *testing.T) {
 	// itself: it is stopped a few seconds after the provider exits instead of held for the whole drain
 	// window, the log names it, and nothing is handed off, so the provider's result stands. A fork
 	// idled 15 minutes on epmd and then re-ran a finished task (2026-11-05).
-	// Join the launcher and observe setup before the provider exits: a setsid wrapper
-	// still detaching with inherited output is real work, not yet a daemon.
 	daemon := "rm -f /workspace/daemon-ready; setsid setsid sh -c 'exec </dev/null >/dev/null 2>&1; exec 3>/workspace/daemon-ready; exec 3>&-; while :; do sleep 1; done' & " +
-		fmt.Sprintf("launcher=$!; wait \"$launcher\" || exit 97; i=0; while [ ! -e /workspace/daemon-ready ]; do i=$((i+1)); [ \"$i\" -lt %d ] || exit 97; sleep %g; done; ", int(wait.Deadline/wait.Poll), wait.Poll.Seconds())
+		awaitDetached("daemon-ready")
 	const stopped = "The provider left a daemon running, which never exits by itself — stopping: "
 	supervised := func(t *testing.T, command string) (int, string, time.Duration) {
 		t.Helper()

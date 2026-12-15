@@ -4,9 +4,12 @@ package box
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,7 +20,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/randid"
+	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 	"github.com/AndrewDryga/coop/internal/testutil/teststate"
 )
@@ -60,7 +65,7 @@ func liveCoopEnv() []string {
 	var env []string
 	for _, item := range os.Environ() {
 		key, _, _ := strings.Cut(item, "=")
-		if key == "HOME" || key == "XDG_CONFIG_HOME" || key == "XDG_STATE_HOME" || strings.HasPrefix(key, "COOP_") {
+		if key == "HOME" || key == "XDG_CONFIG_HOME" || key == "XDG_STATE_HOME" || (strings.HasPrefix(key, "COOP_") && key != "COOP_RUNTIME") {
 			continue
 		}
 		env = append(env, item)
@@ -153,29 +158,35 @@ func (e *waitEditor) send(message map[string]any) {
 func (e *waitEditor) take(until time.Time) (map[string]any, bool) {
 	select {
 	case message, open := <-e.lines:
-		if !open {
-			e.t.Fatalf("the session ended early:\n%s", e.log())
-		}
-		if id, ok := message["id"].(float64); ok {
-			if _, isResult := message["method"]; !isResult {
-				e.answers[id] = message
-			}
-		}
-		if method, ok := message["method"].(string); ok && method != "session/update" {
-			e.asked = append(e.asked, method)
-		}
-		if params, ok := message["params"].(map[string]any); ok {
-			if update, ok := params["update"].(map[string]any); ok && update["sessionUpdate"] == "agent_message_chunk" {
-				if content, ok := update["content"].(map[string]any); ok {
-					if text, ok := content["text"].(string); ok {
-						e.said = append(e.said, text)
-					}
-				}
-			}
-		}
+		e.record(message, open)
 		return message, true
 	case <-time.After(time.Until(until)):
 		return nil, false
+	}
+}
+
+// Log waits must preserve early replies, including a prompt answered
+// while the project is still waiting for a build.
+func (e *waitEditor) record(message map[string]any, open bool) {
+	if !open {
+		e.t.Fatalf("the session ended early:\n%s", e.log())
+	}
+	if id, ok := message["id"].(float64); ok {
+		if _, isResult := message["method"]; !isResult {
+			e.answers[id] = message
+		}
+	}
+	if method, ok := message["method"].(string); ok && method != "session/update" {
+		e.asked = append(e.asked, method)
+	}
+	if params, ok := message["params"].(map[string]any); ok {
+		if update, ok := params["update"].(map[string]any); ok && update["sessionUpdate"] == "agent_message_chunk" {
+			if content, ok := update["content"].(map[string]any); ok {
+				if text, ok := content["text"].(string); ok {
+					e.said = append(e.said, text)
+				}
+			}
+		}
 	}
 }
 
@@ -229,10 +240,20 @@ func (e *waitEditor) waitLog(text string, within time.Duration) {
 func (e *waitEditor) drain() {
 	for {
 		select {
-		case <-e.lines:
+		case message, open := <-e.lines:
+			e.record(message, open)
 		default:
 			return
 		}
+	}
+}
+
+func TestEditorBoxWaitRemembersAnEarlyReply(t *testing.T) {
+	e := waitEditor{t: t, lines: make(chan map[string]any, 1), answers: make(map[float64]map[string]any)}
+	e.lines <- map[string]any{"id": float64(10), "result": "early"}
+	e.drain()
+	if got := e.answer(10, time.Second)["result"]; got != "early" {
+		t.Fatalf("lost early answer: %v", got)
 	}
 }
 
@@ -311,7 +332,13 @@ func waitRepo(t *testing.T, files map[string]string) string {
 	}
 	git("add", "-A")
 	git("commit", "-q", "-m", "fixture")
-	return repo
+	// Apple tags the project image by checkout basename. TempDir's
+	// numeric name could otherwise alias another checkout's image.
+	unique := filepath.Join(filepath.Dir(repo), "wait-"+randid.Hex(12))
+	if err := os.Rename(repo, unique); err != nil {
+		t.Fatal(err)
+	}
+	return unique
 }
 
 func waitRun(t *testing.T, dir, name string, args ...string) string {
@@ -325,27 +352,56 @@ func waitRun(t *testing.T, dir, name string, args ...string) string {
 	return string(out)
 }
 
-// projectImages is what this project has built, by image id.
-func projectImages(t *testing.T, repo string) []string {
+func editorRuntime(t *testing.T) runtime.Runtime {
 	t.Helper()
-	out, err := exec.Command("docker", "images", "--no-trunc", "--format", "{{.Repository}} {{.ID}}").Output()
+	rt, err := runtime.Detect(os.Getenv("COOP_RUNTIME"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var images []string
-	for _, line := range strings.Split(string(out), "\n") {
-		if name, id, ok := strings.Cut(line, " "); ok && strings.HasPrefix(name, ComposeProject(repo)) && strings.HasSuffix(name, "-filtered") {
-			images = append(images, id)
-		}
+	return rt
+}
+
+func editorImageTags(t *testing.T, ctx context.Context, rt runtime.Runtime, repo string) []string {
+	t.Helper()
+	name := ComposeProject(repo) + "-filtered"
+	if rt.AppleReady() {
+		name = ImageForRepo(repo, appleBase(), "")
 	}
-	slices.Sort(images)
-	return images
+	tags, err := rt.ImageTags(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tags
+}
+
+// Compare IDs because a rebuild can replace a tag in place.
+func projectImages(t *testing.T, repo string) []string {
+	t.Helper()
+	rt := editorRuntime(t)
+	var ids []string
+	for _, tag := range editorImageTags(t, t.Context(), rt, repo) {
+		id := rt.ImageIDContext(t.Context(), tag)
+		if id == "" {
+			t.Fatalf("no image identity for %s", tag)
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		t.Fatal("the approved build produced no project image")
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 func removeProjectImages(t *testing.T, repo string) {
+	rt := editorRuntime(t)
 	t.Cleanup(func() {
-		for _, image := range projectImages(t, repo) {
-			_ = exec.Command("docker", "rmi", "-f", image).Run()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		for _, tag := range editorImageTags(t, ctx, rt, repo) {
+			if err := rt.RemoveImage(ctx, tag); err != nil {
+				t.Error(err)
+			}
 		}
 	})
 }
@@ -357,8 +413,10 @@ func waitDockerfile() string {
 func requireLiveBoxWait(t *testing.T) {
 	t.Helper()
 	if os.Getenv("COOP_NETWORK_TRIAL_STATE") == "" {
-		t.Skip("requires make network-runtime-e2e: a local Docker daemon, this host's network setup and a signed-in Claude")
+		t.Skip("requires make network-runtime-e2e: a running container runtime, this host's network setup and a signed-in Claude")
 	}
+	// Keep the test and the child on the same runtime even on a dual-engine host.
+	t.Setenv("COOP_RUNTIME", editorRuntime(t).Name)
 	// The plain listing prints a Claude heading with no accounts too, so read the JSON.
 	cmd := exec.Command(liveCoop(t), "credentials", "--json")
 	cmd.Env = liveCoopEnv()
@@ -521,7 +579,92 @@ func TestEditorBoxWaitHoldsAPromptUntilTheProjectFileIsFixed(t *testing.T) {
 		t.Fatal(err)
 	}
 	editor.reachedTheBox(session)
+	// The editor only holds a stable port while the box serves it. The
+	// recovery notice requires an actual collision followed by a release.
+	address := fmt.Sprintf("127.0.0.1:%d", project.HostPort(repo, 4173))
+	occupied, err := net.Listen("tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	rt := editorRuntime(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	marker := randid.Hex(16)
+	const serve = `node -e 'require("node:http").createServer((req,res)=>res.end(process.argv[1])).listen(4173,"0.0.0.0");setTimeout(()=>process.exit(),120000)' "$1" </dev/null >/dev/null 2>&1 &`
+	// A parked box may also mount the checkout. Only the live one has
+	// the editor's watcher and can answer through its stable port.
+	for _, name := range editorProjectBoxes(t, ctx, rt, repo) {
+		cmd := rt.ExecCommand(ctx, name, "sh", "-c", serve, "serve", marker)
+		if err := cmd.Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	editor.waitLog("serve watch: Port 4173 is up", time.Minute)
+	if err := occupied.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := &http.Transport{DisableKeepAlives: true}
+	// The router retries a taken port periodically.
+	res, err := transport.RoundTrip(req)
+	for until := time.Now().Add(time.Minute); err != nil && time.Now().Before(until); {
+		time.Sleep(200 * time.Millisecond)
+		res, err = transport.RoundTrip(req)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(res.Body, 128))
+	if err != nil || res.StatusCode != 200 || string(data) != marker {
+		t.Fatal("the stable port did not reach the repaired project")
+	}
+	// The control queues notices until the next session update. The
+	// original prompt has already been cancelled.
+	editor.send(map[string]any{"id": 11, "method": "session/prompt", "params": map[string]any{"sessionId": session,
+		"prompt": []any{map[string]any{"type": "text", "text": "Reply with the single word ok."}}}})
 	editor.hear("Port 4173 now reaches this box", time.Minute)
+}
+
+func editorProjectBoxes(t *testing.T, ctx context.Context, rt runtime.Runtime, repo string) []string {
+	t.Helper()
+	labels := map[string]string{LabelKey: LabelBox}
+	var ids []string
+	if rt.AppleReady() {
+		binds, err := rt.BindMountsByLabels(ctx, labels, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, bind := range binds {
+			if bind.Source == repo && !slices.Contains(ids, bind.Container) {
+				ids = append(ids, bind.Container)
+			}
+		}
+	} else {
+		boxes, err := rt.LabelledContainerBinds(ctx, labels)
+		if err != nil {
+			t.Fatal(err)
+		}
+		running, err := rt.RunningContainerIDsByLabel(ctx, LabelKey, LabelBox)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, box := range boxes {
+			if slices.Contains(box.Binds, repo) && slices.ContainsFunc(running, func(id string) bool {
+				return strings.HasPrefix(box.ID, id)
+			}) {
+				ids = append(ids, box.ID)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		t.Fatal("no editor box mounts the repaired project")
+	}
+	return ids
 }
 
 // writeOntoTheAdapter does what any program in the session's box can: write lines straight onto the

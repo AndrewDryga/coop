@@ -2,15 +2,15 @@
 name: box-entrypoint-descendant-handoff
 description: Supervised loop/review boxes authenticate forwarder exemptions and hand off live detached jobs
 subsystem: box
-sources: [internal/box/supervisor/main.go, internal/box/supervisor.go, internal/box/image.go, internal/box/run.go, internal/loop/loop.go, internal/loop/ratelimit.go, internal/loop/watchdog.go]
-updated: 2026-11-17
+sources: [internal/box/runtime_init_e2e_test.go, internal/consult/wrapper.go, internal/box/supervisor/main.go, internal/box/supervisor.go, internal/box/image.go, internal/box/run.go, internal/loop/loop.go, internal/loop/ratelimit.go, internal/loop/watchdog.go]
+updated: 2026-12-14
 ---
 
 `RunSpec.SuperviseDescendants` is set only for loop and review iterations. In that mode
 the shell bootstrap launches sidecar forwarders in separate sessions and passes their identities
 to the embedded Go `coop-supervise` helper. The helper launches the provider in its own session
 and scans `/proc` after a successful provider exit. It treats all non-zombie processes as agent-owned except
-PID 1, the entrypoint's transient direct children, and a forwarder session whose leader still has
+PID 1, the entrypoint's transient direct children, a marked consult, and a forwarder session whose leader still has
 the recorded PID plus Linux start token. PPID or session walks alone are insufficient because a
 provider can double-`setsid` and reparent its work.
 
@@ -42,7 +42,15 @@ the count) without charging ordinary process-failure or no-progress strikes. At 
 stops with exit 1, never the reserved code. Interactive boxes retain the normal entrypoint `exec`
 path.
 
+An orphaned consult with `COOP_CONSULT_OWNED=1` is reaped without a handoff. A launcher
+that has yet to exec the marked process can still count as background work. Both the daemon
+and consult fixtures wait for the detached child to confirm setup before the provider exits.
+Otherwise the supervisor can see a live launcher first and return 190 even after it reaps
+the consult. Never exempt a launcher by executable name.
+
 ## Changelog
+- 2026-12-14 — reproduced the consult launcher race in a real Apple VM. The fixture now
+  joins the launcher and checks the final shell's marker before reporting readiness.
 - 2026-11-17 — added the files where the card's named symbols live to sources (audit K1-5; checked with grep).
 - 2026-11-10 — revalidated classification snapshots and excluded single-thread kernel exit
   transitions after hosted daemon-only failures. Synthetic stale/exit/thread controls and the

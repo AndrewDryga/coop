@@ -312,6 +312,12 @@ GATE_GOCACHE ?= $(HOME)/.cache/coop-gate/go-build
 # neither applies. On a host nothing changes.
 GATE_SLOT := go run ./tools/gateslot -tmp /tmp/coop-gate -tmp-min 4096 "$(HOME)/.cache/coop-gate/slots" env PATH="$$PATH"
 LOCAL_SLOT := go run ./tools/gateslot -tmp /tmp/coop-gate -tmp-min 2048 "$(HOME)/.cache/coop-gate/slots" env PATH="$$PATH"
+# VirtioFS locks stop at the VM boundary. Use the mounted helper for both
+# gates when Coop has connected this box to the Mac's project slots.
+ifneq ($(and $(filter 1,$(COOP_BOX)),$(wildcard /tmp/coop-gate.sock)),)
+GATE_SLOT := /usr/local/bin/coop-gate-slot
+LOCAL_SLOT := $(GATE_SLOT)
+endif
 check: export GOCACHE := $(GATE_GOCACHE)
 check: export GOFLAGS := $(strip $(shell go env GOFLAGS) -trimpath)
 check: ## Full free gate: the static owner, then the test owners side by side (CI also runs check-unit)
@@ -480,16 +486,16 @@ acp-e2e: ## Real ACP adapter e2e (isolated binary; needs a configured runtime, b
 
 review-writes-e2e: ## Review mount isolation with a small Alpine image
 	@if [ "$$COOP_RUNTIME" = container ]; then container image inspect alpine:3.24.4 >/dev/null 2>&1 || container image pull alpine:3.24.4; else docker image inspect alpine:3.24.4 >/dev/null 2>&1 || docker pull alpine:3.24.4; fi
-	@go test -tags reviewwritee2e -run '^TestReviewWritesDockerRuntime$$' -count=1 -v ./internal/box/
+	@go test -tags reviewwritee2e -run '^TestReviewWritesDockerRuntime$$' -count=1 -v $(LIVE_TEST_FLAGS) ./internal/box/
 
 native-roles-e2e: ## Offline role discovery for Codex/Grok; Claude validates explicit role files (needs locked image)
-	@go test -tags boxruntimee2e -run '^TestRuntimeNativeRolesAreCheckedByPinnedClients$$' -count=1 -v ./internal/box/
+	@go test -tags boxruntimee2e -run '^TestRuntimeNativeRolesAreCheckedByPinnedClients$$' -count=1 -v $(LIVE_TEST_FLAGS) ./internal/box/
 
 skills-e2e: ## Offline skill discovery for Codex/Grok; Claude validates skill layout (needs locked image)
-	@go test -tags boxruntimee2e -run '^TestRuntimeSharedSkillsAreCheckedByPinnedClients$$' -count=1 -v ./internal/box/
+	@go test -tags boxruntimee2e -run '^TestRuntimeSharedSkillsAreCheckedByPinnedClients$$' -count=1 -v $(LIVE_TEST_FLAGS) ./internal/box/
 
 mcp-e2e: ## Offline shared MCP handshake for Codex/Grok; Claude is live-only (needs locked image)
-	@go test -tags boxruntimee2e -run '^TestRuntimeSharedMCPServersAreReachedByEveryProbeableClient$$' -count=1 -v ./internal/box/
+	@go test -tags boxruntimee2e -run '^TestRuntimeSharedMCPServersAreReachedByEveryProbeableClient$$' -count=1 -v $(LIVE_TEST_FLAGS) ./internal/box/
 
 # Copies only the boot cache into isolated test homes. Ensure checks the
 # pinned kernel and the init image identity on each launch.
@@ -500,18 +506,18 @@ apple-runtime-e2e: export COOP_TEST_APPLE_BOOT := $(if $(COOP_TEST_APPLE_BOOT),$
 apple-runtime-e2e: ## Exercise real Apple VMs after coop net setup, without live model calls
 	@test -d "$$COOP_TEST_APPLE_BOOT/apple-vm" || { echo 'Run COOP_RUNTIME=container coop net setup first or set COOP_TEST_APPLE_BOOT to the Coop state directory'; exit 2; }
 	@$(MAKE) --no-print-directory box-runtime-e2e
-	@go test -tags networkruntimee2e -run '^TestRestrictedNetworkRuntime$$' -count=1 -v -timeout 5m ./internal/box/
+	@go test -tags networkruntimee2e -run '^TestRestrictedNetworkRuntime$$' -count=1 -v -timeout 5m $(LIVE_TEST_FLAGS) ./internal/box/
 	@$(MAKE) --no-print-directory review-writes-e2e task-channel-e2e private-folders-e2e ssh-channel-e2e
 	@$(MAKE) --no-print-directory native-roles-e2e skills-e2e mcp-e2e
 	@$(MAKE) --no-print-directory apple-filesystem-e2e
 
 apple-filesystem-e2e: export COOP_RUNTIME := container
 apple-filesystem-e2e:
-	@COOP_FILESYSTEM_RUNTIME_TEST=1 go test -tags filesystemruntimee2e -run '^TestFilesystem(BoxRun|LateSecrets|LateSecretModes|LateSecretLinks|HiddenLinksAtLaunch|BoxRunNamesItsStop|BoxRunStopsOnAHostSignal|PolicyOperations|HiddenSockets)Runtime$$' -count=1 -timeout 20m -v ./internal/box/
+	@COOP_FILESYSTEM_RUNTIME_TEST=1 go test -tags filesystemruntimee2e -run '^TestFilesystem(BoxRun|LateSecrets|LateSecretModes|LateSecretLinks|HiddenLinksAtLaunch|BoxRunNamesItsStop|BoxRunStopsOnAHostSignal|PolicyOperations|HiddenSockets)Runtime$$' -count=1 -timeout 20m -v $(LIVE_TEST_FLAGS) ./internal/box/
 
-box-runtime-e2e: ## Init/reaping, signal, and entrypoint descendant-supervision contracts (set COOP_RUNTIME=docker)
+box-runtime-e2e: ## Init/reaping, signal, and entrypoint descendant-supervision contracts (set COOP_RUNTIME=docker or container)
 	@test -n "$$COOP_RUNTIME" || { echo 'COOP_RUNTIME is required (for example: COOP_RUNTIME=docker make box-runtime-e2e)'; exit 2; }
-	@go test -tags boxruntimee2e -run '^TestRuntime(Init|Entrypoint|Compose)' -count=1 -v ./internal/box/
+	@go test -tags boxruntimee2e -run '^TestRuntime(Init|Entrypoint|Compose)' -count=1 -v $(LIVE_TEST_FLAGS) ./internal/box/
 
 # Test binaries move HOME into a folder of their own, and the docker CLI finds its plugins (Buildx,
 # Compose) under its config folder. These suites drive a real Docker, so they keep the person's.
@@ -522,13 +528,13 @@ filesystem-runtime-e2e: ## Filesystem enforcement and crash recovery on a suppor
 	@COOP_FILESYSTEM_RUNTIME_TEST=1 go test -tags filesystemruntimee2e -run '^TestFilesystem' -count=1 -timeout 15m -v $(LIVE_TEST_FLAGS) ./internal/box/
 
 task-channel-e2e: ## The in-box task channel: a real box completes its own task and is refused a held one (needs the coop-box image)
-	@go test -tags boxruntimee2e -run '^TestTaskChannelLiveInARealBox$$' -count=1 -v ./internal/box/
+	@go test -tags boxruntimee2e -run '^TestTaskChannelLiveInARealBox$$' -count=1 -v $(LIVE_TEST_FLAGS) ./internal/box/
 
 private-folders-e2e: ## box.private: real boxes write their own node_modules and keep it between runs, and the host's folder stays as it was, under each secret protection (needs Docker and the coop-box image)
-	@go test -tags boxruntimee2e -run '^TestPrivateFoldersLiveInARealBox$$' -count=1 -timeout 15m -v ./internal/box/
+	@go test -tags boxruntimee2e -run '^TestPrivateFoldersLiveInARealBox$$' -count=1 -timeout 15m -v $(LIVE_TEST_FLAGS) ./internal/box/
 
 ssh-channel-e2e: ## The SSH agent channel: a container lists only the approved key through a run's socket, and nothing else reaches it (needs Docker; builds the gateway image)
-	@go test -tags boxruntimee2e -run '^TestSSHChannelLiveInARealContainer$$' -count=1 -timeout 20m -v ./internal/box/
+	@go test -tags boxruntimee2e -run '^TestSSHChannelLiveInARealContainer$$' -count=1 -timeout 20m -v $(LIVE_TEST_FLAGS) ./internal/box/
 
 ssh-access-e2e: ## box.ssh end to end: a real OpenSSH client signs in through the proxy with a throwaway agent and sshd, and every refusal is logged (needs Docker and ssh-agent)
 	@go test -tags boxruntimee2e -run '^TestSSHAccessLiveWithARealAgentAndServer$$' -count=1 -timeout 25m -v ./internal/box/
@@ -549,9 +555,13 @@ network-runtime-e2e: ## Filtered-network enforcement, transports and killed-run 
 # not finish, when one skips that tools/livequal/allow-<GOOS>.txt does not name, or when no test
 # runs. It writes qualification.log and summary.md into OUT for a task artifact to keep as they are.
 # -k runs the next suite after one fails. QUALIFY_SUITES=network-runtime-e2e runs one suite.
+ifeq ($(COOP_RUNTIME),container)
+QUALIFY_SUITES := apple-runtime-e2e
+else
 QUALIFY_SUITES := filesystem-runtime-e2e network-runtime-e2e
+endif
 
-live-qualification: ## The filesystem and network live suites; a skip outside this platform's allow-list fails it (needs Docker and the suites' images; OUT=<folder> keeps the log and summary)
+live-qualification: ## Qualify Docker or COOP_RUNTIME=container with strict skip checks (OUT=<folder> keeps the log and summary)
 	@go run ./tools/livequal -allow "tools/livequal/allow-$$(go env GOOS).txt" -out "$(or $(OUT),.agent/qualification)" -version "$(VERSION)" -- \
 	  $(MAKE) --no-print-directory -k $(QUALIFY_SUITES) LIVE_TEST_FLAGS=-json
 

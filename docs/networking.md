@@ -130,7 +130,9 @@ several minutes. Coop verifies the kernel digest and the client and init images 
 Run `coop doctor` to check the installation. In a Coop source checkout,
 `make apple-runtime-e2e` runs the service, lifecycle, filesystem, SSH, task and
 client probes in real VMs. It needs the managed images from setup. The probes
-use temporary projects and test keys and make no calls to language models.
+use temporary projects and test keys. They need internet access to fetch images and
+check HTTPS, and make no calls to language models. For a report that fails on unexpected
+skips, run `COOP_RUNTIME=container make live-qualification OUT=/tmp/coop-apple-check`.
 
 Each box boots its own VM. Before the entry point runs, Coop installs the filesystem policy,
 checks the mounted sources again and applies the process limit. This also protects files
@@ -165,7 +167,7 @@ client paths. Changed inputs require a new build.
 
 ## Setting up a host
 
-Before your first filtered run, co:op runs five checks that the selected runtime can
+Before your first filtered run on Docker, co:op runs five checks that Docker can
 enforce the network rules. Runs start only after all five checks pass. Later runs skip the checks while
 the saved results are still valid. You still need to [approve](#asking-for-access) what each
 project can reach.
@@ -591,7 +593,7 @@ For each service a rule allows, the box gets `COOP_SERVICE_<NAME>_URL`, such as
 The gateway never wraps a service's traffic in TLS. See
 [one URL inside and out](box.md#one-url-inside-and-out).
 
-Before a filtered run starts, co:op recreates each of those services and its dependencies on an
+On Docker, before a filtered run starts, co:op recreates each of those services and its dependencies on an
 internal network owned by the project. The services can talk to each other but have no direct
 internet connection. Docker gives your computer no address on that network, so a service can't
 reach anything listening on your computer. This needs Docker Engine 28 or later, and with an older
@@ -613,7 +615,8 @@ A project that [uses another project's dev server](box.md#using-another-projects
 reaches it over a private network, not through your computer, and needs no rule for it: the
 dependencies you approved with `coop approve` are the grant.
 
-co:op makes one internal Docker network for each pair of projects, the consumer and the producer.
+On Apple Container, Coop checks each approved project pair and port before connecting to the producer.
+On Docker, co:op makes one internal network for each pair of projects, the consumer and the producer.
 Docker gives your computer no address on it, and it has no route to the internet and no IPv6, so
 it needs Docker Engine 28 or later. Only two kinds of box join it: the consumer's boxes, and the
 producer's box that holds the producer's [stable serve ports](box.md#dev-servers-in-your-browser),
@@ -811,12 +814,10 @@ co:op refuses each request below with the message shown. For a rule in `.agent/p
 | a project image not built on the client image | `this project's .agent/Dockerfile did not build on coop's client image — start it with ARG COOP_BASE_IMAGE=coop-box and FROM ${COOP_BASE_IMAGE} …` |
 | a project image that changes a pinned client | `this project's .agent/Dockerfile changes claude's cli client at /opt/coop/bin/claude — a filtered box runs only the clients that coop net setup checked on this host …` |
 | `COOP_IMAGE` | `a filtered box runs coop's own image — unset COOP_IMAGE to start one` |
-| a runtime other than Docker, including a run with no mode set | `filtered networking needs docker; <runtime> cannot run the network gateway — run this with --egress open or --egress offline, set COOP_EGRESS, or set COOP_RUNTIME=docker` |
 | `box.network: true` with no `service:` rule | `<Agent> cannot start because filtered boxes reach project services only through approved network rules`, then a complete rule to paste for each Compose service. In a terminal, `coop approve` offers to add them |
 | `COOP_AUTO_UP=0` with an approved `service:` rule | `a filtered box starts the project services its approved network rules name, and COOP_AUTO_UP=0 says not to start them — unset COOP_AUTO_UP, or drop the service rules from box.egress_rules and run coop approve`. With `box.auto_up: false`, the message shows that setting instead |
 | `-v /var/run:/x` (or any mount of `/run`, `/proc`, `/sys`, `/dev`, `/`, or the Docker socket's directory) | `a filtered box cannot mount …: it is or holds …, which reaches Docker or the kernel` |
 | `protocol: ssh` in a network rule | `SSH hosts go under box.ssh in .agent/project.yaml, not in network rules` |
-| `--ssh` on a runtime other than Docker | `--ssh needs Docker; container cannot run Coop's SSH agent helper` · `Set COOP_RUNTIME=docker, or leave out --ssh.` |
 | `--ssh` with `--egress offline` | `Cannot combine "--egress offline" and "--ssh" in "coop claude"` · `--ssh needs network access. Use --egress filtered or open, or leave out --ssh.` (exit 2) |
 | a project file with an unapproved rule, or a changed rule | `<Agent> cannot start because this project asks for network access that has not been approved` · `Review it: coop approve` |
 | a `box.egress` changed after the project's approval | `<Agent> cannot start because box.egress: offline in .agent/project.yaml has not been approved` · `Review it: coop approve`. With `COOP_EGRESS=open` set, it adds `, and COOP_EGRESS=open does not override an approval` |

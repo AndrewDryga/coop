@@ -6,12 +6,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
@@ -151,4 +153,33 @@ echo '[{"id":"active","configuration":{"labels":{"%s":"%s"}}}]'
 	if _, err := RemovePrivateVolumes(t.Context(), runtime.Runtime{Name: cli}, checkout); err == nil || !strings.Contains(err.Error(), "still uses") {
 		t.Fatalf("live box did not prevent cleanup: %v", err)
 	}
+}
+
+func TestAppleProjectGateLease(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "coop-cache-example")
+	acquire := func(key string, want byte) func() {
+		t.Helper()
+		host, client := net.Pipe()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			defer host.Close()
+			serveAppleGate(t.Context(), key, host)
+		}()
+		stop := sync.OnceFunc(func() { client.Close(); <-done })
+		t.Cleanup(stop)
+		_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
+		var reply [1]byte
+		if _, err := io.ReadFull(client, reply[:]); err != nil || reply[0] != want {
+			t.Fatalf("slot response %q, want %c: %v", reply, want, err)
+		}
+		return stop
+	}
+	release := acquire(cache, 'G')
+	acquire(cache, 'G')
+	acquire(cache, 'B')()
+	acquire(cache+"-isolated", 'G')
+	release()
+	acquire(cache, 'G')
+	acquire(cache, 'B')()
 }

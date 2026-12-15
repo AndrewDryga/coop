@@ -1,6 +1,7 @@
 package networkgateway
 
 import (
+	"context"
 	"encoding/json"
 	"net/netip"
 	"strings"
@@ -76,5 +77,15 @@ func TestAppleDirectBoundaries(t *testing.T) {
 	resolver := m.collector.resolver
 	if got, ok := resolver.serviceAnswer("DATABASE."); !ok || got != ip || egress.PublicAnswer(host.Addr(), resolver.protected) {
 		t.Fatal("the agent resolver lost its service or host protections")
+	}
+}
+
+func TestAppleBrokerDialStaysOnSelectedOrigin(t *testing.T) {
+	var meter *AppleMeter
+	dial := meter.brokerDial("provider.invalid")
+	for _, addr := range []string{"other.invalid:443", "provider.invalid:9443", "[::1]:443", "provider.invalid.:443"} {
+		if _, err := dial(context.Background(), "tcp", addr); err != Failure("credential_broker_request_refused") {
+			t.Errorf("dial %s: %v", addr, err)
+		}
 	}
 }

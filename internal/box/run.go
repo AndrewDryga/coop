@@ -246,7 +246,8 @@ type RunSpec struct {
 	// session to let its own server of the same name win.
 	projectMCPNames []string
 	// gateSlotFile is this run's generated coop-gate-slot helper, mounted at GateSlotPath.
-	gateSlotFile string
+	gateSlotFile   string
+	appleGateCache string // set only for shared caches on managed Apple images
 	// gateTmpfs is the --tmpfs value for GateTmpPath, where that helper puts a gate's temp files;
 	// empty where the runtime does not take Docker's flags.
 	gateTmpfs string
@@ -1652,7 +1653,15 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	// its project's gate slots by running under it (GateSlotScript). Mounted, not baked into the image: it
 	// needs no rebuild and always matches this coop.
 	if !spec.Login {
-		slot, err := artifacts.writeFile(artifacts.parent, GateSlotScript())
+		helper := GateSlotScript()
+		// Bare controller and override images need not contain the socket bridge's Node runtime.
+		if rt.AppleReady() && spec.cacheVolume != "" && !spec.ControllerJob && cfg.ImageOverride == "" &&
+			(spec.Image == appleBase() || appleNetwork != nil || spec.native != nil || spec.TaskTools != nil ||
+				IsToolchainImage(spec.Image) && cfg.BaseImage == appleBase()) {
+			spec.appleGateCache = spec.cacheVolume
+			helper = appleGateScript
+		}
+		slot, err := artifacts.writeFile(artifacts.parent, helper)
 		if err != nil {
 			return -1, fmt.Errorf("assemble gate slot helper: %w", err)
 		}
@@ -2445,7 +2454,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 		spec.ExtraArgs = append(spec.ExtraArgs, "--label", appleLaunchLabel+"="+appleLaunch, "--progress", "none")
 	}
-	if rt.IsApple() && (len(spec.appleUses) > 0 || spec.native != nil || spec.TaskTools != nil || spec.ssh.active() || open != nil || appleNetwork != nil) {
+	if rt.IsApple() && (spec.appleGateCache != "" || len(spec.appleUses) > 0 || spec.native != nil || spec.TaskTools != nil || spec.ssh.active() || open != nil || appleNetwork != nil) {
 		var cleanup func()
 		appleDir, cleanup, err = startAppleBridge(stepCtx, &spec, appleNetwork, open)
 		if err != nil {
@@ -2520,6 +2529,12 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	if rt.AppleReady() && (cfg.NoNewPrivileges || appleNetwork != nil) {
 		spec.Cmd = append([]string{"/usr/bin/setpriv", "--no-new-privs", "--"}, spec.Cmd...)
+	}
+	if appleDir != "" && spec.SuperviseDescendants {
+		// Start the bridge outside provider supervision. Apply setpriv first
+		// when required, without giving a project-selected launcher control.
+		spec.ExtraArgs = append(spec.ExtraArgs, "--entrypoint", spec.Cmd[0])
+		spec.Cmd = spec.Cmd[1:]
 	}
 	limits := boxLimits(cfg, rt)
 	args := assembleArgs(cfg, rt.SupportsInit(), spec, mounts, decoy.Name(), decoyDir, workdir, mode, rawMCP, mcpMounts, consultMounts, gitMounts, instructionMounts, synthMounts, networkName, envFile, limits...)

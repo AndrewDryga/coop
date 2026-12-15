@@ -364,7 +364,7 @@ func (b *credentialBroker) dial(ctx context.Context, network, address string) (n
 	if err != nil {
 		return nil, Failure("credential_broker_upstream_unavailable")
 	}
-	b.events.emit(GuardEvent{Kind: "flow_registered", FlowID: flowID, Name: b.route.Upstream, Peer: peer, Port: b.route.Port})
+	b.events.emit(GuardEvent{Kind: "flow_registered", FlowID: flowID, Broker: true, Name: b.route.Upstream, Peer: peer, Port: b.route.Port})
 	conn := &brokerFlowConn{Conn: private, closeHook: func() {
 		b.events.emit(GuardEvent{Kind: "private_flow_closed", FlowID: flowID})
 	}}

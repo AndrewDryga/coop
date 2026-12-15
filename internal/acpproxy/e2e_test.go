@@ -26,7 +26,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/acpctl"
 	agents "github.com/AndrewDryga/coop/internal/agent"
+	"github.com/AndrewDryga/coop/internal/applevm"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/preset"
@@ -201,7 +203,23 @@ func startLiveACP(t *testing.T, provider string, requiredProviders ...string) *l
 	if err != nil {
 		failLiveACPSetup(t, "credential_kind")
 	}
-	if brokered {
+	if coopE2ERuntime.AppleReady() {
+		// The editor keeps a disposable state home even for a brokered provider.
+		seed := os.Getenv("COOP_TEST_APPLE_BOOT")
+		if seed == "" {
+			seed = filepath.Join(teststate.DeveloperStateHome(), "coop")
+		}
+		local := filepath.Join(processLayout.XDGState, "coop")
+		if err := applevm.SeedTestBoot(seed, local); err != nil {
+			failLiveACPSetup(t, "apple_boot")
+		}
+		if brokered {
+			exposed := []string{processLayout.Repo, processLayout.Config}
+			if err := box.SeedAppleACP(t.Context(), coopE2ERuntime, seed, local, exposed); err != nil {
+				failLiveACPSetup(t, "apple_image")
+			}
+		}
+	} else if brokered {
 		// The supervisor qualifies its disposable state tree itself (a `net setup`), and that
 		// builds with the Docker Buildx plugin its isolated home would otherwise not find.
 		if err := liveprovider.LinkDockerPlugins(processLayout, teststate.DeveloperHome()); err != nil {
@@ -292,6 +310,9 @@ func liveACPSelections(targetOrPreset string, extraProviders ...string) ([]livep
 			return nil, loadErr
 		}
 		targets = append(targets, p.LeadTargets...)
+		for _, provider := range p.RunnableRoleAgents() {
+			targets = append(targets, agents.Target{Provider: provider})
+		}
 	}
 	for _, raw := range extraProviders {
 		target, err := agents.ParseTarget(raw)
@@ -545,7 +566,7 @@ func assertLiveEditorAuthenticationHidden(t *testing.T, live *liveACP, response 
 
 func TestCodexTargetRolloutTruth(t *testing.T) {
 	const (
-		wantModel  = "gpt-5.6-sol"
+		wantModel  = "gpt-6.1-sol"
 		wantEffort = "xhigh"
 	)
 	live := startLiveACP(t, "codex:"+wantModel+"/"+wantEffort)
@@ -624,16 +645,8 @@ func TestFrontierStoredTargetTruth(t *testing.T) {
 	if err != nil {
 		live.fail(t, "provider_storage", err)
 	}
-	switch provider {
-	case "claude":
-		if model != "claude-fable-5" {
-			live.fail(t, "provider_target", nil)
-		}
-	case "codex":
-		if model != "gpt-6-astra" || effort != "xhigh" {
-			live.fail(t, "provider_target", nil)
-		}
-	default:
+	want := fixturePreset(t).Lead()
+	if provider != want.Provider || model != want.Model || effort != want.Effort {
 		live.fail(t, "provider_target", nil)
 	}
 	t.Logf("completed preset target: provider=%s model=%s effort=%s", provider, model, effort)
@@ -727,17 +740,34 @@ func TestPresetOwnsSelectorState(t *testing.T) {
 	}
 }
 
-// fixturePresetLead is the provider that leads the only preset in the live-test repo (frontier).
-// A filtered singleton scoped to a different provider cannot load it, so its Preset dropdown is
-// correctly hidden; deriving the lead from the preset itself keeps this in step if frontier's lead
-// moves.
-func fixturePresetLead(t *testing.T) string {
+func fixturePreset(t *testing.T) *preset.Preset {
 	t.Helper()
 	p, err := preset.Load(coopE2ERepo, "", "frontier")
 	if err != nil {
 		t.Fatalf("load fixture preset: %v", err)
 	}
-	return p.Lead().Provider
+	return p
+}
+
+// Antigravity omits the selector when the account has one model family.
+// Its ACP models list still identifies the active model and each effort.
+func singleAntigravityModel(response map[string]any) bool {
+	result, ok := response["result"].(map[string]any)
+	if !ok {
+		return false
+	}
+	models, _ := result["models"].(map[string]any)
+	current, _ := models["currentModelId"].(string)
+	if current == "" {
+		return false
+	}
+	ag, _ := agents.Get("antigravity")
+	raw, err := json.Marshal(result)
+	if err != nil || len(ag.ModelCatalog().ParseACP(raw)) != 1 {
+		return false
+	}
+	choices, err := json.Marshal(models)
+	return err == nil && slices.ContainsFunc(agents.ParseACPAvailableModels(choices), func(m agents.Model) bool { return m.ID == current })
 }
 
 func TestLiveProviderConformance(t *testing.T) {
@@ -776,12 +806,12 @@ func TestLiveProviderConformance(t *testing.T) {
 			}
 			assertLiveFilesystem(t, ctx, live, cwd)
 			options := liveConfigOptions(t, live, response)
-			// A filtered supervisor is scoped to this one brokered provider, so a preset whose ladder
-			// needs ANOTHER provider is unavailable and its sole-"none" selector is hidden. The test
-			// repo's only preset is fixturePresetLead-led, so a filtered singleton shows the Preset
-			// dropdown only when it is that provider. An open singleton offers every repo preset
-			// unfiltered, so it always shows it. Account stays either way — auto plus its account.
-			presetVisible := !live.filtered || provider == fixturePresetLead(t)
+			// A filtered singleton cannot offer a preset that needs another
+			// provider for any lead rung, consultation or delegation.
+			p := fixturePreset(t)
+			needsOther := slices.ContainsFunc(p.LeadTargets, func(target agents.Target) bool { return target.Provider != provider }) ||
+				slices.ContainsFunc(p.RunnableRoleAgents(), func(role string) bool { return role != provider })
+			presetVisible := !live.filtered || !needsOther
 			required := []string{"coop_account"}
 			if presetVisible {
 				required = append(required, "coop_preset")
@@ -817,14 +847,15 @@ func TestLiveProviderConformance(t *testing.T) {
 			cancelLivePrompt(t, ctx, live, sessionID)
 
 			modelOption, hasModel := options["model"]
-			if !hasModel || modelOption.CurrentValue == "" {
-				live.fail(t, "model_capability", nil)
-			}
-			currentAdvertised := false
-			for _, candidate := range modelOption.Options {
-				currentAdvertised = currentAdvertised || candidate.Value == modelOption.CurrentValue
-			}
-			if !currentAdvertised {
+			if hasModel {
+				advertised := false
+				for _, candidate := range modelOption.Options {
+					advertised = advertised || candidate.Value == modelOption.CurrentValue
+				}
+				if modelOption.CurrentValue == "" || !advertised {
+					live.fail(t, "model_capability", nil)
+				}
+			} else if provider != "antigravity" || !singleAntigravityModel(response) {
 				live.fail(t, "model_capability", nil)
 			}
 			selectedModel := ""
@@ -1062,14 +1093,30 @@ func TestForeignSessionLoadRejectsUnknownID(t *testing.T) {
 			})
 			elapsed := time.Since(started)
 			cancelLoad()
+			if elapsed >= loadTimeout {
+				live.fail(t, "foreign_session_timeout", context.DeadlineExceeded)
+			}
 			var rpcError *rpcErr
 			switch {
-			case err == nil:
-				live.fail(t, "foreign_session", nil)
-			case errors.As(err, &rpcError):
-				if elapsed >= loadTimeout {
-					live.fail(t, "foreign_session_timeout", context.DeadlineExceeded)
+			case tc.code == -32002:
+				// The proxy recovers legacy threads without a transcript. Prove it
+				// rejected the foreign native ID and durably bound a fresh one.
+				if err != nil {
+					live.fail(t, "foreign_session_recovery", err)
 				}
+				cfg, err := config.Load()
+				if err != nil {
+					t.Fatal(err)
+				}
+				dir, err := box.ACPThreadBindingsDir(cfg, cwd)
+				if err != nil {
+					t.Fatal(err)
+				}
+				binding, ok := acpctl.OpenThreadBindings(dir).Lookup(foreignID)
+				if !ok || binding.Provider != tc.provider || binding.AdapterID == "" || binding.AdapterID == foreignID {
+					live.fail(t, "foreign_session_binding", nil)
+				}
+			case errors.As(err, &rpcError):
 				if rpcError.code != tc.code {
 					live.fail(t, "foreign_session_code", rpcError)
 				}

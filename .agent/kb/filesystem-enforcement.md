@@ -407,7 +407,12 @@ returns, the stop line once `close` confirms the box gone. A test with a shim ru
 that branch (`rt.Name != "docker"` skips admission), so `TestFilesystemBoxRunNamesItsStopRuntime`
 is its proof; a missing stop line on an offline or open run points here first.
 
+The Docker preload fixture adds its failure cases to a private build of `shared.h`.
+`load_policy` reads the policy. `own_admission` publishes the maps after it returns.
+Each function needs its own fault setting or the test loader fails to compile.
+
 ## Changelog
+- 2026-12-14 — separated preload and publication fault settings in the live fixture.
 
 - 2026-12-14 — the daily pass judges every workspace's custody, and a service record whose
   consumers are all stopped retires with them once its helper is stopped and its supervisor or

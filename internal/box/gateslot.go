@@ -70,8 +70,8 @@ func IsGateTmpfs(value, memory string) bool { return value == gateTmpfs(memory) 
 // its forks share the slots (isolated forks share their own set). Each project has its own cache
 // volume, so each has its own two slots. Each of the two slots is one file, held for the whole gate; coop's own make check takes the same files through
 // tools/gateslot, which must keep the same count. The kernel drops a flock when its holder dies, so
-// a killed gate frees its slot. A runtime that gives each box its own VM, such as Apple container,
-// may not share that lock between boxes; that is not checked.
+// a killed gate frees its slot. Apple VMs use appleGateScript and two host-side locks instead,
+// since VirtioFS does not propagate guest locks across VMs.
 //
 // The gate starts only once it holds a slot, so the wait never counts against its own timeouts. It
 // runs with the lock descriptor closed, so a server it leaves running cannot keep the slot. Without

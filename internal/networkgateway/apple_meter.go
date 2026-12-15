@@ -68,6 +68,17 @@ func (m *AppleMeter) dial(ctx context.Context, network, address string) (net.Con
 	return m.dialService(ctx, "", network, address)
 }
 
+// Bind each dialer to the selected upstream. A broker connection is
+// evidence of the host route, never evidence of a grant to the agent.
+func (m *AppleMeter) brokerDial(host string) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address != net.JoinHostPort(host, "443") {
+			return nil, Failure("credential_broker_request_refused")
+		}
+		return m.measured(ctx, "", network, address, "broker")
+	}
+}
+
 func (m *AppleMeter) dialService(ctx context.Context, service, network, address string) (net.Conn, error) {
 	return m.measured(ctx, service, network, address, "connect")
 }
@@ -84,7 +95,9 @@ func (m *AppleMeter) measured(ctx context.Context, service, network, address, so
 	m.add(&m.total, 1)
 	c := &m.collector
 	row := &networkview.Connection{Service: service, ID: c.opaque("flow", strconv.FormatUint(uint64(m.total), 10)), DestinationID: c.opaque("destination", host), Name: host, NameSource: source, Transport: "tcp", StartedAt: &start, ObservedAt: time.Now().UTC(), SentBytes: networkview.Value(0), ReceivedBytes: networkview.Value(0)}
-	if decision := c.resolver.policy.Domain(host, port); decision.Allowed {
+	if source == "broker" {
+		row.Transport = "tls"
+	} else if decision := c.resolver.policy.Domain(host, port); decision.Allowed {
 		row.RuleID = decision.RuleID
 		row.Transport = "tls"
 	}

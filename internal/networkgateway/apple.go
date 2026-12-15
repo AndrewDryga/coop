@@ -71,18 +71,18 @@ func ServeAppleProxy(ctx context.Context, listener net.Listener, directory, usag
 		}
 		for _, o := range a.Origins {
 			if !o.Refused {
-				r.dial[o.Host] = channels.Meter.dial
+				r.dial[o.Host] = channels.Meter.brokerDial(o.Host)
 			}
 		}
 	}
 	for _, d := range plan.Downloads {
-		r.dial[d.Upstream] = channels.Meter.dial
+		r.dial[d.Upstream] = channels.Meter.brokerDial(d.Upstream)
 	}
 	r.secretDial = func(pattern, host string) func(context.Context, string, string) (net.Conn, error) {
 		if !egress.MatchesDomain(pattern, host) {
 			return nil
 		}
-		return channels.Meter.dial
+		return channels.Meter.brokerDial(host)
 	}
 	return r.serve(ctx, ready)
 }
@@ -208,7 +208,7 @@ func StartAppleMCP(ctx context.Context, plan OpenBrokerConfig, creds CredentialB
 			return err
 		}
 		broker.address = CredentialBrokerAddress(i)
-		broker.setTransport(meter.dial)
+		broker.setTransport(meter.brokerDial(route.Upstream))
 		brokers[i] = broker
 	}
 	for i, b := range brokers {

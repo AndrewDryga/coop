@@ -248,6 +248,10 @@ func preloadFilesystemImage(t *testing.T, docker *runtime.Docker) string {
     if (loaded < 0 || close(loaded)) return -1;
     if (!strcmp(fault, "load-exit")) _exit(42);
     char magic[8];uint32_t header[5];FILE *in=stdin;`)
+			// Publication happens in own_admission, after load_policy has returned.
+			replace(`    custody_phase="publish policy tables";`, `    custody_phase="publish policy tables";
+    const char *fault = getenv("COOP_TEST_FS_FAULT");
+    if (!fault) fault = "";`)
 			replace(`    for(int i=0;i<4;i++)if(bpf_map_update_elem(shared_fd('m',policy_names[i]),&key,&policy_maps[i],BPF_NOEXIST))return -1;`, `    if (!strcmp(fault,"publish-0")) _exit(48);
     for(int i=0;i<4;i++) {
         if(bpf_map_update_elem(shared_fd('m',policy_names[i]),&key,&policy_maps[i],BPF_NOEXIST))return -1;

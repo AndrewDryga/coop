@@ -4,9 +4,9 @@ package box
 
 import (
 	"os"
-	"path/filepath"
 	"testing"
 
+	"github.com/AndrewDryga/coop/internal/applevm"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
@@ -32,18 +32,7 @@ func PrepareRuntimeState(t *testing.T, rt runtime.Runtime, cfg *config.Config) {
 		return
 	}
 	cfg.LocalDir = config.LocalRoot()
-	seed := os.Getenv("COOP_TEST_APPLE_BOOT")
-	if seed == "" {
-		return
-	}
-	dst := filepath.Join(cfg.LocalDir, "apple-vm")
-	if _, err := os.Stat(dst); err == nil {
-		return
-	}
-	if err := os.MkdirAll(dst, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.CopyFS(dst, os.DirFS(filepath.Join(seed, "apple-vm"))); err != nil {
+	if err := applevm.SeedTestBoot(os.Getenv("COOP_TEST_APPLE_BOOT"), cfg.LocalDir); err != nil {
 		t.Fatal(err)
 	}
 }

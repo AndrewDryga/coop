@@ -2,8 +2,8 @@
 name: acp-thread-bindings
 description: an editor thread's native session moves with every provider/account switch; the binding is persisted per thread so a fresh coop acp reopens the transcript the conversation actually continued on
 subsystem: acp
-sources: [internal/acpproxy/bindings.go, internal/acpproxy/proxy.go, internal/acpctl/bindings.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/cli/session_tasks.go, internal/box/history.go, internal/agent/antigravity.go]
-updated: 2026-12-05
+sources: [internal/acpproxy/bindings.go, internal/acpproxy/proxy.go, internal/acpctl/bindings.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/cli/session_tasks.go, internal/box/history.go, internal/agent/antigravity.go, internal/acpproxy/e2e_test.go]
+updated: 2026-12-14
 ---
 
 The editor knows a thread by one stable session id for its whole life. The box does not: every
@@ -35,6 +35,10 @@ That same code also covers storage and other internal failures. Antigravity answ
 checks the provider-specific detail and the load binding. A match follows the existing resource-not-found recovery path.
 The fresh session receives the current child's shared tools, including if that child is replaced
 during recovery. The editor keeps its ID across the rebind.
+
+For an unknown editor ID, standard resource-not-found (-32002) still recovers legacy threads.
+The live test requires a fresh, distinct native ID stored for that editor ID on the same provider.
+An unbound internal error (-32603) must reach the editor with the original native ID.
 
 The store is `acpctl.ThreadBindings` (`internal/acpctl/bindings.go`): one 0600 JSON file per thread
 under `<ConfigDir>/acp-threads/<repository key>/bindings/` — inside the private config tree no box
@@ -78,6 +82,7 @@ Not covered: stitching the earlier transcripts into the reopened thread. Coop on
 NEWEST native session comes back; the older fragments stay on disk under their own ids.
 
 ## Changelog
+- 2026-12-14 — Check the persisted native ID after legacy thread recovery on live adapters.
 - 2026-12-05 — Gemini CLI replaced by Antigravity CLI: its missing-session answer is
   `Session not found: <id>`.
 - 2026-11-30 — a first turn that streamed turn output to the editor makes its thread reloadable, so a box that dies mid-turn no longer rebinds the thread to an empty session; `TestProxyReplayKeepsAFirstTurnThatStarted`.

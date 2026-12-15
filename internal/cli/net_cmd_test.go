@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1564,6 +1565,14 @@ func TestWatchDeltaCoalescesRepeatsAndBoundsItself(t *testing.T) {
 		{ID: "u1", NameSource: "unattributed", Transport: "tcp", Peer: "198.51.100.9:443"}}}}
 	if lines := netWatchDelta(networkstate.Inspection{}, opened, "e644f07a"); len(lines) != 1 || lines[0] != "Allowed example.com:443 · TLS · 2 connections" {
 		t.Errorf("new connections = %q", lines)
+	}
+	// One host can be both a granted destination and a broker origin.
+	broker := netTestConnection("c3", "example.com", "104.20.23.154:443", 1, 1)
+	broker.NameSource, broker.RuleID = "broker", ""
+	opened.Observed.Connections = append(opened.Observed.Connections, broker)
+	lines = netWatchDelta(networkstate.Inspection{}, opened, "e644f07a")
+	if len(lines) != 2 || !slices.Contains(lines, "Allowed example.com:443 · TLS · broker") {
+		t.Errorf("broker destination missing or merged: %q", lines)
 	}
 }
 

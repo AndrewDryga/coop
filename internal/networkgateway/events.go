@@ -24,6 +24,7 @@ type GuardEvent struct {
 	Name     string
 	Service  string
 	RuleID   string
+	Broker   bool // The broker selected the upstream. No agent rule admitted it.
 	Peer     netip.Addr
 	// Port is the connection's original destination port as the kernel recorded
 	// it: the upstream port of a registered flow, and the port a refused attempt

@@ -1100,8 +1100,9 @@ from then.</li>
 <li>A gate started inside another gate runs in the outer gate&#39;s slot, so a <code>gate:</code> command that
 already starts with <code>coop-gate-slot</code> doesn&#39;t wait for a second slot.</li>
 <li>On Docker and OrbStack, a project&#39;s boxes share the slots through the project&#39;s <code>~/.cache</code>
-volume. Apple container runs each box in its own VM, and slot sharing hasn&#39;t been tested there,
-so don&#39;t rely on the limit.</li>
+volume. With Apple Container, the Mac holds the two slots for each shared project cache.
+The gate runs inside its VM. Closing the connection releases the slot, including when
+the gate helper or VM stops. This requires the managed image and caching enabled.</li>
 </ul>
 <p>On Docker, a gate under <code>coop-gate-slot</code> also keeps its temp files in memory. A box&#39;s <code>/tmp</code> is on
 the runtime&#39;s disk, where <code>fsync</code> can take several times as long as on the host, and Go tests
