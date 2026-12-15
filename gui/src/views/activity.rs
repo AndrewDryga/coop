@@ -372,6 +372,8 @@ struct Distribution {
     low: i64,
     step: i64,
     bins: Vec<usize>,
+    /// The newest attempt's time, so a bar of several days ends no later than its day.
+    last: i64,
 }
 
 impl Distribution {
@@ -380,22 +382,28 @@ impl Distribution {
         let (first, last) = (*times.iter().min()?, *times.iter().max()?);
         // The longest whole step that still gives a dozen bars; one bar says nothing.
         let span = last - first;
-        let step = [86400, 21600, 10800, 3600, 900, 300, 60].into_iter().find(|step| span / step >= 12).filter(|_| span >= 12 * 60)?;
+        let mut step = [86400, 21600, 10800, 3600, 900, 300, 60].into_iter().find(|step| span / step >= 12).filter(|_| span >= 12 * 60)?;
         // Buckets start on a local minute, hour or midnight, so a bar is one whole period.
         let offset = utc_offset();
-        let low = (first + offset).div_euclid(step) * step - offset;
-        let count = (((last - low) / step) + 1).clamp(1, 120) as usize;
-        let mut bins = vec![0usize; count];
+        let low = loop {
+            let low = (first + offset).div_euclid(step) * step - offset;
+            if (last - low) / step < 120 {
+                break low;
+            }
+            // More days than 120 bars: each bar takes as many whole days as keep it to 120.
+            step += 86400;
+        };
+        let mut bins = vec![0usize; ((last - low) / step + 1) as usize];
         for at in times {
-            let ix = ((at - low) / step).clamp(0, count as i64 - 1) as usize;
-            bins[ix] += 1;
+            bins[((at - low) / step) as usize] += 1;
         }
-        Some(Self { low, step, bins })
+        Some(Self { low, step, bins, last })
     }
 }
 
 fn distribution(d: &Distribution, cx: &mut Context<Shell>) -> Option<Div> {
-    let Distribution { low, step, ref bins } = *d;
+    let Distribution { low, step, ref bins, last: newest } = *d;
+    let newest = local_day(SystemTime::UNIX_EPOCH + Duration::from_secs(newest.max(0) as u64));
     let peak = *bins.iter().max()?;
     let hourly = step < 86400;
     let at = |ix: usize| SystemTime::UNIX_EPOCH + Duration::from_secs((low + step * ix as i64).max(0) as u64);
@@ -428,7 +436,9 @@ fn distribution(d: &Distribution, cx: &mut Context<Shell>) -> Option<Div> {
                         let range = Filter::Time(start, end);
                         // Square root: one busy period should not flatten every quieter one to a line.
                         let height = if n == 0 { 0. } else { ((n as f32 / peak as f32).sqrt() * 60.).max(4.) };
-                        let when = if hourly && !days { format!("{} {}", day_label(local_day(at(i))), name(i)) } else { name(i) };
+                        let when = if step > 86400 {
+                            format!("{} – {}", name(i), day_label((local_day(at(i + 1)) - 1).min(newest)))
+                        } else if hourly && !days { format!("{} {}", day_label(local_day(at(i))), name(i)) } else { name(i) };
                         div()
                             .id(("bucket", i))
                             .flex_1()
@@ -821,5 +831,23 @@ mod tests {
         let found = Results::from_sources(&sources, "codex approved", &filters, false, true, false);
         assert_eq!(found.attempts.len(), 2);
         assert!(Results::from_sources(&sources, "coop", &[Filter::Host("other".into())], false, true, false).attempts.is_empty());
+    }
+
+    /// With 200 days of attempts the chart widens its bars rather than piling the oldest days into
+    /// the last one: each bar counts exactly what its click filter shows.
+    #[test]
+    fn a_long_history_keeps_each_bar_to_its_own_days() {
+        let start = 1_780_000_000;
+        let at = |n: u64| Some(SystemTime::UNIX_EPOCH + Duration::from_secs(start + n * 28_800));
+        let events = (0..200 * 3).map(|n| Refused { host: "a.example".into(), at: at(n), ..Default::default() });
+        let run = NetSource { refusals: Refusals { events: events.collect(), ..Default::default() }, ..Default::default() };
+        let all = Results::from_sources(&[(&run, None)], "", &[], true, true, true);
+        let d = all.distribution.as_ref().unwrap();
+        assert!(d.bins.len() <= 120 && d.step == 2 * 86400, "{} bars of {} s", d.bins.len(), d.step);
+        for (i, n) in d.bins.iter().enumerate() {
+            let range = Filter::Time(d.low + d.step * i as i64, d.low + d.step * (i as i64 + 1));
+            assert_eq!(Results::from_sources(&[(&run, None)], "", &[range], true, true, true).attempts.len(), *n, "bar {i}");
+        }
+        assert_eq!(d.bins.iter().sum::<usize>(), 600);
     }
 }

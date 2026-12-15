@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **The blocked-attempts chart stays right for long histories.** Past 120 days each bar covers several days, so its count and its click filter match.
 - **The Timeline stops re-reading old run history.** The desktop app now reads a run file again only when it is new or has changed, instead of parsing every file every 20 seconds.
 - **Long fork reviews page their lists.** The file, commit and branch lists in a fork's review draw one page at a time with a way to show more, and the Files section always shows its count.
 - **Long check runs no longer grow the desktop app's memory.** The fork review keeps the lines it needs to read each check's result and trims the rest, with a line saying how many earlier lines are not shown, and it reads the output once instead of on every frame.
