@@ -1110,6 +1110,8 @@ pub struct Net {
     pub blocks: VecDeque<NetEvent>,
     pub runs: Vec<NetRun>,
     pub runs_total: usize,
+    /// How many runs each project has recorded, by name: `runs` keeps only some of them.
+    pub runs_by_project: BTreeMap<String, usize>,
     /// Said above the diagram when it shows a finished record.
     pub note: String,
     /// How far behind the clock the throughput chart draws: a little more

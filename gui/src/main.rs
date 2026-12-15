@@ -1483,13 +1483,17 @@ fn main() {
                 });
                 cx.background_executor().timer(Duration::from_millis(900)).await;
             }
-            // "wheel=<x>x<y>x<dy>" in COOP_GUI_TASKS: one wheel turn at that point, as a page of pixels.
-            if let Some((x, y, dy)) = std::env::var("COOP_GUI_TASKS").ok().and_then(|v| {
-                v.split(',').find_map(|k| {
-                    let mut at = k.strip_prefix("wheel=")?.split('x').map(|n| n.parse::<f32>().ok());
-                    Some((at.next()??, at.next()??, at.next()??))
-                })
-            }) {
+            // "wheel=<x>x<y>x<dy>" in COOP_GUI_TASKS, any number of times: a wheel turn at each point
+            // in turn, as a page of pixels.
+            let wheels: Vec<(f32, f32, f32)> = std::env::var("COOP_GUI_TASKS").ok().into_iter().flat_map(|v| {
+                v.split(',')
+                    .filter_map(|k| {
+                        let mut at = k.strip_prefix("wheel=")?.split('x').map(|n| n.parse::<f32>().ok());
+                        Some((at.next()??, at.next()??, at.next()??))
+                    })
+                    .collect::<Vec<_>>()
+            }).collect();
+            for (x, y, dy) in wheels {
                 let _ = cx.update_window(any, |_, window, cx| {
                     let delta = gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(dy)));
                     let position = gpui::point(gpui::px(x), gpui::px(y));

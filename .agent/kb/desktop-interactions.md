@@ -171,7 +171,7 @@ wait, for a first agent that could not start.
 
 The Super agent drawer's side column lists `DRAWER_NEEDS` of the project's needs and then a
 "+N more" row that scopes the window to the project and opens Needs you. Shot hooks:
-`needs=<n>` copies atlas-api's first need until it has n; `wheel=<x>x<y>x<dy>` turns the wheel
+`needs=<n>` copies atlas-api's first need until it has n; each `wheel=<x>x<y>x<dy>` turns the wheel
 once at that point and draws a frame, so a `click=` after it hits what scrolled into view.
 
 A commit mark on the timeline shows `Shipped::card` in its tooltip. The history reader

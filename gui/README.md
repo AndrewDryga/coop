@@ -400,6 +400,10 @@ notification. Items already waiting when the window opens do not.
 - The window reads container figures from Docker. Session totals include the helpers that
   belong to that session. The network filter sees traffic twice, so the totals skip its
   copy of the traffic.
+- Recorded runs lists the newest 60 network runs on this Mac, the newest five of each project and
+  every live one, and loads more as you scroll. Under the last one it counts the older runs in
+  scope and names the command that lists them: `coop net runs --all` in a project, and
+  `coop net runs --all-projects`, which lists 25 of each project, for all of them.
 - The Network page lists the newest 200 connections under their total. Past them, the last row
   opens the run's record, which lists every connection and loads more as you scroll.
 - Check output stays in the window. Coop retains the result and duration of the last run.
@@ -505,8 +509,9 @@ simulated one.
 `COOP_GUI_GROW` gives the simulation more than it has, for a picture of a crowded page: a comma
 list of `runs` (twenty more boxes in one project), `long-name` (a need from a project with a
 60-character name), `accounts` (twenty accounts), `providers` (a fifth provider), `needs`
-(thirty more needs of every kind) and `hosts` (sixteen more hosts on the network map). `consoles=<n>` in `COOP_GUI_TASKS` opens that many command tabs,
-and `picker=<dir>` opens the screenshot viewer on that folder's pictures, choosing one to compare.
+(thirty more needs of every kind), `hosts` (sixteen more hosts on the network map) and
+`net-runs` (forty ended network runs). `consoles=<n>` in `COOP_GUI_TASKS` opens that many
+command tabs, and `picker=<dir>` opens the screenshot viewer on that folder's pictures, choosing one to compare.
 
 ## The code
 

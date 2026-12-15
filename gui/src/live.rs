@@ -346,6 +346,7 @@ struct Parts {
     runs: Vec<NetRun>,
     run_paths: HashMap<String, String>,
     runs_total: usize,
+    runs_by_project: std::collections::BTreeMap<String, usize>,
     records: HashMap<String, Record>,
     focus: Vec<String>,
     boxes: Vec<BoxStat>,
@@ -1063,7 +1064,13 @@ fn publish(parts: &mut Parts, w: &mut World) {
         focus.push(record);
     }
     let live = focus[..primary].iter().filter(|r| r.live).count();
-    let mut net = Net { runs: parts.runs.clone(), runs_total: parts.runs_total, lag: 2.4, ..Default::default() };
+    let mut net = Net {
+        runs: parts.runs.clone(),
+        runs_total: parts.runs_total,
+        runs_by_project: parts.runs_by_project.clone(),
+        lag: 2.4,
+        ..Default::default()
+    };
     let mut events: Vec<NetEvent> = Vec::new();
     for (si, r) in focus.iter().enumerate() {
         // Who the record belongs to: the box its container names, with that box's agent.
@@ -2636,7 +2643,9 @@ fn network_loop(live: Arc<Live>) {
                 let mut paths = HashMap::new();
                 let all = list(&v, "runs");
                 let mut per_project = HashMap::new();
+                let mut by_name = std::collections::BTreeMap::new();
                 for r in all {
+                    *by_name.entry(text(r, "project_name")).or_insert(0) += 1;
                     let path = text(r, "project_path");
                     let count = per_project.entry(path.clone()).or_insert(0);
                     *count += 1;
@@ -2657,6 +2666,7 @@ fn network_loop(live: Arc<Live>) {
                     parts.runs = runs;
                     parts.run_paths = paths;
                     parts.runs_total = total;
+                    parts.runs_by_project = by_name;
                     parts.note("coop", None);
                 });
             } else {

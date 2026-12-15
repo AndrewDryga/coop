@@ -616,10 +616,25 @@ fn log(shell: &Shell, w: &World, height: f32, any_live: bool, cx: &mut Context<S
         )
 }
 
+/// How many runs in the scope the window does not keep, for the row under the last of the `listed`
+/// runs it keeps there, once all of them are `shown`: the whole Mac's, or the projects' in scope.
+fn runs_older(shown: usize, listed: usize, net: &Net, scope: &Scope) -> Option<usize> {
+    let total = if scope.is_all() {
+        net.runs_total
+    } else {
+        net.runs_by_project.iter().filter(|(p, _)| scope.has_project(p)).map(|(_, n)| n).sum()
+    };
+    (listed > 0 && shown >= listed).then(|| total.saturating_sub(listed)).filter(|n| *n > 0)
+}
+
 fn runs(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
-    let list: Vec<&NetRun> = w.net.runs.iter().filter(|r| shell.scope.has_project(&r.project)).take(5).collect();
+    let list: Vec<&NetRun> = w.net.runs.iter().filter(|r| shell.scope.has_project(&r.project)).collect();
+    // Every run the window keeps, a page at a time as the list scrolls. The window keeps the newest
+    // runs and a few of each project's; the last row says where the older ones are listed.
+    let shown = shell.rows_shown("net-runs", 20, list.len());
+    let older = runs_older(shown, list.len(), &w.net, &shell.scope);
     // A row opens its record in a panel beside the page.
-    let rows = list.iter().enumerate().map(|(i, r)| {
+    let rows = list.iter().take(shown).enumerate().map(|(i, r)| {
         let on = shell.record.as_ref().is_some_and(|open| open.1 == r.id);
         let (project, id) = (r.project.clone(), r.id.clone());
         action(("net-run", i))
@@ -667,7 +682,36 @@ fn runs(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             "Recorded runs",
             num(format!("{} on this Mac", fmt_count(w.net.runs_total as u64))).text_size(px(12.5)).text_color(theme::muted()),
         ))
-        .children(rows)
+        .child(
+            div()
+                .id("net-runs")
+                .max_h(px(36. * 5.5))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .children(rows)
+                .children(older.map(|n| {
+                    // `--all-projects` lists 25 of each project; `--all` lists every run of the
+                    // project it runs in.
+                    let said = if shell.scope.is_all() {
+                        format!("{} older: coop net runs --all-projects (25 per project)", fmt_count(n as u64))
+                    } else {
+                        format!("{} older: coop net runs --all, in the project", fmt_count(n as u64))
+                    };
+                    div()
+                        .h(px(36.))
+                        .flex_none()
+                        .px(px(16.))
+                        .flex()
+                        .items_center()
+                        .border_t_1()
+                        .border_color(theme::rule())
+                        .text_size(px(12.5))
+                        .text_color(theme::muted())
+                        .child(div().min_w_0().truncate().child(said))
+                }))
+                .scrolled(&shell.scroll("net-runs")),
+        )
         .when(list.is_empty(), |d| d
             .child(empty_state("network", "No runs recorded here", "A run with filtered networking is listed here.")))
 }
@@ -1821,6 +1865,24 @@ mod tests {
         // A few hosts are all drawn, in the same order.
         let (shown, hidden) = drawn(&hosts[25..]);
         assert_eq!((names(shown), hidden.len()), (names(hosts[25..].iter().collect()), 0));
+    }
+
+    #[test]
+    fn the_older_runs_row_follows_the_last_kept_run() {
+        let run = |n: usize| NetRun { id: format!("r{n}"), project: "p".into(), started: std::time::SystemTime::now(), live: false };
+        let by_project = [("p", 40), ("p-rollout", 7), ("q", 365)].map(|(p, n)| (p.to_string(), n)).into();
+        let net = Net { runs: (0..75).map(run).collect(), runs_total: 412, runs_by_project: by_project, ..Default::default() };
+        let all = Scope::default();
+        // While pages of the 75 kept runs remain, the list ends on a run; then the rest are counted.
+        assert_eq!(runs_older(20, 75, &net, &all), None);
+        assert_eq!(runs_older(75, 75, &net, &all), Some(412 - 75));
+        // A project's row counts only its own runs and its worktrees'.
+        assert_eq!(runs_older(5, 5, &net, &narrowed("p", &[])), Some(35));
+        assert_eq!(runs_older(5, 5, &net, &narrowed("p", &["p-rollout"])), Some(42));
+        // No row under an empty list, nor once the window keeps every run.
+        assert_eq!(runs_older(0, 0, &net, &narrowed("r", &[])), None);
+        assert_eq!(runs_older(75, 75, &Net { runs_total: 75, ..net.clone() }, &all), None);
+        assert_eq!(runs_older(40, 40, &net, &narrowed("p", &[])), None);
     }
 
     #[test]

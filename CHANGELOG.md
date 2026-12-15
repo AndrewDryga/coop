@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **The network page reaches every recorded run.** Recorded runs page through every kept run in the current scope, and the last row counts the older runs and gives the command that lists them.
 - **Waiting and blocked hosts are always drawn on the network map.** The map draws up to 18 hosts, waiting and blocked ones first, and "and N more" opens a list of the rest with their state.
 - **The desktop self-test holds the demo still while it checks.** Checks that read what the simulated projects just did pause the simulation first, so a busy computer no longer lets the demo move on before the check reads it.
 - **File tags in messages show what they open.** In the desktop app a file named in a sent message shows a picture or page sign. Resting the pointer on it shows a thumbnail for a picture in the project, or the file's type and folder. A click opens it as before, and a tag whose file is gone is struck through and says so.

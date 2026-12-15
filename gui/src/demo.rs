@@ -879,6 +879,8 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         }
     }
     w.net.runs_total = 412;
+    let by_project = [("atlas-api", 160), ("ledger", 120), ("orbit-web", 80), ("dispatch", 52)];
+    w.net.runs_by_project = by_project.map(|(p, n)| (p.to_string(), n)).into();
 
     for (name, group, role, cpu, gb) in BOXES {
         w.boxes.push(sim_box(name, group, role, *cpu, *gb, w.boxes.len(), rng.below(90) as u32));
@@ -1051,7 +1053,8 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
 /// `COOP_GUI_GROW`, for a screenshot of what the simulation has too little of: a comma list of
 /// "runs" (atlas-api gets twenty more boxes), "long-name" (a need from a project with a
 /// 60-character name), "accounts" (twenty accounts), "providers" (a fifth provider), "needs"
-/// (thirty more needs, of every kind) and "hosts" (sixteen more hosts reached).
+/// (thirty more needs, of every kind), "hosts" (sixteen more hosts reached) and "net-runs" (forty
+/// ended network runs).
 fn grow(w: &mut World, spec: Option<&str>) {
     let Some(spec) = spec else { return };
     for key in spec.split(',') {
@@ -1106,6 +1109,15 @@ fn grow(w: &mut World, spec: Option<&str>) {
                         w.net.links.push(Link { src, dst, rate: 0.0, conns: 3, sent: 4_000, recv: 90_000, seen: f64::MIN, hist });
                     }
                 }
+            }
+            "net-runs" => {
+                let names: Vec<String> = w.projects.iter().map(|p| p.name.clone()).collect();
+                w.net.runs.extend((1..=40).map(|n| NetRun {
+                    id: format!("{n:02}e7c41a9d"),
+                    project: names[n % names.len()].clone(),
+                    started: SystemTime::now() - Duration::from_secs(n as u64 * 5400),
+                    live: false,
+                }));
             }
             "needs" => {
                 let kinds = [
