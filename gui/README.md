@@ -98,7 +98,13 @@ still missing:
 The page asks `coop init --check --json` every few seconds, so installing or starting the runtime
 elsewhere moves it on by itself. Nothing is written before **Write these files**: the app passes
 the plan's digest to `coop init --apply`, and coop refuses when the folder changed since the files
-were shown. Then the page shows the new plan. **Copy a setup prompt for my agent** copies a message
+were shown. Then the page shows the new plan.
+
+A project whose own AGENTS.md lacks Coop's instructions gets a line with **Preview changes**. It
+shows the exact change below the line and chooses nothing: **Cancel**, or leaving the page, keeps
+AGENTS.md out of the files to write. **Accept the change** adds it to them, and **Leave AGENTS.md as
+it is** takes it back before **Write these files**. A change read for other choices is read again
+and shown. A plan that would write anything else to AGENTS.md takes the accepted change back. **Copy a setup prompt for my agent** copies a message
 for a coding agent you already use, for a project whose build needs more than the defaults.
 
 ## The app as it ships

@@ -366,8 +366,8 @@ fn files_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
             .on_click(cx.listener(|this, _, _, cx| this.setup_review(cx)))
             .into_any_element()
     };
-    // A project Coop set up before is done here: it works as it is.
-    if plan.set_up() {
+    // A project Coop set up before is done here, unless the person accepted a change to it.
+    if !s.writes(plan) {
         return row(Mark::Done, "Project files", "Coop is set up in this project.", Vec::new());
     }
     let count = |n: usize, word: &str| format!("{n} file{} {word}", if n == 1 { "" } else { "s" });
@@ -401,25 +401,30 @@ fn tools_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     Some(row(Mark::Todo, title, detail, vec![add.into_any_element()]))
 }
 
-/// Coop's offer to add its instructions to an AGENTS.md the project already had. Nothing is
-/// written by the press: the change joins the files to look at and write. `None` when the file
-/// is coop's own or already has the section.
-fn instructions_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
+/// Coop's offer to add its instructions to an AGENTS.md the project already had. Preview changes
+/// shows the change below the line and chooses nothing; only its Accept adds the change to the
+/// files to write. `None` when the file is coop's own or already has the section.
+fn instructions_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     let offer = s.plan.as_ref()?.instructions.as_ref()?;
     let lacks = "Agents read AGENTS.md first. Yours does not tell them about the task queue and one commit per task.";
+    let note = |detail: String| match &s.instructions_note {
+        Some(why) => (Mark::Problem, format!("{why}\n{detail}")),
+        None => (Mark::Todo, detail),
+    };
     if s.choices.add_instructions || offer.selected {
         let (title, detail) = match offer.update {
             true => (
                 "Coop's instructions in AGENTS.md will be updated",
-                "The marked section is replaced when the files are written. Your text stays as it is.",
+                "You accepted the change. The marked section is replaced when the files are written. Your text stays as it is.",
             ),
             false => (
                 "Coop's instructions will be added to AGENTS.md",
-                "A marked section goes after your own text when the files are written. Your text stays as it is.",
+                "You accepted the change. A marked section goes after your own text when the files are written. Your text stays as it is.",
             ),
         };
         let undo = button("setup-keep-instructions", "Leave AGENTS.md as it is", false)
-            .on_click(cx.listener(|this, _, _, cx| this.setup_add_instructions(false, cx)));
+            .tooltip(tip("Takes the change out of the files to write."))
+            .on_click(cx.listener(|this, _, _, cx| this.setup_leave_instructions(cx)));
         return Some(row(Mark::Todo, title, detail, vec![undo.into_any_element()]));
     }
     if !offer.available {
@@ -429,15 +434,85 @@ fn instructions_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
             .on_click(cx.listener(|this, _, _, cx| this.copy_setup_instructions(cx)));
         return Some(row(Mark::Problem, "Your AGENTS.md lacks Coop's instructions", detail, vec![copy.into_any_element()]));
     }
-    let add = button("setup-add-instructions", "Show the change", false)
-        .tooltip(tip("Adds the change to the files below, where you can read it before anything is written."))
-        .on_click(cx.listener(|this, _, _, cx| this.setup_add_instructions(true, cx)));
-    if offer.update {
-        let detail = "The section Coop added to your AGENTS.md is from another version. Coop can replace it. Your own text stays as it is.";
-        return Some(row(Mark::Todo, "Coop's instructions in AGENTS.md have a newer text", detail, vec![add.into_any_element()]));
-    }
-    let detail = format!("{lacks} Coop can add a marked section after your own text, which stays as it is.");
-    Some(row(Mark::Todo, "Your AGENTS.md lacks Coop's instructions", detail, vec![add.into_any_element()]))
+    // The preview has its own Accept and Cancel.
+    let actions = match s.instructions_preview {
+        Some(_) => Vec::new(),
+        None => vec![
+            button("setup-add-instructions", "Preview changes", false)
+                .tooltip(tip("Shows the change to AGENTS.md. Nothing is added to the files to write until you accept it."))
+                .on_click(cx.listener(|this, _, _, cx| this.setup_preview_instructions(cx)))
+                .into_any_element(),
+        ],
+    };
+    let (title, detail) = match offer.update {
+        true => (
+            "Coop's instructions in AGENTS.md have a newer text",
+            "The section Coop added to your AGENTS.md is from another version. Coop can replace it. Your own text stays as it is."
+                .to_string(),
+        ),
+        false => (
+            "Your AGENTS.md lacks Coop's instructions",
+            format!("{lacks} Coop can add a marked section after your own text, which stays as it is."),
+        ),
+    };
+    let (mark, detail) = note(detail);
+    let line = row(mark, title, detail, actions);
+    Some(match &s.instructions_preview {
+        Some(preview) => div().flex().flex_col().child(line).child(instructions_preview(shell, preview, cx)),
+        None => line,
+    })
+}
+
+/// The change to AGENTS.md as it would be written, with the presses that accept it or close it.
+fn instructions_preview(shell: &Shell, p: &crate::onboard::Proposal, cx: &mut Context<Shell>) -> Div {
+    let change = p.change();
+    let body: AnyElement = match (&p.plan, &p.error, change) {
+        (_, Some(why), _) => notice(Tone::Fail, "Coop could not show the change", why.clone()).into_any_element(),
+        (None, None, _) => div().text_size(px(12.5)).text_color(theme::muted()).child("Reading the change…").into_any_element(),
+        (Some(_), None, None) => notice(Tone::Warn, "Coop has no change for AGENTS.md now", "The file changed since the page read it.")
+            .into_any_element(),
+        (Some(_), None, Some(_)) => {
+            let drawn = p.rows.clone();
+            let scroll = p.scroll.clone();
+            panel()
+                .h(px((drawn.len() as f32 * 22.).clamp(66., 320.)))
+                .overflow_hidden()
+                .relative()
+                .child(
+                    uniform_list(
+                        "setup-instructions-content",
+                        drawn.len(),
+                        cx.processor(move |_: &mut Shell, range: std::ops::Range<usize>, _, _| {
+                            range.map(|i| line(&drawn[i])).collect::<Vec<_>>()
+                        }),
+                    )
+                    .track_scroll(&scroll)
+                    .size_full(),
+                )
+                .child(shell.scroll("setup-instructions-content").uniform_bar(&p.scroll))
+                .into_any_element()
+        }
+    };
+    let accept = match change {
+        Some(_) => button("setup-accept-instructions", "Accept the change", true)
+            .tooltip(tip("Adds this change to the files to write. Nothing is written until Write these files."))
+            .on_click(cx.listener(|this, _, _, cx| this.setup_accept_instructions(cx)))
+            .into_any_element(),
+        None => idle_button("setup-accept-instructions", "Accept the change", "There is no change on screen to accept.").into_any_element(),
+    };
+    let cancel = button("setup-cancel-instructions", "Cancel", false)
+        .tooltip(tip("Closes the preview. AGENTS.md stays out of the files to write."))
+        .on_click(cx.listener(|this, _, _, cx| this.setup_close_instructions(cx)));
+    div()
+        .px(px(18.))
+        .pb(px(14.))
+        .pl(px(50.))
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(div().text_size(px(12.5)).text_color(theme::muted()).child("AGENTS.md as Coop would change it"))
+        .child(body)
+        .child(div().flex().justify_end().gap(px(8.)).child(cancel).child(accept))
 }
 
 /// The setup files the last commit lacks, with the press that commits them and nothing else.
@@ -609,7 +684,7 @@ fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
 
 /// The files setup writes: what to choose, the list, and the open file's content.
 fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
-    let plan = s.plan.as_ref().filter(|p| s.reviewing && p.ready && !p.set_up())?;
+    let plan = s.plan.as_ref().filter(|p| s.reviewing && p.ready && s.writes(p))?;
     let agents = plan.agents_available.iter().enumerate().map(|(i, agent)| {
         let (on, agent) = (plan.agents.contains(agent), agent.clone());
         toggle_chip(("setup-agent", i), setup::agent_name(&agent), None, on, theme::cyan())
@@ -981,7 +1056,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .child(divider())
                 .child(files_row(s, cx))
                 .children(tools_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
-                .children(instructions_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
+                .children(instructions_row(shell, s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .children(commit_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .children(fork_box_row(s).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .child(divider())

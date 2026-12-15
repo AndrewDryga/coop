@@ -5322,6 +5322,39 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         offered == Some((true, false, false, Some(".agent/claude/hooks/commit-gate.sh".into())))
             && asked == Some((true, true, true, Some("AGENTS.md".into()))),
     );
+    // Preview changes shows the change and chooses nothing: Cancel leaves the files to write as
+    // they were, and only Accept adds AGENTS.md to them.
+    let previewed = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |s, _, _| {
+                let setup = s.setup.as_ref()?;
+                let change = setup.plan.as_ref()?.files().any(|c| c.path == "AGENTS.md");
+                Some((setup.choices.add_instructions, change, setup.instructions_preview.is_some()))
+            })
+            .ok()
+            .flatten()
+    };
+    stage(cx, "instructions-preview");
+    let open = previewed(cx);
+    send(cx, vec![]);
+    snap(cx, "setup-instructions-preview");
+    let _ = window.update(cx, |s, _, cx| s.setup_close_instructions(cx));
+    let cancelled = previewed(cx);
+    stage(cx, "instructions-preview");
+    let _ = window.update(cx, |s, _, cx| s.setup_accept_instructions(cx));
+    let accepted = previewed(cx);
+    let step = window.update(cx, |s, _, _| {
+        let shared = s.shared().clone();
+        let w = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+        s.setup.as_ref().map(|setup| setup.step(&w))
+    });
+    check(
+        "a preview of AGENTS.md chooses nothing, Cancel keeps the files to write, and Accept adds the change",
+        open == Some((false, false, true))
+            && cancelled == Some((false, false, false))
+            && accepted == Some((true, true, false))
+            && step.ok().flatten() == Some(onboard::Step::Write),
+    );
     // A project whose setup files are not in the last commit lists them, and a saved tool check
     // that found a tool missing says so.
     let rows = |cx: &mut gpui::AsyncApp| {

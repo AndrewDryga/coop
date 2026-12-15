@@ -78,10 +78,61 @@ pub struct Setup {
     pub scroll: gpui::UniformListScrollHandle,
     /// A screenshot or test asked for the look of a Mac with no account signed in.
     pub staged_signed_out: bool,
+    /// Coop's instructions for AGENTS.md, shown for reading and not chosen: the plan's files
+    /// stay as they are until the person accepts the change.
+    pub instructions_preview: Option<Proposal>,
+    /// The AGENTS.md change the person accepted. A plan that would write anything else to the file
+    /// takes the choice back, so only what was read is ever written.
+    pub accepted_instructions: Option<setup::Change>,
+    /// Why an accepted change to AGENTS.md was taken back, or a preview was read again.
+    pub instructions_note: Option<String>,
     /// Counts plans asked for, so an answer to an older question is dropped.
     asked: u64,
+    /// Counts the plans asked for beside the page's own, a preview's, so a new one drops an older
+    /// answer and never the page's plan.
+    previews: u64,
     /// Told apart from another setup opened later for the same folder.
     opened: u64,
+}
+
+/// A change shown for reading before it is chosen: the plan coop gives for these choices, kept
+/// apart from the plan the page writes.
+pub struct Proposal {
+    pub choices: Choices,
+    pub plan: Option<Plan>,
+    pub error: Option<String>,
+    /// The proposed file as diff rows, read once when the plan arrives.
+    pub rows: Arc<Vec<crate::model::DiffRow>>,
+    pub scroll: gpui::UniformListScrollHandle,
+    /// Told apart from a later preview, so an older answer is dropped.
+    asked: u64,
+}
+
+impl Proposal {
+    fn new(choices: Choices, asked: u64) -> Proposal {
+        Proposal { choices, plan: None, error: None, rows: Arc::default(), scroll: gpui::UniformListScrollHandle::new(), asked }
+    }
+
+    /// The AGENTS.md change of the proposed plan.
+    pub fn change(&self) -> Option<&setup::Change> {
+        self.plan.as_ref().and_then(instructions_change).filter(|c| c.after.is_some())
+    }
+
+    fn read(&mut self, plan: Plan) {
+        self.plan = Some(plan);
+        self.rows = self.change().map(change_rows).unwrap_or_default();
+    }
+}
+
+/// A change as the rows the setup page draws: a new file is all added lines.
+fn change_rows(c: &setup::Change) -> Arc<Vec<crate::model::DiffRow>> {
+    let rows = crate::model::parse_diff(&setup::diff_text(c), 4000).rows;
+    Arc::new(rows.iter().filter(|r| r.kind != crate::model::RowKind::File).cloned().collect())
+}
+
+/// The AGENTS.md change a plan writes.
+fn instructions_change(plan: &Plan) -> Option<&setup::Change> {
+    plan.changes.iter().find(|c| c.path == "AGENTS.md")
 }
 
 /// What the setup page's main button does next.
@@ -145,9 +196,51 @@ impl Setup {
             rows: Default::default(),
             scroll: gpui::UniformListScrollHandle::new(),
             staged_signed_out: false,
+            instructions_preview: None,
+            accepted_instructions: None,
+            instructions_note: None,
             asked: 0,
+            previews: 0,
             opened,
         }
+    }
+
+    /// Asks for the page's plan again: an answer to an earlier question is dropped from now on.
+    fn ask_plan(&mut self) -> u64 {
+        self.asked += 1;
+        self.planning = true;
+        self.asked
+    }
+
+    /// The answer to the plan asked for as `asked`. `None` when a later question replaced it;
+    /// otherwise whether the plan must be asked for again, without a change nobody read.
+    fn planned(&mut self, asked: u64, plan: Result<Plan, String>) -> Option<bool> {
+        if self.asked != asked {
+            return None;
+        }
+        self.planning = false;
+        match plan {
+            Ok(plan) => {
+                let kept = self.keep_accepted(&plan);
+                if self.open_file.as_ref().is_some_and(|open| !plan.changes.iter().any(|c| &c.path == open)) {
+                    self.open_file = plan.files().find(|c| c.after.is_some()).map(|c| c.path.clone());
+                }
+                (self.plan, self.plan_error) = (Some(plan), None);
+                Some(!kept)
+            }
+            Err(why) => {
+                self.plan_error = Some(why);
+                Some(false)
+            }
+        }
+    }
+
+    /// Opens the AGENTS.md preview, read for the choices as they are with the change in them.
+    fn preview_instructions(&mut self) -> (Choices, u64) {
+        self.previews += 1;
+        let choices = Choices { add_instructions: true, ..self.choices.clone() };
+        self.instructions_preview = Some(Proposal::new(choices.clone(), self.previews));
+        (choices, self.previews)
     }
 
     /// The accounts that are signed in, as "claude", from the window's own account list.
@@ -170,23 +263,52 @@ impl Setup {
         if let Some((_, rows)) = kept.as_ref().filter(|(k, _)| *k == key) {
             return rows.clone();
         }
-        let rows = plan
-            .changes
-            .iter()
-            .find(|c| &c.path == path)
-            .map(|c| {
-                Arc::new(
-                    crate::model::parse_diff(&setup::diff_text(c), 4000)
-                        .rows
-                        .iter()
-                        .filter(|r| r.kind != crate::model::RowKind::File)
-                        .cloned()
-                        .collect::<Vec<_>>(),
-                )
-            })
-            .unwrap_or_default();
+        let rows = plan.changes.iter().find(|c| &c.path == path).map(change_rows).unwrap_or_default();
         *kept = Some((key, rows.clone()));
         rows
+    }
+
+    /// The page has files to write: the project is not set up yet, or the person accepted a change
+    /// to a project that is.
+    pub fn writes(&self, plan: &Plan) -> bool {
+        !plan.set_up() || self.choices.add_instructions
+    }
+
+    /// Accepts the AGENTS.md change on screen: the plan it was read from becomes the plan to
+    /// write. Refused when the choices changed since it was read, or it has no change.
+    pub fn accept_instructions(&mut self) -> Result<(), &'static str> {
+        let Some(preview) = self.instructions_preview.as_ref() else { return Err("Nothing is shown to accept.") };
+        let change = preview.change().cloned().ok_or("Coop has no change for AGENTS.md now.")?;
+        let chosen = Choices { add_instructions: true, ..self.choices.clone() };
+        if preview.choices != chosen {
+            return Err("The choices changed since the change was read, so it was read again. Look at it before you accept it.");
+        }
+        let plan = self.instructions_preview.take().and_then(|p| p.plan);
+        // A plan asked for before this one is older than the change accepted here.
+        self.asked += 1;
+        self.planning = false;
+        (self.choices, self.plan, self.accepted_instructions, self.instructions_note) = (chosen, plan, Some(change), None);
+        (self.reviewing, self.open_file) = (true, Some("AGENTS.md".into()));
+        Ok(())
+    }
+
+    /// Takes the accepted AGENTS.md change back when this plan would write something else to the
+    /// file. True when the choice stands, or there was none.
+    pub fn keep_accepted(&mut self, plan: &Plan) -> bool {
+        if !self.choices.add_instructions {
+            return true;
+        }
+        let same = match (instructions_change(plan), &self.accepted_instructions) {
+            (Some(now), Some(read)) => now.before == read.before && now.after == read.after,
+            _ => false,
+        };
+        if !same {
+            (self.choices.add_instructions, self.accepted_instructions) = (false, None);
+            let why = "AGENTS.md changed after you accepted Coop's instructions, so they were taken out of the files to write. \
+                       Preview the change again.";
+            self.instructions_note = Some(why.into());
+        }
+        same
     }
 
     /// A sign-in runs in the box, so it waits while the box's image is being built.
@@ -237,7 +359,7 @@ impl Setup {
         if self.signed_in(w).is_empty() {
             return Step::Connect;
         }
-        if !plan.set_up() {
+        if self.writes(plan) {
             return Step::Write;
         }
         if !self.sandbox_ready() {
@@ -374,6 +496,7 @@ impl Shell {
             return;
         };
         self.staged_bare = stage != "add";
+        let mut staged_change = None;
         let mut check = Check {
             git_installed: true,
             runtime: Runtime::Ready,
@@ -396,7 +519,7 @@ impl Shell {
                 plan.tools_question = Some(("Agents cannot build Go in this project's box".into(), detail.into()));
             }
             // A project that had its own AGENTS.md, which coop kept.
-            "instructions" | "instructions-added" | "instructions-refused" | "instructions-update" => {
+            "instructions" | "instructions-added" | "instructions-refused" | "instructions-update" | "instructions-preview" => {
                 let why = "It already existed, so it lacks Coop's instructions for agents: the task queue and one commit per task. \
                            To see them and add them below your own text, run coop init --add-instructions.";
                 plan.notices.push(("Coop kept your AGENTS.md".into(), why.into()));
@@ -415,19 +538,18 @@ impl Shell {
                     update: stage == "instructions-update",
                 });
                 plan.changes.retain(|c| c.path != "AGENTS.md" && c.path != "CLAUDE.md");
+                let change = setup::Change {
+                    path: "AGENTS.md".into(),
+                    changes: true,
+                    kind: "file".into(),
+                    target: String::new(),
+                    before: Some(own.into()),
+                    after: Some(format!("{own}\n{section}")),
+                };
                 if stage == "instructions-added" {
-                    plan.changes.insert(
-                        0,
-                        setup::Change {
-                            path: "AGENTS.md".into(),
-                            changes: true,
-                            kind: "file".into(),
-                            target: String::new(),
-                            before: Some(own.into()),
-                            after: Some(format!("{own}\n{section}")),
-                        },
-                    );
+                    plan.changes.insert(0, change.clone());
                 }
+                staged_change = Some(change);
             }
             "prepare" | "ready" | "shallow" | "uncommitted" | "tool-versions" | "tools-unchecked" | "tools-found" | "tools-missing" => {
                 if stage == "tool-versions" {
@@ -465,10 +587,22 @@ impl Shell {
             }
             _ => {}
         }
+        let proposed = staged_change.map(|change| {
+            let mut proposed = plan.clone();
+            proposed.changes.retain(|c| c.path != "AGENTS.md");
+            proposed.changes.insert(0, change);
+            proposed
+        });
         self.show_setup(plan, Some(check), matches!(stage, "review" | "add" | "instructions"), cx);
         if let Some(s) = &mut self.setup {
             if stage == "instructions-added" {
                 (s.choices.add_instructions, s.reviewing, s.open_file) = (true, true, Some("AGENTS.md".into()));
+                s.accepted_instructions = proposed.as_ref().and_then(|p| instructions_change(p).cloned());
+            }
+            if stage == "instructions-preview" {
+                let mut preview = Proposal::new(Choices { add_instructions: true, ..s.choices.clone() }, 0);
+                preview.read(proposed.unwrap_or_default());
+                s.instructions_preview = Some(preview);
             }
             let prepared = ["ready", "shallow", "uncommitted", "tool-versions", "tools-unchecked", "tools-found", "tools-missing"];
             let built = prepared.contains(&stage);
@@ -605,23 +739,17 @@ impl Shell {
     /// Asks coop for the plan again, with the choices as they are now.
     pub fn setup_replan(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.setup.as_mut() else { return };
-        s.asked += 1;
-        s.planning = true;
-        let (dir, choices, asked, opened) = (s.dir.clone(), s.choices.clone(), s.asked, s.opened);
+        let asked = s.ask_plan();
+        let (dir, choices, opened) = (s.dir.clone(), s.choices.clone(), s.opened);
         cx.spawn(async move |this, cx| {
             let plan = cx.background_executor().spawn(async move { setup::plan(&dir, &choices) }).await;
             let _ = this.update(cx, |this, cx| {
                 // An answer for another folder, or to a question asked before the last change.
-                let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened && s.asked == asked) else { return };
-                s.planning = false;
-                match plan {
-                    Ok(plan) => {
-                        if s.open_file.as_ref().is_some_and(|open| !plan.changes.iter().any(|c| &c.path == open)) {
-                            s.open_file = plan.files().find(|c| c.after.is_some()).map(|c| c.path.clone());
-                        }
-                        (s.plan, s.plan_error) = (Some(plan), None);
-                    }
-                    Err(why) => s.plan_error = Some(why),
+                let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened) else { return };
+                // That plan writes a change to AGENTS.md nobody read: the files are asked for
+                // again without it, and nothing can be written meanwhile.
+                if s.planned(asked, plan) == Some(true) {
+                    this.setup_replan(cx);
                 }
                 cx.notify();
             });
@@ -665,14 +793,66 @@ impl Shell {
         self.setup_replan(cx);
     }
 
-    /// The person asked for coop's instructions in their own AGENTS.md, or took that back. The
-    /// change is written with the project files, so it shows in the same review first.
-    pub fn setup_add_instructions(&mut self, add: bool, cx: &mut Context<Self>) {
-        let Some(s) = self.setup.as_mut() else { return };
-        s.choices.add_instructions = add;
-        if add {
-            (s.reviewing, s.open_file) = (true, Some("AGENTS.md".into()));
+    /// Shows the change Coop's instructions make to the project's own AGENTS.md, for reading. It
+    /// is asked for as a plan of its own: the plan the page writes stays as it is until the person
+    /// accepts the change.
+    pub fn setup_preview_instructions(&mut self, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo {
+            return self.say("Simulated data. On this Mac it would run  coop init --plan --json --add-instructions", cx);
         }
+        let Some(s) = self.setup.as_mut() else { return };
+        let (choices, asked) = s.preview_instructions();
+        let (dir, opened) = (s.dir.clone(), s.opened);
+        cx.spawn(async move |this, cx| {
+            let plan = cx.background_executor().spawn(async move { setup::plan(&dir, &choices) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened) else { return };
+                // Closed, or another preview was asked for since.
+                let Some(preview) = s.instructions_preview.as_mut().filter(|p| p.asked == asked) else { return };
+                match plan {
+                    Ok(plan) => preview.read(plan),
+                    Err(why) => preview.error = Some(why),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Closes the preview. Nothing was chosen, so nothing changes.
+    pub fn setup_close_instructions(&mut self, cx: &mut Context<Self>) {
+        if let Some(s) = self.setup.as_mut() {
+            (s.instructions_preview, s.instructions_note) = (None, None);
+            cx.notify();
+        }
+    }
+
+    /// The person accepted the change they read: it joins the files to write, which open on it.
+    /// A change read for other choices is read again and shown, never accepted unseen.
+    pub fn setup_accept_instructions(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.setup.as_mut() else { return };
+        match s.accept_instructions() {
+            Ok(()) => {
+                cx.notify();
+                self.setup_review_open(cx);
+            }
+            Err(why) => {
+                if s.instructions_preview.is_some() {
+                    self.setup_preview_instructions(cx);
+                }
+                if let Some(s) = self.setup.as_mut() {
+                    s.instructions_note = Some(why.into());
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    /// The person took the accepted change back: AGENTS.md is left as it is.
+    pub fn setup_leave_instructions(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.setup.as_mut() else { return };
+        (s.choices.add_instructions, s.accepted_instructions, s.instructions_note) = (false, None, None);
         self.setup_replan(cx);
     }
 
@@ -751,18 +931,23 @@ impl Shell {
         let opened = s.reviewing;
         cx.notify();
         if opened {
-            // The files are laid out by the next frame. In a short window, or above an open
-            // console, they would otherwise open below the bottom edge.
-            cx.spawn(async move |this, cx| {
-                for _ in 0..5 {
-                    cx.background_executor().timer(Duration::from_millis(50)).await;
-                    if this.update(cx, |this, cx| this.setup_reveal_files(cx)).unwrap_or(true) {
-                        break;
-                    }
-                }
-            })
-            .detach();
+            self.setup_review_open(cx);
         }
+    }
+
+    /// Brings the open file list into view once it is laid out.
+    fn setup_review_open(&mut self, cx: &mut Context<Self>) {
+        // The files are laid out by the next frame. In a short window, or above an open
+        // console, they would otherwise open below the bottom edge.
+        cx.spawn(async move |this, cx| {
+            for _ in 0..5 {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                if this.update(cx, |this, cx| this.setup_reveal_files(cx)).unwrap_or(true) {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Brings the top of the open file list to the top of the setup page, as far as the page
@@ -807,13 +992,18 @@ impl Shell {
                         s.choices.git_init = false;
                         s.choices.pin_tools = false;
                         s.choices.add_instructions = false;
+                        s.accepted_instructions = None;
                         this.setup_replan(cx);
                     }
                     Ok(Applied::Stale(plan)) => {
                         let why = "The folder changed since these files were shown, so nothing was written. Look at them again.";
                         s.apply_error = Some(("The files were not written", why.into()));
+                        let kept = s.keep_accepted(&plan);
                         s.open_file = plan.files().find(|c| c.after.is_some()).map(|c| c.path.clone());
                         (s.plan, s.reviewing) = (Some(*plan), true);
+                        if !kept {
+                            this.setup_replan(cx);
+                        }
                     }
                     Ok(Applied::Differs(paths)) => {
                         s.apply_error = Some(("The files were written, with a difference", format!(
@@ -1143,6 +1333,91 @@ mod tests {
         assert!(!s.sandbox_ready(), "coop's own answer decides for a project with a Dockerfile");
         s.check.as_mut().unwrap().image_built = Some(true);
         assert!(s.sandbox_ready());
+    }
+
+    fn agents_change(after: &str) -> setup::Change {
+        setup::Change {
+            path: "AGENTS.md".into(),
+            changes: true,
+            kind: "file".into(),
+            before: Some("# mine\n".into()),
+            after: Some(format!("# mine\n{after}")),
+            ..Default::default()
+        }
+    }
+
+    /// A set-up project with its own AGENTS.md, and a preview of the change read for its choices.
+    fn previewed(after: &str) -> Setup {
+        let plan = Plan { ready: true, initialized: true, digest: "kept".into(), ..Plan::default() };
+        let mut s = Setup::new(plan.clone(), Choices::default(), 1);
+        let mut preview = Proposal::new(Choices { add_instructions: true, ..Choices::default() }, 0);
+        preview.read(Plan { changes: vec![agents_change(after)], digest: "with".into(), ..plan });
+        s.instructions_preview = Some(preview);
+        s
+    }
+
+    #[test]
+    fn a_preview_chooses_nothing_until_it_is_accepted() {
+        let mut s = previewed("<!-- coop -->\n");
+        // Open, the preview leaves the plan to write and the choices as they were.
+        assert!(!s.choices.add_instructions && s.plan.as_ref().unwrap().changes.is_empty());
+        assert!(!s.writes(s.plan.as_ref().unwrap()));
+        assert!(!s.instructions_preview.as_ref().unwrap().rows.is_empty(), "the change is shown as diff rows");
+        // Cancel is closing it: nothing else moves.
+        let mut closed = previewed("<!-- coop -->\n");
+        closed.instructions_preview = None;
+        assert!(!closed.choices.add_instructions && closed.plan.as_ref().unwrap().digest == "kept");
+        // Accept makes the plan it was read from the plan to write, open on AGENTS.md.
+        s.accept_instructions().unwrap();
+        let plan = s.plan.clone().unwrap();
+        assert!(s.choices.add_instructions && plan.digest == "with" && s.instructions_preview.is_none());
+        assert!(s.writes(&plan), "a set-up project has the accepted change to write");
+        assert_eq!((s.reviewing, s.open_file.as_deref()), (true, Some("AGENTS.md")));
+    }
+
+    #[test]
+    fn a_preview_read_for_other_choices_is_not_accepted() {
+        let mut s = previewed("<!-- coop -->\n");
+        s.choices.services = vec!["postgres".into()];
+        assert!(s.accept_instructions().is_err());
+        assert!(!s.choices.add_instructions && s.accepted_instructions.is_none() && s.plan.as_ref().unwrap().digest == "kept");
+        // Nor one with no change in it.
+        let mut empty = previewed("");
+        empty.instructions_preview.as_mut().unwrap().plan.as_mut().unwrap().changes.clear();
+        assert!(empty.accept_instructions().is_err() && !empty.choices.add_instructions);
+    }
+
+    #[test]
+    fn a_preview_never_drops_the_answer_of_the_plan_asked_for_before_it() {
+        let mut s = Setup::new(Plan { ready: true, initialized: true, ..Plan::default() }, Choices::default(), 1);
+        let asked = s.ask_plan();
+        s.preview_instructions();
+        assert_eq!(s.planned(asked, Ok(Plan { digest: "new".into(), ..Plan::default() })), Some(false));
+        assert!(!s.planning, "the page can write again once its plan arrives");
+        assert_eq!(s.plan.as_ref().unwrap().digest, "new");
+        // An answer to a question a later one replaced is still dropped.
+        let old = s.ask_plan();
+        let new = s.ask_plan();
+        assert_eq!(s.planned(old, Ok(Plan::default())), None);
+        assert!(s.planning && s.planned(new, Err("coop failed".into())) == Some(false) && !s.planning);
+    }
+
+    #[test]
+    fn a_plan_that_writes_another_change_to_agents_md_takes_the_choice_back() {
+        let mut s = previewed("<!-- coop -->\n");
+        s.accept_instructions().unwrap();
+        let same = Plan { changes: vec![agents_change("<!-- coop -->\n")], ..Plan::default() };
+        assert!(s.keep_accepted(&same) && s.choices.add_instructions);
+        let other = Plan { changes: vec![agents_change("<!-- edited -->\n")], ..Plan::default() };
+        assert!(!s.keep_accepted(&other));
+        assert!(!s.choices.add_instructions && s.accepted_instructions.is_none() && s.instructions_note.is_some());
+        // A plan without the change, for a file that changed into one Coop will not edit, too.
+        let mut s = previewed("<!-- coop -->\n");
+        s.accept_instructions().unwrap();
+        assert!(!s.keep_accepted(&Plan::default()) && !s.choices.add_instructions);
+        // Nothing was accepted: nothing to take back.
+        let mut s = previewed("<!-- coop -->\n");
+        assert!(s.keep_accepted(&Plan::default()) && s.instructions_note.is_none());
     }
 
     #[test]
