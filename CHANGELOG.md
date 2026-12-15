@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Agent notes stay fast on big diffs.** A conversation's notes find their code in the open fork's diff with one lookup, only for that fork's own conversation, and code read from a file is read again after you open different work.
 - **Faster review of large diffs.** The desktop app no longer rebuilds a diff's rows and copies its comments on every frame; it does that work only when the diff, its comments or its folds change.
 - **Following a log starts at the current run.** `coop fork logs -f` and `coop loop logs -f` start where the latest run began instead of replaying every earlier run; add `--all` to follow from the first run.
 - **`coop fork ls` ends with a summary.** The last line counts the forks and names the ones that failed, conflict with your branch, or are ready to merge, so a long listing doesn't hide them.

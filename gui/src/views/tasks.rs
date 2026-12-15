@@ -4364,7 +4364,7 @@ pub fn rich_view(
                     ReplyKind::Said => ("Answered", theme::muted()),
                 };
                 if l.id == 0 && !l.place.is_empty() {
-                    let found = shell.snippet(dir, &l.place);
+                    let found = shell.snippet(key.0, dir, &l.place);
                     let (code, row) = found.unwrap_or_default();
                     let (at, place) = (dir.to_string(), l.place.clone());
                     let (file, _) = l.place.rsplit_once(':').unwrap_or((&l.place, ""));

@@ -296,6 +296,38 @@ pub const DOC_READERS: usize = usize::MAX - 1;
 const SNIPPET_FILES: usize = 8;
 type ParsedMessages = HashMap<(usize, usize), (usize, Rc<Vec<crate::markdown::Block>>)>;
 type Snippet = (Vec<(u32, String, bool)>, Option<usize>);
+/// Each added or unchanged line of a diff, by its file and its number in the new file: its
+/// row, and the first row after its file's header.
+type RowIndex = HashMap<String, HashMap<u32, (usize, usize)>>;
+
+/// Whether `thread` is the conversation of the fork that is open. Every conversation of a project,
+/// each fork's included, runs in the project's folder, so only the conversation tells them apart.
+fn is_open_fork_thread(landing: Option<&Landing>, threads: &HashMap<(String, String), Arc<crate::acp::Thread>>, thread: usize) -> bool {
+    match landing {
+        Some(Landing::Fork { project, name }) => {
+            threads.get(&(project.clone(), name.clone())).is_some_and(|t| Arc::as_ptr(t) as usize == thread)
+        }
+        _ => false,
+    }
+}
+
+fn row_index(rows: &[DiffRow]) -> RowIndex {
+    let mut index = RowIndex::new();
+    let mut start = 0;
+    let mut file: Option<&mut HashMap<u32, (usize, usize)>> = None;
+    for (ix, row) in rows.iter().enumerate() {
+        if row.kind == RowKind::File {
+            start = ix + 1;
+            file = Some(index.entry(row.text.clone()).or_default());
+            continue;
+        }
+        if let (Some(lines), Some(line), RowKind::Add | RowKind::Context) = (file.as_deref_mut(), row.new, row.kind) {
+            // The first row with that number, as a walk down the diff would find.
+            lines.entry(line).or_insert((ix, start));
+        }
+    }
+    index
+}
 type Mentions = HashMap<(usize, usize), (u64, Rc<crate::markdown::Rich>)>;
 
 /// The same snapshot keeps a hidden form and identifies exactly what a save acknowledged.
@@ -639,8 +671,11 @@ pub struct Shell {
     /// The conversation whose note replies the message being sent carries.
     note_out: Cell<usize>,
     /// The lines of the files notes in a conversation pointed at last, by path, newest last: a
-    /// few files, which can be large. `None` for one that could not be read.
-    snippets: RefCell<Vec<(String, Option<Vec<String>>)>>,
+    /// few files, which can be large. `None` for one that could not be read. Read again once the
+    /// open landing changes, which is when they were kept for.
+    snippets: RefCell<(Option<Landing>, Vec<(String, Option<Vec<String>>)>)>,
+    /// The open fork's diff and where each of its lines is, for the notes that point at them.
+    snippet_rows: RefCell<Option<(Arc<Vec<DiffRow>>, RowIndex)>>,
     /// What each note drawn in a conversation says, by its conversation and place, for a reply to quote.
     pub note_text: RefCell<HashMap<(usize, String), String>>,
     /// Whether the pointer is on a context ring, and on its card.
@@ -1131,6 +1166,7 @@ impl Shell {
             note_drafts: Vec::new(),
             note_out: Cell::new(0),
             snippets: RefCell::default(),
+            snippet_rows: RefCell::new(None),
             note_text: RefCell::new(HashMap::new()),
             context_in: Cell::new((false, false)),
             fork_tags: Vec::new(),
@@ -2485,23 +2521,21 @@ impl Shell {
     }
 
     /// The code a note about `path:line` points at: that line and the two before it, each with
-    /// its number and whether the open fork added it. From the open fork's diff when the line
-    /// is in it, which also gives the diff's row to go to; else from the file in `dir`.
-    pub fn snippet(&self, dir: &str, place: &str) -> Option<Snippet> {
+    /// its number and whether the open fork added it. From the open fork's diff when the note is
+    /// in that fork's conversation (`thread`, its address) and the line is in the diff, which also
+    /// gives the diff's row to go to; else from the file in `dir`.
+    pub fn snippet(&self, thread: usize, dir: &str, place: &str) -> Option<Snippet> {
         let (file, line) = place.rsplit_once(':')?;
         let line: u32 = line.parse().ok()?;
-        if let (Some(Landing::Fork { .. }), Some(rows)) = (&self.landing, self.open_rows()) {
-            let mut inside = false;
-            let mut start = 0;
-            for (ix, row) in rows.iter().enumerate() {
-                if row.kind == RowKind::File {
-                    inside = row.text == file;
-                    start = ix + 1;
-                    continue;
-                }
-                if !inside || row.new != Some(line) || !matches!(row.kind, RowKind::Add | RowKind::Context) {
-                    continue;
-                }
+        let rows = self.open_rows().filter(|_| is_open_fork_thread(self.landing.as_ref(), &self.fork_threads, thread));
+        if let Some(rows) = rows {
+            // Indexed once per diff read: a conversation is drawn many times a second, with each note.
+            let mut index = self.snippet_rows.borrow_mut();
+            if !index.as_ref().is_some_and(|(indexed, _)| Arc::ptr_eq(indexed, &rows)) {
+                *index = Some((rows.clone(), row_index(&rows)));
+            }
+            let (_, index) = index.as_ref().expect("indexed above");
+            if let Some(&(ix, start)) = index.get(file).and_then(|lines| lines.get(&line)) {
                 let lines = rows[start.max(ix.saturating_sub(2))..=ix]
                     .iter()
                     .filter(|r| matches!(r.kind, RowKind::Add | RowKind::Context))
@@ -2510,9 +2544,13 @@ impl Shell {
                 return Some((lines, Some(ix)));
             }
         }
-        // Read once per file: a conversation is drawn many times a second.
+        // Read once per file while the same work is open: a conversation is drawn many times a second.
         let path = format!("{dir}/{file}");
         let mut kept = self.snippets.borrow_mut();
+        if kept.0 != self.landing {
+            *kept = (self.landing.clone(), Vec::new());
+        }
+        let kept = &mut kept.1;
         match kept.iter().position(|(p, _)| *p == path) {
             Some(at) => {
                 let file = kept.remove(at);
@@ -13035,4 +13073,72 @@ mod investigation_tests {
 /// The task folder a conversation's brief names (`Shell::thread_spec`).
 fn brief_folder(brief: &str) -> Option<String> {
     brief.lines().find_map(|l| l.strip_prefix("Task folder: ")).map(str::to_string)
+}
+
+#[cfg(test)]
+mod row_index_tests {
+    use super::*;
+
+    /// The walk the index replaced: the first added or unchanged row with that number in that file.
+    fn walk(rows: &[DiffRow], file: &str, line: u32) -> Option<(usize, usize)> {
+        let (mut inside, mut start) = (false, 0);
+        for (ix, row) in rows.iter().enumerate() {
+            if row.kind == RowKind::File {
+                (inside, start) = (row.text == file, ix + 1);
+            } else if inside && row.new == Some(line) && matches!(row.kind, RowKind::Add | RowKind::Context) {
+                return Some((ix, start));
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn the_row_index_finds_what_walking_the_diff_found() {
+        let row = |kind, text: &str, old, new| DiffRow { kind, text: text.into(), old, new, counts: (0, 0) };
+        let mut rows = Vec::new();
+        // 300 files of 20 rows: the diff's cap, with removed lines that share a new line's number.
+        for f in 0..300 {
+            rows.push(row(RowKind::File, &format!("src/f{f}.rs"), None, None));
+            rows.push(row(RowKind::Hunk, "@@ -1,9 +1,9 @@", None, None));
+            for n in 1..=6u32 {
+                rows.push(row(RowKind::Context, "same", Some(n), Some(n)));
+                rows.push(row(RowKind::Del, "old", Some(n + 6), None));
+                rows.push(row(RowKind::Add, "new", None, Some(n + 6)));
+            }
+        }
+        rows.push(row(RowKind::Note, "Diff truncated", None, None));
+        let index = row_index(&rows);
+        let mut found = 0;
+        for f in 0..301 {
+            let file = format!("src/f{f}.rs");
+            for line in 0..15 {
+                let got = index.get(file.as_str()).and_then(|l| l.get(&line)).copied();
+                assert_eq!(got, walk(&rows, &file, line), "{file}:{line}");
+                found += usize::from(got.is_some());
+            }
+        }
+        assert_eq!(found, 300 * 12);
+    }
+
+    #[test]
+    fn only_the_open_forks_conversation_reads_its_diff() {
+        let thread = |fork: &str| {
+            let file = format!("/nonexistent/coop-gui-test/{fork}.json");
+            crate::acp::Thread::open(crate::acp::Spec { file, dir: "/work/app".into(), ..Default::default() })
+        };
+        let (quota, search) = (thread("quota"), thread("search"));
+        let threads = HashMap::from([
+            (("app".to_string(), "quota".to_string()), quota.clone()),
+            (("app".to_string(), "search".to_string()), search.clone()),
+        ]);
+        let at = |t: &Arc<crate::acp::Thread>| Arc::as_ptr(t) as usize;
+        let open = Landing::Fork { project: "app".into(), name: "quota".into() };
+        assert!(is_open_fork_thread(Some(&open), &threads, at(&quota)));
+        // Another fork of the same project, in the same folder, reads its own files.
+        assert!(!is_open_fork_thread(Some(&open), &threads, at(&search)));
+        // A task's conversation in the project, or no fork open.
+        assert!(!is_open_fork_thread(Some(&open), &threads, 1));
+        assert!(!is_open_fork_thread(Some(&Landing::Commit { project: "app".into(), sha: "abc".into() }), &threads, at(&quota)));
+        assert!(!is_open_fork_thread(None, &threads, at(&quota)));
+    }
 }
