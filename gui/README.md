@@ -139,7 +139,8 @@ Search covers the whole task archive, including cards beyond the first page. Whe
 queues use the same task ID, the cards show their queue and actions use that queue.
 If a selection would still be ambiguous, run the queues separately.
 
-In **New task**, projects with multiple queues show the destination beside the project.
+In **New task**, up to five projects are buttons. With more, the project button opens a list
+of every project with a filter field. Projects with multiple queues show the destination beside the project.
 The window remembers the last queue for each checkout, including when filing a backlog
 idea. If the selected queue disappears, choose another before saving.
 Opening a card puts any unfinished form aside. **Resume draft** shows its project and

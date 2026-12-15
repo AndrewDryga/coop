@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **New task handles many projects.** With more than five projects, the New task form picks the project from a list you can filter.
 - **The label filter fits on one line.** The Tasks page shows the most used labels, and "+N labels" opens every label with a filter.
 - **Task cards keep labels tidy.** A card shows three labels, a long one is shortened with its full name on hover, and "+N" lists the rest.
 - **The Tasks board stays fast with many projects.** It sorts and filters its lists only when something changes, and builds cards only for the columns on screen.

@@ -11,6 +11,8 @@ use crate::ui::*;
 const CARDS_PAGE: usize = 40;
 /// The labels a card shows before a "+N" chip stands for the rest.
 const CARD_LABELS: usize = 3;
+/// The projects the New task form offers as chips. With more it offers a filtered menu.
+const PROJECT_CHIPS: usize = 5;
 
 pub(super) fn state_color(s: TaskState) -> gpui::Hsla {
     match s {
@@ -1906,8 +1908,7 @@ fn chip_w(text: &str, count: Option<usize>) -> f32 {
 
 /// Every label of the open tasks with its count, under a filter field: what a "+N labels" chip opens.
 fn label_menu(shell: &Shell, labels: &[String], counts: &[usize], cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
-    let typed = shell.menu_filter.read(cx).text().trim().to_lowercase();
-    let found: Vec<usize> = (0..labels.len()).filter(|&i| labels[i].to_lowercase().contains(&typed)).collect();
+    let found = matching(labels.iter().map(String::as_str), &shell.menu_filter.read(cx).text());
     menu_card("menu-labels", 240., cx)
         .top(relative(1.))
         .right_0()
@@ -2570,6 +2571,49 @@ fn thumb(id: SharedString, path: &str, side: f32) -> gpui::Stateful<Div> {
         .child(gpui::img(std::path::PathBuf::from(path)).size_full().object_fit(gpui::ObjectFit::Cover))
 }
 
+/// The places of the names that hold what was typed in a menu's filter, in any case.
+fn matching<'a>(names: impl Iterator<Item = &'a str>, typed: &str) -> Vec<usize> {
+    let typed = typed.trim().to_lowercase();
+    names.enumerate().filter(|(_, n)| n.to_lowercase().contains(&typed)).map(|(i, _)| i).collect()
+}
+
+/// The New task form's project when there are too many for chips: a button that opens every
+/// project under a filter field.
+fn project_picker(shell: &Shell, projects: &[&Project], chosen: &str, cx: &mut Context<Shell>) -> Div {
+    let open = shell.run_menu == Some("create-project");
+    let found = matching(projects.iter().map(|p| p.name.as_str()), &shell.menu_filter.read(cx).text());
+    let menu = menu_card("menu-create-project", 280., cx)
+        .top(relative(1.))
+        .left_0()
+        .mt(px(6.))
+        .child(search_field("menu-filter-clear", &shell.menu_filter, cx).mb(px(4.)))
+        .when(found.is_empty(), |d| d.child(menu_head("No project matches")))
+        .children(found.into_iter().map(|i| {
+            let (name, dir) = (projects[i].name.clone(), projects[i].path.clone());
+            menu_row(("create-project", i), None, name.clone(), None, name == chosen).on_click(cx.listener(move |this, _, window, cx| {
+                (this.run_menu, this.menu_return) = (None, None);
+                this.choose_destination(&name, Some(&dir), None, cx);
+                // The project is chosen: the title is what the form needs next.
+                let title = this.create_inputs[0].read(cx).focus_handle(cx);
+                window.focus(&title, cx);
+            }))
+        }));
+    div()
+        .relative()
+        .flex()
+        .child(
+            picker("create-project-pick", open)
+                .max_w_full()
+                .border_1()
+                .border_color(theme::white(0.14))
+                .bg(theme::inset())
+                .child(div().min_w_0().truncate().child(if chosen.is_empty() { "Choose a project" } else { chosen }.to_string()))
+                .child(icon("chevron-down", 12., theme::muted()))
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_filter_menu("create-project", window, cx))),
+        )
+        .when(open, |d| d.child(gpui::deferred(menu).with_priority(2)))
+}
+
 /// The form that files a task, in the panel a task opens in.
 fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Shell>) -> Div {
     let projects: Vec<&Project> = w.projects.iter().collect();
@@ -2659,7 +2703,10 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 .flex()
                 .flex_col()
                 .gap(px(18.))
-                .when(projects.len() > 1 || project.is_none(), |d| {
+                .when((projects.len() > 1 || project.is_none()) && projects.len() > PROJECT_CHIPS, |d| {
+                    d.child(form_part("layers", "Project", project_picker(shell, &projects, &chosen, cx)))
+                })
+                .when((projects.len() > 1 || project.is_none()) && projects.len() <= PROJECT_CHIPS, |d| {
                     d.child(form_part("layers", "Project", div().flex().flex_wrap().gap(px(6.)).children(projects.iter().enumerate().map(|(i, p)| {
                         let (name, dir) = (p.name.clone(), p.path.clone());
                         toggle_chip(("create-project", i), p.name.clone(), None, p.name == chosen, theme::amber()).on_click(cx.listener(
@@ -5909,6 +5956,16 @@ mod board_tests {
         let made = board(key(&[&p], "", TaskGroup::State), &[&p]);
         assert_eq!(made.labels, vec!["api".to_string(), "ux".to_string()], "a done task's label is not offered");
         assert_eq!(made.counts, vec![1, 2]);
+    }
+
+    #[test]
+    fn a_menu_filter_finds_every_name_that_holds_the_text() {
+        let names: Vec<String> = (0..30).map(|i| format!("{}-{i}", ["atlas-api", "Ledger", "orbit-web"][i % 3])).collect();
+        let names = || names.iter().map(String::as_str);
+        assert_eq!(matching(names(), "").len(), 30, "an empty filter lists every project");
+        assert_eq!(matching(names(), " LEDGER ").len(), 10);
+        assert_eq!(matching(names(), "web-29"), vec![29]);
+        assert!(matching(names(), "nothing").is_empty());
     }
 
     #[test]

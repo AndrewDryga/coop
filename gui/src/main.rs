@@ -1032,6 +1032,20 @@ fn main() {
                                 shell.toggle_filter_menu("labels", window, cx);
                                 shell.menu_filter.update(cx, |i, cx| i.set_text(typed, cx));
                             }
+                            // "projects=<n>": copies of the simulated projects until there are n.
+                            ("projects", n) => shell.shared().update(|w| {
+                                let first = w.projects.len();
+                                for i in (first..n.parse::<usize>().unwrap_or(30)).filter(|_| first > 0) {
+                                    let mut p = w.projects[i % first].clone();
+                                    (p.name, p.path) = (format!("{}-{i}", p.name), format!("{}-{i}", p.path));
+                                    w.projects.push(p);
+                                }
+                            }),
+                            // "project-menu=<typed>": the New task form's project menu open, with that in its filter.
+                            ("project-menu", typed) => {
+                                shell.toggle_filter_menu("create-project", window, cx);
+                                shell.menu_filter.update(cx, |i, cx| i.set_text(typed, cx));
+                            }
                             // Two files a service of the project needs are not on this Mac.
                             ("missing", project) => shell.shared().update(|w| {
                                 let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };

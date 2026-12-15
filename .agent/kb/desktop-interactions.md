@@ -235,6 +235,10 @@ fit, else the picked ones and the most used that fit (widths worked out from the
 opens with `Shell::toggle_filter_menu`, which empties and focuses the one `Shell::menu_filter`.
 The counts are `Board::counts`, made in the same pass as the board. Shot hook:
 `labels-menu=<typed>` opens that menu with the text in its filter.
+The New task form offers its projects as chips up to `PROJECT_CHIPS`, and past that as
+`project_picker`, the same filtered menu. Both menus filter with `matching`. Shot hooks:
+`projects=<n>` copies the demo's projects until there are n, and `project-menu=<typed>` opens the
+form's project menu (after `new`).
 
 ## Changelog
 - 2026-12-14 — the Tasks board's cached lists and the columns built only near the view.
