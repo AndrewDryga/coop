@@ -755,9 +755,9 @@ fn main() {
             if let Some(part) = open_box {
                 cx.background_executor().timer(Duration::from_millis(if mode == Mode::Demo { 600 } else { 9000 })).await;
                 let _ = window.update(cx, |shell, _, cx| {
-                    let found = shell.shared().world.lock().ok().and_then(|w| w.boxes.iter().find(|b| b.container.contains(&part)).map(|b| (b.container.clone(), b.role.clone())));
-                    if let Some((container, role)) = found {
-                        shell.open_log(&container, &role, cx);
+                    let found = shell.shared().world.lock().ok().and_then(|w| w.boxes.iter().find(|b| b.container.contains(&part)).map(|b| (b.container.clone(), b.role.clone(), b.runtime_cli.clone())));
+                    if let Some((container, role, cli)) = found {
+                        shell.open_log(&container, &role, &cli, cx);
                     }
                 });
             }

@@ -994,6 +994,9 @@ pub struct Net {
 
 #[derive(Clone, Default)]
 pub struct BoxStat {
+    /// The executable that supplied this row, even if settings subsequently change.
+    pub runtime_cli: String,
+    pub stats_missing: bool,
     /// The ports it publishes on this Mac, as "localhost:5432".
     pub ports: Vec<String>,
     /// What a person calls it: an agent's target, a service's name, or what a helper does.
@@ -1921,6 +1924,7 @@ pub struct World {
     /// The container runtime does not answer. The window says so once, in place of each read
     /// that failed for it.
     pub runtime_down: bool,
+    pub runtime_cli: String,
     pub projects_interrupted: bool,
     /// coop lists no project on this Mac and none was added here: a first launch.
     pub fresh: bool,
@@ -2125,8 +2129,6 @@ impl World {
 /// One world, and whether the window is showing it.
 #[derive(Default)]
 pub struct Shared {
-    /// Keep log commands on the runtime that supplied the last successful inventory.
-    pub apple_container: AtomicBool,
     pub world: Mutex<World>,
     /// Sources idle while the window shows the other world.
     pub active: AtomicBool,

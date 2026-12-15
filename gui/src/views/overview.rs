@@ -602,6 +602,17 @@ pub fn notes(w: &World, cx: &mut Context<Shell>) -> Option<Div> {
     }
     // The runtime being down has its own line, with the way to start it.
     let runtime = w.runtime_down.then(|| {
+        if crate::live::is_apple(&w.runtime_cli) {
+            return notice(Tone::Warn, "Apple Container is unavailable", "This window refreshes when the runtime answers.")
+                .items_center()
+                .child(
+                    button("runtime-start", "Start Apple Container", false)
+                        .on_click(cx.listener(|this, _, _, cx| this.setup_start_apple(cx))),
+                );
+        }
+        if w.runtime_cli.is_empty() {
+            return notice(Tone::Warn, "No container runtime available", "Check your Coop settings or install Apple Container or Docker.");
+        }
         let app = crate::setup::runtime_app();
         let detail = "Agents run in containers. This window fills in by itself once it is up. Until then it shows the last read.";
         let title = format!("{} is not running", app.map_or("Docker", |(name, _)| name));

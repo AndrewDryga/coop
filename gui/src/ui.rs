@@ -3697,13 +3697,16 @@ impl Shell {
 
     /// Opens the end of a container's log and keeps it current while it is
     /// open. Reading a log changes nothing.
-    pub fn open_log(&mut self, container: &str, role: &str, cx: &mut Context<Self>) {
+    pub fn open_log(&mut self, container: &str, role: &str, cli: &str, cx: &mut Context<Self>) {
         self.delete_armed = None;
         self.close_log();
         // A box's log follows in a tab at the bottom, as every other command's output does.
         if self.mode == Mode::Live {
             let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
-            let argv = live::container_log_args(self.live.apple_container.load(Ordering::Relaxed), container);
+            if cli.is_empty() {
+                return self.warn("The container runtime is unavailable.", cx);
+            }
+            let argv = live::container_log_args(cli, container);
             return self.console(&format!("Log · {role} · {}", short_container(container)), &home, &argv, true, cx);
         }
         let tail = Arc::new(LogTail { container: container.to_string(), role: role.to_string(), ..Default::default() });
@@ -3714,8 +3717,8 @@ impl Shell {
                 *lines = demo::log_lines(container, role);
             }
         } else {
+            let args = live::container_log_args(cli, &tail.container);
             std::thread::spawn(move || {
-                let args = live::container_log_args(false, &tail.container);
                 let mut command = std::process::Command::new(&args[0]);
                 command.args(&args[1..]);
                 live::follow_log(command, &tail, 300);

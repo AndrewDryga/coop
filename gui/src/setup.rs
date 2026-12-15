@@ -175,6 +175,7 @@ pub struct Check {
     /// Whether the next run builds the project's box image first, which can take many minutes.
     /// `None` while the runtime is not ready.
     pub rebuild: Option<bool>,
+    pub network_ready: Option<bool>,
 }
 
 fn strings(v: &Value) -> Vec<String> {
@@ -285,6 +286,7 @@ pub fn parse_check(v: &Value) -> Option<Check> {
         prepare: strings(&v["image"]["prepare"]),
         image_built: v["image"]["built"].as_bool(),
         rebuild: v["image"]["rebuild"].as_bool(),
+        network_ready: v["image"]["network_ready"].as_bool(),
     })
 }
 
@@ -329,22 +331,6 @@ pub fn plan(dir: &str, choices: &Choices) -> Result<Plan, String> {
 }
 
 /// Whether Git, the container runtime and the image are ready.
-/// Apple ships the clients in the base image checked by the CLI.
-pub fn clients_image_built(check: &Check) -> Option<bool> {
-    if check.runtime_name == "container" {
-        return check.rebuild.map(|needed| !needed);
-    }
-    let out = std::process::Command::new(crate::live::find("docker"))
-        .args(["image", "ls", "-q", "coop-clients"])
-        .env("PATH", crate::live::child_path())
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    Some(!out.stdout.iter().all(u8::is_ascii_whitespace))
-}
-
 pub fn check(dir: &str) -> Result<Check, String> {
     let (v, _) = init_json(dir, &["--check".to_string(), "--json".into()])?;
     parse_check(&v).ok_or_else(|| "coop printed a check this app cannot read. Update the app.".to_string())
@@ -722,7 +708,12 @@ mod tests {
             parse_check(&json!({"runtime": {"name": "container", "state": "ready", "filters": true}, "image": {"rebuild": false}}))
                 .unwrap();
         assert_eq!(current.runtime, Runtime::Ready);
-        assert_eq!(clients_image_built(&current), Some(true));
+        assert_eq!(current.network_ready, None);
+        let base_only = parse_check(
+            &json!({"runtime":{"name":"container","state":"ready","filters":true},"image":{"rebuild":false,"network_ready":false}}),
+        )
+        .unwrap();
+        assert_eq!(base_only.network_ready, Some(false));
         let ready = parse_check(&json!({"runtime": {"name": "docker", "state": "ready"}, "image": {"rebuild": true}})).unwrap();
         assert_eq!((ready.rebuild, check.rebuild), (Some(true), None));
     }

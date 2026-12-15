@@ -238,8 +238,12 @@ fn runtime_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
         Runtime::Stopped if check.runtime_name == "container" => row(
             Mark::Problem,
             "Apple Container is stopped",
-            "Run container system start in Terminal. This page continues when it starts.",
-            Vec::new(),
+            "This page continues when Apple Container starts.",
+            vec![
+                button("setup-apple-start", "Start Apple Container", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.setup_start_apple(cx)))
+                    .into_any_element(),
+            ],
         ),
         Runtime::Stopped => match app {
             Some((name, _)) => row(
@@ -604,11 +608,13 @@ fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
     let detail = if s.prepare_failed {
         "The panel below says why. You can try again, or continue: the first task prepares it too."
     } else if s.base.is_some() {
-        "Starts by itself when the sandbox image above is built."
+        "Wait for the sandbox image above to finish building."
+    } else if s.needs_build_approval() {
+        "Preparing approves this project's current Dockerfile and build inputs. Review them before continuing."
     } else {
         "Coop builds the images agents run in. The first time downloads several gigabytes and can take 15 minutes or more."
     };
-    let label = if s.prepare_failed { "Try again" } else { "Prepare now" };
+    let label = if s.needs_build_approval() { "Approve and build" } else if s.prepare_failed { "Try again" } else { "Prepare now" };
     // The build needs the runtime and the project's files. It does not need an account.
     let why = match s.step(w) {
         Step::GetRuntime | Step::StartRuntime => Some("Needs the container runtime to be running."),
@@ -835,7 +841,12 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         Step::CreateRepository => big("setup-next", "Create a repository", true)
             .on_click(cx.listener(|this, _, _, cx| this.setup_create_repository(cx)))
             .into_any_element(),
-        Step::GetRuntime | Step::StartRuntime if s.check.as_ref().is_some_and(|check| check.runtime_name == "container") => {
+        Step::StartRuntime if s.check.as_ref().is_some_and(|check| check.runtime_name == "container") => {
+            big("setup-next", "Start Apple Container", true)
+                .on_click(cx.listener(|this, _, _, cx| this.setup_start_apple(cx)))
+                .into_any_element()
+        }
+        Step::GetRuntime if s.check.as_ref().is_some_and(|check| check.runtime_name == "container") => {
             big("setup-next", "Apple Container setup", true)
                 .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://github.com/apple/container")))
                 .into_any_element()
@@ -898,7 +909,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .into_any_element()
         }
         Step::Prepare => {
-            big("setup-next", "Prepare the sandbox", true).on_click(cx.listener(|this, _, _, cx| this.setup_prepare(cx))).into_any_element()
+            big("setup-next", if s.needs_build_approval() { "Approve and build" } else { "Prepare the sandbox" }, true).on_click(cx.listener(|this, _, _, cx| this.setup_prepare(cx))).into_any_element()
         }
         Step::Open => big("setup-next", "Open the project", true)
             .on_click(cx.listener(|this, _, window, cx| this.setup_finish(window, cx)))

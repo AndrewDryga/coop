@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -43,5 +44,43 @@ func TestLocalHistory(t *testing.T) {
 	out, err := json.Marshal(h)
 	if err != nil || strings.Contains(string(out), "private-") || strings.Contains(string(out), "allowed.example") {
 		t.Errorf("unexpected projection: %s (%v)", out, err)
+	}
+}
+
+func TestDesktopRuntime(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	t.Setenv("COOP_CONF", filepath.Join(dir, "coop.conf"))
+	t.Setenv("COOP_RUNTIME", "")
+	if err := os.WriteFile(os.Getenv("COOP_CONF"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"docker", "container"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want string) {
+		t.Helper()
+		got, err := desktopRuntime()
+		if err != nil || got != filepath.Join(dir, want) {
+			t.Fatalf("selected %q, want %q: %v", got, want, err)
+		}
+	}
+	check("docker")
+	if err := os.WriteFile(os.Getenv("COOP_CONF"), []byte("COOP_RUNTIME=container\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Unsetenv("COOP_RUNTIME"); err != nil {
+		t.Fatal(err)
+	}
+	check("container")
+	t.Setenv("COOP_RUNTIME", "docker")
+	check("docker")
+	if err := os.Remove(filepath.Join(dir, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := desktopRuntime(); err == nil {
+		t.Fatal("explicit selection fell back")
 	}
 }

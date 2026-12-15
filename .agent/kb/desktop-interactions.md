@@ -2,7 +2,7 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go]
+sources: [gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/src/setup.rs, internal/cli/init_plan.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go]
 updated: 2026-12-14
 ---
 
@@ -152,7 +152,16 @@ name appears in no thread file and not in `drafts.json`, searched as written and
 strings. When any of those exists but cannot be read, it removes no attachment. A fork's folder is
 left to its checkout.
 
+## Runtime selection
+
+Finder does not source shell startup files. The desktop reader's `--runtime`
+uses the CLI configuration and detection order with the GUI child PATH.
+Each container row retains that executable for its log. The sandbox check
+uses `image.network_ready` from `coop init --check --json`. An Apple image
+tag alone cannot attest the private store's stock build and network smoke.
+
 ## Changelog
+- 2026-12-14 — verified desktop selection and isolated Apple network readiness.
 - 2026-12-14 — the unused-attachment cleanup and its fail-closed read of conversations and drafts.
 - 2026-12-14 — the daily cache and thread cleanup, and what it keeps.
 - 2026-12-14 — release lines: the tag reader, the per-pair counts, and the merged header labels.

@@ -73,10 +73,17 @@ still missing:
 | Line | Ready when | The button |
 | --- | --- | --- |
 | Git repository | Git is installed and the folder is a repository | Installs Apple's developer tools, or creates the repository together with the files |
-| Container runtime | Apple Container with Coop's network filters or a Docker daemon answers | Opens the download page, or starts the installed app |
+| Container runtime | Apple Container with Coop's network filters or a Docker daemon answers | Starts Apple Container or opens the installed Docker app |
 | AI account | One agent is signed in | Runs `coop login <agent>` in the panel at the bottom |
 | Project files | `coop init --plan` has nothing left to write | Shows every file with its content, then writes them |
 | Sandbox | The images agents run in are built | Runs `coop net setup`, or `coop build` for an open or offline project |
+
+On Apple silicon with macOS 26 or later, install Apple Container 1.7.1 or a newer
+1.x release. You can use the desktop app without Docker or Compose. Choose
+**Start Apple Container** if its service is stopped. When both engines answer,
+Coop prefers Docker. Put `COOP_RUNTIME=container` in `~/.config/coop/coop.conf`
+to use Apple Container when launching the app from Finder. Set it to `docker`
+to pin Docker. Boxes and logs follow the same choice.
 
 The page asks `coop init --check --json` every few seconds, so installing or starting the runtime
 elsewhere moves it on by itself. Nothing is written before **Write these files**: the app passes
