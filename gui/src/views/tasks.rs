@@ -1744,16 +1744,10 @@ fn draft_card(d: &DraftCard, labeled: bool, cx: &mut Context<Shell>) -> gpui::St
         )
 }
 
-// Give the two change counts the same space on every card. The commit
-// tooltip keeps the exact numbers for large changes.
+// A change count sits right after the sha, as wide as its text; large counts shorten to k or M so the
+// footer stays on one line. The commit tooltip keeps the exact numbers.
 fn card_delta(sign: &str, lines: u32, color: gpui::Hsla) -> Div {
-    num(format!("{sign}{}", card_lines(lines)))
-        .w(px(36.))
-        .min_w_0()
-        .truncate()
-        .text_size(px(11.))
-        .text_align(gpui::TextAlign::Right)
-        .text_color(color)
+    num(format!("{sign}{}", card_lines(lines))).flex_none().text_size(px(11.)).text_color(color)
 }
 
 fn card_lines(lines: u32) -> String {
