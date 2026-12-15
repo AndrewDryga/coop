@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/runtime"
@@ -650,5 +652,33 @@ func TestRuntimeComposeStartedBeforeHealthy(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(repo, "out", "started")); err != nil {
 		t.Fatal(err)
+	}
+}
+func TestRuntimeComposeAppleExitedDuringHealthCheck(t *testing.T) {
+	rt := composeTestRuntime(t)
+	if !rt.AppleReady() {
+		t.Skip("Apple health probe lifecycle")
+	}
+	repo, file := writeCompose(t, `services:
+  dep:
+    image: alpine:3.24.4
+    command: [sh, -c, "until test -f /tmp/probed; do sleep 0.1; done; exit 17"]
+    healthcheck:
+      test: [CMD-SHELL, "touch /tmp/probed; exit 1"]
+      interval: 300ms
+      retries: 900
+`)
+	const owner = "checkout"
+	t.Cleanup(func() {
+		if err := StopServicesForOwner(context.Background(), rt, repo, repo, owner, true); err != nil {
+			t.Error(err)
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Second)
+	defer cancel()
+	_, err := startServicesFileContext(ctx, rt, repo, file, owner, "", nil, io.Discard, io.Discard, false, false, nil, nil)
+	var failed appleHealthFailure
+	if ctx.Err() != nil || !errors.As(err, &failed) || string(failed) != "dep" {
+		t.Fatalf("exited VM did not promptly fail its health check: %v, context %v", err, ctx.Err())
 	}
 }

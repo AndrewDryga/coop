@@ -230,7 +230,7 @@ func (p appleStep) delay(elapsed time.Duration) time.Duration {
 	return p.interval
 }
 
-func (p appleStep) wait(ctx context.Context, a *appleStack, id string, reuse bool) error {
+func (p appleStep) wait(ctx context.Context, a *appleStack, id, instance string, reuse bool) error {
 	if len(p.check) == 0 {
 		return nil
 	}
@@ -265,6 +265,15 @@ func (p appleStep) wait(ctx context.Context, a *appleStack, id string, reuse boo
 			failures++
 		}
 		if failures >= p.retries {
+			return appleHealthFailure(p.name)
+		}
+		// A failed exec can also mean the VM has exited. Only retry
+		// while the same instance is still running under this name.
+		rows, err := a.rt.AppleResources(ctx, "container", false, map[string]string{runtime.AppleInstance: instance})
+		if err != nil {
+			return err
+		}
+		if instance == "" || len(rows) != 1 || rows[0].ID != id {
 			return appleHealthFailure(p.name)
 		}
 		delay = p.delay(time.Since(start))
@@ -659,10 +668,11 @@ func (a *appleStack) step(ctx, probeCtx context.Context, p appleStep, checks map
 	// Start the probe clock with this VM. Only service_healthy edges
 	// wait on it before startup. A service_started dependent can itself make it healthy.
 	if len(p.check) > 0 {
+		instance := rows[0].Configuration.Labels[runtime.AppleInstance]
 		var failure error
 		done := make(chan struct{})
 		go func() {
-			failure = p.wait(probeCtx, a, id, reuse)
+			failure = p.wait(probeCtx, a, id, instance, reuse)
 			close(done)
 		}()
 		checks[p.name] = func() error { <-done; return failure }

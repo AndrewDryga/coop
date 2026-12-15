@@ -22,6 +22,8 @@ checks SNI and the original port with the same policy as the ordinary proxy.
 Service sockets have no broker authority. Bind the launch ID to the lifeline before
 starting a migration and to the network record once the addresses are known.
 Remove a filtered stack only after confirming that its owning agent has gone.
+After a failed health probe, check the running VM name and instance label together.
+An exited service cannot become healthy by waiting through its retry budget.
 Service names and aliases are for lookup. Only the service name and live VM address bind
 a firewall grant. Bind cgroup limits both before admission and in the OCI configuration,
 since vmexec reapplies the VM memory allocation while starting the workload.
@@ -489,6 +491,7 @@ Traps:
 direct runs and remote sessions consume one.
 
 ## Changelog
+- 2026-12-15 — Confirm the service instance before retrying failed probes.
 - 2026-12-15 — Document the Apple builder workaround for nested ignore exceptions.
 - 2026-12-14 — Keep broker provenance visible and the Apple socket bridge outside provider supervision.
 
