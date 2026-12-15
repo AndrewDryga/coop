@@ -247,11 +247,9 @@ func pendingNetworkRuns(evidence *networkstate.Evidence, runID string, now time.
 	for _, name := range page.UnreadableNames {
 		unreadable = append(unreadable, filepath.Join(evidence.Path(), name))
 	}
+	out.expired = page.Expired(now)
 	for _, summary := range page.Executions {
 		policies[summary.PolicyFingerprint] = true
-		if summary.Expired(now) {
-			out.expired = append(out.expired, summary.ID)
-		}
 		if summary.Final && !summary.CleanupPending {
 			continue
 		}

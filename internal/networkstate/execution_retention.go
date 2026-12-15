@@ -3,6 +3,7 @@ package networkstate
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -10,16 +11,50 @@ import (
 // ended. Every settle pass reads every record, so keeping them all made each
 // filtered launch slower forever. A run still owed cleanup has no limit: its
 // record is the only map of what is left to remove. A run that belongs to a
-// session is not judged here: the session's evidence and its sealed receipt are
-// built from its runs, and only the session service that holds the session's
-// row can tell it closed (RemoveClosedSessions, session_retention.go).
+// controller session is not judged here: the session's evidence and its sealed
+// receipt are built from its runs, and only the session service that holds the
+// session's row can tell it closed (RemoveClosedSessions, session_retention.go).
+// A `coop acp` editor session has no row, so its runs are judged here, together.
 const ExecutionRetention = 90 * 24 * time.Hour
 
 // Expired reports whether retention may remove this run's record: it belongs to
-// no session, its receipt is sealed, nothing it created is left to clean up, and
-// it ended more than ExecutionRetention before now.
+// no session or to an editor session, its receipt is sealed, nothing it created
+// is left to clean up, and it ended more than ExecutionRetention before now. An
+// editor session's run also waits for that session's other runs
+// (ExecutionPage.Expired).
 func (s ExecutionSummary) Expired(now time.Time) bool {
-	return s.SessionID == "" && s.settledBefore(now)
+	return (s.SessionID == "" || editorSession(s.SessionID)) && s.settledBefore(now)
+}
+
+// editorSession reports whether a run's session id names a `coop acp` editor
+// session: "acp-" and its supervisor's 16 hex digits (cli acpChildCapture). A
+// controller session's id has another form (session.randomID), so its runs stay
+// for its session service to remove.
+func editorSession(id string) bool {
+	supervisor, found := strings.CutPrefix(id, "acp-")
+	return found && lowerHex(supervisor, 16)
+}
+
+// Expired names the listed runs retention may remove: each one Expired allows,
+// but an editor session's only once every listed run of that session is settled
+// past the window, so a session with a box still running keeps all its records.
+// A listing not read whole removes no editor session's run: an unread record may
+// be its running box. A supervisor that started no box for 90 days loses them,
+// as it loses its snapshot (snapshot_retention.go).
+func (p ExecutionPage) Expired(now time.Time) []string {
+	held := map[string]bool{}
+	for _, summary := range p.Executions {
+		if editorSession(summary.SessionID) && (p.Incomplete || !summary.settledBefore(now)) {
+			held[summary.SessionID] = true
+		}
+	}
+	var expired []string
+	for _, summary := range p.Executions {
+		if summary.Expired(now) && !held[summary.SessionID] {
+			expired = append(expired, summary.ID)
+		}
+	}
+	return expired
 }
 
 // settledBefore reports whether the run's receipt is sealed, nothing it created

@@ -991,10 +991,12 @@ coop net watch --all-projects --json    # every project's runs
 ### How long records are kept
 
 co:op keeps a finished run's record for 90 days after it ends. If cleanup is still pending, co:op
-keeps the record until cleanup finishes. A worker session's runs are kept while the session is
-open, so its network evidence and final record don't change. When the session has been closed or
-discarded for more than 90 days, and each of its runs ended more than 90 days ago with its cleanup
-finished, the worker removes those runs and the session's copy of the rules together.
+keeps the record until cleanup finishes. An editor session's runs are removed together, once each
+of them ended more than 90 days ago, so a session with a box still running keeps all of them. A
+worker session's runs are kept while the session is open, so its network evidence and final record
+don't change. When the session has been closed or discarded for more than 90 days, and each of its
+runs ended more than 90 days ago with its cleanup finished, the worker removes those runs and the
+session's copy of the rules together.
 
 Each run also keeps a copy of the rules it started with, which
 [`coop net check --run`](#check-a-destination-before-a-run) reads. co:op removes the saved copy of

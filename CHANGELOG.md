@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Editor sessions' network records expire.** The run records of a filtered `coop acp` session are removed together 90 days after its last box ended. A session with a box still running keeps every record.
 - **Task-ID completion offers the tasks a command can act on.** `coop tasks unblock` completes blocked tasks, `release` todo and in-progress ones, and so on; in Bash, any part of an ID completes when no ID starts with it.
 - **Find tasks and ideas by label, project or text.** `coop tasks ls` takes `--label`, `--project` and a word to match in a title or ID; `coop backlog ls` takes the word and `--project`.
 - **Long todo lists no longer push work off screen.** `coop tasks` and `coop tasks ls` show the next ten todo tasks in the order the loop takes them, then the command to see the rest; `--todo` or `--all` lists every one.

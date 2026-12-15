@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -154,6 +155,70 @@ func TestRetentionKeepsASessionsRunsForAsLongAsTheSession(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(s.Path(), "execution-"+finished.ID+".json")); err != nil {
 		t.Fatal("the session run's record is gone", err)
+	}
+}
+
+// editorRun starts a `coop acp` editor session's run: the project's own snapshot, and the session id
+// of the supervisor that started the box.
+func editorRun(t *testing.T, s *Store, like Execution, session string) Execution {
+	t.Helper()
+	record, err := executionSmoke(t, s).CreateExecution(context.Background(), ExecutionSpec{Project: like.Project,
+		PolicyFingerprint: like.Snapshot.PolicyFingerprint, SessionID: session, AttemptID: "acp-" + strings.Repeat("e", 16),
+		Runtime: like.Runtime, DaemonID: like.DaemonID, Endpoint: like.Endpoint, GatewayImage: like.GatewayImage, ClientImage: like.ClientImage})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return record
+}
+
+// An editor session has no session row, so its runs expire by the ordinary rule, all together: one
+// run still going keeps every run of its session, and so does a listing not read whole.
+func TestRetentionExpiresAnEndedEditorSessionsRunsTogether(t *testing.T) {
+	s, live := executionFixture(t)
+	const ended, running = "acp-0123456789abcdef", "acp-fedcba9876543210"
+	first := finishedRun(t, s, editorRun(t, s, live, ended))
+	second := finishedRun(t, s, editorRun(t, s, live, ended))
+	runningOld := finishedRun(t, s, editorRun(t, s, live, running))
+	editorRun(t, s, live, running) // its box still runs
+	// Not an editor session's id: a session service owns it.
+	foreign := finishedRun(t, s, editorRun(t, s, live, "acp-not-a-supervisor"))
+	ordinary := finishedRun(t, s, anotherRun(t, s, live))
+	evidence, err := OpenEvidence(s.Path(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer evidence.Close()
+	page, err := evidence.ExecutionInventory()
+	if err != nil || page.Incomplete {
+		t.Fatalf("listing = %+v, %v", page, err)
+	}
+	if got := page.Expired(time.Now().Add(ExecutionRetention - time.Hour)); len(got) != 0 {
+		t.Fatalf("inside the window Expired = %v", got)
+	}
+	later := time.Now().Add(ExecutionRetention + time.Hour)
+	incomplete := page
+	incomplete.Incomplete = true
+	if got := incomplete.Expired(later); !slices.Equal(got, []string{ordinary.ID}) {
+		t.Fatalf("Expired from a listing not read whole = %v; want only the ordinary run %s", got, ordinary.ID)
+	}
+	want := []string{first.ID, second.ID, ordinary.ID}
+	slices.Sort(want)
+	got := page.Expired(later)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("Expired = %v, want the ended editor session's runs and the ordinary run %v", got, want)
+	}
+	for _, id := range got {
+		if removed, err := evidence.RemoveExpired(context.Background(), id, later); !removed || err != nil {
+			t.Fatalf("RemoveExpired(%s) = %v, %v", id, removed, err)
+		}
+	}
+	if removed, err := evidence.RemoveExpired(context.Background(), foreign.ID, later); removed || err != nil {
+		t.Fatalf("RemoveExpired(%s of %q) = %v, %v", foreign.ID, foreign.SessionID, removed, err)
+	}
+	if page, err := evidence.ExecutionInventory(); err != nil || len(page.Executions) != 4 {
+		t.Fatalf("after retention %+v, %v; want the live run, the running session's two runs and the foreign one (%s kept)",
+			page.Executions, err, runningOld.ID)
 	}
 }
 
