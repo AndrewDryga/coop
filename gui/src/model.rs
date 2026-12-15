@@ -1157,6 +1157,36 @@ pub struct BoxStat {
 }
 
 impl BoxStat {
+    /// A copy without the three histories, which hold up to 720 samples each.
+    pub fn without_history(&self) -> BoxStat {
+        BoxStat {
+            ports: self.ports.clone(),
+            label: self.label.clone(),
+            agent: self.agent.clone(),
+            exec: self.exec.clone(),
+            name: self.name.clone(),
+            group: self.group.clone(),
+            run: self.run.clone(),
+            session: self.session.clone(),
+            session_label: self.session_label.clone(),
+            session_fork: self.session_fork.clone(),
+            role: self.role.clone(),
+            cpu: self.cpu,
+            mem: self.mem,
+            mem_limit: self.mem_limit,
+            rx_rate: self.rx_rate,
+            tx_rate: self.tx_rate,
+            pids: self.pids,
+            uptime: self.uptime.clone(),
+            cpu_hist: Series::default(),
+            rx_hist: Series::default(),
+            tx_hist: Series::default(),
+            container: self.container.clone(),
+            dir: self.dir.clone(),
+            internal: self.internal,
+        }
+    }
+
     pub fn is_service(&self) -> bool {
         self.role.starts_with("service")
     }
@@ -2122,14 +2152,34 @@ impl Throughput {
 
 /// Adds series sample by sample. Sources are sampled on one clock tick, so
 /// samples that belong together carry the same time.
-pub fn sum_series<'a>(list: impl Iterator<Item = &'a Series>) -> Vec<(f64, f32)> {
+///
+/// Only the end a chart draws: the newest `n` sums, or from the last sum before `since` when that
+/// reaches further back. Each series is in time order, so only its own newest points can add to
+/// those sums, and a frame no longer adds up every series' whole history.
+pub fn sum_tail<'a>(list: impl Iterator<Item = &'a Series>, n: usize, since: f64) -> Vec<(f64, f32)> {
+    let key = |t: f64| (t * 1000.0).round() as i64;
+    let since = key(since);
     let mut sum: BTreeMap<i64, f32> = BTreeMap::new();
     for series in list {
-        for (t, v) in &series.pts {
-            *sum.entry((t * 1000.0).round() as i64).or_default() += v;
+        // The newest n points and every one from `since`, then the one before it.
+        let mut taken = 0;
+        for &(t, v) in series.pts.iter().rev() {
+            let k = key(t);
+            *sum.entry(k).or_default() += v;
+            taken += 1;
+            if taken >= n && k < since {
+                break;
+            }
         }
     }
-    sum.into_iter().map(|(t, v)| (t as f64 / 1000.0, v)).collect()
+    // Older keys may miss a series that stopped short of them.
+    let newest = sum.keys().rev().nth(n.saturating_sub(1)).or(sum.keys().next()).copied();
+    let before = sum.range(..since).next_back().map(|(k, _)| *k);
+    let cut = match (newest, before) {
+        (Some(a), Some(b)) => a.min(b),
+        (a, b) => a.or(b).unwrap_or(i64::MIN),
+    };
+    sum.range(cut..).map(|(t, v)| (*t as f64 / 1000.0, *v)).collect()
 }
 
 impl World {
@@ -2256,19 +2306,23 @@ impl World {
     /// Traffic for the scope. Live boxes are measured at the filter. With
     /// none, the only figure there is comes from the containers themselves.
     pub fn throughput(&self, scope: &Scope) -> Throughput {
+        // The Network page's chart shows the widest window, 120 seconds; the Overview's
+        // sparkline the newest 80 sums.
+        let drawn = |list: Vec<&Series>, lag: f64| sum_tail(list.into_iter(), 80, now() - 120.0 - lag);
         let live: Vec<&NetSource> = self.net.sources.iter().filter(|s| s.live && !s.aside && scope.has_run(&s.project, &s.run)).collect();
         if !live.is_empty() {
+            let lag = if self.net.lag > 0.0 { self.net.lag } else { 2.4 };
             return Throughput {
-                rx: sum_series(live.iter().map(|s| &s.rx)),
-                tx: sum_series(live.iter().map(|s| &s.tx)),
+                rx: drawn(live.iter().map(|s| &s.rx).collect(), lag),
+                tx: drawn(live.iter().map(|s| &s.tx).collect(), lag),
                 basis: "",
-                lag: if self.net.lag > 0.0 { self.net.lag } else { 2.4 },
+                lag,
             };
         }
         let boxes: Vec<&BoxStat> = self.boxes_in(scope).collect();
         Throughput {
-            rx: sum_series(boxes.iter().map(|b| &b.rx_hist)),
-            tx: sum_series(boxes.iter().map(|b| &b.tx_hist)),
+            rx: drawn(boxes.iter().map(|b| &b.rx_hist).collect(), 4.6),
+            tx: drawn(boxes.iter().map(|b| &b.tx_hist).collect(), 4.6),
             basis: "",
             lag: 4.6,
         }
@@ -4463,5 +4517,72 @@ mod preset_tests {
         assert_eq!((c.card().shipped, c.landed_at()), (vec!["In fork quota, not landed".to_string(), "ready to merge".into()], None));
         c.landed = Some(Landed::Main(noon + hour));
         assert_eq!(c.card().shipped, [format!("On main since {}, from fork quota", super::weekday_time(noon + hour))]);
+    }
+}
+
+#[cfg(test)]
+mod sum_tail_tests {
+    use super::{Series, sum_tail};
+    use std::collections::BTreeMap;
+
+    /// The sum it replaced: every point of every series.
+    fn sum_all<'a>(list: impl Iterator<Item = &'a Series>) -> Vec<(f64, f32)> {
+        let mut sum: BTreeMap<i64, f32> = BTreeMap::new();
+        for series in list {
+            for (t, v) in &series.pts {
+                *sum.entry((t * 1000.0).round() as i64).or_default() += v;
+            }
+        }
+        sum.into_iter().map(|(t, v)| (t as f64 / 1000.0, v)).collect()
+    }
+
+    /// 240 full histories (80 boxes with their helpers), sampled on ticks a second apart, some
+    /// started late, some stopped early and some skipping ticks.
+    fn histories() -> Vec<Series> {
+        (0..240)
+            .map(|i| {
+                let mut s = Series::default();
+                let (start, stop) = (i % 7 * 40, 900 - i % 5 * 30);
+                for tick in (start..stop).filter(|t| i % 3 != 0 || t % 4 != 1) {
+                    s.push(tick as f64 + 0.5, (i * 7 + tick) as f32 % 13.0);
+                }
+                s
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_drawn_end_matches_the_full_sum() {
+        let all = histories();
+        let full = sum_all(all.iter());
+        for n in [1, 40, 60, 80, 2000] {
+            let tail = sum_tail(all.iter(), n, f64::INFINITY);
+            assert_eq!(tail, full[full.len().saturating_sub(n)..], "n={n}");
+            for since in [0.0, 300.2, 700.5, 860.0, 1e9] {
+                let got = sum_tail(all.iter(), n, since);
+                let newest = full.len().saturating_sub(n);
+                let from = full.iter().rposition(|p| p.0 < since).map_or(newest, |before| before.min(newest));
+                assert_eq!(got, full[from..], "n={n} since={since}");
+            }
+        }
+        // No series, and one.
+        assert!(sum_tail(std::iter::empty(), 60, 10.0).is_empty());
+        assert_eq!(sum_tail(all[..1].iter(), 3, f64::INFINITY), sum_all(all[..1].iter())[all[0].pts.len() - 3..]);
+    }
+
+    #[test]
+    #[ignore = "a measurement: cargo test sum_tail_cost -- --ignored --nocapture"]
+    fn sum_tail_cost() {
+        let all = histories();
+        let time = |f: &dyn Fn() -> usize| {
+            let start = std::time::Instant::now();
+            let n: usize = (0..100).map(|_| f()).sum();
+            (start.elapsed() / 100, n)
+        };
+        let (full, _) = time(&|| sum_all(all.iter()).len());
+        // The throughput chart: 120 seconds and the lag, a sample a second.
+        let (chart, _) = time(&|| sum_tail(all.iter(), 80, 900.0 - 125.0).len());
+        let (spark, _) = time(&|| sum_tail(all.iter(), 60, f64::INFINITY).len());
+        println!("240 histories: every point {full:?}, a chart's 125 s {chart:?}, a sparkline's 60 sums {spark:?}");
     }
 }

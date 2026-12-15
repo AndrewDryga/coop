@@ -390,7 +390,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
     let (rx, tx) = traffic.now();
     let sources = w.sources_in(scope);
     let counts = w.network_counts(scope, &sources);
-    let cpu: Vec<f32> = sum_series(w.boxes_in(scope).map(|b| &b.cpu_hist)).iter().rev().take(60).rev().map(|p| p.1).collect();
+    let cpu: Vec<f32> = sum_tail(w.boxes_in(scope).map(|b| &b.cpu_hist), 60, f64::INFINITY).iter().map(|p| p.1).collect();
     let rx_tail: Vec<f32> = traffic.rx.iter().rev().take(80).rev().map(|p| p.1).collect();
 
     let mut kinds: Vec<NeedKind> = Vec::new();

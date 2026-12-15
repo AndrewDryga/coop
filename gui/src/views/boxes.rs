@@ -35,9 +35,12 @@ impl Columns {
     }
 }
 
+/// The samples a row's CPU sparkline shows.
+const ROW_SPARK: usize = 40;
+
 /// Sessions include their helpers. The filter observes the box's own network traffic.
 fn totals<'a>(first: &'a BoxStat, rest: impl Iterator<Item = &'a BoxStat>) -> BoxStat {
-    let mut sum = first.clone();
+    let mut sum = first.without_history();
     let group: Vec<_> = std::iter::once(first).chain(rest).collect();
     sum.cpu = group.iter().map(|b| b.cpu).sum();
     sum.mem = group.iter().map(|b| b.mem).sum();
@@ -45,7 +48,7 @@ fn totals<'a>(first: &'a BoxStat, rest: impl Iterator<Item = &'a BoxStat>) -> Bo
     sum.pids = group.iter().map(|b| b.pids).sum();
     sum.rx_rate = group.iter().filter(|b| b.role != "network filter").map(|b| b.rx_rate).sum();
     sum.tx_rate = group.iter().filter(|b| b.role != "network filter").map(|b| b.tx_rate).sum();
-    sum.cpu_hist.pts = sum_series(group.iter().map(|b| &b.cpu_hist)).into();
+    sum.cpu_hist.pts = sum_tail(group.iter().map(|b| &b.cpu_hist), ROW_SPARK, f64::INFINITY).into();
     sum
 }
 
@@ -226,7 +229,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(div().w(px(cols.graph)).h(px(22.)).child(charts::sparkline(b.cpu_hist.tail(40), hue).size_full()))
+                .child(div().w(px(cols.graph)).h(px(22.)).child(charts::sparkline(b.cpu_hist.tail(ROW_SPARK), hue).size_full()))
                 .child(num(format!("{:.0}%", b.cpu)).flex_1().text_align(gpui::TextAlign::Right).text_color(if busy {
                     theme::amber()
                 } else {
@@ -486,9 +489,9 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
     let sessions: Vec<&Option<String>> = boxes.iter().filter(|b| !b.internal && b.exec.is_some()).map(|b| &b.exec).collect();
     let attached: Vec<&BoxStat> = boxes.iter().filter(|b| b.internal && sessions.contains(&&b.exec)).copied().collect();
     let helpers: Vec<&BoxStat> = boxes.iter().filter(|b| b.internal && !sessions.contains(&&b.exec)).copied().collect();
-    let tail = |points: Vec<(f64, f32)>| -> Vec<f32> { points.iter().rev().take(60).rev().map(|p| p.1).collect() };
-    let cpu_hist = tail(sum_series(boxes.iter().map(|b| &b.cpu_hist)));
-    let net_hist = tail(sum_series(own().flat_map(|b| [&b.rx_hist, &b.tx_hist])));
+    let tail = |points: Vec<(f64, f32)>| -> Vec<f32> { points.into_iter().map(|p| p.1).collect() };
+    let cpu_hist = tail(sum_tail(boxes.iter().map(|b| &b.cpu_hist), 60, f64::INFINITY));
+    let net_hist = tail(sum_tail(own().flat_map(|b| [&b.rx_hist, &b.tx_hist]), 60, f64::INFINITY));
 
     let tiles = div()
         .flex()
