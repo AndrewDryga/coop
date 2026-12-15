@@ -4295,6 +4295,8 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
             let (mut forked, mut forks_seen) = (ForkCommits::default(), String::new());
             let mut releases = Releases::default();
             let (mut log_seen, mut first): (Option<String>, bool) = (None, true);
+            // Where a commit's pull request is: read once, as a remote rarely moves.
+            let github = github_of(&live.git, &path);
             while active.load(Ordering::Acquire) {
                 // HEAD on the first line, then every tag and remote branch, and last the branch HEAD
                 // is on: what the release states and the places depend on, in the one call that reads HEAD.
@@ -4393,6 +4395,7 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
                                 c.fork = view.from.get(&c.sha).cloned();
                             }
                             p.unlanded = view.unlanded;
+                            p.project.github.clone_from(&github);
                             if let Some(tags) = tags {
                                 p.project.releases = tags;
                             }
@@ -4757,18 +4760,27 @@ pub fn terminal_app() -> Option<(&'static str, Vec<&'static str>)> {
         .map(|(app, before)| (*app, before.to_vec()))
 }
 
-/// A commit's diff, as `git show` prints it. A merge is shown against its first parent: git's
-/// default for a merge, the combined diff, holds only hand-resolved lines, so a clean merge would
-/// read as no change.
-pub fn commit_diff(dir: &str, sha: &str) -> String {
-    Command::new(find("git"))
+/// A commit's message body, without the trailers the page shows, and its diff, as `git show`
+/// prints it. A merge is shown against its first parent: git's default for a merge, the combined
+/// diff, holds only hand-resolved lines, so a clean merge would read as no change.
+pub fn commit_show(dir: &str, sha: &str) -> (String, String) {
+    let out = Command::new(find("git"))
         .args(["-C", dir])
         .args(NO_REPO_PROGRAMS)
-        .args(["show", "--format=", "--no-color", "--patch", "-M", "--diff-merges=first-parent", "--no-textconv", "--no-ext-diff", sha])
+        .args(["show", "--format=%b%x00", "--no-color", "--patch", "-M", "--diff-merges=first-parent"])
+        .args(["--no-textconv", "--no-ext-diff", sha])
         .stdin(Stdio::null())
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // A NUL cannot be in a commit message, so it parts the body from the diff.
+    let (body, diff) = out.split_once('\0').unwrap_or(("", &out));
+    (commit_body(body), diff.to_string())
+}
+
+/// "owner/repo" of a checkout's origin when it is on GitHub, else empty.
+fn github_of(git: &Path, path: &str) -> String {
+    run(git, &["-C", path, "config", "--get", "remote.origin.url"], None).and_then(|url| github_repo(&url)).unwrap_or_default()
 }
 
 /// What a fork changed since one of its commits, as a diff. The fork's commits are in the
@@ -5235,10 +5247,32 @@ mod tests {
         assert_eq!((log.len(), log[0].subject.as_str()), (4, "Merge feature"));
         assert!(log.iter().any(|c| c.subject == "Add b"));
         assert_eq!((log[0].files, log[0].added, log[0].removed), (1, 3, 0));
-        let diff = commit_diff(&path, &head);
+        let (body, diff) = commit_show(&path, &head);
         assert!(diff.contains("+++ b/b.txt") && diff.contains("+three"), "{diff}");
         assert!(!diff.contains("c.txt"), "{diff}");
         assert!(!marker.exists() && !diff.contains("from the program"), "a repository's diff program ran");
+        assert_eq!(body, "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An opened commit reads its body, less the trailers the page shows, and the project its
+    /// pull requests are on.
+    #[test]
+    fn an_opened_commit_reads_its_body_and_its_github_repository() {
+        let (dir, git) = scratch_repo("body");
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        git(&["add", "a.txt"]);
+        let trailers = "Coop-Task: t1\nSigned-off-by: Pat Doe <pat@example.invalid>\nCo-Authored-By: Codex <codex@example.invalid>";
+        git(&["commit", "-q", "-m", "Roll worker A (#1865)", "-m", "Why it rolls.\n\nSecond paragraph.", "-m", trailers]);
+        let path = dir.to_string_lossy().into_owned();
+        let (body, diff) = commit_show(&path, "HEAD");
+        assert_eq!(body, "Why it rolls.\n\nSecond paragraph.\n\nSigned-off-by: Pat Doe <pat@example.invalid>");
+        assert!(diff.trim_start().starts_with("diff --git a/a.txt"), "{diff:?}");
+        assert_eq!(crate::model::parse_diff(&diff, 100).added, 1);
+        let gitbin = find("git");
+        assert_eq!(github_of(&gitbin, &path), "");
+        git(&["remote", "add", "origin", "git@github.com:theblitzapp/blitz-infra.git"]);
+        assert_eq!(github_of(&gitbin, &path), "theblitzapp/blitz-infra");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

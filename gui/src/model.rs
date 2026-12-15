@@ -801,6 +801,8 @@ pub struct Project {
     pub path: String,
     /// The folder of the repository this one is a git worktree of, or empty.
     pub worktree_of: String,
+    /// "owner/repo" when its origin is on GitHub, else empty.
+    pub github: String,
     /// For a worktree, once it has been read.
     pub worktree: Option<Worktree>,
     /// Its git history has not been read yet: a project past the ones read in the background
@@ -1349,6 +1351,16 @@ pub fn busiest(files: &[FileChange]) -> Vec<FileChange> {
 }
 
 impl Shipped {
+    /// Who wrote it: its co-authors with its author, as far as the commit names them.
+    pub fn who(&self) -> Option<String> {
+        match (self.coauthors.is_empty(), self.author.is_empty()) {
+            (true, true) => None,
+            (true, false) => Some(self.author.clone()),
+            (false, true) => Some(self.coauthors.join(", ")),
+            (false, false) => Some(format!("{} with {}", self.coauthors.join(", "), self.author)),
+        }
+    }
+
     /// The lines of its tooltip under the subject, each left out when its fact is missing.
     pub fn card(&self) -> CommitCard {
         let short: String = self.sha.chars().take(7).collect();
@@ -1364,12 +1376,7 @@ impl Shipped {
             .map(|f| (f.path.clone(), f.counts.map_or_else(|| "binary".to_string(), |(a, r)| format!("+{a} −{r}"))))
             .collect();
         let more = (self.files as usize).checked_sub(self.top.len()).filter(|n| *n > 0).map(|n| format!("and {n} more"));
-        let who = match (self.coauthors.is_empty(), self.author.is_empty()) {
-            (true, true) => None,
-            (true, false) => Some(self.author.clone()),
-            (false, true) => Some(self.coauthors.join(", ")),
-            (false, false) => Some(format!("{} with {}", self.coauthors.join(", "), self.author)),
-        };
+        let who = self.who();
         let place = self.landed.as_ref().map(|l| match l {
             Landed::Main(at) if unix(*at).abs_diff(unix(self.authored)) <= 60 => "Committed on main".to_string(),
             Landed::Main(at) => format!("On main since {}", weekday_time(*at)),
@@ -3048,6 +3055,64 @@ pub fn command_failure(stdout: &[u8], stderr: &[u8]) -> Option<String> {
     Some(if cause.is_empty() { headline } else { format!("{}. {}", headline.trim_end_matches('.'), cause.join(" ")) })
 }
 
+/// A commit message's body without the trailers the commit page already shows: the Coop-Task
+/// and Co-Authored-By lines of its last paragraph, when that paragraph is all trailers, with any
+/// folded lines that continue them. The same words earlier in the body are the message's own.
+pub fn commit_body(raw: &str) -> String {
+    let lines: Vec<&str> = raw.trim_end().lines().collect();
+    let start = lines.iter().rposition(|l| l.trim().is_empty()).map_or(0, |at| at + 1);
+    let (text, last) = lines.split_at(start);
+    let folded = |l: &str| l.starts_with([' ', '\t']);
+    let key = |l: &str| {
+        let key = l.split_once(':').map(|(k, _)| k).filter(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
+        key.map(str::to_ascii_lowercase)
+    };
+    let trailers = last.first().is_some_and(|l| key(l).is_some()) && last.iter().all(|l| folded(l) || key(l).is_some());
+    let mut kept: Vec<&str> = text.to_vec();
+    let mut dropping = false;
+    for line in last {
+        if !trailers {
+            kept.push(line);
+            continue;
+        }
+        if !folded(line) {
+            dropping = key(line).is_some_and(|k| k == "coop-task" || k == "co-authored-by");
+        }
+        if !dropping {
+            kept.push(line);
+        }
+    }
+    // Leading blank lines go, and trailing space; an indented first line keeps its indent.
+    let kept: Vec<&str> = kept.into_iter().skip_while(|l| l.trim().is_empty()).collect();
+    kept.join("\n").trim_end().to_string()
+}
+
+/// A subject that names a pull request: the text before its "#N", N, and the text after it.
+/// GitHub writes a squash merge as "Roll worker A (#1865)" and a merge commit as
+/// "Merge pull request #554 from acme/webhooks".
+pub fn pull_request(subject: &str) -> Option<(&str, u64, &str)> {
+    let digits = |s: &str| s.parse().ok().filter(|_| s.bytes().all(|b| b.is_ascii_digit()));
+    if let Some(rest) = subject.strip_prefix("Merge pull request #") {
+        let (number, after) = rest.split_once(' ').unwrap_or((rest, ""));
+        return Some(("Merge pull request", digits(number)?, after.trim()));
+    }
+    let (text, rest) = subject.trim_end().strip_suffix(')')?.rsplit_once("(#")?;
+    Some((text.trim_end(), digits(rest)?, ""))
+}
+
+/// "owner/repo" from a GitHub remote's address, in its https, ssh or scp form.
+pub fn github_repo(url: &str) -> Option<String> {
+    let url = url.trim();
+    let path = ["https://github.com/", "http://github.com/", "ssh://git@github.com/", "git@github.com:"]
+        .iter()
+        .find_map(|prefix| url.strip_prefix(prefix))?;
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let (owner, repo) = path.split_once('/')?;
+    let fine = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    (fine(owner) && fine(repo)).then(|| format!("{owner}/{repo}"))
+}
+
 /// git's reason from a failed command, in one line. A pull prints its fetch first, a line per
 /// branch that moved, so the reason is the line git marks, not the first one.
 pub fn git_failure(output: &str) -> String {
@@ -4131,6 +4196,48 @@ mod preset_tests {
         let several =
             "✗ Could not start the loop\n\n      Fork api is shallow.\n\n  Fetch: git fetch --unshallow\n  Or remove: coop fork rm api\n";
         assert_eq!(super::command_failure(b"", several.as_bytes()).as_deref(), Some("Could not start the loop. Fork api is shallow."));
+    }
+
+    /// A subject's trailing "(#N)" names a pull request, on GitHub only.
+    #[test]
+    fn a_pull_request_link_needs_a_trailing_number_and_a_github_origin() {
+        let squash = super::pull_request("Ryker: roll VA1 worker A to v0.13.5 (#1865)");
+        assert_eq!(squash, Some(("Ryker: roll VA1 worker A to v0.13.5", 1865, "")));
+        let merge = super::pull_request("Merge pull request #554 from acme/webhooks");
+        assert_eq!(merge, Some(("Merge pull request", 554, "from acme/webhooks")));
+        assert_eq!(super::pull_request("Merge pull request #55x from acme/webhooks"), None);
+        for subject in ["Fix (#12) in the parser", "Plain subject", "Odd (#12a)", "Empty (#)", "Signed (#+3)"] {
+            assert_eq!(super::pull_request(subject), None, "{subject}");
+        }
+        for url in [
+            "https://github.com/theblitzapp/blitz-infra.git",
+            "https://github.com/theblitzapp/blitz-infra",
+            "git@github.com:theblitzapp/blitz-infra.git\n",
+            "ssh://git@github.com/theblitzapp/blitz-infra.git",
+        ] {
+            assert_eq!(super::github_repo(url).as_deref(), Some("theblitzapp/blitz-infra"), "{url}");
+        }
+        let others = ["https://gitlab.com/a/b.git", "git@example.com:a/b.git", "https://github.com/a", "https://github.com/a/b/c"];
+        for url in others {
+            assert_eq!(super::github_repo(url), None, "{url}");
+        }
+    }
+
+    /// Only the trailer paragraph at the end loses its Coop-Task and Co-Authored-By lines, with
+    /// the folded lines that continue them.
+    #[test]
+    fn a_commit_body_drops_only_the_trailers_the_page_shows() {
+        let raw = "\n\nWhy it changed.\n\nCo-Authored-By: is how git names a co-author,\nso this line stays.\n\n  Indented code stays.\n\n\
+                   Coop-Task: t1\nSigned-off-by: Pat Doe <pat@example.invalid>\nCo-Authored-By: Codex\n <codex@example.invalid>\n\n";
+        let body = super::commit_body(raw);
+        assert_eq!(
+            body,
+            "Why it changed.\n\nCo-Authored-By: is how git names a co-author,\nso this line stays.\n\n  Indented code stays.\n\n\
+             Signed-off-by: Pat Doe <pat@example.invalid>"
+        );
+        // A last paragraph of prose is not trailers, whatever its first word.
+        assert_eq!(super::commit_body("Coop-Task: see below.\nThis is prose."), "Coop-Task: see below.\nThis is prose.");
+        assert_eq!(super::commit_body("Coop-Task: t1\nCo-authored-by: A <a@b>\n"), "");
     }
 
     /// A failed pull is told by git's reason, not by the fetch it printed first.

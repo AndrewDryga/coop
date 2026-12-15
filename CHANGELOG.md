@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Commit pages say more.** The desktop Review commit page shows the author and co-authors, the message body (folded when long), a link to the GitHub pull request for subjects ending in "(#N)" or starting "Merge pull request #N", and the repository's name instead of a worktree folder's.
 - **Pull and Fetch say why they failed.** In the desktop Review push menu, a failed Pull or Fetch shows one line with git's reason, such as the remote branch being deleted, instead of every fetched branch. They run no repository hooks, never ask for a password, stop after five minutes, and the toast's copy button includes git's output.
 - **Merge commits show what they brought in.** The desktop Review list and commit page now count and show a merge's changes against the branch it merged into, instead of +0 −0 and "No text changed". Those reads no longer run a repository's text conversion or external diff programs.
 - **The desktop self-test points at moving marks until their card opens.** Its chart and Timeline hover checks follow a mark that moves with the clock, so they no longer fail on a busy computer.

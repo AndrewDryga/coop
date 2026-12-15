@@ -293,6 +293,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         let mut p = Project {
             name: name.to_string(),
             path: format!("~/Projects/{name}"),
+            github: format!("acme/{name}"),
             queues: if *name == "ledger" {
                 vec![(".agent/tasks".into(), true), ("billing/.agent/tasks".into(), true)]
             } else {
@@ -1011,7 +1012,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     w.shipped.sort_by_key(|c| std::cmp::Reverse(c.at));
     // The history holds the task commits and the commits people made without a task, older ones too.
     let plain: &[(u64, &str, &str, &str)] = &[
-        (2_400, "ledger", "Bump the Postgres driver to 1.14.2", "Sam Ortiz"),
+        (2_400, "ledger", "Bump the Postgres driver to 1.14.2 (#212)", "Sam Ortiz"),
         (7_800, "atlas-api", "Merge the billing webhooks pull request", "Riley Chen"),
         (40_000, "orbit-web", "Tighten the spacing on the invoice table", "Ana Silva"),
         (130_000, "dispatch", "Rename the retry setting to max_attempts", "Sam Ortiz"),
@@ -1757,6 +1758,22 @@ pub fn diff_for(project: &str, sha: &str) -> String {
         }
     }
     out
+}
+
+/// The message body a simulated commit is shown with: the merged pull request has one.
+pub fn body_for(subject: &str) -> String {
+    if !subject.ends_with("(#212)") {
+        return String::new();
+    }
+    "1.14.2 closes a pooled connection whose query was cancelled, instead of returning it to the pool \
+     half read. Under load the old driver handed those connections to the next request, which then \
+     failed with \"unexpected message\".\n\n\
+     * Raise the pool's health check to every 30 seconds.\n\
+     * Drop the retry wrapper added for the leak in #198.\n\
+     * Run the reports suite against Postgres 17 as well.\n\n\
+     Release notes: the driver's 1.14 changelog lists one breaking change, the removed \
+     ConnectTimeout alias, which ledger does not use."
+        .into()
 }
 
 fn shipped(project: &str, subject: &str, sha: &str, at: SystemTime) -> Shipped {

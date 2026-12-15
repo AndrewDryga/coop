@@ -95,11 +95,18 @@ takes parts, then the world, and the window froze when both met. Look commits up
 with `World::commit`, which falls back from `shipped` to `history`. While more
 commits can come (rows not drawn yet, or `history_more` names a project), the
 list ends with a `ui::scramble` row, so its end never looks like the history's.
-`read_log` and `live::commit_diff` pass `--diff-merges=first-parent`: git log prints no diff
+`read_log` and `live::commit_show` pass `--diff-merges=first-parent`: git log prints no diff
 for a merge, and git show's combined diff holds only hand-resolved lines, so a clean merge read
 as +0 −0 and "No text changed". The walk itself stays without `--first-parent`. Both also pass
 `--no-textconv --no-ext-diff` and `NO_REPO_PROGRAMS` (no hooks, no fsmonitor), so a checkout an
 agent wrote to cannot run a program through them; the app's other git reads do not do this yet.
+`commit_show` also reads the opened commit's body (`%b`, less the Coop-Task and Co-Authored-By
+trailers, into `Shell::commit_body`); the paged log never reads bodies. `Project::github` comes
+from origin's URL once per watcher, and a subject's trailing `(#N)` or GitHub's "Merge pull
+request #N from …" links its pull request only then. Shipped lists a commit a repository and its worktree share under the repository, and
+`repo_name` labels a worktree-only commit with the repository's name. GPUI's `line_clamp`
+clamps wrapped rows, not lines after a break, so the folded body also keeps its first lines.
+Shot hook: `--land commit:<project>/<text>` opens the newest commit whose subject holds the text.
 Fetch and rebase runs `live::pull_rebase` in one job for every project in view
 that follows a remote and runs no loop, listed in `Shell::pulling` until it
 reports once. A repository and its worktrees share remote branches, so their
@@ -343,6 +350,7 @@ has `flex_1`, so its own width does not feed back into the measurement.
 ## Changelog
 - 2026-12-14 — the rail lists every project; git readers stay capped, the open one is read, rows page through `rows_shown`.
 - 2026-12-14 — the bottom bar's folded tabs: the measured width and why the count sits inside it.
+- 2026-12-14 — the commit page's body, author, pull request link and repository name.
 - 2026-12-14 — the push menu's Fetch and Pull share the pull runner and `git_failure`; a failed toast copies all output.
 - 2026-12-14 — a merge commit's counts and diff are read against its first parent.
 - 2026-12-14 — opened screenshots: the seen store and its key, the Screens group, its thumbnails, and the Super agent's `screens` offer.

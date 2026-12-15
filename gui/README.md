@@ -272,6 +272,11 @@ The Review page follows work from a fork to the remote:
 5. **Shipped.** Commits that closed a task, each with its diff. Overview counts distinct
    commits carrying a `Coop-Task` trailer for today and the preceding 13 local dates.
    If two selected checkouts share a commit, it contributes once.
+   An opened commit shows its message body under the subject, folded after four lines, and its
+   author and co-authors beside the project. A subject that ends in `(#N)`, or reads
+   `Merge pull request #N from …`, links pull request N when the project's origin is on GitHub.
+   A commit a repository and one of its worktrees share is listed under the repository, and a
+   commit only a worktree has carries the repository's name.
 
 A fork's meter counts reviewed tasks as done. Tasks currently under review and
 blocked tasks are included in the total. Discard returns assignments to Todo,
@@ -476,6 +481,7 @@ and checks coop then has nothing left to write. Give it a scratch folder and thr
 
 `--land fork:<project>/<name>`, `--land branch:<project>` or `--land commit:<project>`, with
 `--tab summary`, `files`, `checks` or `activity`, opens the Review page there, for `--shot`.
+`--land commit:<project>/<text>` opens the project's newest commit whose subject holds the text.
 `--comment <row>:<text>` puts a comment on a row of the open diff, and `--compose <row>` opens
 the comment field on one.
 `COOP_GUI_DIFF=<file>` shows that file's diff, for example `git show` output, in place of every

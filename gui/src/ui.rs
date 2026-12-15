@@ -733,6 +733,9 @@ pub struct Shell {
     /// The Quick Look window this app opened last, closed when the next one opens.
     quick_look: Option<std::process::Child>,
     pub diff: Option<Arc<Diff>>,
+    /// The open commit's message body, read with its diff, and whether a long one is unfolded.
+    pub commit_body: String,
+    pub body_open: bool,
     pub tab: Tab,
     /// Review comments, by what they are on. They live as long as the window.
     pub comments: HashMap<Landing, Arc<Vec<Comment>>>,
@@ -1415,6 +1418,8 @@ impl Shell {
             thumbs: HashMap::new(),
             quick_look: None,
             diff: None,
+            commit_body: String::new(),
+            body_open: false,
             tab: Tab::Summary,
             comments: HashMap::new(),
             composing: None,
@@ -6832,27 +6837,32 @@ impl Shell {
         self.select_landing(want.clone(), cx);
         self.page = Page::Review;
         self.diff = None;
+        self.commit_body.clear();
+        self.body_open = false;
         self.composing = None;
         self.confirm_merge = false;
         self.confirm_discard = false;
         self.confirm_push = None;
         if self.mode == Mode::Demo {
             self.diff = Some(Arc::new(parse_diff(&demo::diff_for(project, sha), 6000)));
+            let body = {
+                let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                world.commit(project, sha).map_or_else(String::new, |c| demo::body_for(&c.subject))
+            };
+            self.commit_body = body;
             self.settle_comments();
             return cx.notify();
         }
         let Some(dir) = self.project_path(project) else { return cx.notify() };
         let sha = sha.to_string();
         cx.spawn(async move |this, cx| {
-            let text = cx
-                .background_executor()
-                .spawn(async move { live::commit_diff(&dir, &sha) })
-                .await;
+            let (body, text) = cx.background_executor().spawn(async move { live::commit_show(&dir, &sha) }).await;
             let diff = Arc::new(parse_diff(&text, 6000));
             let _ = this.update(cx, |this, cx| {
                 // A slow answer for a commit you have already left is dropped.
                 if this.landing.as_ref() == Some(&want) {
                     this.diff = Some(diff);
+                    this.commit_body = body;
                     this.settle_comments();
                     cx.notify();
                 }

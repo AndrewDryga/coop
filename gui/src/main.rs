@@ -678,13 +678,13 @@ fn main() {
                             }
                         }
                         Some(("branch", project)) => shell.open_branch(project, cx),
-                        Some(("commit", project)) => {
-                            let sha = shell
-                                .shared()
-                                .world
-                                .lock()
-                                .ok()
-                                .and_then(|w| w.shipped.iter().chain(&w.history).find(|c| c.project == project).map(|c| c.sha.clone()));
+                        Some(("commit", spec)) => {
+                            // "<project>/<text>": its newest commit whose subject holds the text.
+                            let (project, part) = spec.split_once('/').unwrap_or((spec, ""));
+                            let sha = shell.shared().world.lock().ok().and_then(|w| {
+                                let mut all = w.shipped.iter().chain(&w.history);
+                                all.find(|c| c.project == project && c.subject.contains(part)).map(|c| c.sha.clone())
+                            });
                             match sha {
                                 Some(sha) => shell.open_commit(project, &sha, cx),
                                 None => shell.go(Page::Review, cx),

@@ -3233,6 +3233,72 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
     let subject = shipped.map(|c| c.subject.clone()).or_else(|| ahead.map(|c| c.subject.clone())).unwrap_or_else(|| sha.to_string());
     let at = shipped.map(|c| c.at).or_else(|| ahead.map(|c| c.at));
     let task = shipped.map(|c| c.task.clone()).unwrap_or_default();
+    let who = shipped.and_then(Shipped::who);
+    // "(#N)" at the end of the subject links the pull request when origin is on GitHub.
+    let github = w.project(project).map(|p| p.github.clone()).unwrap_or_default();
+    let pr = pull_request(&subject).filter(|_| !github.is_empty()).map(|(text, n, after)| (text.to_string(), n, after.to_string()));
+    let title = div()
+        .font_family(DISPLAY)
+        .text_size(px(18.))
+        .line_height(px(24.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme::text());
+    let title = match pr {
+        None => title.child(subject),
+        Some((text, n, after)) => {
+            let url = format!("https://github.com/{github}/pull/{n}");
+            title
+                .flex()
+                .flex_wrap()
+                .items_baseline()
+                .gap_x(px(8.))
+                .child(text)
+                .child(
+                    action("commit-pr")
+                        .flex_none()
+                        .text_color(theme::cyan())
+                        .hover(|s| s.underline())
+                        .tooltip(tip(url.clone()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_link(&url, cx)))
+                        .child(format!("#{n}")),
+                )
+                .when(!after.is_empty(), |d| d.child(after))
+        }
+    };
+    // A long body folds after a few lines.
+    let body_text = shell.commit_body.clone();
+    let long = body_text.lines().count() > BODY_LINES || body_text.len() > 90 * BODY_LINES;
+    let open = shell.body_open;
+    let message = (!body_text.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(4.))
+            .child(
+                div()
+                    .max_w(px(760.))
+                    .text_size(px(13.))
+                    .line_height(px(19.))
+                    .text_color(theme::body())
+                    // GPUI clamps a paragraph's wrapped rows, not the lines after a line break.
+                    .when(long && !open, |d| d.line_clamp(BODY_LINES))
+                    .child(if long && !open { body_text.lines().take(BODY_LINES).collect::<Vec<_>>().join("\n") } else { body_text }),
+            )
+            .when(long, |d| {
+                d.child(
+                    action("commit-body-fold")
+                        .text_size(px(12.5))
+                        .text_color(theme::muted())
+                        .hover(|s| s.text_color(theme::text()))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.body_open = !this.body_open;
+                            cx.notify();
+                        }))
+                        .child(if open { "Show less" } else { "Show more" }),
+                )
+            })
+    });
     let totals = shell.diff.as_ref().map(|d| (d.files, d.added, d.removed)).or_else(|| shipped.map(|c| (c.files, c.added, c.removed)));
     let body = match &shell.diff {
         None => blank("Reading the diff…", ""),
@@ -3272,15 +3338,8 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                             .child(from),
                     )
                 })
-                .child(
-                    div()
-                        .font_family(DISPLAY)
-                        .text_size(px(18.))
-                        .line_height(px(24.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::text())
-                        .child(subject),
-                )
+                .child(title)
+                .children(message)
                 .child(
                     div()
                         .flex()
@@ -3289,8 +3348,9 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                         .text_size(px(12.5))
                         .text_color(theme::muted())
                         .flex_wrap()
-                        .child(div().min_w_0().truncate().text_color(theme::body()).child(project.to_string()))
+                        .child(div().min_w_0().truncate().text_color(theme::body()).child(repo_name(w, project)))
                         .child(dot_sep())
+                        .when_some(who, |d, who| d.child(div().min_w_0().truncate().child(who)).child(dot_sep()))
                         .child(
                             div()
                                 .id("commit-hash")
@@ -3376,11 +3436,16 @@ pub(crate) fn shipped_list<'a>(w: &'a World, scope: &Scope) -> (Vec<&'a Shipped>
         .filter(|b| !b.upstream.is_empty())
         .flat_map(|b| b.ahead.iter().map(|c| c.sha.as_str()))
         .collect();
+    // A commit the repository lists too is listed under the repository, not one of its worktrees.
+    let worktree = |c: &Shipped| w.project(&c.project).is_some_and(|p| !p.worktree_of.is_empty());
+    let in_repository: std::collections::HashSet<&str> =
+        w.history.iter().filter(|c| scope.has_project(&c.project) && !worktree(c)).map(|c| c.sha.as_str()).collect();
     let mut seen = std::collections::HashSet::new();
     let mut commits: Vec<&Shipped> = w
         .history
         .iter()
-        .filter(|c| scope.has_project(&c.project) && !waiting.contains(c.sha.as_str()) && seen.insert(c.sha.as_str()))
+        .filter(|c| scope.has_project(&c.project) && !waiting.contains(c.sha.as_str()))
+        .filter(|c| !(worktree(c) && in_repository.contains(c.sha.as_str())) && seen.insert(c.sha.as_str()))
         .collect();
     let unread: Vec<(&str, SystemTime)> = w
         .history_more
@@ -3398,6 +3463,15 @@ pub(crate) fn shipped_list<'a>(w: &'a World, scope: &Scope) -> (Vec<&'a Shipped>
     (commits, next)
 }
 
+/// The repository a project's commits belong to: for a git worktree, the repository's project as
+/// the list names it, else its folder's name.
+fn repo_name(w: &World, project: &str) -> String {
+    let Some(p) = w.project(project).filter(|p| !p.worktree_of.is_empty()) else { return project.to_string() };
+    w.projects.iter().find(|m| m.path == p.worktree_of).map(|m| m.name.clone()).unwrap_or_else(|| {
+        std::path::Path::new(&p.worktree_of).file_name().map_or_else(|| project.to_string(), |n| n.to_string_lossy().into_owned())
+    })
+}
+
 /// How long ago, while that reads at a glance, else the day: "586d ago" says less than "Apr 1, 2025".
 fn commit_age(at: SystemTime) -> String {
     if elapsed(at) < 30 * 86_400 { fmt_ago(at) } else { fmt_day(&iso_day(local_day(at))) }
@@ -3405,6 +3479,9 @@ fn commit_age(at: SystemTime) -> String {
 
 /// The width of the list on the left, with its right border.
 pub const LIST_W: f32 = 396.0;
+
+/// How many lines of a commit's message body show before "Show more".
+const BODY_LINES: usize = 4;
 
 /// How many of a branch's unpushed commits the list shows before "Show more".
 const BRANCH_ROWS: usize = 6;
@@ -3867,7 +3944,9 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                                 .text_size(px(12.))
                                 .text_color(theme::muted())
                                 .child(mark)
-                                .child(div().flex_none().max_w(px(110.)).truncate().text_color(theme::body()).child(c.project.clone()))
+                                .child(
+                                    div().flex_none().max_w(px(110.)).truncate().text_color(theme::body()).child(repo_name(w, &c.project)),
+                                )
                                 .child(dot_sep())
                                 .child(mono(c.sha.chars().take(7).collect::<String>()))
                                 .child(dot_sep())
@@ -3989,6 +4068,34 @@ mod shipped_tests {
             landed: None,
             fork: None,
         }
+    }
+
+    /// A commit a worktree and its repository share is listed under the repository, and a commit
+    /// only the worktree has is labelled with the repository's name.
+    #[test]
+    fn a_worktree_commit_is_listed_under_its_repository() {
+        let project = |name: &str, path: &str, of: &str| Project {
+            name: name.into(),
+            path: path.into(),
+            worktree_of: of.into(),
+            ..Default::default()
+        };
+        let w = World {
+            // The worktree is read first, as the list reads projects in any order.
+            history: vec![commit("infra", "a1", 1, ""), commit("infra", "w1", 2, ""), commit("blitz-infra", "a1", 1, "")],
+            projects: vec![project("infra", "/r/rollout/infra", "/r/blitz-infra"), project("blitz-infra", "/r/blitz-infra", "")],
+            ..Default::default()
+        };
+        let (list, _) = shipped_list(&w, &Scope::default());
+        let rows: Vec<(&str, &str)> = list.iter().map(|c| (c.project.as_str(), c.sha.as_str())).collect();
+        assert_eq!(rows, [("blitz-infra", "a1"), ("infra", "w1")]);
+        assert_eq!((repo_name(&w, "infra"), repo_name(&w, "blitz-infra")), ("blitz-infra".to_string(), "blitz-infra".to_string()));
+        // Scoped to the worktree alone, its commits stay its own.
+        let (list, _) = shipped_list(&w, &Scope { project: Some("infra".into()), ..Default::default() });
+        assert_eq!(list.iter().map(|c| c.project.as_str()).collect::<Vec<_>>(), ["infra", "infra"]);
+        // A repository the list does not follow is named by its folder.
+        let w = World { projects: vec![project("infra", "/r/rollout/infra", "/r/blitz-infra")], ..w };
+        assert_eq!(repo_name(&w, "infra"), "blitz-infra");
     }
 
     /// Plain commits are listed with task commits, newest first, and a project with older
