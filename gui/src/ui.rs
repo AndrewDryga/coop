@@ -567,6 +567,8 @@ pub struct Shell {
     /// The Tasks page: what is typed in its search, which quick filters and labels are on, how
     /// the board is grouped, and whether the backlog lane shows.
     pub task_search: gpui::Entity<crate::input::TextInput>,
+    /// What narrows the list of a diff's files that the viewed count opens.
+    pub file_filter: gpui::Entity<crate::input::TextInput>,
     pub task_labels: HashSet<String>,
     /// The one kind the Needs you page shows, or every kind.
     pub needs_kind: Option<NeedKind>,
@@ -1099,6 +1101,8 @@ impl Shell {
         cx.subscribe(&answer_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.send_answer(cx)).detach();
         let task_search = cx.new(|cx| crate::input::TextInput::new("Search", cx).bare());
         cx.observe(&task_search, |_, _, cx| cx.notify()).detach();
+        let file_filter = cx.new(|cx| crate::input::TextInput::new("Filter files", cx).bare());
+        cx.observe(&file_filter, |_, _, cx| cx.notify()).detach();
         let create_inputs: Vec<_> =
             ["Task title", "The problem and why it matters", "What must be true when it is done", "How to tackle it"]
                 .into_iter()
@@ -1290,6 +1294,7 @@ impl Shell {
             timeline_days: 7,
             timeline_anchor: Cell::new(None),
             task_search,
+            file_filter,
             task_labels: HashSet::new(),
             needs_kind: None,
             task_group: TaskGroup::State,

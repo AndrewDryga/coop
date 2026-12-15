@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Jump to any file in a diff.** In the desktop app's review, click the viewed count to list every changed file with its viewed mark and size, filter it by typing, and choose one to scroll the diff to it. The next-unviewed jump moved to the arrow beside the count.
 - **Read long lines in a diff.** The wrap button above a diff in the desktop app wraps long lines so every character can be read, and the app remembers the choice.
 - **Agent notes stay fast on big diffs.** A conversation's notes find their code in the open fork's diff with one lookup, only for that fork's own conversation, and code read from a file is read again after you open different work.
 - **Faster review of large diffs.** The desktop app no longer rebuilds a diff's rows and copies its comments on every frame; it does that work only when the diff, its comments or its folds change.

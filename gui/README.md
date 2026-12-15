@@ -239,8 +239,9 @@ The Review page follows work from a fork to the remote:
    - **Files changed**: the diff. A file's **Open** button opens it at its first changed line.
      Its header stays at the top while you scroll through the file. Use the
      expand icon beside the viewed count to hide or restore the review list.
-     Click the count or press cmd-shift-u to advance to the next unviewed file,
-     then the next outstanding comment. Mark files **Viewed** and send the review separately.
+     Click the count to list every changed file with its viewed mark and size; type to
+     filter it, and choose a file to go to it. The arrow beside the count, or cmd-shift-u,
+     advances to the next unviewed file, then the next outstanding comment. Mark files **Viewed** and send the review separately.
      The wrap button beside **Auto review** wraps long lines onto more rows, so every
      character can be read; the window remembers the choice.
    - **Checks**: what the fork goes through before it lands (below).

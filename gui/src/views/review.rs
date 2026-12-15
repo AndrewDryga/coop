@@ -9,7 +9,7 @@ use std::time::SystemTime;
 
 use gpui::{
     AnyElement, Context, Div, Focusable, FontWeight, Hsla, IntoElement, ListOffset, SharedString, Stateful, div, list, prelude::*, px,
-    relative,
+    relative, uniform_list,
 };
 
 use crate::charts;
@@ -951,6 +951,76 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
     div().flex_1().min_h_0().flex().flex_col().child(focused)
 }
 
+/// Where a file's header is in the diff as it is now.
+fn header_row(files: &[FileSpan], path: &str) -> Option<usize> {
+    files.iter().find(|f| f.path == path).map(|f| f.row)
+}
+
+/// The files whose path has the typed text in it, whatever its case, in the diff's order.
+fn files_matching(files: &[FileSpan], filter: &str) -> Vec<usize> {
+    let filter = filter.trim().to_lowercase();
+    files.iter().enumerate().filter(|(_, f)| f.path.to_lowercase().contains(&filter)).map(|(i, _)| i).collect()
+}
+
+/// Every file of the open diff, to jump to one: its viewed mark, its path and its size. A filter
+/// narrows a long list, and only the rows in view are drawn.
+fn file_menu(shell: &Shell, files: &Arc<Vec<FileSpan>>, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    let rows = shell.open_rows().unwrap_or_default();
+    let shown: Vec<(usize, bool, (u32, u32))> = files_matching(files, &shell.file_filter.read(cx).text())
+        .into_iter()
+        .map(|i| (i, shell.is_viewed(&files[i]), rows.get(files[i].row).map_or((0, 0), |r| r.counts)))
+        .collect();
+    let files = files.clone();
+    let count = shown.len();
+    super::tasks::menu_card("menu-files", 520., cx)
+        .top(relative(1.))
+        .left_0()
+        .mt(px(6.))
+        .max_h(px(400.))
+        .gap(px(4.))
+        .child(search_field("files-filter-clear", &shell.file_filter, cx))
+        .when(count == 0, |d| {
+            let none = div().h(px(30.)).px(px(8.)).flex().items_center().text_size(px(12.5)).text_color(theme::muted());
+            d.child(none.child("No file matches"))
+        })
+        .when(count > 0, |d| {
+            d.child(
+                uniform_list(
+                    "diff-files-list",
+                    count,
+                    cx.processor(move |_: &mut Shell, range: std::ops::Range<usize>, _, cx| {
+                        range
+                            .map(|n| {
+                                let (i, viewed, (added, removed)) = shown[n];
+                                let file = &files[i];
+                                let mark = if viewed {
+                                    icon("check", 14., theme::success()).into_any_element()
+                                } else {
+                                    div().size(px(14.)).flex_none().into_any_element()
+                                };
+                                let path = file.path.clone();
+                                menu_row(("diff-file", i), Some(mark), file.path.clone(), None, false)
+                                    .w_full()
+                                    .child(counts(added, removed))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.run_menu = None;
+                                        // The diff may have been read again since the list was drawn.
+                                        if let Some(row) = header_row(&this.open_files(), &path) {
+                                            show_row(this, row);
+                                        }
+                                        cx.notify();
+                                    }))
+                            })
+                            .collect::<Vec<_>>()
+                    }),
+                )
+                .flex_none()
+                // Half a row past the tenth shows that the list goes on.
+                .h(px(30. * if count > 10 { 10.5 } else { count as f32 })),
+            )
+        })
+}
+
 /// The line above a diff: how many files are viewed, where the last review
 /// went, and the button that sends this one.
 fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
@@ -1079,7 +1149,9 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         })
         .when(!files.is_empty(), |d| {
             let next = next_step(shell, &files, current_file(shell, &files));
-            let progress = action_if("next-file", next.is_some())
+            let open = shell.run_menu == Some("files");
+            // The count opens the list of files; the arrow beside it goes to the next one to read.
+            let progress = action("diff-files")
                 .h(px(26.))
                 .px(px(6.))
                 .min_w_0()
@@ -1087,17 +1159,46 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .items_center()
                 .gap(px(7.))
                 .rounded(px(6.))
+                .when(open, |d| d.bg(theme::white(0.07)))
+                .hover(|s| s.bg(theme::white(0.07)))
+                .when(!open, |d| d.tooltip(tip("List the changed files")))
                 .when(shell.round.is_none() && pending == 0 && went.is_none(), |d| {
                     d.child(div().w(px(48.)).min_w_0().child(meter(viewed as f32 / files.len() as f32, theme::success())))
                 })
                 .child(num(format!("{viewed} / {} viewed", files.len())).text_size(px(12.)).text_color(theme::muted()).truncate())
-                .when_some(next, |d, (label, _)| {
-                    d.hover(|s| s.bg(theme::white(0.07)))
+                .child(icon("chevron-down", 13., theme::muted()))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.toggle_run_menu("files", "", cx);
+                    if this.run_menu == Some("files") {
+                        this.file_filter.update(cx, |i, cx| i.set_text("", cx));
+                        let focus = this.file_filter.read(cx).focus_handle(cx);
+                        window.focus(&focus, cx);
+                    }
+                }));
+            d.child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .min_w_0()
+                    .child(progress)
+                    .when(open, |d| d.child(gpui::deferred(file_menu(shell, &files, cx)).with_priority(2))),
+            )
+            .when_some(next, |d, (label, _)| {
+                d.child(
+                    action("next-file")
+                        .size(px(26.))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.))
+                        .hover(|s| s.bg(theme::white(0.07)))
                         .tooltip(tip(format!("{label}  ⇧⌘U")))
                         .child(icon("right", 13., theme::muted()))
-                        .on_click(cx.listener(|this, _, _, cx| advance(this, cx)))
-                });
-            d.child(progress)
+                        .on_click(cx.listener(|this, _, _, cx| advance(this, cx))),
+                )
+            })
         })
         .children(went)
         .child(div().flex_1())
@@ -3970,5 +4071,32 @@ mod layout_tests {
         let folded = DiffLayout::new(&rows, comments, 1, None, &files, |f| f.row == 0);
         assert_eq!(folded.items.len(), laid.items.len() - 19 - 2);
         assert_eq!(folded.lines.len(), laid.lines.len() - 18);
+    }
+
+    #[test]
+    fn the_file_list_filter_keeps_every_matching_file_in_order() {
+        let files = file_spans(&big_diff());
+        assert_eq!(files_matching(&files, "").len(), 300, "no filter lists every file");
+        assert_eq!(files_matching(&files, "  ").len(), 300);
+        // file1.rs, file10.rs to file19.rs, file100.rs to file199.rs.
+        let ones = files_matching(&files, " SRC/File1");
+        assert_eq!(ones.len(), 111);
+        assert!(ones.windows(2).all(|w| w[0] < w[1]));
+        assert_eq!(files[ones[0]].path, "src/file1.rs");
+        assert_eq!(files_matching(&files, "file299.rs"), [299]);
+        assert!(files_matching(&files, "nothing").is_empty());
+    }
+
+    #[test]
+    fn a_chosen_file_is_found_in_the_diff_as_it_is_now() {
+        let rows = big_diff();
+        let files = file_spans(&rows);
+        assert_eq!(header_row(&files, "src/file3.rs"), Some(60));
+        // Read again with the first file gone: the same path is 20 rows higher, and the row
+        // the list was drawn with now holds another file.
+        let again = file_spans(&rows[20..]);
+        assert_eq!(header_row(&again, "src/file3.rs"), Some(40));
+        assert_eq!(again.iter().find(|f| f.row == 60).map(|f| f.path.as_str()), Some("src/file4.rs"));
+        assert_eq!(header_row(&again, "src/file0.rs"), None, "a file no longer in the diff goes nowhere");
     }
 }
