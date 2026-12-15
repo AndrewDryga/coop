@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **No stuck Quick Look processes.** The desktop app no longer starts a thumbnail for a path that is not a file, which left qlmanage running for hours.
 - **Start services shows coop up's progress.** The desktop panel streams coop up's output as it runs, including a dependency's start and its latest log lines, instead of only "Starting services…"; coop up without a terminal now prints those lines.
 - **Run Coop with Apple Container on Apple silicon.** On macOS 26 or later, the CLI and desktop app can run agents and project services without Docker. Coop reads the project's Compose file directly. If Docker is running, Coop still prefers it. Set `COOP_RUNTIME=container` to choose Apple Container.
 - **No repeated project name when one project is selected.** Review's Shipped and fork rows leave out the project name when the window shows only that project; All projects still names the project on every row, and a worktree's rows keep their own name.

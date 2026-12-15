@@ -12973,12 +12973,14 @@ pub fn thumb_or_picture(
 }
 
 /// A small picture of a file, as Quick Look draws it, kept until the file changes. None when
-/// Quick Look has nothing for the file or takes longer than fifteen seconds.
+/// Quick Look has nothing for the file or takes longer than fifteen seconds. A path that is not a
+/// file starts no Quick Look: given one, qlmanage never exits, and outlives a window that closes first.
 fn thumbnail(path: &str) -> Option<std::path::PathBuf> {
     use std::hash::{Hash, Hasher};
+    let modified = std::fs::metadata(path).ok().filter(|m| m.is_file())?.modified().ok();
     let mut key = std::hash::DefaultHasher::new();
     path.hash(&mut key);
-    std::fs::metadata(path).ok().and_then(|m| m.modified().ok()).hash(&mut key);
+    modified.hash(&mut key);
     let dir = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
         .join(".cache/coop-gui/thumbs")
         .join(format!("{:016x}", key.finish()));
@@ -15062,6 +15064,16 @@ mod docs_due_tests {
 mod artifact_tests {
     use super::*;
     use std::time::{Duration, SystemTime};
+
+    /// The self-test's viewer opens made-up paths such as /x/after-login.png. Quick Look given one
+    /// ran for hours after the self-test ended.
+    #[test]
+    fn a_path_that_is_not_a_file_starts_no_quick_look() {
+        let started = std::time::Instant::now();
+        assert_eq!(thumbnail("/x/after-login.png"), None);
+        assert_eq!(thumbnail(&std::env::temp_dir().to_string_lossy()), None, "a folder");
+        assert!(started.elapsed() < Duration::from_secs(1), "waited for a Quick Look");
+    }
 
     #[test]
     fn a_screenshot_drawn_again_wants_a_new_thumbnail() {
