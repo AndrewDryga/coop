@@ -250,7 +250,8 @@ fn digit_ids(w: &World, p: &Project) -> Vec<(String, String, bool)> {
 pub const CONSOLE_H: f32 = 320.;
 /// The strip of console tabs under the page, shown while any console exists.
 pub const CONSOLE_TABS_H: f32 = 34.;
-/// The narrowest a tab in the bottom bar gets before tabs fold behind a "+N more".
+/// The room a tab in the bottom bar is counted as needing: past it, tabs fold behind a "+N more". A
+/// tab is as wide as its label, so a short one is not padded out to this; crowded tabs shrink and cut their labels.
 const TAB_MIN: f32 = 160.;
 /// The room the bottom bar keeps for its "+N more" when tabs fold.
 const TAB_MORE: f32 = 84.;
@@ -3321,7 +3322,7 @@ impl Shell {
                 action(("talk-tab", i))
                     .h_full()
                     .max_w(px(260.))
-                    .min_w(px(TAB_MIN))
+                    .min_w(px(0.))
                     .pl(px(14.))
                     .pr(px(8.))
                     .flex()
@@ -3383,7 +3384,7 @@ impl Shell {
                 action(("console-tab", i))
                     .h_full()
                     .max_w(px(300.))
-                    .min_w(px(TAB_MIN))
+                    .min_w(px(0.))
                     .pl(px(14.))
                     // A close button at the end sits nearer the edge than text does.
                     .pr(px(if exit.is_some() || console.follows { 8. } else { 14. }))
