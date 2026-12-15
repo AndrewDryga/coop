@@ -146,6 +146,18 @@ func AdmitControllerJobNetwork(cfg *config.Config, rt runtime.Runtime, spec RunS
 		return "", nil, err
 	}
 	ctx := networkAdmissionContext(spec)
+	if rt.AppleReady() {
+		if err := checkApplePolicy(policy); err != nil {
+			_ = store.Close()
+			return "", nil, err
+		}
+		qualified, err := qualifyApple(ctx, rt, store, nil)
+		if err != nil {
+			_ = store.Close()
+			return "", nil, err
+		}
+		return mode, &CapturedEgress{Store: store, Project: project, Fingerprint: policy.Fingerprint, QualificationID: qualified, JobDigest: job.JobDigest, SessionID: job.SessionID}, nil
+	}
 	docker, err := runtime.InspectDocker(ctx, rt)
 	if err != nil {
 		_ = store.Close()
@@ -247,7 +259,12 @@ func CapturedEgressFromReference(cfg *config.Config, spec RunSpec, reference Ses
 		_ = store.Close()
 		return nil, errors.New("this session's network rules are not filtered ones")
 	}
-	if _, err := store.HoldQualification(networkAdmissionContext(spec), reference.Qualification); err != nil {
+	// The Apple record binds a smoke-tested managed base. pinAppleImage
+	// rechecks its digest and the project approval at the launch boundary.
+	if !appleQualified(store, reference.Qualification) {
+		_, err = store.HoldQualification(networkAdmissionContext(spec), reference.Qualification)
+	}
+	if err != nil {
 		_ = store.Close()
 		return nil, errors.Join(errors.New("this host is no longer set up the way this session was started — run 'coop net setup'"), err)
 	}

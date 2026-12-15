@@ -28,12 +28,45 @@ func TestRuntimeEntrypointDescendantSupervision(t *testing.T) {
 	image := buildRuntimeEntrypointImage(t, rt)
 	repo := runtimeInitTestRepo(t)
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none"}
+	PrepareRuntimeState(t, rt, cfg)
 
 	run := func(command string, extra ...string) (int, error) {
 		t.Helper()
 		return Run(cfg, rt, RunSpec{
 			Image: image, Repo: repo, Workdir: "/workspace", Batch: true, Quiet: true,
 			Cmd: []string{"sh", "-c", command}, SuperviseDescendants: true, ExtraArgs: extra,
+		})
+	}
+
+	if rt.AppleReady() {
+		t.Run("gate slots survive a killed holder", func(t *testing.T) {
+			// Two gates consume the slots. The third must wait for a released
+			// socket, then let its own nested command run in that same slot.
+			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+			defer cancel()
+			const command = `set -eu
+test -S /tmp/coop-gate.sock
+coop-gate-slot sh -c 'touch /tmp/first; exec sleep 75' &
+first=$!
+coop-gate-slot sh -c 'touch /tmp/second; exec sleep 75' &
+second=$!
+until test -f /tmp/first && test -f /tmp/second; do sleep .1; done
+coop-gate-slot -- coop-gate-slot sh -c 'test "$COOP_GATE_SLOT_HELD" = 1 && exit 17' 2>/tmp/waiting &
+third=$!
+until grep -q 'Waiting for another gate' /tmp/waiting; do kill -0 "$third" || exit 5; sleep .1; done
+kill -KILL "$first"
+wait "$first" || :
+wait "$third" && exit 6
+result=$?
+kill -0 "$second" || exit 7
+exit "$result"`
+			code, err := Run(cfg, rt, RunSpec{
+				Ctx: ctx, Image: appleBase(), Repo: repo, Workdir: "/workspace", Cache: true, Batch: true, Quiet: true,
+				Cmd: []string{"sh", "-c", command},
+			})
+			if err != nil || code != 17 {
+				t.Fatalf("gate slot handover = exit %d, err %v; want 17", code, err)
+			}
 		})
 	}
 
@@ -60,6 +93,12 @@ func TestRuntimeEntrypointDescendantSupervision(t *testing.T) {
 		}
 		awaitRuntimeInitMarker(t, filepath.Join(repo, "term"), "term\n")
 	})
+
+	// A setsid wrapper still detaching with inherited output is real
+	// work. Join it and observe the final child before the provider exits.
+	awaitDetached := func(marker string) string {
+		return fmt.Sprintf("launcher=$!; wait \"$launcher\" || exit 97; i=0; while [ ! -e /workspace/%s ]; do i=$((i+1)); [ \"$i\" -lt %d ] || exit 97; sleep %g; done; ", marker, int(wait.Deadline/wait.Poll), wait.Poll.Seconds())
+	}
 
 	// A consult that outlives the provider that asked is coop's OWN work and is already worthless —
 	// nothing can read the reply. It must be reaped outright: no drain wait, and no handoff exit
@@ -102,10 +141,8 @@ func TestRuntimeEntrypointDescendantSupervision(t *testing.T) {
 	// itself: it is stopped a few seconds after the provider exits instead of held for the whole drain
 	// window, the log names it, and nothing is handed off, so the provider's result stands. A fork
 	// idled 15 minutes on epmd and then re-ran a finished task (2026-11-05).
-	// Join the launcher and observe setup before the provider exits: a setsid wrapper
-	// still detaching with inherited output is real work, not yet a daemon.
 	daemon := "rm -f /workspace/daemon-ready; setsid setsid sh -c 'exec </dev/null >/dev/null 2>&1; exec 3>/workspace/daemon-ready; exec 3>&-; while :; do sleep 1; done' & " +
-		fmt.Sprintf("launcher=$!; wait \"$launcher\" || exit 97; i=0; while [ ! -e /workspace/daemon-ready ]; do i=$((i+1)); [ \"$i\" -lt %d ] || exit 97; sleep %g; done; ", int(wait.Deadline/wait.Poll), wait.Poll.Seconds())
+		awaitDetached("daemon-ready")
 	const stopped = "The provider left a daemon running, which never exits by itself — stopping: "
 	supervised := func(t *testing.T, command string) (int, string, time.Duration) {
 		t.Helper()
@@ -143,11 +180,21 @@ func TestRuntimeEntrypointDescendantSupervision(t *testing.T) {
 
 	t.Run("forwarder does not delay a failed provider", func(t *testing.T) {
 		start := time.Now()
-		code, err := run("exit 7", "-e", "COOP_FORWARD=45678:missing:45678", "-e", "COOP_DESCENDANT_TIMEOUT=1")
+		command := "exit 7"
+		if rt.AppleReady() {
+			command = "date +%s.%N > /workspace/forward-exit; exit 7"
+		}
+		code, err := run(command, "-e", "COOP_FORWARD=45678:missing:45678", "-e", "COOP_DESCENDANT_TIMEOUT=1")
 		if err != nil || code != 7 {
 			t.Fatalf("failed provider with forwarder = exit %d, err %v; want exit 7, nil", code, err)
 		}
-		if elapsed := time.Since(start); elapsed > 3*time.Second {
+		elapsed := time.Since(start)
+		// The forwarder cannot affect VM boot. Measure from the provider's
+		// exit stamp, with the same deadline as the Docker fixture.
+		if rt.AppleReady() {
+			elapsed = runtimeInitPhaseSince(t, filepath.Join(repo, "forward-exit"), time.Now())
+		}
+		if elapsed > 3*time.Second {
 			t.Fatalf("forwarder delayed failed provider for %s", elapsed)
 		}
 	})
@@ -180,9 +227,24 @@ func TestRuntimeEntrypointDescendantSupervision(t *testing.T) {
 				command = "setsid setsid sh -c " + "'" + strings.ReplaceAll(command, "'", "'\\''") + "' &"
 			}
 			var output strings.Builder
-			code, err := rt.Run(nil, &output, &output, "run", "-d", "--init", "--name", name, "-e", "COOP_SUPERVISE_DESCENDANTS=1", "-e", "COOP_DESCENDANT_TIMEOUT=120", "-v", work+":/workspace", image, "sh", "-c", command)
-			if code != 0 || err != nil {
-				t.Fatalf("start signal fixture: %d, %v: %s", code, err, output.String())
+			var attached chan error
+			if rt.AppleReady() {
+				// Apple exposes the process result on the attached run only.
+				attached = make(chan error, 1)
+				go func() {
+					code, err := rt.Run(nil, &output, &output, "run", "--init", "--name", name, "-e", "COOP_SUPERVISE_DESCENDANTS=1", "-e", "COOP_DESCENDANT_TIMEOUT=120", "-v", work+":/workspace", image, "sh", "-c", command)
+
+					if code != 143 || err != nil {
+						attached <- fmt.Errorf("expected exit 143, got %d: %v: %s", code, err, output.String())
+						return
+					}
+					attached <- nil
+				}()
+			} else {
+				code, err := rt.Run(nil, &output, &output, "run", "-d", "--init", "--name", name, "-e", "COOP_SUPERVISE_DESCENDANTS=1", "-e", "COOP_DESCENDANT_TIMEOUT=120", "-v", work+":/workspace", image, "sh", "-c", command)
+				if code != 0 || err != nil {
+					t.Fatalf("start signal fixture: %d, %v: %s", code, err, output.String())
+				}
 			}
 			awaitRuntimeInitMarker(t, filepath.Join(work, "ready"), "ready\n")
 			if drain {
@@ -196,6 +258,17 @@ func TestRuntimeEntrypointDescendantSupervision(t *testing.T) {
 				t.Fatalf("signal: %d, %v", code, err)
 			}
 			awaitRuntimeInitMarker(t, filepath.Join(work, "terminated"), "terminated\n")
+			if attached != nil {
+				select {
+				case err := <-attached:
+					if err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(20 * time.Second):
+					t.Fatal("Apple VM still running after termination")
+				}
+				return
+			}
 			var result strings.Builder
 			if code, err := rt.Run(nil, &result, &result, "wait", name); code != 0 || err != nil || strings.TrimSpace(result.String()) != "143" {
 				t.Fatalf("wait: %d, %v: %s", code, err, result.String())
@@ -210,6 +283,7 @@ func TestRuntimeInitReapsKilledOrphan(t *testing.T) {
 	helper := buildRuntimeInitProbe(t, rt)
 	repo := runtimeInitTestRepo(t)
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none"}
+	PrepareRuntimeState(t, rt, cfg)
 
 	var stderr strings.Builder
 	code, err := Run(cfg, rt, RunSpec{
@@ -248,10 +322,15 @@ func testRuntimeInitForwardsTerminationSignal(t *testing.T, delayedInventory boo
 		seen := quote(filepath.Join(dir, "queried"))
 		shim := filepath.Join(dir, "docker")
 		script := "#!/bin/sh\nset -eu\nif [ \"$1\" = ps ] && [ ! -f " + seen + " ]; then\n  touch " + seen + "\n  exit 0\nfi\nexec " + quote(realRuntime) + " \"$@\"\n"
+		if rt.AppleReady() {
+			shim = filepath.Join(dir, "container")
+			script = strings.Replace(script, "= ps", "= list", 1)
+			script = strings.Replace(script, "exit 0", "echo '[]'; exit 0", 1)
+		}
 		if err := os.WriteFile(shim, []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		inventory = runtime.Runtime{Name: shim}
+		inventory.Name = shim
 	}
 	helper := buildRuntimeInitProbe(t, rt)
 	repo := runtimeInitTestRepo(t)
@@ -266,6 +345,7 @@ func testRuntimeInitForwardsTerminationSignal(t *testing.T, delayedInventory boo
 		}
 	}
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none"}
+	PrepareRuntimeState(t, rt, cfg)
 	runID := fmt.Sprintf("runtime-init-%d-%d", os.Getpid(), time.Now().UnixNano())
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -427,7 +507,13 @@ func buildRuntimeEntrypointImage(t *testing.T, rt runtime.Runtime) string {
 		t.Fatal(err)
 	}
 	image := fmt.Sprintf("coop-entry-runtime-test-%d", time.Now().UnixNano())
-	t.Cleanup(func() { _, _ = rt.Run(nil, nil, nil, "image", "rm", "-f", image) })
+	t.Cleanup(func() {
+		if rt.AppleReady() {
+			_ = rt.RemoveImage(context.Background(), image)
+		} else {
+			_, _ = rt.Run(nil, nil, nil, "image", "rm", "-f", image)
+		}
+	})
 	var stdout, stderr strings.Builder
 	code, err := rt.Run(nil, &stdout, &stderr, "build", "-t", image, dir)
 	if err != nil || code != 0 {
@@ -438,6 +524,14 @@ func buildRuntimeEntrypointImage(t *testing.T, rt runtime.Runtime) string {
 
 func runtimeInitTestImageArchitecture(t *testing.T, rt runtime.Runtime) string {
 	t.Helper()
+	if rt.AppleReady() {
+		if rt.ImageID(runtimeInitTestImage) == "" {
+			if code, err := rt.Run(nil, nil, nil, "image", "pull", runtimeInitTestImage); err != nil || code != 0 {
+				t.Fatalf("pull Apple test image: %v (%d)", err, code)
+			}
+		}
+		return "arm64"
+	}
 	inspect := func() (int, string, string, error) {
 		var stdout, stderr strings.Builder
 		code, err := rt.Run(nil, &stdout, &stderr,

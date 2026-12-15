@@ -50,14 +50,14 @@ curl -fsSL https://coop.dryga.com/install.sh | sh
 ```
 
 The script downloads the `coop` binary for your system into `~/.local/bin`. It needs `curl`, `tar`,
-and `sha256sum` or `shasum`. If it finds Docker, it also builds the box image and runs
-`coop doctor` to test the box. If you install Docker later, run those two steps yourself:
+and `sha256sum` or `shasum`. If it finds Docker or Apple Container, it also builds the box image and runs
+`coop doctor` to test the box. If you install the runtime later, run those two steps yourself:
 
 ```bash
 coop build --egress open && coop doctor
 ```
 
-co:op runs on macOS and Linux and needs Docker. `coop` is one static binary. To build it from
+co:op runs on macOS and Linux with Docker, or on Apple silicon with [Apple Container](https://coop.dryga.com/install.html#container-runtimes). `coop` is one static binary. To build it from
 source, run `git clone https://github.com/AndrewDryga/coop && cd coop && make install`.
 
 <a name="verifying-a-download"></a>

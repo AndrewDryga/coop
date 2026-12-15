@@ -2,8 +2,8 @@
 name: coop-repo-box-go
 description: coop's own boxes are filtered, so Go and the gate tools come from .agent/Dockerfile and the requested Go/npm domains, the module proxy's storage.googleapis.com redirect included; module downloads and the gate slots sit in this project's own cache volume, shared with its forks
 subsystem: box
-sources: [.agent/Dockerfile, .agent/project.yaml, internal/box/run.go, internal/box/gateslot.go, tools/staticcheck.mod, tools/installshellcheck/checksums.txt, tools/gateslot/main.go, Makefile, .tool-versions, agent_config_test.go, internal/box/filtered_mounts.go]
-updated: 2026-12-11
+sources: [.agent/Dockerfile, .agent/project.yaml, internal/box/run.go, internal/box/gateslot.go, internal/box/apple.go, internal/box/apple_gate.js, tools/staticcheck.mod, tools/installshellcheck/checksums.txt, tools/gateslot/main.go, Makefile, .tool-versions, agent_config_test.go, internal/box/filtered_mounts.go]
+updated: 2026-12-14
 ---
 
 A filtered box runs the locked client image, which carries the asdf binary but installs nothing on
@@ -42,8 +42,12 @@ volume, so the slots hold for a project and its forks (isolated forks share thei
 across projects: a shared slot volume nested in `~/.cache` was rejected in review, because an image
 without the folder made Docker create it root-owned. Flock on a shared
 Docker volume is seen across containers (checked on OrbStack 2026-11-05); a host gate has its own
-`~/.cache`, so host gates and box gates count separately. A per-VM runtime such as Apple container
-was not checked. Every box also mounts `coop-gate-slot` (internal/box/gateslot.go), a shell helper
+`~/.cache`, so host gates and box gates count separately. Across Apple VMs neither guest flock nor
+open-file-description locks on VirtioFS serialized concurrent commands. For managed
+images with a shared cache, the mounted `coop-gate-slot` asks for a lease through the
+Apple bridge. The Mac locks a file beside the selected cache, outside mounted folders.
+The guest can only request a slot and hold its socket open. The Makefile uses this helper
+for both gates when the socket exists in a box. Other boxes mount the shell helper
 on the same `slot-0`/`slot-1` files, so the project's other opted-in gates and the `coop fork merge`
 gate share the limit; keep its slot count equal to `tools/gateslot`'s. Both set
 `COOP_GATE_SLOT_HELD` for the gate they run, and a gate that finds it set runs at once: the merge
@@ -81,6 +85,7 @@ full gate in the folder; the owner chose the 4g size over a too-small fallback i
 doesn't use them, so they were removed after running it.
 
 ## Changelog
+- 2026-12-14 — Coordinate two gate slots across Apple VMs using host locks.
 - 2026-12-11 — the Dockerfile installs deadcode from the Staticcheck module for `make deadcode`
   (task 2026-10-15-add-a-dead-code-check-and-a-tagged-staticcheck-p).
 - 2026-11-29 — the no-limit folder is 4g and coop's `make check` uses it when it holds 4 GiB (task 2026-11-29-make-coop-s-full-gate-fit-the-box-s-gate-memory).

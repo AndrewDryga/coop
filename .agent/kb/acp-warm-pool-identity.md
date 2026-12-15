@@ -2,13 +2,18 @@
 name: acp-warm-pool-identity
 description: coop acp parks one box per signed-in provider the session is not using, replaces a parked box that exits, and lends one to a switch only on an identical identity — plain target at the default model/effort, same account, box image and network policy; prove a hit from the trace, never from timing
 subsystem: acp
-sources: [internal/acpctl/warm.go, internal/box/filtered_launch.go, internal/cli/acp_refresh.go, internal/cli/fork_cmd.go, internal/acpctl/resume.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/runtime/runtime.go, internal/box/derived_image.go, tools/lifecyclebench/acp.go, internal/box/image.go, internal/acpctl/network.go, internal/cli/acp_box_wait.go, internal/acpproxy/scripted_e2e_test.go]
-updated: 2026-12-12
+sources: [internal/acpctl/warm.go, internal/box/apple.go, internal/box/filtered_launch.go, internal/cli/acp_refresh.go, internal/cli/fork_cmd.go, internal/acpctl/resume.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/runtime/runtime.go, internal/box/derived_image.go, tools/lifecyclebench/acp.go, internal/box/image.go, internal/acpctl/network.go, internal/cli/acp_box_wait.go, internal/acpproxy/scripted_e2e_test.go]
+updated: 2026-12-14
 ---
 `coop acp` keeps a parked box (`acpctl.WarmPool`) for each signed-in provider the session is not
 using. After every factory spawn — the first one included, which is what fans the pool out —
 `WarmPool.Rebalance` warms the others (the provider just left among them) and stops any spare of the
 provider now active, so the idle set stays one box per other provider.
+
+On Apple Container each named volume is a disk. A second VM attaching it fails
+with an invalid storage device, even when the first box works. Keep shared caches
+and checkout-private folders in separate protected host directories. Verify
+concurrent editor usage through a prompt and tool call, beyond session creation.
 
 A switch takes the parked box only when it would start the same box cold:
 - `acpctl.WarmSwitch`: a plain target (no preset) at the provider's default model and effort — what a
@@ -20,7 +25,7 @@ A switch takes the parked box only when it would start the same box cold:
   of `box.ImageForRepo` for ordinary runs, `box.FilteredImageIdentity` for filtered runs), and its
   `Policy` must equal the network policy fingerprint a cold start would prove now ("" when open). A box
   from a replaced image or policy is stopped (a `coop build` mid-session, a newly approved policy); an
-  unknown image ("", e.g. Apple container) reuses nothing; a box on another account stays parked.
+  unknown image ("") reuses nothing; a box on another account stays parked.
   When a filtered session adopts a new approval (`cli/acp_refresh.go`), `WarmPool.Drain` stops every
   parked box at once, a fill already in flight stops the box it brings back and spawns again, and
   `Rebalance` refills the rest under the new policy. A refused approval drains back the same way.
@@ -42,7 +47,7 @@ A warm spawn never waits: on an account still waiting out a rate limit (`Control
 and the slot stays empty, because `Reap` — editor close, SIGHUP reload — waits for every spawn in flight
 and for any eviction's stop. The pool warms the others once the editor's initialize has been ANSWERED — not
 while the lead's own box is starting — and again after every later spawn; it is off when the image's
-id cannot be read (Apple container): no box could be proved current, so none would be lent. Parked boxes resolve their account like the selector's Auto
+id cannot be read: no box could be proved current, so none would be lent. Parked boxes resolve their account like the selector's Auto
 (`ResolveNetworkTarget`) in open and filtered sessions alike. Filling used to start beside the lead, and that cost the editor ~0.23 s (~40%) on its
 `initialize` — not in coop's own startup work, which measured identical either way, but in the lead's
 adapter booting while three more containers started. It is deferred behind `Hooks.Initialized` (with
@@ -104,6 +109,8 @@ editor session's (`COOP_ACP_INNER`, no session run ID): a session daemon's child
 and still reports the stop.
 
 ## Changelog
+
+- 2026-12-14 — Checked Apple image identity and concurrent warm sessions on 1.7.1.
 - 2026-12-12 — the pool refills once a respawned box serves, and a fill takes a slot whose box
   exited; verified by `TestWarmPoolRefillsParkedBoxesThatDiedAfterARespawn` and
   `TestBoxWaitRefillsThePoolOnceEachBoxServes` (each fails with its half of the change removed).

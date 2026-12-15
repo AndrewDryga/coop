@@ -179,27 +179,27 @@ func RawTraffic(observed networkview.Snapshot) bool {
 	})
 }
 
-// WorkloadName is the one provenance test this view turns on. The collector
-// gives a proxy-observed flow the name it validated from the ClientHello; every
-// other source — the kernel socket sample, coop's own resolver, a socket it
-// could not match — is an observation ABOUT the run, not proof the workload
-// opened it. Only the first belongs under `Allowed`.
+// WorkloadName identifies a proxy-observed flow by its validated TLS ClientHello.
 const WorkloadName = "sni"
 
 // RouteName is the name of a flow the gateway's SSH route admitted: the approved box.ssh host its
 // CONNECT named, which the guard resolved itself. It is as proven as a TLS name.
 const RouteName = "connect"
 
-// WorkloadNamed reports whether a connection's name is one the workload proved: a TLS server name,
-// or an SSH route's approved host.
+// BrokerName identifies an upstream selected by the broker on the workload's behalf.
+const BrokerName = "broker"
+
+// WorkloadNamed includes proven workload traffic. Resolver activity and socket
+// samples alone cannot establish that a workload asked for a connection.
 func WorkloadNamed(c networkview.Connection) bool {
-	return c.NameSource == WorkloadName || c.NameSource == RouteName
+	return c.NameSource == WorkloadName || c.NameSource == RouteName || c.NameSource == BrokerName
 }
 
 // DestinationGroup is one destination the workload reached: the name, port
 // and transport a person recognizes, with every distinct peer beneath it.
 type DestinationGroup struct {
 	Name, Port, Transport, Service string
+	Broker                         bool
 	Peers                          []*PeerTotals
 }
 
@@ -210,6 +210,9 @@ func (g DestinationGroup) Label() string {
 		label = HostPort(label, g.Port)
 	}
 	label += " · " + TransportLabel(g.Transport)
+	if g.Broker {
+		label += " · broker"
+	}
 	if g.Service != "" {
 		label += " · service " + g.Service
 	}
@@ -486,7 +489,7 @@ func destinationKey(c networkview.Connection) DestinationGroup {
 			name, port = peerLabel(c.Peer, c.DestinationID), ""
 		}
 	}
-	return DestinationGroup{Name: name, Port: port, Transport: c.Transport, Service: c.Service}
+	return DestinationGroup{Name: name, Port: port, Transport: c.Transport, Service: c.Service, Broker: c.NameSource == BrokerName}
 }
 
 // SplitPeer splits a `host:port` peer the evidence recorded; ok is false for

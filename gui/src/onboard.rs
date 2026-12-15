@@ -607,13 +607,17 @@ impl Setup {
     /// during setup cannot leave an old result standing. A build that failed is never ready.
     pub fn sandbox_ready(&self) -> bool {
         let Some(check) = &self.check else { return false };
-        if self.prepare_failed || self.confirming {
+        if self.prepare_failed || self.confirming || (check.network == "filtered" && check.network_ready == Some(false)) {
             return false;
         }
         match check.image_built {
             Some(built) => built,
             None => self.images_ready || self.built.as_ref() == Some(&check.prepare),
         }
+    }
+
+    pub fn needs_build_approval(&self) -> bool {
+        self.check.as_ref().is_some_and(|c| c.prepare == ["coop", "build", "--egress", "filtered"])
     }
 
     /// The first thing still missing, in the order a person has to do them.
@@ -934,7 +938,11 @@ impl Shell {
                 };
                 let (check, clients) = cx
                     .background_executor()
-                    .spawn(async move { (setup::check(&dir), setup::clients_image_built()) })
+                    .spawn(async move {
+                        let check = setup::check(&dir);
+                        let clients = check.as_ref().ok().and_then(|check| check.network_ready);
+                        (check, clients)
+                    })
                     .await;
                 let ended = this.update(cx, |this, cx| {
                     let signed_in = {
@@ -946,7 +954,9 @@ impl Shell {
                         Ok(check) => {
                             // A plan changed during setup asks for another preparation: what
                             // was started or failed before was for the old one.
-                            if s.prepare_seen != check.prepare {
+                            if s.prepare_seen != check.prepare || s.check.as_ref().is_some_and(|old| old.runtime_name != check.runtime_name) {
+                                s.built = None;
+                                s.images_ready = false;
                                 s.prepare_seen = check.prepare.clone();
                                 (s.prepare_started, s.prepare_failed) = (false, false);
                             }
@@ -1002,13 +1012,13 @@ impl Shell {
                     // Nothing to build: the images are there, and a run checks the rest itself.
                     // Said again at every check, so it follows a plan that changes.
                     s.images_ready = net_only && clients == Some(true) && s.check.as_ref().is_some_and(|c| c.rebuild == Some(false));
-                    // The project's own images are built as soon as its files are there and
-                    // Coop's image, which they start from, is built. The person chose this folder
-                    // and its files are the project's own, so the build needs no press.
+                    // Preparing a filtered project build also approves its current inputs.
+                    // Opening or resuming setup cannot supply that approval.
                     let prepare = !s.prepare_started
                         && !s.sandbox_ready()
                         && !s.confirming
                         && !net_only
+                        && !s.needs_build_approval()
                         && s.prepare.is_none()
                         && s.base.is_none()
                         && ready
@@ -1564,6 +1574,20 @@ impl Shell {
         }
     }
 
+    pub fn setup_start_apple(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let cli = cx.background_executor().spawn(async { live::selected_runtime() }).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(cli) = cli.filter(|s| live::is_apple(s)) else {
+                    return this.warn("Apple Container is no longer selected. Check the runtime settings.", cx);
+                };
+                let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+                this.console("Start Apple Container", &home, &[cli, "system".into(), "start".into()], false, cx);
+            });
+        })
+        .detach();
+    }
+
     /// Opens the app that runs containers. The page notices by itself once it answers.
     pub fn setup_start_runtime(&mut self, cx: &mut Context<Self>) {
         let Some((name, path)) = setup::runtime_app() else { return };
@@ -1883,6 +1907,10 @@ mod tests {
         s.images_ready = true;
         s.built = Some(words("coop net setup"));
         assert!(s.sandbox_ready());
+        let check = s.check.as_mut().unwrap();
+        check.network = "filtered".into();
+        check.network_ready = Some(false);
+        assert!(!s.sandbox_ready(), "a stale success cannot override failed network qualification");
         // A language was pinned during setup: the plan now needs a build that never ran here.
         // The watch says `images_ready` again at each check, and it is false for this plan.
         s.check = Some(Check { prepare: words("coop build --egress filtered"), image_built: Some(false), ..Check::default() });
@@ -1891,6 +1919,7 @@ mod tests {
         // The build this page ran for the new plan ended well, and coop confirms it.
         s.built = Some(words("coop build --egress filtered"));
         assert!(!s.sandbox_ready(), "coop's own answer decides for a project with a Dockerfile");
+        assert!(s.needs_build_approval());
         s.check.as_mut().unwrap().image_built = Some(true);
         assert!(s.sandbox_ready());
     }

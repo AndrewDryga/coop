@@ -1,5 +1,5 @@
 //! The real machine. Everything here comes from running `coop` (and `git` and
-//! `docker` for what coop has no command for) and reading what they print.
+//! the selected container engine) and reading what they print.
 //! Project status comes from coop's watchers. Slower sources refresh separately.
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -348,6 +348,7 @@ struct Record {
 
 #[derive(Default)]
 struct Parts {
+    runtime_cli: String,
     /// Which box each network record belongs to: the record's id to the id `coop status` gives
     /// the box, both read from the labels coop puts on the box's container.
     net_box: HashMap<String, String>,
@@ -437,7 +438,6 @@ struct Live {
     shared: Arc<Shared>,
     parts: Mutex<Parts>,
     coop: PathBuf,
-    docker: PathBuf,
     watching: Mutex<HashSet<String>>,
     snapshots: Mutex<HashMap<String, SystemTime>>,
 }
@@ -754,6 +754,7 @@ fn publish(parts: &mut Parts, w: &mut World) {
     w.estimate_why = parts.total_why.clone();
     w.usage_loaded = parts.usage_loaded;
     w.boxes = parts.boxes.clone();
+    w.runtime_cli.clone_from(&parts.runtime_cli);
     // A container that is or serves an agent's box goes under that box's project, and the box
     // itself is named for who works in it.
     for b in w.boxes.iter_mut() {
@@ -2570,13 +2571,16 @@ pub struct BlockedHistory {
     pub unreadable: u64,
 }
 
-pub fn blocked_history() -> Option<BlockedHistory> {
-    let reader = match bundle_dir() {
+fn desktop_reader() -> Option<PathBuf> {
+    Some(match bundle_dir() {
         Some(_) => find("coop-network-history"),
         // Run straight from the build folder, the reader is beside the binary.
         None => std::env::current_exe().ok()?.with_file_name("coop-network-history"),
-    };
-    let data: Value = serde_json::from_str(&run(&reader, &[], None)?).ok()?;
+    })
+}
+
+pub fn blocked_history() -> Option<BlockedHistory> {
+    let data: Value = serde_json::from_str(&run(&desktop_reader()?, &[], None)?).ok()?;
     let mut sources = Vec::new();
     for row in data["runs"].as_array()? {
         let dir = text(row, "project");
@@ -3178,7 +3182,82 @@ fn keep_boxes(parts: &mut Parts, running: HashMap<String, String>) {
     parts.net_box.extend(running);
 }
 
-fn docker_loop(live: Arc<Live>) {
+// Apple's list and stats commands return arrays. Keep the label map intact:
+// commas in a label value must not turn into additional labels.
+fn apple_rows(cli: &Path, stats: bool) -> Option<Vec<Value>> {
+    let args: &[&str] = if stats { &["stats", "--no-stream", "--format", "json"] } else { &["list", "--format", "json"] };
+    serde_json::from_str(&run(cli, args, None)?).ok()
+}
+
+fn docker_rows(cli: &Path, stats: bool) -> Option<Vec<Value>> {
+    let args: &[&str] =
+        if stats { &["stats", "--no-stream", "--format", "{{json .}}"] } else { &["ps", "--no-trunc", "--format", "{{json .}}"] };
+    Some(run(cli, args, None)?.lines().filter_map(|s| serde_json::from_str(s).ok()).collect())
+}
+
+fn box_identity(v: &Value, apple: bool) -> (String, String, HashMap<String, String>) {
+    if apple {
+        let config = &v["configuration"];
+        return (text(v, "id"), text(&config["image"], "reference"), serde_json::from_value(config["labels"].clone()).unwrap_or_default());
+    }
+    let labels = text(v, "Labels").split(',').filter_map(|kv| kv.split_once('=').map(|(k, v)| (k.to_owned(), v.to_owned()))).collect();
+    (text(v, "Names"), text(v, "Image"), labels)
+}
+
+fn box_metrics(v: &Value, apple: bool) -> ((f64, f64), (f64, f64), f32) {
+    if apple {
+        return (
+            (number(v, "memoryUsageBytes") as f64, number(v, "memoryLimitBytes") as f64),
+            (number(v, "networkRxBytes") as f64, number(v, "networkTxBytes") as f64),
+            v["cpuUtilization"].as_f64().unwrap_or_default() as f32 * 100.0,
+        );
+    }
+    (pair(&text(v, "MemUsage")), pair(&text(v, "NetIO")), text(v, "CPUPerc").trim_end_matches('%').parse().unwrap_or(0.0))
+}
+
+pub fn is_apple(cli: &str) -> bool {
+    Path::new(cli).file_name().is_some_and(|name| name == "container")
+}
+
+pub fn container_log_args(cli: &str, container: &str) -> Vec<String> {
+    let limit = if is_apple(cli) { "-n" } else { "--tail" };
+    [cli, "logs", "--follow", limit, "300", container].map(String::from).to_vec()
+}
+
+fn apple_ports(v: &Value, labels: &HashMap<String, String>) -> Vec<String> {
+    let mut ports = Vec::new();
+    for (key, guest) in labels {
+        if let Some(host) = key.strip_prefix("coop.apple.port.").and_then(|s| s.parse::<u16>().ok())
+            && host > 0
+            && guest.parse::<u16>().is_ok_and(|p| p > 0)
+        {
+            ports.push(format!("localhost:{host}"));
+        }
+    }
+    for p in v["configuration"]["publishedPorts"].as_array().into_iter().flatten() {
+        let host = number(p, "hostPort");
+        if p["hostAddress"] == "127.0.0.1" && p["count"] == 1 && (1..=65535).contains(&host) {
+            ports.push(format!("localhost:{host}"));
+        }
+    }
+    ports.sort();
+    ports.dedup();
+    ports
+}
+
+fn engine_rows(cli: &str, stats: bool) -> Option<Vec<Value>> {
+    if cli.is_empty() {
+        return None;
+    }
+    if is_apple(cli) { apple_rows(Path::new(cli), stats) } else { docker_rows(Path::new(cli), stats) }
+}
+
+pub fn selected_runtime() -> Option<String> {
+    serde_json::from_str(&run(&desktop_reader()?, &["--runtime"], None)?).ok()
+}
+
+fn container_loop(live: Arc<Live>) {
+    let mut cli = String::new();
     let mut known: HashMap<String, Seen> = HashMap::new();
     let mut listed_at: Option<Instant> = None;
     let mut last: HashMap<String, (Instant, f64, f64)> = HashMap::new();
@@ -3190,21 +3269,32 @@ fn docker_loop(live: Arc<Live>) {
         }
         if listed_at.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) {
             listed_at = Some(Instant::now());
-            match run(&live.docker, &["ps", "--no-trunc", "--format", "{{json .}}"], None) {
+            let selected = selected_runtime().unwrap_or_default();
+            if selected != cli {
+                cli = selected;
+                hist.clear();
+                last.clear();
+                known.clear();
+                live.update_net(|parts| {
+                    parts.runtime_cli.clone_from(&cli);
+                    parts.boxes.clear();
+                    parts.net_box.clear();
+                });
+            }
+            let apple = is_apple(&cli);
+            match engine_rows(&cli, false) {
                 Some(out) => {
                     known.clear();
                     let mut net_box: HashMap<String, String> = HashMap::new();
-                    for line in out.lines() {
-                        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
-                        let (name, image, labels) = (text(&v, "Names"), text(&v, "Image"), text(&v, "Labels"));
-                        let label = |key: &str| {
-                            labels.split(',').find_map(|kv| kv.strip_prefix(key).and_then(|r| r.strip_prefix('='))).map(String::from)
-                        };
-                        let ours = name.starts_with("coop-") || image.starts_with("coop") || labels.contains("coop.");
+                    for v in out {
+                        let (name, image, labels) = box_identity(&v, apple);
+                        let label = |key: &str| labels.get(key).cloned();
+                        let network = label(if apple { "coop.apple.network" } else { "coop.network.run" });
+                        let ours = name.starts_with("coop-") || image.starts_with("coop") || labels.keys().any(|k| k.starts_with("coop."));
                         if !ours {
                             continue;
                         }
-                        if let (Some(record), Some(id)) = (label("coop.network.run"), label("coop.execution")) {
+                        if let (Some(record), Some(id)) = (network.clone(), label("coop.execution")) {
                             net_box.insert(record, id);
                         }
                         // A service's Compose project is named coop-<project>-<id>.
@@ -3267,21 +3357,27 @@ fn docker_loop(live: Arc<Live>) {
                             Seen {
                                 label: label_text,
                                 exec: label("coop.execution").or_else(|| label("coop.serves")),
-                                net: label("coop.network.run").or(mounted),
+                                net: network.or(mounted),
                                 fs: label("coop.filesystem.parent"),
                                 group,
                                 role,
                                 dir,
                                 internal,
-                                ports: host_ports(&text(&v, "Ports")),
-                                uptime: text(&v, "Status")
-                                    .trim_start_matches("Up ")
-                                    .split(" (")
-                                    .next()
-                                    .unwrap_or("")
-                                    .trim_start_matches("About ")
-                                    .replace("an hour", "1 hour")
-                                    .replace("a minute", "1 minute"),
+                                ports: if apple { apple_ports(&v, &labels) } else { host_ports(&text(&v, "Ports")) },
+                                uptime: if apple {
+                                    time_of(&v["configuration"], "creationDate")
+                                        .map(|t| fmt_ago(t).trim_end_matches(" ago").to_owned())
+                                        .unwrap_or_default()
+                                } else {
+                                    text(&v, "Status")
+                                        .trim_start_matches("Up ")
+                                        .split(" (")
+                                        .next()
+                                        .unwrap_or("")
+                                        .trim_start_matches("About ")
+                                        .replace("an hour", "1 hour")
+                                        .replace("a minute", "1 minute")
+                                },
                             },
                         );
                     }
@@ -3302,7 +3398,9 @@ fn docker_loop(live: Arc<Live>) {
                     });
                 }
                 None => {
-                    live.update_net(|parts| parts.note("docker", Some("Docker did not answer. Container figures may be stale.".into())));
+                    live.update_net(|parts| {
+                        parts.note("docker", Some("The container runtime did not answer. Container figures may be stale.".into()))
+                    });
                     listed_at = None;
                     live.shared.pause(Duration::from_secs(4));
                     continue;
@@ -3310,23 +3408,24 @@ fn docker_loop(live: Arc<Live>) {
             }
         }
         let started = Instant::now();
-        let stats = if known.is_empty() { None } else { run(&live.docker, &["stats", "--no-stream", "--format", "{{json .}}"], None) };
-        if !known.is_empty() && stats.as_ref().is_none_or(|s| s.trim().is_empty()) {
+        let apple = is_apple(&cli);
+        let stats = if known.is_empty() { None } else { engine_rows(&cli, true) };
+        if !apple && !known.is_empty() && stats.as_ref().is_none_or(Vec::is_empty) {
             let why = "Container statistics unavailable. Showing the last successful read.";
             live.update_net(|parts| parts.note("stats", Some(why.into())));
             listed_at = None;
             live.shared.pause(Duration::from_secs(2));
             continue;
         }
+        let mut samples: HashMap<_, _> =
+            stats.unwrap_or_default().into_iter().map(|v| (text(&v, if apple { "id" } else { "Name" }), v)).collect();
         let t = now();
         let mut boxes = Vec::new();
         let mut cpu_total = 0.0f32;
-        for line in stats.as_deref().unwrap_or("").lines() {
-            let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
-            let name = text(&v, "Name");
-            let Some(seen) = known.get(&name) else { continue };
-            let (mem, mem_limit) = pair(&text(&v, "MemUsage"));
-            let (rx, tx) = pair(&text(&v, "NetIO"));
+        for (name, seen) in &known {
+            let name = name.clone();
+            let v = samples.remove(&name).unwrap_or(Value::Null);
+            let ((mem, mem_limit), (rx, tx), cpu) = box_metrics(&v, apple);
             let (rx_rate, tx_rate) = match last.get(&name) {
                 Some((at, prx, ptx)) => {
                     let dt = at.elapsed().as_secs_f64().max(0.5);
@@ -3334,21 +3433,27 @@ fn docker_loop(live: Arc<Live>) {
                 }
                 None => (0.0, 0.0),
             };
-            last.insert(name.clone(), (Instant::now(), rx, tx));
-            let cpu: f32 = text(&v, "CPUPerc").trim_end_matches('%').parse().unwrap_or(0.0);
+            if !v.is_null() {
+                last.insert(name.clone(), (Instant::now(), rx, tx));
+            }
+
             let h = hist.entry(name.clone()).or_default();
-            h.0.push(t, cpu);
-            h.1.push(t, rx_rate);
-            h.2.push(t, tx_rate);
+            if !v.is_null() {
+                h.0.push(t, cpu);
+                h.1.push(t, rx_rate);
+                h.2.push(t, tx_rate);
+            }
             cpu_total += cpu;
             boxes.push(BoxStat {
+                runtime_cli: cli.clone(),
+                stats_missing: v.is_null(),
                 session: None,
                 session_label: String::new(),
                 session_fork: String::new(),
                 label: seen.label.clone(),
                 agent: String::new(),
                 exec: seen.exec.clone(),
-                name: short_name(&name),
+                name: if apple { name.clone() } else { short_name(&name) },
                 group: seen.group.clone(),
                 run: None,
                 role: seen.role.clone(),
@@ -3357,7 +3462,7 @@ fn docker_loop(live: Arc<Live>) {
                 mem_limit: mem_limit as u64,
                 rx_rate,
                 tx_rate,
-                pids: text(&v, "PIDs").parse().unwrap_or(0),
+                pids: number(&v, if apple { "numProcesses" } else { "PIDs" }) as _,
                 uptime: seen.uptime.clone(),
                 cpu_hist: h.0.clone(),
                 rx_hist: h.1.clone(),
@@ -3374,12 +3479,14 @@ fn docker_loop(live: Arc<Live>) {
 
         {
             let mut parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
-            parts.note("stats", None);
+            parts.note("stats", boxes.iter().any(|b| b.stats_missing).then(|| "Some container statistics are unavailable.".into()));
             parts.boxes = boxes;
             let parts = &mut *parts;
             live.shared.update(|w| {
                 publish(parts, w);
-                w.cpu_hist.push(t, cpu_total);
+                if !parts.boxes.iter().any(|b| b.stats_missing) {
+                    w.cpu_hist.push(t, cpu_total);
+                }
                 w.running_hist.push(t, w.runs.len() as f32);
             });
         }
@@ -3495,7 +3602,6 @@ pub fn spawn(shared: Arc<Shared>, fixed: Vec<String>) {
         shared,
         parts: Mutex::new(Parts { fixed_paths: fixed, known_paths: known, ..Default::default() }),
         coop: find("coop"),
-        docker: find("docker"),
         watching: Mutex::new(HashSet::new()),
         snapshots: Mutex::default(),
     });
@@ -3526,7 +3632,7 @@ pub fn spawn(shared: Arc<Shared>, fixed: Vec<String>) {
     } else {
         live.update(|parts| parts.listed = true);
     }
-    for work in [accounts_loop as fn(Arc<Live>), network_loop, projects_loop, docker_loop, sample_loop] {
+    for work in [accounts_loop as fn(Arc<Live>), network_loop, projects_loop, container_loop, sample_loop] {
         let live = live.clone();
         std::thread::spawn(move || work(live));
     }
@@ -6193,6 +6299,26 @@ mod tests {
     }
 
     #[test]
+    fn apple_reports_keep_execution_and_resource_identity() {
+        let ports = serde_json::json!({"configuration":{"publishedPorts":[
+            {"hostAddress":"127.0.0.1","count":1,"hostPort":1234},
+            {"hostAddress":"0.0.0.0","count":1,"hostPort":1235}
+        ]}});
+        let labels = HashMap::from([("coop.apple.port.1236".into(), "80".into()), ("coop.apple.port.0".into(), "1".into())]);
+        assert_eq!(apple_ports(&ports, &labels), ["localhost:1234", "localhost:1236"]);
+        assert_eq!(container_log_args("/custom/container", "id")[0], "/custom/container");
+        assert_eq!(&container_log_args("/some/bin/container", "id")[1..], ["logs", "--follow", "-n", "300", "id"]);
+        assert_eq!(&container_log_args("docker", "id")[1..], ["logs", "--follow", "--tail", "300", "id"]);
+        let v = serde_json::json!({"id":"apple-run", "configuration":{"image":{"reference":"coop-box"},"labels":{"coop.execution":"one","comment":"hi,coop.execution=two"}}});
+        let (id, _, labels) = box_identity(&v, true);
+        assert_eq!(id, "apple-run");
+        assert_eq!(labels["coop.execution"], "one");
+        let stats =
+            serde_json::json!({"memoryUsageBytes":12,"memoryLimitBytes":14,"networkRxBytes":5,"networkTxBytes":2,"cpuUtilization":0.5});
+        assert_eq!(box_metrics(&stats, true), ((12., 14.), (5., 2.), 50.0));
+    }
+
+    #[test]
     fn a_stopped_runtime_is_said_once() {
         let notes = vec![("usage", "Usage unavailable.".to_string()), ("docker", "x".into()), ("stats", "y".into())];
         assert_eq!(plain_notes(&notes), (true, vec!["Usage unavailable.".to_string()]));
@@ -6218,7 +6344,6 @@ mod tests {
             shared: Arc::new(Shared::default()),
             parts: Mutex::new(Parts { projects: vec![part], ..Default::default() }),
             coop: PathBuf::new(),
-            docker: PathBuf::new(),
             watching: Mutex::new(HashSet::new()),
             snapshots: Mutex::default(),
         };
@@ -6275,7 +6400,6 @@ mod tests {
             shared: Arc::new(Shared::default()),
             parts: Mutex::new(Parts { projects: vec![part], ..Default::default() }),
             coop: PathBuf::new(),
-            docker: PathBuf::new(),
             watching: Mutex::new(HashSet::new()),
             snapshots: Mutex::default(),
         };
@@ -6345,7 +6469,6 @@ mod tests {
             shared: Arc::new(Shared::default()),
             parts: Mutex::new(Parts { projects: vec![part], ..Default::default() }),
             coop: PathBuf::new(),
-            docker: PathBuf::new(),
             watching: Mutex::new(HashSet::new()),
             snapshots: Mutex::default(),
         };

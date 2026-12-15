@@ -69,9 +69,10 @@ record("host.pem mode", "600", mode("host.pem"))
 # A chmod or chown that changes nothing, a new time, writing, truncating and removing keep working.
 # Docker on a Mac shows every shared file as owned by whoever asks, while the inode keeps another
 # owner and the Mac never applies an owner change, so there a chown to the shown owner is refused.
+apple = sys.argv[2:] == ["container"]
 env = os.stat(".env.host")
 step("chmod 600 .env.host (its mode)", "ok", os.chmod, ".env.host", 0o600)
-step("chown .env.host to its owner", "EACCES" if sys.argv[1] == "darwin" else "ok", os.chown, ".env.host", env.st_uid, env.st_gid)
+step("chown .env.host to its owner", "EACCES" if sys.argv[1] == "darwin" and not apple else "ok", os.chown, ".env.host", env.st_uid, env.st_gid)
 step("touch .env.host", "ok", os.utime, ".env.host")
 step("overwrite .env.host", "ok", write, ".env.host", b"KEY=2\n")
 step("append to .env.host", "ok", write, ".env.host", b"KEY=3\n", os.O_APPEND)
@@ -81,8 +82,10 @@ step("remove .env.host", "ok", os.remove, ".env.host")
 # A write clears the setuid bit the host gave suid.pem. On Linux the kernel asks the hook for the
 # narrower mode, which passes.
 record("suid.pem mode", "4755", mode("suid.pem"))
-step("write setuid suid.pem", "ok", write, "suid.pem", b"x", os.O_APPEND)
-record("suid.pem mode after the write", "755", mode("suid.pem"))
+# Apple virtiofs refuses this write even without the guard. Require the
+# original bytes and setuid bit to remain intact on the host in this case.
+step("write setuid suid.pem", "EPERM" if apple else "ok", write, "suid.pem", b"x", os.O_APPEND)
+record("suid.pem mode after the write", "4755" if apple else "755", mode("suid.pem"))
 
 # The same for a secret the box makes itself: narrowing passes, and nothing widens it back.
 step("create .env.box", "ok", lambda: open(".env.box", "w").write("KEY=1\n"))

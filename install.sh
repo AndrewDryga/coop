@@ -208,7 +208,7 @@ esac
 printf '\n'
 if [ "${COOP_NO_BUILD:-0}" = 1 ]; then
   echo "Image build skipped (COOP_NO_BUILD=1). Next: coop build --egress open && coop doctor"
-elif command -v docker >/dev/null 2>&1; then
+elif command -v docker >/dev/null 2>&1 || command -v container >/dev/null 2>&1; then
   if ! "$bindir/coop" build --egress open; then
     echo "Image build failed. The Coop binary is installed, but setup is incomplete." >&2
     echo "Retry: coop build --egress open && coop doctor" >&2
@@ -221,7 +221,7 @@ elif command -v docker >/dev/null 2>&1; then
     exit 1
   fi
 else
-  echo "Online agents require Docker. Install and start Docker,"
+  echo "Install and start Docker or Apple Container,"
   echo "      then run: coop build --egress open && coop doctor"
 fi
 

@@ -336,6 +336,16 @@ func FilteredImage(ctx context.Context, rt runtime.Runtime, capture *CapturedEgr
 	if capture == nil || capture.Store == nil {
 		return "", "", errors.New("filtered image identity requires a host capture")
 	}
+	if rt.AppleReady() {
+		base := appleStockID(ctx, rt, capture.Store)
+		if base == "" || capture.QualificationID != appleQualification+base || !appleQualified(capture.Store, capture.QualificationID) {
+			return "", "", errors.New("the Apple Container setup changed")
+		}
+		if filteredProjectDockerfile(capture.Project) != "" {
+			return appleProjectID(ctx, rt, capture.Store, capture.Project, base)
+		}
+		return appleBase(), base, nil
+	}
 	q, err := capture.Store.HoldQualification(ctx, capture.QualificationID)
 	if err != nil {
 		return "", "", err
@@ -386,6 +396,12 @@ func FilteredImage(ctx context.Context, rt runtime.Runtime, capture *CapturedEgr
 // own build when it has a box Dockerfile, else Coop's locked client image. It only reads the runtime,
 // so a saved result can ask whether that name still stands for the image it was made on.
 func FilteredImageName(ctx context.Context, rt runtime.Runtime, repo string) (string, error) {
+	if rt.AppleReady() {
+		if filteredProjectDockerfile(repo) == "" {
+			return appleBase(), nil
+		}
+		return ImageForRepo(repo, appleBase(), ""), nil
+	}
 	docker, err := runtime.InspectDocker(ctx, rt)
 	if err != nil {
 		return "", err

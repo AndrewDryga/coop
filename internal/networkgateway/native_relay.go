@@ -12,6 +12,7 @@ import (
 // This socket is mounted only in the credential guard. The host relay holds
 // worker TLS identity and the temporary controller grant.
 type nativeRelayTransport struct {
+	dial     func(context.Context) (net.Conn, error)
 	provider string
 	upstream string
 }
@@ -29,6 +30,9 @@ func (t *nativeRelayTransport) RoundTrip(in *http.Request) (*http.Response, erro
 		}
 	}
 	transport := &http.Transport{Proxy: nil, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		if t.dial != nil {
+			return t.dial(ctx)
+		}
 		return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", filepath.Join(NativePrivateDirectory, "relay.sock"))
 	}}
 	// A per-request connection makes teardown and revoked-stream cancellation

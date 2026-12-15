@@ -31,6 +31,7 @@ func TestTaskChannelLiveInARealBox(t *testing.T) {
 		t.Fatalf("no runtime: %v", err)
 	}
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none", BaseImage: box.ManagedBaseRepository}
+	box.PrepareRuntimeState(t, rt, cfg)
 	box.ResolveBaseImage(cfg) // coop-box:<definition>, as every launch names it
 	if !box.ImageExists(rt, cfg.BaseImage) {
 		t.Fatalf("the box image %s is not built (run make build, then ./coop build --egress open)", cfg.BaseImage)
@@ -84,9 +85,14 @@ command -v coop >/dev/null 2>&1 && echo "COOPPRESENT" || echo "NOCOOP"
 	var out, errOut strings.Builder
 	code, runErr := box.Run(cfg, rt, box.RunSpec{
 		Image: image, Repo: repo, Workdir: "/workspace", Cmd: []string{"sh", "-c", probe},
+		// A successful loop must not wait for the task transport to exit.
+		SuperviseDescendants: true, ExtraArgs: []string{"-e", "COOP_DESCENDANT_TIMEOUT=3"},
 		Batch: true, Quiet: true, Stdout: &out, Stderr: &errOut, TaskTools: server,
 	})
 	t.Logf("box exit=%d err=%v\nstdout:\n%s\nstderr:\n%s", code, runErr, out.String(), errOut.String())
+	if code != 0 || runErr != nil {
+		t.Fatalf("supervised task exit=%d: %v", code, runErr)
+	}
 	got := out.String()
 	if strings.Contains(got, "NOSOCKET") || !strings.Contains(got, "NOCOOP") {
 		t.Fatalf("box did not see the socket, or coop leaked in:\n%s", got)

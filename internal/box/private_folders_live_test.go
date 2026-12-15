@@ -57,6 +57,7 @@ func privateFoldersLive(t *testing.T, rt runtime.Runtime, kernel bool) {
 	// Docker supports it (selectFilesystemAdmission).
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none", Cache: true,
 		NoNewPrivileges: kernel, BaseImage: ManagedBaseRepository}
+	PrepareRuntimeState(t, rt, cfg)
 	ResolveBaseImage(cfg)
 	if !ImageExists(rt, cfg.BaseImage) {
 		t.Fatalf("the box image %s is not built (run make build, then ./coop build --egress open)", cfg.BaseImage)
@@ -92,7 +93,9 @@ func privateFoldersLive(t *testing.T, rt runtime.Runtime, kernel bool) {
 		if n, err := RemovePrivateVolumes(ctx, rt, repo); err != nil || n != 3 {
 			t.Errorf("removed %d private volumes: %v", n, err)
 		}
-		_ = rt.RemoveVolume(ctx, cacheVolume)
+		if !rt.IsApple() {
+			_ = rt.RemoveVolume(ctx, cacheVolume)
+		}
 	})
 
 	run := func(script string) string {
@@ -107,7 +110,10 @@ func privateFoldersLive(t *testing.T, rt runtime.Runtime, kernel bool) {
 		if code != 0 || err != nil {
 			t.Fatalf("box failed: exit %d, %v", code, err)
 		}
-		if !kernel && backend != "mounts" {
+		if rt.AppleReady() && backend != "bpf" {
+			t.Fatalf("Apple protection %q, want bpf", backend)
+		}
+		if !rt.IsApple() && !kernel && backend != "mounts" {
 			t.Fatalf("protection %q, want mounts", backend)
 		}
 		return out.String()

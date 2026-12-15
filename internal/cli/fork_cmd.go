@@ -1483,10 +1483,10 @@ func (a *app) forkACP(name string, rest []string) (int, error) {
 	if innerProcess {
 		spec.HandshakeOnly = os.Getenv(acpHandshakeEnv) == "1"
 		spec.OnServiceLaunchWait, spec.OnOwnBoxesHoldLaunch = acpLaunchWaitReporter()
+		acpReportLaunch(&spec)
 	}
 	if capture != nil {
 		spec.CapturedEgress = capture
-		acpReportLaunch(&spec)
 		// This child is the exact owner of the gateway it starts: nothing else may
 		// seal its receipt or remove its containers. The daemon ends a turn's child
 		// with a signal, so that signal has to arrive as a cancellation this run can

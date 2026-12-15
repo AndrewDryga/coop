@@ -32,7 +32,7 @@ func TestInstallSetupOutcome(t *testing.T) {
 		{"ready", "0", "0", "build --egress open\ndoctor\n", true, false, false},
 		{"ready with signed release and Zsh", "0", "0", "build --egress open\ndoctor\n", true, true, false},
 		{"signed Zsh with absent shell files", "0", "0", "build --egress open\ndoctor\n", true, true, false},
-		{"Apple container needs Docker", "0", "0", "", true, false, true},
+		{"Apple Container", "0", "0", "build --egress open\ndoctor\n", true, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -77,7 +77,7 @@ func TestInstallSetupOutcome(t *testing.T) {
 			if (err == nil) != tc.ok {
 				t.Errorf("installer success = %v, want %v: %v\n%s", err == nil, tc.ok, err, out)
 			}
-			if got, err := os.ReadFile(calls); err != nil && !(tc.noDocker && os.IsNotExist(err)) || string(got) != tc.calls {
+			if got, err := os.ReadFile(calls); err != nil || string(got) != tc.calls {
 				t.Errorf("setup calls = %q, want %q: %v\n%s", got, tc.calls, err, out)
 			}
 			footer := "\nDone. Now run in any repo:\n\n" +
@@ -95,11 +95,11 @@ func TestInstallSetupOutcome(t *testing.T) {
 					t.Errorf("installer output is missing %q:\n%s", want, out)
 				}
 			}
-			if tc.build == "0" && !tc.noDocker && !strings.Contains(string(out), "sessions will reconnect with the new image.\n\nChecking the Coop box") {
+			if tc.build == "0" && !strings.Contains(string(out), "sessions will reconnect with the new image.\n\nChecking the Coop box") {
 				t.Errorf("build and doctor output need a blank line between sections:\n%s", out)
 			}
-			if tc.noDocker && !strings.Contains(string(out), "Online agents require Docker. Install and start Docker") {
-				t.Errorf("Apple-only setup must direct online agents to Docker:\n%s", out)
+			if tc.noDocker && strings.Contains(string(out), "Install and start Docker") {
+				t.Errorf("Apple-only setup must accept the available runtime:\n%s", out)
 			}
 			if tc.signed {
 				completion := "\nZsh completion (optional)\n\n" +

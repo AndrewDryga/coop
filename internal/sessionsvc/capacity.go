@@ -4,6 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"os/exec"
+	goruntime "runtime"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/runtime"
@@ -15,24 +19,45 @@ import (
 const sessionRuntimeSlots = 4
 
 func (s *Service) measureRuntimeMachine(ctx context.Context) {
-	if _, production := s.runner.(*sessionTurnRunner); !production || !s.rt.IsDocker() || s.runtimeMachine() != nil {
+	if _, production := s.runner.(*sessionTurnRunner); !production || s.runtimeMachine() != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
+	if s.rt.AppleReady() {
+		identity, _, err := s.rt.AppleIdentity(ctx)
+		if err != nil {
+			return
+		}
+		output, err := exec.CommandContext(ctx, "/usr/sbin/sysctl", "-n", "hw.memsize").Output()
+		if err != nil {
+			return
+		}
+		memory, err := strconv.ParseInt(strings.TrimSpace(string(output)), 10, 64)
+		if err == nil {
+			s.setMachineBudget(identity, goruntime.NumCPU(), memory)
+		}
+		return
+	}
+	if !s.rt.IsDocker() {
+		return
+	}
 	daemon, err := runtime.InspectDocker(ctx, s.rt)
 	if err != nil {
 		return
 	}
 	defer daemon.Close()
 	info := daemon.Info()
-	if info.NCPU <= 0 || info.NCPU > 10000 || info.MemTotal < 64<<20 {
+	s.setMachineBudget(info.ID, int(info.NCPU), info.MemTotal)
+}
+func (s *Service) setMachineBudget(identity string, cpus int, memory int64) {
+	if identity == "" || cpus <= 0 || cpus > 10000 || memory < 64<<20 {
 		return
 	}
 	// Leave one quarter for the operating system, image builds and the worker.
 	s.runtimeMu.Lock()
 	defer s.runtimeMu.Unlock()
-	s.machine = &workerproto.MachineCapacity{Daemon: fmt.Sprintf("%x", sha256.Sum256([]byte(info.ID))), CPUMillis: int64(info.NCPU) * 750, MemoryBytes: info.MemTotal - info.MemTotal/4}
+	s.machine = &workerproto.MachineCapacity{Daemon: fmt.Sprintf("%x", sha256.Sum256([]byte(identity))), CPUMillis: int64(cpus) * 750, MemoryBytes: memory - memory/4}
 	s.runtimeCapacityChangedLocked()
 }
 
@@ -80,7 +105,7 @@ func (s *Service) RuntimeCapacity() workerproto.Capacity {
 	free := total - len(s.runtimeSlots)
 	machine := s.machineFreeLocked()
 	s.runtimeMu.Unlock()
-	if unknown || free < 0 || machine != nil && (machine.FreeCPUMillis < 10 || machine.FreeMemoryBytes < 6<<20) {
+	if unknown || machine == nil && s.rt.AppleReady() || free < 0 || machine != nil && (machine.FreeCPUMillis < 10 || machine.FreeMemoryBytes < 6<<20) {
 		free = 0
 	}
 	state := "eligible"
@@ -113,7 +138,7 @@ func (s *Service) reserveRuntimeResources(id string, request workerproto.JobReso
 	if poisoned, held := s.runtimeSlots[id]; held {
 		return !poisoned && !unknown, s.runtimeChanged
 	}
-	if unknown || len(s.runtimeSlots) >= s.slotLimitLocked() {
+	if unknown || s.machine == nil && s.rt.AppleReady() || len(s.runtimeSlots) >= s.slotLimitLocked() {
 		return false, s.runtimeChanged
 	}
 	if m := s.machineFreeLocked(); m != nil {

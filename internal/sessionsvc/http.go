@@ -403,7 +403,7 @@ func (h *sessionHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			inputs = []int{1}
 		}
 		var relays []int
-		if _, ok := h.service.modelAccess.(serviceRelayTransport); ok && h.service.rt.IsDocker() {
+		if _, ok := h.service.modelAccess.(serviceRelayTransport); ok && (h.service.rt.IsDocker() || h.service.rt.AppleReady()) {
 			relays = []int{1}
 		}
 		writeSessionJSON(w, http.StatusOK, sessionCapabilitiesDTO{

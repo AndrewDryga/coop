@@ -116,6 +116,9 @@ func (o ownServe) env() []string {
 // ownForwarded is the project's own serve ports this box forwards: the ones its route grants, so
 // never 53 or one past the gateway's bound.
 func (l usesLinks) ownForwarded() []UsePort {
+	if l.appleOwn != nil {
+		return l.appleOwn
+	}
 	i := slices.IndexFunc(l.consumes, func(link usesConsumerLink) bool { return link.name == "" })
 	if i < 0 {
 		return nil

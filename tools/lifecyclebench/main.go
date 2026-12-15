@@ -55,9 +55,8 @@ const (
 	caseTimeout = 300 * time.Second
 	goneTimeout = 60 * time.Second // how long a finished run's own resources may take to go
 
-	// One `docker ps` round trip is the floor on any "is it gone yet" answer, so a stop number
-	// smaller than this is at the probe's resolution, not the product's.
-	probeResolutionNote = "two runtime queries (~0.04s) are the floor on any gone-yet answer"
+	// The final inventory is engine-specific. Keep its cost visible in every stop sample.
+	probeResolutionNote = "includes runtime inventory; subtract after_process_returned_s for command exit"
 )
 
 var (
@@ -201,6 +200,10 @@ func run(ctx context.Context, args []string, b *bench, cases []benchCase, stdout
 	if b.runtime = b.getenv("COOP_RUNTIME"); b.runtime == "" {
 		b.runtime = "docker"
 	}
+	if err := b.selectRuntime(ctx); err != nil {
+		fmt.Fprintln(b.log, "lifecyclebench:", err)
+		return 2
+	}
 	var selected, unknown []string
 	for name := range strings.SplitSeq(*selection, ",") {
 		if name = strings.TrimSpace(name); name == "" {
@@ -249,14 +252,16 @@ sampling:
 				interrupted = true
 				break sampling
 			}
-			if errors.Is(err, errTimeout) {
+			if b.cleanupErr != nil {
+				s = failed("cleanup failed: " + redact(b.cleanupErr.Error()))
+			} else if errors.Is(err, errTimeout) {
 				s = failed(fmt.Sprintf("case exceeded %gs", b.caseTimeout.Seconds()))
 			} else if err != nil {
 				s = failed(redact(err.Error()))
 			}
 			s.Case = name
 			result.Samples = append(result.Samples, s)
-			if ctx.Err() != nil {
+			if b.cleanupErr != nil || ctx.Err() != nil {
 				interrupted = true
 				break sampling
 			}
@@ -449,7 +454,9 @@ func (b *bench) collectEnvironment() map[string]any {
 	// its own CPU and memory budget and its own clock. Best-effort, so a missing or slow runtime
 	// still leaves the samples their metadata.
 	daemon := "unknown"
-	if res, err := b.executeCommand(60*time.Second, b.runtime, "info", "--format",
+	if b.apple != nil {
+		daemon = b.commandFirstLine(b.runtime, "system", "status")
+	} else if res, err := b.executeCommand(60*time.Second, b.runtime, "info", "--format",
 		"{{.OperatingSystem}} / {{.ServerVersion}} / {{.NCPU}} cpus / {{.MemTotal}} bytes"); err == nil &&
 		res.code == 0 && strings.TrimSpace(res.stdout) != "" {
 		daemon = redact(firstOf(res.stdout))

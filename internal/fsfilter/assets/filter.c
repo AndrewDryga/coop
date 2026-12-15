@@ -197,7 +197,7 @@ SEC("syscall") int hierarchy_root(u64 *id) {
 }
 #endif
 
-#ifdef FS_NORMALIZATION
+#if defined(FS_NORMALIZATION) || defined(FS_LINKED)
 /* Generated at image build from internal/secretname: NAME_STATES, name_next and name_hidden. */
 #include "names.h"
 
@@ -324,7 +324,14 @@ static long name_step(u32 i, void *data) {
 }
 /* Returns 1 when the last name (depth 0) looks like a secret, 0 for any other name, and -1 when the
  * name cannot be read, which denies. */
-SEC("freplace/name_key") int normalize_name(u32 length, u32 normalize_names, u32 fold, u32 depth) {
+#ifdef FS_LINKED
+/* Newer kernels prohibit freplace on LSM programs. Link the same normalizer
+ * into each guard so that successful verification covers the entire policy. */
+__attribute__((noinline)) int name_key(
+#else
+SEC("freplace/name_key") int normalize_name(
+#endif
+    u32 length, u32 normalize_names, u32 fold, u32 depth) {
     struct scratch *s = task_storage(&work, current_task(), 0, 0);
     if (!s || length > 255) return -1;
     struct decode_context c = {s, length, 0, 0, 0, 0};
@@ -358,6 +365,8 @@ __attribute__((noinline)) int name_key(u32 length, u32 normalize_names, u32 fold
     return result;
 }
 
+#endif
+#ifndef FS_NORMALIZATION
 struct policy { void *objects, *paths, *devices, *config; u64 id; };
 struct walk_context { void *objects; struct dentry *d; struct scratch *s; struct settings *settings; u32 root, depth; int operation, result, identify, named; };
 static long walk_step(u32 i, void *data) {

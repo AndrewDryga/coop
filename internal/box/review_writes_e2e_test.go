@@ -14,20 +14,21 @@ import (
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/config"
-	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
 const reviewWritesTestImage = "alpine:3.24.4"
 
 func TestReviewWritesDockerRuntime(t *testing.T) {
-	if _, err := exec.LookPath("docker"); err != nil {
-		t.Skip("docker not on PATH; run make review-writes-e2e on a Docker host")
-	}
-	if err := exec.Command("docker", "info").Run(); err != nil {
-		t.Skip("Docker daemon is unavailable; run make review-writes-e2e on a Docker host")
-	}
-	if err := exec.Command("docker", "image", "inspect", reviewWritesTestImage).Run(); err != nil {
-		t.Skipf("%s is unavailable; run make review-writes-e2e", reviewWritesTestImage)
+	if os.Getenv("COOP_RUNTIME") != "container" {
+		if _, err := exec.LookPath("docker"); err != nil {
+			t.Skip("docker not on PATH; run make review-writes-e2e on a Docker host")
+		}
+		if err := exec.Command("docker", "info").Run(); err != nil {
+			t.Skip("Docker daemon is unavailable; run make review-writes-e2e on a Docker host")
+		}
+		if err := exec.Command("docker", "image", "inspect", reviewWritesTestImage).Run(); err != nil {
+			t.Skipf("%s is unavailable; run make review-writes-e2e", reviewWritesTestImage)
+		}
 	}
 
 	for _, tc := range []struct {
@@ -91,7 +92,7 @@ func testReviewWritesDockerRuntime(t *testing.T, readOnly bool) {
 		Stdout: io.Discard, Stderr: &boxErr,
 	}
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none"}
-	if code, err := Run(cfg, runtime.Runtime{Name: "docker"}, spec); err != nil || code != 0 {
+	if code, err := Run(cfg, fixtureRuntime(t, cfg), spec); err != nil || code != 0 {
 		t.Fatalf("Run = %d, %v; want 0, nil\nbox stderr:\n%s", code, err, boxErr.String())
 	}
 

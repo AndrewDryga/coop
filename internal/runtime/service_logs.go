@@ -53,6 +53,9 @@ func decodeServiceLogCursor(container, token string) (serviceLogCursor, error) {
 // ServiceLogs reads only the retained logs of the immutable, job-labelled container. It
 // buffers whole records for redaction and never hands daemon error text to the caller.
 func (r Runtime) ServiceLogs(ctx context.Context, labels map[string]string, id, token string) (ServiceLogPage, error) {
+	if r.AppleReady() {
+		return r.appleServiceLogs(ctx, labels, id, token)
+	}
 	var empty ServiceLogPage
 	if r.composeEndpoint == "" || !dockerHexID(id) || len(token) > 512 {
 		return empty, errors.New("service log observation needs a frozen engine and container")

@@ -525,8 +525,8 @@ func (a *app) cmdACP(args []string) (int, error) {
 			return 1, fmt.Errorf("selected ACP scope is no longer available under this session's network rules: %w", err)
 		}
 		spec.CapturedEgress = capture
-		acpReportLaunch(&spec)
 	}
+	acpReportLaunch(&spec)
 	code, err := a.runBox(spec)
 	return stoppedQuietly(spec.Ctx, code, err)
 }
@@ -1419,25 +1419,26 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 		}
 		env = append(env, acpAccountBindingsEnv+"="+string(encoded))
 	}
-	if a.rt.SupportsCIDFile() {
+	// Docker reports an open launch through its cidfile. Filtered boxes
+	// and every Apple VM report the same boundary from OnRuntimeLaunch.
+	// The launch marker is never a container ID or cleanup authority.
+	var launched func() bool
+	if a.rt.SupportsCIDFile() || a.rt.IsApple() {
 		if d, derr := os.MkdirTemp("", "coop-acp-cid-"); derr == nil {
 			cidDir = d
-			cidPath = filepath.Join(d, "cid")
-			env = append(env, "COOP_ACP_CIDFILE="+cidPath)
-		}
-	}
-	// A filtered child writes no cidfile here, so it reports its start itself. An open child's cidfile
-	// appears when its box starts, past the service launch lock.
-	var launched func() bool
-	if cidDir != "" {
-		path := cidPath
-		if a.acpCapture != nil {
-			path = filepath.Join(cidDir, "launched")
-			env = append(env, acpLaunchedEnv+"="+path)
-		}
-		launched = func() bool {
-			_, err := os.Stat(path)
-			return err == nil
+			if a.rt.SupportsCIDFile() {
+				cidPath = filepath.Join(d, "cid")
+				env = append(env, "COOP_ACP_CIDFILE="+cidPath)
+			}
+			path := cidPath
+			if a.acpCapture != nil || path == "" {
+				path = filepath.Join(d, "launched")
+				env = append(env, acpLaunchedEnv+"="+path)
+			}
+			launched = func() bool {
+				_, err := os.Stat(path)
+				return err == nil
+			}
 		}
 	}
 	if activityRole != forkspace.ExecutionRoleProbe {

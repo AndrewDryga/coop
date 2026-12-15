@@ -304,6 +304,10 @@ func (b *credentialBroker) Serve(ctx context.Context, ready func()) error {
 	if err != nil {
 		return Failure("credential_broker_listener_unavailable")
 	}
+	return b.serveListener(ctx, ready, listener)
+}
+func (b *credentialBroker) serveListener(ctx context.Context, ready func(), listener net.Listener) error {
+	var err error
 	b.lifecycle = ctx
 	server := &http.Server{Handler: b.handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute,
 		MaxHeaderBytes: 1 << 20}
@@ -360,7 +364,7 @@ func (b *credentialBroker) dial(ctx context.Context, network, address string) (n
 	if err != nil {
 		return nil, Failure("credential_broker_upstream_unavailable")
 	}
-	b.events.emit(GuardEvent{Kind: "flow_registered", FlowID: flowID, Name: b.route.Upstream, Peer: peer, Port: b.route.Port})
+	b.events.emit(GuardEvent{Kind: "flow_registered", FlowID: flowID, Broker: true, Name: b.route.Upstream, Peer: peer, Port: b.route.Port})
 	conn := &brokerFlowConn{Conn: private, closeHook: func() {
 		b.events.emit(GuardEvent{Kind: "private_flow_closed", FlowID: flowID})
 	}}

@@ -576,6 +576,9 @@ func TestInitCheckReportsTheRuntimeState(t *testing.T) {
 			if (check.Image.Built == nil) != (tc.built == nil) || (tc.built != nil && *check.Image.Built != *tc.built) {
 				t.Errorf("image built = %v, want %v", check.Image.Built, tc.built)
 			}
+			if (check.Image.NetworkReady != nil) != (tc.state == "ready") || (check.Image.NetworkReady != nil && *check.Image.NetworkReady) {
+				t.Errorf("a Docker tag alone cannot establish network readiness: %v", check.Image.NetworkReady)
+			}
 			if (check.Image.Rebuild == nil) != (tc.rebuild == nil) || (tc.rebuild != nil && *check.Image.Rebuild != *tc.rebuild) {
 				t.Errorf("image rebuild = %v, want %v", check.Image.Rebuild, tc.rebuild)
 			}

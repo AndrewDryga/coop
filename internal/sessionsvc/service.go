@@ -722,7 +722,7 @@ func (s *Service) Start(parent context.Context) error {
 		s.mu.Unlock()
 		return err
 	}
-	if s.rt.Name == "docker" {
+	if s.rt.Name == "docker" || s.rt.AppleReady() {
 		s.measureRuntimeMachine(parent)
 	}
 	sessions, err := s.store.ListSessionsForRecovery(parent)

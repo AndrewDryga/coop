@@ -216,6 +216,18 @@ func read(t *testing.T, path string) string {
 }
 
 func TestSamplingLoop(t *testing.T) {
+	t.Run("never start the next sample after uncertain cleanup", func(t *testing.T) {
+		n := 0
+		code, out, _ := sampled(t, t.Context(), quietRuntime, func(b *bench, _ context.Context, _ []string) (sample, error) {
+			n++
+			b.cleanupErr = errors.New("inventory unavailable")
+			return measured(time.Second), nil
+		}, "--samples", "2")
+		if code != 1 || n != 1 || !strings.Contains(read(t, filepath.Join(out, "report.md")), "cleanup failed") {
+			t.Fatalf("exit %d after %d samples", code, n)
+		}
+	})
+
 	// The loop around the cases records a failure as a failure and still writes its output.
 	t.Run("a timeout becomes a failed sample, not a crash", func(t *testing.T) {
 		code, out, _ := sampled(t, context.Background(), quietRuntime, func(*bench, context.Context, []string) (sample, error) {

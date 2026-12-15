@@ -2234,6 +2234,8 @@ const BOXES: &[(&str, &str, &str, f32, f32)] = &[
 
 fn sim_box(name: &str, group: &str, role: &str, cpu: f32, gb: f32, ix: usize, pids: u32) -> BoxStat {
     BoxStat {
+        runtime_cli: String::new(),
+        stats_missing: false,
         session: None,
         session_label: String::new(),
         session_fork: String::new(),

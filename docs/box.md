@@ -572,8 +572,9 @@ the services of a loop killed between tasks. Once a day, co:op does the same in 
 such as a fork removed while its loop ran. That cleanup never removes the services of a session
 that is still running, or a run's services while one of its containers runs.
 
-Services need Docker Engine 26 or later, and a filtered box starts them only on Docker Engine 28
-or later. Docker mounts each project folder that a service binds through a volume bound to the
+[Apple Container](networking.md#apple-container) runs project services in their own VMs.
+On Docker, services need Engine 26 or later, and filtered services need Engine 28 or later.
+Docker mounts each project folder that a service binds through a volume bound to the
 checkout, and checks the path every time it starts the container, so a folder replaced by a link
 that leads out of the checkout fails to mount. Boxes in one checkout and `coop up` don't wait for
 each other to start services: a start waits only for another start of the same stack. Where
@@ -995,7 +996,7 @@ private network [another project's dev server](#using-another-projects-dev-serve
   session's other boxes start and wait without serving, and a session never takes the address
   from a box that `coop up --serve` runs. A box started while no session box served has
   instructions that say the dev server isn't running, but it reaches the dev server once it does.
-- It needs Docker Engine 28 or later. Otherwise the box's instructions say that it can't reach the
+- On Docker this needs Engine 28 or later. On older engines the box says that it can't reach the
   dev server. A dev server that an older co:op started reaches the other boxes after one restart;
   until then their instructions say that they can't reach it, and the launch names the restart.
 
@@ -1154,7 +1155,7 @@ whether to restart it. Without a terminal, it prints the command that does:
 producer's box restarts. An editor session's boxes don't hold the stable ports, so they don't serve
 consumers. `coop down` removes the networks that no box is on and no starting box is about to join.
 
-When the box can't reach a producer, such as with a container runtime other than Docker, it gets
+When the box can't reach a producer, it gets
 the variables, and its instructions say that their URLs don't answer there. A Compose service's
 `localhost` is the service's own container, so a service reaches a producer only at an address you
 give it yourself.
@@ -1253,7 +1254,7 @@ rebuild.
 - co:op never rebuilds an image for its age alone. Once the image is 30 days old, an open or
   offline launch prints a note to run `coop update`.
 - An image co:op did not build (`COOP_IMAGE`) is never replaced.
-- If Docker is not running, the launch stops. Start Docker, then run the same command again.
+- If your container runtime is stopped, start it and try the launch again.
 
 ### Stable and fresh rebuilds
 

@@ -212,6 +212,7 @@ type nativeRunRuntime struct {
 	// run, "" to keep them in memory.
 	usageDir string
 	// secretListen opens NativeSecretAddress; nil binds it. Tests bind an ephemeral port.
+	relayDial    func(context.Context) (net.Conn, error)
 	secretListen func() (net.Listener, error)
 	fallback     http.Handler
 	ordinary     func(string, int) egress.Decision
@@ -318,7 +319,7 @@ func (r *nativeRunRuntime) serve(ctx context.Context, ready func()) error {
 			}
 			var relay http.RoundTripper
 			if account.Relay {
-				relay = &nativeRelayTransport{provider: account.Binding.Provider, upstream: host}
+				relay = &nativeRelayTransport{dial: r.relayDial, provider: account.Binding.Provider, upstream: host}
 			}
 			origins = append(origins, NativeBrokerOrigin{Relay: relay, Host: host, Certificate: certificate, Requests: origin.Requests,
 				AccountHeaders: origin.AccountHeaders, ClientAccountHeaders: origin.ClientAccountHeaders,
@@ -370,9 +371,13 @@ func (r *nativeRunRuntime) serve(ctx context.Context, ready func()) error {
 // Ordinary CONNECT traffic stays opaque. The native run namespace, not an
 // exported bearer or an externally reachable listener, owns this entrance.
 type nativeOrdinaryProxy struct {
+	service   string
+	meter     *AppleMeter
 	ctx       context.Context
 	cancel    context.CancelFunc
 	guard     *Guard
+	policy    *egress.Snapshot
+	events    *GuardEvents
 	slots     chan struct{}
 	workers   sync.WaitGroup
 	mu        sync.Mutex
@@ -382,9 +387,13 @@ type nativeOrdinaryProxy struct {
 
 func newNativeOrdinaryProxy(ctx context.Context, guard *Guard) *nativeOrdinaryProxy {
 	ctx, cancel := context.WithCancel(ctx)
-	return &nativeOrdinaryProxy{ctx: ctx, cancel: cancel, guard: guard, slots: make(chan struct{}, MaxGuardFlows),
+	p := &nativeOrdinaryProxy{ctx: ctx, cancel: cancel, guard: guard, slots: make(chan struct{}, MaxGuardFlows),
 		transport: &http.Transport{Proxy: nil, MaxConnsPerHost: 32, MaxIdleConns: 32, IdleConnTimeout: time.Minute,
 			ResponseHeaderTimeout: credentialBrokerTimeout}}
+	if guard != nil {
+		p.policy, p.events = &guard.policy, guard.events
+	}
+	return p
 }
 
 func (p *nativeOrdinaryProxy) close() {
@@ -418,10 +427,10 @@ func (p *nativeOrdinaryProxy) ServeHTTP(w http.ResponseWriter, request *http.Req
 		return
 	}
 	if request.Method != http.MethodConnect {
-		if p.guard != nil {
+		if p.policy != nil {
 			// Every HTTPS client in a filtered box comes through here, so its refusals are recorded
 			// as the guard's service proxy records them: nothing else sees these names.
-			p.guard.events.emit(GuardEvent{Kind: "tls_denied", Reason: "tls_proxy_request_invalid"})
+			p.events.emit(GuardEvent{Service: p.service, Kind: "tls_denied", Reason: "tls_proxy_request_invalid"})
 			http.Error(w, "proxy request refused", http.StatusForbidden)
 			return
 		}
@@ -441,19 +450,19 @@ func (p *nativeOrdinaryProxy) ServeHTTP(w http.ResponseWriter, request *http.Req
 	port, portErr := strconv.Atoi(portText)
 	name := host
 	var nameErr error
-	if p.guard != nil {
+	if p.policy != nil {
 		name, nameErr = egress.NormalizeDomain(host, false)
 	}
 	invalid := err != nil || portErr != nil || nameErr != nil || host == "" || strings.ContainsAny(host, "/\\\x00\r\n \t") || port < 1 || port > 65535 || request.URL == nil ||
 		request.URL.Host != request.Host || request.URL.Path != "" || request.ContentLength > 0 ||
 		len(request.TransferEncoding) != 0 || request.Header.Get("Proxy-Authorization") != ""
-	if invalid || p.guard != nil && !p.guard.policy.Domain(name, port).Allowed {
-		if p.guard != nil {
+	if invalid || p.policy != nil && !p.policy.Domain(name, port).Allowed {
+		if p.policy != nil {
 			reason := "unapproved_name"
 			if invalid {
 				reason = "tls_proxy_request_invalid"
 			}
-			p.guard.events.emit(GuardEvent{Kind: "tls_denied", Name: name, Port: port, Reason: reason})
+			p.events.emit(GuardEvent{Service: p.service, Kind: "tls_denied", Name: name, Port: port, Reason: reason})
 		}
 		http.Error(w, "proxy request refused", http.StatusForbidden)
 		return
@@ -472,23 +481,42 @@ func (p *nativeOrdinaryProxy) ServeHTTP(w http.ResponseWriter, request *http.Req
 	stream := &prefixedConn{Conn: conn, prefix: pending}
 	admission, cancel := context.WithTimeout(p.ctx, GuardAdmissionTimeout)
 	defer cancel()
-	if p.guard != nil {
+	if p.policy != nil {
 		if !proxyStatus(conn, "200 Connection Established") {
 			return
 		}
-		hello, err := Inspect(admission, stream, p.guard.policy, port)
+		hello, err := Inspect(admission, stream, (*p.policy), port)
 		if err != nil || hello.Name != name {
 			reason := safeReason(err)
 			if err == nil {
 				reason = "tls_name_mismatch"
 			}
-			p.guard.events.emit(GuardEvent{Kind: "tls_denied", Name: hello.Name, Port: port, Reason: reason})
+			p.events.emit(GuardEvent{Service: p.service, Kind: "tls_denied", Name: hello.Name, Port: port, Reason: reason})
 			return
 		}
-		p.guard.forwardTLS(p.ctx, admission, stream, EnvoyDataSocket, port, hello, "")
+		if p.guard != nil {
+			p.guard.forwardTLS(p.ctx, admission, stream, EnvoyDataSocket, port, hello, "")
+			return
+		}
+		// The Apple guest has no NIC. Only the host connects, after the
+		// frozen policy and the actual ClientHello agree with CONNECT.
+		upstream, err := p.meter.dialService(admission, p.service, "tcp", net.JoinHostPort(name, portText))
+		if err != nil {
+			return
+		}
+		defer upstream.Close()
+		stopUpstream := context.AfterFunc(p.ctx, func() { _ = upstream.Close() })
+		defer stopUpstream()
+		if writeAll(upstream, hello.Bytes) == nil {
+			pipeBoth(stream, upstream)
+		}
 		return
 	}
-	upstream, err := (&net.Dialer{}).DialContext(admission, "tcp", net.JoinHostPort(name, portText))
+	dial := p.transport.DialContext
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	upstream, err := dial(admission, "tcp", net.JoinHostPort(name, portText))
 	if err != nil {
 		_ = proxyStatus(conn, "502 Bad Gateway")
 		return

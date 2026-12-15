@@ -137,6 +137,9 @@ func (r *nativeRun) serveRemote(ctx context.Context, account *nativeRunAccount) 
 }
 
 func (r *nativeRun) startModelRelay(ctx context.Context) error {
+	if r.appleRelay != nil {
+		return r.serveModelRelay(ctx, r.appleRelay)
+	}
 	socket := filepath.Join(r.dir, "relay.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
@@ -146,6 +149,9 @@ func (r *nativeRun) startModelRelay(ctx context.Context) error {
 		listener.Close()
 		return err
 	}
+	return r.serveModelRelay(ctx, listener)
+}
+func (r *nativeRun) serveModelRelay(ctx context.Context, listener net.Listener) error {
 	client := r.source.client()
 	context.AfterFunc(ctx, client.CloseIdleConnections)
 	r.relay = &http.Server{ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 64 << 10, Handler: http.HandlerFunc(func(w http.ResponseWriter, in *http.Request) {

@@ -20,10 +20,23 @@ import (
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
+const qualifiedTrafficScript = `set -eu
+test "$COOP_BOX" = 1
+unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+curl -q --proxy '' --noproxy '*' --fail --silent --show-error --max-time 15 https://example.com -o /tmp/allowed.html
+test -s /tmp/allowed.html
+if curl -q --proxy '' --noproxy '*' --silent --max-time 3 https://example.org -o /dev/null; then exit 31; fi
+if curl -q --proxy '' --noproxy '*' --silent --max-time 3 --resolve example.org:443:1.1.1.1 https://example.org -o /dev/null; then exit 32; fi
+`
+
 // This opt-in test is the release-level runtime matrix, not the per-host
 // preflight: it drives the private smoke seam against an explicitly constructed
 // image pair and publishes nothing. `coop net setup` records the host proof.
 func TestRestrictedNetworkRuntime(t *testing.T) {
+	if os.Getenv("COOP_RUNTIME") == "container" {
+		t.Run("enforcement", checkAppleTraffic)
+		return
+	}
 	root := os.Getenv("COOP_NETWORK_TRIAL_STATE")
 	if root == "" {
 		t.Skip("requires COOP_NETWORK_TRIAL_STATE and a local Docker daemon")
@@ -77,14 +90,7 @@ func TestRestrictedNetworkRuntime(t *testing.T) {
 					}
 				}()
 			}
-			script := `set -eu
-test "$COOP_BOX" = 1
-unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
-curl -q --proxy '' --noproxy '*' --fail --silent --show-error --max-time 15 https://example.com -o /tmp/allowed.html
-test -s /tmp/allowed.html
-if curl -q --proxy '' --noproxy '*' --silent --max-time 3 https://example.org -o /dev/null; then exit 31; fi
-if curl -q --proxy '' --noproxy '*' --silent --max-time 3 --resolve example.org:443:1.1.1.1 https://example.org -o /dev/null; then exit 32; fi
-`
+			script := qualifiedTrafficScript
 			if name == "guard-loss" {
 				script = "sleep 60"
 			}
@@ -215,5 +221,125 @@ func checkQualifiedTraffic(t *testing.T, snapshot networkview.Snapshot, ruleID s
 	}
 	if snapshot.Counters == nil || snapshot.Counters.DeniedDNSQueries == nil || *snapshot.Counters.DeniedDNSQueries == 0 || snapshot.Counters.DeniedTLS == nil || *snapshot.Counters.DeniedTLS == 0 {
 		t.Fatal("denial counters did not increase")
+	}
+}
+
+// Exercise the Apple launch and observer against the same no-proxy
+// workload and traffic assertions as the Docker qualification.
+func appleTrialConfig(dir string) *config.Config {
+	return &config.Config{ConfigDir: dir, HomeInBox: "/home/node", BaseImage: appleBase(), Egress: "filtered", Memory: "512m", Pids: "128", CPUs: "1", NoNewPrivileges: true}
+}
+func checkAppleTraffic(t *testing.T) {
+	if raw := os.Getenv(appleTrialChild); raw != "" {
+		runAppleTrialChild(t, raw)
+		return
+	}
+	ctx := t.Context()
+	cfg := appleTrialConfig(t.TempDir())
+	rt := fixtureRuntime(t, cfg)
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := appleStore(cfg, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	id := rt.ImageIDContext(ctx, appleBase())
+	if id == "" {
+		t.Fatal("build the managed client before network qualification")
+	}
+	if err = store.ApproveProjectBuild("apple-stock-"+appleBase(), baseDefHash(), id); err != nil {
+		t.Fatal(err)
+	}
+	if err = setupAppleNetwork(ctx, cfg, rt, store, repo, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	for _, failure := range []string{"supervisor-loss", "observer-loss"} {
+		t.Run(failure, func(t *testing.T) { checkAppleInterruption(t, rt, store, failure) })
+	}
+	t.Run("deny-all", func(t *testing.T) {
+		mode := egress.Filtered
+		policy, err := store.Admit(repo, networkstate.Admission{InvocationMode: &mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reports []NetworkReport
+		var output bytes.Buffer
+		code, err := Run(cfg, rt, RunSpec{Repo: repo, Workdir: "/workspace", Image: appleBase(), Batch: true, Quiet: true, Ctx: t.Context(), Stdout: &output, Stderr: &output,
+			CapturedEgress:  &CapturedEgress{Store: store, Project: repo, Fingerprint: policy.Fingerprint, QualificationID: appleQualification + id},
+			OnNetworkReport: func(r NetworkReport) { reports = append(reports, r) },
+			Cmd: []string{"python3", "-c", `
+import os, socket
+if os.listdir("/sys/class/net") != ["lo"]:
+    raise RuntimeError("unexpected interface")
+try:
+    socket.getaddrinfo("example.com", 443)
+except socket.gaierror:
+    pass
+else:
+    raise RuntimeError("unexpected DNS answer")
+`}})
+		if err != nil || code != 0 || len(reports) != 1 || bytes.Contains(output.Bytes(), []byte("Networking stats:")) {
+			t.Fatalf("deny-all: %v (%d), %d reports, %s", err, code, len(reports), output.String())
+		}
+		evidence, err := networkstate.OpenEvidence(store.Path(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer evidence.Close()
+		found := false
+		_, err = evidence.VisitExecutions(func(r networkstate.Execution) {
+			if r.ID != reports[0].RunID {
+				return
+			}
+			if r.Project != repo || r.Receipt == nil || r.Receipt.Finality != "final" || r.Receipt.Completeness != "complete" || r.Resources[0].State != "gone" {
+				t.Fatalf("incomplete deny-all run: %v", r.ID)
+			}
+			snap := r.Receipt.Snapshot
+			c := snap.Counters
+			if c == nil || c.DeniedDNSQueries == nil || *c.DeniedDNSQueries == 0 || c.MaintenanceQueries == nil || *c.MaintenanceQueries != 0 {
+				t.Fatal("denied DNS must be recorded without any upstream lookups")
+			}
+			found = slices.ContainsFunc(snap.Denials, func(d networkview.Denial) bool {
+				return d.Name == "example.com" && d.Kind == "dns_denied" && d.Basis == "observed" && d.Reason == "unapproved_name"
+			})
+		})
+		if err != nil || !found {
+			t.Fatalf("missing DNS denial: %v", err)
+		}
+	})
+	// The same store must still admit and seal a successful run after recovery.
+	mode := egress.Filtered
+	policy, err := store.Admit(repo, networkstate.Admission{InvocationMode: &mode, Operator: []egress.Input{{Origin: egress.Origin{Kind: "operator"}, Rules: []egress.Rule{{To: egress.Destination{Domain: "example.com"}, Protocol: "tls", Ports: []int{443}}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	code, err := Run(cfg, rt, RunSpec{Repo: repo, Workdir: "/workspace", Image: appleBase(), Batch: true, Quiet: true, Ctx: ctx, Stdout: &output, Stderr: &output,
+		CapturedEgress: &CapturedEgress{Store: store, Project: repo, Fingerprint: policy.Fingerprint, QualificationID: appleQualification + id},
+		Cmd:            []string{"sh", "-c", qualifiedTrafficScript}})
+	if err != nil || code != 0 {
+		t.Fatalf("traffic trial: %v (%d) %s", err, code, output.String())
+	}
+	e, err := networkstate.OpenEvidence(store.Path(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	seen := 0
+	_, err = e.VisitExecutions(func(r networkstate.Execution) {
+		if r.Project != repo || r.Snapshot.PolicyFingerprint != policy.Fingerprint {
+			return
+		}
+		seen++
+		if !r.WorkloadStarted || r.Receipt == nil || r.Receipt.Finality != "final" || r.Receipt.Completeness != "complete" || r.Receipt.Workload != "exited" || r.Resources[0].State != "gone" {
+			t.Fatalf("incomplete Apple trial: %+v", r.Receipt)
+		}
+		checkQualifiedTraffic(t, r.Receipt.Snapshot, policy.Grants[0].ID)
+	})
+	if err != nil || seen != 1 {
+		t.Fatalf("observed %d qualifying runs: %v", seen, err)
 	}
 }

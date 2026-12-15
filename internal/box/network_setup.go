@@ -124,6 +124,11 @@ func SetupNetwork(ctx context.Context, cfg *config.Config, rt runtime.Runtime, o
 	defer store.Close()
 	var record networkstate.Qualification
 	err = store.LockSetup(ctx, func() error {
+		if rt.AppleReady() {
+			// The VM has no network device. Prove this CLI's socket proxy with the
+			// stock image, without minting a Docker gateway qualification.
+			return setupAppleNetwork(ctx, cfg, rt, store, project, out)
+		}
 		var err error
 		if record, err = qualifyNetworkHost(ctx, cfg, rt, store, project, out, errOut); err != nil {
 			return err
@@ -272,6 +277,34 @@ func setupClientFiles(ctx context.Context, docker filteredDocker, store *network
 		return fmt.Sprintf("the client entry points could not be recorded (%v) — a project Dockerfile reads them at launch instead", err)
 	}
 	return ""
+}
+
+// NetworkImagesReady is a read-only preflight for desktop setup. A local
+// Apple tag alone is not evidence that the filtered client can use it.
+func NetworkImagesReady(ctx context.Context, cfg *config.Config, rt runtime.Runtime, repo string) bool {
+	if rt.IsApple() {
+		root, err := NetworkStatePath()
+		if err != nil {
+			return false
+		}
+		store, err := networkstate.OpenExisting(root, append(ConfigExposureRoots(cfg), repo))
+		if err != nil {
+			return false
+		}
+		defer store.Close()
+		_, err = qualifyApple(ctx, rt, store, nil)
+		return err == nil
+	}
+	docker, err := runtime.InspectDocker(ctx, rt)
+	if err != nil {
+		return false
+	}
+	defer docker.Close()
+	info := docker.Info()
+	binding := networkRuntimeBinding(info, docker.Endpoint())
+	definition, _, _, err := lockedImageDefinition(agents.ClientPlatform{OS: binding.OS, Architecture: binding.Architecture, Libc: "glibc"})
+	return err == nil && networkImagePresent(ctx, docker, gatewayimage.Tag(), gatewayimage.BuildLabel, gatewayimage.Fingerprint()) &&
+		networkImagePresent(ctx, docker, definition.Tag, "coop.clients.definition", definition.Labels["coop.clients.definition"])
 }
 
 func networkImagePresent(ctx context.Context, docker *runtime.Docker, ref, label, want string) bool {

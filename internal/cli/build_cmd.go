@@ -109,6 +109,10 @@ func (a *app) buildFilteredBox(repo string, plan box.BuildPlan, title string) ([
 	// foreground probes still receive terminal signals.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if a.rt.AppleReady() {
+		change, err := box.BuildAppleProject(ctx, a.rt, a.cfg, repo, plan, resolveVersion(), os.Stdout)
+		return []box.ImageChange{change}, err
+	}
 	change, err := box.BuildFilteredProject(ctx, a.rt, a.cfg, repo, os.Stdout, os.Stderr)
 	return []box.ImageChange{change}, err
 }

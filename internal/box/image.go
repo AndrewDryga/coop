@@ -100,6 +100,9 @@ const (
 // baseDockerfileTemplate is shared by the base and the filtered client image: OS tools, the
 // qualified clients and process supervision. Its slots carry the client installation and each
 // image's PATH.
+// Keep commentary out of the rendered recipe. Apple sends it in a bounded builder request.
+// Login shells reset PATH, so install a profile.d entry as well as setting ENV.
+// The node-owned cache mount points seed fresh Docker volumes with the right owner.
 const baseDockerfileTemplate = `ARG NODE_IMAGE=node:26-trixie-slim
 FROM %s AS helpers
 COPY supervisor/main.go /src/main.go
@@ -112,29 +115,6 @@ COPY --from=helpers /asdf /usr/local/bin/asdf
 
 %s
 
-# Agent CLIs + ACP adapters, plus asdf and the build deps it needs to install or
-# compile toolchains a repo pins in .tool-versions, in the image built on this one. A Postgres client,
-# procps, and inotify-tools come along so the runtime path matches a baked image. openssh-client is
-# for box.ssh: Debian 13 ships OpenSSH 10.0, which binds each agent request to its server with
-# session-bind@openssh.com (8.9+), the binding Coop's agent proxy signs against.
-# ripgrep/fd/jq/tree are the search + inspect tools agents reach for constantly
-# (Debian ships fd as "fdfind", so it's symlinked to "fd"). ShellCheck rides along because a
-# repo's gate runs IN the box, and a non-root agent can't apt-get a missing linter at gate time
-# (a project's own .agent/Dockerfile adds its language's analyzers). python3 + pip with a bare
-# "python"/"pip" (python-is-python3 plus a pip symlink) so an agent that reaches for
-# python or pip just runs, instead of burning a turn self-debugging, when a repo hasn't
-# pinned python in .tool-versions (an asdf-pinned python still shims ahead of these on
-# PATH). Playwright's Chromium system libraries are baked in as root (the part an agent,
-# running as non-root node, can't apt-get) so the bundled @playwright/mcp server — or any
-# Playwright script — gets a browser that launches; the browser binary itself downloads on
-# first use into the cached ~/.cache volume, and Chromium runs --no-sandbox (the box already
-# IS the sandbox). ~/.asdf and ~/.cache are pre-created node-owned: images built on this one install
-# into ~/.asdf as node, and each project's ~/.cache volume inherits that owner — a fresh volume on
-# a path absent from the image would mount root-owned.
-# A /etc/profile.d drop-in re-adds the asdf shims to PATH for login shells: they source
-# /etc/profile, which resets PATH to the Debian default and would otherwise hide go/ruby/…
-# pinned in .tool-versions (the ENV PATH below only reaches the agent process and non-login
-# shells — but agents commonly shell out through a profile-sourcing login shell).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       build-essential autoconf m4 libncurses-dev libssl-dev unzip locales curl git git-lfs ca-certificates \
@@ -662,6 +642,11 @@ func buildBaseImage(ctx context.Context, rt runtime.Runtime, cfg *config.Config,
 	}
 	if err := runBuild(ctx, rt, nil, stdout, stderr, baseBuildArgs(cfg, fresh, flags, dir)...); err != nil {
 		return err
+	}
+	if !fresh {
+		if err := recordAppleBase(ctx, rt, cfg); err != nil {
+			return err
+		}
 	}
 	StampImageMeta(cfg, cfg.BaseImage, version) // record builder + definition so a later run can flag skew/age
 	// The image an older definition's build left is still tagged by ITS definition, so nothing else

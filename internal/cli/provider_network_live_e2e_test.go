@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,6 +29,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/networkstate"
+	"github.com/AndrewDryga/coop/internal/networkview"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/testutil/liveprovider"
 	"github.com/AndrewDryga/coop/internal/testutil/procharness"
@@ -95,6 +97,10 @@ func executeProviderNetworkLiveChild(target agents.Target, marker, attemptFile, 
 		return harnessFail("network_admission")
 	}
 	defer capture.Close()
+	brokerHosts, err := box.ProviderBrokerHosts(context.Background(), cfg, target.Provider)
+	if err != nil {
+		return harnessFail("credential_kind")
+	}
 	if capture == nil {
 		return harnessFail("network_admission")
 	}
@@ -190,7 +196,7 @@ func executeProviderNetworkLiveChild(target agents.Target, marker, attemptFile, 
 		return failed
 	}
 	// The receipts are the evidence: what the boxes reached has to be what the policy granted.
-	if detail, err := verifyProviderNetworkLiveReceipts(capture, ag.CredentialBroker().Upstream); err != nil {
+	if detail, err := verifyProviderNetworkLiveReceipts(capture, brokerHosts); err != nil {
 		failed := fail(liveprovider.ReasonPromptExit, "receipt", "network", 0)
 		failed.DetailCode = detail
 		return failed
@@ -244,8 +250,7 @@ func verifyProviderNetworkLiveSilence(capture *box.CapturedEgress) (string, erro
 		return "executions", err
 	}
 	for _, summary := range executions {
-		record, err := evidence.Execution(summary.ID)
-		if err != nil || record.Snapshot.PolicyFingerprint != capture.Fingerprint {
+		if summary.PolicyFingerprint != capture.Fingerprint {
 			continue
 		}
 		inspection, err := evidence.Inspect(summary.ID, time.Now(), true)
@@ -287,33 +292,44 @@ func runProviderNetworkLiveBox(cfg *config.Config, rt runtime.Runtime, capture *
 // verifyProviderNetworkLiveReceipts requires every observed destination of this capture's runs to
 // be one the frozen policy allows. A provider that quietly needed a host nobody granted would
 // otherwise pass on the strength of a retry succeeding somewhere else.
-func verifyProviderNetworkLiveReceipts(capture *box.CapturedEgress, brokerUpstream string) (string, error) {
+func verifyProviderNetworkLiveReceipts(capture *box.CapturedEgress, brokerHosts []string) (string, error) {
 	policy, err := capture.Store.LoadSnapshot(capture.Project, capture.Fingerprint)
 	if err != nil {
 		return "snapshot", err
 	}
-	names, err := providerNetworkLiveDestinations(capture)
+	connections, err := providerNetworkLiveDestinations(capture)
 	if err != nil {
 		return "inspect", err
 	}
-	if len(names) == 0 {
+	if len(connections) == 0 {
 		return "no_receipt", errors.New("no sealed receipt retained a reached destination for this capture")
 	}
-	for _, name := range names {
-		// A broker upstream is intentionally absent from the agent policy: only the
-		// gateway's session-bound route may reach it. Every other reached name must
-		// still be an ordinary frozen-policy grant.
-		if !policy.Domain(name, 443).Allowed && name != brokerUpstream {
-			return "ungranted_destination", errors.New("a filtered run reached " + name + ", which this policy never granted")
+	for _, c := range connections {
+		if !providerConnectionAllowed(policy, brokerHosts, c) {
+			return "ungranted_destination", errors.New("a filtered run reached a destination outside its policy and account routes")
 		}
 	}
 	return "", nil
 }
 
+// Broker hosts are account-specific and never stand in for a missing
+// agent grant. Check every flow, including repeated names on other ports.
+func providerConnectionAllowed(policy egress.Snapshot, brokerHosts []string, c networkview.Connection) bool {
+	peer, err := netip.ParseAddrPort(c.Peer)
+	if err != nil || c.Service != "" || c.Transport != "tls" {
+		return false
+	}
+	if c.NameSource == "broker" {
+		return c.RuleID == "" && peer.Port() == 443 && slices.Contains(brokerHosts, c.Name)
+	}
+	decision := policy.Domain(c.Name, int(peer.Port()))
+	return decision.Allowed && c.RuleID != "" && c.RuleID == decision.RuleID
+}
+
 // providerNetworkLiveDestinations is every host this capture's sealed runs actually reached. It
 // reads the LOCAL operator projection: this is the owner's own host, and a receipt that withheld
 // its destinations could not answer the question being asked here.
-func providerNetworkLiveDestinations(capture *box.CapturedEgress) ([]string, error) {
+func providerNetworkLiveDestinations(capture *box.CapturedEgress) ([]networkview.Connection, error) {
 	root, err := box.NetworkStatePath()
 	if err != nil {
 		return nil, err
@@ -327,26 +343,44 @@ func providerNetworkLiveDestinations(capture *box.CapturedEgress) ([]string, err
 	if err != nil {
 		return nil, err
 	}
-	var names []string
+	// The isolated child launches version, prompt, resume and MCP serially.
+	// The inventory itself is ordered by opaque execution ID.
+	slices.SortFunc(executions, func(a, b networkstate.ExecutionSummary) int {
+		return a.StartedAt.Compare(b.StartedAt)
+	})
+	var connections []networkview.Connection
+	sealed := 0
 	for _, summary := range executions {
-		record, err := evidence.Execution(summary.ID)
-		if err != nil || record.Snapshot.PolicyFingerprint != capture.Fingerprint || record.Receipt == nil {
+		if summary.PolicyFingerprint != capture.Fingerprint {
 			continue
 		}
+		if !summary.Final || summary.CleanupPending {
+			return nil, errors.New("unfinished live execution")
+		}
+		sealed++
 		inspection, err := evidence.Inspect(summary.ID, time.Now(), true)
 		if err != nil {
 			return nil, err
 		}
+		if loss := inspection.Observed.Loss; loss.DetailTruncated || loss.Unknown || loss.Records != 0 {
+			return nil, errors.New("incomplete live execution evidence")
+		}
+		reached := false
 		for _, connection := range inspection.Observed.Connections {
 			if connection.Name == "" || connection.State == "denied" || connection.State == "failed" {
 				continue
 			}
-			if !slices.Contains(names, connection.Name) {
-				names = append(names, connection.Name)
-			}
+			connections = append(connections, connection)
+			reached = reached || connection.State == "open" || connection.State == "closed"
+		}
+		if sealed > 1 && !reached {
+			return nil, errors.New("no reached destination for live prompt, resume or MCP")
 		}
 	}
-	return names, nil
+	if sealed != 4 {
+		return nil, errors.New("missing live execution receipts")
+	}
+	return connections, nil
 }
 
 func providerNetworkLiveExecutions(evidence *networkstate.Evidence) ([]networkstate.ExecutionSummary, error) {

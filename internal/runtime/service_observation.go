@@ -44,7 +44,10 @@ const serviceContainerFormat = `{"ID":{{json .Id}},"Labels":{{json .Config.Label
 // unless the same daemon still answers there once both calls are done.
 func (r Runtime) ObserveServiceContainer(ctx context.Context, labels map[string]string) (ServiceContainerObservation, bool, error) {
 	if r.kind() == runtimeAppleContainer {
-		return ServiceContainerObservation{}, false, errors.New("compose service observation is unsupported by Apple container")
+		if len(labels) == 0 {
+			return ServiceContainerObservation{}, false, errors.New("invalid Apple service ownership")
+		}
+		return r.observeApple(ctx, labels)
 	}
 	if ctx == nil || len(labels) == 0 || len(labels) > 8 {
 		return ServiceContainerObservation{}, false, errors.New("invalid Compose service observation")

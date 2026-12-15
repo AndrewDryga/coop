@@ -94,7 +94,7 @@ func TestAttachProjectSecretsUsesTheApprovedLinesAndAStableDecoy(t *testing.T) {
 	if got := run.secretOrigins(); !slices.Equal(got, []string{"api.github.com"}) {
 		t.Fatalf("origins = %q", got)
 	}
-	args, err := run.agentArgs(compositionArtifactOps{})
+	args, err := run.agentArgs(compositionArtifactOps{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +421,7 @@ func TestNativeProxySkipsComposeServices(t *testing.T) {
 		t.Fatalf("a missing file named services %q", got)
 	}
 	run := &nativeRun{services: composeServiceNames(compose)}
-	args, err := run.agentArgs(compositionArtifactOps{})
+	args, err := run.agentArgs(compositionArtifactOps{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,8 +2,8 @@
 name: acp-box-wait
 description: how an editor session stays connected while its project box cannot start, and why no turn runs meanwhile
 subsystem: acp
-sources: [internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/filtered_services.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/cli/acp_box_wait.go, internal/cli/acp_build_command.go, internal/cli/acp_cmd.go, internal/cli/acp_refresh.go, internal/cli/fork_acp.go, internal/acpproxy/proxy.go, internal/acpproxy/first_answer.go, internal/acpproxy/restarter.go, internal/acpproxy/holding_handoff.go, internal/acpproxy/holding_handoff_test.go, internal/acpctl/start_notice.go, internal/box/project_preparation.go, internal/box/run.go, internal/box/network_admission.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/authority_mounts.go, internal/cli/acp_serve.go, internal/cli/cli.go, internal/forkspace/execution.go, internal/forkspace/launch_wait.go, internal/forkctl/status.go, internal/cli/net_approve.go, internal/box/network_approval.go, internal/box/services.go, internal/cli/services_cmd.go]
-updated: 2026-12-13
+sources: [internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/filtered_services.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/cli/acp_box_wait.go, internal/cli/acp_build_command.go, internal/cli/acp_cmd.go, internal/cli/fork_cmd.go, internal/cli/acp_box_wait_test.go, internal/cli/acp_refresh.go, internal/cli/fork_acp.go, internal/acpproxy/proxy.go, internal/acpproxy/first_answer.go, internal/acpproxy/restarter.go, internal/acpproxy/holding_handoff.go, internal/acpproxy/holding_handoff_test.go, internal/acpctl/start_notice.go, internal/box/project_preparation.go, internal/box/run.go, internal/box/network_admission.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/authority_mounts.go, internal/cli/acp_serve.go, internal/cli/acp_serve_watch.go, internal/acpctl/control.go, internal/box/editor_box_wait_live_test.go, internal/cli/cli.go, internal/forkspace/execution.go, internal/forkspace/launch_wait.go, internal/forkctl/status.go, internal/cli/net_approve.go, internal/box/network_approval.go, internal/box/services.go, internal/cli/services_cmd.go]
+updated: 2026-12-14
 ---
 
 A filtered `coop acp` no longer exits when its project box cannot start. Admission runs with
@@ -38,6 +38,12 @@ at connect, and once fixed it asks to reconnect. Nothing else in the supervisor 
 `boxOpened` runs `readFixedProject`, which gives the serve router its ports and lists the services. The
 router has to exist from the start: measured with no router, each box of the session published the stable
 port itself, and the warm boxes lost that race with a Docker failure in the log.
+
+A repaired file alone cannot produce the port recovery notice. The watcher first needs a
+listening server in the box and a collision on its stable host port. The live editor test
+holds that port until the watcher reports the collision, releases it, checks the response
+from the temporary project, then prompts again. `Control.Notify` queues the notice until the
+next session update. The test and its child must select the same runtime for this check.
 
 The file's text reaches the thread only through `brokenFileReason`: `safeErrorText`, cut at 600
 characters, in a `CodeBlock`. yaml quotes unknown keys as written, so an edit can put a fence, a link or
@@ -133,7 +139,7 @@ when another service waits for it with `service_completed_successfully` or it sa
 standalone step waits behind the running box like any stopped service.
 So after an edit to the file a refill cannot join and waits behind the running box, and nothing recreates a service
 under it. A switch to that waiting box has no `OnOwnBoxesHoldLaunch`, since it was started parked, so `warmTaken` sees
-it has not started (`Child.Launched`, an open child's cidfile) and drains its neighbours itself, and either way the
+it has not started (`Child.Launched`, an open Docker child's cidfile or the Apple launch marker) and drains its neighbours itself, and either way the
 refill waits for the answer. Measured: 60 s parked behind the lead, then live 17 s after the switch, with the services
 recreated only once the other boxes had stopped. A filtered session still takes only `heedLaunchWait` for this.
 
@@ -226,7 +232,10 @@ too; open and offline sessions still end there, and their first box is still not
 
 The minute (`childAnswerWindow`) opens at `RunSpec.OnRuntimeLaunch`, the boundary the loop's provider
 watchdog arms at, and never before the child is asked. An inner child reports it by creating a file its
-supervisor named (`COOP_ACP_LAUNCHED`, `acpReportLaunch`, `Child.Launched`). Everything before it is host work
+supervisor named (`COOP_ACP_LAUNCHED`, `acpReportLaunch`, `Child.Launched`). Apple has no cidfile,
+so it needs this marker even for open sessions. It never identifies a VM for cleanup. Without
+the marker a silent adapter holds the editor for the full five-minute startup limit.
+Everything before it is host work
 a minute must not cut short: `LockServiceLaunch` has no limit of its own and a running box holds it for
 life, `up --no-start` pulls missing images, and `up -d --wait` waits for health. Measured first answers: about
 6 s in a plain project, 18 to 46 s after a move in a project with services, 48 to 76 s connecting in emisar.
@@ -283,6 +292,8 @@ to keep this rather than start the adapter with hooks off. It reaches a project 
 a file that no longer loads too, since nothing can read that request.
 
 ## Changelog
+- 2026-12-14 — Apple reports the runtime launch separately from the Docker cidfile.
+- 2026-12-14 — checked the stable port and queued recovery notice on Apple Container and Docker.
 - 2026-12-13 — a session waits on `*box.ServiceFilesMissing` and names each service and file; the wait
   ends at the periodic recheck, since no stamp covers a bind source.
 - 2026-12-11 — `AddsOnly` became `BeyondOffer`: it compares every saved approval field, so a `box.secrets`,

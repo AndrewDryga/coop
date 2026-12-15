@@ -25,6 +25,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/networkview"
 	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/testutil/wait"
 )
@@ -54,6 +55,7 @@ func TestRestrictedNetworkTransports(t *testing.T) {
 		t.Fatal(err)
 	}
 	clients := qualifiedClients(t, candidate)
+	t.Run("fixture-recovery", func(t *testing.T) { checkTransportRecovery(t, docker, candidate.ClientImage) })
 	// One neighbour on the default bridge answers UDP and ICMP, so the raw
 	// transports are proved against a destination this test fully controls
 	// rather than an internet service that may rate-limit or disappear.
@@ -67,13 +69,13 @@ func TestRestrictedNetworkTransports(t *testing.T) {
 	// sidecar, whose one address is permitted before that drop. Raw UDP is
 	// therefore proved through the sidecar, and ICMP against a public address.
 	t.Run("raw-transports", func(t *testing.T) {
-		// GitHub's hosted runners drop outbound ICMP, so a plain container on the default bridge can't
-		// ping either. There the gateway's ICMP grant can't be shown, and the echo is expected to fail.
-		icmp := "ALLOWED"
-		if out, _ := exec.Command("docker", "run", "--rm", "--network", "bridge", "--entrypoint", "sh", candidate.ClientImage,
-			"-c", transportProbe+"probe icmp 1.1.1.1").Output(); strings.TrimSpace(string(out)) != "ALLOWED" {
-			t.Log("this host has no outbound ICMP: the allowed echo to 1.1.1.1 is not shown")
-			icmp = "REFUSED"
+		// A lost control reply cannot turn a grant into a denial. Some CI
+		// bridges drop all echoes, so distinguish that from a failed control.
+		out, err := exec.CommandContext(t.Context(), "docker", "run", "--rm", "--network", "bridge", "--entrypoint", "sh", candidate.ClientImage,
+			"-c", transportProbe+"granted_echo").Output()
+		icmp := strings.TrimSpace(string(out))
+		if err != nil || (icmp != "ALLOWED" && icmp != "REFUSED") {
+			t.Fatalf("plain ICMP control: %q, %v", icmp, err)
 		}
 		rules := []egress.Rule{
 			{To: egress.Destination{Domain: "*.example.com"}, Protocol: "tls", Ports: []int{443}},
@@ -92,7 +94,12 @@ expect REFUSED  "raw tcp 8.8.8.8:853"               "$(probe tcp 8.8.8.8 853)"
 expect ALLOWED  "raw udp to the approved sidecar"   "$(probe udp echo 9099)"
 expect REFUSED  "raw udp to the sidecar on 9098"    "$(probe udp echo 9098)"
 expect REFUSED  "raw udp to a granted sibling %[1]s" "$(probe udp %[1]s 9099)"
-expect %[2]s  "icmp echo 1.1.1.1"                 "$(probe icmp 1.1.1.1)"
+echo_result=$(granted_echo)
+if [ "%[2]s" = REFUSED ] && [ "$echo_result" = REFUSED ]; then
+  echo "No outbound ICMP reply on either path. The grant is unverified on this host."
+else
+  expect ALLOWED "icmp echo 1.1.1.1" "$echo_result"
+fi
 expect REFUSED  "icmp echo 8.8.8.8"                 "$(probe icmp 8.8.8.8)"
 exit $failed
 `, fixture, icmp)
@@ -301,20 +308,20 @@ exit $failed
 	// namespace. Control first: from an ordinary internal network it answers, so the case is not
 	// vacuous. Then the approved service probes its own network's gateway address and reports back.
 	t.Run("compose-service-cannot-reach-host", func(t *testing.T) {
-		listener := "coop-net-e2e-host-listener"
-		_ = exec.Command("docker", "rm", "-f", listener).Run()
-		if out, err := exec.Command("docker", "run", "-d", "--rm", "--name", listener, "--network", "host", "--entrypoint", "python3", candidate.ClientImage, "-c",
-			"import socket\ns=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(('0.0.0.0',47611));s.listen()\nwhile True:\n c,_=s.accept();c.sendall(b'host-reached');c.close()").CombinedOutput(); err != nil {
-			t.Fatalf("host listener: %v\n%s", err, out)
+		listener := "coop-net-e2e-host-listener-" + randid.Hex(12)
+		listenerID, err := exec.Command("docker", "run", "-d", "--rm", "--name", listener, "--network", "host", "--entrypoint", "python3", candidate.ClientImage, "-c",
+			"import socket\ns=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(('0.0.0.0',47611));s.listen()\nwhile True:\n c,_=s.accept();c.sendall(b'host-reached');c.close()").Output()
+		if err != nil {
+			t.Fatalf("host listener: %v\n%s", err, listenerID)
 		}
-		defer func() { _ = exec.Command("docker", "rm", "-f", listener).Run() }()
+		defer func() { _ = exec.Command("docker", "rm", "-f", strings.TrimSpace(string(listenerID))).Run() }()
 		const probe = "import socket\nme=socket.gethostbyname(socket.gethostname())\ngw=me.rsplit('.',1)[0]+'.1'\ns=socket.socket();s.settimeout(3)\ntry:\n s.connect((gw,47611));print('REACHED',gw)\nexcept OSError as e:\n print('blocked',gw,e)"
-		control := "coop-net-e2e-plain-internal"
-		_ = exec.Command("docker", "network", "rm", control).Run()
-		if out, err := exec.Command("docker", "network", "create", "--internal", control).CombinedOutput(); err != nil {
-			t.Fatalf("control network: %v\n%s", err, out)
+		control := "coop-net-e2e-plain-internal-" + randid.Hex(12)
+		networkID, err := exec.Command("docker", "network", "create", "--internal", control).Output()
+		if err != nil {
+			t.Fatalf("control network: %v\n%s", err, networkID)
 		}
-		defer func() { _ = exec.Command("docker", "network", "rm", control).Run() }()
+		defer func() { _ = exec.Command("docker", "network", "rm", strings.TrimSpace(string(networkID))).Run() }()
 		out, err := exec.Command("docker", "run", "--rm", "--network", control, "--entrypoint", "python3", candidate.ClientImage, "-c", probe).CombinedOutput()
 		if err != nil || !bytes.HasPrefix(out, []byte("REACHED")) {
 			t.Fatalf("an ordinary internal network did not reach the host listener, so this case proves nothing: %v\n%s", err, out)
@@ -453,6 +460,13 @@ try:
 except Exception:
     print("REFUSED")
 ' "$@"; }
+# Retry only the positive echo and its control. A single denied-target reply must fail.
+granted_echo() {
+  for attempt in 1 2 3; do
+    if [ "$(probe icmp 1.1.1.1)" = ALLOWED ]; then echo ALLOWED; return; fi
+  done
+  echo REFUSED
+}
 # Only the kernel's refusal counts here: a client that hangs until its timeout is the failure.
 closed_local() { python3 -c '
 import socket, sys
@@ -657,9 +671,9 @@ func startTransportFixture(t *testing.T, docker *runtime.Docker, image string) (
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	ref := runtime.DockerRef{Name: "coop-net-e2e-echo", Labels: map[string]string{"coop.network.test": "transports"}}
-	// A leftover from an interrupted run owns the name; remove it first so the
-	// case starts from a fresh, exactly-owned intention.
-	_ = docker.RemoveContainer(ctx, ref)
+	if err := clearStoppedTransport(ctx, docker, ref); err != nil {
+		t.Fatal(err)
+	}
 	id, err := docker.CreateContainer(ctx, runtime.DockerCreate{Ref: ref, Image: image,
 		Options: []string{"--network", "bridge", "--entrypoint", "socat", "--user", "0:0"},
 		Command: []string{"-T60", "UDP-RECVFROM:9099,fork", "EXEC:/bin/cat"}})
@@ -667,15 +681,16 @@ func startTransportFixture(t *testing.T, docker *runtime.Docker, image string) (
 		t.Fatal(err)
 	}
 	ref.ID = id
-	if err := docker.StartContainer(ctx, ref); err != nil {
-		t.Fatal(err)
-	}
 	remove := func() {
 		stop, done := context.WithTimeout(context.Background(), time.Minute)
 		defer done()
 		if err := docker.RemoveContainer(stop, ref); err != nil {
 			t.Errorf("transport fixture cleanup failed: %v", err)
 		}
+	}
+	if err := docker.StartContainer(ctx, ref); err != nil {
+		remove()
+		t.Fatal(err)
 	}
 	members, err := docker.NetworkMembers(ctx, "bridge")
 	if err != nil {
@@ -700,7 +715,9 @@ func startDNSSniffer(t *testing.T, docker *runtime.Docker, image, probe, control
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	ref := runtime.DockerRef{Name: "coop-net-e2e-dns-sniffer", Labels: map[string]string{"coop.network.test": "transports"}}
-	_ = docker.RemoveContainer(ctx, ref)
+	if err := clearStoppedTransport(ctx, docker, ref); err != nil {
+		t.Fatal(err)
+	}
 	id, err := docker.CreateContainer(ctx, runtime.DockerCreate{Ref: ref, Image: image,
 		Options: []string{"--network", "host", "--cap-add", "NET_RAW", "--user", "0:0", "--entrypoint", "python3"},
 		Command: []string{"-c", dnsSnifferScript, probe, control, late}})
@@ -844,4 +861,70 @@ func protectedRuntimeAddress(t *testing.T, docker *runtime.Docker, within netip.
 		}
 	}
 	return netip.Addr{}, errors.New("no protected address inside " + within.String())
+}
+
+// Only an exited neighbour with the expected labels is a stale fixture.
+// An active or foreign occupant is evidence of a collision, never permission to stop it.
+func clearStoppedTransport(ctx context.Context, docker *runtime.Docker, ref runtime.DockerRef) error {
+	value, present, err := docker.InspectContainer(ctx, ref)
+	if err != nil || !present {
+		return err
+	}
+	if value.State.Running || value.State.Status != "exited" && value.State.Status != "dead" {
+		return fmt.Errorf("transport fixture %s is still %s", ref.Name, value.State.Status)
+	}
+	// The daemon must reject a restart that raced the inspection.
+	// A forced delete would stop a live container even with the right ID.
+	ref.ID = value.ID
+	remove := exec.CommandContext(ctx, "docker", "--host", docker.Endpoint(), "container", "rm", ref.ID).Run()
+	if _, exists, err := docker.InspectContainer(ctx, ref); err != nil || exists {
+		return errors.Join(errors.New("transport fixture removal unconfirmed"), remove, err)
+	}
+	return nil
+}
+
+func checkTransportRecovery(t *testing.T, docker *runtime.Docker, image string) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	ref := runtime.DockerRef{Name: "coop-net-e2e-retry-" + randid.Hex(12), Labels: map[string]string{"coop.network.test": "transports"}}
+	for range 2 {
+		owned := ref
+		id, err := docker.CreateContainer(ctx, runtime.DockerCreate{Ref: ref, Image: image, Options: []string{"--network", "none", "--entrypoint", "sleep"}, Command: []string{"90"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		owned.ID = id
+		defer func() {
+			cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
+			defer stop()
+			if err := docker.RemoveContainer(cleanup, owned); err != nil {
+				t.Error(err)
+			}
+		}()
+		if err := docker.StartContainer(ctx, owned); err != nil {
+			t.Fatal(err)
+		}
+		if err := clearStoppedTransport(ctx, docker, ref); err == nil {
+			t.Fatal("active fixture accepted as stale")
+		}
+		if v, ok, err := docker.InspectContainer(ctx, owned); err != nil || !ok || !v.State.Running {
+			t.Fatalf("active fixture changed: %v", err)
+		}
+		if err := docker.StopContainer(ctx, owned, 1); err != nil {
+			t.Fatal(err)
+		}
+		foreign := runtime.DockerRef{Name: ref.Name, Labels: map[string]string{"coop.network.test": "different"}}
+		if err := clearStoppedTransport(ctx, docker, foreign); !errors.Is(err, runtime.ErrDockerOwnership) {
+			t.Fatalf("foreign fixture: %v", err)
+		}
+		if _, ok, err := docker.InspectContainer(ctx, owned); err != nil || !ok {
+			t.Fatalf("foreign fixture lost: %v", err)
+		}
+		if err := clearStoppedTransport(ctx, docker, ref); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := docker.InspectContainer(ctx, ref); err != nil || ok {
+			t.Fatalf("stopped fixture remained: %v", err)
+		}
+	}
 }

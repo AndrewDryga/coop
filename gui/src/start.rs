@@ -1,7 +1,7 @@
 //! `coop up`'s approvals for the side panel of the Boxes page.
 //!
 //! coop prints the questions a start would ask at a terminal as JSON with `coop up --json`, with a
-//! digest of everything a yes saves or the start attaches: the Compose file, the Docker daemon and
+//! digest of everything a yes saves or the start attaches: the Compose file, the runtime and
 //! volumes, the image IDs and the secret files. `coop up --digest <digest> --yes` then starts with
 //! the person's answers, only while the review still has that digest. So the panel asks coop's own
 //! questions in its words, and a start whose services changed after they were shown is refused. A
@@ -48,7 +48,7 @@ struct State {
 }
 
 /// coop up's questions at a terminal, in its words.
-pub const VOLUMES_QUESTION: &str = "Allow these Docker volumes?";
+pub const VOLUMES_QUESTION: &str = "Allow these volumes?";
 pub const FILES_QUESTION: &str = "Allow services to read these files?";
 pub const READING: &str = "Reading what the services need…";
 const STARTING: &str = "Starting services…";
@@ -138,7 +138,7 @@ impl Session {
             let question = asked[state.answers.len()];
             state.answers.push(yes);
             if question == VOLUMES_QUESTION && !yes {
-                state.after = vec!["Services were not started: the Docker volumes were not approved.".into()];
+                state.after = vec!["Services were not started: the volumes were not approved.".into()];
                 state.done = Some(false);
                 return;
             }
@@ -332,10 +332,12 @@ fn parts(doc: &Value) -> Vec<Part> {
             }
         }
         if let Some(daemon) = doc.get("daemon").filter(|d| d.is_object()) {
-            rows.push(row(' ', 0, format!("Docker daemon: {} ({})", text(daemon, "id"), text(daemon, "endpoint"))));
+            let (id, endpoint) = (text(daemon, "id"), text(daemon, "endpoint"));
+            let runtime = if endpoint.is_empty() { format!("Apple Container: {id}") } else { format!("Docker daemon: {id} ({endpoint})") };
+            rows.push(row(' ', 0, runtime));
         }
         rows.push(row('!', 0, "These services can read or change data outside this project; read/write access can delete it.".into()));
-        parts.push(Part { title: "Docker volumes outside this project".into(), legend: String::new(), rows });
+        parts.push(Part { title: "Volumes outside this project".into(), legend: String::new(), rows });
     }
     let files = list(doc, "secret_files");
     if !files.is_empty() {
@@ -408,7 +410,7 @@ fn failure(stdout: &str, stderr: &str) -> Vec<String> {
 fn simulated_after(doc: &Value, files: bool) -> Vec<String> {
     let mut after = vec!["Services ready: postgres, api".to_string(), "http://localhost:43517 → api port 8080".to_string()];
     if flag(doc, "ask_volumes") {
-        after.push("Docker-volume access approved".into());
+        after.push("Volume access approved".into());
     }
     if files {
         after.push("Secret-file access approved".into());
@@ -466,6 +468,16 @@ mod tests {
     }
 
     #[test]
+    fn an_apple_volume_review_names_the_runtime_without_a_docker_endpoint() {
+        let mut doc = review_doc();
+        doc["daemon"]["endpoint"] = json!("");
+        let review = parts(&doc);
+        assert!(review[0].rows.iter().any(|row| row.text == "Apple Container: fixture-daemon"));
+        assert!(!review[0].title.contains("Docker"));
+        assert_eq!(questions(&doc)[0], VOLUMES_QUESTION);
+    }
+
+    #[test]
     fn the_volumes_and_files_are_asked_in_order_and_the_start_carries_the_answers() {
         let dir = scratch("order");
         let says = "'⚠ Secret files stay hidden from services' '  tls.key' 'Starting services from .agent/compose.yml' '[Compose output]' '✓ Services ready: db' '    http://localhost:43517 → db port 5432' >&2";
@@ -475,7 +487,7 @@ mod tests {
         assert_eq!(review.question.as_deref(), Some(VOLUMES_QUESTION));
         assert!(review.asks, "the panel shows each question, the first too");
         let titles: Vec<&str> = review.parts.iter().map(|p| p.title.as_str()).collect();
-        assert_eq!(titles, ["Docker volumes outside this project", "Secret files", "Exact local service images"]);
+        assert_eq!(titles, ["Volumes outside this project", "Secret files", "Exact local service images"]);
         assert!(review.parts[0].rows.iter().any(|r| r.text == "used by db → /data"));
         session.answer(true);
         assert_eq!(session.review().question.as_deref(), Some(FILES_QUESTION));

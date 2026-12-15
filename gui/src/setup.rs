@@ -203,6 +203,7 @@ pub struct Check {
     /// Whether the next run builds the project's box image first, which can take many minutes.
     /// `None` while the runtime is not ready.
     pub rebuild: Option<bool>,
+    pub network_ready: Option<bool>,
 }
 
 fn strings(v: &Value) -> Vec<String> {
@@ -307,9 +308,8 @@ pub fn parse_check(v: &Value) -> Option<Check> {
     Some(Check {
         git_installed: v["git"]["installed"].as_bool().unwrap_or(false),
         runtime: match state {
-            // Apple's container runs commands and cannot run an agent: the broker that keeps an
-            // account's credentials outside the box needs Docker.
-            "ready" if v["runtime"]["name"].as_str() == Some("container") => Runtime::Missing,
+            // Older CLIs can run commands on Apple Container without an agent broker.
+            "ready" if v["runtime"]["name"].as_str() == Some("container") && v["runtime"]["filters"] != true => Runtime::Missing,
             "ready" => Runtime::Ready,
             "stopped" => Runtime::Stopped,
             _ => Runtime::Missing,
@@ -320,6 +320,7 @@ pub fn parse_check(v: &Value) -> Option<Check> {
         prepare: strings(&v["image"]["prepare"]),
         image_built: v["image"]["built"].as_bool(),
         rebuild: v["image"]["rebuild"].as_bool(),
+        network_ready: v["image"]["network_ready"].as_bool(),
     })
 }
 
@@ -379,20 +380,6 @@ pub fn plan(dir: &str, choices: &Choices) -> Result<Plan, String> {
 }
 
 /// Whether Git, the container runtime and the image are ready.
-/// Whether Docker holds an image of the agents' programs, which a sign-in and a filtered run
-/// start from. `None` when Docker could not be asked.
-pub fn clients_image_built() -> Option<bool> {
-    let out = std::process::Command::new(crate::live::find("docker"))
-        .args(["image", "ls", "-q", "coop-clients"])
-        .env("PATH", crate::live::child_path())
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    Some(!out.stdout.iter().all(u8::is_ascii_whitespace))
-}
-
 pub fn check(dir: &str) -> Result<Check, String> {
     let (v, _) = init_json(dir, &["--check".to_string(), "--json".into()])?;
     parse_check(&v).ok_or_else(|| "coop printed a check this app cannot read. Update the app.".to_string())
@@ -872,9 +859,20 @@ mod tests {
         assert_eq!((check.runtime, check.git_installed, check.image_built), (Runtime::Stopped, true, None));
         assert_eq!(check.prepare, ["coop", "net", "setup"]);
         assert!(parse_check(&json!({"error": {}})).is_none());
-        // Apple's container is running, and an agent still cannot run there.
-        let apple = parse_check(&json!({"git": {"installed": true}, "runtime": {"name": "container", "state": "ready"}, "image": {}})).unwrap();
+        // Require an explicit agent-capable CLI on Apple Container.
+        let apple =
+            parse_check(&json!({"git": {"installed": true}, "runtime": {"name": "container", "state": "ready"}, "image": {}})).unwrap();
         assert_eq!(apple.runtime, Runtime::Missing);
+        let current =
+            parse_check(&json!({"runtime": {"name": "container", "state": "ready", "filters": true}, "image": {"rebuild": false}}))
+                .unwrap();
+        assert_eq!(current.runtime, Runtime::Ready);
+        assert_eq!(current.network_ready, None);
+        let base_only = parse_check(
+            &json!({"runtime":{"name":"container","state":"ready","filters":true},"image":{"rebuild":false,"network_ready":false}}),
+        )
+        .unwrap();
+        assert_eq!(base_only.network_ready, Some(false));
         let ready = parse_check(&json!({"runtime": {"name": "docker", "state": "ready"}, "image": {"rebuild": true}})).unwrap();
         assert_eq!((ready.rebuild, check.rebuild), (Some(true), None));
     }

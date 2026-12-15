@@ -204,21 +204,6 @@ func allowedTraffic(counters *networkview.Counters) string {
 		networkreport.ConnectionCount(counters.Connections), networkreport.ByteCount(counters.SentBytes), networkreport.ByteCount(counters.ReceivedBytes))
 }
 
-// report folds this execution's retained evidence into the run's summary. Call
-// it after cleanup sealed the receipt: until then the snapshot is still being
-// amended, so an earlier read would report a history nobody kept.
-func (f *filteredExecution) report() NetworkReport {
-	if f == nil || f.record.ID == "" {
-		return NetworkReport{}
-	}
-	snapshot := f.record.Snapshot
-	if f.record.Receipt != nil {
-		snapshot = f.record.Receipt.Snapshot
-	}
-	return networkRunReport(f.record.ID, snapshot)
-}
-
-// started reports whether the daemon ever ran this execution's workload.
 func (f *filteredExecution) started() bool {
 	if f == nil {
 		return false
@@ -228,27 +213,35 @@ func (f *filteredExecution) started() bool {
 	return f.mainStarted
 }
 
-// printRun writes the sealed run on stderr, where coop's own voice lives — never
-// on stdout, which may be carrying provider output. It is the SAME projection
-// `coop net inspect` prints, fed from the record this supervisor already holds,
-// in its inline form: `Networking stats:` rather than a run id the reader never
-// chose. A record that cannot be projected is reported as that, not as a run
-// with no traffic.
-func (f *filteredExecution) printRun() {
-	if f == nil || f.record.ID == "" {
+// All callers receive the retained evidence after cleanup. Only an
+// interactive run that reached its workload prints the same projection as
+// coop net inspect. The stop sentence requires confirmed removal.
+func (s *launchSections) networkResult(record networkstate.Execution, policy egress.Snapshot, deliver func(NetworkReport), started bool, stopped string) {
+	if record.ID == "" {
 		return
 	}
-	inspection, err := networkstate.InspectExecution(f.record, time.Now(), true)
+	if deliver != nil {
+		snapshot := record.Snapshot
+		if record.Receipt != nil {
+			snapshot = record.Receipt.Snapshot
+		}
+		deliver(networkRunReport(record.ID, snapshot))
+	}
+	if !s.interactive || !started {
+		return
+	}
+	s.stopped(stopped)
+	inspection, err := networkstate.InspectExecution(record, time.Now(), true)
 	if err != nil {
-		ui.Warn("network run %s: %v — 'coop net inspect %s' reads the record", networkreport.ShortID(f.record.ID), err, networkreport.ShortID(f.record.ID))
+		ui.Warn("network run %s: %v — 'coop net inspect %s' reads the record", networkreport.ShortID(record.ID), err, networkreport.ShortID(record.ID))
 		return
 	}
 	// The supervisor ran this policy, so its raw rows are named from it, as `coop net inspect` names
 	// them from the stored copy.
-	inspection.AddressRules = networkstate.AddressRules(f.policy)
+	inspection.AddressRules = networkstate.AddressRules(policy)
 	// One blank line separates the stop sentence from the stats block.
 	fmt.Fprintln(os.Stderr)
-	networkreport.WriteRun(os.Stderr, ui.For(os.Stderr), networkreport.View{ID: f.record.ID, Inline: true}, inspection)
+	networkreport.WriteRun(os.Stderr, ui.For(os.Stderr), networkreport.View{ID: record.ID, Inline: true}, inspection)
 }
 
 // networkInstructionNote is the Network section every agent in a filtered box

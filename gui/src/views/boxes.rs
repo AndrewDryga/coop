@@ -42,6 +42,7 @@ const ROW_SPARK: usize = 40;
 fn totals<'a>(first: &'a BoxStat, rest: impl Iterator<Item = &'a BoxStat>) -> BoxStat {
     let mut sum = first.without_history();
     let group: Vec<_> = std::iter::once(first).chain(rest).collect();
+    sum.stats_missing = group.iter().any(|b| b.stats_missing);
     sum.cpu = group.iter().map(|b| b.cpu).sum();
     sum.mem = group.iter().map(|b| b.mem).sum();
     sum.mem_limit = if group.iter().any(|b| b.mem_limit == 0) { 0 } else { group.iter().map(|b| b.mem_limit).sum() };
@@ -71,15 +72,17 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
     let busy = b.cpu > 150.0;
     let hue = if busy { theme::amber() } else { theme::success() };
     let mem_frac = if b.mem_limit > 0 { b.mem as f32 / b.mem_limit as f32 } else { 0.0 };
+    let figure = |value: String| if b.stats_missing { "—".to_string() } else { value };
     let rate = |v: f32| {
-        num(fmt_rate(v as f64)).w(px(78.)).flex_none().text_align(gpui::TextAlign::Right).text_color(if v > 1.0 {
+        num(figure(fmt_rate(v as f64))).w(px(78.)).flex_none().text_align(gpui::TextAlign::Right).text_color(if v > 1.0 {
             theme::body()
         } else {
             theme::muted()
         })
     };
-    let on = !matches!(place, Place::Total(_) | Place::SubTotal(_)) && (shell.tail.as_ref().is_some_and(|t| t.container == b.container) || shell.shows_log_of(&b.container));
-    let (container, role) = (b.container.clone(), b.role.clone());
+    let on = !matches!(place, Place::Total(_) | Place::SubTotal(_))
+        && (shell.tail.as_ref().is_some_and(|t| t.container == b.container) || shell.shows_log_of(&b.container));
+    let (container, role, cli) = (b.container.clone(), b.role.clone(), b.runtime_cli.clone());
     let total = matches!(place, Place::Total(_) | Place::SubTotal(_));
     let nested = matches!(place, Place::Part | Place::SubTotal(_) | Place::SubPart);
     let part = matches!(place, Place::Part | Place::SubPart);
@@ -105,7 +108,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                 }
                 cx.notify();
             } else {
-                this.open_log(&container, &role, cx)
+                this.open_log(&container, &role, &cli, cx)
             }
         }))
         // What it is, in a person's words; then the container's own name, for the terminal.
@@ -230,7 +233,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                 .items_center()
                 .gap(px(10.))
                 .child(div().w(px(cols.graph)).h(px(22.)).child(charts::sparkline(b.cpu_hist.tail(ROW_SPARK), hue).size_full()))
-                .child(num(format!("{:.0}%", b.cpu)).flex_1().text_align(gpui::TextAlign::Right).text_color(if busy {
+                .child(num(figure(format!("{:.0}%", b.cpu))).flex_1().text_align(gpui::TextAlign::Right).text_color(if busy {
                     theme::amber()
                 } else {
                     theme::body()
@@ -244,11 +247,11 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                 .items_center()
                 .gap(px(10.))
                 .child(meter(mem_frac, theme::body()).w(px(cols.meter)).flex_none())
-                .child(num(fmt_bytes(b.mem as f64)).text_color(theme::body())),
+                .child(num(figure(fmt_bytes(b.mem as f64))).text_color(theme::body())),
         )
         .child(rate(b.rx_rate))
         .child(rate(b.tx_rate))
-        .child(num(b.pids.to_string()).w(px(44.)).flex_none().text_align(gpui::TextAlign::Right).text_color(theme::muted()))
+        .child(num(figure(b.pids.to_string())).w(px(44.)).flex_none().text_align(gpui::TextAlign::Right).text_color(theme::muted()))
         // A box's own row can stop it. The first press offers Stop and Kill; one of them does it.
         .child({
             let top = matches!(place, Place::Alone | Place::Total(_) | Place::SubTotal(_)) && !b.is_service() && !b.internal;
@@ -494,6 +497,8 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         let shell = cx.entity();
         cx.defer(move |cx| shell.update(cx, |this, cx| this.shut_run_menu(cx)));
     }
+    let incomplete = boxes.iter().any(|b| b.stats_missing);
+    let total = |value: String| if incomplete { "—".to_string() } else { value };
     // An empty sum of floats is negative zero, which prints as -0.
     let cpu: f32 = boxes.iter().map(|b| b.cpu).sum::<f32>() + 0.0;
     let mem: u64 = boxes.iter().map(|b| b.mem).sum();
@@ -528,16 +533,16 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .child(stat_tile(
             "gauge",
             "CPU",
-            format!("{cpu:.0}%"),
+            total(format!("{cpu:.0}%")),
             "100% is one core".to_string(),
             charts::sparkline(cpu_hist, theme::success()).size_full(),
         ))
-        .child(stat_tile("layers", "Memory", fmt_bytes(mem as f64), "resident, all containers".to_string(), div()))
+        .child(stat_tile("layers", "Memory", total(fmt_bytes(mem as f64)), "resident, all containers".to_string(), div()))
         .child(stat_tile(
             "network",
             "Container traffic",
-            fmt_rate((rx + tx) as f64),
-            format!("{} in · {} out", fmt_rate(rx as f64), fmt_rate(tx as f64)),
+            total(fmt_rate((rx + tx) as f64)),
+            if incomplete { "Some readings unavailable".into() } else { format!("{} in · {} out", fmt_rate(rx as f64), fmt_rate(tx as f64)) },
             charts::sparkline(net_hist, theme::cyan()).size_full(),
         ));
 
@@ -569,13 +574,18 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         let stop = members.iter().find(|b| b.is_service() && !b.dir.is_empty()).map(|b| b.dir.clone());
         let start = w.project(g).filter(|p| stop.is_none() && (p.compose || p.auto_services));
         let with: Vec<&BoxStat> = attached.iter().filter(|h| members.iter().any(|b| b.exec == h.exec)).copied().collect();
-        let memory: u64 = members.iter().chain(with.iter()).map(|b| b.mem).sum();
+        let group = members.iter().chain(with.iter());
+        let memory = if group.clone().any(|b| b.stats_missing) {
+            "—".to_string()
+        } else {
+            fmt_bytes(group.map(|b| b.mem).sum::<u64>() as f64)
+        };
         let count = members.len() + with.len();
         let name = g.to_string();
         let mut header =
             group_row().child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(name.clone()));
         if count != 0 {
-            let summary = format!("{count} {} · {}", if count == 1 { "container" } else { "containers" }, fmt_bytes(memory as f64));
+            let summary = format!("{count} {} · {}", if count == 1 { "container" } else { "containers" }, memory);
             header = header.child(num(summary).text_size(px(12.5)).text_color(theme::muted()));
         }
         if let Some(p) = start {
@@ -678,7 +688,11 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 }))
                 .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(theme::body()).child("coop's own helpers"))
                 .child(
-                    num(format!("{} containers · {} · {load:.0}% CPU", helpers.len(), fmt_bytes(memory as f64)))
+                    num(if helpers.iter().any(|b| b.stats_missing) {
+                        format!("{} containers · Some readings unavailable", helpers.len())
+                    } else {
+                        format!("{} containers · {} · {load:.0}% CPU", helpers.len(), fmt_bytes(memory as f64))
+                    })
                         .text_size(px(12.5))
                         .text_color(theme::muted()),
                 )

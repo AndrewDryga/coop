@@ -1859,8 +1859,8 @@ Usage:
 
   Starts the services in .agent/compose.yml, or the file set as box.compose in
   .agent/project.yaml, and waits until they are ready. Agents reach each
-  service by its Compose name. Running it again is safe. Requires Docker with
-  Compose support.
+  service by its Compose name. Running it again is safe.
+  Requires Apple Container or Docker with Compose support.
 
   First, for each uses: entry with start: auto whose dev server is not
   running, it runs coop up --serve in that project's checkout and waits for
@@ -2265,7 +2265,7 @@ Usage: coop net setup
 
   Coop does this automatically when a filtered run needs it.
   Run it yourself to check or prepare the host ahead of time.
-  Requires Docker to be running.
+  Start Apple Container or Docker first.
 
 ==============================================================================
 

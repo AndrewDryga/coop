@@ -142,13 +142,17 @@ func lockedClientParts(closure agents.ClientClosure) baseImageParts {
 	for _, client := range closure.Clients {
 		fmt.Fprintf(&checks, " %s", client.Launcher())
 	}
+	// npm treats architecture-specific binaries as optional. Verify them
+	// in the install layer so a partial download cannot poison the cache.
+	var installed strings.Builder
+	installed.WriteString(install)
 	for _, client := range closure.Clients {
-		fmt.Fprintf(&checks, " \\\n && test -f %s && test -x %s", client.Exec[0], client.Exec[0])
+		fmt.Fprintf(&installed, " \\\n && test -f %s && test -x %s", client.Exec[0], client.Exec[0])
 		for _, arg := range client.Exec[1:] {
-			fmt.Fprintf(&checks, " \\\n && test -f %s && test -r %s", arg, arg)
+			fmt.Fprintf(&installed, " \\\n && test -f %s && test -r %s", arg, arg)
 		}
 		for _, executable := range client.RequiredExecutables {
-			fmt.Fprintf(&checks, " \\\n && test -f %s && test -x %s", executable.Path, executable.Path)
+			fmt.Fprintf(&installed, " \\\n && test -f %s && test -x %s", executable.Path, executable.Path)
 		}
 	}
 	checks.WriteString("\nRUN chmod -R a-w /opt/coop/clients\n")
@@ -165,7 +169,7 @@ func lockedClientParts(closure agents.ClientClosure) baseImageParts {
 	closure.Files["supervisor/main.go"] = supervisorSource
 	return baseImageParts{
 		files:       "COPY package.json package-lock.json global.npmrc /opt/coop/clients/",
-		install:     install,
+		install:     installed.String(),
 		browserDeps: "/usr/local/bin/node /opt/coop/clients/node_modules/playwright/cli.js install-deps chromium",
 		scripts:     checks.String(),
 	}

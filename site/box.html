@@ -693,8 +693,9 @@ within seconds. An editor session&#39;s box is removed when the process that run
 the services of a loop killed between tasks. Once a day, co:op does the same in every checkout,
 such as a fork removed while its loop ran. That cleanup never removes the services of a session
 that is still running, or a run&#39;s services while one of its containers runs.</p>
-<p>Services need Docker Engine 26 or later, and a filtered box starts them only on Docker Engine 28
-or later. Docker mounts each project folder that a service binds through a volume bound to the
+<p><a href="networking.html#apple-container">Apple Container</a> runs project services in their own VMs.
+On Docker, services need Engine 26 or later, and filtered services need Engine 28 or later.
+Docker mounts each project folder that a service binds through a volume bound to the
 checkout, and checks the path every time it starts the container, so a folder replaced by a link
 that leads out of the checkout fails to mount. Boxes in one checkout and <code>coop up</code> don&#39;t wait for
 each other to start services: a start waits only for another start of the same stack. Where
@@ -1145,7 +1146,7 @@ it: they follow the link to another of the session&#39;s boxes from their next r
 session&#39;s other boxes start and wait without serving, and a session never takes the address
 from a box that <code>coop up --serve</code> runs. A box started while no session box served has
 instructions that say the dev server isn&#39;t running, but it reaches the dev server once it does.</li>
-<li>It needs Docker Engine 28 or later. Otherwise the box&#39;s instructions say that it can&#39;t reach the
+<li>On Docker this needs Engine 28 or later. On older engines the box says that it can&#39;t reach the
 dev server. A dev server that an older co:op started reaches the other boxes after one restart;
 until then their instructions say that they can&#39;t reach it, and the launch names the restart.</li>
 </ul>
@@ -1342,7 +1343,7 @@ whether to restart it. Without a terminal, it prints the command that does:
 <code>coop down --with-deps &amp;&amp; coop up</code>. A producer you started yourself is never restarted. Withdrawing a dependency also takes effect when the
 producer&#39;s box restarts. An editor session&#39;s boxes don&#39;t hold the stable ports, so they don&#39;t serve
 consumers. <code>coop down</code> removes the networks that no box is on and no starting box is about to join.</p>
-<p>When the box can&#39;t reach a producer, such as with a container runtime other than Docker, it gets
+<p>When the box can&#39;t reach a producer, it gets
 the variables, and its instructions say that their URLs don&#39;t answer there. A Compose service&#39;s
 <code>localhost</code> is the service&#39;s own container, so a service reaches a producer only at an address you
 give it yourself.</p>
@@ -1434,7 +1435,7 @@ rebuild.</p>
 <li>co:op never rebuilds an image for its age alone. Once the image is 30 days old, an open or
 offline launch prints a note to run <code>coop update</code>.</li>
 <li>An image co:op did not build (<code>COOP_IMAGE</code>) is never replaced.</li>
-<li>If Docker is not running, the launch stops. Start Docker, then run the same command again.</li>
+<li>If your container runtime is stopped, start it and try the launch again.</li>
 </ul>
 <h3 id="stable-and-fresh-rebuilds">Stable and fresh rebuilds</h3>
 <p>The base image a rebuild starts from depends on the command:</p>

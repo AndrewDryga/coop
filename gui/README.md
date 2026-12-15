@@ -15,7 +15,7 @@ gui/run --demo     # simulated data, so every view moves
 
 `run` builds the app, wraps it in `target/co-op.app` and opens it. Choose the data source at
 launch. A demo window says **Simulated** beside its page title. It runs its own sample loops
-and skips the real project, account, network and Docker readers.
+and skips the real project, account, network and container readers.
 
 | Key | Does |
 | --- | --- |
@@ -90,10 +90,17 @@ still missing:
 | Line | Ready when | The button |
 | --- | --- | --- |
 | Git repository | Git is installed and the folder is a repository | Installs Apple's developer tools, or creates the repository together with the files |
-| Container runtime | Docker answers, from OrbStack or Docker Desktop. Apple `container` cannot run an agent, so it does not count | Opens the download page, or starts the installed app |
+| Container runtime | Apple Container with Coop's network filters or a Docker daemon answers | Starts Apple Container or opens the installed Docker app |
 | AI account | One agent is signed in | Runs `coop login <agent>` in the panel at the bottom |
 | Project files | `coop init --plan` has nothing left to write | Shows every file with its content, then writes them |
 | Sandbox | The images agents run in are built | Runs `coop net setup`, or `coop build` for an open or offline project |
+
+On Apple silicon with macOS 26 or later, install Apple Container 1.7.1 or a newer
+1.x release. You can use the desktop app without Docker or Compose. Choose
+**Start Apple Container** if its service is stopped. When both engines answer,
+Coop prefers Docker. Put `COOP_RUNTIME=container` in `~/.config/coop/coop.conf`
+to use Apple Container when launching the app from Finder. Set it to `docker`
+to pin Docker. Boxes and logs follow the same choice.
 
 The page asks `coop init --check --json` every few seconds, so installing or starting the runtime
 elsewhere moves it on by itself. Nothing is written before **Write these files**: the app passes
@@ -226,7 +233,7 @@ the agent gets what you wrote with its first message.
 | Tasks | Project status and the selected task’s files, including task, state, log and decision text |
 | Review | Project status, `coop fork review <name> --json`, `coop fork logs <name> --follow`, Git history and diffs |
 | Network | Network policy from project status, `coop net runs --all-projects --json`, `coop net watch` for live runs and `coop net inspect` for recorded runs |
-| Boxes | `docker ps` and `docker stats`, filtered to co:op's containers, and `docker logs --tail 300` for the container you click |
+| Boxes | The selected runtime lists Coop's containers and their stats. Selecting one shows the last 300 log lines and follows new output. |
 | Accounts | `coop credentials --json` and `coop usage --json` |
 | Overview | All of the above, `coop status --json` for the boxes running and who works in each, and `git log` for commits that carry a `Coop-Task` trailer |
 
@@ -459,8 +466,8 @@ does not name it back is not read, nor is one whose object or ref store links el
   session stays on the same project row with its own Stop control. **Start services** is also
   available for a project with automatic local dependencies and no Compose file. It starts those
   dependencies. Run `coop up --serve` to launch the project's own dev server too. The panel opens beside
-  the page with the review `coop up --json` prints: the Docker volumes from outside the project,
-  the secret files and the exact images. It asks coop's questions, "Allow these Docker volumes?"
+  the page with the review `coop up --json` prints: the volumes from outside the project,
+  the secret files and the exact images. It asks coop's questions, "Allow these volumes?"
   and "Allow services to read these files?", then starts with `coop up --digest <digest> --yes`,
   which refuses a review that changed after it was shown. A start that asks nothing begins at once.
   The panel then shows what coop said: the services that are ready and their URLs.
@@ -490,7 +497,7 @@ notification. Items already waiting when the window opens do not.
 - Live tokens and cost appear when Coop reports them. An execution can identify its task
   directly. For a network record without an execution, a single claimed task gives the
   window a fallback.
-- The window reads container figures from Docker. Session totals include the helpers that
+- The window reads container figures from Apple Container or Docker. Session totals include the helpers that
   belong to that session. The network filter sees traffic twice, so the totals skip its
   copy of the traffic.
 - On Boxes, a container's first published port is a link that opens in the browser. With more

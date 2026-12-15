@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
@@ -224,5 +226,34 @@ func ensurePrivateVolumes(ctx context.Context, rt runtime.Runtime, image, checko
 // gave them, and reports how many. A box that still mounts one keeps it, and that refusal is
 // returned.
 func RemovePrivateVolumes(ctx context.Context, rt runtime.Runtime, checkout string) (int, error) {
+	if rt.IsApple() {
+		// Fork teardown holds the lifecycle lock. Check the engine too in
+		// case a killed launcher left its VM using the private folders.
+		// Apple may still list a --rm VM briefly after the CLI exits.
+		// Require a fresh empty inventory, even for a stopped VM.
+		label := applePrivateName(checkout)
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			users, err := rt.ContainerLabels(ctx, LabelPrivateCheckout, label)
+			if err != nil {
+				return 0, err
+			}
+			if len(users) == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				return 0, errors.New("a box still uses this checkout's private folders")
+			}
+			select {
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		return removeApplePrivateFolders(config.LocalRoot(), checkout)
+	}
 	return rt.RemoveVolumesByLabel(ctx, LabelPrivateCheckout, canonicalWorkspace(checkout))
 }

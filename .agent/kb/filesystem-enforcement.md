@@ -2,7 +2,7 @@
 name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
-sources: [internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
+sources: [internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
 updated: 2026-12-14
 ---
 
@@ -385,7 +385,27 @@ intact. Walks treat any probe-named folder as ordinary project content. A launch
 binary that is still running (an editor's agent server keeps its binary until restart) can still
 make one, and a new walk that loses it mid-read fails that launch once; a retry succeeds.
 
+## Apple service reuse
+
+Apple service VMs share one guarded workspace root across their live subpaths. The launch label
+covers the admitted snapshot, effective grant and pinned image. Exact decoys can be the only
+binds. Their label covers the target, kind and any policy-copy bytes. Both a shared session
+join and an exclusive start recheck these inputs. The former can decline a join. Only the
+latter replaces a stale VM. A plain public save leaves the admission valid. A protected object
+replacement, changed policy or revoked grant invalidates it.
+
+A checkout tracks each service definition and its static peer addresses. A marked session also
+requires the full session definition. Failed starts remove only VMs created by that launch.
+Run `make apple-filesystem-e2e` on a prepared Apple machine for service access, restart, grant,
+policy-copy, join and mixed-service failure cases. Docker helper and cgroup probes belong to
+`make filesystem-runtime-e2e`.
+
 ## Verification
+
+A killed network test leaves a filesystem owner outside the gateway inventory. Recover its
+workspace after the gateway, then check the private registry before stopping controllers.
+If cleanup fails, TestMain preserves the isolated directory and prints its path. Removing
+the directory loses the receipts needed to retire kernel state.
 
 The opt-in `filesystemruntimee2e` box suite exercises actual Docker admission, normal commands,
 Compose/healthchecks, service stop/restart/reuse, mixed replacement and failed startup, host
@@ -413,6 +433,10 @@ returns, the stop line once `close` confirms the box gone. A test with a shim ru
 that branch (`rt.Name != "docker"` skips admission), so `TestFilesystemBoxRunNamesItsStopRuntime`
 is its proof; a missing stop line on an offline or open run points here first.
 
+The Docker preload fixture adds its failure cases to a private build of `shared.h`.
+`load_policy` reads the policy. `own_admission` publishes the maps after it returns.
+Each function needs its own fault setting or the test loader fails to compile.
+
 ## Changelog
 
 - 2026-12-14 — `coop down` releases filesystem custody on its own 60-second budget instead of the
@@ -421,6 +445,10 @@ is its proof; a missing stop line on an offline or open run points here first.
 
 - 2026-12-14 — a pending create is dated by `PendingSince`, not by `record.json`'s modification
   time, and the refusal names when it settles.
+- 2026-12-14 — Documented Apple service admission, join checks and replacement tests,
+  and retained Docker crash test receipts on cleanup failure.
+- 2026-12-14 — separated preload and publication fault settings in the live fixture.
+
 - 2026-12-14 — the daily pass judges every workspace's custody, and a service record whose
   consumers are all stopped retires with them once its helper is stopped and its supervisor or
   workspace is gone (task 2026-12-14-clear-filesystem-helpers-stuck-behind-stopped-se); checked

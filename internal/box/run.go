@@ -28,6 +28,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/mcp"
 	"github.com/AndrewDryga/coop/internal/networkgateway"
 	"github.com/AndrewDryga/coop/internal/networkstate"
+	"github.com/AndrewDryga/coop/internal/networkview"
 	"github.com/AndrewDryga/coop/internal/preset"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
@@ -77,6 +78,10 @@ const (
 
 // RunSpec describes a single container run.
 type RunSpec struct {
+	appleNIC      string
+	appleUses     []appleUse
+	appleMeter    *networkgateway.AppleMeter
+	appleServices *appleServiceScope
 	// ServeBinds maps a serve port to the host port this box publishes it on, when an editor session
 	// forwards the stable port to whichever of its boxes is live. Empty publishes on the stable port.
 	ServeBinds map[int]int
@@ -242,7 +247,8 @@ type RunSpec struct {
 	// session to let its own server of the same name win.
 	projectMCPNames []string
 	// gateSlotFile is this run's generated coop-gate-slot helper, mounted at GateSlotPath.
-	gateSlotFile string
+	gateSlotFile   string
+	appleGateCache string // set only for shared caches on managed Apple images
 	// gateTmpfs is the --tmpfs value for GateTmpPath, where that helper puts a gate's temp files;
 	// empty where the runtime does not take Docker's flags.
 	gateTmpfs string
@@ -544,8 +550,16 @@ func compositionArtifactExposureRoots(cfg *config.Config, spec RunSpec) []string
 func preflightCompositionArtifactExposure(cfg *config.Config, rt runtime.Runtime, spec RunSpec, artifactParent string) error {
 	options := append([]string(nil), cfg.ExtraRunArgs...)
 	options = append(options, spec.ExtraArgs...)
+	private := []string{artifactParent}
+	if rt.AppleReady() {
+		root, err := appleCacheRoot(cfg, options)
+		if err != nil {
+			return err
+		}
+		private = append(private, root)
+	}
 	if err := validateAuthorityMounts(spec.Ctx, spec, options, "", rt.ExistingNamedVolumeExposure,
-		authorityMountAllowlist{privateRoots: []string{artifactParent}}); err != nil {
+		authorityMountAllowlist{privateRoots: private}); err != nil {
 		return fmt.Errorf("protect private run artifacts before generating credentials: %w", err)
 	}
 	return nil
@@ -963,9 +977,6 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if err != nil {
 		return -1, err
 	}
-	for _, m := range privateMounts {
-		spec.privateVolumes = append(spec.privateVolumes, m.Source)
-	}
 	var mounts []Mount
 	var caseExposed []string
 	switch {
@@ -1070,7 +1081,31 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	defer func() {
 		exitCode, result = sections.ended(started, interrupt, teardownErr, exitCode, result)
 	}()
-	if spec.CapturedEgress != nil {
+	if rt.IsApple() && !rt.AppleReady() && (spec.CapturedEgress != nil || spec.native != nil || spec.TaskTools != nil) {
+		return -1, errors.New("start Apple Container 1.7.1 or newer in the 1.x series for protected workloads")
+	}
+	var appleNetwork *egress.Snapshot
+	if rt.IsApple() && spec.CapturedEgress != nil {
+		appleNetwork, err = applePolicy(cfg, spec.CapturedEgress, spec)
+		if err != nil {
+			return -1, err
+		}
+		cfg = cfg.Clone()
+		cfg.SetEgress("filtered")
+		spec.ExtraArgs, err = filteredExtraArgs(cfg.ExtraRunArgs, spec.ExtraArgs)
+		cfg.ExtraRunArgs = nil
+		if err != nil {
+			return -1, err
+		}
+		if err = checkBindSources(spec.ExtraArgs, ""); err != nil {
+			return -1, err
+		}
+		if spec.native == nil {
+			for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
+				spec.ExtraArgs = append(spec.ExtraArgs, "-e", k+"=http://"+networkgateway.NativeProxyAddress)
+			}
+		}
+	} else if spec.CapturedEgress != nil {
 		// COOP_RUN_ARGS and this run's own extra arguments are reduced to bind
 		// mounts, environment assignments and labels, checked by the same filtered
 		// exposure rules as every other bind. Everything else is refused: an
@@ -1128,6 +1163,10 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if err := preflightCompositionArtifactExposure(cfg, rt, spec, artifacts.parent); err != nil {
 		return -1, err
 	}
+	if rt.AppleReady() && spec.native != nil && spec.native.source != nil {
+		spec.native.appleRelay = newAppleListener(nativeCtx)
+		defer spec.native.appleRelay.Close()
+	}
 	if err := spec.native.prepare(nativeCtx, artifacts.parent); err != nil {
 		return -1, err
 	}
@@ -1168,6 +1207,12 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	defer func() { result = errors.Join(result, spec.native.close()) }()
 	sections.prepareSecrets()
 	var filesystemReport FilesystemReport
+	var appleGuard *appleAdmission
+	defer func() {
+		if appleGuard != nil {
+			result = errors.Join(result, appleGuard.release(), os.RemoveAll(appleGuard.dir))
+		}
+	}()
 	prepareFilesystem := func() error {
 		if filtered != nil && filesystemBinding == nil {
 			return nil
@@ -1180,6 +1225,13 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			}
 		}
 		var admissionErr error
+		if rt.AppleReady() && !spec.Login && !spec.GradeSnapshot && !spec.FormatCorrection {
+			appleGuard, admissionErr = prepareAppleAdmission(nativeCtx, rt, cfg, artifacts.parent, mounts, sections.filesystemProgress)
+			if admissionErr == nil {
+				filesystemSpec.OnFilesystemReport(FilesystemReport{Backend: "bpf"})
+			}
+			return admissionErr
+		}
 		admission, admissionErr = selectFilesystemAdmission(nativeCtx, rt, cfg, filesystemSpec, mounts, filesystemBinding, sections.filesystemProgress)
 		return admissionErr
 	}
@@ -1190,7 +1242,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	spec.filesystem = admission
 	if stopFilesystemInterrupt != nil {
-		if admission != nil {
+		if admission != nil || rt.AppleReady() {
 			spec.Ctx = nativeCtx
 		} else {
 			stopFilesystemInterrupt()
@@ -1225,6 +1277,12 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 		hiddenPaths = spec.filesystem.hiddenPaths(spec.Repo)
 		mounts = spec.filesystem.withHiddenFileCovers(slices.DeleteFunc(mounts, func(m Mount) bool { return m.Kind != Bind }))
+	} else if appleGuard != nil {
+		for _, s := range appleGuard.snapshots {
+			secretCount += s.secretCount()
+		}
+		hiddenPaths = appleGuard.hiddenPaths(spec.Repo)
+		mounts = appleGuard.withHiddenFileCovers(mounts)
 	} else if !spec.Login && !spec.GradeSnapshot && !spec.FormatCorrection {
 		// launchMounts remembers what it hid before spelling expansion can refuse the launch.
 		mounts, caseExposed, err = launchMounts(cfg, spec.Repo, workdir)
@@ -1277,10 +1335,37 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		mounts = append(mounts, protected...)
 		tmpDirs = append(tmpDirs, snapshots...)
 	}
+	if rt.AppleReady() {
+		if err := applePrivateFolders(cfg.LocalDir, spec.Repo, privateMounts); err != nil {
+			return -1, err
+		}
+	}
+	for _, m := range privateMounts {
+		spec.privateVolumes = append(spec.privateVolumes, m.Source)
+	}
 	mounts = withPrivateFolders(mounts, privateMounts)
+	if appleGuard != nil {
+		// A private directory already shadows everything below it. Require
+		// the guest to verify exactly the covers in the final mount plan.
+		var covers []string
+		for _, m := range mounts {
+			if m.Kind == Decoy {
+				covers = append(covers, m.Target)
+			}
+		}
+		if err := appleGuard.update("Covers", covers); err != nil {
+			return -1, err
+		}
+	}
 	if spec.Cache {
 		if spec.cacheVolume, spec.cacheOwner, err = projectCacheVolume(spec); err != nil {
 			return -1, err
+		}
+		if rt.AppleReady() {
+			spec.cacheVolume, err = appleCacheDir(cfg, spec.cacheVolume)
+			if err != nil {
+				return -1, err
+			}
 		}
 		for _, dir := range cachePrivateDirs(cfg, spec) {
 			private, err := os.MkdirTemp(artifacts.parent, "coop-cache-"+dir+"-")
@@ -1294,7 +1379,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			spec.cachePrivate[dir] = private
 		}
 	}
-	var policy *egress.Snapshot
+	policy := appleNetwork
 	if filtered != nil {
 		policy = &filtered.policy
 	}
@@ -1321,7 +1406,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if offlineScrub, err = mcpScrub(cfg, spec); err != nil {
 			return -1, err
 		}
-		if mcpPresent {
+		if mcpPresent && appleNetwork == nil {
 			if mcpSnapshot, offlineOmitted, err = mcp.WithoutRemoteServers(mcpSnapshot); err != nil {
 				return -1, err
 			}
@@ -1331,7 +1416,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	// beside it instead, and their secrets stay out of it (openBroker). A raw box loads no MCP.
 	var open *openBroker
 	var openKept []string
-	if filtered == nil && cfg.Egress == "open" && mcpPresent && len(credentialScope(cfg, spec)) != 0 {
+	if filtered == nil && (cfg.Egress == "open" || appleNetwork != nil) && mcpPresent && len(credentialScope(cfg, spec)) != 0 {
 		if open, openKept, err = planOpenBroker(cfg, rt, spec, mcpSnapshot); err != nil {
 			return -1, err
 		}
@@ -1356,8 +1441,8 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	// instructions say it. An agent that learns its own boundary by being
 	// refused burns a turn and reports policy as a broken tool or a dead host.
 	boxNotes := ""
-	if filtered != nil {
-		boxNotes = networkInstructionNote(filtered.policy, spec.ControllerJob)
+	if policy != nil {
+		boxNotes = networkInstructionNote(*policy, spec.ControllerJob)
 		if len(brokerPlan.routesOrNil()) != 0 {
 			boxNotes += "\nYour provider API keys stay outside this box: each provider's API is reachable only through Coop's session-bound credential broker."
 		}
@@ -1412,6 +1497,8 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		switch {
 		case filtered != nil && filtered.broker != nil:
 			brokered = filtered.broker.plan.brokeredServers(networkgateway.CredentialBrokerAddress)
+		case open != nil && rt.AppleReady():
+			brokered = open.plan.brokeredServers(networkgateway.CredentialBrokerAddress)
 		case open != nil:
 			brokered = open.plan.brokeredServers(openBrokerListener)
 		}
@@ -1526,7 +1613,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	var leadInstruction []extraMount // the lead's instruction file, which instructionPlan skips
 	consultWired := false
 	if spec.Homes && spec.ConsultLead != "" {
-		content, file, wired, ok, err := leadInstructionMount(cfg, spec.ConsultLead, spec.Preset, peerProviders(spec.Peers), boxNotes, filtered != nil)
+		content, file, wired, ok, err := leadInstructionMount(cfg, spec.ConsultLead, spec.Preset, peerProviders(spec.Peers), boxNotes, policy != nil)
 		if err != nil {
 			return -1, fmt.Errorf("assemble lead instruction for %s: %w", spec.ConsultLead, err)
 		}
@@ -1575,7 +1662,15 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	// its project's gate slots by running under it (GateSlotScript). Mounted, not baked into the image: it
 	// needs no rebuild and always matches this coop.
 	if !spec.Login {
-		slot, err := artifacts.writeFile(artifacts.parent, GateSlotScript())
+		helper := GateSlotScript()
+		// Bare controller and override images need not contain the socket bridge's Node runtime.
+		if rt.AppleReady() && spec.cacheVolume != "" && !spec.ControllerJob && cfg.ImageOverride == "" &&
+			(spec.Image == appleBase() || appleNetwork != nil || spec.native != nil || spec.TaskTools != nil ||
+				IsToolchainImage(spec.Image) && cfg.BaseImage == appleBase()) {
+			spec.appleGateCache = spec.cacheVolume
+			helper = appleGateScript
+		}
+		slot, err := artifacts.writeFile(artifacts.parent, helper)
 		if err != nil {
 			return -1, fmt.Errorf("assemble gate slot helper: %w", err)
 		}
@@ -1593,7 +1688,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	// override if present, else the shared INSTRUCTIONS.md), mounted at its native global path
 	// — so it never burns a turn rediscovering the box. The consult lead is handled above, with its
 	// augmented file.
-	plan, err := instructionPlan(cfg, spec, boxNotes, filtered != nil)
+	plan, err := instructionPlan(cfg, spec, boxNotes, policy != nil)
 	if err != nil {
 		return -1, err
 	}
@@ -1725,8 +1820,10 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		image, logID := "", ""
 		if filtered != nil {
 			image, logID = filtered.record.GatewayImage, filtered.record.ID
-		} else if image, err = ensureOpenBrokerImage(channelCtx, cfg, rt, sections.brokerImage); err != nil {
-			return -1, err
+		} else if !rt.AppleReady() {
+			if image, err = ensureOpenBrokerImage(channelCtx, cfg, rt, sections.brokerImage); err != nil {
+				return -1, err
+			}
 		}
 		owner := supervisorLabelValue(supervisorScope(spec), os.Getpid())
 		sshChannel, sshLog, err = spec.ssh.start(channelCtx, rt, image, spec.RunID, owner, logID, policyRepo)
@@ -1794,7 +1891,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if composeFile != "" {
 			spec.native.services = composeServiceNames(composeFile)
 		}
-		nativeArgs, err := spec.native.agentArgs(artifacts)
+		nativeArgs, err := spec.native.agentArgs(artifacts, rt.IsApple())
 		if err != nil {
 			return -1, err
 		}
@@ -1881,15 +1978,17 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if stepCtx == nil {
 		stepCtx = context.Background()
 	}
-	if err := ensurePrivateVolumes(stepCtx, rt, spec.Image, spec.Repo, workdir, privateMounts); err != nil {
-		return finish(-1, err)
+	if !rt.AppleReady() {
+		if err := ensurePrivateVolumes(stepCtx, rt, spec.Image, spec.Repo, workdir, privateMounts); err != nil {
+			return finish(-1, err)
+		}
 	}
-	if spec.Cache {
+	if spec.Cache && !rt.IsApple() {
 		ensureCacheVolume(stepCtx, rt, spec.cacheVolume, spec.cacheOwner)
 	}
 	// The task channel starts once the box's execution is recorded, so its helper can name the box
 	// it serves, and before the box, which must find the socket already listening.
-	if spec.TaskTools != nil {
+	if spec.TaskTools != nil && !rt.IsApple() {
 		script, err := writeTaskChannelScript(artifacts)
 		if err != nil {
 			return finish(-1, err)
@@ -1970,6 +2069,8 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	if grantedCompose != nil {
 		serviceCtx = context.WithValue(serviceCtx, controllerComposeDefinitionKey{}, grantedCompose)
+	}
+	if spec.ControllerRuntime != nil {
 		serviceCtx = context.WithValue(serviceCtx, controllerServiceJobKey{}, spec.ControllerRuntime.JobDigest)
 	}
 	serviceCtx = WithUsesEnvironment(serviceCtx, usesEnv)
@@ -2059,14 +2160,73 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if err := ctxStep(spec.Ctx, "network inspection"); err != nil {
 		return finish(-1, err)
 	}
+	var appleServices *appleServiceScope
 	networkName := ""
+	if appleNetwork != nil {
+		grants := serviceGrants(*appleNetwork)
+		if err := checkServicesHaveRules(cfg, spec, composeFile, grants); err != nil {
+			return finish(-1, err)
+		}
+		if len(grants) > 0 {
+			if spec.Login || composeFile == "" {
+				return finish(-1, errors.New("approved services need a project Compose file"))
+			}
+			if !spec.ControllerJob && !spec.HandshakeOnly {
+				if err := checkFilteredAutoUp(cfg, grants); err != nil {
+					return finish(-1, err)
+				}
+			}
+			approval, err := spec.CapturedEgress.Store.Approval(spec.CapturedEgress.Project)
+			if err != nil {
+				return finish(-1, err)
+			}
+			disposable := serviceOwner == ""
+			if disposable {
+				serviceOwner = "filtered-" + newAppleLaunchID()
+			}
+			projectName := ComposeProjectFor(spec.Repo, serviceOwner)
+			bound, err := rt.FreezeCompose(stepCtx)
+			if err != nil {
+				return finish(-1, err)
+			}
+			extra, err := appleProtected(stepCtx, bound)
+			if err != nil {
+				return finish(-1, err)
+			}
+			spec.appleMeter, err = networkgateway.NewAppleMeter(networkview.Snapshot{}, *appleNetwork, extra...)
+			if err != nil {
+				return finish(-1, err)
+			}
+			appleServices = &appleServiceScope{protected: extra, approval: approval, policy: *appleNetwork, meter: spec.appleMeter}
+			appleServices.own(bound, projectName, disposable)
+			spec.appleServices = appleServices
+			if spec.lifeline != nil {
+				_, daemon := bound.ComposeBinding()
+				spec.lifeline.send("apple-stack " + daemon + " " + projectName + " " + appleServices.launch)
+			}
+			networkName = projectName + "_" + appleServices.launch[:12]
+			defer func() {
+				if appleServices != nil {
+					result = errors.Join(result, appleServices.cleanup(), appleServices.meter.Close())
+				}
+			}()
+			ctx := context.WithValue(serviceCtx, appleFilteredStack{}, appleServices)
+			start, err := startServicesFileContext(ctx, bound, spec.Repo, composeFile, serviceOwner, networkName, runServiceLabels(spec, serviceOwner), io.Discard, stderr, spec.RepoReadOnly, false, nil, grantedServices(grants), privateRoots...)
+			if err != nil {
+				return finish(-1, err)
+			}
+			sections.services(start.names)
+			services.state = servicesRunning
+			spec.ExtraArgs = append(spec.ExtraArgs, filteredServiceEnv(composeFile, spec.Repo, spec.RepoReadOnly, grants)...)
+		}
+	}
 	if cfg.Egress == "open" && (spec.Network || reviewStack || controllerStack) && rt.Silent("network", "inspect", serviceNetwork) {
 		networkName = serviceNetwork
 	}
 	if controllerStack && networkName == "" {
 		return finish(-1, errors.New("required project services network is unavailable"))
 	}
-	if open != nil {
+	if open != nil && !rt.AppleReady() {
 		// Its address exists only once it runs, so the helper starts here — on the box's own network,
 		// after every host artifact — and the box finds it through a hosts entry.
 		defer func() {
@@ -2093,7 +2253,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	// inside the box identically to the host browser. Gated like the network join, not on auto-up —
 	// the services may already be running from `coop up`. A skipped start gets a fresh bounded
 	// ownership/state/health/binding observation; config alone never becomes an advertised URL.
-	if networkName != "" && rt.Name != "container" {
+	if networkName != "" && (!rt.IsApple() || appleNetwork == nil && !controllerStack) {
 		if cf := composeFile; cf != "" {
 			if !servicesInspected {
 				var observeErr error
@@ -2116,7 +2276,15 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	// agent what this box actually got. The instruction files exist but are not mounted yet; the
 	// sidecars simply start after they are assembled, so their facts are appended here.
 	var releaseServePublish func()
-	spec.servePlan, releaseServePublish = claimedLaunchServePlan(cfg, spec, filtered, hostPortFree, forkspace.ClaimServePublish)
+	publishConfig := cfg
+	if appleNetwork != nil && appleGuard != nil && spec.Serve {
+		if err = checkFilteredServePorts(spec.servePorts, appleNetwork.TLSPorts()); err != nil {
+			return finish(-1, err)
+		}
+		publishConfig = cfg.Clone()
+		publishConfig.Egress = "open" // Only the port reservation needs the open-box planner. The VM stays filtered.
+	}
+	spec.servePlan, releaseServePublish = claimedLaunchServePlan(publishConfig, spec, filtered, hostPortFree, forkspace.ClaimServePublish)
 	defer releaseServePublish() // after the box is gone, and with it the host ports it bound
 	// uses: variables, and a forwarder per producer port over the pair networks (uses_network.go), so
 	// the box reaches another project's dev server at the localhost URL the host browser uses. The box
@@ -2141,6 +2309,13 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 		stopPlan()
 	}
+	if rt.AppleReady() && (cfg.Egress == "open" || appleNetwork != nil) && !spec.ControllerJob && !spec.HandshakeOnly {
+		uses.own = ownServeFor(spec.Repo, spec.servePorts, spec.servePlan, appleNetwork != nil, spec.Serve)
+		spec.appleUses, err = planAppleUses(stepCtx, rt, usesEnv, spec.Repo, &uses)
+		if err != nil {
+			return finish(-1, err)
+		}
+	}
 	usesArgs, usesForwards := usesRunArgs(usesEnv, uses)
 	spec.ExtraArgs = append(spec.ExtraArgs, usesArgs...)
 	if forwards = append(forwards, usesForwards...); len(forwards) > 0 {
@@ -2156,7 +2331,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		usesBox, named = usesBoxRef()
 		spec.ExtraArgs = append(spec.ExtraArgs, named...)
 	}
-	joined := networkName != "" && rt.Name != "container"
+	joined := networkName != ""
 	if err := appendInstructionNote(noteMounts, servicesNote(services, servicePorts, joined, spec.servePlan)); err != nil {
 		return finish(-1, err)
 	}
@@ -2165,7 +2340,146 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if spec.filesystem != nil {
 		volumeReader = spec.filesystem.docker.ExistingNamedVolumeExposure
 	}
-	if spec.native != nil && filtered == nil {
+	var appleDir, appleLaunch string
+	if rt.AppleReady() {
+		appleLaunch = newAppleLaunchID()
+		if networkName != "" || needsAppleIP(appleNetwork) {
+			var hosts map[string]string
+			if networkName != "" {
+				hosts, err = appleServiceHosts(stepCtx, rt, spec.Repo, composeFile, serviceOwner, networkName)
+				if err != nil {
+					return finish(-1, err)
+				}
+			}
+			if appleNetwork != nil {
+				var concrete map[string]string
+				if appleServices != nil {
+					concrete = appleServices.addresses
+					for name, expected := range concrete {
+						if hosts[name] != expected {
+							return finish(-1, errors.New("approved service address changed before network admission"))
+						}
+					}
+				}
+				if err = appleGuard.firewall(stepCtx, rt, *appleNetwork, networkName, concrete); err != nil {
+					return finish(-1, err)
+				}
+				spec.appleNIC = networkName
+				if spec.appleNIC == "" {
+					spec.appleNIC = "default"
+				}
+			}
+			path, e := appendAppleHosts(&spec, artifacts.parent, hosts)
+			if e != nil {
+				return finish(-1, e)
+			}
+			if path != "" {
+				tmpFiles = append(tmpFiles, path)
+			}
+		}
+		if spec.Serve && appleGuard != nil {
+			var mappings []applePort
+			for _, port := range spec.servePlan {
+				spec.ExtraArgs = append(spec.ExtraArgs, "-e", fmt.Sprintf("COOP_SERVE_URL_%d=http://localhost:%d", port.Port, port.Host))
+				if port.Published {
+					mappings = append(mappings, applePort{host: port.bound(), guest: port.Port})
+				}
+			}
+			if len(mappings) > 0 {
+				publisher, e := appleGuard.publisher(mappings)
+				if e != nil {
+					return finish(-1, e)
+				}
+				defer publisher.close()
+				if err := publisher.grantUses(appleGuard, spec.Repo, appleNetwork != nil); err != nil {
+					return finish(-1, err)
+				}
+				life, stop := context.WithCancel(stepCtx)
+				defer stop()
+				go publisher.serve(life)
+			}
+			announceServePlan(spec.servePlan)
+			spec.Serve = false // Apple owns the loopback listeners.
+		}
+		if rt.AppleReady() && spec.ssh.active() {
+			if appleGuard == nil {
+				return finish(-1, errors.New("SSH needs Apple VM admission"))
+			}
+			if err := appleGuard.update("SSH", true); err != nil {
+				return finish(-1, err)
+			}
+		}
+		if appleGuard != nil {
+			if appleNetwork != nil {
+				// Even a VM with only loopback needs to account for denied lookups.
+				// No network interface or TLS grant is added for DNS.
+				spec.ExtraArgs = append(spec.ExtraArgs, "--dns", "127.0.0.53")
+				if spec.appleNIC == "" {
+					rules, e := networkgateway.AppleRules(*appleNetwork, nil, nil)
+					if e != nil {
+						return finish(-1, e)
+					}
+					if e = appleGuard.update("Rules", rules); e != nil {
+						return finish(-1, e)
+					}
+				}
+				if e := appleGuard.update("Direct", true); e != nil {
+					return finish(-1, e)
+				}
+			}
+			if appleNetwork != nil && !spec.CapturedEgress.appleSmoke && !spec.HandshakeOnly {
+				if e := appleGuard.update("Observe", true); e != nil {
+					return finish(-1, e)
+				}
+			}
+			spec.ExtraArgs = append(spec.ExtraArgs, appleGuard.options...)
+			tmpDirs = append(tmpDirs, appleGuard.dir)
+		}
+		if appleNetwork != nil {
+			spec.ExtraArgs = append(spec.ExtraArgs, "--user", boxAgentIdentity().user())
+			remove, err := pinAppleImage(stepCtx, rt, &spec, appleLaunch)
+			if err != nil {
+				return finish(-1, err)
+			}
+			appleGuard.releaseClient = remove
+			if spec.CapturedEgress.appleSmoke || spec.HandshakeOnly {
+				spec.appleMeter, err = networkgateway.NewAppleMeter(networkview.Snapshot{}, *appleNetwork, appleGuard.protected...)
+				if err != nil {
+					return finish(-1, err)
+				}
+				defer func() { result = errors.Join(result, spec.appleMeter.Close()) }()
+			} else {
+				execution, err := appleGuard.observe(stepCtx, rt, &spec, *appleNetwork)
+				if err != nil {
+					return finish(-1, err)
+				}
+				defer func() {
+					// Settlement owns the stack now. Do not retire a service
+					// until the agent with access to its address is gone.
+					appleServices = nil
+					cleanupErr := execution.finish(rt, stepCtx.Err() != nil, result)
+					if cleanupErr != nil {
+						result = errors.Join(result, cleanupErr)
+						teardownErr = errors.Join(teardownErr, cleanupErr)
+						return
+					}
+					sections.networkResult(execution.record, *appleNetwork, spec.OnNetworkReport, execution.record.WorkloadStarted, stopped)
+				}()
+			}
+		}
+		if len(privateMounts) > 0 {
+			spec.ExtraArgs = append(spec.ExtraArgs, "--label", LabelPrivateCheckout+"="+applePrivateName(spec.Repo))
+		}
+		spec.ExtraArgs = append(spec.ExtraArgs, "--label", appleLaunchLabel+"="+appleLaunch, "--progress", "none")
+	}
+	if rt.IsApple() && (spec.appleGateCache != "" || len(spec.appleUses) > 0 || spec.native != nil || spec.TaskTools != nil || spec.ssh.active() || open != nil || appleNetwork != nil) {
+		var cleanup func()
+		appleDir, cleanup, err = startAppleBridge(stepCtx, &spec, appleNetwork, open)
+		if err != nil {
+			return finish(-1, err)
+		}
+		defer cleanup()
+	} else if spec.native != nil && filtered == nil {
 		cfg = cfg.Clone()
 		var ownerOptions, extraOwner []string
 		var configuredNetwork, requestedNetwork string
@@ -2231,6 +2545,15 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if err := ctxStep(spec.Ctx, "argument assembly"); err != nil {
 		return finish(-1, err)
 	}
+	if rt.AppleReady() && (cfg.NoNewPrivileges || appleNetwork != nil) {
+		spec.Cmd = append([]string{"/usr/bin/setpriv", "--no-new-privs", "--"}, spec.Cmd...)
+	}
+	if appleDir != "" && spec.SuperviseDescendants {
+		// Start the bridge outside provider supervision. Apply setpriv first
+		// when required, without giving a project-selected launcher control.
+		spec.ExtraArgs = append(spec.ExtraArgs, "--entrypoint", spec.Cmd[0])
+		spec.Cmd = spec.Cmd[1:]
+	}
 	limits := boxLimits(cfg, rt)
 	args := assembleArgs(cfg, rt.SupportsInit(), spec, mounts, decoy.Name(), decoyDir, workdir, mode, rawMCP, mcpMounts, consultMounts, gitMounts, instructionMounts, synthMounts, networkName, envFile, limits...)
 	optionEnd := len(args) - len(spec.Cmd) - 1
@@ -2263,6 +2586,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	authorityAllow := authorityMountAllowlist{
 		sources: allowedSources, envFiles: allowedEnvFiles, sourceTrees: tmpDirs,
 		privateRoots: []string{artifacts.parent}, volumes: spec.ssh.ownVolumes(),
+	}
+	if appleDir != "" {
+		authorityAllow.privateRoots = append(authorityAllow.privateRoots, appleDir)
 	}
 	authorityAllow, err = protectRunPrivateState(authorityConfig, spec, authorityAllow)
 	if err != nil {
@@ -2321,6 +2647,32 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	if usesBox.Name != "" {
 		defer uses.attachWhenRunning(serviceCtx, usesBinding, usesBox)()
+	}
+	if appleLaunch != "" {
+		// Keep the controlling terminal for interactive prompts but own cleanup
+		// when only the parent receives SIGTERM or the CLI exits first.
+		code, runErr := appleGuard.run(stepCtx, func(ctx context.Context) (int, error) { return rt.RunContext(ctx, stdin, stdout, stderr, args...) })
+		started = runErr == nil || stepCtx.Err() != nil
+		if started {
+			sections.stopping()
+		}
+		if stepCtx.Err() != nil || runErr != nil || code != 0 {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_, cleanupErr := rt.RemoveByLabel(cleanupCtx, appleLaunchLabel, appleLaunch)
+			// Preserve any second error, including failure to reap the client.
+			if joined, ok := runErr.(interface{ Unwrap() []error }); ok && stepCtx.Err() == context.Canceled && len(joined.Unwrap()) == 1 && joined.Unwrap()[0] == context.Canceled {
+				runErr = interruptedRun{}
+			}
+			runErr = errors.Join(runErr, cleanupErr)
+		}
+		if started {
+			stopped = stopReason(code, runErr, interrupt)
+			if appleGuard == nil || appleGuard.execution == nil {
+				sections.stopped(stopped)
+			}
+		}
+		return finish(code, runErr)
 	}
 	if spec.Ctx != nil {
 		code, runErr := runCancelable(spec.Ctx, stdin, stdout, stderr, args...)
@@ -3567,7 +3919,7 @@ func boxPolicyEmpty(b project.Box) bool {
 // and COOP_CPUS are empty until somebody sets them (or a project policy does), unlike the pids cap,
 // which always carries a default.
 func noticeUnappliedLimits(cfg *config.Config, rt runtime.Runtime, spec RunSpec) {
-	if rt.SupportsRunLimits() || spec.Quiet || spec.Batch {
+	if rt.SupportsRunLimits() || rt.AppleReady() || spec.Quiet || spec.Batch {
 		return
 	}
 	var asked []string
@@ -3601,11 +3953,11 @@ func noticeKeptNoNewPrivileges(cfg *config.Config, spec RunSpec) {
 // tracked separately). All are config-driven (COOP_PIDS/MEMORY/CPUS,
 // COOP_NO_NEW_PRIVILEGES).
 func boxLimits(cfg *config.Config, rt runtime.Runtime) []string {
-	if !rt.SupportsRunLimits() {
+	if !rt.SupportsRunLimits() && !rt.AppleReady() {
 		return nil
 	}
 	var a []string
-	if cfg.NoNewPrivileges {
+	if cfg.NoNewPrivileges && !rt.IsApple() {
 		a = append(a, "--security-opt", "no-new-privileges")
 	}
 	// Drop every Linux capability: the agent workloads (node, npm, asdf, git) need none of
@@ -3616,7 +3968,14 @@ func boxLimits(cfg *config.Config, rt runtime.Runtime) []string {
 	switch cfg.Pids {
 	case "", "0", "unlimited": // pids cap off
 	default:
-		a = append(a, "--pids-limit", cfg.Pids)
+		if rt.AppleReady() {
+			a = append(a, "--ulimit", "nproc="+cfg.Pids+":"+cfg.Pids)
+		} else {
+			a = append(a, "--pids-limit", cfg.Pids)
+		}
+	}
+	if rt.AppleReady() {
+		return append(a, appleVMResources(cfg.Memory, cfg.CPUs)...)
 	}
 	if cfg.Memory != "" {
 		a = append(a, "--memory", cfg.Memory)
@@ -3912,6 +4271,9 @@ func assembleArgs(cfg *config.Config, initProcess bool, spec RunSpec, mounts []M
 	network := "none"
 	if cfg.Egress == "open" {
 		network = networkName // "" → default bridge (full outbound); else the joined services net
+	}
+	if spec.appleNIC != "" {
+		network = spec.appleNIC
 	}
 	args := append([]string{"run", "--rm"}, assembleOptions(cfg, initProcess, spec, mounts, decoy, decoyDir, workdir,
 		mode, rawMCP, mcpMounts, consultMounts, gitMounts, instructionMounts, synthMounts, network, envFile, limits...)...)

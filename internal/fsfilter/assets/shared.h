@@ -129,10 +129,7 @@ static int invoke(int fd, uint64_t id, uint64_t token) {
     if(bpf_prog_test_run_opts(fd,&run))return -1;
     if(run.retval){fprintf(stderr,"owner publication rejected: %u\n",run.retval);errno=EPERM;return -1;}return 0;
 }
-static int install_controller(const char *root,const char *boot) {
-    if(!owned_name(root,"coop-fs-controller-") || strlen(boot)!=36 || kernel_filesystems())return -1;
-    char path[PATH_MAX];if(controller_path(path,root)||(!systemd_slices()&&mkdir(path,0700)))return -1;
-    group=open(path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);if(group<0||empty_group(group))return -1;
+static int load_guards(const char *root) {
     struct bpf_object_open_opts options={.sz=sizeof(options),.kernel_log_buf=verifier_log,.kernel_log_size=sizeof(verifier_log)};
     object=bpf_object__open_file("/usr/local/libexec/coop-fs/filter.o",&options);
     if(!object||validate_hooks()||bpf_object__load(object)||load_normalizer(&options))return -1;
@@ -158,6 +155,27 @@ static int install_controller(const char *root,const char *boot) {
     struct bpf_program *admit=bpf_object__find_program_by_name(object,"admit_owner");
     if(!admit||invoke(bpf_program__fd(admit),0,0))return -1;
     if(path_at(pin_directory,"/host-bpf",root)||mkdir(pin_directory,0700))return -1;
+    return 0;
+}
+
+static int attach_guards(void) {
+    struct bpf_program *program;
+    bpf_object__for_each_program(program,object) {
+        if(strncmp(bpf_program__name(program),"guard_",6))continue;
+        if(nattached>=32){errno=E2BIG;return -1;}
+        struct bpf_link *link=bpf_program__attach_lsm(program);if(!link)return -1;
+        attached[nattached]=link;
+        if(path_at(link_paths[nattached],pin_directory,bpf_program__name(program))||bpf_link__pin(link,link_paths[nattached]))return -1;
+        nattached++;
+    }
+    return 0;
+}
+
+static int install_controller(const char *root,const char *boot) {
+    if(!owned_name(root,"coop-fs-controller-") || strlen(boot)!=36 || kernel_filesystems())return -1;
+    char path[PATH_MAX];if(controller_path(path,root)||(!systemd_slices()&&mkdir(path,0700)))return -1;
+    group=open(path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);if(group<0||empty_group(group))return -1;
+    if(load_guards(root))return -1;
     FILE *out=fopen("/state/birth.json.new","wx");if(!out)return -1;
     if(controller_birth(out,root,boot)){fclose(out);return -1;}
     if(sync_output(out,"/state/birth.json.new","/state/birth.json"))return -1;
@@ -166,13 +184,8 @@ static int install_controller(const char *root,const char *boot) {
     struct bpf_program *program;
     bpf_object__for_each_program(program,object) {
         if(object_path(path,'p',bpf_program__name(program))||bpf_program__pin(program,path))return -1;
-        if(strncmp(bpf_program__name(program),"guard_",6))continue;
-        if(nattached>=32){errno=E2BIG;return -1;}
-        struct bpf_link *link=bpf_program__attach_lsm(program);if(!link)return -1;
-        attached[nattached]=link;
-        if(path_at(link_paths[nattached],pin_directory,bpf_program__name(program))||bpf_link__pin(link,link_paths[nattached]))return -1;
-        nattached++;
     }
+    if(attach_guards())return -1;
     fputs("{\"status\":\"controller-ready\",\"birth\":",stdout);
     if(controller_birth(stdout,root,boot))return -1;
     fputs(",\"links\":[",stdout);
@@ -261,6 +274,16 @@ static void map_json(FILE *out) {
     for(int i=0;i<4;i++)fprintf(out,"%s{\"name\":\"%s\",\"id\":%u}",i?",":"",policy_names[i],object_id(policy_maps[i],'m'));
     fputc(']',out);
 }
+static int load_policy(const char *sources) {
+    custody_phase="read policy";
+    char magic[8];uint32_t header[5];FILE *in=stdin;
+    if(read_exact(in,magic,sizeof(magic))||memcmp(magic,"COOPFS03",8)||read_exact(in,header,sizeof(header))||!header[0]||header[0]>32||header[1]>LIMIT||!header[2]||header[2]>20000||header[3]>LIMIT-header[0]||header[4]>LIMIT-header[0]-header[3]){errno=EINVAL;return -1;}
+    custody_phase="seed policy";
+    pins=calloc(header[0]+header[3]+header[4],sizeof(*pins));if(!pins||seed_policy(in,header,sources))return -1;
+    fclose(in);
+    return 0;
+}
+
 static int own_admission(const char *sources,const char *parent,const char *boot,uint64_t token) {
     custody_phase="open controller";
     if(!owned_name(parent,"coop-fs-")||strlen(boot)!=36||!token||open_shared(0))return -1;
@@ -279,12 +302,7 @@ static int own_admission(const char *sources,const char *parent,const char *boot
         policy_maps[i]=bpf_map_create(info.type,policy_names[i],info.key_size,info.value_size,info.max_entries,&opts);
         if(policy_maps[i]<0)return -1;
     }
-    custody_phase="read policy";
-    char magic[8];uint32_t header[5];FILE *in=stdin;
-    if(read_exact(in,magic,sizeof(magic))||memcmp(magic,"COOPFS03",8)||read_exact(in,header,sizeof(header))||!header[0]||header[0]>32||header[1]>LIMIT||!header[2]||header[2]>20000||header[3]>LIMIT-header[0]||header[4]>LIMIT-header[0]-header[3]){errno=EINVAL;return -1;}
-    custody_phase="seed policy";
-    pins=calloc(header[0]+header[3]+header[4],sizeof(*pins));if(!pins||seed_policy(in,header,sources))return -1;
-    fclose(in);
+    if(load_policy(sources))return -1;
     custody_phase="persist admission birth";
     struct stat st;if(fstat(group,&st))return -1;
     uint64_t key=st.st_ino;
@@ -389,8 +407,48 @@ static int abandon(const char *controller,const char *parent) {
     if(!parent){char pin[PATH_MAX];if(path_at(pin,"/host-bpf",controller))return -1;if(rmdir(pin)&&errno!=ENOENT)return -1;}
     return rmdir(path)&&errno!=ENOENT?-1:0;
 }
+#ifdef FS_LINKED
+/* In a single-use VM the runtime prepares an empty leaf before vmexec.
+ * Both owner references belong to this task. Only the LSM links need
+ * pins. If this task dies the remaining guards refuse the entire leaf. */
+static int vm_owner(const char *name) {
+    if(mkdir("/host-cgroup/coop",0700))return -1;
+    int placement=open("/host-cgroup/coop/cgroup.procs",O_WRONLY|O_CLOEXEC);
+    if(placement<0||write(placement,"0",1)!=1||close(placement))return -1;
+    custody_phase="validate VM workload";
+    char path[PATH_MAX];
+    if(!*name||strchr(name,'/')||!strcmp(name,".")||!strcmp(name,"..")||
+       kernel_filesystems()||path_at(path,"/host-cgroup/container",name))return -1;
+    group=open(path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    struct stat st;
+    if(group<0||empty_group(group)||fstat(group,&st))return -1;
+    custody_phase="load VM guards";
+    if(load_guards("coop")||attach_guards()||nattached!=sizeof(hooks)/sizeof(hooks[0]))return -1;
+    int outer[4];
+    for(int i=0;i<4;i++) {
+        char namebuf[64];snprintf(namebuf,sizeof(namebuf),"%s_template",policy_names[i]);
+        outer[i]=map_fd(policy_names[i]);
+        policy_maps[i]=map_fd(namebuf);
+        if(outer[i]<0||policy_maps[i]<0)return -1;
+    }
+    if(load_policy("/state"))return -1;
+    custody_phase="activate VM guards";
+    uint64_t key=st.st_ino;
+    struct owner_value owner={.token=1};
+    if(bpf_map_update_elem(map_fd("owners"),&key,&owner,BPF_NOEXIST))return -1;
+    for(int i=0;i<4;i++)if(bpf_map_update_elem(outer[i],&key,&policy_maps[i],BPF_NOEXIST))return -1;
+    struct bpf_program *admit=bpf_object__find_program_by_name(object,"admit_owner");
+    if(!admit||invoke(bpf_program__fd(admit),key,1))return -1;
+    if(puts("ready")<0||fflush(stdout))return -1;
+    for(;;)pause();
+}
+#endif
 int main(int argc,char **argv) {
     int result=-1;
+#ifdef FS_LINKED
+    if(argc==3&&!strcmp(argv[1],"vm"))result=vm_owner(argv[2]);
+    else
+#endif
     if(argc==4&&!strcmp(argv[1],"controller"))result=install_controller(argv[2],argv[3]);
     else if((argc==3||argc==4)&&!strcmp(argv[1],"abandon"))result=abandon(argv[2],argc==4?argv[3]:NULL);
     else if(argc>10&&!strcmp(argv[1],"owner")) {

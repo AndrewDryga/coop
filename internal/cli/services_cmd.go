@@ -216,7 +216,7 @@ func (a *app) upServices(repo string, p *project.Project, serving bool, answers 
 				"Fix the cause, then run coop up again.", "Services were not started.")
 		}
 		if volumePending {
-			ui.OK("Docker-volume access approved")
+			ui.OK("%s-volume access approved", volumeRuntime(review))
 		}
 		if secretPending {
 			ui.OK("Secret-file access approved")
@@ -325,6 +325,8 @@ func failedServicesReason(failed []runtime.FailedService) string {
 	for _, f := range failed {
 		name := strconv.Quote(ui.SafeInline(f.Service))
 		switch {
+		case f.ExitCode < 0 && !f.Unhealthy:
+			fmt.Fprintf(&b, "Service %s failed to start.", name)
 		case f.Unhealthy:
 			fmt.Fprintf(&b, "Service %s failed its healthcheck.", name)
 		default:
@@ -341,6 +343,14 @@ func failedServicesReason(failed []runtime.FailedService) string {
 		}
 	}
 	return b.String()
+}
+
+// Apple binds the review to its runtime identity without a Docker socket.
+func volumeRuntime(review *box.ServiceStartReview) string {
+	if review.Endpoint() == "" && review.DaemonID() != "" {
+		return "Apple Container"
+	}
+	return "Docker"
 }
 
 // askServiceVolumes asks a person at the terminal whether the services may attach Docker volumes
@@ -362,7 +372,7 @@ func askServiceVolumes(review *box.ServiceStartReview, rel string, ask *bufio.Sc
 			from = "from a terminal"
 		}
 		return 1, reported("Services were not started",
-			fmt.Sprintf("Services that use %s Docker volumes start only %s, even after approval.", kind, from), action)
+			fmt.Sprintf("Services that use %s %s volumes start only %s, even after approval.", kind, volumeRuntime(review), from), action)
 	}
 	if !review.VolumeApprovalNeeded {
 		return 0, nil
@@ -376,18 +386,23 @@ func askServiceVolumes(review *box.ServiceStartReview, rel string, ask *bufio.Sc
 		return 0, nil
 	}
 	if err := review.ApproveVolumes(); err != nil {
-		return 1, reported("Could not save Docker-volume approval", sentence(osCause(err)),
+		return 1, reported("Could not save "+volumeRuntime(review)+"-volume approval", sentence(osCause(err)),
 			"Fix the cause, then run coop up again.", "Services were not started.")
 	}
-	ui.OK("Docker-volume access approved")
+	ui.OK("%s-volume access approved", volumeRuntime(review))
 	ui.Note("")
 	return 0, nil
 }
 
 // askVolumesAtTerminal shows the volumes and asks. A no is a refusal: nothing starts.
 func askVolumesAtTerminal(review *box.ServiceStartReview, rel string, ask *bufio.Scanner, kind string) (int, error) {
-	ui.Note("Services in %s ask to attach Docker volumes outside this project's storage:", ui.SafeInline(rel))
-	ui.Note("  Docker daemon: %s (%s)", ui.SafeInline(review.DaemonID()), ui.SafeInline(review.Endpoint()))
+	engine := volumeRuntime(review)
+	ui.Note("Services in %s ask to attach %s volumes outside this project's storage:", ui.SafeInline(rel), engine)
+	if review.Endpoint() == "" {
+		ui.Note("  %s: %s", engine, ui.SafeInline(review.DaemonID()))
+	} else {
+		ui.Note("  Docker daemon: %s (%s)", ui.SafeInline(review.DaemonID()), ui.SafeInline(review.Endpoint()))
+	}
 	for _, volume := range review.Volumes {
 		access := "read-only"
 		if volume.Writable {
@@ -405,10 +420,10 @@ func askVolumesAtTerminal(review *box.ServiceStartReview, rel string, ask *bufio
 	ui.Warn("These services can read or change data outside this project; read/write access can delete it.")
 	ui.Note("Approval is for this repository, exact Compose file, and image IDs above; changes require another review.")
 	ui.Note("")
-	answer, _ := askOneOK(ask, "Allow these Docker volumes? [y/N]: ")
+	answer, _ := askOneOK(ask, "Allow these "+engine+" volumes? [y/N]: ")
 	ui.Note("")
 	if !ui.ConfirmationResponse(answer, false) {
-		return 1, reported("Services were not started", sentence(kind+" Docker volume access was not approved"))
+		return 1, reported("Services were not started", sentence(kind+" "+engine+" volume access was not approved"))
 	}
 	return 0, nil
 }

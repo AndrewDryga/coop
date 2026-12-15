@@ -221,16 +221,20 @@ func (s *serviceFilesystemStart) retain() error {
 // A grant is a source the service reads, so the spelling covers in the plan add nothing: each one
 // carries its decoy's source and is kept or dropped with it.
 func serviceFilesystemGrants(plans *shadowPlans, repo, file string, data []byte) (map[string][]string, error) {
-	grants := map[string][]string{}
 	approval, ok := ApprovedServiceSecrets(repo, file, data)
 	if !ok {
-		return grants, nil
+		return map[string][]string{}, nil
 	}
 	decoys, _, _, err := plans.plan(repo, file, data)
 	if err != nil {
 		return nil, err
 	}
 	kept, _ := keepDecoysOutside(decoys, approval.Paths)
+	return grantedFilesystemPaths(decoys, kept), nil
+}
+
+func grantedFilesystemPaths(decoys, kept map[string][]serviceDecoy) map[string][]string {
+	grants := map[string][]string{}
 	for name, entries := range decoys {
 		for _, entry := range entries {
 			if !slices.Contains(kept[name], entry) && !slices.Contains(grants[name], entry.source) {
@@ -239,7 +243,7 @@ func serviceFilesystemGrants(plans *shadowPlans, repo, file string, data []byte)
 		}
 		slices.Sort(grants[name])
 	}
-	return grants, nil
+	return grants
 }
 
 func resolvedFilesystemServices(ctx context.Context, rt runtime.Runtime, args, selected []string) (map[string]any, error) {
@@ -332,7 +336,7 @@ func prepareServiceFilesystemStart(ctx context.Context, rt runtime.Runtime, repo
 			names = append(names, name)
 		}
 		slices.Sort(names)
-	} else if names, err = composeServiceClosure(raw.Services, names); err != nil {
+	} else if names, err = activeServiceNames(raw, names); err != nil {
 		return nil, err
 	}
 	grants, err := serviceFilesystemGrants(shadowPlansFrom(ctx), repo, file, data)
@@ -343,6 +347,16 @@ func prepareServiceFilesystemStart(ctx context.Context, rt runtime.Runtime, repo
 		svc, ok := services[name].(map[string]any)
 		if !ok {
 			return nil, fmt.Errorf("missing resolved service %q", name)
+		}
+		// Compose omits services behind inactive profiles from config
+		// but leaves their optional edges. The private document is read
+		// as a new project and cannot refer to an undeclared service.
+		deps, _ := svc["depends_on"].(map[string]any)
+		for name, rawEdge := range deps {
+			edge, _ := rawEdge.(map[string]any)
+			if _, present := services[name]; !present && edge["required"] == false {
+				delete(deps, name)
+			}
 		}
 		imageName, _ := svc["image"].(string)
 		image, _, err := docker.Image(ctx, imageName)

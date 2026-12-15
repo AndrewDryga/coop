@@ -192,7 +192,7 @@ func TestFilteredClaudeAPIKeyUsesBrokerInsteadOfProviderPolicy(t *testing.T) {
 	if strings.Contains(string(mustReadFile(t, filepath.Join(run.dir, "config.json"))), "raw-provider-secret") {
 		t.Fatal("route config leaked key")
 	}
-	args, err := run.agentArgs(artifacts)
+	args, err := run.agentArgs(artifacts, false)
 	rendered := strings.Join(args, "\n")
 	if err != nil || strings.Contains(rendered, "raw-provider-secret") || strings.Contains(rendered, run.dir) || !strings.Contains(rendered, "HTTPS_PROXY=http://"+networkgateway.NativeProxyAddress) || strings.Contains(rendered, "ANTHROPIC_BASE_URL=") {
 		t.Fatal("native origin or custody changed", err)
@@ -682,7 +682,7 @@ func TestCredentialBrokerRoutesEveryProviderKeyAndLeavesSignedInTeammates(t *tes
 			t.Fatal("account not bound to exact native run")
 		}
 	}
-	args, err := run.agentArgs(artifacts)
+	args, err := run.agentArgs(artifacts, false)
 	if err != nil {
 		t.Fatal(err)
 	}

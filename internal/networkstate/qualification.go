@@ -106,7 +106,7 @@ func (t *QualificationSmoke) CreateExecution(ctx context.Context, spec Execution
 	if spec.QualificationID != "" || t.runID != "" {
 		return Execution{}, errors.New("invalid private network preflight launch")
 	}
-	record, err := t.store.createExecution(ctx, spec, t)
+	record, err := t.store.createExecution(ctx, spec, t, false)
 	if record.ID != "" {
 		t.runID = record.ID
 	}

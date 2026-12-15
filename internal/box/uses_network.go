@@ -201,10 +201,12 @@ func readUsesNetwork(n runtime.DockerNetwork, labels map[string]string) (usesNet
 // producer, to serve its consumers at its fixed address. locks are each network's shared lock
 // (usesLock), which release lets go once the box has ended.
 type usesLinks struct {
-	consumes []usesConsumerLink
-	serves   []usesServedLink
-	locks    []*os.File
-	own      ownServe // this project's own dev server (own_serve.go)
+	appleOwn     []UsePort
+	appleReached []string
+	consumes     []usesConsumerLink
+	serves       []usesServedLink
+	locks        []*os.File
+	own          ownServe // this project's own dev server (own_serve.go)
 	// ownNetworks are the own-serve networks planned, which release removes once no box is on them,
 	// through docker: every project with serve ports makes them, and Docker's pools hold few networks.
 	ownNetworks []string
@@ -590,7 +592,7 @@ func (l usesLinks) forwards() []string {
 
 // reached names each dependency this box joined a network for.
 func (l usesLinks) reached() []string {
-	var names []string
+	names := slices.Clone(l.appleReached)
 	for _, link := range l.consumes {
 		if link.name != "" {
 			names = append(names, link.name)

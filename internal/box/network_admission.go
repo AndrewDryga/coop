@@ -654,6 +654,11 @@ func checkFilteredRuntime(rt runtime.Runtime) error {
 	if rt.SupportsFilteredNetwork() {
 		return nil
 	}
+	if rt.IsApple() {
+		if err := rt.EnsureDaemon(); err != nil {
+			return err
+		}
+	}
 	return fmt.Errorf("filtered networking needs docker; %s cannot run the network gateway — run this with --egress open or --egress offline, set COOP_EGRESS, or set COOP_RUNTIME=docker", filepath.Base(rt.Name))
 }
 
@@ -742,6 +747,22 @@ func admitFilteredNetwork(cfg *config.Config, rt runtime.Runtime, spec RunSpec, 
 		if approval != nil {
 			sshDigest = networkstate.SSHDigest(approval.SSH)
 		}
+	}
+	if rt.IsApple() {
+		if err := checkApplePolicy(policy); err != nil {
+			return nil, err
+		}
+		ctx := networkAdmissionContext(spec)
+		ref, err := qualifyApple(ctx, rt, store, qualify)
+		if err != nil {
+			return nil, err
+		}
+		if !spec.deferProjectBuild && !spec.HandshakeOnly && projectDockerfileForRun(spec) != "" {
+			if _, _, err := appleProjectID(ctx, rt, store, canonicalProject, strings.TrimPrefix(ref, appleQualification)); err != nil {
+				return nil, err
+			}
+		}
+		return &CapturedEgress{Store: store, Project: canonicalProject, Fingerprint: policy.Fingerprint, QualificationID: ref, ApprovalGeneration: generation, Secrets: networkstate.SecretsDigest(input.Secrets), SSH: sshDigest}, nil
 	}
 	ctx := networkAdmissionContext(spec)
 	// A Docker that is not running is the real reason a filtered box cannot

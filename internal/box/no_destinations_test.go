@@ -168,3 +168,16 @@ func TestReachableFromSeesEveryWayOut(t *testing.T) {
 		}
 	}
 }
+
+func TestAppleToolCheckCannotAddDestinations(t *testing.T) {
+	cfg, repo, capture := noDestinationsLaunch(t)
+	capture.NoDestinations = true
+	spec := RunSpec{Repo: repo, Workdir: repo}
+	if _, err := applePolicy(cfg, capture, spec); err != nil {
+		t.Fatal(err)
+	}
+	spec.Serve = true
+	if _, err := applePolicy(cfg, capture, spec); !errors.Is(err, errReachesSomething) {
+		t.Fatalf("served port in a tool check: %v", err)
+	}
+}

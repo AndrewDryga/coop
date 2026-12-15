@@ -532,11 +532,17 @@ func inspectServiceVolumeBinding(ctx context.Context, rt runtime.Runtime, data [
 	if len(volumes) == 0 {
 		return ServiceVolumeBinding{}, nil, nil
 	}
-	docker, err := runtime.InspectDocker(ctx, rt)
-	if err != nil {
-		return ServiceVolumeBinding{}, nil, fmt.Errorf("inspect Docker before volume review: %w", err)
+	inspect := rt.InspectAppleVolume
+	endpoint, daemon := rt.ComposeBinding()
+	if !rt.AppleReady() {
+		docker, err := runtime.InspectDocker(ctx, rt)
+		if err != nil {
+			return ServiceVolumeBinding{}, nil, fmt.Errorf("inspect Docker before volume review: %w", err)
+		}
+		defer docker.Close()
+		inspect = docker.InspectNamedVolume
+		endpoint, daemon = docker.Endpoint(), docker.Info().ID
 	}
-	defer docker.Close()
 	var doc composeDoc
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return ServiceVolumeBinding{}, nil, err
@@ -554,10 +560,10 @@ func inspectServiceVolumeBinding(ctx context.Context, rt runtime.Runtime, data [
 			creatable[actual] = true
 		}
 	}
-	binding := ServiceVolumeBinding{Endpoint: docker.Endpoint(), DaemonID: docker.Info().ID}
+	binding := ServiceVolumeBinding{Endpoint: endpoint, DaemonID: daemon}
 	var missing []string
 	for _, volume := range volumes {
-		identity, present, err := docker.InspectNamedVolume(ctx, volume.Name)
+		identity, present, err := inspect(ctx, volume.Name)
 		if err != nil {
 			return ServiceVolumeBinding{}, nil, fmt.Errorf("inspect Docker volume %q: %w", volume.Name, err)
 		}
@@ -653,30 +659,57 @@ func (r *ServiceStartReview) ApproveRenewal() error {
 	return nil
 }
 
+// Creating an approved disk must not approve a replacement of another
+// disk that the operator already reviewed.
+func preservesReviewedVolumes(before, after ServiceVolumeBinding, created []string) bool {
+	if after.Endpoint != before.Endpoint || after.DaemonID != before.DaemonID || len(after.Objects) != len(before.Objects)+len(created) {
+		return false
+	}
+	for _, id := range before.Objects {
+		if !slices.Contains(after.Objects, id) {
+			return false
+		}
+	}
+	for _, name := range created {
+		if !slices.ContainsFunc(after.Objects, func(o runtime.NamedVolumeIdentity) bool { return o.Name == name }) {
+			return false
+		}
+	}
+	return true
+}
 func (r *ServiceStartReview) prepareVolumes() error {
 	current, missing, err := inspectServiceVolumeBinding(context.Background(), r.runtime, r.data, r.Volumes)
 	if err != nil || !sameServiceVolumeBinding(current, r.binding) || !slices.Equal(missing, r.NewVolumes) {
 		return errors.Join(err, errors.New("docker daemon or volume changed after review — run 'coop up' again"))
 	}
 	if len(missing) > 0 {
-		docker, err := runtime.InspectDocker(context.Background(), r.runtime)
-		if err != nil || docker.Endpoint() != r.binding.Endpoint || docker.Info().ID != r.binding.DaemonID {
-			if docker != nil {
-				_ = docker.Close()
+		if r.runtime.AppleReady() {
+			for _, name := range missing {
+				if err := r.runtime.CreateAppleVolume(context.Background(), name); err != nil {
+					return fmt.Errorf("create approved volume %q: %w", name, err)
+				}
 			}
-			return errors.Join(err, errors.New("docker daemon changed during volume approval"))
-		}
-		for _, name := range missing {
-			if _, err := docker.CreatePlainNamedVolume(context.Background(), name); err != nil {
-				docker.Close()
-				return fmt.Errorf("create approved plain Docker volume %q: %w", name, err)
+		} else {
+			docker, err := runtime.InspectDocker(context.Background(), r.runtime)
+			if err != nil || docker.Endpoint() != r.binding.Endpoint || docker.Info().ID != r.binding.DaemonID {
+				if docker != nil {
+					_ = docker.Close()
+				}
+				return errors.Join(err, errors.New("docker daemon changed during volume approval"))
 			}
+			for _, name := range missing {
+				if _, err := docker.CreatePlainNamedVolume(context.Background(), name); err != nil {
+					docker.Close()
+					return fmt.Errorf("create approved plain Docker volume %q: %w", name, err)
+				}
+			}
+			docker.Close()
 		}
-		docker.Close()
-		r.binding, r.NewVolumes, err = inspectServiceVolumeBinding(context.Background(), r.runtime, r.data, r.Volumes)
-		if err != nil || len(r.NewVolumes) != 0 {
-			return errors.Join(err, errors.New("approved Docker volumes could not be verified"))
+		after, remaining, err := inspectServiceVolumeBinding(context.Background(), r.runtime, r.data, r.Volumes)
+		if err != nil || len(remaining) != 0 || !preservesReviewedVolumes(current, after, missing) {
+			return errors.Join(err, errors.New("approved volumes could not be verified"))
 		}
+		r.binding, r.NewVolumes = after, nil
 	}
 	return nil
 }

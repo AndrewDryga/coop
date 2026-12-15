@@ -4,15 +4,19 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/loop"
 	"github.com/AndrewDryga/coop/internal/networkstate"
+	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/sshagent"
 )
 
@@ -135,7 +139,30 @@ func read() (history, error) {
 	return h, nil
 }
 
+// The desktop reads labels and resource figures directly, but uses the
+// same settings, override precedence and daemon fallback as the CLI.
+func desktopRuntime() (string, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	rt, err := runtime.DetectContext(ctx, cfg.RuntimeName)
+	if err != nil {
+		return "", err
+	}
+	return exec.LookPath(rt.Name)
+}
+
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--runtime" {
+		name, err := desktopRuntime()
+		if err != nil || json.NewEncoder(os.Stdout).Encode(name) != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	h, err := read()
 	if err != nil || json.NewEncoder(os.Stdout).Encode(h) != nil {
 		os.Exit(1)

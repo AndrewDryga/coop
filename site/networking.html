@@ -111,6 +111,7 @@
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
 <li><a href="#allow-one-website">Allow one website</a></li>
 <li><a href="#network-modes">Network modes</a></li>
+<li><a href="#apple-container">Apple Container</a></li>
 <li><a href="#setting-up-a-host">Setting up a host</a></li>
 <li class="reference-subsection"><a href="#fleet-workers-and-docker-in-docker">Fleet workers and Docker-in-Docker</a></li>
 <li><a href="#supported-today">Supported today</a></li>
@@ -264,17 +265,44 @@ more than the project sets. A project set to <code>open</code> needs your approv
 After you approve a project, a changed <code>box.egress</code> needs your approval again, with or without
 <code>COOP_EGRESS</code>.</li>
 </ul>
-<p>Filtered networking needs Docker. On another runtime, such as Apple&#39;s <code>container</code>, co:op refuses a
-run with no mode set. To start it, do one of these:</p>
-<ul>
-<li>run it with <code>--egress open</code> or <code>--egress offline</code></li>
-<li>set <code>COOP_EGRESS</code></li>
-<li>switch to Docker with <code>COOP_RUNTIME=docker</code></li>
-</ul>
-<p>co:op never switches a run to open networking unless you choose it.</p>
+</section><section class="doc-section reference-section" id="apple-container"><h2>Apple Container</h2>
+<p>On <a href="install.html#container-runtimes">Apple silicon</a>, <code>coop net setup</code> builds the managed client
+image and a Linux kernel with the BPF filesystem hooks Coop needs. The first build takes
+several minutes. Coop verifies the kernel digest and the client and init images before use.
+Run <code>coop doctor</code> to check the installation. In a Coop source checkout,
+<code>make apple-runtime-e2e</code> runs the service, lifecycle, filesystem, SSH, task and
+client probes in real VMs. It needs the managed images from setup. The probes
+use temporary projects and test keys. They need internet access to fetch images and
+check HTTPS, and make no calls to language models. For a report that fails on unexpected
+skips, run <code>COOP_RUNTIME=container make live-qualification OUT=/tmp/coop-apple-check</code>.</p>
+<p>Each box boots its own VM. Before the entry point runs, Coop installs the filesystem policy,
+checks the mounted sources again and applies the process limit. This also protects files
+created after startup. The Mac keeps provider credentials, the task server and the SSH
+signing agent. A private socket carries requests to them.</p>
+<p>With filtered access, Coop checks the TLS server name even when a client ignores
+<code>HTTPS_PROXY</code>. The guest redirects direct connections on approved TLS ports to
+the host over a private socket. Coop checks the original port and the name,
+resolves the name over HTTPS and refuses private addresses and host interfaces.
+Try <code>coop run --allow-domain example.com -- curl --noproxy &#39;*&#39; -fsS https://example.com</code>.</p>
+<p>A packet filter inside each VM blocks other traffic unless a rule grants a specific
+address, protocol and port. Service names resolve to the project&#39;s running instances.
+Coop reads the project&#39;s Compose file and starts those services with Apple Container.
+Use <code>coop up</code> and <code>coop down</code> as usual.</p>
+<p>Each filtered run starts its approved services on a private network. A service can
+reach approved HTTPS destinations directly or through its own proxy. The network
+log names the service that made the request. Services have no access to the
+agent&#39;s credentials. Coop tracks each launch separately so recovery can remove
+an interrupted run&#39;s services and network while preserving session data.</p>
+<p>Use <code>coop net runs</code> and <code>coop net inspect</code> to see host proxy activity and guest packet
+counts. If a VM exits before the final counters arrive, Coop keeps the measured totals
+and marks the record partial. <code>coop net recover</code> checks the installation, supervisor and
+run identity before removing an interrupted run.</p>
+<p>A project Dockerfile needs an explicit <code>coop build</code>. Review its context first. Builds
+have network access. Coop checks the resulting layers and refuses changes to the locked
+client paths. Changed inputs require a new build.</p>
 </section><section class="doc-section reference-section" id="setting-up-a-host"><h2>Setting up a host</h2>
-<p>Before your first filtered run, co:op runs five checks that Docker can enforce the network rules,
-and starts the run only if Docker is running and all five pass. Later runs skip the checks while
+<p>Before your first filtered run on Docker, co:op runs five checks that Docker can
+enforce the network rules. Runs start only after all five checks pass. Later runs skip the checks while
 the saved results are still valid. You still need to <a href="#asking-for-access">approve</a> what each
 project can reach.</p>
 <p>The checks use co:op&#39;s pinned gateway and client images with the selected Docker daemon, and
@@ -503,9 +531,9 @@ replacing an account stops the old run from using it. A fallback list can includ
 subscription accounts.</p>
 <p>The lead and the other agents in a box share one account per provider. Run agents in separate
 boxes if they shouldn&#39;t trust one another.</p>
-<p>Offline runs receive no provider keys and don&#39;t start a broker. Online provider runs need Docker
-with an ordinary bridge or a project services network. Host networking, arbitrary joins to another
-container&#39;s network, and Apple&#39;s <code>container</code> runtime don&#39;t support this setup.</p>
+<p>Offline runs receive no provider keys and don&#39;t start a broker. Online runs use a private
+socket on Apple Container. On Docker they need an ordinary bridge or a project services
+network. Host networking and arbitrary joins to another container&#39;s network prevent brokering.</p>
 <h3 id="how-the-provider-broker-works">How the provider broker works</h3>
 <p>Clients keep using their original provider URLs. co:op&#39;s adapter for each provider lists the origins
 and routes its client may use. A private loopback listener handles TLS for those origins. The
@@ -653,8 +681,8 @@ allows exact paths for streamable HTTP and the same-host routes described above 
 <li>a server whose secret is in two places, or whose secret header is anything other than literal
 text followed by one variable reference</li>
 <li>a server whose URL isn&#39;t plain <code>https</code> on port 443</li>
-<li>every server, when the box can&#39;t reach a helper: on Apple&#39;s <code>container</code> runtime, or with
-<code>--network none</code> or <code>--network container:…</code> in your runtime arguments. This happens only when
+<li>every server when Docker cannot reach the helper because your runtime arguments include
+<code>--network none</code> or <code>--network container:…</code>. This happens only when
 co:op has no sign-in or API key for the agent. With one, such a run doesn&#39;t start, because the
 <a href="#provider-credentials-stay-outside-the-box">provider broker</a> needs the same network.</li>
 </ul>
@@ -750,7 +778,7 @@ remove those rules and run <code>coop approve</code>.</p>
 </table></div></div>
 <p>The gateway never wraps a service&#39;s traffic in TLS. See
 <a href="box.html#one-url-inside-and-out">one URL inside and out</a>.</p>
-<p>Before a filtered run starts, co:op recreates each of those services and its dependencies on an
+<p>On Docker, before a filtered run starts, co:op recreates each of those services and its dependencies on an
 internal network owned by the project. The services can talk to each other but have no direct
 internet connection. Docker gives your computer no address on that network, so a service can&#39;t
 reach anything listening on your computer. This needs Docker Engine 28 or later, and with an older
@@ -767,7 +795,8 @@ the internal network and isn&#39;t reported as external traffic.</p>
 <p>A project that <a href="box.html#using-another-projects-dev-server">uses another project&#39;s dev server</a>
 reaches it over a private network, not through your computer, and needs no rule for it: the
 dependencies you approved with <code>coop approve</code> are the grant.</p>
-<p>co:op makes one internal Docker network for each pair of projects, the consumer and the producer.
+<p>On Apple Container, Coop checks each approved project pair and port before connecting to the producer.
+On Docker, co:op makes one internal network for each pair of projects, the consumer and the producer.
 Docker gives your computer no address on it, and it has no route to the internet and no IPv6, so
 it needs Docker Engine 28 or later. Only two kinds of box join it: the consumer&#39;s boxes, and the
 producer&#39;s box that holds the producer&#39;s <a href="box.html#dev-servers-in-your-browser">stable serve ports</a>,
@@ -973,10 +1002,6 @@ another tag or a container still uses it, and a run on the same files says why i
 <td><code>a filtered box runs coop&#39;s own image — unset COOP_<wbr/>IMAGE to start one</code></td>
 </tr>
 <tr>
-<td>a runtime other than Docker, including a run with no mode set</td>
-<td><code>filtered networking needs docker; &lt;runtime&gt; cannot run the network gateway — run this with --egress open or --egress offline, set COOP_<wbr/>EGRESS, or set COOP_<wbr/>RUNTIME=docker</code></td>
-</tr>
-<tr>
 <td><code>box.network: true</code> with no <code>service:</code> rule</td>
 <td><code>&lt;Agent&gt; cannot start because filtered boxes reach project services only through approved network rules</code>, then a complete rule to paste for each Compose service. In a terminal, <code>coop approve</code> offers to add them</td>
 </tr>
@@ -991,10 +1016,6 @@ another tag or a container still uses it, and a run on the same files says why i
 <tr>
 <td><code>protocol: ssh</code> in a network rule</td>
 <td><code>SSH hosts go under box.ssh in .agent/project.yaml, not in network rules</code></td>
-</tr>
-<tr>
-<td><code>--ssh</code> on a runtime other than Docker</td>
-<td><code>--ssh needs Docker; container cannot run Coop&#39;s SSH agent helper</code> · <code>Set COOP_<wbr/>RUNTIME=docker, or leave out --ssh.</code></td>
 </tr>
 <tr>
 <td><code>--ssh</code> with <code>--egress offline</code></td>

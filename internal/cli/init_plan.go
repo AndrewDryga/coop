@@ -384,7 +384,8 @@ type initCheckImgJSON struct {
 	// Rebuild is whether the next run builds the project's box image before it starts: the
 	// runtime lacks it, or it was built from an earlier box definition. That build can take many
 	// minutes. Absent while the runtime is not ready.
-	Rebuild *bool `json:"rebuild,omitempty"`
+	Rebuild      *bool `json:"rebuild,omitempty"`
+	NetworkReady *bool `json:"network_ready,omitempty"`
 }
 
 // gitInstalled is whether a Git that runs is on the PATH. On a Mac, /usr/bin/git is there
@@ -413,7 +414,7 @@ func (a *app) initCheck(repo string) (int, error) {
 	if _, inGit, err := forkspace.RepositoryRoot(repo); err == nil {
 		out.Git.Repository = inGit
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
 	defer cancel()
 	rt, err := runtime.DetectContext(ctx, a.cfg.RuntimeName)
 	switch {
@@ -450,6 +451,10 @@ func (a *app) initCheck(repo string) (int, error) {
 		_, skewed := box.BaseImageSkew(a.cfg, img)
 		rebuild := skewed || rt.ImageIDContext(ctx, img) == ""
 		out.Image.Rebuild = &rebuild
+		if out.Runtime.Filters {
+			ready := box.NetworkImagesReady(ctx, a.cfg, rt, repo)
+			out.Image.NetworkReady = &ready
+		}
 	}
 	if out.Image.Network != string(egress.Filtered) {
 		out.Image.Prepare = []string{"coop", "build"}

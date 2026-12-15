@@ -156,6 +156,7 @@ func closeInheritedFiles() {
 type lifelineOwner struct {
 	box, services, workspace string
 	activityRepo, activity   string
+	appleStack               string
 }
 
 // watchLifeline reads the pipe until coop says quit or the pipe ends. An end without quit means the
@@ -177,6 +178,9 @@ func watchLifeline(pipe io.Reader, rt runtime.Runtime, owner lifelineOwner, wait
 		if id, ok := strings.CutPrefix(line, "network "); ok {
 			networkRun = id
 		}
+		if stack, ok := strings.CutPrefix(line, "apple-stack "); ok {
+			owner.appleStack = stack
+		}
 		if rest, ok := strings.CutPrefix(line, "execution "); ok {
 			owner.activity, owner.activityRepo, _ = strings.Cut(rest, " ")
 		}
@@ -196,6 +200,26 @@ func watchLifeline(pipe io.Reader, rt runtime.Runtime, owner lifelineOwner, wait
 // sweep runs: its boxes and broker helpers, then its run's services, then its filtered run, and last
 // the launch's activity record once both passes removed every box.
 func reapLifeline(ctx context.Context, rt runtime.Runtime, owner lifelineOwner, networkRun string, late time.Duration) int {
+	// Reconstitute the CLI capability in this separate process. The
+	// parent can die partway through a migration, before a run ID exists.
+	var startup []string
+	if rt.IsApple() {
+		apple, err := runtime.DetectContext(ctx, "container")
+		if err != nil || !apple.AppleReady() {
+			return 0
+		}
+		rt, err = apple.FreezeCompose(ctx)
+		if err != nil {
+			return 0
+		}
+		if owner.appleStack != "" {
+			startup = strings.Fields(owner.appleStack)
+			_, daemon := rt.ComposeBinding()
+			if len(startup) != 3 || startup[0] != daemon {
+				return 0
+			}
+		}
+	}
 	orphans := []OrphanBox{{Evidence: owner.box}}
 	removed := 0
 	var passErr error // the last pass's: a box it could not remove may still run
@@ -214,7 +238,10 @@ func reapLifeline(ctx context.Context, rt runtime.Runtime, owner lifelineOwner, 
 	case <-ctx.Done():
 		passErr = ctx.Err()
 	}
-	if owner.services != "" {
+	if len(startup) == 3 && networkRun == "" && passErr == nil {
+		_ = removeAppleStack(ctx, rt, startup[1], startup[2])
+	}
+	if owner.services != "" && len(startup) == 0 {
 		// Judged on the services' own label: an editor session's services name the session, which may live.
 		host, _ := thisHost()
 		_, _ = reapOrphanServices(ctx, rt, owner.workspace, host, owner.services)

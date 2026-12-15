@@ -24,15 +24,17 @@ func TestRuntimeComposeControllerProjectCanTestAndRetainItsOwnData(t *testing.T)
 	if os.Getenv("DOCKER_CONFIG") == "" {
 		t.Setenv("DOCKER_CONFIG", filepath.Join(teststate.DeveloperHome(), ".docker"))
 	}
-	rt, err := runtime.Detect("docker")
-	if err != nil {
-		t.Fatal(err)
-	}
+	rt := composeTestRuntime(t)
 	const image = "postgres:18.6-alpine"
-	if code, err := rt.Run(nil, nil, os.Stderr, "pull", image); err != nil || code != 0 {
+	pull := []string{"pull", image}
+	if rt.AppleReady() {
+		pull = []string{"image", "pull", image}
+	}
+	if code, err := rt.Run(nil, nil, os.Stderr, pull...); err != nil || code != 0 {
 		t.Fatalf("pull PostgreSQL: %d %v", code, err)
 	}
 	cfg := &config.Config{BaseImage: image, ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "open", CPUs: "1", Memory: "1073741824", Pids: "256"}
+	PrepareRuntimeState(t, rt, cfg)
 	compose := `services:
   db:
     image: postgres:18.6-alpine
@@ -78,6 +80,15 @@ volumes:
 		// Runs before the cleanup above: a failed setup keeps its services' own words.
 		t.Cleanup(func() {
 			if !t.Failed() {
+				return
+			}
+			if rt.AppleReady() {
+				rows, _ := rt.AppleResources(context.Background(), "container", true, map[string]string{composeProjectLabel: ComposeProject(repo)})
+				for _, row := range rows {
+					var logs bytes.Buffer
+					_, _ = rt.Run(nil, &logs, &logs, "logs", "-n", "80", row.ID)
+					t.Logf("service %s logs:\n%s", row.ID, logs.String())
+				}
 				return
 			}
 			var ids bytes.Buffer
@@ -201,6 +212,13 @@ volumes:
 func assertControllerRuntimeGone(t *testing.T, rt runtime.Runtime, repo string) {
 	t.Helper()
 	for _, resource := range []string{"container", "network", "volume"} {
+		if rt.AppleReady() {
+			rows, err := rt.AppleResources(t.Context(), resource, true, map[string]string{composeProjectLabel: ComposeProject(repo)})
+			if err != nil || len(rows) > 0 {
+				t.Fatalf("Apple %s resources remain: %d %v", resource, len(rows), err)
+			}
+			continue
+		}
 		var output bytes.Buffer
 		code, err := rt.Run(nil, &output, os.Stderr, resource, "ls", "-q", "--filter", "label="+composeProjectLabel+"="+ComposeProject(repo))
 		if err != nil || code != 0 || strings.TrimSpace(output.String()) != "" {

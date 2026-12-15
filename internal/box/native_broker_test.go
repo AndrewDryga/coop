@@ -214,7 +214,7 @@ func TestNativeRunPublishesGuardOnlyExpiringAccess(t *testing.T) {
 	if err != nil || !ca.IsCA {
 		t.Fatal("invalid public CA", err)
 	}
-	args, err := run.agentArgs(compositionArtifactOps{})
+	args, err := run.agentArgs(compositionArtifactOps{}, false)
 	if err != nil || strings.Contains(strings.Join(args, " "), run.dir) || strings.Contains(strings.Join(args, " "), private) {
 		t.Fatal("guard custody entered agent arguments", err)
 	}

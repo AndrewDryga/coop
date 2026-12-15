@@ -15,7 +15,10 @@ import (
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/networkview"
 	"github.com/AndrewDryga/coop/internal/testutil/liveprovider"
+	"github.com/AndrewDryga/coop/internal/testutil/nativeauth"
 	"github.com/AndrewDryga/coop/internal/testutil/procharness"
 )
 
@@ -314,5 +317,56 @@ func TestProviderNetworkLiveContractMCPWitness(t *testing.T) {
 	}
 	if err := verifyProviderNetworkLiveMCP(root, path); err == nil {
 		t.Fatal("unbounded witness accepted")
+	}
+}
+
+func TestProviderNetworkLiveContractBrokerIsNotAnAgentGrant(t *testing.T) {
+	cfg := &config.Config{ConfigDir: t.TempDir()}
+	importNetworkLiveGrokLogin(t, cfg, time.Now().Add(3*time.Hour), "inert")
+	hosts, err := box.ProviderBrokerHosts(t.Context(), cfg, "grok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := egress.Snapshot{Mode: egress.Filtered, Grants: []egress.Grant{{
+		ID: "rule", Rule: egress.Rule{To: egress.Destination{Domain: "allowed.example"}, Protocol: "tls", Ports: []int{9443}},
+	}}}
+	c := networkview.Connection{Name: "cli-chat-proxy.grok.com", NameSource: "broker", Peer: "192.0.2.1:443", Transport: "tls"}
+	if !providerConnectionAllowed(policy, hosts, c) || providerConnectionAllowed(policy, nil, c) {
+		t.Fatal("receipt did not require the selected account")
+	}
+	for _, change := range []func(*networkview.Connection){
+		func(c *networkview.Connection) { c.Service = "other" },
+		func(c *networkview.Connection) { c.Peer = "192.0.2.1:444" },
+		func(c *networkview.Connection) { c.Peer = "bad" },
+		func(c *networkview.Connection) { c.Name = "chatgpt.com" },
+		func(c *networkview.Connection) { c.NameSource = "sni" },
+		func(c *networkview.Connection) { c.RuleID = "rule" },
+	} {
+		bad := c
+		change(&bad)
+		if providerConnectionAllowed(policy, hosts, bad) {
+			t.Errorf("ungranted flow accepted: %+v", bad)
+		}
+	}
+	importNativeFixture(t, cfg, "codex", "default", nativeauth.Files(t, "codex", "default"))
+	codex, err := box.ProviderBrokerHosts(t.Context(), cfg, "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Name = "github.com"
+	if !providerConnectionAllowed(policy, codex, c) || providerConnectionAllowed(policy, hosts, c) {
+		t.Fatal("curated plugin download must belong to the Codex broker")
+	}
+	c.NameSource = "sni"
+	if providerConnectionAllowed(policy, codex, c) {
+		t.Fatal("download became a direct grant")
+	}
+	c = networkview.Connection{Name: "allowed.example", NameSource: "sni", RuleID: "rule", Peer: "192.0.2.1:9443", Transport: "tls"}
+	if !providerConnectionAllowed(policy, hosts, c) {
+		t.Fatal("ordinary TLS grant refused")
+	}
+	c.Peer = "192.0.2.1:443"
+	if providerConnectionAllowed(policy, hosts, c) {
+		t.Fatal("wrong TLS port accepted")
 	}
 }

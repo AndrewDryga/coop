@@ -171,9 +171,11 @@ func filesystemNormalizerGone(t *testing.T, docker *runtime.Docker, image string
 	if count == 0 {
 		t.Fatal("no kernel identities to verify")
 	}
-	if data, err := exec.CommandContext(t.Context(), docker.Binary(), args...).CombinedOutput(); err != nil {
+	data, err := exec.CommandContext(t.Context(), docker.Binary(), args...).CombinedOutput()
+	if err != nil {
 		t.Fatalf("kernel objects survived: %v: %s", err, data)
 	}
+	t.Log(strings.TrimSpace(string(data)))
 }
 
 func TestFilesystemNormalizerLifetimeRuntime(t *testing.T) {
@@ -243,6 +245,9 @@ func TestFilesystemNormalizerLifetimeRuntime(t *testing.T) {
 				filesystemNormalizerGone(t, docker, image, inner)
 			}
 			retireFixtureFilesystemController(t, docker, c)
+			if _, err := os.Stat(c.dir); !os.IsNotExist(err) {
+				t.Fatalf("controller recovery did not retire the fixture: %v", err)
+			}
 			filesystemNormalizerGone(t, docker, image, ids)
 			t.Logf("%s: all captured controller identities retired", fault)
 		})
@@ -275,6 +280,9 @@ func TestFilesystemNormalizerLifetimeRuntime(t *testing.T) {
 		}
 		filesystemNormalizerGone(t, docker, image, second)
 		retireFixtureFilesystemController(t, docker, c)
+		if _, err := os.Stat(c.dir); !os.IsNotExist(err) {
+			t.Fatalf("controller recovery did not retire the fixture: %v", err)
+		}
 		filesystemNormalizerGone(t, docker, image, shared)
 	})
 }

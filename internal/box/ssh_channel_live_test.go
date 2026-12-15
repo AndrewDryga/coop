@@ -29,6 +29,10 @@ func TestSSHChannelLiveInARealContainer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("no runtime: %v", err)
 	}
+	if rt.AppleReady() {
+		testSSHChannelApple(t, rt)
+		return
+	}
 	if !rt.SupportsRunLimits() {
 		t.Fatalf("the SSH channel needs Docker, not %s", rt.Name)
 	}
@@ -127,4 +131,40 @@ func runSSHAgentClient(t *testing.T, ctx context.Context, rt runtime.Runtime, im
 	}
 	t.Logf("client (volume %q, user %s):\n%s%s", volume, user, out.String(), errOut.String())
 	return out.String()
+}
+
+// Apple does not share a helper volume between VMs. Use the same Go
+// agent client and the same in-memory keyrings through the actual box.
+func testSSHChannelApple(t *testing.T, rt runtime.Runtime) {
+	t.Helper()
+	dir := buildSSHAgentClient(t, rt)
+	image := appleBase()
+	cfg := &config.Config{ConfigDir: t.TempDir(), BoxHome: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "512m", CPUs: "1", Pids: "128"}
+	PrepareRuntimeState(t, rt, cfg)
+	run := func(server SSHAgentServer) string {
+		t.Helper()
+		var out, stderr strings.Builder
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		code, err := Run(cfg, rt, RunSpec{Ctx: ctx, Repo: dir, Workdir: "/workspace", Image: image, SSHAgentProbe: server, Cmd: []string{"sh", "-c", "exec ./sshagentclient \"$SSH_AUTH_SOCK\""}, Quiet: true, Batch: true, Stdout: &out, Stderr: &stderr})
+		if code != 0 && !(server == nil && code == 3) || err != nil {
+			t.Fatalf("SSH client failed (%d): %v\n%s", code, err, stderr.String())
+		}
+		return out.String()
+	}
+	proxy, allowed, keys, _ := sshTestProxy(t)
+	other, otherAllowed, _, _ := sshTestProxy(t)
+	got := run(proxy)
+	if !strings.HasPrefix(got, "KEY "+allowed+" coop: github.com\n") || strings.Count(got, "KEY ") != 1 || !strings.Contains(got, "REMOVEALL refused") || !strings.Contains(got, "UNLINK refused") {
+		t.Fatalf("SSH agent channel: %s", got)
+	}
+	if held, _ := keys.List(); len(held) != 2 {
+		t.Fatalf("agent retained %d keys", len(held))
+	}
+	if got := run(other); !strings.Contains(got, "KEY "+otherAllowed) || strings.Contains(got, allowed) {
+		t.Fatalf("agent reused across runs: %s", got)
+	}
+	if got := run(nil); !strings.HasPrefix(got, "NOCONNECT") {
+		t.Fatalf("unapproved agent available: %s", got)
+	}
 }

@@ -1142,6 +1142,9 @@ pub struct Net {
 
 #[derive(Clone, Default)]
 pub struct BoxStat {
+    /// The executable that supplied this row, even if settings subsequently change.
+    pub runtime_cli: String,
+    pub stats_missing: bool,
     /// The ports it publishes on this Mac, as "localhost:5432".
     pub ports: Vec<String>,
     /// What a person calls it: an agent's target, a service's name, or what a helper does.
@@ -1181,6 +1184,8 @@ impl BoxStat {
     /// A copy without the three histories, which hold up to 720 samples each.
     pub fn without_history(&self) -> BoxStat {
         BoxStat {
+            runtime_cli: self.runtime_cli.clone(),
+            stats_missing: self.stats_missing,
             ports: self.ports.clone(),
             label: self.label.clone(),
             agent: self.agent.clone(),
@@ -2240,6 +2245,7 @@ pub struct World {
     /// The container runtime does not answer. The window says so once, in place of each read
     /// that failed for it.
     pub runtime_down: bool,
+    pub runtime_cli: String,
     pub projects_interrupted: bool,
     /// coop lists no project on this Mac and none was added here: a first launch.
     pub fresh: bool,

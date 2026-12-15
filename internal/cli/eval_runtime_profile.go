@@ -114,11 +114,14 @@ func (a *app) prepareEvalProfiles(ctx context.Context, plan *eval.Plan, frozen [
 			if err != nil {
 				return nil, err
 			}
-			q, err := capture.Store.Qualification(capture.QualificationID)
-			if err != nil {
-				return nil, err
+			platform := "linux/arm64"
+			if !a.rt.AppleReady() {
+				q, err := capture.Store.Qualification(capture.QualificationID)
+				if err != nil {
+					return nil, err
+				}
+				platform = q.Candidate.Runtime.OS + "/" + runtime.Architecture(q.Candidate.Runtime.Architecture)
 			}
-			platform := q.Candidate.Runtime.OS + "/" + runtime.Architecture(q.Candidate.Runtime.Architecture)
 			if r.ImageID != "" && (r.ImageID != image || r.Platform != platform) {
 				return nil, fmt.Errorf("runtime profile resolved different image/platform across configurations")
 			}

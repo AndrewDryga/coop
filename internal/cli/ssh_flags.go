@@ -82,7 +82,7 @@ func (a *app) takeSSHFlags(args []string) ([]string, error) {
 // refuseSSHRuntime refuses --ssh before anything starts on a runtime that cannot run the agent's
 // helper container.
 func (a *app) refuseSSHRuntime() error {
-	if len(a.ssh) == 0 || a.rt.SupportsRunLimits() {
+	if len(a.ssh) == 0 || a.rt.SupportsRunLimits() || a.rt.AppleReady() {
 		return nil
 	}
 	return &ui.UsageError{

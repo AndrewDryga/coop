@@ -256,7 +256,9 @@ func (c *Collector) ingest(guards []GuardEvent, gt GuardTotals, proxies []EnvoyE
 			// An SSH route flow is named by the approved destination its CONNECT matched, not by a
 			// ClientHello; its rule ID says which route admitted it.
 			transport, source := "tls", "sni"
-			if strings.HasPrefix(event.RuleID, "ssh:") {
+			if event.Broker {
+				source = "broker"
+			} else if strings.HasPrefix(event.RuleID, "ssh:") {
 				transport, source = "ssh", "connect"
 			}
 			c.flows[event.FlowID] = &collectedFlow{peer: peer, lastBoot: event.BootAt,

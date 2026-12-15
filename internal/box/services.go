@@ -96,6 +96,9 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 	if err != nil {
 		return startedServices{}, &ComposeRefused{Verb: "run", File: filepath.Base(file), Err: err}
 	}
+	if rt.AppleReady() {
+		return startAppleServices(ctx, rt, workspace, file, owner, network, labels, stderr, review, selected, data, exposedRoots...)
+	}
 	args, cleanup, hidden, err := snapshotComposeArgsForStartPinned(ctx, rt, workspace, file, owner, data, selected, review != nil, exposedRoots...)
 	if err != nil {
 		return startedServices{}, &ComposeRefused{Verb: "run", File: filepath.Base(file), Err: err}
@@ -570,6 +573,17 @@ var serviceTeardownTimeout = 15 * time.Second
 // DownServicesFile stops services from an explicit Compose file. Review runs use it to
 // remove their short-lived project, network, and volumes before the disposable candidate goes away.
 func DownServicesFile(rt runtime.Runtime, workspace, file string, volumes bool, stdout, stderr io.Writer, exposedRoots ...string) error {
+	if rt.AppleReady() {
+		var vs []ServiceVolume
+		var err error
+		if volumes {
+			vs, err = ServiceVolumes(rt, workspace, stderr)
+			if err != nil {
+				return err
+			}
+		}
+		return StopDevelopmentServices(context.Background(), rt, workspace, vs, stdout, stderr)
+	}
 	if file == "" {
 		return nil
 	}
@@ -656,7 +670,7 @@ func removeServiceVolumes(rt runtime.Runtime, volumes []ServiceVolume, stdout, s
 // are gone. It holds no data of its own: it is the workspace, and removing a volume never touches the
 // folder it is bound to. So it goes with the project's containers, even when the data volumes stay.
 func removeWorkspaceVolume(ctx context.Context, rt runtime.Runtime, project string) error {
-	if !rt.SupportsCompose() {
+	if !rt.SupportsCompose() || rt.AppleReady() {
 		return nil // no Compose, so no volume of its making
 	}
 	var out bytes.Buffer
@@ -717,6 +731,17 @@ var ErrVolumesUnknown = errors.New("the runtime did not return the project's vol
 // list: "nothing to delete" has to be evidence, since it is printed right before a deletion.
 func ServiceVolumes(rt runtime.Runtime, workspace string, stderr io.Writer) ([]ServiceVolume, error) {
 	project := ComposeProject(workspace)
+	if rt.AppleReady() {
+		rows, err := rt.AppleResources(context.Background(), "volume", true, map[string]string{composeProjectLabel: project})
+		if err != nil {
+			return nil, ErrVolumesUnknown
+		}
+		var volumes []ServiceVolume
+		for _, r := range rows {
+			volumes = append(volumes, ServiceVolume{Name: r.ID, Holds: scaffoldVolumeHolds[strings.TrimPrefix(r.ID, project+"_")]})
+		}
+		return volumes, nil
+	}
 	var out bytes.Buffer
 	// The runtime's own complaint goes straight to the terminal, where every other runtime
 	// diagnostic appears; the error below is what coop can say about it.
@@ -794,6 +819,7 @@ func StopServicesForOwner(ctx context.Context, rt runtime.Runtime, workspace, po
 // stopped — is attached to any more, and reports how many it removed. Compose recreates a network
 // on the next start, so nothing is lost; a network still in use is left alone.
 func RemoveProjectNetworks(ctx context.Context, rt runtime.Runtime, project string) (int, error) {
+
 	networks, err := rt.Networks(ctx, []string{"label=" + composeProjectLabel + "=" + project})
 	if err != nil {
 		return 0, fmt.Errorf("list %s networks: %w", project, err)
@@ -834,6 +860,30 @@ func networkGone(ctx context.Context, rt runtime.Runtime, network runtime.Networ
 }
 
 func runCompose(rt runtime.Runtime, stdout, stderr io.Writer, action string, args []string) error {
+	if rt.AppleReady() && action == "config --services" {
+		data, err := appleResolvedConfig(context.Background(), args)
+		if err != nil {
+			return err
+		}
+		var doc composeDoc
+		if err = yaml.Unmarshal(data, &doc); err != nil {
+			return err
+		}
+		names, err := activeServiceNames(doc, nil)
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(stdout, strings.Join(names, "\n"))
+		return err
+	}
+	if rt.AppleReady() && strings.HasPrefix(action, "config") {
+		data, err := appleResolvedConfig(context.Background(), args)
+		if err != nil {
+			return err
+		}
+		_, err = stdout.Write(data)
+		return err
+	}
 	code, err := rt.RunCompose(nil, stdout, stderr, args...)
 	if err != nil {
 		return err
@@ -901,7 +951,7 @@ func liveBoxNames(live []forkspace.ExecutionObservation) []string {
 // autoUpServices reports whether box.Run should auto-start sibling services before launching a
 // box: the COOP_AUTO_UP toggle is on (default), the box joins the services network (so it could
 // reach them), it isn't offline (COOP_EGRESS=offline, where there's nothing to reach), and the
-// runtime supports compose — Apple `container` does not. Not for a retry reusing its
+// runtime supports the project's services. Not for a retry reusing its
 // already-prepared stack, a reviewer inspecting a worker's evidence, or a model probe, which only
 // asks the agent for its model list and whose private project would outlive it. The caller checks
 // whether a compose file exists.

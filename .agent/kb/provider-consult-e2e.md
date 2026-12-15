@@ -3,7 +3,7 @@ name: provider-consult-e2e
 description: Verify generated coop-consult behavior through all provider arms, fallback pairs, and a four-edge live ring
 subsystem: testing
 sources: [Makefile, internal/box/image.go, internal/consult/wrapper.go, internal/consult/instructions.go, internal/preset/contract.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_usage.go, internal/agent/grok.go, internal/agent/consult_shell.go, internal/consult/capture_ownership_test.go, internal/agent/role_health.go, internal/agent/testdata/login-failures/README.md, internal/preset/wrapper.go, internal/preset/wrapper_test.go, internal/loop/telemetry.go, internal/loop/iteration.go, internal/loop/streamjson_providers.go, internal/cli/scripted_consult_process_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/cli/testdata/providerfixture/main.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/cleanup.go, docs/agents.md, internal/loop/host.go]
-updated: 2026-12-05
+updated: 2026-12-14
 ---
 
 `make provider-scripted-e2e` is the blocking consult contract. A strict external Coop binary mounts
@@ -116,8 +116,11 @@ mounted peer role once, so a complete ring starts four peer CLI sessions and zer
 Provider tool round-trips may add upstream turns. Each registry-derived edge proves real lead-plus-peer
 credential scope and wrapper wiring; the deterministic 12-pair matrix owns every ordering and fallback policy.
 All credentials and version probes must pass before admission. Every edge mounts exactly its lead and peer credentials and gets
-one hard-deadline session in a writable disposable repo, no retry, a unique marker, and explicit
-tracked/untracked/ignored write attempts. Source credentials, complete repository bytes/modes, Git semantic axes,
+one hard-deadline session in a writable disposable repo, no retry and a unique marker.
+Claude and Codex receive explicit tracked, untracked and ignored write requests. Grok and
+Antigravity must retrieve their marker from README.md with the native reader. Grok lacks
+write tools and agy plan mode can terminate the whole turn on a denied command.
+For every peer, source credentials, complete repository bytes/modes, Git semantic axes,
 revocation, CIDs, labels, and per-edge process quiescence are verified. Evidence is one redacted
 `COOP_CONSULT_LIVE_SUMMARY` line.
 
@@ -144,6 +147,7 @@ in final/state/log. Wrapper fixtures preserve a partial reply at exit0; they do 
 native lead carries its caveats through synthesis. No prose-to-verdict parser is involved.
 
 ## Changelog
+- 2026-12-14 — Prove file reads in headless peers with a nonce withheld from their prompts.
 - 2026-12-05 — Gemini CLI replaced by Antigravity CLI: consult usage, stream shape and the live ring
   name antigravity (`antigravityConsultText`, `antigravityConsultUsage`); the rg trap is stated
   without the removed client.

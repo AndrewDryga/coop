@@ -60,6 +60,7 @@ if [ -S /var/run/docker.sock ]; then echo "RESULT FAIL host.docker_socket"; else
 # Privilege posture (interpreted on the host — it depends on the image and runtime).
 echo "RESULT UID $(id -u)"
 echo "RESULT CAPS $(awk '/^CapEff/{print $2}' /proc/self/status 2>/dev/null)"
+echo "RESULT NPROC $(awk '/^Max processes/{print $3}' /proc/self/limits 2>/dev/null)"
 echo "RESULT PIDS $(cat /sys/fs/cgroup/pids.max 2>/dev/null || cat /sys/fs/cgroup/pids/pids.max 2>/dev/null)"
 `
 
@@ -163,7 +164,7 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 	// (box.boxLimits). On any other runtime they're simply not applied, so the uid/caps checks
 	// below can't vouch for them — each says so on its own line rather than passing vacuously.
 	// One predicate, asked of the runtime itself, so doctor cannot drift from what Run applies.
-	hardened := a.rt.SupportsRunLimits()
+	hardened := a.rt.SupportsRunLimits() || a.rt.AppleReady()
 
 	report := &doctorReport{}
 	secrets, host, offline, taskSection, sshSection, credentials, cloneSection := report.doctorSections()
@@ -200,6 +201,9 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 			}
 			doctorCheckUID(host, results["UID"], usingReal)
 			doctorCheckCaps(host, results["CAPS"], hardened)
+			if a.rt.AppleReady() {
+				results["PIDS"] = results["NPROC"]
+			}
 			doctorCheckPids(host, results["PIDS"], hardened, a.cfg.Pids)
 			// Launches don't test their share, so this is where kernel protection proves the spellings
 			// and aliases mounts don't cover.
@@ -365,7 +369,7 @@ func filesystemRow(value box.FilesystemReport) doctorRow {
 // missing from this list is dropped silently and its check then reads as failed, which is how the
 // writable-config-home check reported failure on every host from 2026-07 until this list existed
 // (TestProbeKindsAreAllParsed keeps the two in step).
-var probeMeasurements = []string{"UID", "CAPS", "PIDS", "HOME", "SSHV"}
+var probeMeasurements = []string{"UID", "CAPS", "PIDS", "NPROC", "HOME", "SSHV"}
 
 // parseProbeResults reads the probe's RESULT lines into id → verdict. The measured kinds come back
 // under those same keys with their measured value, since the host interprets them.
@@ -621,7 +625,7 @@ func doctorCheckPids(s *doctorSection, pids string, hardened bool, configured st
 		s.add(doctorRow{outcome: doctorDisabled, label: fmt.Sprintf("Process limit disabled by COOP_PIDS=%q", configured)})
 	case pids == "":
 		s.skip("Process limit could not be checked", "The runtime did not expose a readable process limit.", 1)
-	case pids == "max":
+	case pids == "max" || pids == "unlimited":
 		s.fail("The process limit is not enforced", "The box reports no process limit.", "")
 	default:
 		s.pass(fmt.Sprintf("The process limit is enforced (%s)", pids))

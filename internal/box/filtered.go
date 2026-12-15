@@ -28,6 +28,7 @@ import (
 // CapturedEgress is trusted host-selected authority, never a remote request DTO.
 // The loop owner retains one frozen capture across provider rotation.
 type CapturedEgress struct {
+	appleSmoke                            bool
 	Store                                 *networkstate.Store
 	Project, Fingerprint, QualificationID string
 	// Secrets is networkstate.SecretsDigest of the box.secrets this capture was admitted with. The

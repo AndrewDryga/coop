@@ -315,7 +315,12 @@ func recoverNetworkRun(ctx context.Context, evidence *networkstate.Evidence, rec
 	// Only a resource still at the runtime needs its daemon. A supervisor that died after removing
 	// its containers and volumes leaves at most its files and its receipt, and neither needs it.
 	if slices.ContainsFunc(record.Resources, func(r networkstate.Resource) bool { return r.State != "gone" }) {
-		if record = recoverLeftovers(ctx, evidence, record, connect, now, &out); out.Skipped != "" {
+		if record.Runtime == "container" {
+			record = recoverAppleRun(ctx, evidence, record, &out)
+		} else {
+			record = recoverLeftovers(ctx, evidence, record, connect, now, &out)
+		}
+		if out.Skipped != "" {
 			return out
 		}
 	}

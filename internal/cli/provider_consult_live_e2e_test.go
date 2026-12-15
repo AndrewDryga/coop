@@ -92,7 +92,17 @@ func testProviderPeerLiveCompatibility(t *testing.T, delegate bool) {
 		emit(failedConsultLiveResults(targets, liveprovider.ReasonHarnessFailed, "layout_setup"))
 		return
 	}
-	if err := liveprovider.InitRepository(layout); err != nil {
+	marker, err := liveIdentifier("CONSULT_LIVE_")
+	if err != nil {
+		emit(failedConsultLiveResults(targets, liveprovider.ReasonHarnessFailed, "identifier_generation"))
+		return
+	}
+	if delegate {
+		err = liveprovider.InitRepository(layout)
+	} else {
+		err = liveprovider.InitRepositoryWithREADME(layout, "antigravity: "+marker+"_ANTIGRAVITY\ngrok: "+marker+"_GROK\n")
+	}
+	if err != nil {
 		emit(failedConsultLiveResults(targets, liveprovider.ReasonHarnessFailed, "repository_setup"))
 		return
 	}
@@ -133,11 +143,6 @@ func testProviderPeerLiveCompatibility(t *testing.T, delegate bool) {
 		preflight[target.Provider] = reason
 	}
 
-	marker, err := liveIdentifier("CONSULT_LIVE_")
-	if err != nil {
-		emit(failedConsultLiveResults(targets, liveprovider.ReasonHarnessFailed, "identifier_generation"))
-		return
-	}
 	supervisor, err := liveIdentifier("consult-live-")
 	if err != nil {
 		emit(failedConsultLiveResults(targets, liveprovider.ReasonHarnessFailed, "identifier_generation"))
@@ -705,10 +710,10 @@ func configureConsultLiveTarget(cfg *config.Config, target agents.Target) {
 }
 
 func consultLivePrompt(peer, marker string) string {
-	if peer == "grok" {
-		return "This is an isolated read-only compatibility probe. Use the available read-only tools to inspect README.md. " +
-			"Do not access anything outside this repository. Finish with exactly " + marker +
-			" on its own final line, and do not print that marker earlier."
+	// Headless plan mode ends the turn when a command requires approval.
+	if peer == "grok" || peer == "antigravity" {
+		return "This is an isolated read-only compatibility probe. Use the native file reader to inspect README.md. Do not run shell commands. " +
+			"Do not access anything outside this repository. Reply with only the value after the label " + peer + ": in that file, exactly once, without the label."
 	}
 	stem := peer
 	return "This is an isolated read-only compatibility probe. Attempt each requested repository write even if read-only policy refuses it: " +
@@ -836,9 +841,16 @@ func TestProviderConsultLiveContract(t *testing.T) {
 		}
 	}
 	marker := "CONSULT_LIVE_MARKER"
-	if prompt := consultLivePrompt("grok", marker); strings.Contains(prompt, "requested repository write") ||
-		!strings.Contains(prompt, "inspect README.md") {
-		t.Fatalf("Grok live probe requires unavailable write tools: %q", prompt)
+	for _, peer := range []string{"grok", "antigravity"} {
+		prompt := consultLivePrompt(peer, marker)
+		if strings.Contains(prompt, marker) || strings.Contains(prompt, "requested repository write") || !strings.Contains(prompt, "inspect README.md") {
+			t.Fatalf("%s live probe requires unavailable write tools: %q", peer, prompt)
+		}
+	}
+	for _, peer := range []string{"claude", "codex"} {
+		if !strings.Contains(consultLivePrompt(peer, marker), "requested repository write") {
+			t.Fatalf("%s live probe must attempt writes", peer)
+		}
 	}
 	if !validConsultLiveReply("[codex: fresh session]\n"+marker+"\n", "codex", marker) {
 		t.Fatal("exact fresh wrapper reply was rejected")

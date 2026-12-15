@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,7 +33,20 @@ type ListedContainer struct {
 // list is read and filtered here.
 func (r Runtime) RunningContainersLabeled(ctx context.Context, keys []string, names ...string) ([]ListedContainer, error) {
 	if r.kind() == runtimeAppleContainer {
-		return nil, errors.New("label inspection is unsupported by Apple container")
+		rows, err := r.appleContainers(ctx, false)
+		if err != nil {
+			return nil, err
+		}
+		var matches []ListedContainer
+		for _, row := range rows {
+			for _, key := range keys {
+				if row.Labels[key] != "" {
+					matches = append(matches, ListedContainer{ID: row.ID, Name: row.ID, Labels: appleLabels(row, names)})
+					break
+				}
+			}
+		}
+		return matches, nil
 	}
 	fields := []string{"{{json .ID}}", "{{json .Names}}", "{{json .Ports}}"}
 	for _, name := range names {
@@ -93,11 +107,29 @@ type ContainerUse struct {
 // when the socket does not within socketUseTimeout, or knows none of ids: then it is not the daemon
 // that listed them.
 func (r Runtime) ContainersUse(ctx context.Context, ids []string) (map[string]ContainerUse, error) {
-	if r.kind() == runtimeAppleContainer {
-		return nil, errors.New("resource use is unsupported by Apple container")
-	}
 	if len(ids) == 0 {
 		return map[string]ContainerUse{}, nil
+	}
+	if r.IsApple() {
+		data, err := contextCommand(ctx, r.Name, "stats", "--no-stream", "--format", "json").Output()
+		if err != nil {
+			return nil, err
+		}
+		var rows []struct {
+			ID               string
+			CPUUtilization   float64
+			MemoryUsageBytes int64
+		}
+		if err := json.Unmarshal(data, &rows); err != nil {
+			return nil, err
+		}
+		use := make(map[string]ContainerUse)
+		for _, row := range rows {
+			if slices.Contains(ids, row.ID) {
+				use[row.ID] = ContainerUse{CPUPercent: 100 * row.CPUUtilization, MemoryBytes: row.MemoryUsageBytes}
+			}
+		}
+		return use, nil
 	}
 	if endpoint, err := r.localDockerEndpoint(ctx); err == nil {
 		// Its own deadline, so a socket that takes the connection and never answers leaves docker

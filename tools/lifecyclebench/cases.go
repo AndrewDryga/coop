@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/runtime"
 	"golang.org/x/sys/unix"
 )
 
@@ -43,6 +44,8 @@ const killGrace = 5 * time.Second
 // bench is one measuring run: the coop it measures, where, and how it runs things. The how is
 // fields, so a test can stand in a fake runtime, a stand-in coop and short bounds.
 type bench struct {
+	cleanupErr               error
+	apple                    *runtime.Runtime
 	coop, repo, runtime      string
 	env                      []string              // what every launch inherits
 	command                  commandFunc           // runtime queries and metadata probes
@@ -74,7 +77,7 @@ func (b *bench) coopCommand(token string, env []string, args ...string) *exec.Cm
 	}
 	cmd := exec.Command(b.coop, args...)
 	cmd.Dir = b.repo
-	cmd.Env = append(slices.Concat(b.env, env), "COOP_RUN_ARGS="+runArgs)
+	cmd.Env = append(slices.Concat(b.env, env), "COOP_RUN_ARGS="+runArgs, "COOP_RUNTIME="+b.runtime)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return cmd
 }
@@ -235,6 +238,9 @@ func (b *bench) sampleRun(ctx context.Context, extra []string, atStop bool) (sam
 		return sample{}, err
 	}
 	ours.heard(p.stdout.String() + p.stderr.String())
+	if announced && !p.cmd.ProcessState.Success() {
+		return failed(fmt.Sprintf("box exited %d after readiness: %s", p.cmd.ProcessState.ExitCode(), redact(tail(p.stderr.String(), 400)))), nil
+	}
 	if !announced {
 		said := p.stderr.String()
 		if said == "" {

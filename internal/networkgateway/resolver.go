@@ -93,6 +93,8 @@ func NewResolver(policy egress.Snapshot, protected []netip.Prefix, services []Se
 // name. The query name is matched exactly, case-insensitively, with at most one
 // terminal dot: no search-domain guessing and no partial match.
 func (r *Resolver) serviceAnswer(name string) (netip.Addr, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	address, ok := r.services[strings.ToLower(strings.TrimSuffix(name, "."))]
 	return address, ok
 }

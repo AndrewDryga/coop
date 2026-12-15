@@ -2,8 +2,8 @@
 name: lifecycle-latency-measurement
 description: how to measure a box/editor start or stop change without fooling yourself — pair the two builds and alternate them, never bisect a noisy metric single-shot, build the comparison binary where its version stamp is honest, and know why an old binary cannot run in an approved project
 subsystem: testing
-sources: [tools/lifecyclebench, tools/servicesbench, Makefile, internal/box/run.go, internal/cli/acp_cmd.go, internal/cli/cli.go, internal/runtime/docker_lifecycle.go]
-updated: 2026-12-12
+sources: [tools/lifecyclebench, tools/servicesbench, Makefile, internal/box/run.go, internal/cli/acp_cmd.go, internal/cli/cli.go, internal/runtime/docker_lifecycle.go, internal/runtime/apple_resources.go]
+updated: 2026-12-14
 ---
 
 `make lifecycle-bench` (`go run ./tools/lifecyclebench`) is the instrument for every start/stop
@@ -148,8 +148,15 @@ an approved project is unobtainable at acceptable cost — use the bare control 
   explicit — so `!present` there is definitively "removed", not an auto-remove race.)
 - **The first `filtered_start` sample in a fresh workspace is setup, not steady state** (22 s vs
   ~2.5 s). Warm with one throwaway sample before a measured run, and warm BOTH arms the same way.
-- **A stop number below ~0.04 s is the probe's resolution**, not the product's: two runtime queries
-  are the floor on any gone-yet answer.
+- **A normal stop includes the final inventory.** The engines issue different queries. Subtract
+  each row's `extra.after_process_returned_s` before computing the median for command exit.
+  Keep the full time to confirmed cleanup alongside it.
+- **Pair engines on one host.** Set `COOP_RUNTIME=docker` or `COOP_RUNTIME=container` explicitly.
+  Use the same arm64 image digest, warm both paths and alternate engine order across rounds.
+  Count every successful exit and marker, including service samples. Confirm the service answers
+  and keeps the same instance across a stopped start and its subsequent running start.
+  Engine-specific ownership checks apply to lifecycle probes. A service benchmark must use a
+  disposable project because it calls `down` on the entire project.
 
 ## A comment is not a measurement
 
@@ -159,6 +166,8 @@ until 2026-09-20's paired A/B put a number against it. That comment is gone with
 don't write an unmeasured performance claim in its place.
 
 ## Changelog
+
+- 2026-12-14 — Clarified engine-specific stop probes and paired service checks.
 - 2026-12-12 — the bench runs every call in the project; it no longer pins `COOP_REPO`, which Coop retired (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
 - 2026-11-17 — the +0.23 s `acp_initialize` cause is no longer open: 887b4d55 traced it to the warm
   fan-out starting beside the lead and gated it on the editor's answer (`acpFanOut`,

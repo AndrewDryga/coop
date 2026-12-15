@@ -2,7 +2,7 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/acp.rs, gui/src/git.rs, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs]
+sources: [gui/src/acp.rs, gui/src/git.rs, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs, gui/src/setup.rs, internal/cli/init_plan.go]
 updated: 2026-12-15
 ---
 
@@ -550,6 +550,14 @@ has `flex_1`, so its own width does not feed back into the measurement.
 A finished board card keeps the date and commit on their own line. Only unread screenshots
 get a badge beside the labels. The Screens group and individual pictures keep their seen marks.
 
+## Runtime selection
+
+Finder does not source shell startup files. The desktop reader's `--runtime`
+uses the CLI configuration and detection order with the GUI child PATH.
+Each container row retains that executable for its log. The sandbox check
+uses `image.network_ready` from `coop init --check --json`. An Apple image
+tag alone cannot attest the private store's stock build and network smoke.
+
 ## Changelog
 
 - 2026-12-15 — timeline: one target per stack of close commit marks, tooltips on every bar, wrapped tooltip text.
@@ -596,6 +604,7 @@ get a badge beside the labels. The Screens group and individual pictures keep th
 - 2026-12-14 — network records, `net_box` and eased values stay bounded while runs are live.
 - 2026-12-14 — the projects part of `publish` is built only when a project changes (`update` against `update_net`).
 - 2026-12-14 — a worktree's waiting approval: per-checkout approvals, the row rule, the panel label and the shot hook.
+- 2026-12-14 — verified desktop selection and isolated Apple network readiness.
 - 2026-12-14 — the unused-attachment cleanup and its fail-closed read of conversations and drafts.
 - 2026-12-14 — the daily cache and thread cleanup, and what it keeps.
 - 2026-12-14 — release lines: the tag reader, the per-pair counts, and the merged header labels.

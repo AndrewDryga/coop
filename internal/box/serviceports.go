@@ -107,6 +107,9 @@ func servicePortsWithArgsContext(ctx context.Context, rt runtime.Runtime, worksp
 func resolvedServiceConfig(ctx context.Context, rt runtime.Runtime, args []string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	if rt.AppleReady() {
+		return appleResolvedConfig(ctx, args)
+	}
 	var out boundedServiceConfig
 	out.limit = maxResolvedServiceConfigBytes
 	configArgs := append(append([]string(nil), args...), "config", "--format", "json")

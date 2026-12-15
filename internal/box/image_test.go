@@ -780,3 +780,15 @@ func TestAControllerBuildNeverTagsTheImageOverride(t *testing.T) {
 		t.Fatalf("a controller build tagged COOP_IMAGE:\n%s", data)
 	}
 }
+
+func TestAppleBaseRecipeSize(t *testing.T) {
+	// Apple container 1.7.1 closed the builder stream even below its 16 KiB
+	// check. A 14,000-byte Dockerfile built on arm64, a 15,000-byte one did not.
+	df, err := BaseDockerfile("arm64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(df) > 14000 {
+		t.Fatalf("base Dockerfile is %d bytes, keep it within the tested Apple builder budget of 14000", len(df))
+	}
+}

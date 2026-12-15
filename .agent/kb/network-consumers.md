@@ -2,7 +2,7 @@
 name: network-consumers
 description: how the loop, direct/ACP runs and remote sessions consume one frozen network capture per box, and which surface reads which evidence
 subsystem: networking
-sources: [internal/networkstate/execution.go, internal/networkstate/execution_index.go, internal/networkstate/diagnostic.go, internal/egress/snapshot.go, internal/networkreport/report.go, internal/box/run.go, internal/box/launch_sections.go, internal/box/network_summary.go, internal/box/network_admission.go, internal/cli/launch_box.go, internal/loop/network.go, internal/loop/host.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/acpctl/warm.go, internal/cli/fork_cmd.go, internal/cli/fork_acp.go, internal/cli/boxsweep.go, internal/forkctl/meta.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/forkctl/ls.go, internal/cli/net_cmd.go, internal/cli/net_diagnostic.go, internal/cli/net_ssh.go, internal/sshagent/record.go, internal/box/network_session.go, internal/box/network_recover.go, internal/sessionsvc/network.go, internal/sessionsvc/service.go, internal/sessionsvc/acp.go, internal/sessionsvc/http.go, internal/networkstate/admission.go, internal/networkstate/job.go, internal/networkstate/execution_retention.go, internal/networkstate/session_retention.go, internal/sessionsvc/network_retention.go, internal/networkstate/snapshot_retention.go, internal/networkstate/unretained.go, internal/networkstate/qualification.go, internal/box/network_setup.go, internal/session/schema.go, internal/workerproto/protocol.go, internal/cli/acp_refresh.go, internal/networkgateway/resolver.go, internal/networkgateway/collector.go, internal/networkstate/inspection.go, internal/box/project_preparation.go, internal/box/derived_image.go, internal/box/credential_broker.go, internal/box/network_bundles.go, internal/box/staleness.go, internal/ui/section.go, internal/box/repo.go]
+sources: [internal/networkstate/execution.go, internal/networkstate/execution_index.go, internal/networkstate/diagnostic.go, internal/egress/snapshot.go, internal/networkreport/report.go, internal/box/run.go, internal/box/launch_sections.go, internal/box/network_summary.go, internal/box/network_admission.go, internal/cli/launch_box.go, internal/loop/network.go, internal/loop/host.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/acpctl/warm.go, internal/cli/fork_cmd.go, internal/cli/fork_acp.go, internal/cli/boxsweep.go, internal/forkctl/meta.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/forkctl/ls.go, internal/cli/net_cmd.go, internal/cli/net_diagnostic.go, internal/cli/net_ssh.go, internal/sshagent/record.go, internal/box/network_session.go, internal/box/network_recover.go, internal/sessionsvc/network.go, internal/sessionsvc/service.go, internal/sessionsvc/acp.go, internal/sessionsvc/http.go, internal/networkstate/admission.go, internal/networkstate/job.go, internal/networkstate/execution_retention.go, internal/networkstate/session_retention.go, internal/sessionsvc/network_retention.go, internal/networkstate/snapshot_retention.go, internal/networkstate/unretained.go, internal/networkstate/qualification.go, internal/box/network_setup.go, internal/session/schema.go, internal/workerproto/protocol.go, internal/cli/acp_refresh.go, internal/networkgateway/resolver.go, internal/networkgateway/collector.go, internal/networkstate/inspection.go, internal/box/project_preparation.go, internal/box/derived_image.go, internal/box/credential_broker.go, internal/box/network_bundles.go, internal/box/staleness.go, internal/ui/section.go, internal/box/repo.go, internal/box/apple_execution.go, internal/box/apple.go]
 updated: 2026-12-15
 ---
 
@@ -227,7 +227,7 @@ ring reports `event_not_retained` — which is not proof the id ever existed.
 The human run projection lives in `internal/networkreport` (`WriteRun`), BELOW both `cli` and
 `box`, because both render it: standalone `coop net inspect` on stdout with no prefix, and an
 interactive box on stderr after cleanup sealed its receipt, under `Networking stats:`
-(`View.Inline`; `box/network_summary.go`, `printRun`, fed from the record the supervisor already
+(`View.Inline`; `box/network_summary.go`, `networkResult`, fed from the record the supervisor already
 holds through `networkstate.InspectExecution` — no reopen). The inline form puts each
 destination's own totals on its row instead of listing its remote addresses; everything from the
 exceptions down is the same body. It is destination-first and
@@ -273,11 +273,19 @@ daemon's StartedAt evidence; the open path's plain client exit): the recorded ho
 (`hostInterrupt`, which replaced the anonymous `signal.NotifyContext`) or the exit status as a
 number — never Ctrl-C inferred from 130.
 
+The Apple agent VM also sends DNS through the policy resolver when it has
+only loopback. A denied lookup must reach the resolver to appear in the
+receipt. This adds no guest interface or TLS grant. The supervisor joins
+the observer and seals the receipt before invoking the shared report hook.
+Test with a real lookup. Address-family discovery can fail before DNS when
+the guest has no non-loopback interface.
+
 ## Changelog
 - 2026-12-15 — `coop net runs` lists from the run index and reads only the runs it shows (`ExecutionIndex`, `ExecutionSummaries`; task 2026-12-14-filter-coop-net-runs-all-projects-by-project-bef, owner decision A).
 - 2026-12-14 — `coop doctor` counts the store's files no retention rule removes (`UnretainedFiles`; task 2026-12-14-report-network-store-files-no-retention-rule-cov).
 - 2026-12-14 — an ended `coop acp` editor session's runs expire together by the ordinary rule (`ExecutionPage.Expired`; task 2026-12-14-expire-network-records-of-coop-acp-editor-runs).
 - 2026-12-14 — the session service removes a closed session's runs and job snapshot 90 days after it closed (`RemoveClosedSessions`; task 2026-12-14-expire-the-network-records-the-90-day-retention, owner decision A).
+- 2026-12-14 — traced filtered Apple denials through the shared run report.
 - 2026-12-12 — `coop net check <ip> --run` allows an approved service's bound address on its rule's ports: the run record keeps the launch's service bindings (`Execution.Services`), which `Why` matches after `egress.Snapshot.Address` refuses.
 - 2026-12-12 — build misses for another checkout name `cd <fork> && coop build --egress filtered` (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
 - 2026-12-11 — `coop approve` is no longer TTY only: `--json` and `--digest <d> --yes` (the

@@ -16,6 +16,9 @@ var cleanupFilesystemRuntime func() error
 var realServiceStartsNeedBarrier = serviceStartsNeedBarrier
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == ApplePublishCommand {
+		os.Exit(RunApplePublisher(os.Args[2:]))
+	}
 	// Whether a service start waits for the boxes in its workspace depends on the host (kernel filesystem
 	// protection); the package's tests pick it, and expect the wait unless a test says otherwise.
 	serviceStartsNeedBarrier = func(runtime.Runtime, string) bool { return true }
@@ -27,8 +30,9 @@ func TestMain(m *testing.M) {
 		code := m.Run()
 		if ownsState && cleanupFilesystemRuntime != nil {
 			if err := cleanupFilesystemRuntime(); err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				return 1
+				// Returning through Isolate would erase the only receipts for a retry.
+				fmt.Fprintf(os.Stderr, "filesystem cleanup failed, test state retained at %s: %v\n", teststate.Dir(), err)
+				os.Exit(1)
 			}
 		}
 		return code
