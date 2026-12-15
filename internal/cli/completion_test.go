@@ -205,7 +205,7 @@ func TestCompletionTargetsAccountsAndPresets(t *testing.T) {
 	if got := a.completionCandidates([]string{"presets", "frontier"}); len(got) != 0 {
 		t.Errorf("preset inspection takes no trailing argument: %v", got)
 	}
-	if got := captureCompletionOutput(t, func() { _, _ = a.cmdComplete([]string{"presets", "fr"}) }); got != "frontier\n" {
+	if got := captureCompletionOutput(t, func() { _, _ = a.cmdComplete([]string{"presets", "fr"}, false) }); got != "frontier\n" {
 		t.Errorf("preset inspection must filter the current word: %q", got)
 	}
 	got := a.completionCandidatesFor([]string{"loop"}, "claude:opus@")
@@ -261,7 +261,7 @@ func TestCredentialCompletionFollowsAccountCommand(t *testing.T) {
 		{[]string{"models", "cod"}, "codex\n"},
 	} {
 		got := captureCompletionOutput(t, func() {
-			if code, err := a.cmdComplete(tc.words); code != 0 || err != nil {
+			if code, err := a.cmdComplete(tc.words, false); code != 0 || err != nil {
 				t.Fatalf("cmdComplete(%q) = (%d, %v)", tc.words, code, err)
 			}
 		})
@@ -282,7 +282,7 @@ func TestCompletionKeepsTheCurrentWord(t *testing.T) {
 		{[]string{"loop", ""}, "claude\n"},
 	} {
 		out := captureCompletionOutput(t, func() {
-			if code, err := a.cmdComplete(tc.words); code != 0 || err != nil {
+			if code, err := a.cmdComplete(tc.words, false); code != 0 || err != nil {
 				t.Fatalf("cmdComplete(%q) = (%d, %v)", tc.words, code, err)
 			}
 		})
@@ -292,7 +292,7 @@ func TestCompletionKeepsTheCurrentWord(t *testing.T) {
 	}
 
 	out := captureCompletionOutput(t, func() {
-		if code, err := a.cmdComplete([]string{"lo"}); code != 0 || err != nil {
+		if code, err := a.cmdComplete([]string{"lo"}, false); code != 0 || err != nil {
 			t.Fatalf("cmdComplete(lo) = (%d, %v)", code, err)
 		}
 	})
@@ -393,8 +393,8 @@ func TestZshCompletionPreservesEmptyWord(t *testing.T) {
 		current     int
 		want        []string
 	}{
-		{"top-level empty", `words=(coop "")`, 2, []string{"__complete", ""}},
-		{"fork empty after spaced name", `words=(coop fork "name with spaces" "")`, 4, []string{"__complete", "fork", "name with spaces", ""}},
+		{"top-level empty", `words=(coop "")`, 2, []string{"__complete-zsh", ""}},
+		{"fork empty after spaced name", `words=(coop fork "name with spaces" "")`, 4, []string{"__complete-zsh", "fork", "name with spaces", ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -450,7 +450,7 @@ coop() { print -r -- candidate; }
 words=(coop ""); CURRENT=2
 `
 	for _, tc := range []struct{ name, load, want string }{
-		{"autoloaded", `fpath=("$TEST_DIR" $fpath); autoload -Uz _coop; _coop`, "compadd -- candidate\n"},
+		{"autoloaded", `fpath=("$TEST_DIR" $fpath); autoload -Uz _coop; _coop`, "compadd -U -d shown -- candidate\n"},
 		{"sourced", `source "$TEST_DIR/_coop"`, "compdef _coop coop\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -487,7 +487,7 @@ func TestZshCompletionSuppressesOnlyCoopCorrection(t *testing.T) {
 		t.Fatal(err)
 	}
 	coopStub := `#!/bin/sh
-if [ "${1:-}" = __complete ]; then
+if [ "${1:-}" = __complete-zsh ]; then
   printf 'codex\n'
   exit 0
 fi
@@ -811,7 +811,7 @@ func TestCompletionTaskIDsByStateAndPart(t *testing.T) {
 		"2026-01-03": ids[stateBlocked] + "\n", // a prefix as before
 		"nothing":    "",
 	} {
-		out := captureStdout(t, func() { _, _ = a.cmdComplete([]string{"tasks", "unblock", cur}) })
+		out := captureStdout(t, func() { _, _ = a.cmdComplete([]string{"tasks", "unblock", cur}, false) })
 		if out != want {
 			t.Errorf("coop __complete tasks unblock %s = %q, want %q", cur, out, want)
 		}
@@ -819,6 +819,160 @@ func TestCompletionTaskIDsByStateAndPart(t *testing.T) {
 	// A word that starts some candidates never pulls in the ones that only hold it.
 	if got := completionMatches([]string{"ab", "xab", "abc"}, "ab"); !slices.Equal(got, []string{"ab", "abc"}) {
 		t.Errorf("completionMatches = %v, want the prefixed ones only", got)
+	}
+}
+
+// zsh lists a task's title beside its id: `coop __complete-zsh` follows each titled id with a tab
+// and that line, the ids aligned. Bash's `coop __complete` prints the ids alone, as before. A title
+// is never matched, and an archived task, whose task.md completion does not read, has no title.
+func TestCompletionListsTaskTitlesForZsh(t *testing.T) {
+	repo := t.TempDir()
+	writeTaskFile(t, filepath.Join(repo, tasksRoot, stateTodo, "2026-01-01-fix-login", "task.md"),
+		"---\ntitle: Fix login: a:b $(touch pwned) `id` %F{red}\n---\n")
+	writeTaskFile(t, filepath.Join(repo, tasksRoot, stateTodo, "2026-01-02-other-login-work", "task.md"), "# Other work\n")
+	writeTaskFile(t, filepath.Join(repo, tasksRoot, stateDone, "2026-01-03-old-login", "task.md"), "# Old\n")
+	writeTaskFile(t, filepath.Join(repo, tasksRoot, stateTodo, "2026-01-04-docs", "task.md"), "# Mentions login\n")
+	a := &app{cfg: &config.Config{RepoOverride: repo, TasksFiles: []string{tasksRoot}}}
+	complete := func(titled bool, words ...string) string {
+		return captureStdout(t, func() { _, _ = a.cmdComplete(words, titled) })
+	}
+	want := "2026-01-01-fix-login\t2026-01-01-fix-login         -- Fix login: a:b $(touch pwned) `id` %F{red}\n" +
+		"2026-01-02-other-login-work\t2026-01-02-other-login-work  -- Other work\n" +
+		"2026-01-03-old-login\n"
+	if got := complete(true, "tasks", "path", "login"); got != want {
+		t.Errorf("coop __complete-zsh tasks path login =\n%q\nwant\n%q", got, want)
+	}
+	if got := complete(false, "tasks", "path", "login"); got != "2026-01-01-fix-login\n2026-01-02-other-login-work\n2026-01-03-old-login\n" {
+		t.Errorf("coop __complete tasks path login = %q, want the ids alone", got)
+	}
+	if got := complete(true, "tasks", ""); strings.Contains(got, "\t") {
+		t.Errorf("coop __complete-zsh tasks lists verbs with titles: %q", got)
+	}
+	// A tab or a line break in a title would split zsh's lines: each becomes a space.
+	a.noteCompletionTitle(tasks.Item{ID: "x", Title: "one\ttwo\nthree\r\x1b[31mred"})
+	if got := a.completionTitles["x"]; got != "one two three [31mred" {
+		t.Errorf("title = %q, want its control characters replaced", got)
+	}
+	// A right-to-left override or a zero-width space would change how the line reads: both go.
+	a.noteCompletionTitle(tasks.Item{ID: "y", Title: "safe\u202etxt.exe\u200b end"})
+	if got := a.completionTitles["y"]; got != "safetxt.exe end" {
+		t.Errorf("title = %q, want its format characters dropped", got)
+	}
+	// A long title is cut to 80 characters, the last one "…".
+	a.noteCompletionTitle(tasks.Item{ID: "z", Title: strings.Repeat("é", 100)})
+	if got := a.completionTitles["z"]; got != strings.Repeat("é", 79)+"…" {
+		t.Errorf("title = %q, want 79 characters and an ellipsis", got)
+	}
+	a.noteCompletionTitle(tasks.Item{ID: "w", Title: strings.Repeat("a", 80)})
+	if got := a.completionTitles["w"]; got != strings.Repeat("a", 80) {
+		t.Errorf("an 80-character title = %q, want it whole", got)
+	}
+}
+
+// In a real interactive zsh, one part-of-id match replaces the word with the id; several keep the
+// word and list each id with its title. A title is listed as written and never runs.
+func TestZshCompletionListsTitlesAndPartMatches(t *testing.T) {
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("zsh not available")
+	}
+	expect, err := exec.LookPath("expect")
+	if err != nil {
+		t.Skip("expect not available for interactive PTY regression")
+	}
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	coopStub := `#!/bin/sh
+[ "${1:-}" = __complete-zsh ] || exit 1
+eval "last=\${$#}"
+tab=$(printf '\t')
+case $last in
+docs) printf '2026-01-04-docs%s2026-01-04-docs  -- Docs\n' "$tab" ;;
+login)
+  printf '2026-01-01-fix-login%s2026-01-01-fix-login         -- Fix: a:b $(touch %s/pwned) ; touch %s/pwned2\n' "$tab" "$PWNED" "$PWNED"
+  printf '2026-01-02-other-login-work%s2026-01-02-other-login-work  -- Other work\n' "$tab" ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "coop"), []byte(coopStub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	completion := filepath.Join(root, "_coop")
+	if err := os.WriteFile(completion, []byte(zshCompletion), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	expectScript := `set timeout 8
+set root [lindex $argv 0]
+set zsh [lindex $argv 1]
+set env(PATH) "$root/bin:$env(PATH)"
+set env(HOME) $root
+set env(PWNED) $root
+set env(TERM) dumb
+spawn $zsh -f -i
+send -- "PS1='%% '; autoload -Uz compinit; compinit -u -d $root/.zcompdump; source $root/_coop\r"
+expect "% "
+send -- "coop tasks claim docs\t"
+expect {
+  -re {2026-01-04-docs $} {}
+  timeout { puts stderr "one part match did not complete"; exit 10 }
+}
+send -- "\003"
+expect "% "
+send -- "coop tasks claim login\t"
+expect {
+  -re {2026-01-01-fix-login +-- Fix: a:b \$\(touch [^\r\n]*\r?\n2026-01-02-other-login-work  -- Other work} {}
+  timeout { puts stderr "part matches were not listed with titles"; exit 11 }
+}
+expect {
+  -re {% coop tasks claim login} {}
+  timeout { puts stderr "the typed word was not kept"; exit 12 }
+}
+# AUTO_MENU: the next Tab starts menu completion over the same matches, and the one after cycles.
+send -- "\t"
+expect {
+  -re {\x08+2026-01-01-fix-login} {}
+  timeout { puts stderr "the second Tab did not start menu completion"; exit 13 }
+}
+send -- "\t"
+expect {
+  -re {2-other-login-work} {}
+  timeout { puts stderr "the third Tab did not cycle"; exit 14 }
+}
+send -- "\003"
+expect "% "
+send -- "exit\r"
+expect eof
+# The menu select style still opens the selection menu, the chosen row highlighted.
+set env(TERM) xterm
+spawn $zsh -f -i
+send -- "PS1='%% '; autoload -Uz compinit; compinit -u -d $root/.zcompdump; source $root/_coop; zmodload zsh/complist; zstyle ':completion:*' menu select\r"
+expect "% "
+send -- "coop tasks claim login\t"
+expect {
+  -re {Other work} {}
+  timeout { puts stderr "menu select shell did not list"; exit 16 }
+}
+send -- "\t"
+send -- "\t"
+expect {
+  -re {\x1b\[7m2026-01-02-other-login-work} {}
+  timeout { puts stderr "menu select did not open"; exit 15 }
+}
+close
+`
+	script := filepath.Join(root, "titles.exp")
+	if err := os.WriteFile(script, []byte(expectScript), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(expect, script, root, zsh).CombinedOutput(); err != nil {
+		t.Fatalf("interactive Zsh titles and part matches: %v\n%s", err, out)
+	}
+	for _, name := range []string{"pwned", "pwned2"} {
+		if _, err := os.Stat(filepath.Join(root, name)); !os.IsNotExist(err) {
+			t.Fatalf("a listed title ran a command: %v", err)
+		}
 	}
 }
 

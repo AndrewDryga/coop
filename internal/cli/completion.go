@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/box"
@@ -59,9 +60,23 @@ const zshCompletion = `#compdef coop
 # Generate: coop completion zsh > ~/.config/coop/completion.zsh
 # Source this file after compinit in ~/.zshrc.
 _coop() {
-  local -a cands
-  cands=(${(f)"$(coop __complete "${(@)words[2,$CURRENT]}" 2>/dev/null)"})
-  compadd -- $cands
+  local -a cands shown
+  local line listed
+  # A line is a candidate, or a candidate, a tab and the text to list for it: a task id and its title.
+  for line in ${(f)"$(coop __complete-zsh "${(@)words[2,$CURRENT]}" 2>/dev/null)"}; do
+    cands+=("${line%%$'\t'*}")
+    shown+=("${line#*$'\t'}")
+    [[ $line == *$'\t'* ]] && listed=-l
+  done
+  # coop has matched the word already, by any part of a task id too: -U keeps zsh from filtering again.
+  compadd -U $listed -d shown -- $cands
+  # Several part matches share less than the word: keep the word, not cut it short. Only the
+  # unambiguous insert is dropped, so the next Tab starts menu completion or menu select as usual.
+  if (( compstate[nmatches] > 1 )) && [[ $compstate[unambiguous] != "${words[CURRENT]}"* ]]; then
+    case $compstate[insert] in
+      unambiguous|automenu-unambiguous) compstate[insert]= ;;
+    esac
+  fi
 }
 alias coop='nocorrect coop'
 # Autoloaded from fpath as _coop, as Homebrew installs it, this file is the first call itself.
@@ -99,18 +114,58 @@ func cmdCompletion(args []string) (int, error) {
 // whose prefix matches that last word, one per line, or when none does, the ones that hold it in any
 // letter case: a task id starts with its date, and the task commands take any part of it.
 // Best-effort — any lookup error just yields fewer candidates (exit 0), so a broken completion never
-// blocks the shell.
-func (a *app) cmdComplete(words []string) (int, error) {
+// blocks the shell. The zsh script calls `coop __complete-zsh` (titled) instead: it follows a task id
+// with a tab and the line zsh lists for it, the id and its title; the Bash script's output is unchanged.
+func (a *app) cmdComplete(words []string, titled bool) (int, error) {
 	cur := ""
 	prev := words
 	if len(words) > 0 {
 		cur = words[len(words)-1]
 		prev = words[:len(words)-1]
 	}
-	for _, c := range completionMatches(a.completionCandidatesFor(prev, cur), cur) {
-		fmt.Println(c)
+	matches := completionMatches(a.completionCandidatesFor(prev, cur), cur)
+	width := 0
+	for _, c := range matches {
+		if a.completionTitles[c] != "" {
+			width = max(width, len(c))
+		}
+	}
+	for _, c := range matches {
+		if title := a.completionTitles[c]; titled && title != "" {
+			fmt.Printf("%s\t%-*s  -- %s\n", c, width, c, title)
+		} else {
+			fmt.Println(c)
+		}
 	}
 	return 0, nil
+}
+
+// completionTitleRunes is the longest title zsh lists beside an id, "…" included.
+const completionTitleRunes = 80
+
+// noteCompletionTitle keeps a task's title for zsh to list beside its id. A title that only repeats
+// the id (an archived task is not read) adds nothing. Tabs and line breaks would split the line
+// protocol, so every control character becomes a space; zsh lists the text as given, unexpanded.
+// Format characters (a right-to-left override, a zero-width space) are dropped so the listed line
+// reads as it is, and a long title is cut to completionTitleRunes so each one fits a line.
+func (a *app) noteCompletionTitle(it tasks.Item) {
+	title := strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, it.Title)
+	title = strings.Join(strings.FieldsFunc(title, unicode.IsControl), " ")
+	if title == "" || title == it.ID {
+		return
+	}
+	if runes := []rune(title); len(runes) > completionTitleRunes {
+		title = strings.TrimSpace(string(runes[:completionTitleRunes-1])) + "…"
+	}
+	if a.completionTitles == nil {
+		a.completionTitles = map[string]string{}
+	}
+	a.completionTitles[it.ID] = title
 }
 
 // completionMatches are the candidates that start with cur, else the ones that hold it.
@@ -608,6 +663,7 @@ func (a *app) taskIDs(states ...string) []string {
 		for _, it := range items {
 			if len(states) == 0 || slices.Contains(states, it.State) {
 				ids = append(ids, it.ID)
+				a.noteCompletionTitle(it)
 			}
 		}
 	}
@@ -649,6 +705,7 @@ func (a *app) backlogIDs() []string {
 		}
 		for _, it := range items {
 			ids = append(ids, it.ID)
+			a.noteCompletionTitle(it)
 		}
 	}
 	return ids

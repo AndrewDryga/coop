@@ -86,6 +86,7 @@ type app struct {
 	admitNetwork        admitNetworkFunc                             // test seam for an ACP supervisor's admission; nil → box.AdmitNetwork
 	forkLoopRun         func(loop.RunSpec) (int, error)              // test seam for a fork scheduler's loop passes; nil → the loop engine
 	evalRunBox          boxRunner                                    // test seam for eval trial boxes; nil → box.Run
+	completionTitles    map[string]string                            // the titles of the task ids completion offers, listed beside them in zsh
 }
 
 // ensureRuntime lazily detects and caches the container runtime the first time a box-running command
@@ -653,7 +654,9 @@ func (a *app) dispatch(argv []string) (int, error) {
 	case "completion": // pure-local: print a shell completion script
 		return cmdCompletion(rest)
 	case "__complete": // hidden: dynamic completion candidates for the shell scripts
-		return a.cmdComplete(rest)
+		return a.cmdComplete(rest, false)
+	case "__complete-zsh": // hidden: the same, with the task titles zsh lists beside the ids
+		return a.cmdComplete(rest, true)
 	default:
 		// An option where the command belongs is refused as an option: "Unknown command" would
 		// send the reader looking for a command they never typed.

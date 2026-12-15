@@ -3,9 +3,23 @@
 # Generate: coop completion zsh > ~/.config/coop/completion.zsh
 # Source this file after compinit in ~/.zshrc.
 _coop() {
-  local -a cands
-  cands=(${(f)"$(coop __complete "${(@)words[2,$CURRENT]}" 2>/dev/null)"})
-  compadd -- $cands
+  local -a cands shown
+  local line listed
+  # A line is a candidate, or a candidate, a tab and the text to list for it: a task id and its title.
+  for line in ${(f)"$(coop __complete-zsh "${(@)words[2,$CURRENT]}" 2>/dev/null)"}; do
+    cands+=("${line%%$'\t'*}")
+    shown+=("${line#*$'\t'}")
+    [[ $line == *$'\t'* ]] && listed=-l
+  done
+  # coop has matched the word already, by any part of a task id too: -U keeps zsh from filtering again.
+  compadd -U $listed -d shown -- $cands
+  # Several part matches share less than the word: keep the word, not cut it short. Only the
+  # unambiguous insert is dropped, so the next Tab starts menu completion or menu select as usual.
+  if (( compstate[nmatches] > 1 )) && [[ $compstate[unambiguous] != "${words[CURRENT]}"* ]]; then
+    case $compstate[insert] in
+      unambiguous|automenu-unambiguous) compstate[insert]= ;;
+    esac
+  fi
 }
 alias coop='nocorrect coop'
 # Autoloaded from fpath as _coop, as Homebrew installs it, this file is the first call itself.

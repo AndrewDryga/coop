@@ -2,8 +2,8 @@
 name: shell-completion-current-word
 description: Shell completion replaces the current word, and Bash 3.2 needs IFS kept away from the COMP_WORDS slice
 subsystem: cli
-sources: [internal/cli/completion.go, internal/cli/completion_test.go, internal/cli/profiles.go, internal/box/profiles.go, internal/cli/approved_runtime_output_test.go, internal/cli/testdata/approved/75-completion-bash.txt]
-updated: 2026-11-17
+sources: [internal/cli/completion.go, internal/cli/completion_test.go, internal/cli/profiles.go, internal/box/profiles.go, internal/cli/approved_runtime_output_test.go, internal/cli/testdata/approved/75-completion-bash.txt, internal/cli/testdata/approved/75-completion-zsh.txt]
+updated: 2026-12-15
 ---
 
 `coop __complete` receives every word after `coop` through the word being edited, including an
@@ -40,7 +40,25 @@ update that transcript as well; a behavioral test pass alone does not prove the 
 Review the full mismatch, not only its reported first differing line, and retain the byte-exact
 assertion. Update the approved transcript in the same commit as a script-output change.
 
+The two scripts call different hidden commands. Bash calls `coop __complete`, which prints bare
+candidates. Zsh calls `coop __complete-zsh`, which follows a titled task or backlog id with a tab
+and the line zsh lists for it (`<id>  -- <title>`); control characters in a title become spaces
+so a title cannot split the line protocol. A tab, not a colon, separates the two parts because
+target candidates such as `claude:opus` already contain colons. Coop has already matched the
+word, including by any part of a task id, so the zsh script passes `compadd -U` to stop zsh from
+filtering by prefix again. When several part matches share less than the typed word, it empties
+`compstate[insert]`, but only when it is `unambiguous` or `automenu-unambiguous`: otherwise zsh
+replaces `login` with the shorter common prefix `2026-12-0`, and the next Tab matches by that
+prefix and loses the filter. Emptying it on every call (any value) stops AUTO_MENU from cycling
+on the second Tab; mapping `automenu-unambiguous` to `automenu` starts the menu on the first Tab
+and drops the typed word. Emptied, Tab 1 lists, Tab 2 starts menu completion or `menu select`,
+as stock zsh does. Format characters (Cf) are dropped from titles and titles are cut to 80
+characters.
+
 ## Changelog
+- 2026-12-15 — zsh lists task titles beside ids and offers part-of-id matches through
+  `__complete-zsh`, `compadd -U -d` and the kept word; Bash script and output unchanged. The
+  owner approved the new `75-completion-zsh.txt`. Verified through a PTY in zsh 5.9 and 5.9.2.
 - 2026-10-11 — actual Zsh Tab reproduced omitted credentials account/action positions while
   target-account completion worked. Split that command only; regression covers canonical/legacy
   names, prefixes, provider isolation, valid actions and invalid/extra-token denial. Static shell
