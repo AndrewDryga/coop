@@ -414,8 +414,11 @@ agent. Each queued message goes to its own conversation after the answer before 
 whatever page is open. Press one to edit it or × to remove it. After Stop, a failed answer, an
 agent that ended or a file that is gone, the queue waits until you press **Send next**, and Return
 adds behind it. Queued messages are saved with the drafts and wait for **Send next** after a
-restart; they go when their task, fork or project does. Select text in messages
-and logs to copy it. A drag that selects text over a link leaves the link closed.
+restart; they go when their task, fork or project does. A file named in a sent message is a tag
+with a picture or page sign. Rest the pointer on it to see its type and folder, with a thumbnail
+for a picture in a project or fork folder; click it to open a picture in the viewer, a page in the
+browser and any other project file in the editor. A tag whose file is gone is struck through and
+says so when clicked. Select text in messages and logs to copy it. A drag that selects text over a link leaves the link closed.
 Scrolling up or selecting log text pauses the view while new lines arrive. **Jump to
 latest** shows how many complete lines arrived and resumes following the output.
 
@@ -492,7 +495,9 @@ and checks coop then has nothing left to write. Give it a scratch folder and thr
 the comment field on one.
 In `COOP_GUI_TASKS`, `queue=|<text>|<text>` sends each text in the open task while its agent
 works (after `thread=working`; an empty one sends what is typed), `queue-stop` presses Stop and
-`queue-edit=<n>` opens a queued message for editing.
+`queue-edit=<n>` opens a queued message for editing. `said-files=<folder>` puts messages that
+name files in that folder in the project conversation, with one file missing; `hover=` and
+`click=` then rest on or press a tag.
 `COOP_GUI_DIFF=<file>` shows that file's diff, for example `git show` output, in place of every
 simulated one.
 `COOP_GUI_GROW` gives the simulation more than it has, for a picture of a crowded page: a comma

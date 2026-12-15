@@ -253,7 +253,8 @@ pub fn chip_ranges(text: &str) -> Vec<Range<usize>> {
 }
 
 /// A person's message as it is read: said as written, with each file it names as
-/// `[@name](path)` shown as a tag that opens the file.
+/// `[@name](path)` shown as a tag that opens the file, drawn as the message box draws it. A file
+/// that is not there any more is struck through, and its tag says so when pressed.
 pub fn mentions(text: &str, base: Option<&Path>) -> Rich {
     // A message from before files stood in the text lists them after it: they lead it here.
     let led;
@@ -277,13 +278,27 @@ pub fn mentions(text: &str, base: Option<&Path>) -> Rich {
         let Some(path) = text[range.end..].strip_prefix('(').and_then(|rest| rest.find(')').map(|end| &rest[..end])) else { continue };
         rich.push(&text[at..range.start], 0, None);
         let name = &text[range.start + 2..range.end - 1];
-        let target = file_target(path, "", base);
-        // Spaces that do not break keep the tag on one line with its padding.
-        rich.push(&format!("\u{a0}{name}\u{a0}"), CHIP, target.as_deref());
+        let gone = local(path, base).is_none() && moved_task_file(path, base).is_none();
+        let target = file_target(path, "", base).or_else(|| moved_task_file(path, base)).or_else(|| gone.then(|| format!("gone:{path}")));
+        // The brackets stay in the text, unseen, so a copy reads as written and the tag gets
+        // its sign where they are.
+        rich.push("[@", CHIP | UNSEEN, target.as_deref());
+        rich.push(name, if gone { CHIP | STRIKE } else { CHIP }, target.as_deref());
+        rich.push("]", CHIP | UNSEEN, target.as_deref());
         at = range.end + path.len() + 2;
     }
     rich.push(&text[at..], 0, None);
     rich
+}
+
+/// A file in a task's folder, named where the folder was when the message was sent: the task
+/// has moved to another state since, and its folder with it.
+fn moved_task_file(path: &str, base: Option<&Path>) -> Option<String> {
+    let named = match base {
+        Some(base) if !path.starts_with('/') => base.join(path),
+        _ => Path::new(path).to_path_buf(),
+    };
+    file_target(crate::files::moved_task_file(&named)?.to_str()?, "", base)
 }
 
 /// One answer to a question an agent asked: the question, the choices picked, what was written.
@@ -1099,9 +1114,23 @@ pub fn selftest() -> Vec<String> {
     let said = mentions("See [@a.png](a.png) and [@gone.txt](gone.txt) and [not one] here", Some(&dir));
     expect(
         "files named in a message",
-        said.text == "See \u{a0}a.png\u{a0} and \u{a0}gone.txt\u{a0} and [not one] here"
-            && said.links.len() == 1
-            && said.spans.iter().filter(|s| s.1 & CHIP != 0).count() == 2,
+        said.text == "See [@a.png] and [@gone.txt] and [not one] here"
+            && said.links.len() == 2
+            && said.links[0].1.starts_with("file:/")
+            && said.links[1].1 == "gone:gone.txt"
+            && said.spans.iter().filter(|s| s.1 == CHIP | UNSEEN && s.0.len() == 2).count() == 2
+            && said.spans.iter().filter(|s| s.1 & STRIKE != 0).count() == 1,
+    );
+    // A task's attachment named where the task was before it moved, and a name with spaces.
+    let held = dir.join(".agent/tasks/10_in_progress/t/tmp/attachments");
+    let _ = std::fs::create_dir_all(&held);
+    let _ = std::fs::write(held.join("Shot 2.png"), "");
+    let moved = mentions("[@Shot 2.png](.agent/tasks/00_todo/t/tmp/attachments/Shot 2.png) and [@b.png](b.png)", Some(&dir));
+    expect(
+        "a task's file after the task moved",
+        moved.links.len() == 2
+            && moved.links[0].1.ends_with("/10_in_progress/t/tmp/attachments/Shot 2.png:1")
+            && moved.links[0].0 == (0..13),
     );
     expect("places of named files", chip_ranges("a [@x.png] b [@ c\n] [@y z.md]") == vec![2..10, 20..29]);
     let escaped = parse("\\![One](a.png) \\![Two](b.png)\n\nand \\![inline](a.png) here", Some(&dir));
@@ -1218,7 +1247,7 @@ pub fn selftest() -> Vec<String> {
     let old = mentions("what is on this?\n\nAttached files:\n- .agent/tasks/x/tmp/attachments/Shot 1.png", None);
     expect(
         "files listed after an old message",
-        old.text.starts_with("\u{a0}Shot 1.png\u{a0}") && old.text.ends_with("what is on this?") && !old.text.contains("Attached files"),
+        old.text.starts_with("[@Shot 1.png]") && old.text.ends_with("what is on this?") && !old.text.contains("Attached files"),
     );
     let _ = std::fs::remove_dir_all(&dir);
     failed
@@ -1228,5 +1257,5 @@ pub fn selftest() -> Vec<String> {
 fn a_mention_inside_a_file_target_is_not_a_second_tag() {
     let message = mentions("[@a]([@b](c)) tail", None);
     assert!(message.text.ends_with(" tail"));
-    assert_eq!(message.spans.len(), 1);
+    assert_eq!(message.spans.len(), 3);
 }

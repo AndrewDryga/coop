@@ -101,6 +101,13 @@ pub struct OpenLink(pub String);
 
 impl EventEmitter<OpenLink> for TextInput {}
 
+/// The pointer came to rest on a link of a reader, or left it: the link's target and the window
+/// point under its row where a preview can sit, with the row's top for one that sits above.
+#[derive(Clone)]
+pub struct HoverLink(pub Option<(String, Point<Pixels>, Pixels)>);
+
+impl EventEmitter<HoverLink> for TextInput {}
+
 /// The keys a text field answers, active only while one has focus.
 pub fn bind_keys(cx: &mut App) {
     let ctx = Some("TextInput");
@@ -149,6 +156,18 @@ pub fn bind_keys(cx: &mut App) {
 
 thread_local! {
     static LIT: std::cell::Cell<Option<gpui::EntityId>> = const { std::cell::Cell::new(None) };
+    /// The readers with links drawn since `painted_links` last took them, and where each began.
+    static PAINTED: std::cell::RefCell<std::collections::HashMap<gpui::EntityId, Point<Pixels>>> = Default::default();
+}
+
+/// Where each reader with links was drawn since the last call, by its entity.
+pub fn painted_links() -> std::collections::HashMap<gpui::EntityId, Point<Pixels>> {
+    PAINTED.take()
+}
+
+/// Where a reader with links was drawn last, while `painted_links` has not taken it yet.
+pub fn painted_at(field: gpui::EntityId) -> Option<Point<Pixels>> {
+    PAINTED.with_borrow(|m| m.get(&field).copied())
 }
 
 /// Whether this field has the keyboard, for the frame around it.
@@ -195,6 +214,7 @@ impl TextInput {
             spans: Vec::new(),
             links: Vec::new(),
             on_link: false,
+            hovered: None,
             snug: false,
             chips: false,
             last_area: Vec::new(),
@@ -321,6 +341,11 @@ impl TextInput {
 
     /// The link under a point of the window, when the point is on its letters.
     fn link_at(&self, position: Point<Pixels>) -> Option<&str> {
+        self.link_hit(position).map(|(_, target)| target)
+    }
+
+    /// `link_at`, with where the link's row starts.
+    fn link_hit(&self, position: Point<Pixels>) -> Option<(Point<Pixels>, &str)> {
         if self.links.is_empty() || !self.area {
             return None;
         }
@@ -331,14 +356,39 @@ impl TextInput {
         // closest_index returns the insertion boundary to the right of the second
         // half of a glyph. Attribute that half to the glyph on its left.
         let glyph = if local.x < near.x { self.previous_boundary(at) } else { at };
-        let (_, target) = self.links.iter().find(|(range, _)| range.contains(&glyph))?;
+        let (range, target) = self.links.iter().find(|(range, _)| range.contains(&glyph))?;
         let left = self.area_point(glyph);
+        // The link's first letter on this row: the row it starts on, or the row's start.
+        let first = self.area_point(range.start);
+        let row = point(bounds.left() + if first.y == left.y { first.x } else { px(0.) }, bounds.top() + left.y);
         let right = self.area_point(self.next_boundary(glyph));
         let on = local.x >= left.x
             && (local.x < right.x || (right.y > left.y && local.x - left.x < self.last_line_height))
             && local.y >= left.y
             && local.y < left.y + self.last_line_height;
-        on.then_some(target.as_str())
+        on.then_some((row, target.as_str()))
+    }
+
+    /// Says which link the pointer rests on, when that changed. Nothing is opened.
+    fn hover_link(&mut self, position: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        let hit = position.filter(|_| !self.is_selecting).and_then(|p| self.link_hit(p)).map(|(row, t)| (row, t.to_string()));
+        let on = hit.is_some();
+        if on != self.on_link {
+            self.on_link = on;
+            cx.notify();
+        }
+        if hit.as_ref().map(|h| &h.1) != self.hovered.as_ref() {
+            self.hovered = hit.as_ref().map(|h| h.1.clone());
+            let line = self.last_line_height;
+            cx.emit(HoverLink(hit.map(|(row, target)| (target, point(row.x, row.y + line), row.y))));
+        }
+    }
+
+    /// Forgets the link the pointer rested on, whose preview went with the text under it: the
+    /// next move over a link shows it again.
+    pub fn forget_hover(&mut self) {
+        self.hovered = None;
+        self.on_link = false;
     }
 
     /// Shows new text in a reader. A selection stays while the text it covers is still there.
@@ -526,6 +576,8 @@ pub struct TextInput {
     links: Vec<(std::ops::Range<usize>, String)>,
     /// Whether the pointer is on a link.
     on_link: bool,
+    /// The link the pointer rests on, as last told with `HoverLink`.
+    hovered: Option<String>,
     /// The lines the last frame drew, for an area: where each starts in the text, and how far down it sits.
     last_area: Vec<(usize, gpui::WrappedLine, Pixels)>,
     last_line_height: Pixels,
@@ -745,6 +797,7 @@ impl TextInput {
     }
 
     fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.hover_link(None, cx);
         self.is_selecting = true;
         self.pressed_link = self.link_at(event.position).filter(|_| event.click_count == 1 && !event.modifiers.shift).map(str::to_owned);
         if !self.reader {
@@ -816,11 +869,7 @@ impl TextInput {
                 None => self.select_to(at, window, cx),
             }
         } else if !self.links.is_empty() {
-            let on = self.link_at(event.position).is_some();
-            if on != self.on_link {
-                self.on_link = on;
-                cx.notify();
-            }
+            self.hover_link(Some(event.position), cx);
         }
     }
 
@@ -1391,6 +1440,24 @@ impl Element for TextElement {
         // selection moving beyond it so caret reveal can scroll the next row in.
         // The whole gesture can arrive before the next paint.
         let field = self.input.clone();
+        // The field hears a move only over itself: one anywhere else, or a scroll that carries
+        // the text away, ends a link's preview.
+        if !self.input.read(cx).links.is_empty() {
+            PAINTED.with_borrow_mut(|m| m.insert(field.entity_id(), bounds.origin));
+        }
+        if self.input.read(cx).hovered.is_some() {
+            let (moved, scrolled) = (field.clone(), field.clone());
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Bubble && !bounds.contains(&event.position) {
+                    moved.update(cx, |input, cx| input.hover_link(None, cx));
+                }
+            });
+            window.on_mouse_event(move |_: &gpui::ScrollEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Bubble {
+                    scrolled.update(cx, |input, cx| input.hover_link(None, cx));
+                }
+            });
+        }
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
             if phase == gpui::DispatchPhase::Capture && field.read(cx).is_selecting {
                 field.update(cx, |input, cx| {
@@ -1567,7 +1634,8 @@ fn styled_runs(len: usize, base: &TextRun, spans: &[(std::ops::Range<usize>, u16
         }
         if kind & md::CHIP != 0 {
             run.background_color = Some(crate::theme::white(0.10));
-            run.color = crate::theme::text();
+            // A tag whose file is gone keeps its muted, struck-through name.
+            run.color = if kind & md::STRIKE != 0 { crate::theme::muted() } else { crate::theme::text() };
         }
         if kind & md::UNSEEN != 0 {
             run.color = gpui::transparent_black();
@@ -1771,6 +1839,33 @@ mod tests {
         cx.simulate_mouse_move(below, MouseButton::Left, Default::default());
         cx.simulate_mouse_up(below, MouseButton::Left, Default::default());
         assert!(field.read_with(cx, |f, _| !f.is_selecting && !f.selected().is_empty() && f.viewport.handle.offset().y < px(0.)));
+    }
+
+    #[test]
+    fn resting_on_a_link_previews_it_and_opens_nothing() {
+        let mut app = gpui::TestAppContext::single();
+        let (field, cx) = app.add_window_view(|_, cx| {
+            let mut field = TextInput::new("", cx).prose();
+            field.show_styled("[@a b.png] and more", vec![], vec![(0..10, "file:/p/a b.png:1".into())], cx);
+            field
+        });
+        let (opened, hovered) = (std::rc::Rc::new(std::cell::Cell::new(0)), std::rc::Rc::new(std::cell::RefCell::new(Vec::new())));
+        cx.update(|_, cx| {
+            let count = opened.clone();
+            cx.subscribe(&field, move |_, _: &OpenLink, _| count.set(count.get() + 1)).detach();
+            let seen = hovered.clone();
+            cx.subscribe(&field, move |_, h: &HoverLink, _| seen.borrow_mut().push(h.0.as_ref().map(|(t, _, _)| t.clone()))).detach();
+        });
+        cx.simulate_mouse_move(point(px(20.), px(6.)), None, Default::default());
+        cx.simulate_mouse_move(point(px(24.), px(6.)), None, Default::default());
+        cx.simulate_mouse_move(point(px(400.), px(6.)), None, Default::default());
+        assert_eq!(*hovered.borrow(), [Some("file:/p/a b.png:1".to_string()), None]);
+        assert_eq!(opened.get(), 0);
+        // A press on the link closes the preview and opens the file.
+        cx.simulate_mouse_move(point(px(20.), px(6.)), None, Default::default());
+        cx.simulate_click(point(px(20.), px(6.)), Default::default());
+        assert_eq!(hovered.borrow().last(), Some(&None));
+        assert_eq!(opened.get(), 1);
     }
 
     #[test]

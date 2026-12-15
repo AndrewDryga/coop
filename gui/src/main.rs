@@ -970,6 +970,22 @@ fn main() {
                             // The console after a command that printed a few lines. Live mode only.
                             ("console", _) => shell.console("Loop · Say hi", "/tmp", &["sh".to_string(), "-c".to_string(), std::env::var("COOP_GUI_CONSOLE_CMD").unwrap_or_else(|_| "echo first line; seq 1 30; echo a long line that should wrap when the window is narrow enough to need it: the quick brown fox jumps over the lazy dog again and again and again and again and again and again and again and again and again and again".to_string())], false, cx),
                             ("discard", _) => shell.confirm_discard = true,
+                            // "said-files=<dir>": the drawer's conversation run in that folder, with
+                            // messages that name files in it, one of them gone.
+                            ("said-files", dir) => {
+                                // The folder is the project's, so its pictures get thumbnails.
+                                if let Some(p) = shell.shared().world.lock().unwrap().projects.iter_mut().find(|p| p.name == "atlas-api") {
+                                    p.path = dir.to_string();
+                                }
+                                shell.show_agent("atlas-api", cx);
+                                let t = acp::Thread::open(acp::Spec { dir: dir.to_string(), ..Default::default() });
+                                let shot = "Screenshot 2026-12-14 at 19.45.42.png";
+                                t.push(acp::Item::You(format!("[@{shot}](.agent/tmp/attachments/{shot}) what show will do?")));
+                                t.push(acp::Item::Agent("It opens the picture.".into()));
+                                let files = "[@before.png](before.png) [@after.png](after.png) [@notes.md](notes.md) [@gone.png](gone.png)";
+                                t.push(acp::Item::You(format!("{files} compare these two, read the notes and the old one")));
+                                shell.project_threads.insert("atlas-api".into(), t);
+                            }
                             // The drawer with a project's conversation.
                             ("agent", how) => {
                                 shell.show_agent("atlas-api", cx);

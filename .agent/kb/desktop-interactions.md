@@ -258,6 +258,22 @@ been listed for a minute. Review comments and question answers stay for the next
 The selftest drives delivery with `deliver_queued` directly, because the frame timer does not run
 there.
 
+A person's message is read through `markdown::mentions`: each `[@name](path)` keeps its brackets
+as unseen `CHIP | UNSEEN` text, so the reader paints the picture or sheet sign there and a copy
+reads as written. A path that `local` cannot find under the conversation's folder, or under the
+task folder's other state (`moved_task_file`), gets the target `gone:<path>` and a struck name;
+`Shell::open_link` answers it with a warning. A reader emits `HoverLink` when the pointer comes
+to rest on a link or leaves it; its own move handler sees only moves over it, so the paint adds a
+window-level move and scroll listener while a link is hovered. `Shell::link_hover` keeps the
+reader (weak) with the target, so one reader's "left" does not clear another's preview. Each
+reader with links records where it was painted (`input::painted_links`); `keep_link_hover`, at
+the start of `Shell::render`, drops the preview when its reader was not painted in the last frame
+or moved (a keyboard view switch, a streaming auto-scroll) and calls `forget_hover` so the next
+move shows it again. `link_preview` draws the card from `thumbs` (Quick Look, made on hover) only
+for a picture inside a project or fork folder (`in_a_checkout`): agent text can name any path. In `--shot`, the first
+frame after `wheel=` lays rows out again, so a `click=` right after it misses: click once
+elsewhere first.
+
 `live::publish` runs on every network watch line, container sample and second of a live run.
 What it builds from the projects alone (the world's projects with each fork's tasks, Shipped,
 unlanded commits, the Review history and the needs) is kept in `Parts::built`, rebuilt only after
@@ -394,6 +410,8 @@ has `flex_1`, so its own width does not feed back into the measurement.
 - 2026-12-14 — the commit page's body, author, pull request link and repository name.
 - 2026-12-14 — the push menu's Fetch and Pull share the pull runner and `git_failure`; a failed toast copies all output.
 - 2026-12-14 — a merge commit's counts and diff are read against its first parent.
+- 2026-12-14 — file tags in sent messages: unseen brackets, missing and moved files, the hover preview and its shot hooks.
+- 2026-12-14 — file tag previews: dropped when their reader was not painted, thumbnails only inside checkouts.
 - 2026-12-14 — messages queued while an agent answers: the per-conversation line, its delivery, pauses and the `cut` turn outcome.
 - 2026-12-14 — queued messages: ids, saved with the drafts, swept with their conversation, moved task files.
 - 2026-12-14 — opened screenshots: the seen store and its key, the Screens group, its thumbnails, and the Super agent's `screens` offer.

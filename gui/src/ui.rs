@@ -737,6 +737,8 @@ pub struct Shell {
     /// A small picture of each artifact Quick Look could draw, by the file's path. A file that
     /// was tried and has none maps to nothing.
     pub thumbs: HashMap<String, Option<std::path::PathBuf>>,
+    /// The file link the pointer rests on in a message. Its preview is drawn over the page.
+    pub link_hover: Option<LinkHover>,
     /// The Quick Look window this app opened last, closed when the next one opens.
     quick_look: Option<std::process::Child>,
     pub diff: Option<Arc<Diff>>,
@@ -1437,6 +1439,7 @@ impl Shell {
             screens_visit: RefCell::default(),
             fork_files: Vec::new(),
             thumbs: HashMap::new(),
+            link_hover: None,
             quick_look: None,
             diff: None,
             commit_body: String::new(),
@@ -5995,6 +5998,10 @@ impl Shell {
                 }
             });
             cx.subscribe(&field, move |this, _, link: &crate::input::OpenLink, cx| this.open_link(&link.0, cx)).detach();
+            cx.subscribe(&field, move |this, field, hover: &crate::input::HoverLink, cx| {
+                this.hover_link(&field, hover.0.clone(), cx)
+            })
+            .detach();
             (field, usize::MAX)
         });
         let signature = signature.unwrap_or_else(|| {
@@ -6082,7 +6089,126 @@ impl Shell {
 
     /// Opens what a link in a message names: a web address or a page of the project in the
     /// browser, a picture in the viewer, a document in a preview, any other file in the editor.
+    /// A file link the pointer came to rest on, or left: its preview shows a picture's thumbnail,
+    /// made off the window's thread, or what the file is and where.
+    /// Only a picture inside a project or fork folder gets a thumbnail: an agent's text can name
+    /// any path, and making one reads the file.
+    fn hover_link(
+        &mut self,
+        field: &gpui::Entity<crate::input::TextInput>,
+        hover: Option<(String, gpui::Point<Pixels>, Pixels)>,
+        cx: &mut Context<Self>,
+    ) {
+        match hover.filter(|(target, _, _)| target.starts_with("file:") || target.starts_with("gone:")) {
+            Some((target, at, top)) => {
+                let picture = link_file(&target).filter(|p| is_image(p) && self.in_a_checkout(p));
+                if let Some(path) = picture.clone() {
+                    self.want_picture_thumbs(vec![path], cx);
+                }
+                let drawn = crate::input::painted_at(field.entity_id());
+                self.link_hover =
+                    Some(LinkHover { field: field.downgrade(), target, at, top, drawn, thumb: picture.is_some() });
+            }
+            None if self.link_hover.as_ref().is_some_and(|h| h.field.entity_id() == field.entity_id()) => self.link_hover = None,
+            None => return,
+        }
+        cx.notify();
+    }
+
+    /// Whether a file is inside a project's folder or a fork's.
+    fn in_a_checkout(&self, path: &str) -> bool {
+        let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(file) = std::fs::canonicalize(path) else { return false };
+        let mut roots = world.projects.iter().flat_map(|p| std::iter::once(&p.path).chain(p.forks.iter().map(|f| &f.path)));
+        roots.any(|root| !root.is_empty() && std::fs::canonicalize(root).is_ok_and(|root| file.starts_with(root)))
+    }
+
+    /// Each frame: a link's preview goes when the reader under it was not drawn in the last
+    /// frame, or was drawn elsewhere, as when the view changed or the conversation scrolled.
+    fn keep_link_hover(&mut self, cx: &mut Context<Self>) {
+        let painted = crate::input::painted_links();
+        let Some(hover) = &self.link_hover else { return };
+        if hover.drawn.is_some() && painted.get(&hover.field.entity_id()) == hover.drawn.as_ref() {
+            return;
+        }
+        if let Some(field) = hover.field.upgrade() {
+            field.update(cx, |input, _| input.forget_hover());
+        }
+        self.link_hover = None;
+    }
+
+    /// The preview of the file link the pointer rests on, under the link or over it near the
+    /// window's foot. It takes no press: the link stays the thing to click.
+    fn link_preview(&self, window: &Window) -> Option<gpui::AnyElement> {
+        let LinkHover { target, at, top, thumb: near, .. } = self.link_hover.as_ref()?;
+        let (path, gone) = match target.strip_prefix("gone:") {
+            Some(path) => (path.to_string(), true),
+            None => (link_file(target)?, false),
+        };
+        let file = std::path::Path::new(&path);
+        let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.clone());
+        let home = std::env::var("HOME").unwrap_or_default();
+        let folder = file.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
+        let folder = match folder.strip_prefix(&home) {
+            Some(rest) if !home.is_empty() => format!("~{rest}"),
+            _ => folder,
+        };
+        let ext = file.extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default();
+        let kind = if gone {
+            "Not found. It was moved or removed.".to_string()
+        } else if is_image(&path) {
+            format!("{ext} picture · opens in the viewer")
+        } else if matches!(ext.as_str(), "HTML" | "HTM") {
+            "Web page · opens in the browser".to_string()
+        } else if ext == "PDF" {
+            "PDF · opens in a preview".to_string()
+        } else if ext.is_empty() {
+            "File · opens in the editor".to_string()
+        } else {
+            format!("{ext} file · opens in the editor")
+        };
+        let framed = *near && !gone;
+        let thumb = framed.then(|| self.thumbs.get(&path).cloned().flatten()).flatten();
+        let card = tip_frame()
+            .w(px(260.))
+            .flex()
+            .flex_col()
+            .gap(px(3.))
+            .when(framed, |d| {
+                d.child(
+                    div()
+                        .mb(px(4.))
+                        .h(px(140.))
+                        .rounded(px(5.))
+                        .overflow_hidden()
+                        .bg(theme::white(0.04))
+                        .children(thumb.map(|t| gpui::img(t).size_full().object_fit(gpui::ObjectFit::Contain))),
+                )
+            })
+            .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).truncate().child(name))
+            .child(div().text_size(px(12.)).text_color(if gone { theme::warning() } else { theme::body() }).child(kind))
+            .when(!folder.is_empty(), |d| {
+                d.child(div().font_family(MONO).text_size(px(11.)).text_color(theme::muted()).truncate().child(folder))
+            });
+        let (vw, vh) = (f32::from(window.viewport_size().width), f32::from(window.viewport_size().height));
+        let x = f32::from(at.x).min(vw - 272.).max(8.);
+        let room = if framed { 240. } else { 100. };
+        let placed = if f32::from(at.y) + 4. + room < vh {
+            div().absolute().left(px(x)).top(at.y + px(4.))
+        } else {
+            div().absolute().left(px(x)).bottom(px(vh - f32::from(*top) + 4.))
+        };
+        Some(gpui::deferred(placed.child(card)).with_priority(3).into_any_element())
+    }
+
     pub fn open_link(&mut self, target: &str, cx: &mut Context<Self>) {
+        self.link_hover = None;
+        if let Some(path) = target.strip_prefix("gone:") {
+            return match path.rsplit_once('/') {
+                Some((folder, name)) => self.warn(format!("{name} is not here any more. It was in {folder}."), cx),
+                None => self.warn(format!("{path} is not here any more."), cx),
+            };
+        }
         if let Some(file) = target.strip_prefix("file:") {
             let (path, line) = file.rsplit_once(':').map(|(p, l)| (p, l.parse().unwrap_or(1))).unwrap_or((file, 1));
             let lower = path.to_lowercase();
@@ -11722,6 +11848,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.keep_link_hover(cx);
         let at = window.bounds();
         self.window_at.set((f32::from(at.origin.x), f32::from(at.origin.y), f32::from(at.size.width), f32::from(at.size.height)));
         self.focused = window.is_window_active();
@@ -11866,6 +11993,7 @@ impl Render for Shell {
                     )
             })
             .children(self.stack_preview.clone().map(|v| div().absolute().top(px(300.)).left(px(560.)).child(v)))
+            .children(self.link_preview(window))
             .when(self.page == Page::Tasks && !onboarding, |d| {
                 d.children(views::tasks::open_detail(self, w, window, cx).map(|panel| {
                     side_panel("task-panel")
@@ -12052,6 +12180,20 @@ impl Render for Shell {
                 )
             })
     }
+}
+
+/// The file link the pointer rests on in a message.
+pub struct LinkHover {
+    /// The reader the link is in.
+    field: gpui::WeakEntity<crate::input::TextInput>,
+    target: String,
+    /// The window point under the link's row, and the row's top.
+    at: gpui::Point<Pixels>,
+    top: Pixels,
+    /// Where the reader was drawn when the pointer came to rest: the link's place on screen.
+    drawn: Option<gpui::Point<Pixels>>,
+    /// A picture inside a project or fork folder, which the preview shows.
+    thumb: bool,
 }
 
 /// The line at the foot of the window that says what just happened.
@@ -12399,6 +12541,12 @@ pub fn agent_icon(agent: &str, kind: RunKind, size: f32, color: Hsla) -> Svg {
             color,
         ),
     }
+}
+
+/// The file a `file:<path>:<line>` link names.
+fn link_file(target: &str) -> Option<String> {
+    let file = target.strip_prefix("file:")?;
+    Some(file.rsplit_once(':').map_or(file, |(path, _)| path).to_string())
 }
 
 /// Why a line of queued messages waits after the person pressed Stop.
