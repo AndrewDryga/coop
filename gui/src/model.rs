@@ -65,8 +65,8 @@ pub struct TaskDocs {
     pub task: String,
     pub state: String,
     pub decision: String,
-    /// The task's log.md: what its agents noted as they worked.
-    pub log: String,
+    /// The task's log.md: what its agents noted as they worked, as `log_entries`, oldest first.
+    pub log: Vec<String>,
     /// The image files in the task's screenshots/ folder, as paths, in name order.
     pub shots: Vec<String>,
     /// The files in the task's artifacts/ folder, as paths, in name order.
@@ -2642,6 +2642,23 @@ pub fn subtasks_of(task_md: &str) -> Vec<(bool, String)> {
             Some((done, rest.trim().to_string()))
         })
         .filter(|s| !template_line(&s.1))
+        .collect()
+}
+
+/// The entries of a task's log.md, oldest first: its non-empty lines without the template's
+/// comments, headings, quotes and code fences. Read once with the task's files, not per frame.
+pub fn log_entries(log: &str) -> Vec<String> {
+    // A log starts as a template whose instructions sit in comments, some over several lines.
+    let mut log = log.to_string();
+    while let Some(a) = log.find("<!--") {
+        let b = log[a..].find("-->").map(|i| a + i + 3).unwrap_or(log.len());
+        log.replace_range(a..b, "");
+    }
+    // A log that quotes its decision file repeats what the panel shows above: quoted lines stay out.
+    log.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with('>') && !l.starts_with("```"))
+        .map(|l| l.trim_start_matches("- ").trim_start_matches("* ").to_string())
         .collect()
 }
 

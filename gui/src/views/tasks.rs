@@ -6154,10 +6154,25 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
     }
 }
 
-/// What happened to a task, oldest first: when it was filed, what its agents noted in log.md,
-/// the commit that closed it, and where it stands now.
-fn activity(w: &World, p: &Project, t: &Task, log: &str, talking: bool, cx: &mut Context<Shell>) -> Div {
-    let mut rows: Vec<(&'static str, gpui::Hsla, String, String, Option<String>)> = Vec::new();
+/// What a row of a task's Activity opens on a click.
+enum Opens {
+    Commit(String),
+    Log,
+}
+
+/// How many of log.md's newest entries a task's Activity lists.
+const LOG_SHOWN: usize = 40;
+
+/// The newest `LOG_SHOWN` log entries, oldest first, and how many earlier ones they leave out.
+fn newest_log(log: &[String]) -> (usize, &[String]) {
+    let earlier = log.len().saturating_sub(LOG_SHOWN);
+    (earlier, &log[earlier..])
+}
+
+/// What happened to a task, oldest first: when it was filed, the newest entries its agents noted
+/// in log.md, the commit that closed it, and where it stands now.
+fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx: &mut Context<Shell>) -> Div {
+    let mut rows: Vec<(&'static str, gpui::Hsla, String, String, Option<Opens>)> = Vec::new();
     if !t.date().is_empty() {
         rows.push((
             "plus",
@@ -6167,20 +6182,18 @@ fn activity(w: &World, p: &Project, t: &Task, log: &str, talking: bool, cx: &mut
             None,
         ));
     }
-    // A log starts as a template whose instructions sit in comments, some over several lines.
-    let mut log = log.to_string();
-    while let Some(a) = log.find("<!--") {
-        let b = log[a..].find("-->").map(|i| a + i + 3).unwrap_or(log.len());
-        log.replace_range(a..b, "");
+    // The newest entries matter most; the row before them says how many are left out, and opens the file.
+    let (earlier, newest) = newest_log(log);
+    if earlier > 0 {
+        let entries = if earlier == 1 { "entry" } else { "entries" };
+        let text = format!("{} earlier {entries} in log.md", fmt_count(earlier as u64));
+        rows.push(("file", theme::muted(), text, String::new(), Some(Opens::Log)));
     }
-    for line in
-        log.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with('>') && !l.starts_with("```")).take(40)
-    {
-        // A log that quotes its decision file repeats what the panel shows above: quoted lines stay out.
-        rows.push(("dot", theme::body(), clean(line.trim_start_matches("- ").trim_start_matches("* ")).to_string(), String::new(), None));
+    for line in newest {
+        rows.push(("dot", theme::body(), clean(line), String::new(), None));
     }
     if let Some(c) = proof(w, &p.name, t) {
-        rows.push(("commit", theme::success(), format!("Committed {}", c.subject), fmt_ago(c.at), Some(c.sha.clone())));
+        rows.push(("commit", theme::success(), format!("Committed {}", c.subject), fmt_ago(c.at), Some(Opens::Commit(c.sha.clone()))));
     }
     let run = t.run(&p.name, &w.runs);
     let now = match t.state {
@@ -6212,10 +6225,10 @@ fn activity(w: &World, p: &Project, t: &Task, log: &str, talking: bool, cx: &mut
         rows.push((glyph, color, text, when, None));
     }
     let last = rows.len().saturating_sub(1);
-    let project = p.name.clone();
-    div().pt(px(10.)).flex().flex_col().children(rows.into_iter().enumerate().map(move |(i, (glyph, color, text, when, sha))| {
-        let project = project.clone();
-        action_if(("activity", i), sha.is_some())
+    let (project, folder) = (p.name.clone(), t.path.clone());
+    div().pt(px(10.)).flex().flex_col().children(rows.into_iter().enumerate().map(move |(i, (glyph, color, text, when, opens))| {
+        let (project, folder) = (project.clone(), folder.clone());
+        action_if(("activity", i), opens.is_some())
             .flex()
             .gap(px(10.))
             .child(
@@ -6238,12 +6251,33 @@ fn activity(w: &World, p: &Project, t: &Task, log: &str, talking: bool, cx: &mut
                     .child(text),
             )
             .when(!when.is_empty(), |d| d.child(num(when).flex_none().line_height(px(20.)).text_size(px(12.)).text_color(theme::muted())))
-            .when_some(sha, |d, sha| d.on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx))))
+            .when_some(opens, |d, opens| {
+                d.on_click(cx.listener(move |this, _, _, cx| match &opens {
+                    Opens::Commit(sha) => this.open_commit(&project, sha, cx),
+                    Opens::Log => this.open_link(&format!("file:{folder}/log.md:1"), cx),
+                }))
+            })
     }))
 }
 
 #[cfg(test)]
 mod choice_tests {
+    /// A log of 60 entries shows its newest 40 in reading order and counts the 20 before them;
+    /// the template's comments, headings and quotes are not entries.
+    #[test]
+    fn activity_shows_the_newest_log_entries() {
+        let mut log = String::from("<!-- Append progress here.\n     Keep earlier entries. -->\n\n# Log\n\n> quoted\n");
+        for n in 1..=60 {
+            log.push_str(&format!("- Entry {n}\n"));
+        }
+        let entries = crate::model::log_entries(&log);
+        assert_eq!((entries.len(), entries[0].as_str()), (60, "Entry 1"));
+        let (earlier, shown) = super::newest_log(&entries);
+        assert_eq!((earlier, shown.len(), shown[0].as_str(), shown[39].as_str()), (20, 40, "Entry 21", "Entry 60"));
+        let (earlier, shown) = super::newest_log(&entries[..40]);
+        assert_eq!((earlier, shown.len()), (0, 40));
+    }
+
     #[test]
     fn a_decision_text_is_drawn_without_the_choices_the_card_offers() {
         let file = "# Decision: keep it?\n\n**Why it is blocked:** A hashed key cannot be shown.\n\n**Options:**\n\n\

@@ -11801,7 +11801,7 @@ fn read_docs(path: &str) -> TaskDocs {
         task: without_template(&read("task.md")),
         state: read("state.md"),
         decision: read("decision.md"),
-        log: read("log.md"),
+        log: log_entries(&read("log.md")),
         shots,
         files: read_files(&std::path::Path::new(path).join("artifacts")),
     }

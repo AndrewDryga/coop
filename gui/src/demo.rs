@@ -106,7 +106,7 @@ fn docs_for(t: &Task, project: &str) -> TaskDocs {
         TaskState::Done => "Status: complete\nNext action: none".to_string(),
         _ => String::new(),
     };
-    TaskDocs { task: body, state, decision: String::new(), log: String::new(), shots: Vec::new(), files: Vec::new() }
+    TaskDocs { task: body, state, decision: String::new(), log: Vec::new(), shots: Vec::new(), files: Vec::new() }
 }
 
 const DONE_POOL: &[&str] = &[
@@ -1798,7 +1798,7 @@ pub fn add_task(w: &mut World, project: &str, argv: &[String]) -> String {
         ),
         state: String::new(),
         decision: String::new(),
-        log: String::new(),
+        log: Vec::new(),
         shots: Vec::new(),
         files: Vec::new(),
     });
@@ -2535,12 +2535,13 @@ fn enrich(projects: &mut [Project]) {
                 t.more.waits_on = ids.iter().find(|(title, _)| title.starts_with(&what)).map(|(_, id)| id.clone());
             }
             if let Some(docs) = &mut t.docs {
-                docs.log = match t.state {
+                let log: String = match t.state {
                     TaskState::Todo => String::new(),
                     TaskState::Blocked => "- Read the code path and the three callers.\n- Found a choice only the owner can make; wrote decision.md.\n".into(),
                     TaskState::InProgress => "- Wrote the failing test for the reported case.\n- Made the change in the owning package.\n".into(),
                     TaskState::Done => "- Wrote the failing test for the reported case.\n- Made the change in the owning package.\n- Covered the failure path.\n- Ran the owner's checks: ok.\n- Review: no findings.\n".into(),
                 };
+                docs.log = log_entries(&log);
             }
         }
         if let Some((_, ideas)) = IDEAS.iter().find(|(name, _)| *name == p.name) {
@@ -2564,8 +2565,8 @@ fn enrich(projects: &mut [Project]) {
         stuck.more.changed = Some(ago(5 * 3600 + 900));
         stuck.more.labels = vec!["ux".into()];
         stuck.more.cost = Some(1.84);
-        stuck.docs =
-            Some(TaskDocs { log: "- Wrote the failing test.\n- Added the debounce hook.\n".into(), ..docs_for(&stuck, "orbit-web") });
+        let log = log_entries("- Wrote the failing test.\n- Added the debounce hook.\n");
+        stuck.docs = Some(TaskDocs { log, ..docs_for(&stuck, "orbit-web") });
         p.tasks.insert(0, stuck);
         p.recount();
     }
@@ -2601,7 +2602,7 @@ pub fn describe(w: &mut World, project: &str, id: &str) {
         task: String::new(),
         state: String::new(),
         decision: String::new(),
-        log: String::new(),
+        log: Vec::new(),
         shots: Vec::new(),
         files: Vec::new(),
     });

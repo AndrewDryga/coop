@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Task Activity shows the newest log entries.** It lists the last 40 entries of log.md, with a row that says how many earlier ones exist and opens the file.
 - **The blocked-attempts chart stays right for long histories.** Past 120 days each bar covers several days, so its count and its click filter match.
 - **The Timeline stops re-reading old run history.** The desktop app now reads a run file again only when it is new or has changed, instead of parsing every file every 20 seconds.
 - **Long fork reviews page their lists.** The file, commit and branch lists in a fork's review draw one page at a time with a way to show more, and the Files section always shows its count.
