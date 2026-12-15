@@ -1045,6 +1045,7 @@ impl Shell {
                         next_sync = std::time::Instant::now() + Duration::from_secs(1);
                         this.keep_state(cx);
                         this.forget_threads(cx);
+                        this.forget_check_runs();
                         this.notify_new_needs(cx);
                         this.refresh_review(cx);
                         this.refresh_open_docs(cx);
@@ -2780,11 +2781,13 @@ impl Shell {
         std::thread::spawn(move || {
             let mut shown = 0;
             loop {
+                // Counted by the lines said: the run lets older ones go.
                 let (fresh, exit) = {
                     let state = op.state.lock().unwrap_or_else(|e| e.into_inner());
-                    (state.lines[shown.min(state.lines.len())..].to_vec(), state.exit)
+                    let new = (state.said - shown).min(state.lines.len());
+                    shown = state.said;
+                    (state.lines[state.lines.len() - new..].to_vec(), state.exit)
                 };
-                shown += fresh.len();
                 let mut text = text.lock().unwrap_or_else(|e| e.into_inner());
                 for line in &fresh {
                     text.feed(line);
@@ -8036,6 +8039,18 @@ impl Shell {
         self.check_runs.get(&(self.mode == Mode::Demo, project.to_string(), fork.to_string())).cloned()
     }
 
+    /// Lets go of the finished runs of forks that are gone from a project the window still reads.
+    fn forget_check_runs(&mut self) {
+        let demo = self.mode == Mode::Demo;
+        let shared = self.shared().clone();
+        let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+        self.check_runs.retain(|(in_demo, project, fork), op| {
+            *in_demo != demo
+                || op.state.lock().unwrap_or_else(|e| e.into_inner()).exit.is_none()
+                || world.project(project).is_none_or(|p| p.forks.iter().any(|f| f.name == *fork))
+        });
+    }
+
     /// Runs a fork's checks, merges a fork, signs a branch, or signs and
     /// pushes branches, and shows the output as it is printed.
     ///
@@ -8489,7 +8504,7 @@ impl Shell {
             let start = end - took;
             let at = (0..lines.len()).map(|i| start + took * (i as f64 / lines.len().max(1) as f64)).collect();
             let started = std::time::SystemTime::now() - Duration::from_secs_f64(*mins as f64 * 60.0 + took);
-            let state = OpState { lines, at, exit: Some(if *passed { 0 } else { 1 }), ended: Some(end), json: None };
+            let state = OpState { lines, at, exit: Some(if *passed { 0 } else { 1 }), ended: Some(end), ..Default::default() };
             let op = Op {
                 kind: OpKind::Checks,
                 project: project.to_string(),

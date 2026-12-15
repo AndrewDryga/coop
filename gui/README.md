@@ -303,7 +303,9 @@ form, so its output is split at the lines coop prints for each check ("Running <
 "Running: …", then "✓ <name> passed in …" or "✗ <name> failed in …"). The fork's last check run,
 from a review or a merge outside this window, has results but no output.
 
-A run is kept for as long as the window is open. When the fork gets a newer commit, the tab says
+A run is kept while the window is open and its fork exists. Of each step's output the tab shows
+the newest 1,000 to 2,000 lines, under a line that counts the earlier ones; the whole output is
+in its file in `~/.cache/coop-gui/run`. When the fork gets a newer commit, the tab says
 the run is out of date. A fork whose last run failed reads "Checks failed" in the list until then.
 
 ## Comments for an agent

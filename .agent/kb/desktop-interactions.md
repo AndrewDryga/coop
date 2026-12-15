@@ -94,6 +94,15 @@ the reason. Review reads the newest commit first. An active
 check keeps its output, while a saved result for that commit supersedes the
 window's finished run for an older revision.
 
+`OpState::say` keeps every line `read_checks` can tell a step by (`OpState::coop_line`): the start
+of the checks, each check's start and end, and, since the last check started, the first line with
+each of `PHRASES`. A check's output can repeat those phrases, and a later one is output. Of the
+output between two kept lines, the newest `OUTPUT_KEPT` to twice that, after one line counting the rest. The
+read comes from the kept lines, so ranges index `lines` as kept. `OpState::read` caches the parse
+by (`said`, exit, JSON present): `said` counts every line, because the kept count can repeat. A
+reader that follows a run as it grows counts by `said` too. Each second the finished runs of forks
+gone from a project the window reads are dropped from `check_runs`.
+
 A task filed with Create and investigate is a backlog folder whose card the board
 draws in Todo. `Shell::held_for_todo` decides that, so code that reads `more.backlog`
 as the Backlog column, such as a drag source or a drop target, has to ask it too. The
@@ -266,6 +275,7 @@ mode a thumbnail loaded after the first frame needs `wait=…,grow` to be drawn;
 - 2026-12-14 — opened screenshots: the seen store and its key, the Screens group, its thumbnails, and the Super agent's `screens` offer.
 - 2026-12-14 — the open task's parsed documents are kept until their text changes.
 - 2026-12-14 — the Tasks board's cached lists and the columns built only near the view.
+- 2026-12-14 — check runs keep a bounded tail of each step's output, cache their read, and go with their fork.
 - 2026-12-14 — idle task conversations and the caches of conversations no longer held are let go each second.
 - 2026-12-14 — conversations draw only the rows near the view; their caches go by thread key and item version.
 - 2026-12-14 — the diff's item list is cached by rows, comments and folds; comments are shared.

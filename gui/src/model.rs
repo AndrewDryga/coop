@@ -598,8 +598,7 @@ impl Op {
 
     pub fn say(&self, line: impl Into<String>) {
         if let Ok(mut state) = self.state.lock() {
-            state.at.push(now());
-            state.lines.push(line.into());
+            state.say(line.into(), now());
         }
     }
 
@@ -631,6 +630,105 @@ pub struct OpState {
     /// What the command printed on stdout as JSON, for one run with --json: the review a check
     /// ended with.
     pub json: Option<String>,
+    /// Every line said, kept or not. With `exit` and `json` it tells when `read` is out of date.
+    pub said: usize,
+    /// Where the output after coop's last own line starts, and how many of its lines were let go.
+    pub output_from: usize,
+    pub cut: usize,
+    pub read: Option<((usize, Option<i32>, bool), Arc<CheckRead>)>,
+    /// The check running now, until the line that ends it, and which of `PHRASES` were said since
+    /// the last check started.
+    pub check: String,
+    pub phrases: u16,
+}
+
+/// The newest lines of each stretch of output between coop's own lines that a run keeps. A run
+/// keeps up to twice as many before it lets the older half go.
+pub const OUTPUT_KEPT: usize = 1000;
+
+/// What `read_checks` looks for in coop's own lines, and the window in a push's (`Signing`). Only
+/// the first line with each counts, so a later one, which a check's output can repeat, is output.
+/// The ones that start a line are matched at its start, the others anywhere.
+const PHRASES: [(&str, bool); 10] = [
+    ("conflicts with", false),
+    ("could not be rebased", false),
+    ("Project checks passed", false),
+    ("Project checks failed", false),
+    ("Project checks changed files", false),
+    ("Merged fork", false),
+    ("No project checks are configured", false),
+    ("Changes in fork ", true),
+    ("Signing the merged", true),
+    ("Signing", true),
+];
+
+impl OpState {
+    /// A line `read_checks` tells a step by, which is always kept: the start of the checks, a
+    /// check's start and its end, and the first line since then with each of `PHRASES`.
+    fn coop_line(&mut self, line: &str) -> bool {
+        let t = line.trim();
+        let mut ours = t.starts_with("Checking the changes after rebasing onto") || t == "Running project checks";
+        if let Some(started) = check_started(t) {
+            self.check = started.name;
+            ours = true;
+        } else if check_ended(t, &self.check).is_some() {
+            self.check.clear();
+            return true;
+        }
+        if ours {
+            // The first of each phrase after a check starts is the one that can end its output.
+            self.phrases = 0;
+            return true;
+        }
+        for (i, (phrase, starts)) in PHRASES.iter().enumerate() {
+            if self.phrases & (1 << i) == 0 && (if *starts { t.starts_with(phrase) } else { t.contains(phrase) }) {
+                self.phrases |= 1 << i;
+                ours = true;
+            }
+        }
+        ours
+    }
+
+    /// Adds a line. Of the output between two of coop's own lines, the newest `OUTPUT_KEPT` to
+    /// twice that stay, after one line that says how many earlier ones were let go.
+    pub fn say(&mut self, line: String, at: f64) {
+        self.said += 1;
+        let ours = self.coop_line(&line);
+        self.lines.push(line);
+        self.at.push(at);
+        if ours {
+            (self.output_from, self.cut) = (self.lines.len(), 0);
+            return;
+        }
+        let first = self.output_from + usize::from(self.cut > 0);
+        let over = (self.lines.len() - first).saturating_sub(OUTPUT_KEPT);
+        if over <= OUTPUT_KEPT {
+            return;
+        }
+        let from = self.at[first];
+        self.lines.drain(first..first + over);
+        self.at.drain(first..first + over);
+        if self.cut == 0 {
+            self.lines.insert(first, String::new());
+            self.at.insert(first, from);
+        }
+        self.cut += over;
+        self.lines[self.output_from] = format!("… {} earlier lines not shown", self.cut);
+    }
+
+    /// The run as `read_check_run` reads it, read again only after a line, the exit or the JSON
+    /// arrived: the window draws it many times a second, for every fork in the list.
+    pub fn read(&mut self) -> Arc<CheckRead> {
+        let key = (self.said, self.exit, self.json.is_some());
+        if let Some((seen, read)) = &self.read
+            && *seen == key
+        {
+            return read.clone();
+        }
+        let read = Arc::new(read_check_run(&self.lines, self.exit, self.json.as_deref()));
+        self.read = Some((key, read.clone()));
+        read
+    }
 }
 
 /// A bounded window on one command. The number printed keeps growing even
@@ -3789,6 +3887,114 @@ fn worktrees_share_shipping_totals_but_abbreviations_are_project_local() {
     assert_eq!(world.commit_id("main", "aabbccd"), Some("aabbccdde"));
     assert_eq!(world.commit_id("main", "123456"), Some("1234567ff"));
     assert!(world.commit("other", "1234567ff").is_none());
+}
+
+#[cfg(test)]
+mod op_tests {
+    use super::*;
+
+    /// A merge with two checks and 20,000 lines of output from each: what it keeps.
+    fn big_run(state: &mut OpState) {
+        let mut say = |line: &str| state.say(line.to_string(), 0.0);
+        say("Rebasing fork quota onto main");
+        say("Checking the changes after rebasing onto main");
+        say("Running lint: make lint");
+        (0..20_000).for_each(|i| say(&format!("lint line {i}")));
+        say("✓ lint passed in 3s");
+        say("Running test: make test");
+        (0..20_000).for_each(|i| say(&format!("test line {i}")));
+        say("FAIL the failing test");
+        say("✗ test failed in 1m 2s, exit code 2");
+        say("Project checks failed");
+    }
+
+    #[test]
+    fn a_long_run_keeps_its_steps_and_the_end_of_each_checks_output() {
+        let mut state = OpState::default();
+        big_run(&mut state);
+        assert_eq!(state.said, 40_008);
+        assert!(state.lines.len() <= 4 * OUTPUT_KEPT + 10, "kept {}", state.lines.len());
+        assert_eq!(state.lines.len(), state.at.len());
+
+        // The same steps as the whole output gives, each with the newest of its lines.
+        let mut whole: Vec<String> = Vec::new();
+        whole.push("Rebasing fork quota onto main".into());
+        whole.push("Checking the changes after rebasing onto main".into());
+        whole.push("Running lint: make lint".into());
+        whole.extend((0..20_000).map(|i| format!("lint line {i}")));
+        whole.push("✓ lint passed in 3s".into());
+        whole.push("Running test: make test".into());
+        whole.extend((0..20_000).map(|i| format!("test line {i}")));
+        whole.extend(["FAIL the failing test".into(), "✗ test failed in 1m 2s, exit code 2".into(), "Project checks failed".into()]);
+        let all = read_checks(&whole, Some(1));
+        let read = state.read();
+        assert_eq!((read.rebase, read.gate), (all.rebase, all.gate));
+        let steps = |r: &CheckRead| r.checks.iter().map(|c| (c.name.clone(), c.state, c.exit)).collect::<Vec<_>>();
+        assert_eq!(steps(&read), steps(&all));
+        assert_eq!(read.checks[1].state, StepState::Failed);
+        let test = &state.lines[read.checks[1].lines.clone()];
+        assert!(test[0].starts_with("… ") && test[0].ends_with(" earlier lines not shown"), "{}", test[0]);
+        assert_eq!(test.last().map(String::as_str), Some("FAIL the failing test"));
+        assert_eq!(test[test.len() - 2], "test line 19999");
+        let lint = &state.lines[read.checks[0].lines.clone()];
+        assert_eq!(lint.last().map(String::as_str), Some("lint line 19999"));
+    }
+
+    /// A check whose output repeats coop's phrases every 300 lines is still cut, and reads the same.
+    #[test]
+    fn output_that_repeats_coops_phrases_is_still_cut() {
+        let phrases =
+            ["warning: conflicts with b.rs", "Merged fork x", "Project checks failed", "could not be rebased", "✓ test passed in 1s"];
+        let mut whole: Vec<String> = vec!["Checking the changes after rebasing onto main".into(), "Running test: make test".into()];
+        for i in 0..10_000 {
+            whole.push(if i % 300 == 299 { phrases[(i / 300) % phrases.len()].to_string() } else { format!("test line {i}") });
+        }
+        whole.extend(["✗ test failed in 9s, exit code 2".into(), "Project checks failed".into()]);
+        let mut state = OpState::default();
+        whole.iter().for_each(|line| state.say(line.clone(), 0.0));
+        assert!(state.lines.len() < 4 * OUTPUT_KEPT, "kept {} of 10,004", state.lines.len());
+
+        let (all, read) = (read_checks(&whole, Some(1)), state.read());
+        assert_eq!((read.rebase, read.gate, read.conflict), (all.rebase, all.gate, all.conflict));
+        let steps = |r: &CheckRead| r.checks.iter().map(|c| (c.name.clone(), c.state, c.exit)).collect::<Vec<_>>();
+        assert_eq!(steps(&read), steps(&all));
+        let shown = |lines: &[String], r: &CheckRead| lines[r.gate_lines.clone()].last().cloned();
+        assert_eq!(shown(&state.lines, &read), shown(&whole, &all), "the checks' output ends at the same line");
+    }
+
+    #[test]
+    fn a_read_is_kept_until_a_line_the_exit_or_the_json_arrives() {
+        let mut state = OpState::default();
+        state.say("Checking the changes after rebasing onto main".into(), 0.0);
+        state.say("Running: make check".into(), 0.0);
+        let first = state.read();
+        assert!(Arc::ptr_eq(&first, &state.read()), "nothing new: the same read");
+        assert_eq!(first.gate, StepState::Running);
+
+        state.say("ok".into(), 0.0);
+        let more = state.read();
+        assert!(!Arc::ptr_eq(&first, &more), "a new line");
+        state.exit = Some(0);
+        let ended = state.read();
+        assert!(!Arc::ptr_eq(&more, &ended), "the exit");
+        assert_eq!(ended.gate, StepState::Passed);
+        state.json = Some(r#"{"checks":{"state":"failed","list":[]}}"#.into());
+        let json = state.read();
+        assert!(!Arc::ptr_eq(&ended, &json), "the JSON");
+        assert_eq!(json.gate, StepState::Failed);
+
+        // Once lines were let go, the number kept repeats: the read follows the lines said.
+        let mut long = OpState::default();
+        (0..2 * OUTPUT_KEPT).for_each(|i| long.say(format!("line {i}"), 0.0));
+        let (kept, before) = (long.lines.len(), long.read());
+        long.say("let go".into(), 0.0);
+        assert!(long.lines.len() < kept, "older lines went");
+        while long.lines.len() < kept {
+            long.say("more".into(), 0.0);
+        }
+        assert_eq!(long.lines.len(), kept);
+        assert!(!Arc::ptr_eq(&before, &long.read()));
+    }
 }
 
 #[cfg(test)]

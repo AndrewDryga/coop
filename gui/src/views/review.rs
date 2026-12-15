@@ -1697,7 +1697,7 @@ fn lasted(secs: f64) -> String {
 /// What a check or merge that this window ran on a fork found, read from its
 /// output: how it stands now, and whether the fork changed after it.
 struct RunRead {
-    read: CheckRead,
+    read: Arc<CheckRead>,
     exit: Option<i32>,
     stale: bool,
 }
@@ -1738,9 +1738,9 @@ fn run_read(shell: &Shell, project: &str, f: &Fork) -> Option<RunRead> {
     let open = matches!(&shell.landing, Some(Landing::Fork { project: p, name }) if p == project && *name == f.name);
     let head = shell.review.as_ref().filter(|_| open).and_then(|r| r.commits.first()).map(|c| c.0.clone()).unwrap_or_default();
     let op = displayed_run(shell, project, f, &head)?;
-    let state = op.state.lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = op.state.lock().unwrap_or_else(|e| e.into_inner());
     Some(RunRead {
-        read: read_check_run(&state.lines, state.exit, state.json.as_deref()),
+        read: state.read(),
         exit: state.exit,
         stale: state.exit.is_some() && checks_changed(f, &head, Some(&op)),
     })
@@ -1830,14 +1830,14 @@ fn checks_tab(shell: &Shell, project: &Project, f: &Fork, review: Option<&ForkRe
     let op_running = shell.op_running();
     let head = review.and_then(|r| r.commits.first()).map(|c| c.0.as_str()).unwrap_or_default();
     let run = displayed_run(shell, &project.name, f, head);
-    let guard = run.as_ref().map(|op| op.state.lock().unwrap_or_else(|e| e.into_inner()));
+    let mut guard = run.as_ref().map(|op| op.state.lock().unwrap_or_else(|e| e.into_inner()));
+    let read = guard.as_mut().map_or_else(|| Arc::new(CheckRead::not_run()), |state| state.read());
     let none: Vec<String> = Vec::new();
-    type Output<'a> = (&'a Vec<String>, &'a [f64], Option<i32>, Option<f64>, Option<&'a str>);
-    let (lines, at, exit, ended, json): Output<'_> = match &guard {
-        Some(state) => (&state.lines, &state.at, state.exit, state.ended, state.json.as_deref()),
-        None => (&none, &[], None, None, None),
+    type Output<'a> = (&'a Vec<String>, &'a [f64], Option<i32>, Option<f64>);
+    let (lines, at, exit, ended): Output<'_> = match &guard {
+        Some(state) => (&state.lines, &state.at, state.exit, state.ended),
+        None => (&none, &[], None, None),
     };
-    let read = if run.is_some() { read_check_run(lines, exit, json) } else { CheckRead::not_run() };
     let merge = run.as_ref().is_some_and(|op| op.kind == OpKind::Merge);
     let stale = (run.is_none() || exit.is_some()) && checks_changed(f, head, run.as_deref());
 
@@ -2157,8 +2157,8 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, _asked: 
     type Activity = (SystemTime, &'static str, Hsla, String, String, Option<Tab>);
     let mut events: Vec<Activity> = Vec::new();
     if let Some(op) = shell.check_run(&project.name, &f.name) {
-        let state = op.state.lock().unwrap_or_else(|e| e.into_inner());
-        let read = read_check_run(&state.lines, state.exit, state.json.as_deref());
+        let mut state = op.state.lock().unwrap_or_else(|e| e.into_inner());
+        let read = state.read();
         let what = if op.kind == OpKind::Merge { "The merge" } else { "The checks" };
         let (glyph, color, word) = match state.exit {
             None => ("loop", theme::cyan(), "are running"),
