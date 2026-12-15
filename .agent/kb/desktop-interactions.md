@@ -2,7 +2,7 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/acp.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go]
+sources: [gui/src/acp.rs, gui/src/brief.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go]
 updated: 2026-12-14
 ---
 
@@ -194,8 +194,18 @@ and queue roots, so a project with no saved status, or a queue that cannot be re
 conversations. A project's own and a fork's conversation files are never removed.
 The same sweep removes a file in a known project's `.agent/tmp/attachments` older than 7 days whose
 name appears in no thread file and not in `drafts.json`, searched as written and as unescaped JSON
-strings. When any of those exists but cannot be read, it removes no attachment. A fork's folder is
-left to its checkout.
+strings. It lists the old attachments first and then reads each saved file once, keeping only the
+names no file read so far holds, so it never holds more than one file's text. When any of those
+exists but cannot be read, it removes no attachment. A fork's folder is left to its checkout.
+
+The Super agent's brief (`brief.rs`) is written by `Shell::write_brief` through
+`Thread::before_next`: the thread runs it on the message's own thread before the message reaches
+the agent, so the window's thread does no file work and the brief never lags the message. It
+takes the world lock twice, for the fork list and for `brief::status`, and reads the fork refs
+between them (`brief::copies`, the project's `packed-refs` once). A conversation's snapshot in
+`conversations/` is dated as its saved file and is not read again while the dates match and the
+saved file is over two seconds old, since a coarse clock gives two quick saves one date. A job
+that panics is caught, so the message still goes out.
 
 `live::publish` runs on every network watch line, container sample and second of a live run.
 What it builds from the projects alone (the world's projects with each fork's tasks, Shipped,
@@ -288,6 +298,7 @@ mode a thumbnail loaded after the first frame needs `wait=…,grow` to be drawn;
 
 ## Changelog
 - 2026-12-14 — opened screenshots: the seen store and its key, the Screens group, its thumbnails, and the Super agent's `screens` offer.
+- 2026-12-14 — the Super agent brief is written on the message's thread, skips unchanged conversations; the attachment sweep reads one file at a time.
 - 2026-12-14 — the drawer's "+N more" needs row, and the `needs=` and `wheel=` shot hooks.
 - 2026-12-14 — the open task's parsed documents are kept until their text changes.
 - 2026-12-14 — the Tasks board's cached lists and the columns built only near the view.

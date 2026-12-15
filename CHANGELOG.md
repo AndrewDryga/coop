@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Sending to the Super agent no longer stalls the window.** The app writes the project's brief on the message's own thread just before it reaches the agent, skips conversations that have not changed, and the daily cleanup reads saved conversations one at a time.
 - **The Super agent drawer reaches every need.** When a project has more than eight things waiting for you, the drawer's list ends with a "+N more" link that opens Needs you for that project.
 - **The Super agent sees other projects' active work first.** Its brief lists each other project's in-progress and blocked tasks before its todos, and says how many tasks it left out.
 - **The Timeline counts and reaches every finished task.** The Done group shows the true count, a "+N more finished in this window" row lists the rest, and only rows on screen are drawn so big projects stay fast.

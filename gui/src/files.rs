@@ -67,11 +67,19 @@ pub fn copy(dir: &Path, source: &Path) -> io::Result<PathBuf> {
 
 /// Do not truncate a previous snapshot or follow an existing link on a failed update.
 pub fn replace(path: &Path, text: &str) -> io::Result<()> {
+    replace_dated(path, text, None)
+}
+
+/// `replace`, with the new file dated `modified` when that is given.
+pub fn replace_dated(path: &Path, text: &str, modified: Option<std::time::SystemTime>) -> io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static SERIAL: AtomicU64 = AtomicU64::new(0);
     let tmp = path.with_file_name(format!(".coop-gui-{}-{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed)));
     let mut file = File::create_new(&tmp)?;
-    let result = file.write_all(text.as_bytes()).and_then(|_| fs::rename(&tmp, path));
+    let result = file
+        .write_all(text.as_bytes())
+        .and_then(|_| modified.map_or(Ok(()), |at| file.set_modified(at)))
+        .and_then(|_| fs::rename(&tmp, path));
     if result.is_err() {
         let _ = fs::remove_file(tmp);
     }

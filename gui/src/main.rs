@@ -3672,9 +3672,10 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         let _ = std::fs::create_dir_all(&theirs);
         let _ = std::fs::write(theirs.join("quota"), "aaa\n");
         let (p, f) = (folder.join("p").to_string_lossy().to_string(), folder.join("f").to_string_lossy().to_string());
-        let none = brief::copy_state(&p, &f, "quota");
+        let copy = || brief::copies(&p, &[("quota".to_string(), f.clone())]).first().map(|c| c.1);
+        let none = copy();
         let _ = std::fs::write(ours.join("quota"), "aaa\n");
-        let current = brief::copy_state(&p, &f, "quota");
+        let current = copy();
         let _ = std::fs::write(theirs.join("quota"), "bbb\n");
         check(
             "a context that shrank a lot counts as summarised, a small or steady one does not",
@@ -3715,7 +3716,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         );
         check(
             "a fork's copy in the project is told current from behind",
-            (none, current, brief::copy_state(&p, &f, "quota")) == (Some("none"), Some("current"), Some("behind")),
+            (none, current, copy()) == (Some("none"), Some("current"), Some("behind")),
         );
         // What a fork changed since a commit: read with git from the project's copy of its branch.
         {

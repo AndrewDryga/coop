@@ -313,6 +313,8 @@ pub struct Thread {
     saves: std::sync::atomic::AtomicUsize,
     /// The message that waits for the session to open.
     pending: Mutex<Option<String>>,
+    /// Work that finishes before the next message reaches the agent, on that message's thread.
+    ready: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The id of the prompt the agent is answering.
     turn: Mutex<Option<i64>>,
     /// The checkout as it was when the prompt went out.
@@ -594,6 +596,7 @@ impl Thread {
             saving: Mutex::new(()),
             saves: std::sync::atomic::AtomicUsize::new(0),
             pending: Mutex::new(None),
+            ready: Mutex::new(None),
             turn: Mutex::new(None),
             before: Mutex::new(None),
             briefed: AtomicBool::new(false),
@@ -906,7 +909,10 @@ impl Thread {
                 let child = wire.child.clone();
                 let this = self.clone();
                 self.set(State::Working);
-                std::thread::spawn(move || this.prompt(text, &child));
+                std::thread::spawn(move || {
+                    this.get_ready();
+                    this.prompt(text, &child)
+                });
                 return;
             }
         }
@@ -914,6 +920,7 @@ impl Thread {
         self.set(State::Starting);
         let this = self.clone();
         std::thread::spawn(move || {
+            this.get_ready();
             let end = this.run();
             let mut wire = locked(&this.wire);
             *wire = None;
@@ -927,6 +934,20 @@ impl Thread {
             this.closing.store(false, Ordering::Release);
             drop(wire);
         });
+    }
+
+    /// Has `work` done off the window's thread before the next message reaches the agent: for
+    /// files the agent reads with that message.
+    pub fn before_next(&self, work: impl FnOnce() + Send + 'static) {
+        *locked(&self.ready) = Some(Box::new(work));
+    }
+
+    fn get_ready(&self) {
+        let work = locked(&self.ready).take();
+        // A job that fails must not keep the message from the agent.
+        if let Some(work) = work {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+        }
     }
 
     /// Sets the steps shown, for a conversation that is only drawn.
@@ -1348,6 +1369,18 @@ impl Thread {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_job_before_the_message_that_panics_still_lets_it_go() {
+        let t = Thread::shown(Vec::new(), State::Waiting);
+        t.before_next(|| panic!("the brief could not be written"));
+        t.get_ready();
+        let ran = Arc::new(AtomicBool::new(false));
+        let seen = ran.clone();
+        t.before_next(move || seen.store(true, Ordering::Relaxed));
+        t.get_ready();
+        assert!(ran.load(Ordering::Relaxed), "the next job runs");
+    }
 
     #[test]
     fn a_notice_said_twice_in_a_row_shows_once() {

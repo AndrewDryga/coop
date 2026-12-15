@@ -144,10 +144,9 @@ fn folders_of(root: &Path) -> Option<Vec<PathBuf>> {
 /// saved conversation or draft holds. A fork's folder goes with its checkout and is not swept.
 /// Nothing is removed when a conversation or the drafts cannot be read.
 fn remove_unmentioned_attachments(projects: &[&String], threads: &Path, drafts: &Path, now: SystemTime) {
-    let mut said = String::new();
-    if !mentions(drafts, &mut said, 0) || !mentions(threads, &mut said, 6) {
-        return;
-    }
+    // The old attachments first, then each saved file read once and let go: the sweep holds one
+    // file's text at a time, however long the history.
+    let mut unnamed = Vec::new();
     for project in projects {
         // Each folder on the way must be a real one, so a link cannot point the sweep elsewhere.
         let mut folder = PathBuf::from(project);
@@ -157,20 +156,29 @@ fn remove_unmentioned_attachments(projects: &[&String], threads: &Path, drafts: 
         });
         let Some(entries) = real.then(|| fs::read_dir(&folder).ok()).flatten() else { continue };
         for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
             let at = entry.metadata().ok().and_then(|m| m.modified().ok());
             let old = at.is_some_and(|at| now.duration_since(at).is_ok_and(|d| d > ATTACHED));
-            if entry.file_type().is_ok_and(|k| k.is_file()) && old && !said.contains(&name) {
-                let _ = fs::remove_file(entry.path());
+            if entry.file_type().is_ok_and(|k| k.is_file()) && old {
+                unnamed.push((entry.file_name().to_string_lossy().into_owned(), entry.path()));
             }
         }
     }
+    if unnamed.is_empty() || !mentions(drafts, &mut unnamed, 0) || !mentions(threads, &mut unnamed, 6) {
+        return;
+    }
+    for (_, path) in unnamed {
+        let _ = fs::remove_file(path);
+    }
 }
 
-/// Adds the text of a saved file, or of every file in a folder and its real subfolders `depth`
-/// levels down, to `said`: as written, and each JSON string unescaped. False when something
-/// that exists cannot be read.
-fn mentions(path: &Path, said: &mut String, depth: usize) -> bool {
+/// Keeps in `unnamed` the attachments that a saved file, or every file in a folder and its real
+/// subfolders `depth` levels down, does not name: as written, or as a JSON string unescaped.
+/// False when something that exists cannot be read.
+fn mentions(path: &Path, unnamed: &mut Vec<(String, PathBuf)>, depth: usize) -> bool {
+    // Every old attachment is named somewhere, so nothing will be removed: reading more is moot.
+    if unnamed.is_empty() {
+        return true;
+    }
     let meta = match path.symlink_metadata() {
         Ok(meta) => meta,
         // Nothing saved yet is nothing to keep.
@@ -178,16 +186,17 @@ fn mentions(path: &Path, said: &mut String, depth: usize) -> bool {
     };
     if meta.is_dir() && depth > 0 {
         let Ok(entries) = fs::read_dir(path) else { return false };
-        return entries.into_iter().all(|e| e.is_ok_and(|e| mentions(&e.path(), said, depth - 1)));
+        return entries.into_iter().all(|e| e.is_ok_and(|e| mentions(&e.path(), unnamed, depth - 1)));
     }
     if !meta.is_file() {
         return true;
     }
     let Ok(bytes) = fs::read(path) else { return false };
-    said.push_str(&String::from_utf8_lossy(&bytes));
+    let mut said = String::from_utf8_lossy(&bytes).into_owned();
     if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) {
-        strings(&v, said);
+        strings(&v, &mut said);
     }
+    unnamed.retain(|(name, _)| !said.contains(name.as_str()));
     true
 }
 

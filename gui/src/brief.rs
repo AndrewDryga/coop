@@ -26,30 +26,49 @@ fn need_word(kind: NeedKind) -> &'static str {
 }
 
 /// The commit a branch of the repository in `dir` points at, read from its files: no git runs.
-fn branch_head(dir: &str, branch: &str) -> Option<String> {
+/// `packed` is its `packed-refs`, when that was read already.
+fn branch_head(dir: &str, branch: &str, packed: Option<&str>) -> Option<String> {
     let git = format!("{dir}/.git");
     if let Ok(id) = std::fs::read_to_string(format!("{git}/refs/heads/{branch}")) {
         return Some(id.trim().to_string());
     }
-    let packed = std::fs::read_to_string(format!("{git}/packed-refs")).ok()?;
+    let read;
+    let packed = match packed {
+        Some(packed) => packed,
+        None => {
+            read = std::fs::read_to_string(format!("{git}/packed-refs")).ok()?;
+            &read
+        }
+    };
     let name = format!(" refs/heads/{branch}");
     packed.lines().find_map(|l| l.strip_suffix(&name).map(|id| id.trim().to_string()))
 }
 
-/// How the project's copy of a fork's commits, the branch `review/<fork>`, stands against the
-/// fork itself: "current", "behind" or "none". Nothing is known of a fork whose folder cannot
-/// be read this way.
-pub fn copy_state(dir: &str, fork_dir: &str, fork: &str) -> Option<&'static str> {
-    let theirs = branch_head(fork_dir, fork)?;
-    Some(match branch_head(dir, &format!("review/{fork}")) {
-        Some(ours) if ours == theirs => "current",
-        Some(_) => "behind",
-        None => "none",
-    })
+/// How the project's copy of each fork's commits, the branch `review/<fork>`, stands against
+/// the fork itself: "current", "behind" or "none". `forks` holds each fork's name and folder.
+/// Nothing is known of a fork whose folder cannot be read this way. The project's packed refs
+/// are read once for all of them.
+pub fn copies(dir: &str, forks: &[(String, String)]) -> Vec<(String, &'static str)> {
+    if forks.is_empty() {
+        return Vec::new();
+    }
+    let packed = std::fs::read_to_string(format!("{dir}/.git/packed-refs")).unwrap_or_default();
+    forks
+        .iter()
+        .filter_map(|(fork, fork_dir)| {
+            let theirs = branch_head(fork_dir, fork, None)?;
+            let state = match branch_head(dir, &format!("review/{fork}"), Some(&packed)) {
+                Some(ours) if ours == theirs => "current",
+                Some(_) => "behind",
+                None => "none",
+            };
+            Some((fork.clone(), state))
+        })
+        .collect()
 }
 
 /// The state of the projects as the window has it now, this project in full. `copies` is
-/// `copy_state` for the forks it is known of.
+/// `copies` for the forks it is known of.
 pub fn status(w: &World, project: &str, copies: &[(String, &'static str)]) -> String {
     let mut out = String::from("# Live state, written by the desktop app before your last message\n");
     let Some(p) = w.project(project) else { return out };
@@ -246,19 +265,35 @@ fn tail(text: &str, bytes: usize) -> String {
     out
 }
 
+/// How long before a brief a conversation must have been saved for its snapshot to be trusted.
+const SETTLED: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Writes the state and the conversations. `saved` is where the window keeps its
-/// conversations, and `prefix` what this project's files there start with.
+/// conversations, and `prefix` what this project's files there start with. A snapshot is dated
+/// as its conversation's file, so one whose conversation has not changed for `SETTLED` is not
+/// read again.
 pub fn write(dir: &str, status: &str, saved: &str, prefix: &str) {
     let folder = std::path::Path::new(dir).join(FOLDER);
     let Ok(talks) = crate::files::folder(dir, &folder.join("conversations")) else { return };
     let _ = crate::files::replace(&folder.join("status.md"), status);
     let manifest = folder.join("conversations.json");
     let mut written = Vec::new();
+    let modified = |path: &std::path::Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    // A file system with a coarse clock gives two saves close together one date, so only a date
+    // well before now proves the snapshot holds the last save.
+    let settled = std::time::SystemTime::now() - SETTLED;
     if let Ok(files) = std::fs::read_dir(saved) {
         for file in files.flatten() {
             let name = file.file_name().to_string_lossy().to_string();
             let Some(about) = name.strip_prefix(prefix).and_then(|n| n.strip_suffix(".json")) else { continue };
             if about == "project" {
+                continue;
+            }
+            let name = format!("{about}.md");
+            // Its date is taken before it is read, so a save that lands meanwhile is read next time.
+            let at = modified(&file.path());
+            if at.is_some_and(|at| at < settled) && modified(&talks.join(&name)) == at {
+                written.push(name);
                 continue;
             }
             let Some(text) = std::fs::read(file.path())
@@ -268,8 +303,7 @@ pub fn write(dir: &str, status: &str, saved: &str, prefix: &str) {
             else {
                 continue;
             };
-            let name = format!("{about}.md");
-            if crate::files::replace(&talks.join(&name), &tail(&text, 200_000)).is_ok() {
+            if crate::files::replace_dated(&talks.join(&name), &tail(&text, 200_000), at).is_ok() {
                 written.push(name);
             }
         }
@@ -362,5 +396,65 @@ mod tests {
         let out = status(&w, "here", &[]);
         assert!(out.contains("- todo: t39 — task 39"));
         assert!(!out.contains("more"));
+    }
+
+    #[test]
+    fn a_conversation_is_written_again_only_after_it_changed() {
+        let root = std::env::temp_dir().join(format!("coop-gui-brief-dated-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (dir, saved) = (root.join("p"), root.join("saved"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&saved).unwrap();
+        let said = |text: &str| format!(r#"{{"items":[{{"kind":"you","text":"{text}"}}]}}"#);
+        let date = |path: &std::path::Path, at: std::time::SystemTime| {
+            std::fs::File::options().write(true).open(path).unwrap().set_modified(at).unwrap();
+        };
+        let source = saved.join("abc-t1.json");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::write(&source, said("first")).unwrap();
+        date(&source, old);
+        let (d, s) = (dir.to_string_lossy().to_string(), saved.to_string_lossy().to_string());
+        write(&d, "state", &s, "abc-");
+        let md = dir.join(FOLDER).join("conversations/t1.md");
+        assert!(std::fs::read_to_string(&md).unwrap().contains("first"));
+        // A snapshot whose conversation kept an old date is left as it is.
+        std::fs::write(&md, "kept").unwrap();
+        date(&md, old);
+        write(&d, "state", &s, "abc-");
+        assert_eq!(std::fs::read_to_string(&md).unwrap(), "kept");
+        assert!(std::fs::read_to_string(dir.join(FOLDER).join("conversations.json")).unwrap().contains("t1.md"));
+        // A conversation saved again is read again.
+        std::fs::write(&source, said("second")).unwrap();
+        date(&source, old + std::time::Duration::from_secs(5));
+        write(&d, "state", &s, "abc-");
+        assert!(std::fs::read_to_string(&md).unwrap().contains("second"));
+        // A save that kept the date, as a coarse clock gives two saves in one tick, is read again
+        // while it is recent.
+        let now = std::time::SystemTime::now();
+        std::fs::write(&source, said("third")).unwrap();
+        date(&source, now);
+        std::fs::write(&md, "kept").unwrap();
+        date(&md, now);
+        write(&d, "state", &s, "abc-");
+        assert!(std::fs::read_to_string(&md).unwrap().contains("third"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_project_s_packed_refs_serve_every_fork() {
+        let root = std::env::temp_dir().join(format!("coop-gui-brief-copies-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (dir, a, b) = (root.join("p"), root.join("a"), root.join("b"));
+        for fork in [&a, &b] {
+            std::fs::create_dir_all(fork.join(".git/refs/heads")).unwrap();
+        }
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::write(a.join(".git/refs/heads/a"), "111\n").unwrap();
+        std::fs::write(b.join(".git/refs/heads/b"), "222\n").unwrap();
+        std::fs::write(dir.join(".git/packed-refs"), "# pack-refs\n111 refs/heads/review/a\n999 refs/heads/review/b\n").unwrap();
+        let path = |p: &std::path::Path| p.to_string_lossy().to_string();
+        let forks = [("a".to_string(), path(&a)), ("b".to_string(), path(&b)), ("gone".to_string(), path(&root.join("x")))];
+        assert_eq!(copies(&path(&dir), &forks), [("a".to_string(), "current"), ("b".to_string(), "behind")]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -4977,26 +4977,27 @@ impl Shell {
         Some(crate::acp::Spec { file: format!("{home}/.local/state/coop-gui/threads/{hash:016x}-project.json"), dir, argv, brief })
     }
 
-    /// Writes what the window knows where the project's agent can read it: see `brief.rs`.
-    fn write_brief(&mut self, project: &str, cx: &mut Context<Self>) {
+    /// Has what the window knows written where the project's agent can read it, before the
+    /// thread's next message reaches the agent and off the window's thread: see `brief.rs`.
+    fn write_brief(&self, project: &str, thread: &crate::acp::Thread) {
         let Some(dir) = self.project_path(project) else { return };
-        let (status, stale) = {
-            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
-            // Each fork's commits are copied into the project as `review/<fork>`. Two small
-            // files per fork say whether that copy is current; only one that is not is refreshed.
-            let copies: Vec<(String, &'static str)> = world
-                .project(project)
-                .map(|p| p.forks.iter().filter_map(|f| Some((f.name.clone(), crate::brief::copy_state(&dir, &f.path, &f.name)?))).collect())
-                .unwrap_or_default();
+        let (shared, project) = (self.shared().clone(), project.to_string());
+        thread.before_next(move || {
+            let world = || shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            let forks: Vec<(String, String)> =
+                world().project(&project).map(|p| p.forks.iter().map(|f| (f.name.clone(), f.path.clone())).collect()).unwrap_or_default();
+            // Each fork's commits are copied into the project as `review/<fork>`. Small files
+            // say whether that copy is current; only one that is not is refreshed. They are read
+            // without the world's lock, which the window takes every frame.
+            let copies = crate::brief::copies(&dir, &forks);
             let stale: Vec<String> = copies.iter().filter(|(_, state)| *state != "current").map(|(name, _)| name.clone()).collect();
-            (crate::brief::status(&world, project, &copies), stale)
-        };
-        let hash = dir.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
-        let home = std::env::var("HOME").unwrap_or_default();
-        crate::brief::write(&dir, &status, &format!("{home}/.local/state/coop-gui/threads"), &format!("{hash:016x}-"));
-        // The loop's output is in a file coop names; asking for it takes a moment.
-        cx.background_executor()
-            .spawn(async move {
+            let status = crate::brief::status(&world(), &project, &copies);
+            let hash = dir.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+            let home = std::env::var("HOME").unwrap_or_default();
+            crate::brief::write(&dir, &status, &format!("{home}/.local/state/coop-gui/threads"), &format!("{hash:016x}-"));
+            // The loop's output is in a file coop names; asking for it takes a moment, which the
+            // message does not wait for.
+            std::thread::spawn(move || {
                 // coop's own review of a fork copies its branch; `--stat` keeps it to a summary.
                 for fork in stale {
                     let _ = std::process::Command::new(live::find("coop"))
@@ -5021,8 +5022,8 @@ impl Shell {
                     .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
                     .and_then(|v| v.pointer("/loop/log").and_then(|l| l.as_str()).map(str::to_string));
                 crate::brief::loop_log(&dir, log.as_deref());
-            })
-            .detach();
+            });
+        });
     }
 
     /// Opens the drawer on a project's conversation.
@@ -5096,7 +5097,7 @@ impl Shell {
                 }
                 None => thread,
             };
-            self.write_brief(&project, cx);
+            self.write_brief(&project, &thread);
             thread.send(text);
         }
         self.agent_input.update(cx, |i, cx| i.set_text("", cx));
@@ -7423,7 +7424,7 @@ impl Shell {
         self.auto_review_open = false;
         self.review_ask.update(cx, |i, cx| i.set_text("", cx));
         self.first_reads.insert(key, thread.items().len());
-        self.write_brief(&project, cx);
+        self.write_brief(&project, &thread);
         thread.send_as(text, crate::acp::Item::Coop(format!("Asked to read {what} first.")));
         self.say(format!("{project}'s super agent is reading {what}. Its findings land on their lines."), cx);
     }
