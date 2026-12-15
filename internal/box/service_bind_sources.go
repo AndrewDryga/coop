@@ -326,5 +326,5 @@ func activeServiceNames(doc composeDoc, selected []string) ([]string, error) {
 		}
 		slices.Sort(selected)
 	}
-	return composeServiceClosure(doc.Services, selected)
+	return serviceClosure(doc.Services, selected, true)
 }

@@ -15,13 +15,48 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+type appleDependency struct {
+	Condition string `json:"condition"`
+	Required  bool   `json:"required"`
+	Restart   bool   `json:"restart"`
+}
+
+func appleEdge(raw any) (appleDependency, error) {
+	d := appleDependency{Required: true}
+	m, _ := raw.(map[string]any)
+	for key, value := range m {
+		switch key {
+		case "condition":
+			d.Condition, _ = value.(string)
+		case "required", "restart":
+			b, ok := value.(bool)
+			if !ok {
+				return d, fmt.Errorf("%s must be a boolean", key)
+			}
+			if key == "restart" {
+				d.Restart = b
+			} else {
+				d.Required = b
+			}
+		default:
+			return d, fmt.Errorf("unknown dependency option %q", key)
+		}
+	}
+	switch d.Condition {
+	case "service_started", "service_healthy", "service_completed_successfully":
+		return d, nil
+	}
+	return d, errors.New("invalid dependency condition")
+}
+
 type appleStep struct {
 	complete                 bool
 	stopSeconds              int
 	name                     string
 	service                  serviceSpec
 	args, cmd, env, check    []string
-	deps                     map[string]string
+	deps                     map[string]appleDependency
+	startup                  time.Duration
 	interval, timeout, grace time.Duration
 	retries                  int
 }
@@ -101,11 +136,12 @@ func (p *appleStep) health(v any) error {
 	h := struct {
 		Test     any           `yaml:"test"`
 		Interval time.Duration `yaml:"interval"`
+		Startup  time.Duration `yaml:"start_interval"`
 		Timeout  time.Duration `yaml:"timeout"`
 		Grace    time.Duration `yaml:"start_period"`
 		Retries  int           `yaml:"retries"`
 		Disable  bool          `yaml:"disable"`
-	}{Interval: 30 * time.Second, Timeout: 30 * time.Second, Retries: 3}
+	}{Startup: 5 * time.Second, Interval: 30 * time.Second, Timeout: 30 * time.Second, Retries: 3}
 	raw, err := yaml.Marshal(v)
 	if err != nil {
 		return err
@@ -128,7 +164,7 @@ func (p *appleStep) health(v any) error {
 	if len(w) == 1 && w[0] == "NONE" {
 		return nil
 	}
-	if len(w) < 2 || h.Interval <= 0 || h.Timeout <= 0 || h.Retries < 1 || h.Grace < 0 {
+	if len(w) < 2 || h.Startup <= 0 || h.Interval <= 0 || h.Timeout <= 0 || h.Retries < 1 || h.Grace < 0 {
 		return errors.New("invalid service health check")
 	}
 	switch {
@@ -139,6 +175,7 @@ func (p *appleStep) health(v any) error {
 	default:
 		return errors.New("invalid service health command")
 	}
+	p.startup = h.Startup
 	p.interval, p.timeout, p.grace, p.retries = h.Interval, h.Timeout, h.Grace, h.Retries
 	return nil
 }
@@ -223,6 +260,7 @@ func appleSteps(doc composeDoc, selected []string) ([]appleStep, error) {
 	}
 	var out []appleStep
 	seen := map[string]int{}
+	checks := map[string]bool{}
 	var visit func(string) error
 	visit = func(n string) error {
 		switch seen[n] {
@@ -236,33 +274,36 @@ func appleSteps(doc composeDoc, selected []string) ([]appleStep, error) {
 		if !ok {
 			return fmt.Errorf("unknown service %q", n)
 		}
-		p := appleStep{name: n, service: s, deps: map[string]string{}}
+		p := appleStep{name: n, service: s, deps: map[string]appleDependency{}}
 		switch v := s.DependsOn.(type) {
 		case []any:
 			for _, k := range v {
-				p.deps[fmt.Sprint(k)] = "service_started"
+				p.deps[fmt.Sprint(k)] = appleDependency{Condition: "service_started", Required: true}
 			}
 		case map[string]any:
 			for k, val := range v {
-				m, ok := val.(map[string]any)
-				c, _ := m["condition"].(string)
-				if !ok || len(m) != 1 || (c != "service_started" && c != "service_healthy" && c != "service_completed_successfully") {
-					return fmt.Errorf("invalid dependency %q", k)
+				edge, err := appleEdge(val)
+				if err != nil {
+					return fmt.Errorf("invalid dependency %q: %w", k, err)
 				}
-				p.deps[k] = c
+				if !edge.Required && !slices.Contains(names, k) {
+					continue
+				}
+				p.deps[k] = edge
 			}
 		}
 		for _, k := range slices.Sorted(maps.Keys(p.deps)) {
 			if err := visit(k); err != nil {
 				return err
 			}
-			if p.deps[k] == "service_healthy" && doc.Services[k].Healthcheck == nil {
+			if edge := p.deps[k]; edge.Condition == "service_healthy" && edge.Required && !checks[k] {
 				return fmt.Errorf("%s requires a health check on %s", n, k)
 			}
 		}
 		if err := p.plan(); err != nil {
 			return err
 		}
+		checks[n] = len(p.check) > 0
 		out = append(out, p)
 		seen[n] = 2
 		return nil
@@ -275,13 +316,23 @@ func appleSteps(doc composeDoc, selected []string) ([]appleStep, error) {
 	// A migration is an attached command. Its actual process status gates
 	// all dependants, including on runtimes without a wait subcommand.
 	completed := map[string]bool{}
+	// A started sibling may be the one that makes a service healthy.
+	// Visit the graph in stable waves so that VM reuse never depends on
+	// which of two concurrent probes happened to finish first.
+	wave := map[string]int{}
 	for _, p := range out {
 		for name, condition := range p.deps {
-			if condition == "service_completed_successfully" {
+			next := wave[name]
+			switch condition.Condition {
+			case "service_completed_successfully":
 				completed[name] = true
+			case "service_healthy":
+				next++
 			}
+			wave[p.name] = max(wave[p.name], next)
 		}
 	}
+	slices.SortStableFunc(out, func(a, b appleStep) int { return wave[a.name] - wave[b.name] })
 	for i := range out {
 		out[i].complete = completed[out[i].name]
 		if out[i].complete && (out[i].service.Restart == "always" || out[i].service.Restart == "unless-stopped") {
@@ -304,11 +355,7 @@ func appleServiceConfig(steps []appleStep) ([]byte, error) {
 				expose = append(expose, fmt.Sprint(port))
 			}
 		}
-		deps := map[string]any{}
-		for n, c := range p.deps {
-			deps[n] = map[string]string{"condition": c}
-		}
-		services[p.name] = map[string]any{"restart": p.service.Restart, "depends_on": deps, "image": p.service.Image, "expose": expose, "labels": labels}
+		services[p.name] = map[string]any{"restart": p.service.Restart, "depends_on": p.deps, "image": p.service.Image, "expose": expose, "labels": labels}
 	}
 	return json.Marshal(map[string]any{"services": services})
 }

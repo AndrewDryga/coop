@@ -37,7 +37,7 @@ type appleStack struct {
 	project, network, dir, file, workspace, launch string
 	config                                         *config.Config
 	doc                                            composeDoc
-	labels, hosts                                  map[string]string
+	labels, hosts, instances                       map[string]string
 	ports                                          []ServicePort
 	stderr                                         io.Writer
 	filtered                                       bool
@@ -219,32 +219,55 @@ func (a *appleStack) mounts(ctx context.Context, p appleStep, entries *[]runtime
 	return args, binds, nil
 }
 
-func (p appleStep) wait(ctx context.Context, a *appleStack, id string) error {
+type appleHealthFailure string
+
+func (name appleHealthFailure) Error() string { return string(name) + " failed its health check" }
+
+func (p appleStep) delay(elapsed time.Duration) time.Duration {
+	if elapsed < p.grace {
+		return min(p.startup, p.grace-elapsed)
+	}
+	return p.interval
+}
+
+func (p appleStep) wait(ctx context.Context, a *appleStack, id string, reuse bool) error {
 	if len(p.check) == 0 {
 		return nil
 	}
+	// A reused VM is already past startup. Check immediately without
+	// granting it another grace period on every up.
 	start := time.Now()
+	delay := p.delay(0)
+	if reuse {
+		p.grace, delay = 0, 0
+	}
 	for failures := 0; ; {
-		probe, cancel := context.WithTimeout(ctx, p.timeout)
-		code, err := a.rt.RunInterruptible(probe, nil, io.Discard, io.Discard, append([]string{"exec", id}, p.check...)...)
-		cancel()
-		if err == nil && code == 0 {
-			return nil
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if time.Since(start) >= p.grace {
-			failures++
-		}
-		if failures >= p.retries {
-			return fmt.Errorf("%s failed its health check", p.name)
-		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(p.interval):
+		case <-time.After(delay):
 		}
+		inGrace := time.Since(start) < p.grace
+		probe, cancel := context.WithTimeout(ctx, p.timeout)
+		code, err := a.rt.RunInterruptible(probe, nil, io.Discard, io.Discard, append([]string{"exec", id}, p.check...)...)
+		timedOut := errors.Is(probe.Err(), context.DeadlineExceeded)
+		cancel()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil && !timedOut {
+			return err
+		}
+		if err == nil && code == 0 && !timedOut {
+			return nil
+		}
+		if !inGrace {
+			failures++
+		}
+		if failures >= p.retries {
+			return appleHealthFailure(p.name)
+		}
+		delay = p.delay(time.Since(start))
 	}
 }
 
@@ -274,7 +297,11 @@ func (a *appleStack) launchStep(ctx context.Context, p appleStep, id string) (re
 		if err != nil {
 			return err
 		}
-		defer func() { result = errors.Join(result, release()) }()
+		defer func() {
+			if err := release(); err != nil {
+				result = errors.Join(result, err)
+			}
+		}()
 		p.service.Image = alias
 	}
 	var entries []runtime.AppleSubpath
@@ -308,7 +335,11 @@ func (a *appleStack) launchStep(ctx context.Context, p appleStep, id string) (re
 			return err
 		}
 
-		defer func() { result = errors.Join(result, guard.release()) }()
+		defer func() {
+			if err := guard.release(); err != nil {
+				result = errors.Join(result, err)
+			}
+		}()
 		if a.review != nil && len(a.review.Volumes) > 0 {
 			guard.reviewVolumes = func(ctx context.Context) error {
 				return a.review.verify(ctx, a.rt, a.workspace, a.file, a.review.data)
@@ -554,6 +585,9 @@ func (a *appleStack) startContainer(ctx context.Context, p appleStep, id string,
 	_, err := guard.run(ctx, func(child context.Context) (int, error) { return 0, a.command(child, args...) })
 	// A stopped VM alone says nothing about its exit code. A later
 	// service can attest only the specific migration we waited for.
+	if err == nil {
+		a.instances[p.name] = labels[runtime.AppleInstance]
+	}
 	if err == nil && p.complete {
 		a.labels[runtime.AppleCompleted+labels[runtime.AppleInstance]] = "true"
 	}
@@ -563,7 +597,7 @@ func (a *appleStack) startContainer(ctx context.Context, p appleStep, id string,
 	return err
 }
 
-func (a *appleStack) step(ctx context.Context, p appleStep) error {
+func (a *appleStack) step(ctx, probeCtx context.Context, p appleStep, checks map[string]func() error) error {
 	id := a.project + "-" + p.name
 	labels := map[string]string{composeProjectLabel: a.project, composeServiceLabel: p.name}
 	if a.scope != nil {
@@ -602,8 +636,8 @@ func (a *appleStack) step(ctx context.Context, p appleStep) error {
 		}
 		return nil
 	}
-	if err = p.wait(ctx, a, id); err != nil {
-		return err
+	if reuse {
+		a.instances[p.name] = rows[0].Configuration.Labels[runtime.AppleInstance]
 	}
 	rows, err = a.rt.AppleResources(ctx, "container", false, labels)
 	if err != nil || len(rows) != 1 || rows[0].ID != id {
@@ -622,7 +656,92 @@ func (a *appleStack) step(ctx context.Context, p appleStep) error {
 		}
 		a.hosts[name] = addr.String()
 	}
+	// Start the probe clock with this VM. Only service_healthy edges
+	// wait on it before startup. A service_started dependent can itself make it healthy.
+	if len(p.check) > 0 {
+		var failure error
+		done := make(chan struct{})
+		go func() {
+			failure = p.wait(probeCtx, a, id, reuse)
+			close(done)
+		}()
+		checks[p.name] = func() error { <-done; return failure }
+	}
 	return nil
+}
+
+// Static host mappings must always match. For restart edges, also bind
+// to the dependency VM so a replacement at the same IP is observed.
+func (a *appleStack) stepHash(p appleStep, definition string) string {
+	parts := []string{definition}
+	for _, name := range slices.Sorted(maps.Keys(p.deps)) {
+		if p.deps[name].Restart {
+			parts = append(parts, name, a.instances[name])
+		}
+	}
+	hosts, _ := json.Marshal(a.hosts)
+	return serviceDefinition(hosts, parts)
+}
+
+func (a *appleStack) startSteps(ctx context.Context, steps []appleStep, definitions map[string]string) (string, error) {
+	// An optional failure allows that dependent to start. Like up --wait,
+	// the final result still accounts for every selected service.
+	failures := map[string]error{}
+	// Service proxies outlive startup. Only the probes share this shorter lifetime.
+	probeCtx, cancel := context.WithCancel(ctx)
+	checks := map[string]func() error{}
+	defer func() {
+		cancel()
+		for _, check := range checks {
+			_ = check()
+		}
+	}()
+	for _, p := range steps {
+		if err := ctx.Err(); err != nil {
+			return p.name, err
+		}
+		for _, name := range slices.Sorted(maps.Keys(p.deps)) {
+			edge := p.deps[name]
+			failure := failures[name]
+			if edge.Condition == "service_healthy" && failure == nil {
+				if check := checks[name]; check != nil {
+					failure = check()
+					if _, unhealthy := failure.(appleHealthFailure); failure != nil && !unhealthy {
+						return name, failure
+					}
+				} else {
+					failure = fmt.Errorf("%s has no health check", name)
+				}
+			}
+			if failure == nil {
+				continue
+			}
+			if edge.Required {
+				return name, failure
+			}
+			if a.stderr != nil {
+				fmt.Fprintf(a.stderr, "Warning: %s is starting without optional dependency %s: %v\n", p.name, name, failure)
+			}
+		}
+		a.labels[appleStackLabel] = a.stepHash(p, definitions[p.name])
+		if err := a.step(ctx, probeCtx, p, checks); err != nil {
+			// Never swallow an admission error joined to a process exit.
+			_, exited := err.(appleServiceExit)
+			if ctx.Err() != nil || !p.complete || !exited {
+				return p.name, err
+			}
+			failures[p.name] = err
+		}
+	}
+	for name, check := range checks {
+		failures[name] = check()
+	}
+	for _, p := range steps {
+		if err := failures[p.name]; err != nil {
+			return p.name, err
+		}
+	}
+	return "", nil
 }
 
 type appleFilteredStack struct{}
@@ -699,7 +818,7 @@ func startAppleServices(ctx context.Context, rt runtime.Runtime, workspace, file
 	if filtered || controller != nil {
 		ports = nil
 	}
-	a := &appleStack{review: review, scope: scope, rt: rt, dir: dir, project: project, network: network, workspace: workspace, file: file, launch: newAppleLaunchID(), doc: doc, stderr: stderr, labels: map[string]string{}, hosts: map[string]string{}, ports: ports, filtered: filtered, config: &config.Config{LocalDir: filepath.Join(state, "coop"), Pids: "4096"}}
+	a := &appleStack{review: review, scope: scope, rt: rt, dir: dir, project: project, network: network, workspace: workspace, file: file, launch: newAppleLaunchID(), doc: doc, stderr: stderr, labels: map[string]string{}, hosts: map[string]string{}, instances: map[string]string{}, ports: ports, filtered: filtered, config: &config.Config{LocalDir: filepath.Join(state, "coop"), Pids: "4096"}}
 	if filtered {
 		a.launch = scope.launch
 	}
@@ -758,28 +877,20 @@ func startAppleServices(ctx context.Context, rt runtime.Runtime, workspace, file
 			return result, err
 		}
 	}
-	for _, p := range steps {
-		// A service receives a static hosts file for previously started peers.
-		hosts, err := json.Marshal(a.hosts)
-		if err != nil {
-			return result, err
-		}
-		a.labels[appleStackLabel] = serviceDefinition(hosts, []string{definitions[p.name]})
-		if err = a.step(ctx, p); err != nil {
-			clean, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			failed, _ := rt.AppleServiceFailure(clean, project, p.name, a.launch, failedServiceTail)
-			_, cleanup := rt.RemoveByLabels(clean, map[string]string{composeProjectLabel: project, appleStackLaunch: a.launch})
-			if len(failed) > 0 {
-				var status appleServiceExit
-				if p.complete && errors.As(err, &status) {
-					failed[0].ExitCode = int(status)
-				}
-				failed[0].Unhealthy = strings.HasSuffix(err.Error(), "failed its health check")
-				err = &ServicesNotStarted{Err: err, Failed: failed}
+	if name, err := a.startSteps(ctx, steps, definitions); err != nil {
+		clean, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		failed, _ := rt.AppleServiceFailure(clean, project, name, a.launch, failedServiceTail)
+		_, cleanup := rt.RemoveByLabels(clean, map[string]string{composeProjectLabel: project, appleStackLaunch: a.launch})
+		if len(failed) > 0 {
+			var status appleServiceExit
+			if errors.As(err, &status) {
+				failed[0].ExitCode = int(status)
 			}
-			return result, errors.Join(fmt.Errorf("start %s: %w", p.name, err), cleanup)
+			failed[0].Unhealthy = strings.HasSuffix(err.Error(), "failed its health check")
+			err = &ServicesNotStarted{Err: err, Failed: failed}
 		}
+		return result, errors.Join(fmt.Errorf("start %s: %w", name, err), cleanup)
 	}
 	result.ports = ports
 	return result, nil

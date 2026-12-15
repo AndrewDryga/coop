@@ -3,6 +3,7 @@ package box
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"go.yaml.in/yaml/v3"
@@ -99,6 +100,70 @@ func TestAppleServiceLifecycle(t *testing.T) {
 		invalid.Image = "test"
 		if err := (&appleStep{name: "db", service: invalid}).plan(); err == nil {
 			t.Fatalf("accepted invalid service %+v", invalid)
+		}
+	}
+}
+
+func TestAppleComposeOptions(t *testing.T) {
+	var doc composeDoc
+	if err := yaml.Unmarshal([]byte(`services:
+  web:
+    image: web
+    depends_on:
+      db: {condition: service_healthy, restart: true}
+      extra: {condition: service_started, required: false}
+  db:
+    image: db
+    healthcheck: {test: [CMD, ready], start_period: 20s, start_interval: 2s}
+  extra:
+    image: extra
+    profiles: [opt]
+`), &doc); err != nil {
+		t.Fatal(err)
+	}
+	steps, err := appleSteps(doc, nil)
+	if err != nil || len(steps) != 2 {
+		t.Fatalf("optional profile: %v %v", steps, err)
+	}
+	db, web := steps[0], steps[1]
+	if db.delay(0) != 2*time.Second || db.delay(19*time.Second) != time.Second || db.delay(20*time.Second) != 30*time.Second {
+		t.Fatal("bad startup cadence")
+	}
+	if len(web.deps) != 1 || !web.deps["db"].Required || !web.deps["db"].Restart {
+		t.Fatal(web.deps)
+	}
+	a := appleStack{instances: map[string]string{"db": "first"}, hosts: map[string]string{"db": "10.0.0.2"}}
+	before := a.stepHash(web, "web")
+	a.instances["db"] = "second"
+	if a.stepHash(web, "web") == before {
+		t.Fatal("same-IP replacement was ignored")
+	}
+	web.deps["db"] = appleDependency{Condition: "service_healthy", Required: true}
+	before = a.stepHash(web, "web")
+	a.instances["db"] = "third"
+	if a.stepHash(web, "web") != before {
+		t.Fatal("unexpected restart")
+	}
+	a.hosts["db"] = "10.0.0.3"
+	if a.stepHash(web, "web") == before {
+		t.Fatal("stale static address")
+	}
+	steps, err = appleSteps(doc, []string{"web", "extra"})
+	if err != nil || len(steps) != 3 {
+		t.Fatalf("explicit selection: %v %v", steps, err)
+	}
+	delete(doc.Services, "extra")
+	if _, err := appleSteps(doc, nil); err == nil {
+		t.Fatal("undeclared optional dependency")
+	}
+	for key, value := range map[string]any{"restart": "true", "required": 0, "typo": true} {
+		if _, err := appleEdge(map[string]any{"condition": "service_started", key: value}); err == nil {
+			t.Fatalf("accepted %s", key)
+		}
+	}
+	for _, duration := range []string{"no", "0s", "-3s"} {
+		if err := db.health(map[string]any{"test": "true", "start_interval": duration}); err == nil {
+			t.Fatal(duration)
 		}
 	}
 }

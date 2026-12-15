@@ -336,7 +336,7 @@ func prepareServiceFilesystemStart(ctx context.Context, rt runtime.Runtime, repo
 			names = append(names, name)
 		}
 		slices.Sort(names)
-	} else if names, err = composeServiceClosure(raw.Services, names); err != nil {
+	} else if names, err = activeServiceNames(raw, names); err != nil {
 		return nil, err
 	}
 	grants, err := serviceFilesystemGrants(shadowPlansFrom(ctx), repo, file, data)
@@ -347,6 +347,16 @@ func prepareServiceFilesystemStart(ctx context.Context, rt runtime.Runtime, repo
 		svc, ok := services[name].(map[string]any)
 		if !ok {
 			return nil, fmt.Errorf("missing resolved service %q", name)
+		}
+		// Compose omits services behind inactive profiles from config
+		// but leaves their optional edges. The private document is read
+		// as a new project and cannot refer to an undeclared service.
+		deps, _ := svc["depends_on"].(map[string]any)
+		for name, rawEdge := range deps {
+			edge, _ := rawEdge.(map[string]any)
+			if _, present := services[name]; !present && edge["required"] == false {
+				delete(deps, name)
+			}
 		}
 		imageName, _ := svc["image"].(string)
 		image, _, err := docker.Image(ctx, imageName)

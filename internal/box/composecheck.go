@@ -932,6 +932,25 @@ func serviceVolumeTargetAccess(entry any) (string, bool) {
 }
 
 func composeServiceClosure(services map[string]serviceSpec, names []string) ([]string, error) {
+	return serviceClosure(services, names, false)
+}
+
+// Authorization always covers every referenced service. Only the launch
+// plan can omit optional edges into profiles that were not selected.
+func serviceClosure(services map[string]serviceSpec, names []string, activeOnly bool) ([]string, error) {
+	profiles := map[string]bool{}
+	for _, name := range names {
+		list, _ := services[name].Profiles.([]any)
+		for _, value := range list {
+			if profile, ok := value.(string); ok {
+				profiles[profile] = true
+			}
+		}
+	}
+	disabled := func(name string) bool {
+		list, _ := services[name].Profiles.([]any)
+		return activeOnly && len(list) > 0 && !slices.ContainsFunc(list, func(v any) bool { profile, _ := v.(string); return profiles[profile] })
+	}
 	selected := make(map[string]bool, len(names))
 	queue := append([]string(nil), names...)
 	for len(queue) > 0 {
@@ -953,10 +972,20 @@ func composeServiceClosure(services map[string]serviceSpec, names []string) ([]s
 				if !ok {
 					return nil, fmt.Errorf("service %q has an invalid depends_on entry", name)
 				}
+				if disabled(dependency) {
+					return nil, fmt.Errorf("service %q needs disabled service %q", name, dependency)
+				}
 				queue = append(queue, dependency)
 			}
 		case map[string]any:
-			for dependency := range dependencies {
+			for dependency, raw := range dependencies {
+				if disabled(dependency) {
+					edge, _ := raw.(map[string]any)
+					if edge["required"] == false {
+						continue
+					}
+					return nil, fmt.Errorf("service %q needs disabled service %q", name, dependency)
+				}
 				queue = append(queue, dependency)
 			}
 		default:

@@ -532,7 +532,7 @@ func resolveServiceBindings(ctx context.Context, docker filteredDocker, rt runti
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return "", nil, nil, nil, err
 	}
-	closure, err := composeServiceClosure(doc.Services, selected)
+	closure, err := activeServiceNames(doc, selected)
 	if err != nil {
 		return "", nil, nil, nil, err
 	}
@@ -777,7 +777,7 @@ func sessionServicesRunning(ctx context.Context, docker filteredDocker, rt runti
 	if yaml.Unmarshal(data, &doc) != nil {
 		return nil
 	}
-	closure, err := composeServiceClosure(doc.Services, grantedServices(grants))
+	closure, err := activeServiceNames(doc, grantedServices(grants))
 	if err != nil {
 		return nil
 	}

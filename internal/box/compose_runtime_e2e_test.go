@@ -32,6 +32,9 @@ func composeTestRuntime(t *testing.T) runtime.Runtime {
 		t.Fatal(err)
 	}
 
+	if !rt.IsApple() {
+		composeDockerTest = true
+	}
 	return rt
 }
 
@@ -401,7 +404,6 @@ func composeExec(t *testing.T, rt runtime.Runtime, repo, source, owner, command 
 }
 
 func TestRuntimeComposeAppleReviewedVolume(t *testing.T) {
-	t.Setenv(ServiceStateRootEnv, t.TempDir())
 	rt := composeTestRuntime(t)
 	if !rt.AppleReady() {
 		t.Skip("Apple volume generation test")
@@ -456,7 +458,6 @@ volumes:
 }
 
 func TestRuntimeComposeSessionMigration(t *testing.T) {
-	t.Setenv(ServiceStateRootEnv, t.TempDir())
 	rt := composeTestRuntime(t)
 	repo, file := writeCompose(t, `services:
   migrate:
@@ -484,7 +485,7 @@ func TestRuntimeComposeSessionMigration(t *testing.T) {
 	})
 	ctx := context.WithValue(t.Context(), markServiceDefinitionKey{}, true)
 	var stderr bytes.Buffer
-	if _, err := startServicesFileContext(ctx, rt, repo, file, owner, "", nil, io.Discard, &stderr, false, false, nil, nil); err != nil {
+	if _, err := startServicesFileContext(ctx, rt, repo, file, owner, "", runServiceLabels(RunSpec{Repo: repo}, owner), io.Discard, &stderr, false, false, nil, nil); err != nil {
 		t.Fatalf("start: %v %s", err, stderr.String())
 	}
 	if _, ok := stackRunning(ctx, rt, repo, file, owner, false); !ok {
@@ -511,5 +512,143 @@ func cleanAppleProbe(t *testing.T, rt runtime.Runtime, repo string) {
 		if err != nil || len(rows) != 0 {
 			t.Errorf("left %d Apple %s resources: %v", len(rows), kind, err)
 		}
+	}
+}
+
+func TestRuntimeComposeDependencyOptions(t *testing.T) {
+	rt := composeTestRuntime(t)
+	const spec = `services:
+  disabled:
+    profiles: [extra]
+    image: alpine:3.24.4
+    command: ["false"]
+  db:
+    image: alpine:3.24.4
+    environment: ["REVISION=%d"]
+    command: ["sh","-c","sleep 1; touch /tmp/ready; exec sleep 300"]
+    healthcheck:
+      test: ["CMD","test","-f","/tmp/ready"]
+      start_period: 5s
+      start_interval: 250ms
+      interval: 10s
+      retries: 1
+  probe:
+    image: alpine:3.24.4
+    depends_on:
+      disabled: {condition: service_started, required: false}
+      db: {condition: service_healthy, restart: true}
+    command: ["sh","-c","cat /proc/sys/kernel/random/uuid >/tmp/generation; exec sleep 300"]
+    healthcheck: {test: [CMD, test, -s, /tmp/generation], interval: 500ms, retries: 6}
+`
+	repo, file := writeCompose(t, fmt.Sprintf(spec, 1))
+	const owner = "checkout"
+	t.Cleanup(func() {
+		if err := StopServicesForOwner(context.Background(), rt, repo, repo, owner, true); err != nil {
+			t.Error(err)
+		}
+	})
+	up := func() string {
+		t.Helper()
+		var stderr bytes.Buffer
+		result, err := startServicesFileContext(t.Context(), rt, repo, file, owner, "", nil, io.Discard, &stderr, false, false, nil, nil)
+		if err != nil || slices.Contains(result.names, "disabled") {
+			t.Fatalf("start %v: %v %s", result.names, err, stderr.String())
+		}
+		generation := composeExec(t, rt, repo, file, owner, "cat /tmp/generation")
+		if generation == "" {
+			t.Fatal("empty generation")
+		}
+		return generation
+	}
+	first := up()
+	if up() != first {
+		t.Fatal("an unchanged up restarted the dependent")
+	}
+	if err := os.WriteFile(file, []byte(fmt.Sprintf(spec, 2)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if up() == first {
+		t.Fatal("dependency update did not restart the dependent")
+	}
+}
+
+func TestRuntimeComposeAppleOptionalFailure(t *testing.T) {
+	rt := composeTestRuntime(t)
+	if !rt.AppleReady() {
+		t.Skip("Apple startup and cleanup")
+	}
+	for _, tc := range []struct{ condition, command string }{
+		{"service_healthy", "command: [sleep, '120']\n    healthcheck: {test: [CMD, 'false'], interval: 200ms, retries: 1}"},
+		{"service_completed_successfully", "command: [sh, -c, 'exit 17']\n    mem_limit: 256m"},
+	} {
+		t.Run(tc.condition, func(t *testing.T) {
+			repo, file := writeCompose(t, fmt.Sprintf(`services:
+  dep:
+    image: alpine:3.24.4
+    %s
+  probe:
+    image: alpine:3.24.4
+    depends_on:
+      dep: {condition: %s, required: false}
+    volumes: ["../out:/out"]
+    command: [sh, -c, "touch /out/started; exec sleep 120"]
+    healthcheck: {test: [CMD, test, -f, /out/started], interval: 200ms}
+`, tc.command, tc.condition))
+			if err := os.Mkdir(filepath.Join(repo, "out"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			const owner = "checkout"
+			t.Cleanup(func() {
+				if err := StopServicesForOwner(context.Background(), rt, repo, repo, owner, true); err != nil {
+					t.Error(err)
+				}
+			})
+			var stderr bytes.Buffer
+			_, err := startServicesFileContext(t.Context(), rt, repo, file, owner, "", nil, io.Discard, &stderr, false, false, nil, nil)
+			if err == nil || !strings.Contains(stderr.String(), "optional dependency dep") {
+				t.Fatalf("missing warning or stack failure: %v %s", err, stderr.String())
+			}
+			if _, statErr := os.Stat(filepath.Join(repo, "out", "started")); statErr != nil {
+				t.Fatalf("optional dependent did not run: %v %v %s", statErr, err, stderr.String())
+			}
+		})
+	}
+}
+
+func TestRuntimeComposeStartedBeforeHealthy(t *testing.T) {
+	rt := composeTestRuntime(t)
+	repo, file := writeCompose(t, `services:
+  app:
+    image: alpine:3.24.4
+    depends_on:
+      db: {condition: service_healthy}
+    command: [sleep, '120']
+  db:
+    image: alpine:3.24.4
+    command: [sleep, '120']
+    volumes: ["../out:/out:ro"]
+    healthcheck: {test: [CMD, test, -f, /out/started], interval: 1s, retries: 30}
+  probe:
+    image: alpine:3.24.4
+    depends_on:
+      db: {condition: service_started}
+    volumes: ["../out:/out"]
+    command: [sh, -c, "touch /out/started; exec sleep 120"]
+`)
+	if err := os.Mkdir(filepath.Join(repo, "out"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	const owner = "checkout"
+	t.Cleanup(func() {
+		if err := StopServicesForOwner(context.Background(), rt, repo, repo, owner, true); err != nil {
+			t.Error(err)
+		}
+	})
+	var stderr bytes.Buffer
+	if _, err := startServicesFileContext(t.Context(), rt, repo, file, owner, "", nil, io.Discard, &stderr, false, false, nil, nil); err != nil {
+		t.Fatalf("service_started waited for health: %v %s", err, stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(repo, "out", "started")); err != nil {
+		t.Fatal(err)
 	}
 }

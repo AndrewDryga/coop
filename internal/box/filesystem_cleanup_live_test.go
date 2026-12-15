@@ -1,4 +1,4 @@
-//go:build filesystemruntimee2e || networkruntimee2e
+//go:build boxruntimee2e || filesystemruntimee2e || networkruntimee2e
 
 package box
 
@@ -13,13 +13,15 @@ import (
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
+var composeDockerTest bool
+
 func init() { cleanupFilesystemRuntime = cleanupTestFilesystemControllers }
 
 // A killed child cannot close its admissions. Recover only this test binary's
 // private registry before stopping any controller. A leased admission can be
 // skipped without an error, so require its references to be gone too.
 func cleanupTestFilesystemControllers() error {
-	if os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" && os.Getenv("COOP_NETWORK_TRIAL_STATE") == "" {
+	if !composeDockerTest && os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" && os.Getenv("COOP_NETWORK_TRIAL_STATE") == "" {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -38,7 +40,7 @@ func cleanupTestFilesystemControllers() error {
 }
 
 func cleanupTestFilesystemControllerImage(image string) error {
-	if os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" && os.Getenv("COOP_NETWORK_TRIAL_STATE") == "" {
+	if !composeDockerTest && os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" && os.Getenv("COOP_NETWORK_TRIAL_STATE") == "" {
 		return nil
 	}
 	state, err := serviceStateRoot("filesystem-controllers")

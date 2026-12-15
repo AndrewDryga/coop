@@ -2,7 +2,7 @@
 name: compose-host-authority
 description: sibling Compose execution uses a validated private snapshot and explicit values rather than ambient host imports
 subsystem: box/services
-sources: [internal/box/fork_service_files.go, internal/box/service_bind_sources.go, internal/cli/fork_cmd.go, internal/box/composecheck.go, internal/box/services.go, internal/box/serviceports.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/runtime/mounts.go, internal/runtime/compose.go, internal/runtime/runtime.go, internal/box/run.go, internal/box/serviceshadow.go, internal/box/serviceapproval.go, internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/serviceimages.go, internal/box/serviceanchor.go, internal/box/gone_checkout_sweep.go, internal/box/sweep.go, internal/forkspace/execution.go, internal/forkspace/service_lock_sweep.go, internal/box/spellings.go, internal/cli/services_cmd.go]
+sources: [internal/box/apple_plan.go, internal/box/apple_services.go, internal/box/fork_service_files.go, internal/box/service_bind_sources.go, internal/cli/fork_cmd.go, internal/box/composecheck.go, internal/box/services.go, internal/box/serviceports.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/runtime/mounts.go, internal/runtime/compose.go, internal/runtime/runtime.go, internal/box/run.go, internal/box/serviceshadow.go, internal/box/serviceapproval.go, internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/serviceimages.go, internal/box/serviceanchor.go, internal/box/gone_checkout_sweep.go, internal/box/sweep.go, internal/forkspace/execution.go, internal/forkspace/service_lock_sweep.go, internal/box/spellings.go, internal/cli/services_cmd.go]
 updated: 2026-12-14
 ---
 
@@ -124,7 +124,12 @@ returns every missing source at once as `*ServiceFilesMissing`, by service and r
 stat alone. A filtered launch asks it earlier too (`checkServiceFilesExist`), before image selection
 and any published port, and an editor session asks it in `EditorBoxReadiness`. A read-only session's
 validation still refuses a missing read-only source first, in its own words (`checkVolume`).
-Default starts skip inactive profiles; explicit service selection still checks their dependencies.
+Default starts skip inactive profiles. Explicit service selection still checks dependencies.
+The launch plan can omit an inactive optional dependency. Approval still walks the complete
+graph. On Apple a started dependency can have a health probe in flight while a sibling
+starts. Only healthy edges wait for that result before launch. Final readiness still checks
+all selected services. Probe cancellation must leave the service proxies alive for the box.
+A restart edge tracks the dependency's VM identity even if a replacement reuses its IP.
 Inspection and teardown still tolerate missing sources, and a source spelled where a start cannot
 mount it; a subpath mount never creates its source.
 Without the barrier,
@@ -235,6 +240,7 @@ By id alone, one fork's start removed a sibling's just-prepared network (measure
 Compose 5.5, 2026-11-05; `TestRuntimeComposeTwoWorkspacesStartTheirServicesTogether`).
 
 ## Changelog
+- 2026-12-14 — verified optional profiles, health ordering and restart edges on both engines.
 - 2026-12-14 — the daily pass removes service approvals of workspaces gone for 30 days (task
   2026-12-14-stop-writing-empty-hidden-files-records-and-reti).
 - 2026-12-13 — a missing bind source is a typed refusal listing every file, asked before a filtered
