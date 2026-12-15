@@ -1923,6 +1923,8 @@ Usage: coop down [--delete-volumes] [--with-deps] [--yes]
   Stops and removes this project's Compose containers and networks.
   Uses .agent/compose.yml, or the configured Compose path. When that file
   is missing or fails validation, stops the containers by their project label.
+  Also stops this project's dev server when another project's coop up
+  started it for uses:. A dev server you started yourself keeps running.
 
 OPTIONS
   --delete-volumes  also permanently delete service volumes and their data

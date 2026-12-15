@@ -587,7 +587,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             let (id, label, hint) = if up {
                 ("up", "Start services", "Starts this project's services and its automatic dependencies.")
             } else {
-                ("down", "Stop services", "Stops this project's services. Running sessions and saved data stay in place.")
+                ("down", "Stop services", "Stops this project's services, and its dev server when another project started it. Sessions you started and saved data stay in place.")
             };
             header = header.child(div().flex_1()).child(
                 button(SharedString::from(format!("{id}-{gi}")), label, false)

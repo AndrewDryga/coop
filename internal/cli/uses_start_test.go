@@ -245,6 +245,55 @@ func TestStartUsesFailuresNameTheFix(t *testing.T) {
 	})
 }
 
+// coop down in the producer, which is what the desktop's Stop services runs there, stops the
+// coop up --serve a consumer's coop up started for its uses: and drops the consumer's record. A
+// session a person started in the producer has no record and keeps running.
+func TestDownInTheProducerStopsTheServeUsesStarted(t *testing.T) {
+	t.Setenv(box.ServiceStateRootEnv, t.TempDir())
+	consumer, producer, hostPorts := tcpPair(t)
+	_, launch := fakeProducer(t, "exec sleep 30")
+	shortReadyWait(t, 5*time.Second, 5*time.Second, 5*time.Second)
+	listenAfterStart(t, launch, 0, hostPorts...)
+	if err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer)); err != nil {
+		t.Fatal(err)
+	}
+	started, err := box.StartedProducers(consumer)
+	if err != nil || len(started) != 1 {
+		t.Fatalf("recorded %+v, %v", started, err)
+	}
+	person := exec.Command("sleep", "30")
+	person.Dir = producer
+	person.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := person.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = person.Wait() }()
+	t.Cleanup(func() { _ = syscall.Kill(-person.Process.Pid, syscall.SIGKILL) })
+
+	a := &app{cfg: &config.Config{RepoOverride: producer}, rt: composeShim{}.build(t), rtSet: true}
+	var code int
+	out := captureTerminal(t, func() { code, err = a.cmdDown(nil) })
+	if code != 0 || err != nil {
+		t.Fatalf("coop down in the producer = (%d, %v):\n%s", code, err, out)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for processidentity.StartToken(started[0].PID) == started[0].Start && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if processidentity.StartToken(started[0].PID) == started[0].Start {
+		t.Errorf("coop down in the producer left the serve uses: started running:\n%s", out)
+	}
+	if left, _ := box.StartedProducers(consumer); len(left) != 0 {
+		t.Errorf("the consumer still records %+v", left)
+	}
+	if !alive(person) {
+		t.Error("coop down in the producer stopped a session a person started")
+	}
+	if !strings.Contains(out, "Stopping uses.api in ") {
+		t.Errorf("coop down did not say what it stopped:\n%s", out)
+	}
+}
+
 // A producer the record names but that is no longer the process coop up started is not signalled.
 func TestStopStartedProducersSparesAReusedPID(t *testing.T) {
 	consumer, producer := approvedPair(t, "")

@@ -639,7 +639,45 @@ func StartedProducers(consumer string) ([]StartedProducer, error) {
 	return state.Started, err
 }
 
-// ForgetStartedProducer drops the record once coop down --with-deps stopped it.
+// StartedServe is a producer's coop up --serve that a consumer's coop up started.
+type StartedServe struct {
+	Consumer string
+	StartedProducer
+}
+
+// StartedServes are the records, across this computer's consumers, of the coop up --serve that
+// their coop up started in producer, so coop down there can stop what Coop started for them.
+// A record that can't be read is skipped: it names no process coop down could safely signal.
+func StartedServes(producer string) ([]StartedServe, error) {
+	state, err := config.StateHome()
+	if err != nil {
+		return nil, err
+	}
+	files, err := filepath.Glob(filepath.Join(state, "coop", "uses", "*.json"))
+	if err != nil {
+		return nil, err
+	}
+	var out []StartedServe
+	for _, file := range files[:min(len(files), 1000)] {
+		body, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		var record usesState
+		if json.Unmarshal(body, &record) != nil || record.Path == "" {
+			continue
+		}
+		for _, started := range record.Started {
+			if started.Path == producer {
+				out = append(out, StartedServe{Consumer: record.Path, StartedProducer: started})
+			}
+		}
+	}
+	return out, nil
+}
+
+// ForgetStartedProducer drops the record once coop down stopped it, in the consumer with
+// --with-deps or in the producer.
 func ForgetStartedProducer(consumer, path string) error {
 	state, err := loadUsesState(consumer)
 	if err != nil {

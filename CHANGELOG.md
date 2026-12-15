@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **coop down in a project, and Stop services on the desktop Boxes page, also stop its dev server when another project's coop up started it for uses:.** A dev server you started yourself keeps running.
 - **The desktop Screens feed lets go of thumbnails far off screen.** Scrolling through many screenshots keeps memory bounded: thumbnails more than a view-height away are released and decoded again when they come back.
 - **The desktop bottom bar sizes each tab to its label.** A short tab such as "Loop" is no longer padded out to a fixed width; when tabs are crowded they shrink and cut their labels, and the rest fold behind "+N more".
 - **coop up succeeds in a project whose only setup is its uses: dependencies.** It starts the projects it uses and stops there, instead of exiting with "No services are configured" after they were ready.

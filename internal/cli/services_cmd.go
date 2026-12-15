@@ -707,16 +707,18 @@ func (a *app) cmdDown(args []string) (int, error) {
 		return code, err
 	}
 	repo, rerr := box.ResolveRepo(a.cfg.RepoOverride)
-	if rerr == nil && withDeps {
-		rerr = a.stopStartedProducers(repo)
+	switch {
+	case rerr == nil && withDeps:
+		rerr = errors.Join(a.stopServesStartedForUses(repo), a.stopStartedProducers(repo))
+	case rerr == nil:
+		rerr = a.stopServesStartedForUses(repo)
+	case !withDeps:
+		rerr = nil // downServices already reported the folder it could not use
 	}
 	if repo != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		box.RemoveUsesNetworks(ctx, a.rt, repo)
 		cancel()
-	}
-	if !withDeps {
-		return code, err
 	}
 	if rerr != nil && code == 0 {
 		code = 1

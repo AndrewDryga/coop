@@ -419,6 +419,28 @@ func (a *app) stopStartedProducers(repo string) error {
 	return errors.Join(errs...)
 }
 
+// stopServesStartedForUses is coop down in a producer, and so the desktop's Stop services: it stops
+// each coop up --serve that a consumer's coop up started in this checkout, as stopProducer does
+// for --with-deps, and drops the consumer's record of it. A dev server or command session a person
+// started has no record and keeps running.
+func (a *app) stopServesStartedForUses(repo string) error {
+	started, err := box.StartedServes(repo)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, serve := range started {
+		if err := a.stopProducer(serve.StartedProducer); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if err := box.ForgetStartedProducer(serve.Consumer, repo); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // startedByUp is whether the recorded producer is still the process coop up started, not one whose
 // PID the system has since given to another.
 func startedByUp(producer box.StartedProducer) bool {

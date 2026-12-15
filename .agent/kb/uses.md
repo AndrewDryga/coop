@@ -41,7 +41,10 @@ producer's checkout (`cmd.Dir`; Coop works on the project of the folder it runs 
 starts are depth-first for free. The PID and its `processidentity.StartToken` go into `started`;
 `coop down --with-deps` signals the session only while the token still matches, SIGKILLs after
 `stopGrace` and removes a box the killed child left through its execution record, then runs
-`coop down` there. `ReadyPorts()` falls back to every producer port when no variable names one,
+`coop down` there. `coop down` in the producer (and so desktop Stop services, which runs it) stops
+the same session from the other side: `stopServesStartedForUses` reads every consumer's `started`
+via `box.StartedServes(producer)`, runs `stopProducer` on each and drops that consumer's record.
+A session a person started has no record and stays. `ReadyPorts()` falls back to every producer port when no variable names one,
 so `Running()` never reports "up" for a producer that names no port.
 
 Waiting (`producerWait`): the ready timeout (`readyTimeout`: the consumer's `uses.<name>.ready_timeout`,
@@ -192,6 +195,7 @@ running its own dev server.
 
 ## Changelog
 
+- 2026-12-15 — `coop down` in a producer stops the `coop up --serve` a consumer's `coop up` started.
 - 2026-12-15 — desktop service discovery and reviewed starts for consumers without Compose.
 - 2026-12-14 — editor-session boxes wait on the own-serve networks on standby; the session names the
   live serving box in a holder file and that box moves to the fixed address (ownServeHold).
