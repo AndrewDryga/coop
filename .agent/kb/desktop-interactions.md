@@ -355,6 +355,11 @@ name is already in that message a number (`v1-2.png`); the same file keeps its o
 sent from a self-test leaves its "Added to …" toast over the window's foot, so the check clears
 `toast` before the clicks that follow. Shot hooks: `visit-seen=<title>`, `screen=<title>` (opens and
 draws a box), `send-note=<text>` and `close-viewer`.
+Each Screens card has its own id (`screens-task-<project>/<id>`). GPUI keeps a stateful element's
+press and hover state by its id path through the stateful elements around it, and `screenshots()`
+names tiles by their place in one task, so cards without an id gave the next card's tiles the same
+ids: a press lit up the tile below and the click never arrived. Any list that repeats a component
+with indexed ids needs an id on each repeat.
 
 The bottom bar decides which tabs fold from its middle part's width in the previous frame,
 `Shell::strip_w`. A canvas measures it and refreshes the window when it changes, so the first
@@ -362,6 +367,7 @@ frame shows every tab and the next one folds. The "+N more" sits inside the meas
 has `flex_1`, so its own width does not feed back into the measurement.
 
 ## Changelog
+- 2026-12-15 — each Screens card's id, and why repeated components need one.
 - 2026-12-14 — the Screens view's visit set, a header that opens its task, viewer comments to the Super agent.
 - 2026-12-14 — the rail lists every project; git readers stay capped, the open one is read, rows page through `rows_shown`.
 - 2026-12-14 — the bottom bar's folded tabs: the measured width and why the count sits inside it.

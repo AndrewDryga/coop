@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Screenshots in the desktop Screens view open on click.** A click on a screenshot there opened nothing, and the press lit up a screenshot in the task below. Each task's screenshots now open its own pictures.
 - **The desktop app's Screens view keeps what you just reviewed.** A task whose screenshots you have all opened stays in the view, dimmed and marked "All N seen", until you leave the view; Mark seen and Mark all seen still remove it at once. A task's title or the line under it opens the task's panel. A screenshot opened from the view has the viewer's Comment tool, and the comment goes to the Super agent of the task's project, naming the task, so notes on several tasks collect in one message. Two screenshots with the same file name both attach, the second with a number.
 - **Commit pages say more.** The desktop Review commit page shows the author and co-authors, the message body (folded when long), a link to the GitHub pull request for subjects ending in "(#N)" or starting "Merge pull request #N", and the repository's name instead of a worktree folder's.
 - **Pull and Fetch say why they failed.** In the desktop Review push menu, a failed Pull or Fetch shows one line with git's reason, such as the remote branch being deleted, instead of every fetched branch. They run no repository hooks, never ask for a password, stop after five minutes, and the toast's copy button includes git's output.

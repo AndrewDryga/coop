@@ -2006,6 +2006,55 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         if let Some(o) = &other {
             let _ = std::fs::remove_dir_all(o.parent().and_then(|d| d.parent()).unwrap_or(o));
         }
+        // Every task's tiles open its own pictures: tiles are named alike from one task to the next.
+        let second = picture.ancestors().nth(3).map(|d| d.join("w/screenshots/v1.png"));
+        let second = second.filter(|s| std::fs::create_dir_all(s.parent().unwrap_or(s)).and_then(|()| std::fs::write(s, b"second")).is_ok());
+        let given = window
+            .update(cx, |shell, _, cx| {
+                let path = second.as_ref()?.to_string_lossy().into_owned();
+                let mut given = None;
+                shell.shared().update(|w| {
+                    let mut done = w.projects.iter_mut().flat_map(|p| p.tasks.iter_mut());
+                    let Some(t) = done.find(|t| t.state == model::TaskState::Done && t.more.shots.is_empty()) else { return };
+                    t.more.shots = vec![model::Shot { key: model::shot_key(&path), path }];
+                    given = Some(t.id.clone());
+                });
+                (shell.task_group, shell.screens_show_seen) = (model::TaskGroup::Screens, true);
+                shell.close_task(cx);
+                cx.notify();
+                given
+            })
+            .ok()
+            .flatten();
+        let mut opened = Vec::new();
+        for item in 0..2 {
+            let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+            let at = window.update(cx, |shell, _, _| {
+                let feed = shell.scroll("screens-feed").handle;
+                feed.bounds_for_item(item).map(|b| b.origin + feed.offset())
+            });
+            if let Ok(Some(at)) = at {
+                click(cx, f32::from(at.x) + 60., f32::from(at.y) + 180.);
+            }
+            opened.push(window.update(cx, |shell, _, cx| {
+                let shots = shell.lightbox.as_ref().map(|v| v.shots.clone());
+                shell.close_lightbox(cx);
+                shots
+            }));
+        }
+        let apart = matches!(&opened[..], [Ok(Some(a)), Ok(Some(b))] if a != b);
+        check("a click on a task's picture in the Screens view opens that task's pictures, not the next one's", given.is_some() && apart);
+        if !apart {
+            println!("      opened {opened:?}");
+        }
+        let _ = window.update(cx, |shell, _, _| {
+            shell.shared().update(|w| {
+                let mut tasks = w.projects.iter_mut().flat_map(|p| p.tasks.iter_mut());
+                if let Some(t) = given.as_ref().and_then(|id| tasks.find(|t| t.id == *id)) {
+                    t.more.shots.clear();
+                }
+            });
+        });
         let _ = window.update(cx, |shell, _, cx| {
             shell.close_task(cx);
             shell.screens_show_seen = false;

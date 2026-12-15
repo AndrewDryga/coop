@@ -1341,6 +1341,9 @@ fn screens_feed(
         let head = SharedString::from(format!("screens-head-{i}"));
         let open = (project.clone(), id.clone());
         div()
+            // Its own id keeps its tiles apart from the next task's, which are named alike: a press
+            // on one would light up and click the other.
+            .id(SharedString::from(format!("screens-task-{project}/{id}")))
             .flex_none()
             .flex()
             .flex_col()
