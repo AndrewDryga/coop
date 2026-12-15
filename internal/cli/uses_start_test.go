@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -34,19 +35,23 @@ func approvedPair(t *testing.T, extra string) (consumer, producer string) {
 	return consumer, producer
 }
 
-// fakeProducer makes `coop up --serve` in the producer the shell script.
-func fakeProducer(t *testing.T, script string) *[]string {
+// fakeProducer makes `coop up --serve` in the producer the shell script. started closes at the
+// first start, so a test can open the producer's ports only once startUses has chosen to start it.
+func fakeProducer(t *testing.T, script string) (dirs *[]string, started <-chan struct{}) {
 	t.Helper()
-	var dirs []string
+	dirs = new([]string)
+	start := make(chan struct{})
+	var once sync.Once
 	old := usesProducerCommand
 	usesProducerCommand = func(path string) (*exec.Cmd, error) {
-		dirs = append(dirs, path)
+		*dirs = append(*dirs, path)
+		once.Do(func() { close(start) })
 		cmd := exec.Command("sh", "-c", script)
 		cmd.Dir = path
 		return cmd, nil
 	}
 	t.Cleanup(func() { usesProducerCommand = old })
-	return &dirs
+	return dirs, start
 }
 
 // shortReadyWait sets the ready timeout, and the quiet period and upper bound past it.
@@ -73,29 +78,45 @@ func killStarted(t *testing.T, consumer string) {
 // launched is a producer script's line that says its dev server started, as its box's start does.
 const launched = `touch "$COOP_USES_LAUNCHED"; `
 
-// listen opens the producer's host ports as its dev server would, after delay.
-func listen(t *testing.T, delay time.Duration, ports ...int) {
+// listenAfterStart opens the producer's host ports as its dev server would, delay after the fake
+// producer starts.
+func listenAfterStart(t *testing.T, started <-chan struct{}, delay time.Duration, ports ...int) {
 	t.Helper()
 	go func() {
-		time.Sleep(delay)
-		for _, port := range ports {
-			l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
-			if err != nil {
-				t.Errorf("listen on %d: %v", port, err)
-				return
-			}
-			t.Cleanup(func() { l.Close() })
-			go func() {
-				for {
-					conn, err := l.Accept()
-					if err != nil {
-						return
-					}
-					conn.Close()
-				}
-			}()
+		select {
+		case <-started:
+		case <-t.Context().Done():
+			return
 		}
+		select {
+		case <-time.After(delay):
+		case <-t.Context().Done():
+			return
+		}
+		listen(t, ports...)
 	}()
+}
+
+// listen opens the producer's host ports as its dev server would.
+func listen(t *testing.T, ports ...int) {
+	t.Helper()
+	for _, port := range ports {
+		l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if err != nil {
+			t.Errorf("listen on %d: %v", port, err)
+			return
+		}
+		t.Cleanup(func() { l.Close() })
+		go func() {
+			for {
+				conn, err := l.Accept()
+				if err != nil {
+					return
+				}
+				conn.Close()
+			}
+		}()
+	}
 }
 
 func TestStartUsesStartsAnAutoProducerAndWaitsForItsPorts(t *testing.T) {
@@ -106,9 +127,9 @@ func TestStartUsesStartsAnAutoProducerAndWaitsForItsPorts(t *testing.T) {
 	if err := review.Approve(); err != nil {
 		t.Fatal(err)
 	}
-	dirs := fakeProducer(t, "exec sleep 30")
+	dirs, launch := fakeProducer(t, "exec sleep 30")
 	shortReadyWait(t, 5*time.Second, 5*time.Second, 5*time.Second)
-	listen(t, 200*time.Millisecond, project.HostPort(producer, 5173), project.HostPort(producer, 9000))
+	listenAfterStart(t, launch, 0, project.HostPort(producer, 5173), project.HostPort(producer, 9000))
 	if err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer)); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +214,7 @@ func TestStartUsesFailuresNameTheFix(t *testing.T) {
 	})
 	t.Run("start: never is only reported", func(t *testing.T) {
 		consumer, _ := approvedPair(t, "")
-		dirs := fakeProducer(t, "exit 1")
+		dirs, _ := fakeProducer(t, "exit 1")
 		if err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer)); err != nil || len(*dirs) != 0 {
 			t.Fatalf("start: never = %v, started %v", err, *dirs)
 		}
@@ -204,7 +225,7 @@ func TestStartUsesFailuresNameTheFix(t *testing.T) {
 		writeProjectYAML(t, producer, "serve:\n  ports: [{port: 5173, name: api}, 9000]\nprovides:\n  realm: dev\n  base: x\nuses:\n  web:\n    repo: github.com/acme/web\n    path: ../web\n    start: auto\n")
 		review, _ := box.ReviewUses(context.Background(), consumer, mustLoad(t, consumer))
 		_ = review.Approve()
-		dirs := fakeProducer(t, "exit 1")
+		dirs, _ := fakeProducer(t, "exit 1")
 		err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer))
 		if err == nil || !strings.Contains(err.Error(), "forms a cycle: web → api → web") || len(*dirs) != 0 {
 			t.Fatalf("cycle = %v, started %v", err, *dirs)
@@ -348,9 +369,9 @@ func TestReadyTimeoutPrefersTheConsumer(t *testing.T) {
 func TestStartUsesCountsFromTheDevServerStart(t *testing.T) {
 	consumer, producer := tcpPair(t)
 	// Box setup takes 400ms, longer than the ready timeout, and writes nothing.
-	fakeProducer(t, "sleep 0.4; "+launched+"exec sleep 30")
+	_, started := fakeProducer(t, "sleep 0.4; "+launched+"exec sleep 30")
 	shortReadyWait(t, 300*time.Millisecond, 100*time.Millisecond, 5*time.Second)
-	listen(t, 550*time.Millisecond, project.HostPort(producer, 5173), project.HostPort(producer, 9000))
+	listenAfterStart(t, started, 550*time.Millisecond, project.HostPort(producer, 5173), project.HostPort(producer, 9000))
 	if err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer)); err != nil {
 		t.Fatalf("a producer whose box took longer than its ready timeout: %v", err)
 	}
@@ -358,9 +379,9 @@ func TestStartUsesCountsFromTheDevServerStart(t *testing.T) {
 
 func TestStartUsesWaitsForABusyProducer(t *testing.T) {
 	consumer, producer := tcpPair(t)
-	fakeProducer(t, launched+"while :; do echo migrating; sleep 0.05; done")
+	_, started := fakeProducer(t, launched+"while :; do echo migrating; sleep 0.05; done")
 	shortReadyWait(t, 100*time.Millisecond, 200*time.Millisecond, 5*time.Second)
-	listen(t, 700*time.Millisecond, project.HostPort(producer, 5173), project.HostPort(producer, 9000))
+	listenAfterStart(t, started, 700*time.Millisecond, project.HostPort(producer, 5173), project.HostPort(producer, 9000))
 	if err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer)); err != nil {
 		t.Fatalf("a producer that keeps writing past its ready timeout: %v", err)
 	}
@@ -453,8 +474,7 @@ func runningProducer(t *testing.T, consumer, producer string, record bool, start
 			t.Fatal(err)
 		}
 	}
-	listen(t, 0, project.HostPort(producer, 5173), project.HostPort(producer, 9000))
-	time.Sleep(50 * time.Millisecond)
+	listen(t, project.HostPort(producer, 5173), project.HostPort(producer, 9000))
 	return sleeper
 }
 
@@ -471,7 +491,7 @@ func TestStartUsesOffersToRestartAProducerOlderThanItsApproval(t *testing.T) {
 	t.Run("yes restarts the producer coop up started", func(t *testing.T) {
 		consumer, producer := tcpPair(t)
 		old := runningProducer(t, consumer, producer, true, hourAgo)
-		dirs := fakeProducer(t, "exec sleep 30")
+		dirs, _ := fakeProducer(t, "exec sleep 30")
 		shortReadyWait(t, 5*time.Second, 5*time.Second, 5*time.Second)
 		answer(t, "y\n")
 		out := captureStderr(t, func() {
@@ -496,7 +516,7 @@ func TestStartUsesOffersToRestartAProducerOlderThanItsApproval(t *testing.T) {
 	t.Run("no keeps it", func(t *testing.T) {
 		consumer, producer := tcpPair(t)
 		old := runningProducer(t, consumer, producer, true, hourAgo)
-		dirs := fakeProducer(t, "exec sleep 30")
+		dirs, _ := fakeProducer(t, "exec sleep 30")
 		answer(t, "\n")
 		if err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer)); err != nil || len(*dirs) != 0 || !alive(old) {
 			t.Fatalf("err = %v, started %v, alive %v", err, *dirs, alive(old))
@@ -505,7 +525,7 @@ func TestStartUsesOffersToRestartAProducerOlderThanItsApproval(t *testing.T) {
 	t.Run("without a terminal it prints the command and restarts nothing", func(t *testing.T) {
 		consumer, producer := tcpPair(t)
 		old := runningProducer(t, consumer, producer, true, hourAgo)
-		dirs := fakeProducer(t, "exec sleep 30")
+		dirs, _ := fakeProducer(t, "exec sleep 30")
 		devNull, err := os.Open(os.DevNull)
 		if err != nil {
 			t.Fatal(err)
@@ -544,7 +564,7 @@ func TestStartUsesOffersToRestartAProducerOlderThanItsApproval(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			dirs := fakeProducer(t, "exec sleep 30")
+			dirs, _ := fakeProducer(t, "exec sleep 30")
 			answer(t, "y\n")
 			out := captureStderr(t, func() {
 				if err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer)); err != nil {
