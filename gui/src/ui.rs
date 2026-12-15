@@ -13213,6 +13213,13 @@ fn wraps(window: &mut Window, text: &SharedString, weight: FontWeight, room: f32
     window.text_system().shape_line(text.clone(), px(12.5), &[run], None).width > px(room)
 }
 
+/// Whether one of a commit card's plain lines wraps in a commit tooltip: the last line, where the
+/// commit went, is the longest and wrapped below the card when only the subject was measured.
+fn card_wraps(window: &mut Window, card: &CommitCard) -> bool {
+    let lines = [Some(card.written.clone()), card.files.clone(), card.more.clone(), card.who.clone(), Some(card.shipped.join(" · "))];
+    lines.into_iter().flatten().any(|text| wraps(window, &text.into(), FontWeight::NORMAL, COMMIT_TIP_ROOM))
+}
+
 /// How wide a commit's tooltip can be, and the room for text inside its padding and border.
 const COMMIT_TIP: f32 = 380.;
 const COMMIT_TIP_ROOM: f32 = COMMIT_TIP - 22.;
@@ -13223,7 +13230,7 @@ impl Render for CommitTip {
     fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let CommitTip(subject, card) = self;
         let line = |text: String| div().text_color(theme::muted()).child(text);
-        let wide = wraps(window, subject, FontWeight::NORMAL, COMMIT_TIP_ROOM);
+        let wide = wraps(window, subject, FontWeight::NORMAL, COMMIT_TIP_ROOM) || card_wraps(window, card);
         tip_frame()
             .max_w(px(COMMIT_TIP))
             .when(wide, |d| d.w(px(COMMIT_TIP)))
@@ -13266,7 +13273,9 @@ struct CommitsTip(Vec<(SharedString, CommitCard)>);
 
 impl Render for CommitsTip {
     fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let wide = self.0.iter().take(STACK_LISTED).any(|(subject, _)| wraps(window, subject, FontWeight::MEDIUM, COMMIT_TIP_ROOM));
+        let wide = self.0.iter().take(STACK_LISTED).any(|(subject, card)| {
+            wraps(window, subject, FontWeight::MEDIUM, COMMIT_TIP_ROOM) || card_wraps(window, card)
+        });
         let line = |text: String| div().text_color(theme::muted()).child(text);
         let more = self.0.len().saturating_sub(STACK_LISTED);
         tip_frame()
