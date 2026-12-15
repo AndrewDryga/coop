@@ -70,6 +70,17 @@ visible hitbox. An active selection uses window capture to continue past a clipp
 edge. Caret reveal follows movement, edits, focus and reflow. A wheel gesture alone
 must leave the scrolled position alone.
 
+An area (`TextInput::area`, every reader) keeps its measured size and its shaped lines through
+`input::kept`, by text, runs, type size, width and line height. A long text is compared as the
+same copy (`Same`: address and length), not letter by letter, and every change makes a new copy;
+a short one lives inside each copy and is compared by its letters. Taffy
+measures one element at more than one width in a frame, so each keeps three widths of one text
+and lets go of the others' when the text changes; with one, a 10,000-line reader shaped twice a
+frame (93 ms a frame in the test platform, 0.08 ms kept). A shaping error is not kept. Paint draws
+only the lines inside the content mask (`in_view`); selection, Up and Down, and copy still read
+every line in `last_area`. A line is the unit: one very long line that wraps to many rows is
+painted whole, as GPUI's `WrappedLine::paint` draws every row of it.
+
 When reading live status, the CLI can skip a task with `needs_host` in either Todo or
 In progress. Keep its handoff separate from a decision. Build the timeline with all
 open dependencies before filtering its rows.
@@ -409,6 +420,7 @@ has `flex_1`, so its own width does not feed back into the measurement.
 ## Changelog
 - 2026-12-15 — each Screens card's id, and why repeated components need one.
 - 2026-12-14 — the Screens view's visit set, a header that opens its task, viewer comments to the Super agent.
+- 2026-12-14 — areas keep their measured size and shaped lines, and paint only the lines in view.
 - 2026-12-14 — the rail lists every project; git readers stay capped, the open one is read, rows page through `rows_shown`.
 - 2026-12-14 — the bottom bar's folded tabs: the measured width and why the count sits inside it.
 - 2026-12-14 — the commit page's body, author, pull request link and repository name.

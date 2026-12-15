@@ -1,14 +1,16 @@
 //! A text field of one line or several: typing, selection with the mouse and the keyboard, moving
 //! and deleting by word and by line, undo, copy, cut, paste and input methods. Adapted from Zed's GPUI text input example (Apache-2.0).
 
+use std::cell::RefCell;
 use std::ops::Range;
+use std::rc::Rc;
 
 use crate::ui::Scrolled;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter,
     FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
-    Pixels, Point, ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::*,
-    px, relative, size,
+    Pixels, Point, ShapedLine, SharedString, Size, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, point,
+    prelude::*, px, relative, size,
 };
 use unicode_segmentation::*;
 
@@ -217,8 +219,10 @@ impl TextInput {
             hovered: None,
             snug: false,
             chips: false,
-            last_area: Vec::new(),
+            last_area: Default::default(),
             last_line_height: px(20.),
+            measured: Default::default(),
+            wrapped: Default::default(),
             blink: std::cell::Cell::new((0, 0, std::time::Instant::now())),
         }
     }
@@ -579,7 +583,11 @@ pub struct TextInput {
     /// The link the pointer rests on, as last told with `HoverLink`.
     hovered: Option<String>,
     /// The lines the last frame drew, for an area: where each starts in the text, and how far down it sits.
-    last_area: Vec<(usize, gpui::WrappedLine, Pixels)>,
+    last_area: Rc<Area>,
+    /// An area's size and its shaped lines, kept while what they are made from is the same: shaping
+    /// a long document again at each frame made every frame as slow as the document is long.
+    measured: Rc<Kept<Same, Measure, Size<Pixels>>>,
+    wrapped: Kept<Same, Shape, Rc<Area>>,
     last_line_height: Pixels,
     /// Where the caret was and how much text there was when it last moved, and when: the blink starts over from there.
     blink: std::cell::Cell<(usize, usize, std::time::Instant)>,
@@ -1191,6 +1199,57 @@ impl EntityInputHandler for TextInput {
     }
 }
 
+/// The lines of an area: where each starts in the text, the line, and how far down it sits.
+type Area = Vec<(usize, gpui::WrappedLine, Pixels)>;
+/// What an area's size is made from, after its text: its runs, the type size, the width, the line
+/// height, its fewest rows and whether it is snug.
+type Measure = (Vec<TextRun>, Pixels, Pixels, Pixels, usize, bool);
+/// What an area's lines are made from, after its text: its runs, the type size, the width and the
+/// line height.
+type Shape = (Vec<TextRun>, Pixels, Pixels, Pixels);
+
+/// A text, the same as another long one only when it is the same copy: comparing a long document
+/// letter by letter at every frame would cost what keeping its layout saves. The copy is held, so
+/// its address is not given to another text while it is compared. A short text is kept inside
+/// each copy, at the copy's own address, so it is compared by its letters.
+#[derive(Clone)]
+struct Same(SharedString);
+
+impl PartialEq for Same {
+    fn eq(&self, other: &Self) -> bool {
+        let (a, b) = (&self.0, &other.0);
+        a.len() == b.len() && (a.as_ptr() == b.as_ptr() || (a.len() <= 256 && a == b))
+    }
+}
+
+/// What `make` gives for a text and the rest of `key`, made again only once the key is not among
+/// the last few. Layout measures an area at more than one width in a frame, so one kept value
+/// would be made each time; a new text lets go of what was kept for the others. Nothing is kept
+/// when `make` gives nothing.
+type Kept<T, K, V> = RefCell<Vec<((T, K), V)>>;
+
+fn kept<T: PartialEq, K: PartialEq, V: Clone>(slot: &Kept<T, K, V>, key: (T, K), make: impl FnOnce() -> Option<V>) -> Option<V> {
+    if let Some((_, value)) = slot.borrow().iter().find(|(was, _)| *was == key) {
+        return Some(value.clone());
+    }
+    let value = make()?;
+    let mut slot = slot.borrow_mut();
+    slot.retain(|((text, _), _)| *text == key.0);
+    if slot.len() == 3 {
+        slot.remove(0);
+    }
+    slot.push((key, value.clone()));
+    Some(value)
+}
+
+/// The rows, in order from the top, whose span reaches into `from..to`; `span` gives a row's top
+/// and bottom.
+fn in_view<T>(rows: &[T], span: impl Fn(&T) -> (Pixels, Pixels), from: Pixels, to: Pixels) -> Range<usize> {
+    let start = rows.partition_point(|r| span(r).1 <= from);
+    let end = rows.partition_point(|r| span(r).0 < to);
+    start..end.max(start)
+}
+
 struct TextElement {
     input: Entity<TextInput>,
 }
@@ -1198,7 +1257,7 @@ struct TextElement {
 struct PrepaintState {
     scroll_x: Pixels,
     line: Option<ShapedLine>,
-    area: Vec<(usize, gpui::WrappedLine, Pixels)>,
+    area: Rc<Area>,
     cursor: Option<PaintQuad>,
     selection: Vec<PaintQuad>,
 }
@@ -1234,6 +1293,7 @@ impl Element for TextElement {
             let spans = if input.content.is_empty() { Vec::new() } else { input.spans.clone() };
             let least = if input.low { 1 } else { 2 };
             let snug = input.snug;
+            let measured = input.measured.clone();
             let id = window.request_measured_layout(style, move |known, available, window, _| {
                 let width = known.width.or(match available.width {
                     gpui::AvailableSpace::Definite(w) => Some(w),
@@ -1248,17 +1308,20 @@ impl Element for TextElement {
                     underline: None,
                     strikethrough: None,
                 };
-                let shaped =
-                    window.text_system().shape_text(text.clone(), font_size, &styled_runs(text.len(), &run, &spans), Some(width), None);
-                // A snug reader is only as wide as its longest line, when no line wraps.
-                let width = match &shaped {
-                    Ok(lines) if snug && lines.iter().all(|l| l.wrap_boundaries.is_empty()) => {
+                let runs = styled_runs(text.len(), &run, &spans);
+                let key = (Same(text.clone()), (runs.clone(), font_size, width, line_height, least, snug));
+                kept(&measured, key, || {
+                    let lines = window.text_system().shape_text(text.clone(), font_size, &runs, Some(width), None).ok()?;
+                    // A snug reader is only as wide as its longest line, when no line wraps.
+                    let width = if snug && lines.iter().all(|l| l.wrap_boundaries.is_empty()) {
                         lines.iter().map(|l| l.unwrapped_layout.width).fold(px(0.), |a, b| a.max(b)) + px(2.)
-                    }
-                    _ => width,
-                };
-                let rows = shaped.map(|lines| lines.iter().map(|l| l.wrap_boundaries.len() + 1).sum::<usize>()).unwrap_or(1);
-                size(width, line_height * rows.max(least) as f32)
+                    } else {
+                        width
+                    };
+                    let rows = lines.iter().map(|l| l.wrap_boundaries.len() + 1).sum::<usize>();
+                    Some(size(width, line_height * rows.max(least) as f32))
+                })
+                .unwrap_or_else(|| size(width, line_height * least as f32))
             });
             return (id, ());
         }
@@ -1345,16 +1408,21 @@ impl Element for TextElement {
         let lit = (since.elapsed().as_millis() / 530) % 2 == 0;
         if input.area {
             let line_height = window.line_height();
-            let shaped =
-                window.text_system().shape_text(display_text.clone(), font_size, &runs, Some(bounds.size.width), None).unwrap_or_default();
-            let mut area = Vec::new();
-            let (mut start, mut top) = (0usize, px(0.));
-            for line in shaped {
-                let (len, height) = (line.len(), line.size(line_height).height);
-                area.push((start, line, top));
-                start += len + 1;
-                top += height;
-            }
+            let width = bounds.size.width;
+            let key = (Same(display_text.clone()), (runs.clone(), font_size, width, line_height));
+            let area = kept(&input.wrapped, key, || {
+                let shaped = window.text_system().shape_text(display_text.clone(), font_size, &runs, Some(width), None).ok()?;
+                let mut area = Vec::new();
+                let (mut start, mut top) = (0usize, px(0.));
+                for line in shaped {
+                    let (len, height) = (line.len(), line.size(line_height).height);
+                    area.push((start, line, top));
+                    start += len + 1;
+                    top += height;
+                }
+                Some(Rc::new(area))
+            })
+            .unwrap_or_default();
             // The place of an index, from the area's corner.
             let place = |index: usize| {
                 for (start, line, top) in area.iter().rev() {
@@ -1421,7 +1489,7 @@ impl Element for TextElement {
                 None,
             )
         };
-        PrepaintState { scroll_x, line: Some(line), area: Vec::new(), cursor, selection }
+        PrepaintState { scroll_x, line: Some(line), area: Default::default(), cursor, selection }
     }
 
     fn paint(
@@ -1474,7 +1542,12 @@ impl Element for TextElement {
         }
         let line_height = window.line_height();
         let area = std::mem::take(&mut prepaint.area);
-        for (_, line, top) in &area {
+        // Only the lines in view are painted: a long document sits in a scrolling area that shows a
+        // screenful of it.
+        let view = window.content_mask().bounds;
+        let span = |(_, line, top): &(usize, gpui::WrappedLine, Pixels)| (*top, *top + line.size(line_height).height);
+        let shown = in_view(&area, span, view.top() - bounds.top(), view.bottom() - bounds.top());
+        for (_, line, top) in &area[shown] {
             // A tag's fill goes under its letters.
             let _ = line.paint_background(
                 point(bounds.left(), bounds.top() + *top),
@@ -1839,6 +1912,97 @@ mod tests {
         cx.simulate_mouse_move(below, MouseButton::Left, Default::default());
         cx.simulate_mouse_up(below, MouseButton::Left, Default::default());
         assert!(field.read_with(cx, |f, _| !f.is_selecting && !f.selected().is_empty() && f.viewport.handle.offset().y < px(0.)));
+    }
+
+    /// A reader in a scrolling area a screenful tall, as a document is shown.
+    struct Doc(Entity<TextInput>, Pixels);
+
+    impl Render for Doc {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().id("doc").w(self.1).h(px(600.)).overflow_y_scroll().child(self.0.clone())
+        }
+    }
+
+    #[test]
+    fn a_long_document_is_shaped_once_and_read_whole() {
+        let mut app = gpui::TestAppContext::single();
+        app.update(bind_keys);
+        let text = (0..10_000).map(|i| format!("{i:05} the quick brown fox jumps over the lazy dog")).collect::<Vec<_>>().join("\n");
+        let (doc, cx) = app.add_window_view(|window, cx| {
+            let field = cx.new(|cx| {
+                let mut f = TextInput::new("", cx).reader();
+                f.show(&text, cx);
+                f
+            });
+            let focus = field.read(cx).focus_handle.clone();
+            window.focus(&focus, cx);
+            Doc(field, px(800.))
+        });
+        let field = doc.read_with(cx, |d, _| d.0.clone());
+        let frame = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx)
+            });
+            field.read_with(cx, |f, _| f.last_area.clone())
+        };
+        let first = frame(cx);
+        // Every line is laid out, so the end can be scrolled to and selected.
+        assert_eq!(first.len(), 10_000);
+        // The next frame draws the same lines without shaping them again.
+        assert!(Rc::ptr_eq(&first, &frame(cx)));
+        cx.simulate_keystrokes("cmd-a");
+        assert_eq!(field.read_with(cx, |f, _| f.selected()), text);
+        // A new width wraps the text again.
+        doc.update(cx, |d, cx| {
+            d.1 = px(300.);
+            cx.notify()
+        });
+        let narrow = frame(cx);
+        assert!(!Rc::ptr_eq(&first, &narrow) && narrow.last().unwrap().2 > first.last().unwrap().2);
+    }
+
+    #[test]
+    fn only_the_lines_in_view_are_painted() {
+        // Lines 20 points tall, from the top.
+        let rows: Vec<(Pixels, Pixels)> = (0..10).map(|i| (px(i as f32 * 20.), px(i as f32 * 20. + 20.))).collect();
+        let span = |r: &(Pixels, Pixels)| *r;
+        assert_eq!(in_view(&rows, span, px(0.), px(60.)), 0..3);
+        // A line cut by either edge is painted; one that only touches it is not.
+        assert_eq!(in_view(&rows, span, px(30.), px(61.)), 1..4);
+        assert_eq!(in_view(&rows, span, px(40.), px(80.)), 2..4);
+        // Above, below and past the end.
+        assert_eq!(in_view(&rows, span, px(-50.), px(-10.)), 0..0);
+        assert_eq!(in_view(&rows, span, px(190.), px(400.)), 9..10);
+        assert_eq!(in_view(&rows, span, px(200.), px(400.)), 10..10);
+        assert_eq!(in_view(&[] as &[(Pixels, Pixels)], span, px(0.), px(60.)), 0..0);
+    }
+
+    #[test]
+    fn a_kept_value_is_made_again_only_for_a_new_key() {
+        let slot = RefCell::new(Vec::new());
+        let made = std::cell::Cell::new(0);
+        let make = |v: u32| {
+            made.set(made.get() + 1);
+            Some(v)
+        };
+        let long = "a long document ".repeat(40);
+        let (text, other) = (SharedString::from(long.clone()), SharedString::from(long));
+        let at = |t: &SharedString, width: u32| (Same(t.clone()), width);
+        assert_eq!(kept(&slot, at(&text, 800), || make(1)), Some(1));
+        assert_eq!(kept(&slot, at(&text, 800), || make(2)), Some(1));
+        // Layout asks at a second width in the same frame; both stay kept.
+        assert_eq!(kept(&slot, at(&text, 320), || make(3)), Some(3));
+        assert_eq!(kept(&slot, at(&text, 800), || make(4)), Some(1));
+        assert_eq!(made.get(), 2);
+        // Another copy of a long text is another text, even with the same letters, and the first
+        // text's values are let go. A short text is the same by its letters.
+        assert!(Same("short".into()) == Same(SharedString::from("short".to_string())));
+        assert_eq!(kept(&slot, at(&other, 800), || make(5)), Some(5));
+        assert_eq!((made.get(), slot.borrow().len()), (3, 1));
+        // A value that could not be made is not kept.
+        assert_eq!(kept(&slot, at(&other, 500), || None), None);
+        assert_eq!(kept(&slot, at(&other, 500), || make(6)), Some(6));
     }
 
     #[test]
