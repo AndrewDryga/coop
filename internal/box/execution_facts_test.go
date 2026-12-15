@@ -48,3 +48,10 @@ func TestExecutionFactsNameTheLeadAndItsRoles(t *testing.T) {
 		t.Errorf("an editor session's facts = %+v", facts)
 	}
 }
+
+func TestExecutionFactsNameADevServerWithoutAnAgent(t *testing.T) {
+	facts := executionFacts(&config.Config{}, RunSpec{ActivityLabel: "Dev server"}, "id")
+	if facts.Label != "Dev server" || facts.Agent != "" || facts.Target != "" || facts.Session != "" {
+		t.Fatalf("server facts = %+v", facts)
+	}
+}

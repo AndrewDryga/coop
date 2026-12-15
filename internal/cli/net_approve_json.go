@@ -287,7 +287,9 @@ func sealApproveReview(doc *approveReviewJSON) {
 // approveProjectReviews is coop approve's review of a project's uses: dependencies and mcp: servers:
 // each is nil when nothing in it waits for approval.
 type approveProjectReviews struct {
-	uses *box.UsesReview
+	// The desktop can offer a start even when resolution still needs a checkout.
+	autoServices bool
+	uses         *box.UsesReview
 	// usesErr is why the dependencies did not resolve. As at a terminal, it holds no other review up.
 	usesErr        error
 	mcp            *box.ProjectMCPReview
@@ -304,11 +306,22 @@ func (a *app) reviewProjectDependencies(ctx context.Context, repo string) (appro
 	}
 	if len(p.Uses) != 0 {
 		uses, err := box.ReviewUses(ctx, repo, p)
-		switch {
-		case err != nil:
+		if err != nil {
 			reviews.usesErr = err
-		case uses.Pending():
-			reviews.uses = &uses
+			// Keep the recovery instructions reachable for a missing checkout.
+			for _, use := range p.Uses {
+				if use.Start == project.StartAuto {
+					reviews.autoServices = true
+					break
+				}
+			}
+		} else {
+			reviews.autoServices = slices.ContainsFunc(uses.Uses, func(use box.ResolvedUse) bool {
+				return use.Start == project.StartAuto && use.Path != "" && use.URL == "" && len(use.ReadyPorts()) > 0
+			})
+			if uses.Pending() {
+				reviews.uses = &uses
+			}
 		}
 	}
 	if len(p.MCP) != 0 {

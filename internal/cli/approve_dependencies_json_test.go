@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
@@ -183,18 +184,39 @@ func TestStatusNamesUnapprovedUsesAndMCP(t *testing.T) {
 // coop status --json each say it, as a terminal does after its questions.
 func TestApproveReportsADependencyThatDoesNotResolve(t *testing.T) {
 	a, consumer, _ := usesAndMCPProject(t)
-	writeProjectYAML(t, consumer, strings.Replace(webUsesAPI, "../api", "../gone", 1)+projectMCPYAML)
+	writeProjectYAML(t, consumer, strings.Replace(webUsesAPI, "../api", "../gone", 1)+"    start: auto\n"+projectMCPYAML)
 	doc, _ := approveJSONRun(t, a)
 	if doc.Uses != nil || doc.MCP == nil || !strings.Contains(doc.UsesProblem, "uses.api") {
 		t.Fatalf("uses %+v, mcp %+v, uses_problem %q", doc.Uses, doc.MCP, doc.UsesProblem)
 	}
 	a.rt, a.rtSet = runtime.Runtime{Name: fakeRuntimeScript(t, "", "")}, true
 	status := a.statusDocument(consumer)
-	if !reflect.DeepEqual(status.Unapproved, []string{"mcp"}) || !slices.ContainsFunc(status.Problems, func(p string) bool { return strings.HasPrefix(p, "uses: uses.api") }) {
+	if !status.AutoServices || !reflect.DeepEqual(status.Unapproved, []string{"mcp"}) || !slices.ContainsFunc(status.Problems, func(p string) bool { return strings.HasPrefix(p, "uses: uses.api") }) {
 		t.Fatalf("unapproved %q, problems %q", status.Unapproved, status.Problems)
 	}
 	code, out, err := approveYes(t, a, doc.Digest)
 	if code != 0 || err != nil || !strings.HasPrefix(out, "✓ "+mcpApproveApproved+"\n⚠ uses.api") {
 		t.Fatalf("--yes: code=%d err=%v printed\n%s", code, err, out)
+	}
+}
+
+func TestStatusShowsAutomaticStartsEvenAfterApproval(t *testing.T) {
+	consumer, _ := approvedPair(t, "    start: auto\n")
+	a := &app{cfg: &config.Config{RepoOverride: consumer}, rt: runtime.Runtime{Name: fakeRuntimeScript(t, "", "")}, rtSet: true}
+	if !a.statusDocument(consumer).AutoServices {
+		t.Fatal("approved automatic dependency has no Start services")
+	}
+	if err := box.SetUsesOverride(consumer, "api", "", "https://api.example.test"); err != nil {
+		t.Fatal(err)
+	}
+	if a.statusDocument(consumer).AutoServices {
+		t.Fatal("offered to start a remote service")
+	}
+	if err := box.SetUsesOverride(consumer, "api", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	writeProjectYAML(t, consumer, webUsesAPI+"    start: never\n")
+	if a.statusDocument(consumer).AutoServices {
+		t.Fatal("offered to start a manual dependency")
 	}
 }

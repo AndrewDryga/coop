@@ -107,7 +107,7 @@ func (a *app) requireLaunchImage(repo, img string) error {
 // "" for raw commands (coop run/shell) that aren't an agent session — they mount no
 // agent credentials, and read a piped or redirected stdin as they would on the host.
 func (a *app) runInBox(cmd []string, agent string, peers []agents.Target) (int, error) {
-	return a.runInBoxMode(cmd, agent, peers, false)
+	return a.runInBoxMode(cmd, agent, peers, false, "")
 }
 
 // takeNetworkFlags strips coop's own --egress/--allow-domain/--egress-rules from
@@ -123,7 +123,7 @@ func (a *app) takeNetworkFlags(args []string) ([]string, error) {
 }
 
 func (a *app) runAgentInBox(cmd []string, agent string, peers []agents.Target) (int, error) {
-	return a.runInBoxMode(cmd, agent, peers, true)
+	return a.runInBoxMode(cmd, agent, peers, true, "")
 }
 
 // runAgentCommandInBox runs an agent's autonomous default command with the arguments typed after
@@ -188,7 +188,7 @@ func lockSessionProducer(cfg *config.Config, provider, cwd string) (func(), erro
 	return release, err
 }
 
-func (a *app) runInBoxMode(cmd []string, agent string, peers []agents.Target, session bool) (int, error) {
+func (a *app) runInBoxMode(cmd []string, agent string, peers []agents.Target, session bool, label string) (int, error) {
 	companionRepositories, err := sessionCompanionRepositoriesFromEnvironment()
 	if err != nil {
 		return -1, err
@@ -215,7 +215,7 @@ func (a *app) runInBoxMode(cmd []string, agent string, peers []agents.Target, se
 	}
 	spec := box.RunSpec{
 		Image: img, Repo: repo, Cmd: cmd, Agent: agent, ConsultLead: lead, Peers: peers, Preset: a.preset,
-		ActivityRepo: activityRepo, ActivityKind: forkspace.ExecutionInteractive,
+		ActivityRepo: activityRepo, ActivityKind: forkspace.ExecutionInteractive, ActivityLabel: label,
 		AgentCommand: agent != "",
 		ForwardStdin: agent == "", // an agent session never reads piped input
 		Homes:        a.cfg.Homes, Network: a.cfg.Network, Cache: a.cfg.Cache, Serve: true,

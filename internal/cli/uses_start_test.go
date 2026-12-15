@@ -617,3 +617,94 @@ func TestStartUsesOffersToRestartAProducerOlderThanItsApproval(t *testing.T) {
 		})
 	}
 }
+
+// The desktop does a read-only review before starting a project's services.
+// A uses-only checkout needs neither a local Compose file nor a Docker daemon.
+func TestUpReviewsOnlyUsesBeforeStarting(t *testing.T) {
+	consumer, producer, ports := tcpPair(t)
+	dirs, launch := fakeProducer(t, "exec sleep 30")
+	shortReadyWait(t, 5*time.Second, 5*time.Second, 5*time.Second)
+	a := &app{cfg: &config.Config{RepoOverride: consumer}}
+	doc := upReview(t, a)
+	if doc.Compose != "" || !validApproveDigest(doc.Digest) || !validApproveDigest(doc.UsesSHA256) || len(*dirs) != 0 {
+		t.Fatalf("review = %+v, started %v", doc, *dirs)
+	}
+	for _, args := range [][]string{
+		{"--digest", strings.Repeat("0", 64), "--yes"},
+		{"--digest", doc.Digest, "--yes", "--allow-secret-files"},
+	} {
+		if code, out := upStart(t, a, args...); code != 1 || len(*dirs) != 0 {
+			t.Fatalf("coop up %v = %d, started %v: %s", args, code, *dirs, out)
+		}
+	}
+	listenAfterStart(t, launch, 0, ports...)
+	for range 2 {
+		if code, out := upStart(t, a, "--digest", doc.Digest, "--yes"); code != 0 || len(*dirs) != 1 || (*dirs)[0] != producer {
+			t.Fatalf("reviewed coop up = %d, started %v: %s", code, *dirs, out)
+		}
+	}
+}
+
+func TestUpReviewRequiresTheSameApprovedDependencies(t *testing.T) {
+	consumer, _ := approvedPair(t, "    start: auto\n")
+	dirs, _ := fakeProducer(t, "exit 1")
+	a := &app{cfg: &config.Config{RepoOverride: consumer}}
+	doc := upReview(t, a)
+	writeProjectYAML(t, consumer, webUsesAPI+"    start: never\n")
+	if code, _ := upStart(t, a, "--json"); code != 1 {
+		t.Fatal("review accepted an unapproved change")
+	}
+	review, err := box.ReviewUses(context.Background(), consumer, mustLoad(t, consumer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := review.Approve(); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := upStart(t, a, "--digest", doc.Digest, "--yes"); code != 1 || len(*dirs) != 0 || !strings.Contains(out, "review changed") {
+		t.Fatalf("stale review = %d, started %v: %s", code, *dirs, out)
+	}
+}
+
+func TestUpComposeReviewAlsoBindsTheProducers(t *testing.T) {
+	consumer, _ := approvedPair(t, "    start: never\n")
+	t.Setenv(box.ServiceStateRootEnv, t.TempDir())
+	compose := filepath.Join(consumer, ".agent", "compose.yml")
+	if err := os.WriteFile(compose, []byte("services:\n  web:\n    image: nginx:1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := upApp(consumer, composeShim{services: []string{"web"}}, t)
+	dirs, _ := fakeProducer(t, "exit 1")
+	doc := upReview(t, a)
+	if doc.Compose == "" || doc.UsesSHA256 == "" {
+		t.Fatalf("mixed review = %+v", doc)
+	}
+	if code, out := upStart(t, a, "--digest", doc.Digest, "--yes"); code != 0 {
+		t.Fatalf("approved start = %d: %s", code, out)
+	}
+	writeProjectYAML(t, consumer, webUsesAPI+"    start: auto\n")
+	review, err := box.ReviewUses(context.Background(), consumer, mustLoad(t, consumer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := review.Approve(); err != nil {
+		t.Fatal(err)
+	}
+	refused := func() {
+		t.Helper()
+		if code, out := upStart(t, a, "--digest", doc.Digest, "--yes"); code != 1 || !strings.Contains(out, "review changed") || len(*dirs) > 0 || strings.Contains(out, "[Compose output]") {
+			t.Fatalf("stale mixed review = %d, started %v: %s", code, *dirs, out)
+		}
+	}
+	refused()
+	// A producer can take minutes to start. The final Compose lock must
+	// also refuse when its environment now comes from a different grant.
+	if _, _, lock, code, _ := a.lockServicesStart(consumer, mustLoad(t, consumer), doc.UsesSHA256); code != 1 || lock != nil {
+		if lock != nil {
+			lock.Release()
+		}
+		t.Fatalf("accepted changed dependencies after waiting for a producer, code %d", code)
+	}
+	writeProjectYAML(t, consumer, "uses: {}\n")
+	refused()
+}

@@ -365,6 +365,23 @@ fn port_url(port: &str) -> String {
     format!("http://{first}")
 }
 
+// A project stays in the table once, even when its services stop while a
+// session keeps running. Include consumers with no local containers at all.
+fn project_groups<'a>(w: &'a World, scope: &Scope, boxes: &[&'a BoxStat]) -> Vec<&'a str> {
+    let mut groups = Vec::new();
+    for name in boxes
+        .iter()
+        .filter(|b| !b.internal)
+        .map(|b| b.group.as_str())
+        .chain(w.projects.iter().filter(|p| scope.has_project(&p.name) && (p.compose || p.auto_services)).map(|p| p.name.as_str()))
+    {
+        if !groups.contains(&name) {
+            groups.push(name);
+        }
+    }
+    groups
+}
+
 fn group_row() -> Div {
     div()
         .h(px(40.))
@@ -543,45 +560,43 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .child(head("Procs", 44., true))
         .child(div().w(px(26.)).flex_none());
 
-    // A project's containers, under a line that can stop its services.
-    let mut groups: Vec<&str> = Vec::new();
-    for b in boxes.iter().filter(|b| !b.internal) {
-        if !groups.contains(&b.group.as_str()) {
-            groups.push(&b.group);
-        }
-    }
+    let groups = project_groups(w, &shell.scope, &boxes);
     let mut rows: Vec<AnyElement> = Vec::new();
     for (gi, g) in groups.iter().enumerate() {
         let members: Vec<&BoxStat> = boxes.iter().filter(|b| !b.internal && b.group == *g).copied().collect();
-        let services = members.iter().filter(|b| b.is_service()).count();
-        let dir = members.iter().find(|b| b.is_service() && !b.dir.is_empty()).map(|b| b.dir.clone());
+        // A private service goes away with its box. Only a persistent service
+        // supplies the checkout for coop down.
+        let stop = members.iter().find(|b| b.is_service() && !b.dir.is_empty()).map(|b| b.dir.clone());
+        let start = w.project(g).filter(|p| stop.is_none() && (p.compose || p.auto_services));
         let with: Vec<&BoxStat> = attached.iter().filter(|h| members.iter().any(|b| b.exec == h.exec)).copied().collect();
         let memory: u64 = members.iter().chain(with.iter()).map(|b| b.mem).sum();
+        let count = members.len() + with.len();
         let name = g.to_string();
-        rows.push(
-            group_row()
-                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(name.clone()))
-                .child(
-                    num(format!(
-                        "{} {} · {}",
-                        members.len() + with.len(),
-                        if members.len() + with.len() == 1 { "container" } else { "containers" },
-                        fmt_bytes(memory as f64)
-                    ))
-                    .text_size(px(12.5))
-                    .text_color(theme::muted()),
-                )
-                .child(div().flex_1())
-                .when_some(dir.filter(|_| services > 0), |d, dir| {
-                    // coop down stops the services and keeps their volumes.
-                    d.child(
-                        button(SharedString::from(format!("down-{gi}")), "Stop services", false)
-                            .h(px(26.))
-                            .on_click(cx.listener(move |this, _, _, cx| this.services(&name, &dir, false, cx))),
-                    )
-                })
-                .into_any_element(),
-        );
+        let mut header =
+            group_row().child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(name.clone()));
+        if count != 0 {
+            let summary = format!("{count} {} · {}", if count == 1 { "container" } else { "containers" }, fmt_bytes(memory as f64));
+            header = header.child(num(summary).text_size(px(12.5)).text_color(theme::muted()));
+        }
+        if let Some(p) = start {
+            let note = if p.compose { "Services stopped" } else { "Services from other projects" };
+            header = header.child(div().text_size(px(12.5)).text_color(theme::muted()).child(note));
+        }
+        let action = stop.map(|dir| (dir, false)).or_else(|| start.map(|p| (p.path.clone(), true)));
+        if let Some((dir, up)) = action {
+            let (id, label, hint) = if up {
+                ("up", "Start services", "Starts this project's services and its automatic dependencies.")
+            } else {
+                ("down", "Stop services", "Stops this project's services. Running sessions and saved data stay in place.")
+            };
+            header = header.child(div().flex_1()).child(
+                button(SharedString::from(format!("{id}-{gi}")), label, false)
+                    .h(px(26.))
+                    .tooltip(tip(hint))
+                    .on_click(cx.listener(move |this, _, _, cx| this.services(&name, &dir, up, cx))),
+            );
+        }
+        rows.push(header.into_any_element());
         // One box with the containers coop runs for it (its network guard and controller, and
         // the one that serves its files), which are counted with it. `sub` puts it under an
         // editor session's row.
@@ -598,7 +613,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             if open {
                 let mut own = b.clone();
                 if !b.is_service() {
-                    own.label = "agent".into();
+                    own.label = if b.agent.is_empty() && b.role == "session" { "command" } else { "agent" }.into();
                     own.role = String::new();
                 }
                 for part in std::iter::once(&own).chain(parts.iter().copied()) {
@@ -647,27 +662,6 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 }
             }
         }
-    }
-    // A project whose Compose file has services and none of them is running.
-    for (pi, p) in w
-        .projects
-        .iter()
-        .filter(|p| shell.scope.has_project(&p.name) && p.compose && !boxes.iter().any(|b| b.group == p.name && b.is_service()))
-        .enumerate()
-    {
-        let (name, dir) = (p.name.clone(), p.path.clone());
-        rows.push(
-            group_row()
-                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(p.name.clone()))
-                .child(div().text_size(px(12.5)).text_color(theme::muted()).child("its services are stopped"))
-                .child(div().flex_1())
-                .child(
-                    button(SharedString::from(format!("up-{pi}")), "Start services", false)
-                        .h(px(26.))
-                        .on_click(cx.listener(move |this, _, _, cx| this.services(&name, &dir, true, cx))),
-                )
-                .into_any_element(),
-        );
     }
     // coop's own helpers are one line. coop starts and removes them itself,
     // so there is nothing to do with them but look.
@@ -719,7 +713,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                     .flex_col()
                     .child(header)
                     .children(rows)
-                    .when(boxes.is_empty(), |d| d
+                    .when(boxes.is_empty() && groups.is_empty(), |d| d
                         .child(empty_state("boxes", "No box is running", "A box starts when an agent or a loop runs."))),
             ),
         )
@@ -732,6 +726,22 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_headers_keep_starts_visible_without_duplicating_sessions() {
+        let mut w = World::default();
+        w.projects = vec![
+            Project { name: "api".into(), compose: true, ..Default::default() },
+            Project { name: "web".into(), auto_services: true, ..Default::default() },
+            Project { name: "worker".into(), ..Default::default() },
+        ];
+        let session = BoxStat { group: "api".into(), role: "session".into(), ..Default::default() };
+        let helper = BoxStat { group: "This Mac".into(), internal: true, ..Default::default() };
+        assert_eq!(project_groups(&w, &Scope::default(), &[&session, &helper]), ["api", "web"]);
+        let web = Scope { project: Some("web".into()), ..Default::default() };
+        assert_eq!(project_groups(&w, &web, &[]), ["web"]);
+        assert!(project_groups(&w, &Scope { project: Some("worker".into()), ..Default::default() }, &[]).is_empty());
+    }
 
     #[test]
     fn a_port_opens_on_this_mac_and_a_range_at_its_first_port() {

@@ -837,7 +837,10 @@ everything a yes saves or a start attaches: the Compose file&#39;s bytes, the Do
 volume&#39;s identity, the image IDs and the secret files. <code>coop up --digest &lt;digest&gt; --yes</code> then starts
 the services with that review&#39;s answers, and only while the review still has that digest. If the
 Compose file, an image or a volume changed, it starts none of the project&#39;s services and says to
-review again. The project&#39;s <code>uses:</code> dependencies start first, as at a terminal.</p>
+review again. For a project with <code>uses:</code>, the review also binds the approved dependencies.
+Coop checks that review before starting any producer. When the project has dependencies and
+no Compose file, <code>compose</code> and <code>compose_sha256</code> are empty and only the dependencies start.
+Use <code>coop up --serve</code> to run the project&#39;s own dev server too.</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Reviewed starts for programs table"><table class="ref">
 <thead>
 <tr>
@@ -853,6 +856,10 @@ review again. The project&#39;s <code>uses:</code> dependencies start first, as 
 <tr>
 <td><code>compose_<wbr/>sha256</code></td>
 <td>The SHA-256 of the Compose file&#39;s bytes.</td>
+</tr>
+<tr>
+<td><code>uses_<wbr/>sha256</code></td>
+<td>Digest of the approved dependency grants, when present.</td>
 </tr>
 <tr>
 <td><code>daemon</code></td>

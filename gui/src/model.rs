@@ -850,6 +850,8 @@ pub struct Project {
     pub box_build: Option<BoxBuild>,
     /// The project defines services in a Compose file.
     pub compose: bool,
+    /// The project starts another checkout's dev server through uses:.
+    pub auto_services: bool,
     /// The checks coop runs before a fork merges, in order (`checks.list` in `coop status
     /// --json`), none run yet. Empty when none are set.
     pub checks: Vec<Check>,

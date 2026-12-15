@@ -37,7 +37,7 @@ struct State {
     /// `coop up --json`, once it has printed.
     doc: Option<Value>,
     /// Why it printed no review.
-    failed: Option<String>,
+    failed: Option<Vec<String>>,
     /// The answer to each question asked, in order.
     answers: Vec<bool>,
     /// `coop up --digest <digest> --yes` is running.
@@ -72,12 +72,13 @@ impl Session {
         std::thread::spawn(move || {
             let read = match shared.coop(&["up", "--json"]) {
                 Ok((true, stdout, _)) => {
-                    serde_json::from_str::<Value>(&stdout).map_err(|_| "coop up --json printed no review.".to_string())
+                    serde_json::from_str::<Value>(&stdout).map_err(|_| vec!["coop up --json printed no review.".into()])
                 }
                 Ok((false, stdout, stderr)) => {
-                    Err(failure(&stdout, &stderr).first().cloned().unwrap_or_else(|| "coop could not review the services.".into()))
+                    let lines = failure(&stdout, &stderr);
+                    Err(if lines.is_empty() { vec!["coop could not review the services.".into()] } else { lines })
                 }
-                Err(err) => Err(format!("Could not run coop: {err}")),
+                Err(err) => Err(vec![format!("Could not run coop: {err}")]),
             };
             {
                 let mut state = shared.lock();
@@ -211,7 +212,7 @@ impl Session {
         let state = self.lock();
         let mut review = Review { done: state.done, after: state.after.clone(), yes: "Yes", asks: true, ..Default::default() };
         if let Some(why) = &state.failed {
-            review.after = vec![why.clone()];
+            review.after = why.clone();
             return review;
         }
         let Some(doc) = &state.doc else {
@@ -548,6 +549,18 @@ mod tests {
         assert!(review.after.iter().any(|l| l.contains("changed since it was shown")));
         assert!(!review.after.iter().any(|l| l.contains("[Compose output]")), "Compose's progress is not coop's reason");
         assert_eq!(std::fs::read_to_string(args).unwrap().trim(), "up --digest d2 --yes");
+    }
+
+    #[test]
+    fn a_missing_dependency_keeps_the_recovery_command_and_starts_nothing() {
+        let dir = scratch("missing-dependency");
+        let (program, args) = fake_coop(&dir, &review_doc(), 0, "");
+        std::fs::write(&program, "#!/bin/sh\necho '✗ Missing producer' >&2\necho 'Run coop uses set api <folder>' >&2\nexit 1\n").unwrap();
+        let session = Session::start_with("web", dir.to_str().unwrap(), program);
+        let review = wait(&session, |r| r.done.is_some());
+        assert_eq!(review.done, Some(false));
+        assert_eq!(review.after, ["Missing producer", "Run coop uses set api <folder>"]);
+        assert!(!args.exists());
     }
 
     #[test]

@@ -91,6 +91,10 @@ func (a *app) startUses(ctx context.Context, repo string, p *project.Project) er
 	if review.Pending() {
 		return box.UsesNotApproved()
 	}
+	return a.startApprovedUses(ctx, repo, p, review)
+}
+
+func (a *app) startApprovedUses(ctx context.Context, repo string, p *project.Project, review box.UsesReview) error {
 	if cycle := box.StartCycle(ctx, repo, p); cycle != "" {
 		return &ui.UsageError{ExitCode: 1,
 			Headline: "uses: with start: auto forms a cycle: " + cycle,

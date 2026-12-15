@@ -56,6 +56,8 @@ type statusJSON struct {
 	// the project's dependencies, which coop up refuses to start until then, and "mcp", its MCP
 	// servers, which runs start without until then.
 	Unapproved []string `json:"unapproved,omitempty"`
+	// AutoServices is true when coop up can start a uses: dependency.
+	AutoServices bool `json:"auto_services,omitempty"`
 	// BoxBuild is set while a box with restricted network access cannot start because the project's
 	// box Dockerfile is not built for the files as they are now. Absent also says Coop could not
 	// look, as with a stopped container runtime, which Problems reports under containers.
@@ -110,7 +112,7 @@ type statusRun struct {
 	Stage  string                         `json:"stage,omitempty"`
 	Roles  []forkspace.ExecutionFactsRole `json:"roles,omitempty"`
 	// An editor session's box: Session is the same for every box of one coop acp process, and Label
-	// is that session's --label.
+	// is that session's --label. A dev server also names itself in Label.
 	Session string `json:"session,omitempty"`
 	Label   string `json:"label,omitempty"`
 	// A loop box's run usage over the stages finished before it started (forkspace.ExecutionFacts).
@@ -531,7 +533,7 @@ func (a *app) statusDocument(repo string) statusJSON {
 	})
 	unapproved := statusInBackground(func() statusUnapprovedPart {
 		reviews, err := a.reviewProjectDependencies(context.Background(), repo)
-		return statusUnapprovedPart{reviews.pending(), reviews.usesErr, err}
+		return statusUnapprovedPart{reviews.pending(), reviews.autoServices, reviews.usesErr, err}
 	})
 	boxBuild := statusInBackground(func() *statusBoxBuild {
 		if rtErr != nil {
@@ -601,6 +603,7 @@ func (a *app) statusDocument(repo string) statusJSON {
 		problem("approvals", read.err)
 	} else {
 		doc.Unapproved = read.names
+		doc.AutoServices = read.autoServices
 		if read.usesErr != nil {
 			problem("uses", read.usesErr) // coop up refuses until it resolves
 		}
@@ -653,9 +656,10 @@ type (
 		err     error
 	}
 	statusUnapprovedPart struct {
-		names   []string
-		usesErr error // the dependencies did not resolve
-		err     error
+		names        []string
+		autoServices bool
+		usesErr      error // the dependencies did not resolve
+		err          error
 	}
 )
 

@@ -24,7 +24,7 @@ type ExecutionFacts struct {
 	Stage  string               `json:"stage,omitempty"` // work or review, for a loop's box
 	Roles  []ExecutionFactsRole `json:"roles,omitempty"`
 	// Session is the same for every box one editor session (one coop acp process) started, and
-	// Label is the name that session was given (coop acp --label). Other boxes have neither.
+	// Label is the name that session was given (coop acp --label). A dev server has only a label.
 	Session string `json:"session,omitempty"`
 	Label   string `json:"label,omitempty"`
 	// The loop run's usage over the stages it finished before this box started, as the stages'

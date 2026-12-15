@@ -286,7 +286,7 @@ struct Running {
     cost: Option<f32>,
     roles: Vec<Peer>,
     /// What ties the boxes one editor session started together, and the name the session
-    /// was given (`coop acp --label`). Both empty for anything else.
+    /// was given (`coop acp --label`). A dev server also supplies a label.
     session: String,
     label: String,
     /// A box an editor keeps ready for an agent nobody is talking to yet.
@@ -718,6 +718,25 @@ fn project_needs(parts: &Parts) -> Vec<Need> {
     needs
 }
 
+impl Running {
+    // A command has no agent. Keep its name separate from the fields used to stop
+    // an editor session, and never put raw arguments in the window.
+    fn box_label(&self) -> &str {
+        if !self.target.is_empty() {
+            return &self.target;
+        }
+        if !self.agent.is_empty() {
+            return &self.agent;
+        }
+        match self.kind.as_str() {
+            "interactive" | "fork-interactive" if !self.label.is_empty() => &self.label,
+            "interactive" | "fork-interactive" => "Command",
+            "gate" | "review" => "Project checks",
+            _ => "Box",
+        }
+    }
+}
+
 fn publish(parts: &mut Parts, w: &mut World) {
     let now = SystemTime::now();
     // A passed not_before reaches the window only through docker_loop's publish, every two seconds.
@@ -761,7 +780,7 @@ fn publish(parts: &mut Parts, w: &mut World) {
             b.dir.clear();
         }
         if b.role == "box" {
-            b.label = if own.target.is_empty() { own.agent.clone() } else { own.target.clone() };
+            b.label = own.box_label().into();
             b.agent = own.agent.clone();
             b.role = match own.kind.as_str() {
                 _ if own.warm => "standby".into(),
@@ -955,6 +974,7 @@ fn publish(parts: &mut Parts, w: &mut World) {
                     (None, RunKind::Editor) => "Editor session".into(),
                     (None, RunKind::Task) => "Project checks".into(),
                     (None, _) if !b.fork.is_empty() => format!("Fork {}", b.fork),
+                    (None, _) if b.agent.is_empty() && b.kind == "interactive" => b.box_label().into(),
                     _ => "Agent session".into(),
                 },
                 step: b.stage.clone(),
@@ -3951,6 +3971,7 @@ fn document(path: &str, line: &str, v: Value) -> Option<Document> {
     });
     let checks = v.get("checks").map(Check::list).unwrap_or_default();
     let compose = has_services(path);
+    let auto_services = flag(&v, "auto_services");
     let [forks_failed, network_failed, approvals_failed, checks_failed, running_failed, loop_failed] = failed_parts;
     let destination = destinations(path, queues);
     let (looping, loop_ran) = (flag(&v["loop"], "running"), !text(&v["loop"], "started_at").is_empty());
@@ -3988,6 +4009,7 @@ fn document(path: &str, line: &str, v: Value) -> Option<Document> {
             p.project.checks = checks;
         }
         p.project.compose = compose;
+        p.project.auto_services = auto_services;
         if !running_failed {
             p.running = running;
         }
@@ -5779,6 +5801,24 @@ mod tests {
         git(0, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"]);
         assert_eq!(main_branch(&path).as_deref(), Some("trunk"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn command_boxes_have_names_without_becoming_agent_sessions() {
+        let runs = running_from(&serde_json::json!({"runs": [
+            {"kind":"interactive","label":"Dev server"},
+            {"kind":"interactive"},
+            {"kind":"fork-interactive"},
+            {"kind":"gate"},
+            {"kind":"acp","label":"Design","agent":"codex","target":"codex/work"},
+            {"kind":"interactive","agent":"claude"},
+            {"kind":"unknown"}
+        ]}));
+        assert_eq!(
+            runs.iter().map(Running::box_label).collect::<Vec<_>>(),
+            ["Dev server", "Command", "Command", "Project checks", "codex/work", "claude", "Box"]
+        );
+        assert!(runs[0].agent.is_empty() && runs[0].session.is_empty());
     }
 
     #[test]

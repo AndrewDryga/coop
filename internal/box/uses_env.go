@@ -21,6 +21,9 @@ import (
 type UsesEnvironment struct {
 	// Consumer is the checkout whose approval this came from: one side of each pair network.
 	Consumer string
+	// Approved is the exact grant set behind this environment. A reviewed
+	// service start compares it again after waiting for its producers.
+	Approved []UseGrant
 	// Env is every variable: each env: entry, and its COOP_USES_<NAME>_<VARIABLE> twin.
 	Env map[string]string
 	// Reach is each dependency on this computer whose ports the variables name. A box reaches it over a
@@ -68,7 +71,7 @@ func resolveDependencies(ctx context.Context, repo string, p *project.Project, k
 		return UsesEnvironment{}
 	}
 	env := usesEnvironment(review.Uses, loopOrSession(kind))
-	env.Consumer = repo
+	env.Consumer, env.Approved = repo, review.Approved
 	return env
 }
 

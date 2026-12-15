@@ -54,7 +54,7 @@ func (a *app) upServe(repo string, p *project.Project, watch bool) (int, error) 
 }
 
 // serveLaunch is the launch the dev server gets: coop run's. Tests replace it.
-var serveLaunch = func(a *app, argv []string) (int, error) { return a.runInBox(argv, "", nil) }
+var serveLaunch = func(a *app, argv []string) (int, error) { return a.runInBoxMode(argv, "", nil, false, "Dev server") }
 
 // serveCommand is serve.command as the words `coop run --` takes, split the way gate: is.
 func serveCommand(p *project.Project) ([]string, error) {

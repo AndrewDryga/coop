@@ -455,7 +455,10 @@ does not name it back is not read, nor is one whose object or ref store links el
   `~/.cache/coop-gui/run`, which macOS opens in the terminal app set for such files. An item in
   Needs you shows no command; its button says what it does when the pointer rests on it.
 - **Stop services**, on a project's line on the Boxes page, runs `coop down` there. It stops the
-  project's Compose containers and keeps their volumes. **Start services** opens a panel beside
+  project's Compose containers and keeps their volumes. A dev server or command in a separate
+  session stays on the same project row with its own Stop control. **Start services** is also
+  available for a project with automatic local dependencies and no Compose file. It starts those
+  dependencies. Run `coop up --serve` to launch the project's own dev server too. The panel opens beside
   the page with the review `coop up --json` prints: the Docker volumes from outside the project,
   the secret files and the exact images. It asks coop's questions, "Allow these Docker volumes?"
   and "Allow services to read these files?", then starts with `coop up --digest <digest> --yes`,

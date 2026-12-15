@@ -731,12 +731,16 @@ everything a yes saves or a start attaches: the Compose file's bytes, the Docker
 volume's identity, the image IDs and the secret files. `coop up --digest <digest> --yes` then starts
 the services with that review's answers, and only while the review still has that digest. If the
 Compose file, an image or a volume changed, it starts none of the project's services and says to
-review again. The project's `uses:` dependencies start first, as at a terminal.
+review again. For a project with `uses:`, the review also binds the approved dependencies.
+Coop checks that review before starting any producer. When the project has dependencies and
+no Compose file, `compose` and `compose_sha256` are empty and only the dependencies start.
+Use `coop up --serve` to run the project's own dev server too.
 
 | Field | Meaning |
 |---|---|
 | `version`, `project`, `compose` | The document version (1), the project's folder and its Compose file. |
 | `compose_sha256` | The SHA-256 of the Compose file's bytes. |
+| `uses_sha256` | Digest of the approved dependency grants, when present. |
 | `daemon` | The Docker daemon's `id` and `endpoint`, when the services use volumes from outside the project. |
 | `volumes` | Each such volume: `name`, `writable`, `used_by` (each service and the path inside), `new` when the yes creates it, and an existing volume's `mountpoint` and `created` time. |
 | `volume_kind` | `external`, `custom-named`, or both, as the Compose file declares them. |

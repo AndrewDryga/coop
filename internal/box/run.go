@@ -183,7 +183,7 @@ type RunSpec struct {
 	ActivityStage            string              // a loop's box: work or review, for coop status (forkspace.ExecutionFacts)
 	ActivityUsage            *forkspace.RunUsage // a loop's box: the run's usage before it, for coop status
 	ActivitySession          string              // an editor session's box: the session's id, for coop status
-	ActivityLabel            string              // an editor session's box: the session's --label, for coop status
+	ActivityLabel            string              // the editor session's --label or a name for a command such as the dev server
 	ActivityReservationOwner string
 	SessionStoreID           string // authenticated session daemon's stable owner namespace
 	activityID               string
@@ -1864,7 +1864,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			return finish(-1, fmt.Errorf("publish sandbox activity: %w", err))
 		}
 		spec.activityID = execution.ID
-		if spec.Agent != "" {
+		if spec.Agent != "" || spec.ActivityLabel != "" {
 			// Who works in the box, for coop status. It describes and decides nothing, so a box
 			// whose facts could not be written still runs.
 			_ = forkspace.WriteExecutionFacts(spec.ActivityRepo, executionFacts(cfg, spec, execution.ID))
@@ -3760,6 +3760,9 @@ func modelEnvArgs(cfg *config.Config, spec RunSpec, scope []string) []string {
 // executionFacts says who works in the box id: the lead as agent:model/effort@account, its stage,
 // and each role its preset gives it, or each --peer, with the mode the role works in.
 func executionFacts(cfg *config.Config, spec RunSpec, id string) forkspace.ExecutionFacts {
+	if spec.Agent == "" {
+		return forkspace.ExecutionFacts{ID: id, Label: spec.ActivityLabel}
+	}
 	lead := scopedTarget(cfg, nil, spec.Agent)
 	if account := cfg.ActiveProfile(spec.Agent); account != "" {
 		lead.Accounts = []string{account}

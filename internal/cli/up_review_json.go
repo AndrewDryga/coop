@@ -29,6 +29,8 @@ type upReviewJSON struct {
 	// Compose is the Compose file's path in the project, and ComposeSHA256 the digest of its bytes.
 	Compose       string `json:"compose"`
 	ComposeSHA256 string `json:"compose_sha256"`
+	// UsesSHA256 binds a start to the approved producers and ports.
+	UsesSHA256 string `json:"uses_sha256,omitempty"`
 	// The Docker daemon the volumes are on, when the services use volumes outside the project.
 	Daemon *upDaemonJSON `json:"daemon,omitempty"`
 	// Volumes are the Docker volumes outside the project's own storage the services attach, and
@@ -89,14 +91,17 @@ type upHiddenFileJSON struct {
 type upAnswers struct {
 	digest      string
 	secretFiles bool
+	usesSHA256  string
 }
 
 // upReviewDocument is a start's review as values. Every string but the project's paths is made safe
 // to show, as the terminal shows it. The digest covers the same values unescaped, so two reviews never
 // share it because their text escapes alike, and also the Compose file's exact bytes.
-func upReviewDocument(repo, rel string, review *box.ServiceStartReview) upReviewJSON {
+func upReviewDocument(repo, rel string, review *box.ServiceStartReview, usesSHA256 string) upReviewJSON {
 	doc := upReviewValues(repo, rel, review, ui.SafeInline)
-	doc.Digest = upReviewDigest(upReviewValues(repo, rel, review, func(text string) string { return text }))
+	raw := upReviewValues(repo, rel, review, func(text string) string { return text })
+	doc.UsesSHA256, raw.UsesSHA256 = usesSHA256, usesSHA256
+	doc.Digest = upReviewDigest(raw)
 	return doc
 }
 
@@ -147,6 +152,20 @@ func upReviewValues(repo, rel string, review *box.ServiceStartReview, text func(
 	}
 	doc.NeedsTerminal = notUTF8(raw)
 	return doc
+}
+
+// Bind the start to the exact approved grants without printing checkout paths
+// or remote locations. ReviewUses has already checked the current grants.
+func upUsesDigest(grants []box.UseGrant) string {
+	if len(grants) == 0 {
+		return ""
+	}
+	data, err := json.Marshal(grants)
+	if err != nil {
+		panic(fmt.Sprintf("coop up dependencies: %v", err)) // plain values always marshal
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 // upReviewDigest covers the whole document but its digest.
