@@ -104,7 +104,16 @@ A project whose own AGENTS.md lacks Coop's instructions gets a line with **Previ
 shows the exact change below the line and chooses nothing: **Cancel**, or leaving the page, keeps
 AGENTS.md out of the files to write. **Accept the change** adds it to them, and **Leave AGENTS.md as
 it is** takes it back before **Write these files**. A change read for other choices is read again
-and shown. A plan that would write anything else to AGENTS.md takes the accepted change back. **Copy a setup prompt for my agent** copies a message
+and shown. A plan that would write anything else to AGENTS.md takes the accepted change back.
+
+When the box Dockerfile copies a `.tool-versions` the last commit lacks, a fork's box cannot be
+built. **Commit .tool-versions** on that line shows the file as the commit would hold it, and
+**Commit this file** runs `coop init --commit <digest> --tool-versions --json`: one commit with
+only that file and no commit hook. Coop refuses a file that changed since it was shown, a link,
+and another staged version of the file, and the page shows why. It offers only a plain text file
+of at most 64 KiB and 500 lines with no control or invisible character, so the preview shows every
+byte, and the commit records it as a plain file, never an executable one. Other staged and
+unstaged changes stay as they are. **Copy a setup prompt for my agent** copies a message
 for a coding agent you already use, for a project whose build needs more than the defaults.
 
 ## The app as it ships

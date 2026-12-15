@@ -471,27 +471,7 @@ fn instructions_preview(shell: &Shell, p: &crate::onboard::Proposal, cx: &mut Co
         (None, None, _) => div().text_size(px(12.5)).text_color(theme::muted()).child("Reading the change…").into_any_element(),
         (Some(_), None, None) => notice(Tone::Warn, "Coop has no change for AGENTS.md now", "The file changed since the page read it.")
             .into_any_element(),
-        (Some(_), None, Some(_)) => {
-            let drawn = p.rows.clone();
-            let scroll = p.scroll.clone();
-            panel()
-                .h(px((drawn.len() as f32 * 22.).clamp(66., 320.)))
-                .overflow_hidden()
-                .relative()
-                .child(
-                    uniform_list(
-                        "setup-instructions-content",
-                        drawn.len(),
-                        cx.processor(move |_: &mut Shell, range: std::ops::Range<usize>, _, _| {
-                            range.map(|i| line(&drawn[i])).collect::<Vec<_>>()
-                        }),
-                    )
-                    .track_scroll(&scroll)
-                    .size_full(),
-                )
-                .child(shell.scroll("setup-instructions-content").uniform_bar(&p.scroll))
-                .into_any_element()
-        }
+        (Some(_), None, Some(_)) => diff_panel(shell, "setup-instructions-content", p.rows.clone(), &p.scroll, cx),
     };
     let accept = match change {
         Some(_) => button("setup-accept-instructions", "Accept the change", true)
@@ -539,11 +519,80 @@ fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
 }
 
 /// A file the box Dockerfile copies that the last commit lacks and setup did not write, in coop's
-/// own words with the command that commits it. Coop commits only what setup wrote.
-fn fork_box_row(s: &Setup) -> Option<Div> {
+/// own words. Where coop can commit that file alone, the press shows it first and its preview
+/// commits it; otherwise the words keep the command that commits it.
+fn fork_box_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     let plan = s.plan.as_ref().filter(|p| p.set_up())?;
     let (title, detail) = plan.notices.iter().find(|(title, _)| title.starts_with("A fork's box cannot be built"))?.clone();
-    Some(row(Mark::Problem, title, detail, Vec::new()))
+    let offered = plan.uncommitted_tool_versions.is_some();
+    // The page commits the file itself, so the command for a terminal is left out.
+    let mut detail = if offered { detail.split(" Commit it: ").next().unwrap_or_default().to_string() } else { detail };
+    if let Some(why) = &s.tool_versions_error {
+        detail = format!("{detail}\n{why}");
+    }
+    let actions = match (offered, &s.tool_versions_preview) {
+        (true, None) => vec![
+            button("setup-commit-tool-versions", "Commit .tool-versions", false)
+                .tooltip(tip("Shows the file first. Nothing is committed until you confirm."))
+                .on_click(cx.listener(|this, _, _, cx| this.setup_preview_tool_versions(cx)))
+                .into_any_element(),
+        ],
+        _ => Vec::new(),
+    };
+    let line = row(Mark::Problem, title, detail, actions);
+    if s.tool_versions_preview.is_none() {
+        return Some(line);
+    }
+    let commit = match (s.committing_tool_versions, s.planning, s.tool_versions_unseen()) {
+        (true, _, _) => idle_button("setup-confirm-tool-versions", "Committing…", "The commit is being made.").into_any_element(),
+        (_, true, _) => {
+            idle_button("setup-confirm-tool-versions", "Reading the project…", "Coop is reading the project again.").into_any_element()
+        }
+        (_, _, Some(why)) => idle_button("setup-confirm-tool-versions", "Commit this file", why).into_any_element(),
+        _ => button("setup-confirm-tool-versions", "Commit this file", true)
+            .tooltip(tip("One commit named “Add .tool-versions” with only this file. No commit hook runs."))
+            .on_click(cx.listener(|this, _, _, cx| this.setup_commit_tool_versions(cx)))
+            .into_any_element(),
+    };
+    let cancel = button("setup-cancel-tool-versions", "Cancel", false)
+        .tooltip(tip("Closes the preview. Nothing is committed."))
+        .on_click(cx.listener(|this, _, _, cx| this.setup_close_tool_versions(cx)));
+    let says = ".tool-versions as the commit would hold it. Your other changes, staged or not, stay as they are.";
+    let preview = div()
+        .px(px(18.))
+        .pb(px(14.))
+        .pl(px(50.))
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(div().text_size(px(12.5)).text_color(theme::muted()).child(says))
+        .child(diff_panel(shell, "setup-tool-versions-content", s.tool_versions_rows(), &s.tool_versions_scroll, cx))
+        .child(div().flex().justify_end().gap(px(8.)).child(cancel).child(commit));
+    Some(div().flex().flex_col().child(line).child(preview))
+}
+
+/// Rows of one file's change in a panel as tall as they are, up to a limit, scrolled inside.
+fn diff_panel(
+    shell: &Shell,
+    id: &'static str,
+    rows: std::sync::Arc<Vec<DiffRow>>,
+    scroll: &gpui::UniformListScrollHandle,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let drawn = rows.clone();
+    panel()
+        .h(px((rows.len() as f32 * 22.).clamp(66., 320.)))
+        .overflow_hidden()
+        .relative()
+        .child(
+            uniform_list(id, rows.len(), cx.processor(move |_: &mut Shell, range: std::ops::Range<usize>, _, _| {
+                range.map(|i| line(&drawn[i])).collect::<Vec<_>>()
+            }))
+            .track_scroll(scroll)
+            .size_full(),
+        )
+        .child(shell.scroll(id).uniform_bar(scroll))
+        .into_any_element()
 }
 
 /// One tool of the check as a sentence: what the box has, or the commands that add it.
@@ -1058,7 +1107,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .children(tools_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .children(instructions_row(shell, s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .children(commit_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
-                .children(fork_box_row(s).map(|r| div().flex().flex_col().child(divider()).child(r)))
+                .children(fork_box_row(shell, s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .child(divider())
                 .child(sandbox_row(s, w, cx))
                 .children(tool_check_row(s, w, cx).map(|r| div().flex().flex_col().child(divider()).child(r))),

@@ -127,6 +127,8 @@ type initPreview struct {
 	pinTools     bool
 	// addInstructions is --add-instructions, which a plain coop init takes too.
 	addInstructions bool
+	// toolVersions is --tool-versions, which scopes --commit to the project's own .tool-versions.
+	toolVersions bool
 }
 
 func (p initPreview) active() bool { return p.plan || p.readiness || p.apply != "" }
@@ -138,10 +140,12 @@ func (p initPreview) check(servicesChooser, choices bool) error {
 		return &ui.UsageError{Headline: headline, Rows: [][2]string{{"Fix:", fix}, {"Preview setup:", "coop init --plan --json"}}}
 	}
 	switch {
+	case p.toolVersions && !p.commit:
+		return &ui.UsageError{Headline: "--tool-versions works only with --commit", Rows: [][2]string{{"Fix:", "Add --commit, or remove the option."}, {"Example:", "coop init --commit --tool-versions"}}}
 	case p.commit && p.active():
 		return usage("--plan, --apply, --check and --commit cannot be used together", "Use one of them.")
 	case p.commit && (p.gitInit || p.pinTools || p.addInstructions || choices):
-		return &ui.UsageError{Headline: "--commit takes only a digest and --json", Rows: [][2]string{{"Fix:", "Remove the other options."}, {"Example:", "coop init --commit"}}}
+		return &ui.UsageError{Headline: "--commit takes only a digest, --tool-versions and --json", Rows: [][2]string{{"Fix:", "Remove the other options."}, {"Example:", "coop init --commit"}}}
 	case p.commit:
 		return nil
 	case !p.active() && (p.json || p.gitInit || p.pinTools):
@@ -207,6 +211,9 @@ type initPlanGitJSON struct {
 	// the plan's digest.
 	Uncommitted       []string `json:"uncommitted"`
 	UncommittedDigest string   `json:"uncommitted_digest"`
+	// ToolVersions is the project's own .tool-versions while a notice says a fork's box needs it
+	// committed, for coop init --commit <digest> --tool-versions. It is not part of the digest.
+	ToolVersions *initToolVersionsJSON `json:"tool_versions,omitempty"`
 }
 
 type initDetectedJSON struct {
@@ -630,6 +637,7 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 	if plan.boxCopiesToolVersions && !slices.Contains(setup.paths, toolVersionsFile) {
 		if notice := toolVersionsNeverCommitted(repo); notice != nil {
 			plan.Notices = append(plan.Notices, *notice)
+			plan.Git.ToolVersions = toolVersionsToCommit(repo)
 		}
 	}
 	if unpinned != nil {
@@ -840,9 +848,9 @@ func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error 
 // File text is left out, because the sums already cover it.
 func (p *initPlanJSON) digest(c initChoices) string {
 	type change struct{ Path, Action, Kind, Mode, Target, Before, After string }
-	// Whether the setup files are committed changes nothing setup writes.
+	// Whether the setup files or .tool-versions are committed changes nothing setup writes.
 	git := p.Git
-	git.Uncommitted, git.UncommittedDigest = nil, ""
+	git.Uncommitted, git.UncommittedDigest, git.ToolVersions = nil, "", nil
 	changes := []change{}
 	for _, ch := range p.Changes {
 		changes = append(changes, change{ch.Path, ch.Action, ch.Kind, ch.Mode, ch.Target, ch.BeforeSum, ch.AfterSum})

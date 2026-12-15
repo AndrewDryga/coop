@@ -68,6 +68,15 @@ pub struct Instructions {
     pub update: bool,
 }
 
+/// The project's own `.tool-versions`, which the last commit lacks while the box Dockerfile copies
+/// it, as `coop init --commit <digest> --tool-versions` commits it.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct ToolVersions {
+    /// The file's whole content, which is what the commit holds.
+    pub text: String,
+    pub digest: String,
+}
+
 /// One tool of a detected language, as `coop init --check-tools` found it in the box.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Tool {
@@ -112,6 +121,8 @@ pub struct Plan {
     /// them to `coop init --commit`. A fork starts from the last commit, so it lacks these.
     pub uncommitted: Vec<String>,
     pub uncommitted_digest: String,
+    /// The `.tool-versions` a fork's box needs committed, when coop can commit it alone.
+    pub uncommitted_tool_versions: Option<ToolVersions>,
     /// The last tool check, while the image and the tool list it saw are unchanged.
     pub tool_check: Option<ToolCheck>,
     pub stacks: Vec<String>,
@@ -196,6 +207,10 @@ pub fn parse_plan(v: &Value) -> Option<Plan> {
         history_unreadable: v["git"]["history_unreadable"].as_bool().unwrap_or(false),
         uncommitted: strings(&v["git"]["uncommitted"]),
         uncommitted_digest: text(&v["git"]["uncommitted_digest"]),
+        uncommitted_tool_versions: v["git"]["tool_versions"]["digest"].as_str().filter(|d| !d.is_empty()).map(|digest| ToolVersions {
+            text: text(&v["git"]["tool_versions"]["text"]),
+            digest: digest.to_string(),
+        }),
         tool_check: parse_tool_check(&v["tool_check"]),
         // Every language coop recognized; a coop from before it listed them names its stacks.
         stacks: Some(strings(&v["detected"]["languages"])).filter(|l| !l.is_empty()).unwrap_or_else(|| strings(&v["detected"]["stacks"])),
@@ -294,7 +309,17 @@ fn failure(v: &Value, stderr: &str) -> String {
     let e = &v["error"];
     let said: Vec<String> = [text(&e["headline"]), text(&e["cause"])].into_iter().filter(|s| !s.is_empty()).collect();
     if !said.is_empty() {
-        return said.join(". ").replace("..", ".");
+        // The rows are what to do next, such as the command that fixes the cause.
+        let rows = e["rows"].as_array().into_iter().flatten().map(|r| {
+            let words: Vec<String> = strings(r).into_iter().filter(|s| !s.is_empty()).collect();
+            words.join(" ")
+        });
+        let mut out = said.join(". ").replace("..", ".");
+        for row in rows.filter(|r| !r.is_empty()) {
+            out.push_str(if out.ends_with('.') { " " } else { ". " });
+            out.push_str(&row);
+        }
+        return out;
     }
     let last = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("coop did not answer").trim();
     last.trim_start_matches('✗').trim().to_string()
@@ -304,7 +329,12 @@ fn init_json(dir: &str, args: &[String]) -> Result<(Value, bool), String> {
     if let Some(why) = live::damaged() {
         return Err(why);
     }
-    let out = Command::new(live::find("coop"))
+    init_json_with(&live::find("coop"), dir, args)
+}
+
+/// `init_json` with the coop to run, which a test replaces.
+fn init_json_with(coop: &std::path::Path, dir: &str, args: &[String]) -> Result<(Value, bool), String> {
+    let out = Command::new(coop)
         .arg("init")
         .args(args)
         .current_dir(dir)
@@ -374,6 +404,27 @@ pub fn commit(dir: &str, digest: &str) -> Result<Committed, String> {
         return Err("coop did not commit the setup files and gave no reason.".into());
     }
     Ok(Committed::Done(strings(&v["paths"]).len()))
+}
+
+/// Commits the project's own `.tool-versions` as shown under this digest, and nothing else. Coop
+/// runs no commit hook for it, and refuses another version that is staged.
+pub fn commit_tool_versions(dir: &str, digest: &str) -> Result<Committed, String> {
+    if let Some(why) = live::damaged() {
+        return Err(why);
+    }
+    commit_tool_versions_with(&live::find("coop"), dir, digest)
+}
+
+fn commit_tool_versions_with(coop: &std::path::Path, dir: &str, digest: &str) -> Result<Committed, String> {
+    let args = ["--commit", digest, "--tool-versions", "--json"].map(String::from);
+    let (v, _) = init_json_with(coop, dir, &args)?;
+    if v["stale"].as_bool() == Some(true) {
+        return Ok(Committed::Stale);
+    }
+    if v["committed"].as_bool() != Some(true) || strings(&v["paths"]) != [".tool-versions"] {
+        return Err("coop did not commit .tool-versions and gave no reason.".into());
+    }
+    Ok(Committed::Done(1))
 }
 
 pub enum Applied {
@@ -770,6 +821,54 @@ mod tests {
         assert_eq!(c.args(), ["--agents", "claude,codex", "--services", "postgres", "--git-init", "--pin-tools", "--add-instructions"]);
         // An empty agent list is left to coop, which refuses an empty --agents value.
         assert!(Choices { agents: Some(Vec::new()), ..Default::default() }.args().is_empty());
+    }
+
+    /// A fake coop that answers `init --commit <digest> --tool-versions --json` with `answer`,
+    /// and records the arguments it was given.
+    fn fake_coop(name: &str, answer: &str, status: i32) -> (std::path::PathBuf, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("coop-gui-setup-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("answer.json"), answer).unwrap();
+        let script = format!("#!/bin/sh\nd=$(dirname \"$0\")\necho \"$*\" > \"$d/args\"\ncat \"$d/answer.json\"\nexit {status}\n");
+        let program = dir.join("coop");
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (dir, program)
+    }
+
+    #[test]
+    fn a_plan_carries_the_tool_versions_a_fork_needs_committed() {
+        assert_eq!(parse_plan(&sample()).unwrap().uncommitted_tool_versions, None);
+        let mut v = sample();
+        v["git"]["tool_versions"] = json!({"path": ".tool-versions", "text": "golang 1.27.5\n", "digest": "d1"});
+        let shown = parse_plan(&v).unwrap().uncommitted_tool_versions.unwrap();
+        assert_eq!((shown.text.as_str(), shown.digest.as_str()), ("golang 1.27.5\n", "d1"));
+    }
+
+    #[test]
+    fn committing_tool_versions_sends_the_digest_and_reads_every_answer() {
+        let (dir, coop) = fake_coop("tv-done", r#"{"committed": true, "paths": [".tool-versions"], "hooks_run": false}"#, 0);
+        let folder = dir.to_str().unwrap();
+        assert!(matches!(commit_tool_versions_with(&coop, folder, "d1"), Ok(Committed::Done(1))));
+        let args = std::fs::read_to_string(dir.join("args")).unwrap();
+        assert_eq!(args.trim(), "init --commit d1 --tool-versions --json");
+        let (dir, coop) = fake_coop("tv-stale", r#"{"committed": false, "stale": true, "paths": []}"#, 1);
+        assert!(matches!(commit_tool_versions_with(&coop, dir.to_str().unwrap(), "d1"), Ok(Committed::Stale)));
+        // A refusal is coop's own words, with what to do next.
+        let refused = r#"{"error": {"headline": "Could not commit .tool-versions", "cause": "Another version of .tool-versions is staged.",
+            "rows": [["", "Stage the file as it is: git add .tool-versions"], ["", "No files were changed."]], "exit_code": 1}}"#;
+        let (dir, coop) = fake_coop("tv-refused", refused, 1);
+        let Err(why) = commit_tool_versions_with(&coop, dir.to_str().unwrap(), "d1") else { panic!("a refusal was read as a commit") };
+        assert_eq!(
+            why,
+            "Could not commit .tool-versions. Another version of .tool-versions is staged. \
+             Stage the file as it is: git add .tool-versions. No files were changed."
+        );
+        // A commit of anything else is not taken for this one.
+        let (dir, coop) = fake_coop("tv-other", r#"{"committed": true, "paths": ["AGENTS.md"]}"#, 0);
+        assert!(commit_tool_versions_with(&coop, dir.to_str().unwrap(), "d1").is_err());
     }
 
     #[test]

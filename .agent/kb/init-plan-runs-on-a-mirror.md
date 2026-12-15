@@ -164,7 +164,15 @@ such path, and `git.uncommitted` does not list it. The action is a command for t
 `git add .tool-versions && git commit -m "Add .tool-versions" -- .tool-versions`, with
 `git add -f` when Git ignores the file. Naming the path in `git commit` leaves other staged
 changes staged. A committed file that was edited gets no notice: the fork's box still builds.
-Only the plan carries the notice. `--apply` and a plain `coop init` do not.
+Only the plan carries the notice. `--apply` and a plain `coop init` do not. With the notice the
+plan carries `git.tool_versions` (`path`, `text`, `digest`, outside the plan's digest) when the
+file is one Coop commits: a regular UTF-8 file the last commit lacks, of at most 64 KiB and 500
+lines, with no control character but tab and line feed and no bidirectional or zero-width one, so
+a preview shows every byte of it. It is committed as mode 100644 whatever its mode.
+`coop init --commit <digest> --tool-versions --json` commits that path alone as "Add
+.tool-versions" (`toolVersionsCommit`, `commitPaths`); a changed file prints `"stale": true` with
+the file as it is now under `tool_versions` (`uncommitted` stays empty), and a link, a file the last commit has, or another staged version is refused.
+The desktop setup page shows the text and commits it on a second press.
 
 **A linked `.tool-versions`.** `PinTools` refuses it (`ErrNotRegular`, "is a link, and Coop edits
 only a regular file") and checks again after the open, since `os.Root` follows a link that stays
@@ -173,6 +181,8 @@ inside the project. The plan does not get that far: `planToolchains` sees the li
 and returns a notice with the lines to add to the link's target.
 
 ## Changelog
+- 2026-12-14: `git.tool_versions` and `coop init --commit --tool-versions` (task
+  2026-12-14-preview-and-commit-only-tool-versions-from-the-d).
 - 2026-12-14: a notice for a `.tool-versions` the last commit lacks, and no write through a linked
   one (task 2026-12-14-give-a-first-fork-the-tool-versions-a-person-wro).
 - 2026-12-14: a `.tool-versions` setup pinned is listed and committed, and the index advice names

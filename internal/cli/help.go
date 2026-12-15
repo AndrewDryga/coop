@@ -2228,6 +2228,10 @@ OPTIONS
   --commit              list the setup files that are not committed, then ask
                         before committing them as "Set up Coop"
 
+  --commit --tool-versions
+                        show your own .tool-versions, then ask before
+                        committing only that file as "Add .tool-versions"
+
   Without options, Coop detects what it can and asks before initializing Git,
   adding formatting checks, or adding Postgres or Redis.
 
@@ -2235,6 +2239,8 @@ OPTIONS
   Git's own settings choose the author. Commit hooks do not run: a hook is
   code in the project, and Coop runs none of that outside a box.
   A fork starts from your last commit, so it has the setup files after this.
+  With --tool-versions it commits only .tool-versions, and refuses when the
+  last commit has the file, it is a link, or another version is staged.
 
 PREVIEW, FOR ANOTHER PROGRAM
   --plan --json             print the changes setup would make; writes nothing
@@ -2242,6 +2248,9 @@ PREVIEW, FOR ANOTHER PROGRAM
   --commit <digest> --json  commit the setup files the plan lists under
                             git.uncommitted, without asking; the digest is
                             the plan's git.uncommitted_digest
+  --tool-versions           with --commit: commit only the .tool-versions the
+                            plan shows under git.tool_versions, without
+                            asking; the digest is git.tool_versions.digest
   --git-init                with --plan or --apply: create the Git repository
   --pin-tools               with --plan or --apply: add the project's languages
                             to .tool-versions, for the box coop build builds

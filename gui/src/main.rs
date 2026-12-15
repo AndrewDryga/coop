@@ -5355,6 +5355,28 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             && accepted == Some((true, true, false))
             && step.ok().flatten() == Some(onboard::Step::Write),
     );
+    // Commit .tool-versions shows the file first; Cancel closes it with nothing committed.
+    let shown = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |s, _, _| s.setup.as_ref().map(|s| (s.tool_versions_preview.is_some(), s.committing_tool_versions)))
+            .ok()
+            .flatten()
+    };
+    stage(cx, "tool-versions");
+    let offered = window
+        .update(cx, |s, _, _| s.setup.as_ref().and_then(|s| s.plan.as_ref()?.uncommitted_tool_versions.clone()))
+        .ok()
+        .flatten();
+    let closed = shown(cx);
+    let _ = window.update(cx, |s, _, cx| s.setup_preview_tool_versions(cx));
+    let open = shown(cx);
+    send(cx, vec![]);
+    snap(cx, "setup-tool-versions-preview");
+    let _ = window.update(cx, |s, _, cx| s.setup_close_tool_versions(cx));
+    check(
+        "Commit .tool-versions shows the file before any commit, and Cancel commits nothing",
+        offered.is_some() && closed == Some((false, false)) && open == Some((true, false)) && shown(cx) == Some((false, false)),
+    );
     // A project whose setup files are not in the last commit lists them, and a saved tool check
     // that found a tool missing says so.
     let rows = |cx: &mut gpui::AsyncApp| {

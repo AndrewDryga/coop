@@ -154,6 +154,9 @@ func (a *app) cmdInit(args []string) (int, error) {
 		case "--add-instructions":
 			preview.addInstructions = true
 			continue
+		case "--tool-versions":
+			preview.toolVersions = true
+			continue
 		}
 		// --commit takes an optional digest, so it is read before the shared parser, as a bare
 		// --services is: --commit= is a missing value.
@@ -236,7 +239,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 		return -1, err
 	}
 	if preview.commit {
-		return a.initCommit(repo, preview.commitDigest, preview.json)
+		return a.initCommit(repo, preview.commitDigest, preview.json, preview.toolVersions)
 	}
 	if preview.active() {
 		if !agentsSet {

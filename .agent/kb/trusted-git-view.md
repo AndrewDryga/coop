@@ -300,7 +300,7 @@ repository config is ever read: trust still starts only at the global file.
 **A commit of chosen paths, with no hook.** `coop init --commit` commits the setup files on the
 person's yes, and it is no exception to the view: a hook is code in a folder a box can write
 (`.githooks`, which setup itself points `core.hooksPath` at), so `git commit` is never run on the
-host. `commitSetupFiles` (`internal/cli/init_commit.go`) uses plumbing the view already allows:
+host. `commitPaths` (`internal/cli/init_commit.go`) uses plumbing the view already allows:
 `read-tree`, `update-index --add -z --stdin` and `write-tree` in an index file of Coop's own,
 `commit-tree` with `-c user.useConfigOnly=true` (the identity the view's config and the global
 config name, refused when there is none, never signed), `update-ref HEAD <new> <old>` through
@@ -309,7 +309,16 @@ only. `forkspace.GitCommandWithIndex` (`gitindex.go`) is the one addition: `GitC
 `GIT_INDEX_FILE` naming the caller's own index, for `read-tree`, `update-index`, `write-tree` and
 `ls-files` only. It adds no constructor: it sets one variable on the command `GitCommand` built.
 The output says `Hooks:  not run` and `"hooks_run": false`, so nobody takes the project's checks
-as having seen the commit.
+as having seen the commit. `coop init --commit <digest> --tool-versions` is the same commit of the
+one path `.tool-versions` ("Add .tool-versions"), except that Git never reads the file: Coop reads
+it once (an `Lstat` refuses all but a regular file, then `O_NOFOLLOW|O_NONBLOCK` through
+`os.Root`), and the shown text, the digest and the commit all come from those bytes. They go in
+with `hash-object -w --no-filters --stdin` and `update-index --index-info` as mode 100644, so no `.gitattributes` conversion (eol, ident, working-tree-encoding)
+and no second read can change them. Before `commit-tree` it checks that the stored blob has the
+digest, and that the person's index has no other version of the path (`ls-files --stage`); it
+checks the index again before step 4, which would replace a staged version without a word.
+`commitPaths` moves the branch `symbolic-ref -q HEAD` named at the start (`--no-deref HEAD` when
+detached), so a branch switch during the commit cannot move another branch.
 
 **Git a person is told to run in a fork.** No Coop command runs a person's interactive Git (a
 conflict resolution, a go-back reset) through the view, so the advice cannot use it. Every such
@@ -350,6 +359,9 @@ agent can force a conflict to get printed.
   transport, which closes the partial-clone lazy fetch; the planted-transport tests run the printed
   commands with a positive control (task
   2026-12-14-give-fork-fetch-advice-that-cannot-run-an-agent).
+- 2026-12-14 — `--commit --tool-versions` commits the project's own `.tool-versions` alone through
+  the same plumbing, refusing another staged version (task
+  2026-12-14-preview-and-commit-only-tool-versions-from-the-d).
 - 2026-12-14 — Git advice for a person in a fork goes through `forkctl.ForkGitCommand`
   (GitHardening); swept forkctl, cli and loop: host rebase, merge rebase failure and recovery,
   merge-commit refusal, go-back rows, older-format fork rows, shallow-fork fetch (task

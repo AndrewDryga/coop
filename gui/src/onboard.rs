@@ -86,6 +86,12 @@ pub struct Setup {
     pub accepted_instructions: Option<setup::Change>,
     /// Why an accepted change to AGENTS.md was taken back, or a preview was read again.
     pub instructions_note: Option<String>,
+    /// The project's own .tool-versions as shown for its commit: the commit is of this digest only.
+    pub tool_versions_preview: Option<setup::ToolVersions>,
+    pub committing_tool_versions: bool,
+    pub tool_versions_scroll: gpui::UniformListScrollHandle,
+    /// Why the last commit of .tool-versions was not made, or its preview closed.
+    pub tool_versions_error: Option<String>,
     /// Counts plans asked for, so an answer to an older question is dropped.
     asked: u64,
     /// Counts the plans asked for beside the page's own, a preview's, so a new one drops an older
@@ -199,6 +205,10 @@ impl Setup {
             instructions_preview: None,
             accepted_instructions: None,
             instructions_note: None,
+            tool_versions_preview: None,
+            committing_tool_versions: false,
+            tool_versions_scroll: gpui::UniformListScrollHandle::new(),
+            tool_versions_error: None,
             asked: 0,
             previews: 0,
             opened,
@@ -222,6 +232,7 @@ impl Setup {
         match plan {
             Ok(plan) => {
                 let kept = self.keep_accepted(&plan);
+                self.check_tool_versions_preview(&plan);
                 if self.open_file.as_ref().is_some_and(|open| !plan.changes.iter().any(|c| &c.path == open)) {
                     self.open_file = plan.files().find(|c| c.after.is_some()).map(|c| c.path.clone());
                 }
@@ -309,6 +320,41 @@ impl Setup {
             self.instructions_note = Some(why.into());
         }
         same
+    }
+
+    /// Closes the preview of .tool-versions when this plan names other content for the file: the
+    /// commit would be of something nobody read.
+    pub fn check_tool_versions_preview(&mut self, plan: &Plan) {
+        let Some(shown) = &self.tool_versions_preview else { return };
+        if plan.uncommitted_tool_versions.as_ref() != Some(shown) {
+            self.tool_versions_preview = None;
+            let why = ".tool-versions changed while it was shown, so the preview closed and nothing was committed. Look at it again.";
+            self.tool_versions_error = Some(why.into());
+        }
+    }
+
+    /// The preview's content as the rows of a new file.
+    pub fn tool_versions_rows(&self) -> Arc<Vec<crate::model::DiffRow>> {
+        let Some(shown) = &self.tool_versions_preview else { return Arc::default() };
+        let after = Some(shown.text.clone());
+        let file = setup::Change { path: ".tool-versions".into(), kind: "file".into(), after, ..Default::default() };
+        change_rows(&file)
+    }
+
+    /// Why the shown .tool-versions cannot be committed from here, or `None` when every line of
+    /// it is on screen as it is: a cut-off preview, or a character drawn as nothing or as
+    /// something else, would commit bytes nobody saw.
+    pub fn tool_versions_unseen(&self) -> Option<&'static str> {
+        let shown = self.tool_versions_preview.as_ref()?;
+        let lines = shown.text.split_terminator('\n').count();
+        let drawn = self.tool_versions_rows().iter().filter(|r| r.kind == crate::model::RowKind::Add).count();
+        let invisible = |c: char| matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}');
+        let hidden = |c: char| (c.is_control() && c != '\t' && c != '\n') || invisible(c);
+        match () {
+            _ if drawn != lines => Some("The preview does not show the whole file, so it is not committed from here."),
+            _ if shown.text.contains(hidden) => Some("The file has a character the preview cannot show, so it is not committed from here."),
+            _ => None,
+        }
     }
 
     /// A sign-in runs in the box, so it waits while the box's image is being built.
@@ -551,8 +597,11 @@ impl Shell {
                 }
                 staged_change = Some(change);
             }
-            "prepare" | "ready" | "shallow" | "uncommitted" | "tool-versions" | "tools-unchecked" | "tools-found" | "tools-missing" => {
-                if stage == "tool-versions" {
+            "prepare" | "ready" | "shallow" | "uncommitted" | "tool-versions" | "tool-versions-preview" | "tools-unchecked"
+            | "tools-found" | "tools-missing" => {
+                if stage.starts_with("tool-versions") {
+                    let text = "golang 1.27.5\nnodejs 26.2.0\n".to_string();
+                    plan.uncommitted_tool_versions = Some(setup::ToolVersions { text, digest: "shown".into() });
                     let why = "The box Dockerfile copies .tool-versions, and a fork starts from the last commit, \
                                which does not have the file. \
                                Commit it: git add .tool-versions && git commit -m \"Add .tool-versions\" -- .tool-versions";
@@ -604,7 +653,13 @@ impl Shell {
                 preview.read(proposed.unwrap_or_default());
                 s.instructions_preview = Some(preview);
             }
-            let prepared = ["ready", "shallow", "uncommitted", "tool-versions", "tools-unchecked", "tools-found", "tools-missing"];
+            if stage == "tool-versions-preview" {
+                s.tool_versions_preview = s.plan.as_ref().and_then(|p| p.uncommitted_tool_versions.clone());
+            }
+            let prepared = [
+                "ready", "shallow", "uncommitted", "tool-versions", "tool-versions-preview",
+                "tools-unchecked", "tools-found", "tools-missing",
+            ];
             let built = prepared.contains(&stage);
             s.built = built.then(|| s.check.as_ref().map(|c| c.prepare.clone())).flatten();
             s.staged_signed_out = matches!(stage, "first" | "stopped" | "building" | "connect");
@@ -882,6 +937,62 @@ impl Shell {
                         this.setup_replan(cx);
                     }
                     Err(why) => s.commit_error = Some(why),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Shows the project's own .tool-versions as the commit would hold it. Nothing is committed
+    /// before the person presses the preview's own commit button.
+    pub fn setup_preview_tool_versions(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.setup.as_mut() else { return };
+        s.tool_versions_preview = s.plan.as_ref().and_then(|p| p.uncommitted_tool_versions.clone());
+        s.tool_versions_error = None;
+        cx.notify();
+    }
+
+    /// Closes the preview. Nothing was committed.
+    pub fn setup_close_tool_versions(&mut self, cx: &mut Context<Self>) {
+        if let Some(s) = self.setup.as_mut() {
+            (s.tool_versions_preview, s.tool_versions_error) = (None, None);
+            cx.notify();
+        }
+    }
+
+    /// Commits the .tool-versions on screen, and only it, under the digest it was shown with. Coop
+    /// refuses when the file changed since, and then the page reads the plan again.
+    pub fn setup_commit_tool_versions(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.setup.as_mut() else { return };
+        let ready = !s.committing_tool_versions && !s.planning && s.tool_versions_unseen().is_none();
+        let Some(shown) = s.tool_versions_preview.clone().filter(|_| ready) else { return };
+        if self.mode == Mode::Demo {
+            return self.say("Simulated data. On this Mac it would run  coop init --commit <digest> --tool-versions --json", cx);
+        }
+        (s.committing_tool_versions, s.tool_versions_error) = (true, None);
+        let (dir, opened) = (s.dir.clone(), s.opened);
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_executor().spawn(async move { setup::commit_tool_versions(&dir, &shown.digest) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened) else { return };
+                s.committing_tool_versions = false;
+                match done {
+                    Ok(setup::Committed::Done(_)) => {
+                        s.tool_versions_preview = None;
+                        this.say("Committed .tool-versions as “Add .tool-versions”. A fork's box can be built now.", cx);
+                        this.setup_replan(cx);
+                    }
+                    Ok(setup::Committed::Stale) => {
+                        s.tool_versions_preview = None;
+                        let why = ".tool-versions changed since it was shown, so nothing was committed. Look at it again.";
+                        s.tool_versions_error = Some(why.into());
+                        this.setup_replan(cx);
+                    }
+                    // coop's words say what to do next and that nothing changed. The preview stays
+                    // open, so the same file can be committed once the cause is fixed.
+                    Err(why) => s.tool_versions_error = Some(why),
                 }
                 cx.notify();
             });
@@ -1418,6 +1529,33 @@ mod tests {
         // Nothing was accepted: nothing to take back.
         let mut s = previewed("<!-- coop -->\n");
         assert!(s.keep_accepted(&Plan::default()) && s.instructions_note.is_none());
+    }
+
+    #[test]
+    fn a_tool_versions_preview_closes_when_the_file_changes_under_it() {
+        let shown = setup::ToolVersions { text: "golang 1.27.5\n".into(), digest: "d1".into() };
+        let plan = |tv: Option<setup::ToolVersions>| Plan { uncommitted_tool_versions: tv, ..Plan::default() };
+        let mut s = Setup::new(plan(Some(shown.clone())), Choices::default(), 1);
+        s.tool_versions_preview = Some(shown.clone());
+        assert_eq!(s.tool_versions_rows().len(), 2, "a new file: the hunk and its one added line");
+        s.check_tool_versions_preview(&plan(Some(shown.clone())));
+        assert!(s.tool_versions_preview.is_some() && s.tool_versions_error.is_none());
+        assert_eq!(s.tool_versions_unseen(), None, "a short plain file is shown whole");
+        // A file longer than the preview draws, or with a character it cannot show, is not
+        // committed from here.
+        s.tool_versions_preview = Some(setup::ToolVersions { text: "# x\n".repeat(5000), ..shown.clone() });
+        assert!(s.tool_versions_unseen().is_some());
+        s.tool_versions_preview = Some(setup::ToolVersions { text: "golang 1.27.5\r\n".into(), ..shown.clone() });
+        assert!(s.tool_versions_unseen().is_some());
+        s.tool_versions_preview = Some(setup::ToolVersions { text: "go\u{202E}lang 1.27.5\n".into(), ..shown.clone() });
+        assert!(s.tool_versions_unseen().is_some());
+        s.tool_versions_preview = Some(shown.clone());
+        s.check_tool_versions_preview(&plan(Some(setup::ToolVersions { digest: "d2".into(), ..shown.clone() })));
+        assert!(s.tool_versions_preview.is_none() && s.tool_versions_error.is_some());
+        // Committed elsewhere, or now a link: the plan has nothing to commit, and the preview closes.
+        s.tool_versions_preview = Some(shown);
+        s.check_tool_versions_preview(&plan(None));
+        assert!(s.tool_versions_preview.is_none());
     }
 
     #[test]

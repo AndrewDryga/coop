@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Commit only .tool-versions from desktop setup.** The fork warning previews the file and commits exactly the bytes shown, as mode 100644, onto the branch HEAD names; coop refuses a .tool-versions with control characters or over 64 KiB or 500 lines.
 - **Preview AGENTS.md changes before accepting them.** In desktop setup, Preview changes shows the exact AGENTS.md diff and changes nothing; Accept the change adopts it for the next write, and a project already set up can write an accepted change.
 - **The Network page lists projects whose services need network rules.** They appear in the waiting panel with every project in view, and Review opens coop's offer to add the rules; the pill above the map is gone.
 - **Demo approval reviews show only their own project's access.** A simulated project's approval panel no longer lists ledger's API secret and SSH host.
