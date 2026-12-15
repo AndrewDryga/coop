@@ -22,7 +22,9 @@ import (
 // the command that runs its loop again.
 func RebaseOnHost(ws, name, onto, continueCmd string) (conflicts []string, err error) {
 	if dir := untrustedRebaseState(ws); dir != "" {
-		return nil, fmt.Errorf("%s: a rebase is in progress in the fork's own git dir (%s); finish or abort it by hand (%s && git status)", name, filepath.Base(dir), shellLine([]string{"cd", ws}))
+		return nil, ui.CommandFailed("Fork "+name+" has a rebase in progress",
+			"Its state ("+filepath.Base(dir)+") is in the fork's own git dir, which Coop does not run Git against. Nothing was rebased, reviewed or merged.",
+			unfinishedRebaseRows(ws, [2]string{"Then run its loop again:", continueCmd})...)
 	}
 	// Only Coop's trusted view holds this state, and only a host rebase of this kind or a merge's left
 	// it: neither can still be running while the fork's loop holds the fork.
@@ -45,7 +47,7 @@ func RebaseOnHost(ws, name, onto, continueCmd string) (conflicts []string, err e
 		}
 		return nil, ui.CommandFailed("Fork "+name+" is not on its branch "+name,
 			"It has "+on+" checked out. Coop rebases only the fork's own branch. Nothing was rebased, reviewed or merged.",
-			[2]string{"Check out its branch:", GoBackCommand(ws, "checkout", name)},
+			[2]string{"Check out its branch:", GoBackCommand(ws, "checkout", name)}, ForkGitDrivers,
 			[2]string{"Then run its loop again:", continueCmd})
 	}
 	if err := requireTrackedClean(ws, name); err != nil {
@@ -55,7 +57,7 @@ func RebaseOnHost(ws, name, onto, continueCmd string) (conflicts []string, err e
 		}
 		return nil, ui.CommandFailed("Fork "+name+" has uncommitted changes to tracked files",
 			"Coop rebases this fork on the host, and Git refuses to rebase over them. Nothing was rebased, reviewed or merged.",
-			[2]string{"Commit or discard them in the fork:", shellLine([]string{"cd", ws}) + " && git status"},
+			[2]string{"Commit or discard them in the fork:", ForkGitCommand(ws, "status")}, ForkGitDrivers,
 			[2]string{"Then run its loop again:", continueCmd})
 	}
 	_, rebaseErr := forkspace.GitOutErr(ws, "rebase", onto, name)
@@ -90,7 +92,8 @@ func HostRebaseConflictError(ws, name, branch, onto string, conflicts []string, 
 	}
 	return ui.CommandFailed("Fork "+name+"'s commits conflict with "+branch,
 		"Its box hides files Git tracks, so Git in the box cannot rebase, and no agent ran. Coop's rebase onto "+onto[:12]+" on the host stopped on conflicts in "+ui.List(named, "and")+" and was aborted: the fork is unchanged. Nothing was reviewed or merged.",
-		[2]string{"Rebase it by hand and resolve the conflicts:", shellLine([]string{"cd", ws}) + " && " + shellLine([]string{"git", "rebase", onto, name})},
+		[2]string{"Rebase it by hand and resolve the conflicts:", ForkGitCommand(ws, "rebase", onto, name)},
+		[2]string{"After resolving them, continue:", continueRebaseCommand(ws)}, ForkGitDrivers,
 		[2]string{"Then check and review it:", continueCmd},
 		[2]string{"Or discard its work:", "coop fork rm " + name + " --force"})
 }

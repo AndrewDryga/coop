@@ -1072,7 +1072,7 @@ func TestTaskCandidateMergeNamesTheWayOutOfAChangedFork(t *testing.T) {
 		}
 		return block
 	}
-	back := shellLine([]string{"git", "-C", ws, "reset", "--hard", candidate.Head})
+	back := hardenedPrefix(ws) + "reset --hard " + candidate.Head
 
 	if s := status(); s.stateCell() != "ready" {
 		t.Fatalf("reviewed fork state = %q, want ready", s.stateCell())
@@ -1106,7 +1106,7 @@ func TestTaskCandidateMergeNamesTheWayOutOfAChangedFork(t *testing.T) {
 		t.Fatalf("diverged fork: state %q, %q", s.stateCell(), s.driftLine())
 	}
 	wantRows := [][2]string{
-		{"Go back to the reviewed commit:", back},
+		{"Go back to the reviewed commit:", back}, ForkGitDrivers,
 		{"Then merge it:", "coop fork merge " + name},
 		{"Or discard its work:", "coop fork rm " + name + " --force"},
 	}
@@ -1152,8 +1152,7 @@ func TestChangedForkGoBackAdviceAbortsARebaseInProgress(t *testing.T) {
 	if !RebaseInProgress(ws) {
 		t.Fatal("no rebase in progress in the fork")
 	}
-	want := shellLine([]string{"git", "-C", ws, "rebase", "--abort"}) + " && " +
-		shellLine([]string{"git", "-C", ws, "reset", "--hard", candidate.Head})
+	want := hardenedPrefix(ws) + "rebase --abort && " + hardenedPrefix(ws) + "reset --hard " + candidate.Head
 	var block *ui.UsageError
 	if err := RefuseDivergedFork(repo, identity); !errors.As(err, &block) ||
 		!slices.Contains(block.Rows, [2]string{"Go back to the reviewed commit (the abort drops conflict resolutions not yet committed):", want}) {
@@ -1197,7 +1196,7 @@ func TestGoBackCommandQuotesAPathWithASpace(t *testing.T) {
 		t.Fatal("the rebase should stop at its failing exec")
 	}
 	cmd := GoBackCommand(ws, "reset", "--hard", back)
-	if want := "git -C '" + ws + "' rebase --abort && git -C '" + ws + "' reset --hard " + back; cmd != want {
+	if want := hardenedPrefix(ws) + "rebase --abort && " + hardenedPrefix(ws) + "reset --hard " + back; cmd != want {
 		t.Fatalf("go-back command = %q, want %q", cmd, want)
 	}
 	if label := GoBackLabel(ws, "Go back:"); !strings.Contains(label, "drops conflict resolutions not yet committed") {

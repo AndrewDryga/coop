@@ -252,7 +252,8 @@ fork's loop; with a request open, any other HEAD (`driftConflicts`, `driftRebasi
 stopped half way) is the loop's to finish, never a hand reset; without one, a HEAD that no longer
 descends is refused by merge and, up front, by a loop start (`RefuseDivergedFork`), both naming the
 ways on: reset the fork's branch to the candidate commit, or `coop fork rm <name> --force`. Every
-go-back command comes from `forkctl.GoBackCommand`, which starts with `git rebase --abort` while a
+go-back command comes from `forkctl.GoBackCommand` (hardened by `ForkGitCommand`, see
+[[trusted-git-view]]), which starts with `git rebase --abort` while a
 rebase is in progress (mid-rebase HEAD is detached, so a reset would leave the branch where it was);
 `GoBackLabel` then warns on the row that the abort drops uncommitted conflict resolutions, which no
 reflog keeps.
@@ -281,6 +282,8 @@ converts them. The field is optional at version 1, but a Coop build older than i
 that carries it (strict decoding).
 
 ## Changelog
+- 2026-12-14 — go-back commands carry GitHardening through `ForkGitCommand` (task
+  2026-12-14-stop-telling-a-person-to-run-plain-git-inside-an).
 - 2026-12-14 — a fork that tracks a path its box hides is rebased on the host, a conflict goes to
   the person (task 2026-12-14-let-a-fork-s-rebase-pass-work-in-a-project-that).
 - 2026-12-14 — the review read a rebase from the one-per-fork request file, so a later request (a

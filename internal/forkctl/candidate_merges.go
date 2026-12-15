@@ -130,6 +130,6 @@ func MergeCommitsError(ws, name, base string, merges []string, tail string) erro
 		cause = mergeCommitsCause(merges)
 	}
 	return ui.CommandFailed("Fork "+name+"'s commits include a merge commit", cause+tail,
-		[2]string{"Make its commits a straight line, then review them:", shellLine([]string{"git", "-C", ws, "rebase", base}) + " && coop fork " + name + " --loop"},
+		[2]string{"Make its commits a straight line, then review them:", ForkGitCommand(ws, "rebase", base) + " && coop fork " + name + " --loop"}, ForkGitDrivers,
 		[2]string{"Or discard its work:", "coop fork rm " + name + " --force"})
 }

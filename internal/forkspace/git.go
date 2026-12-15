@@ -53,6 +53,14 @@ var GitHardening = []string{
 	"-c", "gpg.x509.program=false",
 }
 
+// PersonGitArgs is the git command Coop prints for a person to run in dir, a repository an agent
+// writes, such as a fork: GitHardening, so the hooks, fsmonitor, pager, editor and signing programs
+// that repository's config names do not run on the host. A person's command cannot use the trusted
+// view, so the filter and merge drivers that config names still run, and the advice says so.
+func PersonGitArgs(dir string, args ...string) []string {
+	return slices.Concat([]string{"git", "-C", dir}, GitHardening, args)
+}
+
 // GitClone clones src→dst carrying GitHardening like every other repo-touching git call:
 // inert for a plain local clone, but defense in depth if the source's config was poisoned.
 func GitClone(src, dst string) error {

@@ -37,7 +37,7 @@ func RefuseShallowFork(ws, name string) error {
 	}
 	return ui.CommandFailed("Fork "+name+"'s repository is shallow", why,
 		[2]string{"Fetch the full history into your checkout, if it is shallow too:", "git fetch --unshallow"},
-		[2]string{"Then into the fork, and run the command again:", shellLine([]string{"git", "-C", ws, "fetch", "--unshallow"})},
+		[2]string{"Then into the fork, and run the command again:", ForkGitCommand(ws, "fetch", "--unshallow")},
 		[2]string{"", "If the fork is still shallow then, your checkout's origin lacks the full history too: start a new fork from a full clone."},
 		discard)
 }
@@ -179,7 +179,7 @@ func skippedCommitError(ws, name, branch, detail, tail, back string) error {
 	} else {
 		rows = append(rows,
 			[2]string{"", GoBackLabel(ws, "Or remove "+words+"'s commit with that change from its history and go back to the reviewed commit:")},
-			[2]string{"", GoBackCommand(ws, "reset", "--hard", back)})
+			[2]string{"", GoBackCommand(ws, "reset", "--hard", back)}, ForkGitDrivers)
 	}
 	rows = append(rows, [2]string{"Then merge again:", "coop fork merge " + name})
 	return ui.CommandFailed("Fork "+name+"'s reviewed commit is already in "+words+"'s history", cause, rows...)

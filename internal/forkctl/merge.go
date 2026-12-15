@@ -359,7 +359,7 @@ func (c *Control) MergeChecks(repo string) ([]MergeCheck, error) {
 	}
 	list := make([]MergeCheck, 0, len(checks))
 	for _, check := range checks {
-		list = append(list, MergeCheck{Name: check.name, Command: shellLine(check.command)})
+		list = append(list, MergeCheck{Name: check.name, Command: ui.ShellLine(check.command)})
 	}
 	return list, nil
 }
@@ -1036,7 +1036,7 @@ type rebaseFailedError struct {
 }
 
 func (e *rebaseFailedError) Error() string {
-	return fmt.Sprintf("%s: rebase onto %s failed (conflicts or signing) — fix it in the fork (%s && git rebase %s %s), then re-run", e.name, e.branch, shellLine([]string{"cd", e.ws}), e.onto, e.name)
+	return fmt.Sprintf("%s: rebase onto %s failed (conflicts or signing) — fix it in the fork (%s), then re-run. %s", e.name, e.branch, ForkGitCommand(e.ws, "rebase", e.onto, e.name), forkGitDrivers)
 }
 
 // leftoverRebaseState returns the state directory of an unfinished rebase in ws, or "". Git keeps it
@@ -1082,7 +1082,7 @@ func untrustedRebaseState(ws string) string {
 // outcomes are loud: what was found and what was done, or who owns it and how to stop them.
 func recoverInterruptedRebase(repo, ws, name string) error {
 	if dir := untrustedRebaseState(ws); dir != "" {
-		return fmt.Errorf("%s: could not abort the unfinished rebase in %s: its state (%s) is in the fork's own git dir, which coop does not run checkouts against — finish it by hand (%s && git status; git rebase --abort), then re-run the merge", name, ws, filepath.Base(dir), shellLine([]string{"cd", ws}))
+		return fmt.Errorf("%s: could not abort the unfinished rebase in %s: its state (%s) is in the fork's own git dir, which coop does not run checkouts against — finish it by hand (%s; %s), then re-run the merge. %s", name, ws, filepath.Base(dir), ForkGitCommand(ws, "status"), ForkGitCommand(ws, "rebase", "--abort"), forkGitDrivers)
 	}
 	dir := leftoverRebaseState(ws)
 	if dir == "" {
@@ -1098,7 +1098,7 @@ func recoverInterruptedRebase(repo, ws, name string) error {
 	ui.Warn("fork %s has an unfinished rebase (%s) from an interrupted land — aborting it to recover the worktree", name, filepath.Base(dir))
 	// forkspace.GitOutErr, not forkspace.GitRun: git's own stderr is the only explanation a human gets for a failed abort.
 	if _, err := forkspace.GitOutErr(ws, "rebase", "--abort"); err != nil {
-		return fmt.Errorf("%s: could not abort the unfinished rebase in %s: %w — finish it by hand (%s && git status; git rebase --abort), then re-run the merge", name, filepath.Base(dir), err, shellLine([]string{"cd", ws}))
+		return fmt.Errorf("%s: could not abort the unfinished rebase in %s: %w — finish it by hand (%s; %s), then re-run the merge. %s", name, filepath.Base(dir), err, ForkGitCommand(ws, "status"), ForkGitCommand(ws, "rebase", "--abort"), forkGitDrivers)
 	}
 	ui.Detail("aborted the unfinished rebase; %s is back on its branch", name)
 	return nil

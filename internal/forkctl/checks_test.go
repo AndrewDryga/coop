@@ -15,6 +15,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // namedChecksGate is the parent's gate in these tests: three named checks.
@@ -51,7 +52,7 @@ type checkBoxes struct {
 }
 
 func (b *checkBoxes) exit(_ string, check gateCheck, output io.Writer) (int, error) {
-	b.ran = append(b.ran, shellLine(check.command))
+	b.ran = append(b.ran, ui.ShellLine(check.command))
 	if output != nil {
 		fmt.Fprintf(output, "output of %s\n", check.name)
 	}

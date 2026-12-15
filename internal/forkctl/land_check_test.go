@@ -236,7 +236,7 @@ func TestLandStopsWhenTheBranchAlreadyHasATaskCommit(t *testing.T) {
 
 // The skipped-commit refusal's ways out fit about 100 columns: its long second way is a sentence on
 // its own row, so no label pads the commands. The go-back command is its own row with no padding,
-// the one line a long workspace path may widen.
+// the one line wider than that: it carries the flags that keep the fork's hooks off.
 func TestSkippedCommitRefusalRowsFitTheTerminal(t *testing.T) {
 	const sha = "0af777e0f091122d34f5ad653ec7cc3a478a2961"
 	for _, ws := range []string{
@@ -268,10 +268,6 @@ func TestSkippedCommitRefusalRowsFitTheTerminal(t *testing.T) {
 				t.Errorf("a way out is missing:\n%s", out)
 			}
 		}
-	}
-	// A realistic path keeps even the go-back command within about 100 columns.
-	if n := len("  " + GoBackCommand("/Users/someone/Projects/app-forks/o", "reset", "--hard", sha)); n > 100 {
-		t.Errorf("go-back command for a realistic path is %d columns", n)
 	}
 }
 

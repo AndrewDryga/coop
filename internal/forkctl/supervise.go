@@ -67,9 +67,9 @@ func workerStateFormatError(repo, name string, err error) error {
 	case errors.Is(err, forkspace.ErrNotAStateFile):
 		// sed would wait forever on a named pipe and never finish a device, and ls -l lists a
 		// folder's contents, so the inspection is ls -ld.
-		return fmt.Errorf("fork %s state: %w — Coop left it unchanged (inspect it with: %s). %s", name, err, shellLine([]string{"ls", "-ld", path}), recovery)
+		return fmt.Errorf("fork %s state: %w — Coop left it unchanged (inspect it with: %s). %s", name, err, ui.ShellLine([]string{"ls", "-ld", path}), recovery)
 	default:
-		return fmt.Errorf("fork %s state at %q is malformed (%v) — Coop left the exact file unchanged and will not infer a process identity from it (inspect it with: %s). %s", name, path, err, shellLine([]string{"sed", "-n", "1,4p", path}), recovery)
+		return fmt.Errorf("fork %s state at %q is malformed (%v) — Coop left the exact file unchanged and will not infer a process identity from it (inspect it with: %s). %s", name, path, err, ui.ShellLine([]string{"sed", "-n", "1,4p", path}), recovery)
 	}
 }
 
@@ -374,9 +374,9 @@ func forkLogError(repo, name string, err error) error {
 // removeCommand is the shell command that removes what is at path; rm refuses a folder.
 func removeCommand(path string) string {
 	if info, err := os.Lstat(path); err == nil && info.IsDir() {
-		return shellLine([]string{"rmdir", "--", path})
+		return ui.ShellLine([]string{"rmdir", "--", path})
 	}
-	return shellLine([]string{"rm", "--", path})
+	return ui.ShellLine([]string{"rm", "--", path})
 }
 
 // StreamLog prints one log to w, following it when follow, and reports whether there was one: the
@@ -722,7 +722,7 @@ func (c *Control) forkStop(args []string, continueHint bool) (int, error) {
 	}
 	c.settleForkRuns(name, forkspace.Workspace(repo, name))
 	if err := forkspace.RemoveWorkerState(repo, name); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return 1, fmt.Errorf("fork %s box is gone, but its cleanup state could not be cleared: %w — inspect it and its parent with: %s; remove any obstruction or restore parent write permission, then retry: coop fork stop %s", name, err, shellLine([]string{"ls", "-ld", forkspace.PidPath(repo, name), forkspace.StateDir(repo)}), name)
+		return 1, fmt.Errorf("fork %s box is gone, but its cleanup state could not be cleared: %w — inspect it and its parent with: %s; remove any obstruction or restore parent write permission, then retry: coop fork stop %s", name, err, ui.ShellLine([]string{"ls", "-ld", forkspace.PidPath(repo, name), forkspace.StateDir(repo)}), name)
 	}
 	_ = forkspace.RemoveWorkerContinue(repo, name)
 	if hasGeneration {

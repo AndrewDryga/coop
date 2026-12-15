@@ -52,7 +52,8 @@ func RefuseShallowHistory(repo, head, fork string) error {
 	remove := [2]string{"Or remove the fork and its work:", "coop fork rm " + fork + " --force"}
 	if slices.Contains(strings.Fields(forkspace.GitOut(repo, "remote")), "origin") {
 		ui.Failure("Could not start the loop", cause, fetch,
-			[2]string{"Then into the fork, and start it again:", `git -C "$(coop fork path ` + fork + `)" fetch --unshallow`},
+			// The fork's Git config is its agent's: the command carries forkctl.ForkGitCommand's flags.
+			[2]string{"Then into the fork, and start it again:", ui.ShellLine(forkspace.PersonGitArgs(repo, "fetch", "--unshallow"))},
 			remove)
 	} else {
 		// No origin, as in an isolated fork: nothing can fetch the rest into it.

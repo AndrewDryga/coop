@@ -2,7 +2,7 @@
 name: trusted-git-view
 description: host git runs under a coop-owned GIT_DIR view with an allowlisted config, so a repository's filter/textconv/merge drivers never execute on the host; what the view carries, what must run on the real git dir, and the recovery consequences
 subsystem: forkspace
-sources: [internal/forkspace/gitcommand.go, internal/forkspace/gitindex.go, internal/cli/init_commit.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go, internal/forkspace/independent_tree.go, internal/forkspace/gitview_headwrite_test.go]
+sources: [internal/forkspace/gitcommand.go, internal/forkspace/gitindex.go, internal/cli/init_commit.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go, internal/forkspace/independent_tree.go, internal/forkspace/gitview_headwrite_test.go, internal/forkctl/candidate_drift.go]
 updated: 2026-12-14
 ---
 
@@ -311,7 +311,20 @@ only. `forkspace.GitCommandWithIndex` (`gitindex.go`) is the one addition: `GitC
 The output says `Hooks:  not run` and `"hooks_run": false`, so nobody takes the project's checks
 as having seen the commit.
 
+**Git a person is told to run in a fork.** No Coop command runs a person's interactive Git (a
+conflict resolution, a go-back reset) through the view, so the advice cannot use it. Every such
+command comes from `forkctl.ForkGitCommand`: `git -C <fork>` plus `GitHardening`
+(`forkspace.PersonGitArgs`), and each block that prints one also prints `forkctl.ForkGitDrivers`,
+the fact that filter and merge drivers the fork's config names still run. A fetch in a fork also
+reads its remote settings (`remote.<name>.uploadpack`, `core.gitProxy`, `credential.helper`), which
+`GitHardening` does not blank. A new piece of advice that writes `git …` or `cd <fork> && git` by
+hand reopens the hole that an agent can force a conflict to get printed.
+
 ## Changelog
+- 2026-12-14 — Git advice for a person in a fork goes through `forkctl.ForkGitCommand`
+  (GitHardening); swept forkctl, cli and loop: host rebase, merge rebase failure and recovery,
+  merge-commit refusal, go-back rows, older-format fork rows, shallow-fork fetch (task
+  2026-12-14-stop-telling-a-person-to-run-plain-git-inside-an).
 - 2026-12-14 — the four direct `update-ref --no-deref HEAD` calls in sessionsvc (companion,
   submodule, review scratch, review candidate) go through the new `forkspace.GitDetachHead`, which
   `GitDetach` now uses too. None was reachable in the weak state: each folder is made for the call

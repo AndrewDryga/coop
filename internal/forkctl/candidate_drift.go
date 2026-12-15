@@ -164,7 +164,7 @@ func emptyRebaseError(ws, name string, candidate tasks.ForkCandidate, onto strin
 			cause += " " + strings.Join(problems, " ")
 		}
 		return ui.CommandFailed("Fork "+name+"'s rebase dropped its reviewed work", cause+" Nothing was reviewed."+tail,
-			[2]string{GoBackLabel(ws, "Go back to the reviewed commit:"), back},
+			[2]string{GoBackLabel(ws, "Go back to the reviewed commit:"), back}, ForkGitDrivers,
 			[2]string{"Then rebase again:", "coop fork " + name + " --loop"},
 			[2]string{"Or discard its work:", "coop fork rm " + name + " --force"})
 	}
@@ -173,7 +173,7 @@ func emptyRebaseError(ws, name string, candidate tasks.ForkCandidate, onto strin
 	return ui.CommandFailed("Fork "+name+"'s rebase left no commits",
 		"Its branch is now "+onto[:12]+" itself: the parent branch already has every change of the reviewed commits, so there is nothing to review or merge. Coop does not complete tasks without reviewed work of their own."+tail,
 		[2]string{"Discard its work and return its tasks to the queue:", "coop fork rm " + name + " --force"},
-		[2]string{GoBackLabel(ws, "Or go back to the reviewed commit:"), back})
+		[2]string{GoBackLabel(ws, "Or go back to the reviewed commit:"), back}, ForkGitDrivers)
 }
 
 // EmptyRebaseError is emptyRebaseError for the fork loop, which stops on it before any review.
@@ -206,7 +206,7 @@ func candidateDriftError(ws, name string, candidate tasks.ForkCandidate, head st
 		return ui.CommandFailed("Fork "+name+" has new commits since its final review",
 			"Coop merges only the reviewed commit, so the new commits need a review first."+tail,
 			[2]string{"Review them:", loop},
-			[2]string{GoBackLabel(ws, "Or go back to the reviewed commit:"), back}, discard)
+			[2]string{GoBackLabel(ws, "Or go back to the reviewed commit:"), back}, ForkGitDrivers, discard)
 	case driftRebased:
 		return ui.CommandFailed("Fork "+name+" is rebased but not reviewed again yet",
 			"Coop merges only reviewed commits, so the rebased branch needs its review first."+tail,
@@ -242,7 +242,7 @@ func candidateDriftError(ws, name string, candidate tasks.ForkCandidate, head st
 		"Its branch is at "+head[:12]+", which does not build on the reviewed commit "+candidate.Head[:12]+
 			", so Coop can neither merge it nor review it again."+tail+
 			" Going back keeps "+head[:12]+" in the fork's reflog.",
-		[2]string{GoBackLabel(ws, "Go back to the reviewed commit:"), back},
+		[2]string{GoBackLabel(ws, "Go back to the reviewed commit:"), back}, ForkGitDrivers,
 		[2]string{"Then merge it:", "coop fork merge " + name},
 		discard)
 }
@@ -310,13 +310,43 @@ func RebaseInProgress(ws string) bool {
 	return untrustedRebaseState(ws) != "" || leftoverRebaseState(ws) != ""
 }
 
+// ForkGitCommand is every git command Coop tells a person to run in the fork ws. The fork's hooks
+// and config are an agent's, and plain git there would run what they name on the host with the
+// person's permissions, so it carries forkspace.GitHardening. Filter and merge drivers the fork's
+// config names still run, so a block that prints one also prints ForkGitDrivers.
+func ForkGitCommand(ws string, args ...string) string {
+	return ui.ShellLine(forkspace.PersonGitArgs(ws, args...))
+}
+
+// forkGitDrivers says what ForkGitCommand's flags leave on; ForkGitDrivers is it as a row.
+const forkGitDrivers = "The -c flags turn off the fork's hooks; filter and merge drivers its Git config names still run."
+
+var ForkGitDrivers = [2]string{"", forkGitDrivers}
+
+// continueRebaseCommand stages the fork's resolved tracked files and continues its rebase.
+func continueRebaseCommand(ws string) string {
+	return ForkGitCommand(ws, "add", "-u") + " && " + ForkGitCommand(ws, "rebase", "--continue")
+}
+
+// unfinishedRebaseRows are the ways on from a rebase in progress that Coop leaves to a person, the
+// one in the fork's own git dir, and then again.
+func unfinishedRebaseRows(ws string, again [2]string) [][2]string {
+	return [][2]string{
+		{"See where it stopped:", ForkGitCommand(ws, "status")},
+		{"Finish it:", continueRebaseCommand(ws)},
+		{"Or abort it:", ForkGitCommand(ws, "rebase", "--abort")},
+		ForkGitDrivers,
+		again,
+	}
+}
+
 // GoBackCommand is the git command a person runs to put the fork's branch back on a commit, such as
 // `reset --hard <reviewed>`. In the middle of a rebase HEAD is detached, so a reset would move it and
 // not the branch, and git refuses to switch branches at all; the rebase is aborted first then.
 func GoBackCommand(ws string, move ...string) string {
-	back := shellLine(append([]string{"git", "-C", ws}, move...))
+	back := ForkGitCommand(ws, move...)
 	if RebaseInProgress(ws) {
-		back = shellLine([]string{"git", "-C", ws, "rebase", "--abort"}) + " && " + back
+		back = ForkGitCommand(ws, "rebase", "--abort") + " && " + back
 	}
 	return back
 }
@@ -343,7 +373,7 @@ func IsolatedRefusalLoopError(repo, ws, name string, rebase tasks.ForkCandidateR
 	// which may need a sign-in the fork's own account does not.
 	agent := "<agent>"
 	if target := ForkRunTarget(ws); target != "" {
-		agent = shellLine([]string{target})
+		agent = ui.ShellLine([]string{target})
 	}
 	discard := [][2]string{
 		{"Or, if you choose to discard its work, remove the fork:", "coop fork rm " + name + " --force"},

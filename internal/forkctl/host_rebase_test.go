@@ -89,10 +89,33 @@ func TestRebaseOnHostAbortsAConflictAndLeavesTheForkAsItWas(t *testing.T) {
 	}
 
 	refusal := HostRebaseConflictError(ws, "hide", "main", onto, conflicts, "coop fork hide --loop").Error()
-	for _, want := range []string{"conflict with main", "feature.txt", "no agent ran", "the fork is unchanged", "git rebase " + onto + " hide", "coop fork hide --loop", "coop fork rm hide --force"} {
+	rebase, resolved := hardenedPrefix(ws)+"rebase "+onto+" hide", hardenedPrefix(ws)+"add -u && "+hardenedPrefix(ws)+"rebase --continue"
+	for _, want := range []string{"conflict with main", "feature.txt", "no agent ran", "the fork is unchanged", rebase, resolved, forkGitDrivers, "coop fork hide --loop", "coop fork rm hide --force"} {
 		if !strings.Contains(refusal, want) {
 			t.Errorf("the conflict refusal does not say %q:\n%s", want, refusal)
 		}
+	}
+
+	// Followed as printed, the advice rebases the fork and runs none of its agent's hooks or programs.
+	marker := filepath.Join(t.TempDir(), "PWNED")
+	plantForkBooby(t, ws, marker)
+	follow := func(command string) error {
+		cmd := exec.Command("sh", "-c", command)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		return cmd.Run()
+	}
+	if follow(rebase) == nil {
+		t.Fatal("the printed rebase did not stop on the conflict")
+	}
+	writeTaskFile(t, filepath.Join(ws, "feature.txt"), "both\n")
+	if err := follow(resolved); err != nil {
+		t.Fatalf("continuing the rebase as printed: %v", err)
+	}
+	if got := CheckRebase(ws, "hide", onto); got != RebaseFinished {
+		t.Fatalf("CheckRebase after the printed rebase = %v; want finished", got)
+	}
+	if pathExists(marker) {
+		t.Fatal("following the printed advice ran a fork-controlled hook or program on the host")
 	}
 }
 
@@ -104,7 +127,7 @@ func TestRebaseOnHostLeavesAPersonsRebaseAlone(t *testing.T) {
 	if err := cmd.Run(); err == nil {
 		t.Fatal("the person's rebase did not stop on the conflict")
 	}
-	if _, err := RebaseOnHost(ws, "hide", onto, "coop fork hide --loop"); err == nil || !strings.Contains(err.Error(), "finish or abort it by hand") {
+	if _, err := RebaseOnHost(ws, "hide", onto, "coop fork hide --loop"); err == nil || !strings.Contains(err.Error(), "has a rebase in progress") {
 		t.Fatalf("RebaseOnHost over a person's rebase = %v; want a refusal", err)
 	}
 	if !RebaseInProgress(ws) {

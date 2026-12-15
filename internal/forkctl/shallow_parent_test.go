@@ -105,7 +105,7 @@ func TestOrdinaryForkOfAShallowCloneIsRefusedTruthfully(t *testing.T) {
 		msg = err.Error()
 	}
 	for _, want := range []string{"made from a shallow clone", "git fetch --unshallow",
-		shellLine([]string{"git", "-C", ws, "fetch", "--unshallow"}), "start a new fork from a full clone"} {
+		ForkGitCommand(ws, "fetch", "--unshallow"), hardenedPrefix(ws), "start a new fork from a full clone"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("refusal lacks %q", want)
 		}

@@ -56,7 +56,7 @@ func (c *Control) gateFor(repo string) ([]gateCheck, error) {
 func checksLine(checks []gateCheck) string {
 	lines := make([]string, 0, len(checks))
 	for _, check := range checks {
-		lines = append(lines, shellLine(check.command))
+		lines = append(lines, ui.ShellLine(check.command))
 	}
 	return strings.Join(lines, " && ")
 }
@@ -193,9 +193,9 @@ func (c *Control) runChecks(gateRepo, treeDir, img string, review bool, isolated
 			continue
 		}
 		if check.name == "" {
-			ui.Note("  Running: %s", shellLine(check.command))
+			ui.Note("  Running: %s", ui.ShellLine(check.command))
 		} else {
-			ui.Note("  Running %s: %s", check.name, shellLine(check.command))
+			ui.Note("  Running %s: %s", check.name, ui.ShellLine(check.command))
 		}
 		var output io.Writer
 		if c.gateOutput != nil {
@@ -281,13 +281,13 @@ func checksJSON(checks []gateCheck, results []checkResult) []checkJSON {
 		return list
 	}
 	for _, check := range checks {
-		list = append(list, checkJSON{Name: check.name, Command: shellLine(check.command), State: "not_run"})
+		list = append(list, checkJSON{Name: check.name, Command: ui.ShellLine(check.command), State: "not_run"})
 	}
 	return list
 }
 
 func (r checkResult) json() checkJSON {
-	item := checkJSON{Name: r.check.name, Command: shellLine(r.check.command), State: r.state()}
+	item := checkJSON{Name: r.check.name, Command: ui.ShellLine(r.check.command), State: r.state()}
 	if r.ran {
 		code, ms := r.exitCode, r.duration.Milliseconds()
 		item.ExitCode, item.DurationMS = &code, &ms

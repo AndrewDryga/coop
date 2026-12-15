@@ -106,7 +106,7 @@ func TestForkLoopInAnExistingShallowForkIsRefusedAndKeepsItsWork(t *testing.T) {
 	if code != 1 || err == nil {
 		t.Fatalf("fork loop in a shallow fork = (%d, %v), want a refusal with exit 1\n%s", code, err, output)
 	}
-	fetchFork := `git -C "$(coop fork path api)" fetch --unshallow`
+	fetchFork := "git -C " + shellWord(ws) + " " + strings.Join(forkspace.GitHardening, " ") + " fetch --unshallow"
 	remove := "coop fork rm api --force"
 	for _, text := range []string{
 		"Could not start the loop",

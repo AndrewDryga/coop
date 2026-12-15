@@ -216,6 +216,21 @@ func correctedCommand(args []string, option, guess string) (command string, type
 	return command, true
 }
 
+// ShellLine is args as one line a person can paste to run the same command: each argument quoted for
+// a shell. An argument with a control or invisible character has no such form. Escaped but unquoted it
+// would still hand the shell the rest, such as `$(…)`, so it shows as <value> for the person to fill in.
+func ShellLine(args []string) string {
+	words := make([]string, len(args))
+	for i, arg := range args {
+		word, ok := ShellWord(arg)
+		if !ok {
+			word = "<value>"
+		}
+		words[i] = word
+	}
+	return strings.Join(words, " ")
+}
+
 // ShellWord quotes one argument for a shell. A control character has no form a person could paste.
 func ShellWord(arg string) (string, bool) {
 	if arg != "" && strings.IndexFunc(arg, func(r rune) bool {

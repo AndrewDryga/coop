@@ -41,8 +41,8 @@ func requireForkBranch(ws, name string) error {
 	return ui.CommandFailed(
 		fmt.Sprintf("Fork %q has no branch named %s", name, name),
 		"Its folder is in an older fork format, so Coop cannot read its commits.",
-		[2]string{"Its commits:", shellLine([]string{"git", "-C", ws, "log", "--oneline", "-5"})},
-		[2]string{"Keep its work on a branch:", shellLine([]string{"git", "-C", ws, "switch", "-c", name})},
+		[2]string{"Its commits:", ForkGitCommand(ws, "log", "--oneline", "-5")},
+		[2]string{"Keep its work on a branch:", ForkGitCommand(ws, "switch", "-c", name)},
 		[2]string{"Or delete the fork:", "coop fork rm " + name},
 	)
 }

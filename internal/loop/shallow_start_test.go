@@ -6,6 +6,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // A loop in a shallow clone, which no completion could pass, is refused before any agent runs,
@@ -25,7 +26,7 @@ func TestLoopRefusesAShallowCloneBeforeAnyAgent(t *testing.T) {
 		want := []string{"This checkout is a shallow clone", "No agent ran", "git fetch --unshallow"}
 		if fork != "" {
 			want = []string{"Fork f was made from a shallow clone", "No agent ran, and the fork was not changed.", "git fetch --unshallow",
-				`git -C "$(coop fork path f)" fetch --unshallow`, "coop fork rm f --force"}
+				ui.ShellLine(forkspace.PersonGitArgs(clone, "fetch", "--unshallow")), "-c core.hooksPath=/dev/null -c core.fsmonitor= ", "coop fork rm f --force"}
 		}
 		if err == nil {
 			t.Fatalf("fork %q: a shallow clone was not refused", fork)

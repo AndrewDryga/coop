@@ -86,7 +86,7 @@ func ReadForkTarget(ws string) string {
 // else its provider; "" when the fork has none. The fork's agent can write these notes and the
 // result goes into commands a person copies, so each is checked first: a preset name by
 // plainPresetName, a target by agents.ParseTarget, a provider by agents.Valid. The caller still
-// quotes the result (shellLine).
+// quotes the result (ui.ShellLine).
 func ForkRunTarget(ws string) string {
 	if name := ReadForkPreset(ws); plainPresetName(name) {
 		return name

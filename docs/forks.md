@@ -277,6 +277,13 @@ Use only an editor, difftool or review command you trust to run on your computer
 opens the agent's own files, not a private copy, and Git or editor settings in those files may run
 code on your computer.
 
+The agent also writes the fork's Git hooks and Git config, and plain `git` in the fork runs the
+programs they name on your computer. So every Git command co:op prints for you to run in a fork
+starts with `git -C <fork> --no-replace-objects -c core.hooksPath=/dev/null -c core.fsmonitor= …`,
+the settings co:op's own Git commands use. With them, the fork's hooks, fsmonitor, pager, editor
+and signing programs don't run. Filter and merge drivers that the fork's Git config names still
+run.
+
 ### Merging an isolated fork
 
 Before the merge, your checkout must be clean and on a branch. co:op also checks the exact Git index
@@ -773,7 +780,8 @@ instead, and no agent runs. Hooks and the filter, merge and diff drivers named i
 config do not run during that rebase, and the box still cannot read the hidden file. When the rebase
 applies cleanly, the loop runs the check-only pass and the full review on the result, as after your
 own rebase. When it conflicts, co:op aborts it, leaves the fork unchanged, names the conflicting
-files and prints the `git rebase` command for you to run and resolve. Run the loop again after that.
+files and prints the `git rebase` command for you to run and resolve, and the command that continues
+it after you resolve them. Run the loop again after that.
 
 If the loop stops before the review, run `coop fork <name> --loop` again. A finished rebase goes
 straight to review. An unfinished rebase, even one stopped halfway, is redone, so never reset the
@@ -863,12 +871,9 @@ already exists and is shallow is refused the same way and stays as it was. Witho
 still creates a fork from a shallow checkout, with a warning, and refuses its merge.
 `coop fork ls` shows a reviewed ordinary fork as `changed after review`.
 
-Fetch the full history into your checkout first. For an ordinary fork, fetch it into the fork too:
-
-```bash
-git fetch --unshallow                             # your checkout
-git -C "$(coop fork path api)" fetch --unshallow  # an ordinary fork
-```
+Fetch the full history into your checkout first with `git fetch --unshallow`. For an ordinary fork,
+then run the `git -C <fork> … fetch --unshallow` command that co:op prints, which fetches it into
+the fork too.
 
 If the fork is still shallow after that, your checkout's `origin` lacks the full history too, so
 start a new fork from a full clone. An isolated fork has no `origin` to fetch from, so start a new

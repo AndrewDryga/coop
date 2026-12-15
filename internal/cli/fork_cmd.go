@@ -2225,7 +2225,7 @@ func (a *app) checkForkRebaseTree(repo, ws, name string, candidate tasks.ForkCan
 			cause = "The check pass left tracked files of " + name + " changed, which a gate that writes to files git tracks does. Coop keeps checks only of the exact, clean rebased tree, so every run ends here until the gate writes its output only to ignored paths (or the agent stops editing)."
 		}
 		return 1, ui.CommandFailed("Fork "+name+" changed during its rebase check", cause+" Nothing was reviewed or merged.",
-			[2]string{forkctl.GoBackLabel(ws, "Go back to the rebased commit:"), forkctl.GoBackCommand(ws, "checkout", "-f", "-B", name, head)},
+			[2]string{forkctl.GoBackLabel(ws, "Go back to the rebased commit:"), forkctl.GoBackCommand(ws, "checkout", "-f", "-B", name, head)}, forkctl.ForkGitDrivers,
 			[2]string{"Then check and review it:", spec.Continue},
 			[2]string{"Or discard its work:", "coop fork rm " + name + " --force"})
 	}
@@ -2285,7 +2285,7 @@ func checkForkRebase(repo, ws, name string, candidate tasks.ForkCandidate, rebas
 	if len(problems) > 0 {
 		return ui.CommandFailed("Fork "+name+"'s rebase changed which commits belong to its tasks",
 			strings.Join(problems, "\n")+"\nNothing was reviewed or merged.",
-			[2]string{forkctl.GoBackLabel(ws, "Go back to the reviewed commit:"), back},
+			[2]string{forkctl.GoBackLabel(ws, "Go back to the reviewed commit:"), back}, forkctl.ForkGitDrivers,
 			[2]string{"Then rebase again:", continueCmd}, discard)
 	}
 	return nil
