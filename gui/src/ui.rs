@@ -1957,7 +1957,7 @@ impl Shell {
 
     pub fn say(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         (self.toast_held, self.toast_copied, self.toast_confirm) = (false, false, false);
-        self.toast = Some(Toast { text: text.into(), at: now(), failed: false, fix: None, open: None });
+        self.toast = Some(Toast { text: text.into(), at: now(), failed: false, fix: None, open: None, report: None });
         cx.notify();
     }
 
@@ -1993,7 +1993,7 @@ impl Shell {
         // Keep the hint and resolve it against fresh status at render time.
         let fix = fix_for(output, dir);
         (self.toast_held, self.toast_copied, self.toast_confirm) = (false, false, false);
-        self.toast = Some(Toast { text: text.into(), at: now(), failed: true, fix, open: None });
+        self.toast = Some(Toast { text: text.into(), at: now(), failed: true, fix, open: None, report: None });
         cx.notify();
     }
 
@@ -8346,12 +8346,18 @@ impl Shell {
                 }
             }
         }
-        let skipped = (!skipped.is_empty()).then(|| format!("Skipped {}: a loop is running there.", crate::setup::list(&skipped)));
+        let skipped_names = skipped;
+        let skipped =
+            (!skipped_names.is_empty()).then(|| format!("Skipped {}: a loop is running there.", crate::setup::list_few(&skipped_names)));
         if run.is_empty() {
             if self.pulling.iter().any(|n| self.scope.has_project(n)) {
                 return;
             }
-            return self.say(skipped.unwrap_or_else(|| "No branch here follows a remote".into()), cx);
+            self.say(skipped.unwrap_or_else(|| "No branch here follows a remote".into()), cx);
+            if let Some(toast) = self.toast.as_mut() {
+                toast.report = pull_report(&[], &skipped_names);
+            }
+            return;
         }
         let names: Vec<String> = run.iter().map(|(_, _, name)| name.clone()).collect();
         self.pulling.extend(names.iter().cloned());
@@ -8394,19 +8400,30 @@ impl Shell {
                 let done: Vec<String> = pulled.iter().filter(|(_, r)| r.is_ok()).map(|((_, name), _)| name.clone()).collect();
                 let mut said: Vec<String> = Vec::new();
                 if !done.is_empty() {
-                    said.push(format!("Fetched and rebased {}.", crate::setup::list(&done)));
+                    said.push(format!("Fetched and rebased {}.", crate::setup::list_few(&done)));
                 }
-                let mut failed = None;
-                for ((dir, name), result) in &pulled {
-                    if let Err((why, all)) = result {
-                        said.push(format!("Could not rebase {name}: {}.", why.trim_end_matches('.')));
-                        failed.get_or_insert((dir.clone(), all.clone()));
-                    }
+                let failures: Vec<(String, String, String)> = pulled
+                    .iter()
+                    .filter_map(|((_, name), r)| {
+                        r.as_ref().err().map(|(why, all)| (name.clone(), why.trim_end_matches('.').to_string(), all.clone()))
+                    })
+                    .collect();
+                // Up to three failures each say why; past that the line counts them, and the copy
+                // button holds every reason and output.
+                if failures.len() <= 3 {
+                    said.extend(failures.iter().map(|(name, why, _)| format!("Could not rebase {name}: {why}.")));
+                } else {
+                    let names: Vec<String> = failures.iter().map(|(name, _, _)| name.clone()).collect();
+                    said.push(format!("Could not rebase {}.", crate::setup::list_few(&names)));
                 }
+                let failed = pulled.iter().find_map(|((dir, _), r)| r.as_ref().err().map(|(_, all)| (dir.clone(), all.clone())));
                 said.extend(skipped);
                 match failed {
                     None => this.say(said.join(" "), cx),
                     Some((dir, all)) => this.say_failed(said.join(" "), &dir, &all, cx),
+                }
+                if let Some(toast) = this.toast.as_mut() {
+                    toast.report = pull_report(&failures, &skipped_names);
                 }
             });
         })
@@ -11531,8 +11548,10 @@ impl Render for Shell {
                                     },
                                 )))
                             })
-                            .when(toast.failed, |d| {
-                                let text = toast.text.to_string();
+                            .when(toast.failed || toast.report.is_some(), |d| {
+                                let text = toast.report.clone().unwrap_or_else(|| toast.text.to_string());
+                                let what =
+                                    if toast.report.is_some() { "Copy every project's reason and output" } else { "Copy the message" };
                                 let copied = self.toast_copied;
                                 d.child(
                                     action("toast-copy")
@@ -11548,7 +11567,7 @@ impl Render for Shell {
                                             13.,
                                             if copied { theme::success() } else { theme::muted() },
                                         ))
-                                        .tooltip(tip("Copy the message"))
+                                        .tooltip(tip(what))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                                             this.toast_copied = true;
@@ -11580,6 +11599,8 @@ pub struct Toast {
     pub fix: Option<Fix>,
     /// What the command made, opened on a press.
     pub open: Option<Made>,
+    /// Everything the line leaves out, for its copy button: each project it counts instead of naming.
+    pub report: Option<String>,
 }
 
 /// The fork start a person asked for, kept while a question about it is open.
@@ -13145,6 +13166,19 @@ fn forget_unheld<K, V>(
     cache.retain(|k, _| live.contains(&of(k)) || Some(of(k)) == besides);
 }
 
+/// What Fetch and rebase's toast leaves out when it counts projects instead of naming them: each
+/// failure's reason and output, and every skipped project. None when the line names them all.
+fn pull_report(failures: &[(String, String, String)], skipped: &[String]) -> Option<String> {
+    if failures.len() <= 3 && skipped.len() <= 3 {
+        return None;
+    }
+    let mut report: Vec<String> = failures.iter().map(|(name, why, all)| format!("{name}: {why}.\n{}", all.trim_end())).collect();
+    if !skipped.is_empty() {
+        report.push(format!("Skipped, a loop is running there: {}.", skipped.join(", ")));
+    }
+    Some(report.join("\n\n"))
+}
+
 /// A container's name without coop's prefix and its long hash: "fs-controller-555af31d".
 fn short_container(name: &str) -> String {
     let name = name.strip_prefix("coop-").unwrap_or(name);
@@ -13193,6 +13227,20 @@ mod page_tests {
 
 #[cfg(test)]
 mod pull_tests {
+    /// Three failures and three skipped projects are all named on the line; past that the
+    /// report holds every one, each failure with its reason and output.
+    #[test]
+    fn the_report_holds_what_the_line_counts() {
+        let fail = |n: usize| (format!("p{n}"), "conflict".to_string(), format!("output {n}\n"));
+        let names = |n: usize| (1..=n).map(|i| format!("s{i}")).collect::<Vec<_>>();
+        assert_eq!(super::pull_report(&(1..=3).map(fail).collect::<Vec<_>>(), &names(3)), None);
+        let report = super::pull_report(&(1..=5).map(fail).collect::<Vec<_>>(), &names(5)).unwrap();
+        assert!(report.starts_with("p1: conflict.\noutput 1\n\np2"));
+        assert!(report.contains("p5: conflict.\noutput 5"));
+        assert!(report.ends_with("Skipped, a loop is running there: s1, s2, s3, s4, s5."));
+        assert!(super::pull_report(&[], &names(4)).unwrap().contains("s4"));
+    }
+
     /// A repository and its worktrees are pulled in one group, one after another; other
     /// repositories get groups of their own.
     #[test]

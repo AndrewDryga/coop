@@ -524,6 +524,15 @@ pub fn list(items: &[String]) -> String {
     }
 }
 
+/// Like `list`, for a line that could name every project: past three it counts the rest, so a
+/// toast stays a sentence.
+pub fn list_few(items: &[String]) -> String {
+    match items {
+        [a, b, c, rest @ ..] if !rest.is_empty() => format!("{a}, {b}, {c} and {} more", rest.len()),
+        _ => list(items),
+    }
+}
+
 /// An agent's name as its maker writes it.
 pub fn agent_name(agent: &str) -> String {
     match agent {
@@ -629,6 +638,14 @@ mod tests {
             json!({"path": "AGENTS.md", "available": false, "selected": false, "reason": "AGENTS.md is a link.", "text": "t"});
         let refused = parse_plan(&v).unwrap().instructions.unwrap();
         assert_eq!((refused.available, refused.reason.as_str()), (false, "AGENTS.md is a link."));
+    }
+
+    #[test]
+    fn a_short_list_names_three_and_counts_the_rest() {
+        let names = |n: usize| (1..=n).map(|i| format!("p{i}")).collect::<Vec<_>>();
+        assert_eq!(list_few(&names(3)), "p1, p2 and p3");
+        assert_eq!(list_few(&names(4)), "p1, p2, p3 and 1 more");
+        assert_eq!(list_few(&names(20)), "p1, p2, p3 and 17 more");
     }
 
     #[test]
