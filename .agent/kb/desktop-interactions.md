@@ -229,6 +229,12 @@ window's, which a grown window or a closed side panel cannot outrun.
 A card shows `CARD_LABELS` labels, each cut to a chip's width, and a "+N" chip for the rest; the
 tooltips hold the full names. Shot hook: `COOP_GUI_TASKS=labels=<n>` gives the tasks n labels,
 one of them long, and up to six on a card.
+The label filter above the board is one line: `label_row` keeps every label in order when they
+fit, else the picked ones and the most used that fit (widths worked out from the text), and a
+"+N labels" chip opens `label_menu`. A menu that lists a whole collection under a filter field
+opens with `Shell::toggle_filter_menu`, which empties and focuses the one `Shell::menu_filter`.
+The counts are `Board::counts`, made in the same pass as the board. Shot hook:
+`labels-menu=<typed>` opens that menu with the text in its filter.
 
 ## Changelog
 - 2026-12-14 — the Tasks board's cached lists and the columns built only near the view.

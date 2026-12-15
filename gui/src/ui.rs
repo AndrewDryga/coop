@@ -570,6 +570,8 @@ pub struct Shell {
     /// What narrows the list of a diff's files that the viewed count opens.
     pub file_filter: gpui::Entity<crate::input::TextInput>,
     pub task_labels: HashSet<String>,
+    /// The filter field of the open menu that lists a whole collection, such as every label.
+    pub menu_filter: gpui::Entity<crate::input::TextInput>,
     /// The one kind the Needs you page shows, or every kind.
     pub needs_kind: Option<NeedKind>,
     pub task_group: TaskGroup,
@@ -1105,6 +1107,15 @@ impl Shell {
         cx.observe(&task_search, |_, _, cx| cx.notify()).detach();
         let file_filter = cx.new(|cx| crate::input::TextInput::new("Filter files", cx).bare());
         cx.observe(&file_filter, |_, _, cx| cx.notify()).detach();
+        let menu_filter = cx.new(|cx| crate::input::TextInput::new("Filter", cx).bare());
+        cx.observe(&menu_filter, |_, _, cx| cx.notify()).detach();
+        // Escape in the filter closes its menu, and focus goes back to what opened it.
+        cx.subscribe(&menu_filter, |this: &mut Shell, _, nudge: &crate::input::Nudge, cx| {
+            if *nudge == crate::input::Nudge::Escape {
+                this.shut_run_menu(cx);
+            }
+        })
+        .detach();
         let create_inputs: Vec<_> =
             ["Task title", "The problem and why it matters", "What must be true when it is done", "How to tackle it"]
                 .into_iter()
@@ -1297,6 +1308,7 @@ impl Shell {
             timeline_anchor: Cell::new(None),
             task_search,
             file_filter,
+            menu_filter,
             task_labels: HashSet::new(),
             needs_kind: None,
             task_group: TaskGroup::State,
@@ -8751,6 +8763,19 @@ impl Shell {
     }
 
     // ---- the Tasks page: filters, creating, promoting, running ----
+
+    /// Opens or shuts a menu that lists a whole collection, with its filter field empty and focused.
+    pub fn toggle_filter_menu(&mut self, menu: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu_filter.update(cx, |i, cx| i.set_text("", cx));
+        self.toggle_run_menu(menu, "", cx);
+        if self.run_menu == Some(menu) {
+            if self.menu_return.is_none() {
+                self.menu_return = window.focused(cx);
+            }
+            let focus = self.menu_filter.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+        }
+    }
 
     pub fn toggle_task_label(&mut self, label: &str, cx: &mut Context<Self>) {
         if !self.task_labels.remove(label) {

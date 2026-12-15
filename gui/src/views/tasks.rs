@@ -1784,14 +1784,14 @@ impl BoardKey {
 /// The board's lists, filtered and sorted when what they are made from changes, not on every frame.
 pub struct Board {
     key: BoardKey,
-    /// Every task, and the ideas that stand in Todo.
-    all: Vec<At>,
-    /// Of those, the ones the search and the labels let through.
+    /// The tasks, and the ideas that stand in Todo, that the search and the labels let through.
     shown: Vec<At>,
     /// The backlog's ideas that pass, for its column.
     ideas: Vec<At>,
     /// Every label of an open task, and the ones picked, sorted.
     labels: Vec<String>,
+    /// How many open tasks carry each of `labels`.
+    counts: Vec<usize>,
     /// Each column's cards in order: one per state, per project, or per label and then "No label".
     columns: Vec<Vec<At>>,
 }
@@ -1812,11 +1812,24 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
     ideas.retain(pass);
     let shown: Vec<At> = all.iter().copied().filter(pass).collect();
     let open = |list: &[At]| -> Vec<At> { list.iter().copied().filter(|a| task(a).state != TaskState::Done).collect() };
-    let mut labels: Vec<String> = open(&all).iter().flat_map(|a| task(a).more.labels.iter().cloned()).collect();
+    // The open tasks of each label, counted in one pass.
+    let mut used: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for a in &all {
+        let t = task(a);
+        if t.state != TaskState::Done {
+            for (i, l) in t.more.labels.iter().enumerate() {
+                if !t.more.labels[..i].contains(l) {
+                    *used.entry(l.as_str()).or_default() += 1;
+                }
+            }
+        }
+    }
+    let mut labels: Vec<String> = used.keys().map(|l| l.to_string()).collect();
     // A selected label may have disappeared from the open tasks after a scope or status change.
     labels.extend(key.labels.iter().cloned());
     labels.sort();
     labels.dedup();
+    let counts = labels.iter().map(|l| used.get(l.as_str()).copied().unwrap_or(0)).collect();
     let columns = match key.group {
         TaskGroup::State => TaskState::ALL
             .iter()
@@ -1854,7 +1867,7 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
         }
         TaskGroup::Timeline => Vec::new(),
     };
-    Board { key, all, shown, ideas, labels, columns }
+    Board { key, shown, ideas, labels, counts, columns }
 }
 
 /// Whether column `ci` of `count`, on a board scrolled `left` pixels across and at most `view`
@@ -1865,6 +1878,47 @@ fn column_in_view(ci: usize, count: usize, width: f32, left: f32, view: f32) -> 
     let left = left.min((count as f32 * step - 14. - view).max(0.));
     let x = ci as f32 * step;
     x + width >= left - step && x <= left + view + step
+}
+
+/// The labels the filter shows in `room` pixels, by their place in `labels`: all of them in order
+/// when they fit, else the picked ones and then the most used, with room for the "+N labels" chip.
+fn label_row(labels: &[String], counts: &[usize], picked: impl Fn(&str) -> bool, room: f32) -> Vec<usize> {
+    let width = |text: &str, count: usize| chip_w(text, Some(count));
+    if labels.iter().zip(counts).map(|(l, n)| width(l, *n)).sum::<f32>() <= room {
+        return (0..labels.len()).collect();
+    }
+    let mut order: Vec<usize> = (0..labels.len()).collect();
+    order.sort_by_key(|&i| (!picked(&labels[i]), std::cmp::Reverse(counts[i])));
+    let mut used = chip_w("+000 labels", None);
+    order.into_iter().take_while(|&i| {
+        used += width(&labels[i], counts[i]);
+        used <= room
+    }).collect()
+}
+
+/// How wide a toggle chip with `text` and its count is drawn, with the gap after it, worked out
+/// from the text on the wide side: capitals are wider than other letters, and a letter outside
+/// ASCII, such as a CJK one, takes about two.
+fn chip_w(text: &str, count: Option<usize>) -> f32 {
+    let letters: f32 = text.chars().map(|c| if !c.is_ascii() { 14.0 } else if c.is_ascii_uppercase() { 9.0 } else { 7.5 }).sum();
+    letters + count.map_or(0.0, |n| 6.0 + n.to_string().len() as f32 * 7.5) + 30.0
+}
+
+/// Every label of the open tasks with its count, under a filter field: what a "+N labels" chip opens.
+fn label_menu(shell: &Shell, labels: &[String], counts: &[usize], cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    let typed = shell.menu_filter.read(cx).text().trim().to_lowercase();
+    let found: Vec<usize> = (0..labels.len()).filter(|&i| labels[i].to_lowercase().contains(&typed)).collect();
+    menu_card("menu-labels", 240., cx)
+        .top(relative(1.))
+        .right_0()
+        .mt(px(6.))
+        .child(search_field("menu-filter-clear", &shell.menu_filter, cx).mb(px(4.)))
+        .when(found.is_empty(), |d| d.child(menu_head("No label matches")))
+        .children(found.into_iter().map(|i| {
+            let label = labels[i].clone();
+            menu_row(("label-row", i), None, label.clone(), Some(counts[i].to_string()), shell.task_labels.contains(&label))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_task_label(&label, cx)))
+        }))
 }
 
 /// The board's lists for this frame: the ones kept, unless what they are made from changed.
@@ -1915,7 +1969,6 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     let backlog_total: usize = projects.iter().map(|p| p.backlog.len()).sum();
 
     // The toolbar: search, quick filters with what each would show, labels, grouping, backlog, new.
-    let open_tasks = || lists.all.iter().map(|a| a.of(&projects)).filter(|(_, t)| t.state != TaskState::Done);
     let labels = &lists.labels;
     let group = |cx: &mut Context<Shell>, g: TaskGroup, label: &'static str| {
         segment(label, label, shell.task_group == g, g == TaskGroup::State).on_click(cx.listener(move |this, _, _, cx| {
@@ -1944,23 +1997,46 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     };
     let [total, left_w, _] = shell.toolbar_w.get();
     // Worked out from the text, so it is the same on either line.
-    let chips_w: f32 =
-        labels.iter().map(|l| l.chars().count() as f32 * 7.0 + 38.0).sum::<f32>() + labels.len().saturating_sub(1) as f32 * 8.0;
+    let chips_w: f32 = labels.iter().zip(&lists.counts).map(|(l, n)| chip_w(l, Some(*n))).sum();
     let extra = 0.;
-    let fits = total >= 1.0 && left_w + chips_w + 190.0 + 96.0 + extra + 4.0 * 8.0 <= total;
-    let chips = div().id("task-labels").relative().flex().flex_none().max_w_full().overflow_x_scroll().items_center().gap(px(8.)).children(
-        labels.iter().map(|l| {
-            let label = l.clone();
-            toggle_chip(
-                SharedString::from(format!("label-{l}")),
-                l.clone(),
-                Some(open_tasks().filter(|(_, t)| t.more.labels.contains(l)).count()),
-                shell.task_labels.contains(l),
-                theme::cyan(),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_task_label(&label, cx)))
+    let inline = total - left_w - 190.0 - 96.0 - extra - 4.0 * 8.0;
+    let fits = total >= 1.0 && chips_w <= inline;
+    // One line at most. On a line of their own the picked labels come first, then the most used
+    // that fit, then a chip that opens every label.
+    let room = if total < 1.0 { f32::INFINITY } else if fits { inline } else { total };
+    let row = label_row(labels, &lists.counts, |l| shell.task_labels.contains(l), room);
+    let hidden = labels.len() - row.len();
+    let menu_open = shell.run_menu == Some("labels") && hidden > 0;
+    // Every label fits again, as after the window grew: the menu has no chip to hang from.
+    if shell.run_menu == Some("labels") && hidden == 0 {
+        let shell = cx.entity();
+        cx.defer(move |cx| shell.update(cx, |this, cx| this.shut_run_menu(cx)));
+    }
+    let more = toggle_chip("labels-more", format!("+{hidden} labels"), None, menu_open, theme::cyan())
+        .tooltip(tip("Every label, with a filter"))
+        .on_click(cx.listener(|this, _, window, cx| this.toggle_filter_menu("labels", window, cx)));
+    // A chip wider than the guess is cut at the row's edge, never the one that opens every label.
+    let shown = div().id("task-labels").flex().flex_shrink(1.).min_w_0().overflow_hidden().items_center().gap(px(8.)).children(
+        row.iter().map(|&i| {
+            let label = labels[i].clone();
+            let on = shell.task_labels.contains(&label);
+            toggle_chip(SharedString::from(format!("label-{label}")), label.clone(), Some(lists.counts[i]), on, theme::cyan())
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_task_label(&label, cx)))
         }),
     );
+    let chips = div()
+        .relative()
+        .flex()
+        .flex_none()
+        .max_w_full()
+        .items_center()
+        .gap(px(8.))
+        .child(shown)
+        .when(hidden > 0, |d| {
+            d.child(div().relative().flex_none().child(more).when(menu_open, |d| {
+                d.child(gpui::deferred(label_menu(shell, labels, &lists.counts, cx)).with_priority(2))
+            }))
+        });
     let mut chips_slot = Some(chips);
     let wrap_toolbar = total < left_w + 300. + extra;
     let toolbar = div()
@@ -2047,7 +2123,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                 ),
         )
         .when(!fits && !labels.is_empty(), |d| {
-            d.child(div().flex().child(chips_slot.take().unwrap().flex_wrap().flex_shrink(1.).min_w_0()))
+            d.child(div().flex().child(chips_slot.take().unwrap().flex_shrink(1.).min_w_0()))
         });
 
     // The columns: a state each, or with another grouping a project or a label each.
@@ -5800,6 +5876,39 @@ mod board_tests {
         let view: Vec<&Project> = world.iter().collect();
         assert!(!made.key.same(&key(&view, "", TaskGroup::Project)));
         assert_eq!(board(key(&view, "", TaskGroup::Project), &view).columns[7].len(), 31);
+    }
+
+    #[test]
+    fn the_label_filter_keeps_to_one_line() {
+        // 100 labels: "l00" is on one task, "l99" on 100.
+        let labels: Vec<String> = (0..100).map(|i| format!("l{i:02}")).collect();
+        let counts: Vec<usize> = (1..=100).collect();
+        let row = label_row(&labels, &counts, |l| l == "l03", 900.);
+        assert_eq!(row[..3], [3, 99, 98], "the picked label first, then the most used");
+        let width: f32 = row.iter().map(|&i| chip_w(&labels[i], Some(counts[i]))).sum();
+        assert!(width + chip_w("+000 labels", None) <= 900.0 && row.len() > 5, "{} chips and the +N chip fill one line", row.len());
+        // Capitals and CJK letters are guessed wider, so fewer of them are offered the line.
+        assert!(chip_w("UI", Some(3)) > chip_w("ui", Some(3)) && chip_w("界面", Some(3)) > chip_w("ui", Some(3)));
+        // A few labels keep their order and need no "+N labels".
+        assert_eq!(label_row(&labels[..4], &counts[..4], |_| false, 900.), vec![0, 1, 2, 3]);
+        assert_eq!(label_row(&labels, &counts, |_| false, f32::INFINITY).len(), 100);
+    }
+
+    #[test]
+    fn labels_are_counted_once_per_open_task() {
+        let p = Project {
+            name: "one".into(),
+            tasks: vec![
+                task("a", TaskState::Todo, &["ux", "ux", "api"]),
+                task("b", TaskState::Blocked, &["ux"]),
+                task("c", TaskState::Done, &["ux", "docs"]),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let made = board(key(&[&p], "", TaskGroup::State), &[&p]);
+        assert_eq!(made.labels, vec!["api".to_string(), "ux".to_string()], "a done task's label is not offered");
+        assert_eq!(made.counts, vec![1, 2]);
     }
 
     #[test]

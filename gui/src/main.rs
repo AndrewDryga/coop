@@ -1027,6 +1027,11 @@ fn main() {
                                     t.more.labels.dedup();
                                 }
                             }),
+                            // "labels-menu=<typed>": the menu of every label open, with that in its filter.
+                            ("labels-menu", typed) => {
+                                shell.toggle_filter_menu("labels", window, cx);
+                                shell.menu_filter.update(cx, |i, cx| i.set_text(typed, cx));
+                            }
                             // Two files a service of the project needs are not on this Mac.
                             ("missing", project) => shell.shared().update(|w| {
                                 let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
