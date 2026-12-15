@@ -868,6 +868,8 @@ pub struct Shell {
     pub thread_input: gpui::Entity<crate::input::TextInput>,
     /// The open conversation's change count at the last look, to follow new text and read the task again.
     thread_seen: Cell<u64>,
+    /// When the open conversation's change last read its task's files again: see `docs_due`.
+    docs_read_at: Option<std::time::Instant>,
     /// The change count the panel last drew, and whether it moves to the end on new text.
     pub thread_drawn: Cell<u64>,
     pub thread_follow: Cell<bool>,
@@ -1304,6 +1306,7 @@ impl Shell {
             investigations: Vec::new(),
             thread_input,
             thread_seen: Cell::new(0),
+            docs_read_at: None,
             thread_drawn: Cell::new(0),
             thread_follow: Cell::new(false),
             confirm_discard: false,
@@ -4708,9 +4711,18 @@ impl Shell {
         }
         let Some(thread) = self.open_thread() else { return };
         let rev = thread.rev();
-        if self.thread_seen.replace(rev) == rev || self.mode == Mode::Demo {
+        if self.thread_seen.get() == rev {
             return;
         }
+        if self.mode == Mode::Demo {
+            self.thread_seen.set(rev);
+            return;
+        }
+        if !docs_due(thread.busy(), self.docs_read_at) {
+            return;
+        }
+        self.thread_seen.set(rev);
+        self.docs_read_at = Some(std::time::Instant::now());
         let Some((project, id)) = self.task.clone() else { return };
         let path = {
             let shared = self.shared().clone();
@@ -12504,6 +12516,13 @@ fn thumbnail(path: &str) -> Option<std::path::PathBuf> {
     out.is_file().then_some(out)
 }
 
+/// Whether a change in the open conversation reads its task's files again now. Every streamed chunk
+/// is a change, so while the agent works they are read at most once a second. A change left
+/// unread is read as soon as it stops, so the panel ends on the agent's last edit.
+fn docs_due(busy: bool, read_at: Option<std::time::Instant>) -> bool {
+    !busy || read_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
+}
+
 /// Reads a real task's files. The window only displays them.
 fn read_docs(path: &str) -> TaskDocs {
     let read = |name: &str| std::fs::read_to_string(std::path::Path::new(path).join(name)).unwrap_or_default();
@@ -14427,3 +14446,22 @@ mod run_talk_tests {
     }
 }
 
+#[cfg(test)]
+mod docs_due_tests {
+    use super::docs_due;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_streaming_agent_reads_the_files_once_a_second_and_once_when_it_stops() {
+        let now = Instant::now();
+        let ago = |ms| now.checked_sub(Duration::from_millis(ms));
+        // Never read yet, or a second since: read.
+        assert!(docs_due(true, None));
+        assert!(docs_due(true, ago(1000)));
+        // A chunk 200 ms after the last read waits.
+        assert!(!docs_due(true, ago(200)));
+        // The agent stopped: its last edit is read at once.
+        assert!(docs_due(false, ago(200)));
+        assert!(docs_due(false, Some(now)));
+    }
+}

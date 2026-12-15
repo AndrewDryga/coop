@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Less disk reading while an agent answers.** The open task's files are read at most once a second while its agent streams, and once more when it stops.
 - **The Boxes page and project sidebar do less work per frame.** Matching a box to its conversation looks only at open conversations, not every task.
 - **The desktop app pairs a view's before and after screenshots however the agent named them.** In a view's folder, `after.png` is now read as that view's result, so `before.png` and `after.png` show side by side, Before first. A before named more fully than its result, such as `before-console.png` beside `after.png`, pairs with it too. Before, these showed as separate views, with the After alone and first.
 - **Long text readers stay fast.** A reader shapes its text once and paints only the lines in view, so a 10,000-line reader takes 0.08 ms per frame instead of 93 ms.
