@@ -3,7 +3,7 @@ name: init-plan-runs-on-a-mirror
 description: coop init --plan runs the real setup on a mirror of the project and reports the difference; what the mirror holds, why a recording dry run was rejected, what the digest binds, and what --apply checks afterwards
 subsystem: cli
 sources: [internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go, internal/box/network_admission.go, internal/box/derived_image.go, internal/box/filtered.go, internal/box/run.go]
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 `coop init --plan --json` shows what setup would change, for a program that shows it to a person
@@ -137,7 +137,10 @@ files the plan took 80 to 120 ms longer than before the list existed (best of 30
 longer.
 
 **`coop init --commit [<digest>]`** commits exactly those paths and runs no hook: see
-"A commit of chosen paths" in `trusted-git-view.md`. It refuses outside a repository, in a folder
+"A commit of chosen paths" in `trusted-git-view.md`. The digest is of one read of each path, and
+the commit stores those bytes (each file at most 1 MiB), so a file changed after the read is
+committed as it was digested
+(`TestInitCommitStoresTheSetupBytesShown` swaps one through the `beforeSetupStore` hook). It refuses outside a repository, in a folder
 that is not the repository's top, during a rebase, merge, cherry-pick or revert, with nothing to
 commit, with a digest that no longer matches, and when Git has no `user.name` and `user.email`.
 When the commit is made and the person's index cannot take its entries (another Git command holds
@@ -183,6 +186,8 @@ inside the project. The plan does not get that far: `planToolchains` sees the li
 and returns a notice with the lines to add to the link's target.
 
 ## Changelog
+- 2026-12-15: the setup-files commit stores the bytes the digest read (task
+  2026-12-15-commit-setup-files-from-the-bytes-coop-showed-no).
 - 2026-12-14: the desktop's Fix missing tools uses `--pin-tools`, the named build and `--check-tools`
   (task 2026-12-14-fix-missing-sandbox-tools-from-desktop-setup-and).
 - 2026-12-14: `git.tool_versions` and `coop init --commit --tool-versions` (task

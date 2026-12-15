@@ -112,6 +112,17 @@ func (a *app) setupFiles(repo, from string) ([]string, error) {
 type uncommittedSetup struct {
 	paths  []string
 	digest string
+	// reads holds what each path held when the digest was worked out, in the order of paths. The
+	// commit stores these bytes, never the path as it is by then.
+	reads []pathRead
+}
+
+// pathRead is one path in a project as one read of it found it: a regular file's bytes, or a
+// link's target, and the mode the commit records.
+type pathRead struct {
+	path string
+	mode string // 100644, 100755 or 120000
+	text []byte
 }
 
 // uncommittedSetupFiles lists the setup files that exist in repo and are untracked or differ
@@ -189,56 +200,110 @@ func uncommittedAmong(repo string, files []string) (uncommittedSetup, error) {
 	}
 	// The digest names these paths with what each holds now, so a commit made for a digest is a
 	// commit of what the person was shown.
-	out.digest, err = pathsDigest(root, out.paths)
-	return out, err
+	out.reads, err = readPaths(root, out.paths)
+	if err != nil {
+		return uncommittedSetup{}, err
+	}
+	out.digest = readsDigest(out.reads)
+	return out, nil
 }
 
-// pathsDigest names paths in root with what each holds now: a link's target, or whether a file
-// is executable and the sum of its bytes.
-func pathsDigest(root *os.Root, paths []string) (string, error) {
-	sum := sha256.New()
+// setupFileLimit is the largest setup file Coop reads. Setup writes none near it.
+const setupFileLimit = 1 << 20
+
+// readPaths reads each of paths in root once: a link's target, or a regular file's bytes and
+// whether it is executable. Anything else is refused.
+func readPaths(root *os.Root, paths []string) ([]pathRead, error) {
+	reads := make([]pathRead, 0, len(paths))
 	for _, p := range paths {
 		rel := filepath.FromSlash(p)
 		info, err := root.Lstat(rel)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			target, err := root.Readlink(rel)
 			if err != nil {
-				return "", err
+				return nil, err
 			}
-			fmt.Fprintf(sum, "link\x00%s\x00%s\x00", p, target)
+			reads = append(reads, pathRead{path: p, mode: "120000", text: []byte(target)})
 			continue
 		}
-		file, err := root.Open(rel)
+		file, info, err := openRegular(root, rel)
 		if err != nil {
-			return "", err
+			return nil, fmt.Errorf("%s %w", p, err)
 		}
-		content := sha256.New()
-		_, err = io.Copy(content, file)
+		// Read in every plan, so a file of any size a box made never fills memory.
+		text, err := io.ReadAll(io.LimitReader(file, setupFileLimit+1))
 		_ = file.Close()
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		fileDigestEntry(sum, p, info.Mode()&0o100 != 0, content.Sum(nil))
+		if len(text) > setupFileLimit {
+			return nil, fmt.Errorf("%s is larger than 1 MiB", p)
+		}
+		mode := "100644"
+		// Git records whether a file is executable, and nothing else of its mode.
+		if info.Mode()&0o100 != 0 {
+			mode = "100755"
+		}
+		reads = append(reads, pathRead{path: p, mode: mode, text: text})
 	}
-	return hex.EncodeToString(sum.Sum(nil)), nil
+	return reads, nil
 }
 
-// fileDigestEntry is a regular file's part of a pathsDigest. Git records whether a file is
-// executable, and nothing else of its mode.
-func fileDigestEntry(sum io.Writer, p string, executable bool, contentSum []byte) {
-	fmt.Fprintf(sum, "file\x00%s\x00%t\x00%x\x00", p, executable, contentSum)
+var (
+	errLinkedFile = errors.New("is a link, and Coop commits only a regular file")
+	errIrregular  = errors.New("is not a regular file")
+)
+
+// openRegular opens the regular file rel in root, refusing anything else. It is checked before the
+// open, so a device or a FIFO is never opened, and after it on what was opened: the open refuses a
+// link and does not wait on a FIFO that took the file's place in between.
+func openRegular(root *os.Root, rel string) (*os.File, os.FileInfo, error) {
+	switch info, err := root.Lstat(rel); {
+	case err != nil:
+		return nil, nil, err
+	case info.Mode()&os.ModeSymlink != 0:
+		return nil, nil, errLinkedFile
+	case !info.Mode().IsRegular():
+		return nil, nil, errIrregular
+	}
+	opened, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ELOOP) {
+		return nil, nil, errLinkedFile
+	} else if err != nil {
+		return nil, nil, err
+	}
+	info, err := opened.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = errIrregular
+	}
+	if err != nil {
+		_ = opened.Close()
+		return nil, nil, err
+	}
+	return opened, info, nil
 }
 
-// toolVersionsDigest is pathsDigest of .tool-versions alone, for content already read.
-func toolVersionsDigest(file toolVersionsRead) string {
-	content := sha256.Sum256(file.text)
+// readsDigest names each read path with what it held: a link's target, or whether a file is
+// executable and the sum of its bytes.
+func readsDigest(reads []pathRead) string {
 	sum := sha256.New()
-	// The commit records it as 100644 whatever its mode, so the digest names it so.
-	fileDigestEntry(sum, toolVersionsFile, false, content[:])
+	for _, r := range reads {
+		if r.mode == "120000" {
+			fmt.Fprintf(sum, "link\x00%s\x00%s\x00", r.path, r.text)
+			continue
+		}
+		fmt.Fprintf(sum, "file\x00%s\x00%t\x00%x\x00", r.path, r.mode == "100755", sha256.Sum256(r.text))
+	}
 	return hex.EncodeToString(sum.Sum(nil))
+}
+
+// toolVersionsRead is the project's .tool-versions as committed from text: always a plain file,
+// since the preview shows no mode.
+func toolVersionsRead(text []byte) pathRead {
+	return pathRead{path: toolVersionsFile, mode: "100644", text: text}
 }
 
 const toolVersionsFile = ".tool-versions"
@@ -326,12 +391,6 @@ type initToolVersionsJSON struct {
 	Digest string `json:"digest"`
 }
 
-// toolVersionsRead is the project's .tool-versions as one read of it found it. The text shown, the
-// digest and the commit all come from these bytes, so none of them can describe another version.
-type toolVersionsRead struct {
-	text []byte
-}
-
 // The largest .tool-versions Coop commits: small enough that every line of it is shown before the
 // commit.
 const (
@@ -355,84 +414,73 @@ func toolVersionsHiddenRune(r rune) bool {
 }
 
 // toolVersionsCommit is the project's .tool-versions as coop init --commit --tool-versions commits
-// it: that one path with the digest of the bytes read, and those bytes. The error says why the file
-// is not one to commit: the folder is not the top of a repository, the file is missing, is a link
-// or not a regular file, is larger than 64 KiB or 500 lines, is not text or has a character the
-// preview cannot show, or the last commit already has it.
-func toolVersionsCommit(repo string) (uncommittedSetup, toolVersionsRead, error) {
+// it: that one path with the digest of the bytes read, and those bytes. The text shown, the digest
+// and the commit all come from them, so none of them can describe another version. The error says
+// why the file is not one to commit: the folder is not the top of a repository, the file is
+// missing, is a link or not a regular file, is larger than 64 KiB or 500 lines, is not text or has
+// a character the preview cannot show, or the last commit already has it.
+func toolVersionsCommit(repo string) (uncommittedSetup, error) {
 	var out uncommittedSetup
-	var file toolVersionsRead
 	if !repositoryTop(repo) {
-		return out, file, errors.New("this folder is not the top folder of a Git repository")
+		return out, errors.New("this folder is not the top folder of a Git repository")
 	}
 	root, err := os.OpenRoot(repo)
 	if err != nil {
-		return out, file, err
+		return out, err
 	}
 	defer root.Close()
-	// Checked before the open too, so a device or a FIFO is never opened.
-	switch info, err := root.Lstat(toolVersionsFile); {
+	opened, _, err := openRegular(root, toolVersionsFile)
+	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return out, file, errors.New("this folder has no .tool-versions")
+		return out, errors.New("this folder has no .tool-versions")
+	case errors.Is(err, errLinkedFile), errors.Is(err, errIrregular):
+		return out, fmt.Errorf("%s %w", toolVersionsFile, err)
 	case err != nil:
-		return out, file, err
-	case info.Mode()&os.ModeSymlink != 0:
-		return out, file, errors.New(".tool-versions is a link, and Coop commits only a regular file")
-	case !info.Mode().IsRegular():
-		return out, file, errors.New(".tool-versions is not a regular file")
-	}
-	// One open that refuses a link and does not wait on a FIFO, and the checks on what it opened.
-	opened, err := root.OpenFile(toolVersionsFile, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if errors.Is(err, syscall.ELOOP) {
-		return out, file, errors.New(".tool-versions is a link, and Coop commits only a regular file")
-	} else if err != nil {
-		return out, file, err
+		return out, err
 	}
 	defer opened.Close()
-	info, err := opened.Stat()
-	switch {
-	case err != nil:
-		return out, file, err
-	case !info.Mode().IsRegular():
-		return out, file, errors.New(".tool-versions is not a regular file")
-	}
 	text, err := io.ReadAll(io.LimitReader(opened, toolVersionsLimit+1))
 	switch {
 	case err != nil:
-		return out, file, err
+		return out, err
 	case len(text) > toolVersionsLimit:
-		return out, file, errors.New(".tool-versions is larger than 64 KiB")
+		return out, errors.New(".tool-versions is larger than 64 KiB")
 	case bytes.Count(bytes.TrimSuffix(text, []byte("\n")), []byte("\n")) >= toolVersionsLineLimit:
-		return out, file, fmt.Errorf(".tool-versions has more than %d lines", toolVersionsLineLimit)
+		return out, fmt.Errorf(".tool-versions has more than %d lines", toolVersionsLineLimit)
 	case !utf8.Valid(text):
-		return out, file, errors.New(".tool-versions is not UTF-8 text")
+		return out, errors.New(".tool-versions is not UTF-8 text")
 	}
 	for n, line := range strings.Split(string(text), "\n") {
 		if strings.ContainsFunc(line, toolVersionsHiddenRune) {
-			return out, file, fmt.Errorf(".tool-versions has a control or invisible character on line %d, and Coop commits only plain text", n+1)
+			return out, fmt.Errorf(".tool-versions has a control or invisible character on line %d, and Coop commits only plain text", n+1)
 		}
 	}
 	if head := forkspace.GitOut(repo, "rev-parse", "--quiet", "--verify", "HEAD^{commit}"); head != "" {
 		entry, err := forkspace.GitOutput(repo, "ls-tree", "-z", head, "--", toolVersionsFile)
 		if err != nil {
-			return out, file, err
+			return out, err
 		}
 		if entry != "" {
-			return out, file, errors.New("the last commit already has .tool-versions")
+			return out, errors.New("the last commit already has .tool-versions")
 		}
 	}
-	file = toolVersionsRead{text: text}
-	out.paths, out.digest = []string{toolVersionsFile}, toolVersionsDigest(file)
-	return out, file, nil
+	out.paths, out.reads = []string{toolVersionsFile}, []pathRead{toolVersionsRead(text)}
+	out.digest = readsDigest(out.reads)
+	return out, nil
 }
 
 // toolVersionsToCommit is git.tool_versions for a plan that carries the notice, or nil.
 func toolVersionsToCommit(repo string) *initToolVersionsJSON {
-	setup, file, err := toolVersionsCommit(repo)
+	setup, err := toolVersionsCommit(repo)
 	if err != nil {
 		return nil
 	}
-	return &initToolVersionsJSON{Path: toolVersionsFile, Text: string(file.text), Digest: setup.digest}
+	return setup.toolVersionsJSON()
+}
+
+// toolVersionsJSON is git.tool_versions for the setup toolVersionsCommit returned.
+func (s uncommittedSetup) toolVersionsJSON() *initToolVersionsJSON {
+	return &initToolVersionsJSON{Path: toolVersionsFile, Text: string(s.reads[0].text), Digest: s.digest}
 }
 
 // gitOperationInProgress names the rebase, merge, cherry-pick or revert the repository is in the
@@ -498,14 +546,11 @@ func (a *app) initCommit(repo, digest string, asJSON, toolVersions bool) (int, e
 			"Finish or abort the "+operation+", then run coop init --commit again.", "No files were changed.")
 	}
 	var setup uncommittedSetup
-	var file *toolVersionsRead
 	var err error
 	if toolVersions {
-		var read toolVersionsRead
-		if setup, read, err = toolVersionsCommit(repo); err != nil {
+		if setup, err = toolVersionsCommit(repo); err != nil {
 			return 1, initFailed(failed, sentence(ui.SafeInline(firstLine(err))), "No files were changed.")
 		}
-		file = &read
 	} else {
 		if setup, err = a.uncommittedSetupFiles(repo); err != nil {
 			return 1, initFailed(failed, sentence(ui.SafeInline(firstLine(err))), "No files were changed.")
@@ -518,9 +563,9 @@ func (a *app) initCommit(repo, digest string, asJSON, toolVersions bool) (int, e
 	case digest != "" && digest != setup.digest:
 		if asJSON {
 			out := initCommitJSON{Version: 1, Paths: []string{}, Stale: true, Uncommitted: setup.paths, UncommittedDigest: setup.digest}
-			if file != nil {
+			if toolVersions {
 				out.Uncommitted, out.UncommittedDigest = []string{}, ""
-				out.ToolVersions = &initToolVersionsJSON{Path: toolVersionsFile, Text: string(file.text), Digest: setup.digest}
+				out.ToolVersions = setup.toolVersionsJSON()
 			}
 			if err := printInitJSON(out); err != nil {
 				return 1, err
@@ -543,7 +588,7 @@ func (a *app) initCommit(repo, digest string, asJSON, toolVersions bool) (int, e
 		question := fmt.Sprintf("\nCommit %s as “%s”? [y/N]: ", theseFiles(len(setup.paths)), message)
 		if toolVersions {
 			ui.Note("%s", ui.Bold(toolVersionsFile+" to commit"))
-			for _, line := range strings.Split(strings.TrimSuffix(string(file.text), "\n"), "\n") {
+			for _, line := range strings.Split(strings.TrimSuffix(string(setup.reads[0].text), "\n"), "\n") {
 				// The file is the project's, and a box can write it, so each line is shown escaped.
 				ui.Note("  %s", ui.SafeInline(line))
 			}
@@ -562,7 +607,7 @@ func (a *app) initCommit(repo, digest string, asJSON, toolVersions bool) (int, e
 			return 0, nil
 		}
 	}
-	id, err := commitPaths(repo, setup, message, file)
+	id, err := commitPaths(repo, setup, message, toolVersions)
 	if err != nil {
 		var refused *ui.UsageError
 		if errors.As(err, &refused) {
@@ -600,6 +645,9 @@ func commitWhat(toolVersions bool) string {
 	return "the setup files"
 }
 
+// beforeSetupStore is nil except in a test, which changes a path between the read and the store.
+var beforeSetupStore func()
+
 // commitPaths makes the commit of setup's paths with message and returns its ID. Host Git never
 // runs code from the repository, and a hook is that: .githooks is in a folder a box can write, and
 // setup itself points core.hooksPath at it. So this is not `git commit`. It is Git's plumbing under
@@ -612,13 +660,12 @@ func commitWhat(toolVersions bool) string {
 //  4. The person's index gets the entries of the paths as committed, so status shows them as
 //     committed and still shows everything else that was staged.
 //
-// file is the project's own .tool-versions, committed alone. Step 1 stores the bytes that were
-// read and shown, with no filter of .gitattributes, instead of letting Git read the file again.
-// It also refuses before step 2 when the stored blob is not what the digest names, and when the
-// person staged another version of the file, which step 4 would otherwise replace.
-func commitPaths(repo string, setup uncommittedSetup, message string, file *toolVersionsRead) (string, error) {
+// Git never reads the paths. Step 1 stores the bytes that were read for the digest, with no filter
+// of .gitattributes, and refuses before step 2 when the stored blobs are not what the digest names.
+// With toolVersions the one path is the project's own .tool-versions, and step 1 also refuses when
+// the person staged another version of the file, which step 4 would otherwise replace.
+func commitPaths(repo string, setup uncommittedSetup, message string, toolVersions bool) (string, error) {
 	ctx := context.Background()
-	toolVersions := file != nil
 	failed := setupCommitFailed
 	if toolVersions {
 		failed = toolVersionsCommitFailed
@@ -662,23 +709,23 @@ func commitPaths(repo string, setup uncommittedSetup, message string, file *tool
 			return "", err
 		}
 	}
-	if toolVersions {
+	if beforeSetupStore != nil {
+		beforeSetupStore()
+	}
+	var added strings.Builder
+	for _, r := range setup.reads {
 		store, err := forkspace.GitCommand(ctx, repo, "hash-object", "-w", "--no-filters", "--stdin")
 		if err != nil {
 			return "", err
 		}
-		store.Stdin = bytes.NewReader(file.text)
+		store.Stdin = bytes.NewReader(r.text)
 		blob, err := store.Output()
 		if err = forkspace.GitStalled(store, err); err != nil {
 			return "", fmt.Errorf("git hash-object: %w", err)
 		}
-		// Always a plain file: the preview shows no mode, so the commit records none.
-		entry := "100644 " + strings.TrimSpace(string(blob)) + "\t" + toolVersionsFile + "\x00"
-		if _, err := private(entry, "update-index", "--add", "-z", "--index-info"); err != nil {
-			return "", err
-		}
-	} else if _, err := private(strings.Join(setup.paths, "\x00")+"\x00", "update-index", "--add", "-z", "--stdin"); err != nil {
-		// update-index takes each name as a path, never as a pattern.
+		added.WriteString(r.mode + " " + strings.TrimSpace(string(blob)) + "\t" + r.path + "\x00")
+	}
+	if _, err := private(added.String(), "update-index", "--add", "-z", "--index-info"); err != nil {
 		return "", err
 	}
 	tree, err := private("", "write-tree")
@@ -690,10 +737,8 @@ func commitPaths(repo string, setup uncommittedSetup, message string, file *tool
 	if err != nil {
 		return "", err
 	}
-	if toolVersions {
-		if err := toolVersionsStillShown(repo, setup, entries); err != nil {
-			return "", err
-		}
+	if err := stillShown(repo, setup, entries, toolVersions); err != nil {
+		return "", err
 	}
 	args := []string{"-c", "user.useConfigOnly=true", "commit-tree", "-m", message}
 	if head != "" {
@@ -745,23 +790,38 @@ func commitPaths(repo string, setup uncommittedSetup, message string, file *tool
 	return id, nil
 }
 
-// toolVersionsStillShown refuses the commit of .tool-versions when the blob Coop's own index holds
-// is not what the digest names, or the person staged a version of the file other than the one the
-// commit holds. entries is Coop's own index with the file added.
-func toolVersionsStillShown(repo string, setup uncommittedSetup, entries string) error {
-	changed := initFailed(toolVersionsCommitFailed, ".tool-versions changed since it was shown.", "Show it again: coop init --plan --json", "No files were changed.")
-	added := toolVersionsEntry(entries)
-	meta, _, _ := strings.Cut(added, "\t")
-	fields := strings.Fields(meta)
-	if len(fields) != 3 || fields[0] != "100644" {
+// stillShown refuses the commit when the blobs Coop's own index holds for setup's paths are not
+// what the digest names, and with toolVersions also when the person staged a version of the file
+// other than the one the commit holds. entries is Coop's own index with the paths added.
+func stillShown(repo string, setup uncommittedSetup, entries string, toolVersions bool) error {
+	changed := initFailed(setupCommitFailed, "The setup files changed since they were shown.", "Show them again: coop init --plan --json", "No files were changed.")
+	if toolVersions {
+		changed = initFailed(toolVersionsCommitFailed, ".tool-versions changed since it was shown.", "Show it again: coop init --plan --json", "No files were changed.")
+	}
+	stored := map[string][]string{}
+	for _, entry := range strings.Split(entries, "\x00") {
+		// "<mode> <object> <stage>\t<path>"
+		if meta, p, ok := strings.Cut(entry, "\t"); ok {
+			stored[p] = strings.Fields(meta)
+		}
+	}
+	reads := make([]pathRead, 0, len(setup.paths))
+	for _, p := range setup.paths {
+		fields := stored[p]
+		if len(fields) != 3 || fields[2] != "0" {
+			return changed
+		}
+		blob, err := forkspace.GitOutput(repo, "cat-file", "blob", fields[1])
+		if err != nil {
+			return err
+		}
+		reads = append(reads, pathRead{path: p, mode: fields[0], text: []byte(blob)})
+	}
+	if readsDigest(reads) != setup.digest {
 		return changed
 	}
-	blob, err := forkspace.GitOutput(repo, "cat-file", "blob", fields[1])
-	if err != nil {
-		return err
-	}
-	if toolVersionsDigest(toolVersionsRead{text: []byte(blob)}) != setup.digest {
-		return changed
+	if !toolVersions {
+		return nil
 	}
 	if err := toolVersionsStagedAs(repo, entries); err != nil {
 		return initFailed(toolVersionsCommitFailed, "Another version of .tool-versions is staged.",

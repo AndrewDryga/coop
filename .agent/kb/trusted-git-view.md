@@ -301,7 +301,7 @@ repository config is ever read: trust still starts only at the global file.
 person's yes, and it is no exception to the view: a hook is code in a folder a box can write
 (`.githooks`, which setup itself points `core.hooksPath` at), so `git commit` is never run on the
 host. `commitPaths` (`internal/cli/init_commit.go`) uses plumbing the view already allows:
-`read-tree`, `update-index --add -z --stdin` and `write-tree` in an index file of Coop's own,
+`read-tree`, `hash-object`, `update-index --add -z --index-info` and `write-tree` in an index file of Coop's own,
 `commit-tree` with `-c user.useConfigOnly=true` (the identity the view's config and the global
 config name, refused when there is none, never signed), `update-ref HEAD <new> <old>` through
 `GitRefCommand`, then `update-index --index-info` on the person's index for the committed paths
@@ -309,14 +309,23 @@ only. `forkspace.GitCommandWithIndex` (`gitindex.go`) is the one addition: `GitC
 `GIT_INDEX_FILE` naming the caller's own index, for `read-tree`, `update-index`, `write-tree` and
 `ls-files` only. It adds no constructor: it sets one variable on the command `GitCommand` built.
 The output says `Hooks:  not run` and `"hooks_run": false`, so nobody takes the project's checks
-as having seen the commit. `coop init --commit <digest> --tool-versions` is the same commit of the
-one path `.tool-versions` ("Add .tool-versions"), except that Git never reads the file: Coop reads
-it once (an `Lstat` refuses all but a regular file, then `O_NOFOLLOW|O_NONBLOCK` through
-`os.Root`), and the shown text, the digest and the commit all come from those bytes. They go in
-with `hash-object -w --no-filters --stdin` and `update-index --index-info` as mode 100644, so no `.gitattributes` conversion (eol, ident, working-tree-encoding)
-and no second read can change them. Before `commit-tree` it checks that the stored blob has the
-digest, and that the person's index has no other version of the path (`ls-files --stage`); it
-checks the index again before step 4, which would replace a staged version without a word.
+as having seen the commit. Git never reads the paths it commits. The digest is of one read of each
+path (`readPaths`: an `Lstat`, then a link's target, or one `O_NOFOLLOW|O_NONBLOCK` open through
+`os.Root` that refuses all but a regular file, so a FIFO is refused, never waited on). Those bytes
+go in with `hash-object -w --no-filters --stdin` and `update-index --index-info` with the mode
+read (100644, 100755 or 120000), so no `.gitattributes` conversion (eol, ident,
+working-tree-encoding) and no file swapped after the read can change them. Before `commit-tree`
+it reads the stored blobs back (`cat-file blob`) and refuses unless they have the digest
+(`stillShown`). A setup file over 1 MiB is refused (`setupFileLimit`): every plan reads them.
+The plan shows the person the setup files' names only, never their content or a link's target,
+so the digest binds the bytes Coop digested, not bytes a person saw. With a `.gitattributes`
+`text`, `eol` or `ident` attribute the raw bytes are committed, so `git status` can show such a
+file modified right after the commit; that is deliberate, since the committed bytes must be the
+digested ones. `coop init --commit <digest> --tool-versions` is the same commit of the one path
+`.tool-versions` ("Add .tool-versions"), always as mode 100644, from the same single read (with a
+64 KiB limit) whose text the plan shows. It also checks that the person's index has no other
+version of the path (`ls-files --stage`), and again before step 4, which would replace a staged
+version without a word.
 `commitPaths` moves the branch `symbolic-ref -q HEAD` named at the start (`--no-deref HEAD` when
 detached), so a branch switch during the commit cannot move another branch.
 
@@ -432,6 +441,9 @@ agent can force a conflict to get printed.
   transports only for ops, op views with their own reflogs, alternates refused for ops (task
   2026-12-14-run-the-desktop-app-s-git-on-projects-without-a).
 - 2026-12-15 — the init plan names a fork folder's checkout; the desktop setup page fetches only outside a fork.
+- 2026-12-15 — the setup-files commit stores the bytes its digest read, each at most 1 MiB, with their modes, through
+  `hash-object --no-filters --stdin` and `--index-info`, and rechecks the blobs; a FIFO is refused
+  unread (task 2026-12-15-commit-setup-files-from-the-bytes-coop-showed-no).
 - 2026-12-14 — shallow-fork refusals print no fetch into the fork, only the checkout fetch and a
   new fork, by the checkout's path when run in the fork's folder; `PersonGitArgs` refuses every
   transport, which closes the partial-clone lazy fetch; the planted-transport tests run the printed

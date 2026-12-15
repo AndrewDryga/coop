@@ -208,7 +208,7 @@ func TestInitCommitToolVersionsStoresTheBytesShown(t *testing.T) {
 	text := "nodejs 26.0.0\n# $Id: kept $\n"
 	a, repo := neverCommittedProject(t, map[string]string{".tool-versions": text, ".gitattributes": "* text eol=crlf ident\n"})
 	shown := toolVersionsPlan(t, a).Git.ToolVersions
-	if shown.Text != text || shown.Digest != toolVersionsDigest(toolVersionsRead{text: []byte(shown.Text)}) {
+	if shown.Text != text || shown.Digest != readsDigest([]pathRead{toolVersionsRead([]byte(shown.Text))}) {
 		t.Fatalf("git.tool_versions = %+v, want the digest of the text it carries", shown)
 	}
 	var done initCommitJSON
