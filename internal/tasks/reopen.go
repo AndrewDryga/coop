@@ -26,6 +26,10 @@ const reopenUsage = `coop tasks reopen <task-id> "<feedback>" [--json]`
 // reopenedBy opens the log.md note a person's reopen writes (coopLogNotes).
 const reopenedBy = "Reopened with a person's feedback"
 
+// ReopenExitSeveralCommits is the exit code of a reopen refused because several commits carry the
+// task's trailer, so a program can offer a new task for the fix without reading the message.
+const ReopenExitSeveralCommits = 3
+
 type reopenRequest struct {
 	id, feedback string
 	json         bool
@@ -86,6 +90,9 @@ func tasksFolderReopen(project, root string, args []string) (int, error) {
 	if err != nil {
 		var refusal *ui.UsageError
 		if errors.As(err, &refusal) {
+			if refusal.ExitCode == ReopenExitSeveralCommits {
+				return ReopenExitSeveralCommits, err
+			}
 			return 1, err
 		}
 		return -1, err
@@ -155,8 +162,11 @@ func ReopenTask(project, root string, t Item, feedback string, now time.Time) (T
 		bound = bindings[t.ID]
 	}
 	if len(bound) > 1 {
-		return TaskReopen{}, refuse(extraBindings(repo, t.ID, bound).facts("Task")+".\nA loop binds one commit per task, so it could not finish this task again.",
+		refusal := ui.CommandFailed("Could not reopen "+id,
+			extraBindings(repo, t.ID, bound).facts("Task")+".\nA loop binds one commit per task, so it could not finish this task again.",
 			[2]string{"Add a task for the fix instead:", `coop tasks add "<title>"`})
+		refusal.ExitCode = ReopenExitSeveralCommits
+		return TaskReopen{}, refusal
 	}
 	var reopen *AuditReopenRecord
 	var pending *PendingReviewRecord

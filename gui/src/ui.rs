@@ -868,6 +868,8 @@ pub struct Shell {
     pub asks: HashMap<(usize, usize, usize), Vec<bool>>,
     /// The offers of an agent the person has pressed.
     pub offers_taken: std::collections::HashSet<(usize, usize, usize)>,
+    /// The follow-up tasks offered in place of reopens coop refused, by the reopen offer.
+    pub followups: HashMap<(usize, usize, usize), FollowUp>,
     /// The conversation and message of each offered answer that was pressed.
     pub answers_taken: Vec<(usize, usize)>,
     /// What a reply can name and open, by project folder: each task's id and each fork's name. Kept
@@ -1306,6 +1308,7 @@ impl Shell {
             at_work: RefCell::new(Vec::new()),
             asks: HashMap::new(),
             offers_taken: std::collections::HashSet::new(),
+            followups: HashMap::new(),
             answers_taken: Vec::new(),
             names: RefCell::new((u64::MAX, HashMap::new())),
             offer_facts: RefCell::new(OfferFacts::default()),
@@ -6735,6 +6738,13 @@ impl Shell {
                 };
                 self.show_screens(pick, cx);
             }
+            "reopen" if self.mode != Mode::Demo => {
+                let (project, name) = self.offer_about(&project, about);
+                match name.split_once(' ') {
+                    Some((what, feedback)) => self.reopen_offer(key, &project, what, feedback.trim(), cx),
+                    None => _ = self.offers_taken.remove(&key),
+                }
+            }
             "queue" | "stop-queue" | "approve" | "review" | "merge" | "stop" | "decide" | "stop-box" | "push" | "group" | "reopen" | "rework" => {
                 if !self.take_wide_offer(&project, kind, about, cx) {
                     self.offers_taken.remove(&key);
@@ -6748,6 +6758,134 @@ impl Shell {
                 cx,
             ),
             _ => {}
+        }
+        cx.notify();
+    }
+
+    /// Reopens a finished task from an agent's offer. When coop refuses because several commits
+    /// carry the task's trailer, the offer becomes a follow-up task the person can create. Any
+    /// other failure says why and leaves the offer to press again.
+    fn reopen_offer(&mut self, key: (usize, usize, usize), project: &str, what: &str, feedback: &str, cx: &mut Context<Self>) {
+        let Some(dir) = self.project_path(project) else {
+            self.offers_taken.remove(&key);
+            return self.warn("That project's folder is not here any more.", cx);
+        };
+        let (title, queue, path) = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            let task = world.project(project).and_then(|p| p.find_task(what));
+            task.map_or((what.to_string(), String::new(), String::new()), |t| (t.title.clone(), t.more.queue.clone(), t.path.clone()))
+        };
+        let followup = FollowUp {
+            project: project.to_string(),
+            dir: dir.clone(),
+            closed: what.to_string(),
+            title,
+            queue,
+            path,
+            feedback: feedback.to_string(),
+            state: FollowUpState::Offered,
+        };
+        self.followups.remove(&key);
+        // The id and the feedback are one argument each. No shell reads them.
+        let mut argv = task_command("reopen", what);
+        argv.insert(4, task_text_arg(feedback));
+        argv.push("--json".into());
+        self.say(format!("Running  {}", shell_line(&argv)), cx);
+        let shared = self.live.clone();
+        cx.spawn(async move |this, cx| {
+            let at = dir.clone();
+            let result = cx.background_executor().spawn(async move { run_coop(&argv, &dir).ok() }).await;
+            shared.poke.store(true, Ordering::Relaxed);
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Some(out) if out.status.success() => this.say("Reopened. The task is back in Todo with the feedback.", cx),
+                    // coop's own refusal for this case, by its exit code: the feedback goes to a new task.
+                    Some(out) if out.status.code() == Some(REOPEN_SEVERAL_COMMITS) => {
+                        this.offers_taken.remove(&key);
+                        this.followups.insert(key, followup);
+                        this.say("Coop cannot reopen this task. A follow-up task can carry your feedback.", cx);
+                    }
+                    Some(out) => {
+                        this.offers_taken.remove(&key);
+                        let said = command_failure(&out.stdout, &out.stderr)
+                            .map(|l| plain_line(&l))
+                            .unwrap_or_else(|| "The command failed and printed nothing.".into());
+                        let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+                        this.say_failed(said, &at, &all, cx);
+                    }
+                    None => {
+                        this.offers_taken.remove(&key);
+                        this.say_failed("Could not run coop.", &at, "", cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Files the follow-up task a refused reopen offered, once: a second press while it is being
+    /// filed, or after, does nothing. A failure says why and offers it again.
+    pub fn create_followup(&mut self, key: (usize, usize, usize), cx: &mut Context<Self>) {
+        let Some(f) = self.followups.get_mut(&key).and_then(|f| f.start().then(|| f.clone())) else { return };
+        let done = format!("Added a follow-up task with your feedback to {}'s queue", f.project);
+        if self.mode == Mode::Demo {
+            let argv = followup_task(&f.closed, &f.title, &f.queue, &f.feedback, "");
+            let mut id = String::new();
+            self.demo.update(|w| id = demo::add_task(w, &f.project, &argv));
+            if let Some(entry) = self.followups.get_mut(&key) {
+                entry.finish(Some(id.clone()));
+            }
+            return self.say_made(done, Made::Task { project: f.project, id }, cx);
+        }
+        let shared = self.live.clone();
+        let (dir, at) = (f.dir.clone(), f.dir.clone());
+        let (closed, title, queue) = (f.closed.clone(), f.title.clone(), f.queue.clone());
+        let (path, feedback) = (f.path.clone(), f.feedback.clone());
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    // The finished task's acceptance criteria travel with the feedback.
+                    let task_md = finished_task_md(&dir, &path).unwrap_or_default();
+                    let mut argv = followup_task(&closed, &title, &queue, &feedback, &task_md);
+                    argv.push("--json".into());
+                    run_coop(&argv, &dir).ok()
+                })
+                .await;
+            shared.poke.store(true, Ordering::Relaxed);
+            let _ = this.update(cx, |this, cx| {
+                // --json prints the new task's id. A task filed without one still counts as filed.
+                let made = result.as_ref().filter(|out| out.status.success()).map(|out| {
+                    let v = serde_json::from_slice::<serde_json::Value>(&out.stdout).ok();
+                    v.and_then(|v| v.get("id").and_then(|id| id.as_str()).map(String::from)).unwrap_or_default()
+                });
+                if let Some(entry) = this.followups.get_mut(&key) {
+                    entry.finish(made.clone());
+                }
+                match (made, result) {
+                    (Some(id), _) if id.is_empty() => this.say(done, cx),
+                    (Some(id), _) => this.say_made(done, Made::Task { project: f.project, id }, cx),
+                    (None, Some(out)) => {
+                        let said = command_failure(&out.stdout, &out.stderr)
+                            .map(|l| plain_line(&l))
+                            .unwrap_or_else(|| "Coop did not add the task.".into());
+                        let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+                        this.say_failed(said, &at, &all, cx);
+                    }
+                    (None, None) => this.say_failed("Could not run coop.", &at, "", cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Puts a follow-up task away unfiled. The feedback stays in the agent's message, and its
+    /// Reopen button can be pressed again.
+    pub fn cancel_followup(&mut self, key: (usize, usize, usize), cx: &mut Context<Self>) {
+        if self.followups.get(&key).is_some_and(|f| f.state == FollowUpState::Offered) {
+            self.followups.remove(&key);
         }
         cx.notify();
     }
@@ -8245,12 +8383,10 @@ impl Shell {
         self.sending = true;
         let shared = self.live.clone();
         // The fork's name and the feedback are one argument each. No shell reads them.
-        let argv = vec!["fork".to_string(), "rework".into(), task_text_arg(&name), task_text_arg(&feedback), "--json".into()];
+        let argv = ["coop", "fork", "rework"].map(String::from);
+        let argv: Vec<String> = argv.into_iter().chain([task_text_arg(&name), task_text_arg(&feedback), "--json".into()]).collect();
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { std::process::Command::new(live::find("coop")).args(&argv).current_dir(dir).env("PATH", live::child_path()).env("NO_COLOR", "1").stdin(std::process::Stdio::null()).output() })
-                .await;
+            let result = cx.background_executor().spawn(async move { run_coop(&argv, &dir) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.sending = false;
                 match result {
@@ -8537,14 +8673,8 @@ impl Shell {
                         .background_executor()
                         .spawn(async move {
                             // Each comment is its own argument. No shell reads them.
-                            std::process::Command::new(live::find("coop"))
-                                .args(&argv[1..])
-                                .arg("--json")
-                                .current_dir(dir)
-                                .env("PATH", live::child_path())
-                                .env("NO_COLOR", "1")
-                                .stdin(std::process::Stdio::null())
-                                .output()
+                            let argv: Vec<String> = argv.into_iter().chain(["--json".to_string()]).collect();
+                            run_coop(&argv, &dir)
                         })
                         .await;
                     let _ = this.update(cx, |this, cx| {
@@ -8563,6 +8693,13 @@ impl Shell {
                                     Some(id) => this.say_made(done, Made::Task { project, id }, cx),
                                     None => this.say(done, cx),
                                 }
+                            }
+                            // coop's own refusal for this case, by its exit code: the comments stay, to
+                            // send as a new task.
+                            Ok(out) if reopened.is_some() && out.status.code() == Some(REOPEN_SEVERAL_COMMITS) => {
+                                this.review_as_new = true;
+                                let why = "Coop cannot reopen this task: more than one commit closed it. Send the comments as a new task.";
+                                this.warn(why, cx);
                             }
                             Ok(out) => {
                                 let said = String::from_utf8_lossy(if out.stderr.is_empty() { &out.stdout } else { &out.stderr })
@@ -12597,6 +12734,24 @@ fn action_project<'a>(world: &'a World, origin: &str, dir: &str) -> Option<&'a P
         return None;
     }
     world.projects.iter().find(|p| p.path == origin && (dir == origin || p.forks.iter().any(|f| f.path == dir)))
+}
+
+/// Runs `coop` with `argv`'s arguments in `dir`, and what it printed and its exit status.
+fn run_coop(argv: &[String], dir: &str) -> std::io::Result<std::process::Output> {
+    std::process::Command::new(live::find("coop"))
+        .args(&argv[1..])
+        .current_dir(dir)
+        .env("PATH", live::child_path())
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+}
+
+/// The task.md of a task folder inside the project at `dir`: `path` names the folder or its task.md.
+fn finished_task_md(dir: &str, path: &str) -> Option<String> {
+    let path = std::path::Path::new(path);
+    let file = if path.ends_with("task.md") { path.to_path_buf() } else { path.join("task.md") };
+    crate::files::available(dir, &file).then(|| std::fs::read_to_string(file).ok()).flatten()
 }
 
 fn fix_for(output: &str, origin: &str) -> Option<Fix> {

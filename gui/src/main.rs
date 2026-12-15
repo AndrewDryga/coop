@@ -1046,6 +1046,41 @@ fn main() {
                                             named.join(" ")
                                         )));
                                     }
+                                    // "agent=reopen": a Reopen offer coop refused, with its follow-up task;
+                                    // "agent=reopen-made": that task filed.
+                                    if how.starts_with("reopen") {
+                                        let done = {
+                                            let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                                            let p = world.project("atlas-api");
+                                            let done = p.and_then(|p| p.tasks.iter().find(|t| t.state == model::TaskState::Done));
+                                            done.map(|t| (t.id.clone(), t.title.clone(), t.path.clone()))
+                                        };
+                                        if let Some((id, title, path)) = done {
+                                            let feedback =
+                                                "Add a native Fix missing tools button that installs what the check found missing.";
+                                            t.push(acp::Item::You("The tools check should fix what it finds".into()));
+                                            t.push(acp::Item::Agent(format!(
+                                                "I can send that back to the task that added the check.\n\n\
+                                                 ```actions\nreopen {id} {feedback}\n```"
+                                            )));
+                                            let state = if how == "reopen-made" {
+                                                model::FollowUpState::Made(id.clone())
+                                            } else {
+                                                model::FollowUpState::Offered
+                                            };
+                                            let followup = model::FollowUp {
+                                                project: "atlas-api".into(),
+                                                dir: "~/Projects/atlas-api".into(),
+                                                closed: id,
+                                                title,
+                                                queue: String::new(),
+                                                path,
+                                                feedback: feedback.into(),
+                                                state,
+                                            };
+                                            shell.followups.insert((t.key(), t.items().len() - 1, 1000), followup);
+                                        }
+                                    }
                                     // "agent=long": a conversation longer than the drawer, and a file in the message.
                                     if how == "long" {
                                         for n in 1..=4 {
@@ -3888,6 +3923,38 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             && released.as_ref().is_some_and(|l| l.len() == 2 && l[0].starts_with("v2.3.0 · ") && l[1].starts_with("v2.2.1 · ")),
     );
     if released.is_none() { println!("      at {label:?}"); }
+    // A reopen coop refused offers a follow-up task: Cancel puts it away, and two presses file one task.
+    let followup = window.update(cx, |shell, _, cx| {
+        let key = (usize::MAX, 0, 0);
+        let offered = model::FollowUp {
+            project: "atlas-api".into(),
+            dir: String::new(),
+            closed: "2026-01-01-gone".into(),
+            title: "Check project tools".into(),
+            queue: String::new(),
+            path: String::new(),
+            feedback: "Add a Fix missing tools button.".into(),
+            state: model::FollowUpState::Offered,
+        };
+        let count = |shell: &Shell| shell.demo.world.lock().map(|w| w.project("atlas-api").map_or(0, |p| p.tasks.len())).unwrap_or(0);
+        shell.followups.insert(key, offered.clone());
+        shell.cancel_followup(key, cx);
+        let cancelled = !shell.followups.contains_key(&key);
+        shell.followups.insert(key, offered);
+        let before = count(shell);
+        shell.create_followup(key, cx);
+        shell.create_followup(key, cx);
+        let made = matches!(shell.followups.get(&key).map(|f| &f.state), Some(model::FollowUpState::Made(id)) if !id.is_empty());
+        // A filed one is not put away by Cancel.
+        shell.cancel_followup(key, cx);
+        let kept = shell.followups.remove(&key).is_some();
+        shell.toast = None;
+        (cancelled, made && kept, count(shell) - before)
+    });
+    check(
+        "a refused reopen's follow-up task is put away by Cancel, and two presses file it once",
+        followup.is_ok_and(|(cancelled, made, added)| cancelled && made && added == 1),
+    );
     check(
         "a click on a merged release label shows the tasks of its newest tag",
         picked == Some(model::ReleasePick::Tag("atlas-api".into(), "v2.3.0".into())),

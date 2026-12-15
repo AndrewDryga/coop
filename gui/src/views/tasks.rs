@@ -1216,6 +1216,36 @@ fn passes(search: &str, labels: &[String], shipped: Option<&std::collections::Ha
     true
 }
 
+/// Under a Reopen coop refused because several commits carry the task's trailer: why, and a new
+/// task that carries the feedback instead, filed only on a press.
+fn followup_card(key: (usize, usize, usize), f: &FollowUp, uid: usize, cx: &mut Context<Shell>) -> Div {
+    let creating = f.state == FollowUpState::Creating;
+    let create = if creating {
+        busy_button(("followup-busy", uid), "Creating the task")
+    } else {
+        button(("followup-create", uid), "Create follow-up task", true)
+            .tooltip(tip("Adds a task to the same queue with your whole feedback. It names the finished task, which stays as it is."))
+            .on_click(cx.listener(move |this, _, _, cx| this.create_followup(key, cx)))
+    };
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(notice(
+            Tone::Warn,
+            format!("Coop cannot reopen \u{201c}{}\u{201d}", short(&f.title, 80)),
+            "More than one commit carries its Coop-Task trailer, so a loop could not finish it again. \
+             A follow-up task can carry your feedback.",
+        ))
+        .child(div().flex().gap(px(8.)).child(create).when(!creating, |d| {
+            d.child(
+                button(("followup-cancel", uid), "Cancel", false)
+                    .on_click(cx.listener(move |this, _, _, cx| this.cancel_followup(key, cx))),
+            )
+        }))
+}
+
 /// The color of the mark on an opened screenshot.
 fn opened_color() -> gpui::Hsla {
     theme::amber()
@@ -5680,7 +5710,14 @@ pub fn rich_view(
                     let offer_key = (key.0, key.1, part + k);
                     let taken = shell.offers_taken.contains(&offer_key);
                     // What it names, by its title, and why it cannot be pressed when that is not there.
-                    let look = shell.offer_look(key.0, dir, kind, about, taken);
+                    let mut look = shell.offer_look(key.0, dir, kind, about, taken);
+                    // A reopen coop refused offers a follow-up task under it, and once that is filed
+                    // the button opens it.
+                    let followup = shell.followups.get(&offer_key);
+                    if let Some(FollowUp { project, state: FollowUpState::Made(id), .. }) = followup {
+                        let press = if id.is_empty() { OfferPress::None } else { OfferPress::OpenTask(project.clone(), id.clone()) };
+                        look.now = Some(("Filed a follow-up task with your feedback".into(), press, "Opens the task."));
+                    }
                     let (about_s, of) = (&look.shown, look.other.as_deref());
                     // A decision takes one answer: once one was pressed, the others offered up to
                     // then are closed. Offers in a later message are for a later decision.
@@ -5733,7 +5770,9 @@ pub fn rich_view(
                     let wraps = matches!(kind.as_str(), "answer" | "decide" | "group" | "reopen" | "rework");
                     // One that only opens a page is outlined quietly: amber is for what acts at once.
                     let opens = matches!(kind.as_str(), "review" | "merge" | "approve" | "push" | "screens");
-                    let missing = look.why_not.clone().filter(|_| !taken && !closed);
+                    let held = followup.is_some_and(|f| !matches!(f.state, FollowUpState::Made(_)));
+                    let refused = held.then(|| "Coop cannot reopen this task. Create the follow-up task below, or cancel it.".to_string());
+                    let missing = look.why_not.clone().or(refused).filter(|_| !taken && !closed);
                     let live = !taken && !closed && missing.is_none();
                     let glyph = match kind.as_str() {
                         "run" | "queue" | "group" => "play",
@@ -5830,6 +5869,9 @@ pub fn rich_view(
                         None => button,
                     };
                     row = if wraps { row.child(div().w_full().flex().child(button)) } else { row.child(button) };
+                    if held && let Some(f) = followup {
+                        row = row.child(followup_card(offer_key, f, uid + k, cx));
+                    }
                 }
                 row
             }

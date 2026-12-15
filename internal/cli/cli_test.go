@@ -17,6 +17,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/tasks"
+	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -875,5 +876,41 @@ func TestJSONErrorIsPrintedForAJSONCommand(t *testing.T) {
 	}
 	if out = captureStdout(t, func() { reportExit(1, written) }); out != "" {
 		t.Fatalf("a command that wrote its JSON got a second document: %q", out)
+	}
+}
+
+// The desktop app tells the several-commits refusal of coop tasks reopen from every other one by
+// its exit code, which --json also writes into the error document.
+func TestReopenJSONErrorCarriesTheSeveralCommitsExitCode(t *testing.T) {
+	t.Setenv("COOP_NO_UPDATE_CHECK", "1")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	conf := filepath.Join(t.TempDir(), "coop.conf")
+	if err := os.WriteFile(conf, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("COOP_CONF", conf)
+	pinGitConfig(t)
+	repo, git := gitrepo.New(t)
+	git("commit", "--allow-empty", "-qm", "base")
+	t.Chdir(repo)
+	t.Cleanup(func() { jsonErrors = false })
+	if code := Main([]string{"tasks", "add", "Fix login retries", "--json"}); code != 0 {
+		t.Fatalf("tasks add = %d", code)
+	}
+	added, _ := filepath.Glob(filepath.Join(repo, tasks.TasksRoot, tasks.StateTodo, "*-fix-login-retries"))
+	if len(added) != 1 {
+		t.Fatalf("added %v", added)
+	}
+	id := filepath.Base(added[0])
+	if err := os.Rename(added[0], filepath.Join(repo, tasks.TasksRoot, tasks.StateDone, id)); err != nil {
+		t.Fatal(err)
+	}
+	git("commit", "--allow-empty", "-qm", "One\n\nCoop-Task: "+id)
+	git("commit", "--allow-empty", "-qm", "Two\n\nCoop-Task: "+id)
+	var code int
+	out := captureStdout(t, func() { code = Main([]string{"tasks", "reopen", id, "fix", "--json"}) })
+	if code != tasks.ReopenExitSeveralCommits || !strings.Contains(out, `"exit_code":3`) {
+		t.Fatalf("reopen = %d, stdout %q", code, out)
 	}
 }

@@ -153,6 +153,10 @@ func TestReopenRefusals(t *testing.T) {
 	} else if current, _ := mustCurrentTask(t, root, "twice"); current.State != StateDone {
 		t.Fatalf("refused task moved to %s", current.State)
 	}
+	// The command says which refusal it is by its exit code, so a program can offer a new task.
+	if code, err := CmdTasksFolder(repo, root, []string{"reopen", "twice", "fix", "--json"}); code != ReopenExitSeveralCommits || err == nil {
+		t.Fatalf("reopen command of a task with two commits: code %d, %v", code, err)
+	}
 	if rounds, _ := TaskFeedback(root, "twice"); len(rounds) != 0 {
 		t.Fatalf("a refusal saved feedback: %#v", rounds)
 	}
@@ -164,6 +168,10 @@ func TestReopenRefusals(t *testing.T) {
 		}
 		if state == StateBlocked && !strings.Contains(err.Error(), "coop tasks unblock") {
 			t.Errorf("blocked refusal does not name unblock: %v", err)
+		}
+		// Every other refusal keeps exit code 1.
+		if code, err := CmdTasksFolder(repo, root, []string{"reopen", "in-" + state, "fix"}); code != 1 || err == nil {
+			t.Errorf("reopen command of a %s task: code %d, %v", state, code, err)
 		}
 	}
 	for name, args := range map[string][]string{

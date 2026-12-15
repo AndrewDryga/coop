@@ -981,7 +981,13 @@ OPTIONS
 
 EXAMPLES
   coop tasks reopen login-retries &#34;Stop retrying after a 401.&#34;
-  coop tasks reopen login-retries &#34;$(cat review.md)&#34; --json</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-resume-end-a-tasks-wait-for-a-host-session"><h2>coop tasks resume: end a task&#39;s wait for a host session</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks resume: end a task&#39;s wait for a host session code example" tabindex="0"><code>Usage: coop tasks resume &lt;id&gt; [--tasks &lt;path&gt;]... [--json]
+  coop tasks reopen login-retries &#34;$(cat review.md)&#34; --json
+
+EXIT STATUS
+  0  the task is back in todo
+  1  Coop refused it, or could not read the queue or move the task
+  2  invalid arguments, or the ID matches no task or several
+  3  the task has more than one commit</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-resume-end-a-tasks-wait-for-a-host-session"><h2>coop tasks resume: end a task&#39;s wait for a host session</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks resume: end a task&#39;s wait for a host session code example" tabindex="0"><code>Usage: coop tasks resume &lt;id&gt; [--tasks &lt;path&gt;]... [--json]
 
 OPTIONS
   --json  print the task&#39;s ID and each task.md Coop changed as JSON

@@ -1368,7 +1368,13 @@ OPTIONS
 
 EXAMPLES
   coop tasks reopen login-retries "Stop retrying after a 401."
-  coop tasks reopen login-retries "$(cat review.md)" --json`,
+  coop tasks reopen login-retries "$(cat review.md)" --json
+
+EXIT STATUS
+  0  the task is back in todo
+  1  Coop refused it, or could not read the queue or move the task
+  2  invalid arguments, or the ID matches no task or several
+  3  the task has more than one commit`,
 
 	"tasks resume": `coop tasks resume: end a task's wait for a host session
 

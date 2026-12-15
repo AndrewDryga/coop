@@ -1985,6 +1985,106 @@ pub fn correction_task(sha: &str, subject: &str, closed: &str, comments: &[Comme
     argv
 }
 
+/// The exit code of `coop tasks reopen` when several commits carry the task's trailer, so a loop
+/// could not finish it again: a new task carries the feedback instead.
+pub const REOPEN_SEVERAL_COMMITS: i32 = 3;
+
+/// A paragraph of a task file by its bold key ("**Acceptance criteria:** …"), up to the next
+/// blank line or key, or empty.
+pub fn task_paragraph(text: &str, key: &str) -> String {
+    let head = format!("**{key}:**");
+    let mut lines = text.lines().skip_while(|l| !l.trim_start().starts_with(&head));
+    let Some(first) = lines.next() else { return String::new() };
+    let rest = lines.take_while(|l| !l.trim().is_empty() && !l.trim_start().starts_with("**") && !l.starts_with('#'));
+    std::iter::once(first.trim_start()[head.len()..].trim()).chain(rest.map(str::trim)).collect::<Vec<_>>().join(" ").trim().to_string()
+}
+
+/// A person's feedback on a finished task that coop cannot reopen, as the arguments of `coop tasks
+/// add`: a new task in the same queue that names the finished one and keeps the feedback whole.
+/// `task_md` is the finished task's task.md, for its acceptance criteria. The agent that takes it
+/// has seen nothing else.
+pub fn followup_task(closed: &str, title: &str, queue: &str, feedback: &str, task_md: &str) -> Vec<String> {
+    let id = task_target(closed).1;
+    let feedback = feedback.trim();
+    // coop names the folder after the title's first 48 characters and refuses one that exists:
+    // the feedback leads, so a second follow-up the same day gets a folder of its own.
+    let name = format!("{} (follow-up to {id})", short(feedback, 60));
+    let mut argv = vec!["coop".to_string(), "tasks".into(), "add".into(), task_text_arg(&name)];
+    let mut add = |flag: &str, text: String| argv.extend([flag.to_string(), task_text_arg(&text)]);
+    add(
+        "--context",
+        format!(
+            "A person asked to reopen finished task {id} (\"{}\") with the feedback below. Coop could not reopen it: more than \
+             one commit carries its Coop-Task trailer, and a loop binds one commit per task. This task carries the feedback \
+             instead. The finished task's folder holds its instructions and the notes of the agent that did the work, and \
+             `git log --grep \"Coop-Task: {id}\"` lists its commits.",
+            short(title, 200)
+        ),
+    );
+    add("--context", format!("The person's feedback: {feedback}"));
+    let original = task_paragraph(task_md, "Acceptance criteria");
+    if !original.is_empty() {
+        add("--context", format!("The finished task's acceptance criteria: {original}"));
+    }
+    add(
+        "--acceptance",
+        "What the feedback asks for is in the code, with a test where it changes behavior, or this task's log says why the code \
+         stays as it is."
+            .into(),
+    );
+    if !original.is_empty() {
+        add("--acceptance", "The finished task's acceptance criteria above still hold.".into());
+    }
+    add("--acceptance", "Not done: a change that only removes or hides what the feedback is about.".into());
+    add("--approach", format!("Read task {id}'s task.md and its commits first. Change only what the feedback asks for."));
+    add("--subtask", short(feedback, 110));
+    if !queue.is_empty() {
+        argv.extend(["--tasks".into(), queue.to_string()]);
+    }
+    argv
+}
+
+/// Where a follow-up task stands that a refused reopen offered in a conversation.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FollowUpState {
+    /// Waits for the person to create it or cancel.
+    Offered,
+    /// Being created: a second press does nothing.
+    Creating,
+    /// Created: the new task's id.
+    Made(String),
+}
+
+/// A follow-up task offered in place of a reopen coop refused: the project, its folder, the
+/// finished task, its title, queue and folder, and the feedback.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FollowUp {
+    pub project: String,
+    pub dir: String,
+    pub closed: String,
+    pub title: String,
+    pub queue: String,
+    pub path: String,
+    pub feedback: String,
+    pub state: FollowUpState,
+}
+
+impl FollowUp {
+    /// Starts creating it, once: false when it is being created or was created.
+    pub fn start(&mut self) -> bool {
+        let fresh = self.state == FollowUpState::Offered;
+        if fresh {
+            self.state = FollowUpState::Creating;
+        }
+        fresh
+    }
+
+    /// What creating it came to: the new task's id, or none when it failed, which offers it again.
+    pub fn finish(&mut self, made: Option<String>) {
+        self.state = made.map_or(FollowUpState::Offered, FollowUpState::Made);
+    }
+}
+
 /// The task a project gets when Coop's files were just written into it for the first time, as the
 /// arguments of `coop tasks add`. The defaults make a box that starts; this task makes the
 /// project's own checks and its app run in it. The agent that takes it has seen nothing else.
@@ -4784,5 +4884,82 @@ mod world_index_tests {
         assert!(w.idea_at("p3", "/p3/backlog/i0").is_none());
         assert_eq!(w.idea_at("p3", "/p3/backlog/new").map(|t| t.id.as_str()), Some("new"));
         check(&w);
+    }
+}
+
+#[cfg(test)]
+mod followup_tests {
+    use super::*;
+
+    #[test]
+    fn a_follow_up_task_keeps_the_whole_feedback_the_finished_task_and_its_queue() {
+        let task_md = "---\nid: x\n---\n\n# Check tools\n\n**Context:** c\n\n**Acceptance criteria:** Each tool is found\nin the box.\n\n\
+                       **Approach:** p\n";
+        assert_eq!(task_paragraph(task_md, "Acceptance criteria"), "Each tool is found in the box.");
+        assert_eq!(task_paragraph(task_md, "Missing"), "");
+        let feedback = "Add a native Fix missing tools button. ".repeat(6);
+        let argv = followup_task("ledger/2026-12-13-check-tools", "Check project tools", "billing/.agent/tasks", &feedback, task_md);
+        assert_eq!(argv[..3], ["coop", "tasks", "add"]);
+        assert!(argv[3].starts_with("Add a native Fix missing tools button."), "{}", argv[3]);
+        assert!(argv[3].ends_with("(follow-up to 2026-12-13-check-tools)"), "{}", argv[3]);
+        let values = |flag: &str| -> Vec<String> { argv.windows(2).filter(|w| w[0] == flag).map(|w| w[1].clone()).collect() };
+        let context = values("--context");
+        assert!(context[0].contains("finished task 2026-12-13-check-tools (\"Check project tools\")"), "{}", context[0]);
+        assert!(context[0].contains("git log --grep \"Coop-Task: 2026-12-13-check-tools\""));
+        assert_eq!(context[1], format!("The person's feedback: {}", feedback.trim()), "the feedback is kept whole");
+        assert_eq!(context[2], "The finished task's acceptance criteria: Each tool is found in the box.");
+        assert_eq!(values("--acceptance").len(), 3);
+        assert_eq!(values("--approach").len(), 1);
+        assert_eq!(values("--subtask").len(), 1);
+        assert_eq!(argv[argv.len() - 2..], ["--tasks", "billing/.agent/tasks"], "the finished task's queue");
+        // Without a readable task.md or a queue, it stands on the feedback alone, in the default queue.
+        let bare = followup_task("t", "T", "", "-Fix it", "");
+        assert!(!bare.contains(&"--tasks".to_string()) && bare.iter().filter(|a| *a == "--acceptance").count() == 2);
+        assert!(bare.iter().any(|a| a.starts_with("The person's feedback: -Fix it")));
+        assert!(bare.contains(&" -Fix it".to_string()), "a value that starts with a dash is not read as a flag");
+    }
+
+    #[test]
+    fn two_follow_ups_to_one_long_titled_task_get_their_own_folders() {
+        // coop's folder slug: lowercase letters and digits, one dash for each other run, 48 at most.
+        let slug = |title: &str| -> String {
+            let mut out = String::new();
+            for c in title.to_lowercase().chars() {
+                if c.is_alphanumeric() {
+                    out.push(c);
+                } else if !out.is_empty() && !out.ends_with('-') {
+                    out.push('-');
+                }
+            }
+            out.chars().take(48).collect::<String>().trim_matches('-').to_string()
+        };
+        let closed = "2026-12-13-show-the-release-notes-for-every-tag-on-the-timeline-page";
+        let title = "Show the release notes for every tag on the timeline page and in the release menu";
+        let first = followup_task(closed, title, "", "Make the tag labels larger", "");
+        let second = followup_task(closed, title, "", "Sort the menu by date", "");
+        assert_ne!(slug(&first[3]), slug(&second[3]), "{} / {}", first[3], second[3]);
+    }
+
+    #[test]
+    fn a_follow_up_is_filed_once_and_a_failure_offers_it_again() {
+        let mut f = FollowUp {
+            project: "atlas".into(),
+            dir: "/p".into(),
+            closed: "t".into(),
+            title: "T".into(),
+            queue: String::new(),
+            path: String::new(),
+            feedback: "fix".into(),
+            state: FollowUpState::Offered,
+        };
+        assert!(f.start() && f.state == FollowUpState::Creating);
+        assert!(!f.start(), "a second press while it is filed does nothing");
+        f.finish(None);
+        assert_eq!(f.state, FollowUpState::Offered, "a failure offers it again, feedback and all");
+        assert_eq!(f.feedback, "fix");
+        assert!(f.start());
+        f.finish(Some("2026-12-15-follow-up".into()));
+        assert_eq!(f.state, FollowUpState::Made("2026-12-15-follow-up".into()));
+        assert!(!f.start(), "a filed follow-up is not filed again");
     }
 }

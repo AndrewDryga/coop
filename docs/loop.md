@@ -524,7 +524,8 @@ reopened task: `coop loop` in the project works it. To send feedback on a fork's
 merge it, use `coop fork rework` ([forks](forks.md#request-changes)).
 
 `coop tasks reopen` refuses while a loop's final review is running, and for a task with several
-commits carrying its trailer. A blocked task takes your answer through `coop tasks unblock`.
+commits carrying its trailer. That second refusal exits with code 3, so a script or the desktop app
+can add a task for the fix instead. A blocked task takes your answer through `coop tasks unblock`.
 
 ### Commits and trailers
 

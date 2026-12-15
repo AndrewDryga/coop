@@ -417,6 +417,12 @@ keeps the newest 1 MB, so after a restart an older step shows its title alone.
   repository names still run. A transfer that stalls gives up, and any run is stopped after five
   minutes. A failure reads as one line with Git's reason, and the toast's copy button adds the
   last 64 KB that Git printed.
+- **Reopen**, offered by a project's agent, runs `coop tasks reopen` with your feedback. When more
+  than one commit carries the task's `Coop-Task` trailer, coop refuses with exit code 3, and the
+  offer shows why with **Create follow-up task** and **Cancel**. Create runs `coop tasks add` in the
+  task's queue: the new task names the finished one, keeps the feedback whole and copies its
+  acceptance criteria. The finished task stays as it is. On the Review page the same refusal turns
+  the comments into a new task, to send with one more press.
 - **Send as a task**, above a commit's diff, runs `coop tasks add` in that project. Each comment
   is passed as an argument. **Request changes** sends the comments to the fork's agent
   in the conversation shared between Tasks and Review.

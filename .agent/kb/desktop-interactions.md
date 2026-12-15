@@ -490,6 +490,13 @@ Both sides are read across the task, so a view that has its pair elsewhere (a fl
 `after-console.png`) stays whole. Two candidates are left apart, not guessed. `shot_views` and the
 viewer's Compare both use it, and `shot_views` puts each folder's views that have a before first.
 
+An agent's Reopen offer runs `coop tasks reopen … --json` through `Shell::reopen_offer`, which
+reads the exit status, not the message: `REOPEN_SEVERAL_COMMITS` (3, documented in `coop help
+tasks reopen`) turns the offer into a `FollowUp` under it, and any other failure frees the offer to
+press again. `FollowUp::start` is the duplicate guard; `followup_task` builds the `coop tasks add`.
+The Review page reads the same code in `send_review` and flips `review_as_new`. Shot hooks:
+`agent=reopen`, `agent=reopen-made`.
+
 The bottom bar decides which tabs fold from its middle part's width in the previous frame,
 `Shell::strip_w`. A canvas measures it and refreshes the window when it changes, so the first
 frame shows every tab and the next one folds. The "+N more" sits inside the measured part, which
@@ -498,6 +505,7 @@ has `flex_1`, so its own width does not feed back into the measurement.
 ## Changelog
 - 2026-12-15 — a project whose services need rules is a row of the Network page's waiting panel; `service-rules=` hook.
 - 2026-12-15 — the New task form's subproject menu past five queues, and its shot hooks.
+- 2026-12-15 — a refused Reopen offers a follow-up task, by `coop tasks reopen`'s exit code 3.
 - 2026-12-15 — the Release filter: its ids in `BoardKey`, read with the release counts; Unreleased since the newest tag.
 - 2026-12-15 — `shot_places`: a view folder's loosely named before and after read as one view.
 - 2026-12-15 — each Screens card's id, and why repeated components need one.
