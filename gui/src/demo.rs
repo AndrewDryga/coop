@@ -1552,7 +1552,13 @@ pub fn spawn(shared: Arc<Shared>) {
                 std::thread::sleep(Duration::from_millis(250));
                 continue;
             }
-            shared.update(|w| sim.step(w, dt, now(), false));
+            // Asked again under the lock: once the self-test holds the world still and takes the
+            // lock, no step lands after it.
+            shared.update(|w| {
+                if shared.is_active() {
+                    sim.step(w, dt, now(), false)
+                }
+            });
             std::thread::sleep(Duration::from_secs_f32(dt));
         }
     });

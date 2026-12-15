@@ -21,6 +21,10 @@ only the rows near its view), so the pointer comes from blank space and then fol
 place each frame until its card shows. Going straight from an open card to another mark left the
 second card unopened under load. A simulated toast can cover fixed click points, so a check that
 clicks there clears it first.
+The simulated world moves on with the clock (`demo::spawn`): its loops take queued tasks and
+finish the ones others wait on, and the self-test reaches a check later under load. A check that
+reads the world it changed holds the simulation still with `hold` (the `Shared::active` flag, which
+the simulation reads under the world's lock before each step) and builds the data it needs itself.
 
 GPUI pairs press and release for a focusable Div with a click handler. The
 `action` helper supplies its tab stop and visible focus. A key-down event alone
@@ -417,6 +421,7 @@ has `flex_1`, so its own width does not feed back into the measurement.
 - 2026-12-14 — opened screenshots: the seen store and its key, the Screens group, its thumbnails, and the Super agent's `screens` offer.
 - 2026-12-14 — the Super agent brief is written on the message's thread, skips unchanged conversations; the attachment sweep reads one file at a time.
 - 2026-12-14 — the drawer's "+N more" needs row, and the `needs=` and `wheel=` shot hooks.
+- 2026-12-14 — the self-test holds the simulation still while a check reads the world it changed.
 - 2026-12-14 — self-test hovers follow their target with `point_until` (the throughput chart, timeline marks).
 - 2026-12-14 — self-test waits: `draw_until`, `TextInput::drawn`, the wheel at a list's end, timeline hovers, toasts.
 - 2026-12-14 — the open task's parsed documents are kept until their text changes.

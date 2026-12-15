@@ -1631,7 +1631,12 @@ async fn point_until(
     let mut at = None;
     draw_until(any, cx, what, |cx| {
         let now = window.update(cx, |shell, _, _| find(shell)).ok().flatten();
-        if let Some(position) = now.filter(|p| Some(*p) != at) {
+        // A move that is not needed is left out: the place drifts by a fraction of a pixel as the
+        // clock runs, and the pointer stays put while the tooltip's delay runs.
+        let moved = |p: &gpui::Point<gpui::Pixels>| {
+            at.is_none_or(|a: gpui::Point<gpui::Pixels>| (p.x - a.x).abs() > px(2.) || (p.y - a.y).abs() > px(2.))
+        };
+        if let Some(position) = now.filter(moved) {
             point_to(cx, position);
             at = Some(position);
         }
@@ -3106,7 +3111,19 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         })
         .unwrap_or(false);
     check("the alert and the comment both lead to the task the comment was filed as", linked);
-    // The same on the next shipped commit, sent as it stands: the task it closed goes back to todo.
+    // The simulation moves on with the clock while the window runs: its loops take queued tasks,
+    // and finish the ones others wait on. Under load a check gets there later, so one that reads
+    // the world it changed holds the simulation still for the while. The simulation asks again
+    // under the world's lock before each step, so none lands after the update that holds it.
+    let hold = |cx: &mut gpui::AsyncApp, still: bool| {
+        let _ = window.update(cx, |shell, _, _| {
+            shell.shared().active.store(!still, std::sync::atomic::Ordering::Relaxed);
+            shell.shared().update(|_| {});
+        });
+    };
+    // The same on the next shipped commit, sent as it stands: the task it closed goes back to todo,
+    // where the simulation's loop would take it at once.
+    hold(cx, true);
     let closed = window.update(cx, |shell, _, cx| {
         let found = shell.shared().world.lock().ok().and_then(|w| w.shipped.iter().filter(|c| c.project == "ledger" && !c.task.is_empty()).nth(1).map(|c| (c.sha.clone(), c.task.clone())));
         if let Some((sha, _)) = &found {
@@ -3121,12 +3138,19 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         send(cx, Vec::new());
         send(cx, vec![enter()]);
         let _ = window.update(cx, |shell, _, cx| shell.send_review(cx));
-        send(cx, Vec::new());
-        let back = window.update(cx, |shell, _, _| shell.shared().world.lock().ok().and_then(|w| w.project("ledger").and_then(|p| p.find_task(&task).map(|t| t.state == model::TaskState::Todo)))).ok().flatten();
-        check("sending them reopens the task the commit closed", back == Some(true) && comments(cx).1.first().is_some_and(|c| c.sent.as_deref() == Some(task.as_str())));
+        let reopened = |cx: &mut gpui::AsyncApp| {
+            let todo = window.update(cx, |shell, _, _| {
+                let world = shell.shared().world.lock().ok()?;
+                world.project("ledger")?.find_task(&task).map(|t| t.state == model::TaskState::Todo)
+            });
+            todo.ok().flatten() == Some(true) && comments(cx).1.first().is_some_and(|c| c.sent.as_deref() == Some(task.as_str()))
+        };
+        let back = draw_until(any, cx, "the commit's task back in todo, with the comment sent to it", reopened).await;
+        check("sending them reopens the task the commit closed", back);
     } else {
         check("sending them reopens the task the commit closed", false);
     }
+    hold(cx, false);
 
     // Comment on a fork that is not merged, and ask its agent for changes.
     let _ = window.update(cx, |shell, _, cx| {
@@ -3378,8 +3402,11 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     }).ok().flatten();
     check("a queued task dropped on the first one in the timeline goes first in the queue", moved == Some((true, true)));
     // The timeline: queued tasks that wait on nothing start together, and a dependent after its dependency.
+    // The simulation finishes the tasks queued ones wait on as it runs, so the check holds it still
+    // and makes its own chain of three queued tasks, put back after.
     let (was_page, was_scope) =
         window.update(cx, |shell, _, _| (shell.page, shell.scope.clone())).unwrap_or((Page::Tasks, Default::default()));
+    hold(cx, true);
     let picked = window.update(cx, |shell, _, cx| {
         shell.page = Page::Tasks;
         shell.scope = Default::default();
@@ -3389,36 +3416,42 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         shell.shared().update(|w| {
             let Some(p) = w.projects.iter_mut().find(|p| p.name == "atlas-api") else { return };
             let todo = |t: &&model::Task| t.state == model::TaskState::Todo && t.more.needs_host.is_none() && t.more.not_before.is_none();
-            // One that waits on nothing, and one freed from the task under way that another waits on.
-            let Some(free) = p.tasks.iter().filter(todo).find(|t| t.more.waits_on.is_none()).map(|t| t.id.clone()) else { return };
-            let Some((after, freed)) = p.tasks.iter().filter(todo).find_map(|t| {
-                let on = t.more.waits_on.clone()?;
-                p.tasks.iter().filter(todo).any(|o| o.id == on && o.more.waits_on.is_some()).then(|| (t.id.clone(), on))
-            }) else {
-                return;
-            };
-            let Some(t) = p.tasks.iter_mut().find(|t| t.id == freed) else { return };
-            picked = Some((free, freed, after, t.more.waits_on.take()));
+            let ids: Vec<String> = p.tasks.iter().filter(todo).take(3).map(|t| t.id.clone()).collect();
+            let [free, freed, after] = ids.as_slice() else { return };
+            let mut was = Vec::new();
+            for (id, on) in [(free, None), (freed, None), (after, Some(freed.clone()))] {
+                if let Some(t) = p.tasks.iter_mut().find(|t| t.id == *id) {
+                    was.push((id.clone(), std::mem::replace(&mut t.more.waits_on, on)));
+                }
+            }
+            picked = Some((free.clone(), freed.clone(), after.clone(), was));
         });
         cx.notify();
         picked
     }).ok().flatten();
-    cx.background_executor().timer(Duration::from_millis(400)).await;
-    send(cx, vec![]);
-    let starts = window.update(cx, |shell, _, cx| {
-        let (free, freed, after, on) = picked.clone()?;
-        let starts = shell.timeline_starts.borrow().clone();
-        let at = |id: &str| starts.get(&("atlas-api".to_string(), id.to_string())).copied();
+    let at = |cx: &mut gpui::AsyncApp, id: &str| {
+        let key = ("atlas-api".to_string(), id.to_string());
+        window.update(cx, |shell, _, _| shell.timeline_starts.borrow().get(&key).copied()).ok().flatten()
+    };
+    let ids = picked.clone().map(|(free, freed, after, _)| [free, freed, after]);
+    draw_until(any, cx, "the three queued tasks' starts on the timeline", |cx| {
+        ids.as_ref().is_some_and(|ids| ids.iter().all(|id| at(cx, id).is_some()))
+    })
+    .await;
+    let starts = ids.as_ref().and_then(|[free, freed, after]| Some((at(cx, free)?, at(cx, freed)?, at(cx, after)?)));
+    let _ = window.update(cx, |shell, _, cx| {
         shell.shared().update(|w| {
-            let p = w.projects.iter_mut().find(|p| p.name == "atlas-api");
-            if let Some(t) = p.and_then(|p| p.tasks.iter_mut().find(|t| t.id == freed)) {
-                t.more.waits_on = on.clone();
+            let Some(p) = w.projects.iter_mut().find(|p| p.name == "atlas-api") else { return };
+            for (id, on) in picked.iter().flat_map(|picked| picked.3.iter()) {
+                if let Some(t) = p.tasks.iter_mut().find(|t| t.id == *id) {
+                    t.more.waits_on = on.clone();
+                }
             }
         });
         (shell.page, shell.scope, shell.task_group) = (was_page, was_scope.clone(), model::TaskGroup::State);
         cx.notify();
-        Some((at(&free)?, at(&freed)?, at(&after)?))
-    }).ok().flatten();
+    });
+    hold(cx, false);
     check(
         "queued tasks that wait on nothing start at the same place on the timeline",
         starts.is_some_and(|(free, freed, _)| free == freed),

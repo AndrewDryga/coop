@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **The desktop self-test holds the demo still while it checks.** Checks that read what the simulated projects just did pause the simulation first, so a busy computer no longer lets the demo move on before the check reads it.
 - **File tags in messages show what they open.** In the desktop app a file named in a sent message shows a picture or page sign. Resting the pointer on it shows a thumbnail for a picture in the project, or the file's type and folder. A click opens it as before, and a tag whose file is gone is struck through and says so.
 - **Queue messages while an agent works.** In the desktop app, Return while an agent answers queues the message above the message box. Each goes to its own conversation after the answer before it and can be edited or removed. Stop or a failure pauses the queue until you press Send next, and queued messages survive a restart and wait for Send next.
 - **Screenshots in the desktop Screens view open on click.** A click on a screenshot there opened nothing, and the press lit up a screenshot in the task below. Each task's screenshots now open its own pictures.
