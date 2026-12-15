@@ -281,8 +281,11 @@ The agent also writes the fork's Git hooks and Git config, and plain `git` in th
 programs they name on your computer. So every Git command co:op prints for you to run in a fork
 starts with `git -C <fork> --no-replace-objects -c core.hooksPath=/dev/null -c core.fsmonitor= …`,
 the settings co:op's own Git commands use. With them, the fork's hooks, fsmonitor, pager, editor
-and signing programs don't run. Filter and merge drivers that the fork's Git config names still
-run.
+and signing programs don't run. The command also ends with `-c protocol.allow=never` and one
+`protocol.<name>.allow=never` for each transport, so it can't connect anywhere. Git fetches a
+missing object without being asked when a repository is a partial clone, and that fetch would run
+the transport programs the fork's config names. Filter and merge drivers that the fork's Git
+config names still run.
 
 ### Merging an isolated fork
 
@@ -871,14 +874,17 @@ already exists and is shallow is refused the same way and stays as it was. Witho
 still creates a fork from a shallow checkout, with a warning, and refuses its merge.
 `coop fork ls` shows a reviewed ordinary fork as `changed after review`.
 
-Fetch the full history into your checkout first with `git fetch --unshallow`. For an ordinary fork,
-then run the `git -C <fork> … fetch --unshallow` command that co:op prints, which fetches it into
-the fork too.
+Fetch the full history into your checkout with `git fetch --unshallow`, then start a new fork from
+it. If your checkout is still shallow after that, its `origin` lacks the full history too, so start
+the new fork from a full clone. If you run `coop loop` inside the fork's folder, co:op prints the
+fetch with your checkout's path, `git -C <checkout> fetch --unshallow`. The old fork's commits stay
+in it until you remove it. To keep one, [copy it to your branch](#copy-a-forks-commit-yourself).
 
-If the fork is still shallow after that, your checkout's `origin` lacks the full history too, so
-start a new fork from a full clone. An isolated fork has no `origin` to fetch from, so start a new
-isolated fork once your checkout has the full history. Never delete `.git/shallow` or a line of it.
-The file marks where the history was cut, and Git cannot read the history without it.
+co:op never prints a fetch to run inside the shallow fork. A fetch in a fork runs the programs that
+the fork's Git config names for its transport, such as `remote.<name>.uploadpack`,
+`core.gitProxy`, `core.askPass` and `credential.helper`, and the fork's agent writes that config.
+Never delete `.git/shallow` or a line of it. The file marks where the history was cut, and Git
+cannot read the history without it.
 
 ### Copy a fork's commit yourself
 

@@ -2,7 +2,7 @@
 name: trusted-git-view
 description: host git runs under a coop-owned GIT_DIR view with an allowlisted config, so a repository's filter/textconv/merge drivers never execute on the host; what the view carries, what must run on the real git dir, and the recovery consequences
 subsystem: forkspace
-sources: [internal/forkspace/gitcommand.go, internal/forkspace/gitindex.go, internal/cli/init_commit.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go, internal/forkspace/independent_tree.go, internal/forkspace/gitview_headwrite_test.go, internal/forkctl/candidate_drift.go]
+sources: [internal/forkspace/gitcommand.go, internal/forkspace/gitindex.go, internal/cli/init_commit.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go, internal/forkspace/independent_tree.go, internal/forkspace/gitview_headwrite_test.go, internal/forkctl/candidate_drift.go, internal/forkctl/land_check.go, internal/loop/headcause.go]
 updated: 2026-12-14
 ---
 
@@ -316,11 +316,40 @@ conflict resolution, a go-back reset) through the view, so the advice cannot use
 command comes from `forkctl.ForkGitCommand`: `git -C <fork>` plus `GitHardening`
 (`forkspace.PersonGitArgs`), and each block that prints one also prints `forkctl.ForkGitDrivers`,
 the fact that filter and merge drivers the fork's config names still run. A fetch in a fork also
-reads its remote settings (`remote.<name>.uploadpack`, `core.gitProxy`, `credential.helper`), which
-`GitHardening` does not blank. A new piece of advice that writes `git …` or `cd <fork> && git` by
-hand reopens the hole that an agent can force a conflict to get printed.
+runs the transport programs its config names (`remote.<name>.uploadpack`, `core.gitProxy`,
+`core.askPass`, `credential.helper`), which `GitHardening` does not blank, so Coop never prints a
+fetch for a fork: a shallow fork's refusal (`forkctl.RefuseShallowFork`,
+`loop.RefuseShallowHistory`) sends the person to `git fetch --unshallow` in their checkout and a
+new fork. Coop cannot do that fetch itself either: `fetch --unshallow` under the view succeeds but
+unlinks the view's `shallow` link, not the fork's file, so the fork stays shallow (measured
+2026-12-14). Run inside a fork's own folder (`tasks.ForkFolder`, from
+`forkspace.ResolveProjectBinding`), the loop's start and `auditShallowRefusal` name the project's
+checkout by path (`git -C <checkout> fetch --unshallow`), never "this checkout".
+
+**Implicit fetches.** A command that never asks to fetch still fetches when the repository is a
+partial clone (`core.repositoryformatversion=1`, `extensions.partialClone=<remote>`,
+`remote.<remote>.promisor=true`) and lacks an object it reads: `reset --hard`, `checkout` or a rebase
+that needs it starts a child `git fetch` from the promisor remote, which runs that remote's
+`uploadpack` (or proxy, askpass, credential helper). An agent writes all of that config and can
+delete a loose object. `PersonGitArgs` therefore ends with `personNoTransport`:
+`-c protocol.allow=never` plus `protocol.<name>.allow=never` for file, git, ssh, http, https, ftp
+and ftps, because a repository's `protocol.<name>.allow` outranks `protocol.allow`. The child
+inherits the `-c` values, and the policy is checked before any transport program starts
+(`TestForkGitCommandStartsNoLazyFetchOfTheFork` reproduces the lazy fetch on Git 2.39 and shows
+the unpinned command runs the planted upload-pack). A remote helper with another name
+(`<name>::<url>`) needs a `git-remote-<name>` on the person's PATH; its protocol is refused only by
+`protocol.allow=never` unless the repository allows it by name. The pins are not in
+`GitHardening`: Coop's own fetches between its repositories use the file transport.
+
+A new piece of advice that writes `git …` or `cd <fork> && git` by hand reopens the hole that an
+agent can force a conflict to get printed.
 
 ## Changelog
+- 2026-12-14 — shallow-fork refusals print no fetch into the fork, only the checkout fetch and a
+  new fork, by the checkout's path when run in the fork's folder; `PersonGitArgs` refuses every
+  transport, which closes the partial-clone lazy fetch; the planted-transport tests run the printed
+  commands with a positive control (task
+  2026-12-14-give-fork-fetch-advice-that-cannot-run-an-agent).
 - 2026-12-14 — Git advice for a person in a fork goes through `forkctl.ForkGitCommand`
   (GitHardening); swept forkctl, cli and loop: host rebase, merge rebase failure and recovery,
   merge-commit refusal, go-back rows, older-format fork rows, shallow-fork fetch (task

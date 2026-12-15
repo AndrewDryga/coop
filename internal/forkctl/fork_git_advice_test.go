@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -20,7 +21,9 @@ func hardenedPrefix(ws string) string {
 	return "git -C " + quoted + " --no-replace-objects -c core.hooksPath=/dev/null -c core.fsmonitor= -c core.sshCommand=" +
 		" -c core.pager=cat -c core.editor=true -c sequence.editor=true -c diff.external= -c core.alternateRefsCommand=" +
 		" -c uploadpack.packObjectsHook= -c protocol.ext.allow=never -c rebase.updateRefs=false -c commit.gpgsign=false" +
-		" -c gpg.program=false -c gpg.ssh.program=false -c gpg.x509.program=false "
+		" -c gpg.program=false -c gpg.ssh.program=false -c gpg.x509.program=false" +
+		" -c protocol.allow=never -c protocol.file.allow=never -c protocol.git.allow=never -c protocol.ssh.allow=never" +
+		" -c protocol.http.allow=never -c protocol.https.allow=never -c protocol.ftp.allow=never -c protocol.ftps.allow=never "
 }
 
 // A fork's hooks and fsmonitor are an agent's. Plain git in the fork runs them; the command Coop
@@ -141,4 +144,56 @@ func TestForkGitAdviceIsHardenedAtEverySite(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A fork's agent can make it a partial clone whose promisor remote names an upload-pack program,
+// then delete an object the work tree needs. Any git command that reads that object then fetches it,
+// with no fetch asked for, and the fetch runs the program on the host. The printed commands refuse
+// every transport, also when the fork's config allows the file transport by name; the same command
+// without that refusal runs the program, so the plant is real.
+func TestForkGitCommandStartsNoLazyFetchOfTheFork(t *testing.T) {
+	src := initRepo(t)
+	ws := filepath.Join(filepath.Dir(src), "fork")
+	git(t, filepath.Dir(src), "clone", "-q", src, ws)
+	writeTaskFile(t, filepath.Join(ws, "lazy.txt"), "needed\n")
+	git(t, ws, "add", "lazy.txt")
+	git(t, ws, "commit", "-qm", "add lazy")
+	head := forkspace.GitOut(ws, "rev-parse", "HEAD")
+	blob := forkspace.GitOut(ws, "rev-parse", "HEAD:lazy.txt")
+	ran := gitrepo.PlantTransportPrograms(t, ws)
+	for _, setting := range [][2]string{
+		{"core.repositoryformatversion", "1"},
+		{"extensions.partialClone", "origin"},
+		{"remote.origin.promisor", "true"},
+		{"protocol.file.allow", "always"},
+	} {
+		git(t, ws, "config", setting[0], setting[1])
+	}
+	for _, path := range []string{filepath.Join(ws, ".git", "objects", blob[:2], blob[2:]), filepath.Join(ws, "lazy.txt")} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, command := range []string{
+		ForkGitCommand(ws, "status"),
+		ForkGitCommand(ws, "log", "--oneline", "-5"),
+		ForkGitCommand(ws, "switch", "-c", "advice"),
+		ForkGitCommand(ws, "checkout", "-f", "-B", "main", head),
+		ForkGitCommand(ws, "reset", "--hard", head),
+		ForkGitCommand(ws, "rebase", "--abort"),
+		ForkGitCommand(ws, "rebase", head, "main"),
+		continueRebaseCommand(ws),
+	} {
+		// Most fail without the object; what matters is what they start.
+		_, _ = gitrepo.RunPrinted(t, ws, command)
+		if got := ran(); len(got) != 0 {
+			t.Fatalf("%s ran the fork's planted %v", command, got)
+		}
+	}
+	unpinned := ui.ShellLine(slices.Concat([]string{"git", "-C", ws}, forkspace.GitHardening, []string{"reset", "--hard", head}))
+	out, _ := gitrepo.RunPrinted(t, ws, unpinned)
+	if got := ran(); !slices.Contains(got, "remote.origin.uploadpack") {
+		t.Fatalf("without the transport refusal, reset --hard ran %v, want the planted upload-pack: the check above proves nothing\n%s", got, out)
+	}
 }

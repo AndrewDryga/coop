@@ -616,10 +616,16 @@ func TestForkRebasedRoundThatFailsReviewIsReworkedAndReviewedAgain(t *testing.T)
 
 // mergeCommitRefusal checks the one refusal of a fork whose commits include a merge commit: it says
 // so and names the git rebase onto base that straightens them.
+// personGitFlags is what forkspace.PersonGitArgs puts between git -C <dir> and the command:
+// GitHardening, then the refusal of every transport.
+func personGitFlags() string {
+	return strings.Join(forkspace.PersonGitArgs("")[3:], " ")
+}
+
 func mergeCommitRefusal(t *testing.T, step string, err error, ws, base string) {
 	t.Helper()
 	if err == nil || !strings.Contains(err.Error(), "commits include a merge commit") ||
-		!strings.Contains(err.Error(), filepath.Base(ws)+" "+strings.Join(forkspace.GitHardening, " ")+" rebase "+base+" && coop fork") ||
+		!strings.Contains(err.Error(), filepath.Base(ws)+" "+personGitFlags()+" rebase "+base+" && coop fork") ||
 		strings.Contains(err.Error(), "not rebased yet") || strings.Contains(err.Error(), "no longer descends") {
 		t.Errorf("%s = %v; want the merge-commit refusal naming the rebase onto %s", step, err, base)
 	}
@@ -1030,7 +1036,7 @@ func TestForkRebaseCheckPassLeftMidRebaseNamesTheAbort(t *testing.T) {
 	rebased := forkspace.GitOut(f.ws, "rev-parse", "HEAD")
 	f.passes.checkStopsRebase = true
 	code, out, err := f.loop(t)
-	hardened := "git -C " + shellWord(f.ws) + " " + strings.Join(forkspace.GitHardening, " ") + " "
+	hardened := "git -C " + shellWord(f.ws) + " " + personGitFlags() + " "
 	wantBack := hardened + "rebase --abort && " + hardened + "checkout -f -B beta " + rebased
 	if code == 0 || err == nil || !strings.Contains(err.Error(), wantBack) {
 		t.Fatalf("loop whose check pass stopped mid-rebase = (%d, %v); want %q\n%s", code, err, wantBack, out)

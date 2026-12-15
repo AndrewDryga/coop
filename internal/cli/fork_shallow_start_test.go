@@ -92,8 +92,9 @@ func TestForkLoopInAShallowCheckoutIsRefusedBeforeTheFork(t *testing.T) {
 }
 
 // A fork that was already made from a shallow checkout is refused the same way, before a task is
-// taken, with the steps that keep its work listed before the one that removes it. The fork's files
-// stay as they were, and the start works once the checkout and the fork have the full history.
+// taken. The refusal prints no git command for the fork, and names the new fork before the step that
+// removes this one. The fork's files stay as they were, and a fork with a new name starts once the
+// checkout has the full history.
 func TestForkLoopInAnExistingShallowForkIsRefusedAndKeepsItsWork(t *testing.T) {
 	a, repo, taskID, ran, unshallow := shallowForkLoopApp(t)
 	ws, _ := setUpForkForDecision(t, repo, "api")
@@ -106,22 +107,26 @@ func TestForkLoopInAnExistingShallowForkIsRefusedAndKeepsItsWork(t *testing.T) {
 	if code != 1 || err == nil {
 		t.Fatalf("fork loop in a shallow fork = (%d, %v), want a refusal with exit 1\n%s", code, err, output)
 	}
-	fetchFork := "git -C " + shellWord(ws) + " " + strings.Join(forkspace.GitHardening, " ") + " fetch --unshallow"
+	newFork := "Then start a fork with a new name, from your checkout or from a full clone."
 	remove := "coop fork rm api --force"
 	for _, text := range []string{
 		"Could not start the loop",
 		"Fork api was made from a shallow clone",
 		"No agent ran, and the fork was not changed.",
 		"git fetch --unshallow",
-		fetchFork,
+		newFork,
 		remove,
 	} {
 		if !strings.Contains(output, text) {
 			t.Errorf("refusal lacks %q:\n%s", text, output)
 		}
 	}
-	if keep, discard := strings.Index(output, fetchFork), strings.Index(output, remove); keep < 0 || discard < keep {
-		t.Errorf("the step that removes the fork comes before the one that keeps its work:\n%s", output)
+	// A fetch in the fork runs the transport programs its agent's config names, so none is printed.
+	if strings.Contains(output, "git -C") {
+		t.Errorf("the refusal prints a git command for the fork:\n%s", output)
+	}
+	if fresh, discard := strings.Index(output, newFork), strings.Index(output, remove); fresh < 0 || discard < fresh {
+		t.Errorf("the step that removes the fork comes before the new fork:\n%s", output)
 	}
 	if strings.Contains(output, "Started fork") {
 		t.Errorf("the refused start was announced:\n%s", output)
@@ -137,17 +142,16 @@ func TestForkLoopInAnExistingShallowForkIsRefusedAndKeepsItsWork(t *testing.T) {
 		t.Errorf("the fork's HEAD moved from %s to %s", head, now)
 	}
 
-	// The printed way on: the checkout first, then the fork, whose origin is the checkout.
+	// The printed way on: the full history in the checkout, then a fork with a new name.
 	unshallow()
-	git(t, ws, "fetch", "-q", "--unshallow")
-	code, output, err = startForkLoop(t, a, "api")
+	code, output, err = startForkLoop(t, a, "api2")
 	if err != nil {
-		t.Fatalf("fork loop after both fetches = (%d, %v), want it to run\n%s", code, err, output)
+		t.Fatalf("new fork loop after git fetch --unshallow = (%d, %v), want it to run\n%s", code, err, output)
 	}
 	if !slices.Equal(*ran, []string{taskID}) {
-		t.Errorf("fork loop after both fetches worked %v, want %s once", *ran, taskID)
+		t.Errorf("new fork loop after git fetch --unshallow worked %v, want %s once", *ran, taskID)
 	}
 	if data, readErr := os.ReadFile(draft); readErr != nil || string(data) != "unsaved work\n" {
-		t.Errorf("the fork's uncommitted file after the fetches = %q, %v; want it untouched", data, readErr)
+		t.Errorf("the old fork's uncommitted file after the new fork = %q, %v; want it untouched", data, readErr)
 	}
 }

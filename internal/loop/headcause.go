@@ -2,8 +2,6 @@ package loop
 
 import (
 	"fmt"
-	"slices"
-	"strings"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/tasks"
@@ -34,33 +32,37 @@ func RequireHead(repo string) error {
 
 // RefuseShallowHistory refuses a loop in a shallow clone whose history the audit cannot read, before
 // any agent runs: every completion reads head's whole history from raw commits, so none could pass.
-// fork names the fork the loop works, "" for a local loop. It changes only when the refusal comes.
+// fork names the fork the loop works, "" for a local loop, which may still run in a fork's own
+// folder. It changes only when the refusal comes.
 //
-// A fork may hold work, so the ways on that keep it come first and removing the fork comes last.
+// The way on for a fork is a new fork, never a fetch into this one: a fetch in the fork runs the
+// transport programs (remote.<name>.uploadpack, core.gitProxy, core.askPass, credential.helper) its
+// agent's config names (forkctl.RefuseShallowFork). Removing the fork comes last.
 func RefuseShallowHistory(repo, head, fork string) error {
 	if !tasks.ShallowCheckout(repo) || tasks.HistoryReadable(repo, head) {
 		return nil
 	}
+	// Run in a fork's own folder, "this checkout" would be the fork: name the project's checkout.
+	fetch := [2]string{"Fetch the full history into your checkout, if it is shallow too:", "git fetch --unshallow"}
+	remove := "coop fork rm " + fork + " --force"
 	if fork == "" {
-		ui.Failure("Could not start the loop",
-			"This checkout is a shallow clone, and Coop reads the whole history to check an attempt, so no task could be completed here. No agent ran.",
-			[2]string{"Fetch the full history, then start the loop again:", "git fetch --unshallow"})
-		return ui.Reported(fmt.Errorf("%s is a shallow clone whose history the audit cannot read", repo))
+		project, inFork := tasks.ForkFolder(repo)
+		if inFork == "" {
+			ui.Failure("Could not start the loop",
+				"This checkout is a shallow clone, and Coop reads the whole history to check an attempt, so no task could be completed here. No agent ran.",
+				[2]string{"Fetch the full history, then start the loop again:", "git fetch --unshallow"})
+			return ui.Reported(fmt.Errorf("%s is a shallow clone whose history the audit cannot read", repo))
+		}
+		fork = inFork
+		fetch[1] = ui.ShellLine([]string{"git", "-C", project, "fetch", "--unshallow"})
+		remove = ui.ShellLine([]string{"cd", project}) + " && coop fork rm " + fork + " --force"
 	}
-	cause := "Fork " + fork + " was made from a shallow clone, and Coop reads the whole history to check an attempt, so no task could be completed in it. No agent ran, and the fork was not changed."
-	fetch := [2]string{"Fetch the full history into your checkout:", "git fetch --unshallow"}
-	remove := [2]string{"Or remove the fork and its work:", "coop fork rm " + fork + " --force"}
-	if slices.Contains(strings.Fields(forkspace.GitOut(repo, "remote")), "origin") {
-		ui.Failure("Could not start the loop", cause, fetch,
-			// The fork's Git config is its agent's: the command carries forkctl.ForkGitCommand's flags.
-			[2]string{"Then into the fork, and start it again:", ui.ShellLine(forkspace.PersonGitArgs(repo, "fetch", "--unshallow"))},
-			remove)
-	} else {
-		// No origin, as in an isolated fork: nothing can fetch the rest into it.
-		ui.Failure("Could not start the loop", cause, fetch,
-			[2]string{"", "Then start a fork with a new name. Fork " + fork + " has no origin to fetch the rest from."},
-			remove)
-	}
+	ui.Failure("Could not start the loop",
+		"Fork "+fork+" was made from a shallow clone, and Coop reads the whole history to check an attempt, so no task could be completed in it. No agent ran, and the fork was not changed.",
+		fetch,
+		[2]string{"", "Then start a fork with a new name, from your checkout or from a full clone."},
+		[2]string{"Its commits stay in fork " + fork + ". Copy one to your branch, in your checkout:", "git cherry-pick <commit>"},
+		[2]string{"Or remove the fork and its work:", remove})
 	return ui.Reported(fmt.Errorf("%s is a shallow clone whose history the audit cannot read", repo))
 }
 

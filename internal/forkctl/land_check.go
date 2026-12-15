@@ -3,7 +3,6 @@ package forkctl
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -16,9 +15,11 @@ import (
 // new, and every ancestry answer git gives reads a cut history. The audits refuse one the same way.
 //
 // A fork of a shallow clone is shallow from the start, and its shallow file stands in for commits
-// it does not have: deleting the file, or a line of it, leaves a history git cannot read. So the
-// way on fetches the full history, into the checkout, which the fork's clone names as its origin,
-// then into the fork.
+// it does not have: deleting the file, or a line of it, leaves a history git cannot read. Nothing
+// fetches the rest into the fork: a person's fetch there runs the remote.<name>.uploadpack,
+// core.gitProxy, core.askPass and credential.helper its agent writes, and a fetch through the
+// trusted view unlinks the view's shallow file, not the fork's. So the way on is a new fork made
+// from a checkout with the full history.
 func RefuseShallowFork(ws, name string) error {
 	shallow, err := forkspace.GitOutErr(ws, "rev-parse", "--is-shallow-repository")
 	if err != nil {
@@ -27,19 +28,12 @@ func RefuseShallowFork(ws, name string) error {
 	if shallow == "false" {
 		return nil
 	}
-	why := "It was made from a shallow clone, or something wrote a shallow file into it. Git treats a commit its shallow file names as having no parents, so Coop cannot tell what the fork's commits change, and neither merges nor reviews it."
-	discard := [2]string{"Or discard its work:", "coop fork rm " + name + " --force"}
-	if !slices.Contains(strings.Fields(forkspace.GitOut(ws, "remote")), "origin") {
-		// No origin, as in an isolated fork: nothing can fetch the rest into it.
-		return ui.CommandFailed("Fork "+name+"'s repository is shallow", why,
-			[2]string{"", "Fetch the full history into your checkout (git fetch --unshallow), then start a new fork from it."},
-			discard)
-	}
-	return ui.CommandFailed("Fork "+name+"'s repository is shallow", why,
+	return ui.CommandFailed("Fork "+name+"'s repository is shallow",
+		"It was made from a shallow clone, or something wrote a shallow file into it. Git treats a commit its shallow file names as having no parents, so Coop cannot tell what the fork's commits change, and neither merges nor reviews it.",
 		[2]string{"Fetch the full history into your checkout, if it is shallow too:", "git fetch --unshallow"},
-		[2]string{"Then into the fork, and run the command again:", ForkGitCommand(ws, "fetch", "--unshallow")},
-		[2]string{"", "If the fork is still shallow then, your checkout's origin lacks the full history too: start a new fork from a full clone."},
-		discard)
+		[2]string{"", "Then start a new fork from your checkout, or from a full clone if the fetch leaves it shallow."},
+		[2]string{"Its commits stay in fork " + name + ". Copy one to your branch, in your checkout:", "git cherry-pick <commit>"},
+		[2]string{"Or discard its work:", "coop fork rm " + name + " --force"})
 }
 
 // isolatedShallowRefusal is err, or, when the parent checkout or the fork is shallow, the refusal

@@ -1,13 +1,16 @@
 package forkctl
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // shallowParentRepo is a project that is a `git clone --depth 1` of a three-commit repository: it
@@ -88,9 +91,12 @@ func TestIsolatedForkOfAShallowCloneIsRefusedByItsReason(t *testing.T) {
 	}
 }
 
-// An ordinary fork of a shallow clone is shallow too. Its merge says so truthfully and names a way
-// on that keeps the fork's history whole; it never says to delete the shallow file or a line of it,
-// which leaves the fork without the commits that file stands in for (results/forks.md, F3).
+// An ordinary fork of a shallow clone is shallow too. Its merge says so truthfully; it never says to
+// delete the shallow file or a line of it, which leaves the fork without the commits that file
+// stands in for (results/forks.md, F3). The way on it names is a new fork from a checkout with the
+// full history, never a fetch in this fork: a fetch there runs the transport programs its agent's
+// config names. Run as printed, in the checkout, the way on starts none of the planted programs and
+// ends in a fork that is not shallow.
 func TestOrdinaryForkOfAShallowCloneIsRefusedTruthfully(t *testing.T) {
 	repo := shallowParentRepo(t)
 	ws, err := forkspace.Setup(repo, "s")
@@ -98,19 +104,19 @@ func TestOrdinaryForkOfAShallowCloneIsRefusedTruthfully(t *testing.T) {
 		t.Fatal(err)
 	}
 	commitFile(t, ws, "feature.txt", "feature\n", "add feature")
+	ran := gitrepo.PlantTransportPrograms(t, ws)
 	before := forkspace.GitOut(repo, "rev-parse", "HEAD")
 	landed, err := mergeOneForTest(t, &Control{}, repo, "", "s", false)
 	msg := ""
 	if err != nil {
 		msg = err.Error()
 	}
-	for _, want := range []string{"made from a shallow clone", "git fetch --unshallow",
-		ForkGitCommand(ws, "fetch", "--unshallow"), hardenedPrefix(ws), "start a new fork from a full clone"} {
+	for _, want := range []string{"made from a shallow clone", "git fetch --unshallow", "start a new fork from your checkout", "from a full clone"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("refusal lacks %q", want)
 		}
 	}
-	for _, never := range []string{"rm /", "Remove", "remove the", "never shallow", "written in the fork"} {
+	for _, never := range []string{"rm /", "Remove", "remove the", "never shallow", "written in the fork", ws} {
 		if strings.Contains(msg, never) {
 			t.Errorf("refusal says %q", never)
 		}
@@ -119,19 +125,36 @@ func TestOrdinaryForkOfAShallowCloneIsRefusedTruthfully(t *testing.T) {
 		t.Fatalf("merge of an ordinary fork of a shallow clone = %v, %v\n%s", landed, err, msg)
 	}
 
-	// Without an origin no fetch into the fork can work, so none is offered.
-	git(t, ws, "remote", "rename", "origin", "elsewhere")
-	if err := RefuseShallowFork(ws, "s"); err == nil || strings.Contains(err.Error(), "git -C") || !strings.Contains(err.Error(), "start a new fork from it") {
-		t.Fatalf("refusal of a shallow fork with no origin = %v", err)
+	var refusal *ui.UsageError
+	if !errors.As(err, &refusal) {
+		t.Fatalf("refusal is %T, want a *ui.UsageError: %v", err, err)
 	}
-	git(t, ws, "remote", "rename", "elsewhere", "origin")
-
-	// The way it names works: with the full history fetched into the parent and then into the
-	// fork, the fork is whole and the shallow refusal is gone.
-	git(t, repo, "fetch", "-q", "--unshallow")
-	git(t, ws, "fetch", "-q", "--unshallow")
-	if err := RefuseShallowFork(ws, "s"); err != nil {
-		t.Fatalf("after the named way on, the fork is still refused: %v", err)
+	for _, row := range refusal.Rows {
+		// A row with a <placeholder> is filled in by the person, not run as printed.
+		if strings.HasPrefix(row[1], "git ") && !strings.Contains(row[1], "<") {
+			if out, runErr := gitrepo.RunPrinted(t, repo, row[1]); runErr != nil {
+				t.Errorf("printed %q: %v\n%s", row[1], runErr, out)
+			}
+		}
+	}
+	if got := ran(); len(got) != 0 {
+		t.Fatalf("the printed way on ran the fork's planted %v", got)
+	}
+	fresh, err := forkspace.Setup(repo, "s2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RefuseShallowFork(fresh, "s2"); err != nil {
+		t.Fatalf("a new fork after the printed way on is still refused: %v", err)
+	}
+	if got := ran(); len(got) != 0 {
+		t.Fatalf("starting the new fork ran the old fork's planted %v", got)
+	}
+	// The plant is real: a fetch in the old fork, as Coop used to print it, runs its upload-pack.
+	// The other planted programs cannot run over this file-transport origin (PlantTransportPrograms).
+	oldAdvice := ui.ShellLine(slices.Concat([]string{"git", "-C", ws}, forkspace.GitHardening, []string{"fetch", "--unshallow"}))
+	if out, _ := gitrepo.RunPrinted(t, repo, oldAdvice); !slices.Contains(ran(), "remote.origin.uploadpack") {
+		t.Fatalf("a fetch in the fork ran %v, want its planted upload-pack: the checks above prove nothing\n%s", ran(), out)
 	}
 }
 

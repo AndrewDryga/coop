@@ -225,13 +225,13 @@ fork of a real shallow clone is never merged, reviewed or looped. Those failures
 start) instead of "resolve raw audit commit <sha>", and fork creation warns. A fork loop is refused
 earlier still, in `forkCreate` (`refuseShallowForkLoop`), before `--fresh` destroys anything, the
 fork is made or a task is assigned: `loop.RefuseShallowSource` on the checkout when the fork is
-still to be made, `loop.RefuseShallowHistory` on a fork that exists, whose rows list the fetches
-that keep its work before `coop fork rm`. No refusal advises
-deleting `.git/shallow` or a line of it: a fork of a shallow clone keeps that clone's lines, which
-stand in for commits it lacks. `RefuseShallowFork` sends the person to `git fetch --unshallow` in
-the checkout and then in the fork (no fork fetch when the fork has no origin), and to a new fork
-from a full clone if the fork is still shallow after that. Which shallow lines a walk may trust is
-an open decision (task 2026-11-21-let-a-loop-finish-a-task-in-a-shallow-clone-and). Write such a
+still to be made, `loop.RefuseShallowHistory` on a fork that exists, whose rows name the checkout
+fetch and a new fork before `coop fork rm`. No refusal advises deleting `.git/shallow` or a line
+of it: a fork of a shallow clone keeps that clone's lines, which stand in for commits it lacks.
+`RefuseShallowFork` sends the person to `git fetch --unshallow` in the checkout and then to a new
+fork, from a full clone if the checkout stays shallow; it never prints a fetch into the fork, which
+would run the fork's transport programs ([[trusted-git-view]]). Which shallow lines a walk may
+trust is an open decision (task 2026-11-21-let-a-loop-finish-a-task-in-a-shallow-clone-and). Write such a
 file in a test to `<ws>/.git/shallow`: `rev-parse --absolute-git-dir` answers Coop's view, and a
 file written there tests nothing.
 
@@ -282,6 +282,8 @@ converts them. The field is optional at version 1, but a Coop build older than i
 that carries it (strict decoding).
 
 ## Changelog
+- 2026-12-14 — shallow-fork refusals print no fetch into the fork (task
+  2026-12-14-give-fork-fetch-advice-that-cannot-run-an-agent).
 - 2026-12-14 — go-back commands carry GitHardening through `ForkGitCommand` (task
   2026-12-14-stop-telling-a-person-to-run-plain-git-inside-an).
 - 2026-12-14 — a fork that tracks a path its box hides is rebased on the host, a conflict goes to

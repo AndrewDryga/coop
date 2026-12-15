@@ -9,6 +9,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // shallowCloneOf is a `git clone --depth 1` of a three-commit repository: it lacks two commits.
@@ -44,6 +45,32 @@ func TestCompletionInAShallowCloneNamesTheCause(t *testing.T) {
 	}
 	if err := auditShallowRefusal(clone, "task-a"); err == nil || !strings.Contains(err.Error(), "git fetch --unshallow") || strings.Contains(err.Error(), "remove") {
 		t.Fatalf("Git's reading of a shallow clone = %v; want it refused without advice to delete the file", err)
+	}
+	// In a fork's own folder "this repository" is the fork: the fetch is named in the checkout.
+	clone, err := filepath.EvalSymlinks(clone) // by its real path, as Coop names a repository
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := forkspace.Setup(clone, "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := forkspace.LockState(clone, "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = forkspace.EnsureGenerationLocked(clone, "s") // the record coop fork writes, which binds the folder
+	unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if project, fork := ForkFolder(ws); fork != "s" || project != clone {
+		t.Fatalf("ForkFolder(fork s) = %q, %q", project, fork)
+	}
+	fetch := ui.ShellLine([]string{"git", "-C", clone, "fetch", "--unshallow"})
+	if err := auditShallowRefusal(ws, "task-a"); err == nil || !strings.Contains(err.Error(), "this folder is fork s") ||
+		!strings.Contains(err.Error(), fetch) || strings.Contains(err.Error(), "(git fetch --unshallow)") {
+		t.Fatalf("Git's reading of a shallow fork = %v; want the fetch named in %s", err, clone)
 	}
 
 	// A repository with full history, or a shallow file that hides nothing gone, reads as before.

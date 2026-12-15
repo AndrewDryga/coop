@@ -61,7 +61,7 @@ func TestForkWithAHiddenTrackedFileSendsAConflictToThePerson(t *testing.T) {
 	if code == 0 || err == nil {
 		t.Fatalf("loop over a conflict = (%d, %v)\n%s", code, err, out)
 	}
-	for _, want := range []string{"conflict with main", "shared.txt", "no agent ran", "the fork is unchanged", strings.Join(forkspace.GitHardening, " ") + " rebase " + f.parent + " beta", "coop fork beta claude --loop"} {
+	for _, want := range []string{"conflict with main", "shared.txt", "no agent ran", "the fork is unchanged", personGitFlags() + " rebase " + f.parent + " beta", "coop fork beta claude --loop"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the conflict refusal does not say %q:\n%v", want, err)
 		}

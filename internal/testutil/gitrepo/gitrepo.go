@@ -21,6 +21,8 @@ import (
 func New(t *testing.T) (string, func(...string)) {
 	t.Helper()
 	repo := t.TempDir()
+	// Pinned here, not through hermeticEnv: internal's TestHermeticGitTests reads the pins in the
+	// function that runs git init.
 	env := append(os.Environ(),
 		"GIT_CONFIG_GLOBAL="+filepath.Join(t.TempDir(), "noglobal"),
 		"GIT_CONFIG_SYSTEM="+filepath.Join(t.TempDir(), "nosystem"))
@@ -49,10 +51,7 @@ func New(t *testing.T) (string, func(...string)) {
 func ShallowClone(t *testing.T, src string, depth int) (string, func(...string)) {
 	t.Helper()
 	repo := filepath.Join(t.TempDir(), "shallow")
-	env := append(os.Environ(),
-		"GIT_CONFIG_GLOBAL="+filepath.Join(t.TempDir(), "noglobal"),
-		"GIT_CONFIG_SYSTEM="+filepath.Join(t.TempDir(), "nosystem"))
-	env = append(env, noMaintenance...)
+	env := hermeticEnv(t)
 	run := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", args...)
@@ -70,6 +69,64 @@ func ShallowClone(t *testing.T, src string, depth int) (string, func(...string))
 	run("config", "user.email", "t@t")
 	run("config", "user.name", "T")
 	return repo, run
+}
+
+// PlantTransportPrograms writes into repo's own config a program for each setting a fetch in repo
+// runs: remote.origin.uploadpack, core.gitProxy, core.askPass and credential.helper, as an agent
+// can in a fork. Each program records its setting's name and fails. ran lists the settings whose
+// program has run, so a test can show that a command a person is told to run starts none of them.
+// Over a file:// or plain-path remote only remote.<name>.uploadpack can run: core.gitProxy serves
+// git:// URLs, and core.askPass and credential.helper answer an HTTP server's challenge.
+func PlantTransportPrograms(t *testing.T, repo string) (ran func() []string) {
+	t.Helper()
+	marks := t.TempDir()
+	env := hermeticEnv(t)
+	for _, key := range []string{"remote.origin.uploadpack", "core.gitProxy", "core.askPass", "credential.helper"} {
+		program := filepath.Join(t.TempDir(), "planted")
+		script := "#!/bin/sh\n: > '" + filepath.Join(marks, key) + "'\nexit 1\n"
+		if err := os.WriteFile(program, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		value := program
+		if key == "credential.helper" {
+			value = "!" + program // a helper's value is a git-credential-<name> unless it starts a shell command
+		}
+		cmd := exec.Command("git", "-C", repo, "config", key, value)
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git config %s: %v\n%s", key, err, out)
+		}
+	}
+	return func() []string {
+		entries, err := os.ReadDir(marks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := []string{}
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		return names
+	}
+}
+
+// RunPrinted runs line, a command Coop printed for a person, through sh in dir, as a person pastes
+// it, with the same hermetic Git config as New. It returns the command's output and exit error.
+func RunPrinted(t *testing.T, dir, line string) (string, error) {
+	t.Helper()
+	cmd := exec.Command("sh", "-c", line)
+	cmd.Dir, cmd.Env = dir, hermeticEnv(t)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// hermeticEnv is the environment every helper here runs Git with: empty global and system
+// config, and no automatic maintenance.
+func hermeticEnv(t *testing.T) []string {
+	env := append(os.Environ(),
+		"GIT_CONFIG_GLOBAL="+filepath.Join(t.TempDir(), "noglobal"),
+		"GIT_CONFIG_SYSTEM="+filepath.Join(t.TempDir(), "nosystem"))
+	return append(env, noMaintenance...)
 }
 
 // noMaintenance turns off the maintenance git starts after a commit, which since git 2.47 runs in

@@ -3035,8 +3035,24 @@ func auditShallowRefusal(repo, id string) error {
 	if shallow == "false" {
 		return nil
 	}
-	return fmt.Errorf("this repository is shallow, so Git can miss a commit that binds task %s; "+
-		"fetch the full history (git fetch --unshallow)", bindingLabel(id))
+	way := "fetch the full history (git fetch --unshallow)"
+	if project, fork := ForkFolder(repo); fork != "" {
+		way = "this folder is fork " + fork + ", so fetch the full history into your checkout (" +
+			ui.ShellLine([]string{"git", "-C", project, "fetch", "--unshallow"}) + "), then start a new fork from it"
+	}
+	return fmt.Errorf("this repository is shallow, so Git can miss a commit that binds task %s; %s", bindingLabel(id), way)
+}
+
+// ForkFolder is the project checkout and the fork's name when repo is a fork's own folder, as when a
+// person runs coop inside one; otherwise both are "". A shallow refusal there names the checkout,
+// where the full history is fetched, never a fetch in the fork, which runs the transport programs
+// the fork's config names.
+func ForkFolder(repo string) (project, fork string) {
+	project, identity, err := forkspace.ResolveProjectBinding(repo)
+	if err != nil || identity == nil {
+		return "", ""
+	}
+	return project, identity.Name
 }
 
 // ShallowCheckoutCause says why Coop cannot check an attempt in a shallow clone, and the way on.

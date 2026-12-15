@@ -57,8 +57,27 @@ var GitHardening = []string{
 // writes, such as a fork: GitHardening, so the hooks, fsmonitor, pager, editor and signing programs
 // that repository's config names do not run on the host. A person's command cannot use the trusted
 // view, so the filter and merge drivers that config names still run, and the advice says so.
+//
+// It also refuses every transport (personNoTransport). A command that never asks to fetch still
+// fetches when the repository is a partial clone and lacks an object it reads, and that fetch runs
+// the remote.<name>.uploadpack, core.gitProxy, core.askPass and credential.helper the config names.
 func PersonGitArgs(dir string, args ...string) []string {
-	return slices.Concat([]string{"git", "-C", dir}, GitHardening, args)
+	return slices.Concat([]string{"git", "-C", dir}, GitHardening, personNoTransport, args)
+}
+
+// personNoTransport refuses every transport before a connection starts, for a command and every
+// Git child it starts. protocol.<name>.allow outranks protocol.allow, and the repository's config
+// can set it, so each transport Git has by name is refused too. Not in GitHardening: Coop's own
+// fetches between its repositories need the file transport.
+var personNoTransport = []string{
+	"-c", "protocol.allow=never",
+	"-c", "protocol.file.allow=never",
+	"-c", "protocol.git.allow=never",
+	"-c", "protocol.ssh.allow=never",
+	"-c", "protocol.http.allow=never",
+	"-c", "protocol.https.allow=never",
+	"-c", "protocol.ftp.allow=never",
+	"-c", "protocol.ftps.allow=never",
 }
 
 // GitClone clones src→dst carrying GitHardening like every other repo-touching git call:
