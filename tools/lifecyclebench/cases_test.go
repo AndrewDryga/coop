@@ -396,3 +396,12 @@ func TestACPSwitchUsesCurrentBoxEvidenceAndCleansUp(t *testing.T) {
 		}
 	}
 }
+
+func TestReadinessCannotHideFailedExit(t *testing.T) {
+	b, _, _ := standInBench(t)
+	writeExecutable(t, b.coop, "#!/bin/sh\n: > "+readyFile+"\nexit 9\n")
+	got, err := b.caseStart(t.Context(), nil)
+	if err != nil || got.OK || !strings.Contains(got.Detail, "exited 9") {
+		t.Fatalf("failed launch: %+v %v", got, err)
+	}
+}

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
 const (
@@ -267,5 +269,19 @@ func TestCleanupRemovesAVolumeAsAVolume(t *testing.T) {
 	want := [][]string{{"rm", "-f", "box1"}, {"volume", "rm", "-f", "ipc1"}}
 	if !slices.EqualFunc(fake.commands, want, slices.Equal[[]string]) {
 		t.Errorf("commands = %q", fake.commands)
+	}
+}
+
+func TestAppleInventoryIncludesStoppedVMsButNotServices(t *testing.T) {
+	rows := make([]runtime.AppleResource, 3)
+	rows[0].ID = "ordinary"
+	rows[0].Status.State = "stopped"
+	rows[0].Configuration.Labels = map[string]string{"coop": "box", sampleLabel: "mine", "coop.host": "owner"}
+	rows[1].ID = "filtered"
+	rows[1].Configuration.Labels = map[string]string{"coop.apple.network": "run"}
+	rows[2].ID = "db"
+	rows[2].Configuration.Labels = map[string]string{"coop": "service"}
+	if got := appleBoxes(rows); !maps.Equal(got, map[string]labels{"c:ordinary": {sample: "mine", host: "owner"}, "c:filtered": {network: "run"}}) {
+		t.Fatalf("Apple inventory = %v", got)
 	}
 }

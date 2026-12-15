@@ -226,9 +226,16 @@ func checkQualifiedTraffic(t *testing.T, snapshot networkview.Snapshot, ruleID s
 
 // Exercise the Apple launch and observer against the same no-proxy
 // workload and traffic assertions as the Docker qualification.
+func appleTrialConfig(dir string) *config.Config {
+	return &config.Config{ConfigDir: dir, HomeInBox: "/home/node", BaseImage: appleBase(), Egress: "filtered", Memory: "512m", Pids: "128", CPUs: "1", NoNewPrivileges: true}
+}
 func checkAppleTraffic(t *testing.T) {
+	if raw := os.Getenv(appleTrialChild); raw != "" {
+		runAppleTrialChild(t, raw)
+		return
+	}
 	ctx := t.Context()
-	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: appleBase(), Egress: "filtered", Memory: "512m", Pids: "128", CPUs: "1", NoNewPrivileges: true}
+	cfg := appleTrialConfig(t.TempDir())
 	rt := fixtureRuntime(t, cfg)
 	repo, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -249,6 +256,10 @@ func checkAppleTraffic(t *testing.T) {
 	if err = setupAppleNetwork(ctx, cfg, rt, store, repo, io.Discard); err != nil {
 		t.Fatal(err)
 	}
+	for _, failure := range []string{"supervisor-loss", "observer-loss"} {
+		t.Run(failure, func(t *testing.T) { checkAppleInterruption(t, rt, store, failure) })
+	}
+	// The same store must still admit and seal a successful run after recovery.
 	mode := egress.Filtered
 	policy, err := store.Admit(repo, networkstate.Admission{InvocationMode: &mode, Operator: []egress.Input{{Origin: egress.Origin{Kind: "operator"}, Rules: []egress.Rule{{To: egress.Destination{Domain: "example.com"}, Protocol: "tls", Ports: []int{443}}}}}})
 	if err != nil {

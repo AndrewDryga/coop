@@ -26,12 +26,12 @@ import (
 type appleAdmission struct {
 	filesystemAdmission
 	appleBoundary
-	execution     *appleExecution
-	reviewVolumes func(context.Context) error
-	dir           string
-	options       []string
-	initID        string
-	release       func() error
+	execution                  *appleExecution
+	reviewVolumes              func(context.Context) error
+	dir                        string
+	options                    []string
+	initID                     string
+	releaseInit, releaseClient func() error
 }
 
 var appleUnicode = sync.OnceValues(fsfilter.UnicodeData)
@@ -126,7 +126,7 @@ func prepareAppleGuest(ctx context.Context, rt runtime.Runtime, cfg *config.Conf
 		return nil, err
 	}
 	alias := "coop-apple-init:" + newAppleLaunchID()
-	a.release, err = pinAppleTag(ctx, rt, boot.Image, alias, boot.ImageID)
+	a.releaseInit, err = pinAppleTag(ctx, rt, boot.Image, alias, boot.ImageID)
 	if err != nil {
 		return nil, err
 	}
@@ -136,9 +136,26 @@ func prepareAppleGuest(ctx context.Context, rt runtime.Runtime, cfg *config.Conf
 	return a, nil
 }
 
+// The admission goroutine is joined before deferred cleanup. Retry a failed
+// unpin at teardown without deleting a name that was already released.
+func (a *appleAdmission) release() error {
+	var errs []error
+	for _, pin := range []*func() error{&a.releaseClient, &a.releaseInit} {
+		if *pin == nil {
+			continue
+		}
+		if err := (*pin)(); err != nil {
+			errs = append(errs, err)
+		} else {
+			*pin = nil
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // Only the trusted init can see the control share. Recheck after the
 // guest holds its O_PATH pins, before any code from the workload starts.
-func (a *appleAdmission) admit(ctx context.Context) error {
+func (a *appleAdmission) admit(ctx context.Context, stopWorkload context.CancelFunc) error {
 	poll := time.NewTicker(15 * time.Millisecond)
 	defer poll.Stop()
 	for {
@@ -150,6 +167,11 @@ func (a *appleAdmission) admit(ctx context.Context) error {
 				if os.IsNotExist(err) {
 					continue
 				}
+				return err
+			}
+			// Both images are open. No temporary image tag should outlive
+			// the supervisor if it dies during an admitted workload.
+			if err := a.release(); err != nil {
 				return err
 			}
 			for _, s := range a.snapshots {
@@ -166,7 +188,7 @@ func (a *appleAdmission) admit(ctx context.Context) error {
 				}
 			}
 			if a.execution != nil {
-				if err := a.execution.start(ctx); err != nil {
+				if err := a.execution.start(ctx, stopWorkload); err != nil {
 					return err
 				}
 			}
@@ -183,7 +205,7 @@ func (a *appleAdmission) run(ctx context.Context, run func(context.Context) (int
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		err := a.admit(child)
+		err := a.admit(child, cancel)
 		if err != nil {
 			cancel()
 		}

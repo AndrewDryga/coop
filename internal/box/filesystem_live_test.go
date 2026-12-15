@@ -85,9 +85,9 @@ func TestFilesystemEmptyPolicyRuntime(t *testing.T) {
 }
 
 func TestFilesystemServiceRuntime(t *testing.T) {
-	image := os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
+	image := filesystemClientImage()
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
-		t.Skip("requires an explicit installed client image and local Docker")
+		t.Skip("requires an explicit installed client image and local runtime")
 	}
 	repo, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -119,7 +119,7 @@ time.sleep(120)`
 	if err := os.WriteFile(file, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	rt := runtime.Runtime{Name: "docker"}
+	rt := fixtureRuntime(t, &config.Config{})
 	defer func() {
 		if err := DownServicesFile(rt, repo, file, false, io.Discard, io.Discard); err != nil {
 			t.Error(err)
@@ -134,6 +134,33 @@ time.sleep(120)`
 		t.Fatalf("service proof: %q %v", proof, err)
 	}
 	t.Log("actual Compose service and guarded shell healthcheck passed")
+	if rt.AppleReady() {
+		// Apple replaces a stopped service VM. Require the replacement to
+		// produce the same denial proof again, without a stale marker.
+		instance := func() string {
+			t.Helper()
+			rows, err := rt.AppleResources(t.Context(), "container", false, map[string]string{composeProjectLabel: ComposeProjectFor(repo, ""), composeServiceLabel: "fixture"})
+			if err != nil || len(rows) != 1 || rows[0].Configuration.Labels[runtime.AppleInstance] == "" {
+				t.Fatalf("service identity: %d running, %v", len(rows), err)
+			}
+			return rows[0].Configuration.Labels[runtime.AppleInstance]
+		}
+		before := instance()
+		if code, err := rt.RunInterruptible(t.Context(), nil, &output, &output, "stop", ComposeProjectFor(repo, "")+"-fixture"); err != nil || code != 0 {
+			t.Fatalf("stop: %d %v %s", code, err, output.String())
+		}
+		if err := os.Remove(filepath.Join(repo, "service-proof")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := UpServicesReviewed(rt, repo, file, nil, &output, &output); err != nil {
+			t.Fatalf("service restart: %v %s", err, output.String())
+		}
+		again, err := os.ReadFile(filepath.Join(repo, "service-proof"))
+		if err != nil || !bytes.Equal(again, proof) || instance() == before {
+			t.Fatalf("replacement service proof: %q %v", again, err)
+		}
+		return
+	}
 	state, err := serviceStateRoot("filesystem")
 	if err != nil {
 		t.Fatal(err)
@@ -191,9 +218,12 @@ for p in ['/workspace/public','/workspace/.env']:
 }
 
 func TestFilesystemServiceGrantsRuntime(t *testing.T) {
-	image := os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
+	image := filesystemClientImage()
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
-		t.Skip("requires an explicit installed client image and local Docker")
+		t.Skip("requires an explicit installed client image and local runtime")
+	}
+	if os.Getenv("COOP_RUNTIME") == "container" {
+		t.Setenv(ServiceStateRootEnv, t.TempDir())
 	}
 	repo, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -223,7 +253,7 @@ func TestFilesystemServiceGrantsRuntime(t *testing.T) {
 	if err := os.WriteFile(file, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	rt := runtime.Runtime{Name: "docker"}
+	rt := fixtureRuntime(t, &config.Config{})
 	review, err := ReviewServiceStart(repo, file, rt, true)
 	if err != nil || review.Secrets == nil {
 		t.Fatalf("secret review: %v", err)
@@ -248,6 +278,48 @@ func TestFilesystemServiceGrantsRuntime(t *testing.T) {
 	if _, err := UpServicesReviewed(rt, repo, file, review, &output, &output); err != nil {
 		t.Fatalf("approved service start: %v\n%s", err, output.String())
 	}
+	script := `import errno,sys
+for p in ['/workspace/.env','/workspace/.ENV']:
+ try: open(p).read()
+ except OSError as e: assert e.errno==errno.EACCES or e.errno==errno.ENOENT and not __import__('os').path.lexists(p),(p,e)
+ else: raise AssertionError(p+' exposed')
+for p in ['/workspace/tls.key','/workspace/TLS.KEY']:
+ if p.endswith('TLS.KEY') and not __import__('os').path.lexists(p): continue
+ assert open(p).read()=='inert granted fixture'
+ assert __import__('os').stat(p).st_size==len('inert granted fixture')
+if sys.argv[1]=='granted':
+ assert open('/key').read()=='inert granted fixture'
+ try: open('/key','w')
+ except OSError as e: assert e.errno in [errno.EACCES,errno.EROFS],e
+ else: raise AssertionError('read grant allowed a write')`
+	if rt.AppleReady() {
+		for _, name := range []string{"granted", "ordinary"} {
+			id := ComposeProjectFor(repo, "") + "-" + name
+			output.Reset()
+			code, err := rt.RunInterruptible(t.Context(), nil, &output, &output, "exec", id, "python3", "-c", script+"\nprint('GRANT_OK')", name)
+			if err != nil || code != 0 || strings.TrimSpace(output.String()) != "GRANT_OK" {
+				t.Fatalf("%s: %d %v %s", name, code, err, output.String())
+			}
+		}
+		if _, ok := stackRunning(t.Context(), rt, repo, file, "", false); !ok {
+			t.Fatal("could not join approved stack")
+		}
+		_, _, _, key, err := serviceApprovalScope(repo, file, data, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		root, err := serviceApprovalRoot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(root, key+".json")); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := stackRunning(t.Context(), rt, repo, file, "", false); ok {
+			t.Fatal("joined a stack after its grant was revoked")
+		}
+		return
+	}
 	state, err := serviceStateRoot("filesystem")
 	if err != nil {
 		t.Fatal(err)
@@ -267,20 +339,7 @@ func TestFilesystemServiceGrantsRuntime(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer docker.Close()
-		script := `import errno,sys
-for p in ['/workspace/.env','/workspace/.ENV']:
- try: open(p).read()
- except OSError as e: assert e.errno==errno.EACCES or e.errno==errno.ENOENT and not __import__('os').path.lexists(p),(p,e)
- else: raise AssertionError(p+' exposed')
-for p in ['/workspace/tls.key','/workspace/TLS.KEY']:
- if not __import__('os').path.lexists(p): continue
- assert open(p).read()=='inert granted fixture'
- assert __import__('os').stat(p).st_size==len('inert granted fixture')
-if sys.argv[1]=='granted':
- assert open('/key').read()=='inert granted fixture'
- try: open('/key','w')
- except OSError as e: assert e.errno in [errno.EACCES,errno.EROFS],e
- else: raise AssertionError('read grant allowed a write')`
+
 		consumer := r.Consumers[len(r.Consumers)-1]
 		if evidence, err := docker.ExecRead(t.Context(), consumer, 4096, "python3", "-c", "import json,sys\ntry:\n exec("+strconv.Quote(script)+")\nexcept Exception as e:\n print(json.dumps({'failure': str(e)}))\nelse:\n print('GRANT_OK')", r.Service); err != nil || !bytes.Contains(evidence, []byte("GRANT_OK")) {
 			t.Fatalf("%s: %v\n%s", r.Service, err, evidence)
@@ -854,10 +913,214 @@ func TestFilesystemBoxRunStopsOnAHostSignalRuntime(t *testing.T) {
 	}
 }
 
+func checkAppleDirectBinds(t *testing.T) {
+	rt := fixtureRuntime(t, &config.Config{})
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(repo, ".agent"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(repo, ".agent", "compose.yml")
+	ignore := filepath.Join(repo, ".coopignore")
+	doc := fmt.Sprintf(`services:
+  probe:
+    image: %s
+    volumes: ["../.env:/covered:ro", "../.coopignore:/policy:ro"]
+    command: ["sleep","180"]
+    healthcheck:
+      test: ["CMD-SHELL","test -f /covered && test ! -s /covered && test -s /policy"]
+      interval: 1s
+      timeout: 2s
+      retries: 3
+`, appleBase())
+	for path, body := range map[string]string{file: doc, ignore: "# first\n", filepath.Join(repo, ".env"): "inert secret"} {
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const owner = "session-direct"
+	ctx := context.WithValue(t.Context(), markServiceDefinitionKey{}, true)
+	defer func() {
+		if err := StopServicesForOwner(context.Background(), rt, repo, repo, owner, true); err != nil {
+			t.Error(err)
+		}
+	}()
+	start := func(expected string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if _, err := startServicesFileContext(ctx, rt, repo, file, owner, "", nil, io.Discard, &out, false, false, nil, nil); err != nil {
+			t.Fatalf("start direct binds: %v %s", err, out.String())
+		}
+		if _, ok := stackRunning(ctx, rt, repo, file, owner, false); !ok {
+			t.Fatal("unchanged direct binds refused a session join")
+		}
+		rows, err := rt.AppleResources(ctx, "container", false, map[string]string{composeProjectLabel: ComposeProjectFor(repo, owner)})
+		if err != nil || len(rows) != 1 || rows[0].Configuration.Labels[runtime.AppleInstance] == "" {
+			t.Fatalf("direct VM identity: %d %v", len(rows), err)
+		}
+		out.Reset()
+		if code, err := rt.RunInterruptible(ctx, nil, &out, &out, "exec", rows[0].ID, "cat", "/policy"); err != nil || code != 0 || strings.TrimSpace(out.String()) != expected {
+			t.Fatalf("direct policy: %d %v %q", code, err, out.String())
+		}
+		return rows[0].Configuration.Labels[runtime.AppleInstance]
+	}
+	first := start("# first")
+	if start("# first") != first {
+		t.Fatal("replaced unchanged direct binds")
+	}
+	if err := os.WriteFile(ignore, []byte("# second\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := stackRunning(ctx, rt, repo, file, owner, false); ok {
+		t.Fatal("joined stale policy copy")
+	}
+	if start("# second") == first {
+		t.Fatal("retained stale policy copy")
+	}
+}
+
+func checkAppleServiceReuse(t *testing.T, repo string) {
+	rt := fixtureRuntime(t, &config.Config{})
+	file := filepath.Join(repo, "compose.yml")
+	save := func(name, body string) {
+		t.Helper()
+		tmp := filepath.Join(repo, "next")
+		if err := os.WriteFile(tmp, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmp, filepath.Join(repo, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("later", "initially public")
+	// The service itself checks access. Only a successful check creates
+	// the readiness marker in this VM's private filesystem.
+	script := `import os,errno,time
+def hidden(name):
+ try: open(name).read()
+ except OSError as e: assert e.errno==errno.EACCES or e.errno==errno.ENOENT and not os.path.lexists(name),(name,e)
+ else: raise AssertionError(name+' was readable')
+hidden('.env')
+if open('public').read()=='policy changed': hidden('later')
+else: assert open('later').read()=='initially public'
+open('/tmp/ready','w').close()
+time.sleep(300)`
+	services := map[string]any{}
+	for _, name := range []string{"alpha", "beta"} {
+		services[name] = map[string]any{
+			"image": appleBase(), "volumes": []string{".:/workspace:ro"}, "working_dir": "/workspace",
+			"command":     []string{"python3", "-c", script},
+			"healthcheck": map[string]any{"test": []string{"CMD-SHELL", "test -f /tmp/ready"}, "interval": "1s", "timeout": "2s", "retries": 3},
+		}
+	}
+	data, err := yaml.Marshal(map[string]any{"services": services})
+	if err != nil {
+		t.Fatal(err)
+	}
+	save("compose.yml", string(data))
+	defer func() {
+		if err := DownServicesFile(rt, repo, file, false, io.Discard, io.Discard); err != nil {
+			t.Error(err)
+		}
+	}()
+	project := ComposeProjectFor(repo, "")
+	instances := func() map[string]string {
+		t.Helper()
+		rows, err := rt.AppleResources(t.Context(), "container", true, map[string]string{composeProjectLabel: project})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := map[string]string{}
+		for _, row := range rows {
+			labels := row.Configuration.Labels
+			name := labels[composeServiceLabel]
+			if row.Status.State != "running" || labels[runtime.AppleInstance] == "" || res[name] != "" {
+				t.Fatalf("unexpected service %q: %s", name, row.Status.State)
+			}
+			res[name] = labels[runtime.AppleInstance]
+		}
+		return res
+	}
+	up := func() map[string]string {
+		t.Helper()
+		var out bytes.Buffer
+		if _, err := UpServicesReviewed(rt, repo, file, nil, &out, &out); err != nil {
+			t.Fatalf("up: %v %s", err, out.String())
+		}
+		res := instances()
+		if len(res) != 2 || res["alpha"] == "" || res["beta"] == "" {
+			t.Fatal("missing service VM")
+		}
+		return res
+	}
+	checkJoin := func(want bool) {
+		t.Helper()
+		if _, ok := stackRunning(t.Context(), rt, repo, file, "", false); ok != want {
+			t.Fatalf("can join stack = %v, want %v", ok, want)
+		}
+	}
+	first := up()
+	save("public", "edited public")
+	checkJoin(true)
+	second := up()
+	for name, id := range first {
+		if second[name] != id {
+			t.Fatalf("%s: restarted after public save", name)
+		}
+	}
+	save(".env", "replacement inert fixture")
+	checkJoin(false)
+	third := up()
+	for name, id := range second {
+		if third[name] == id {
+			t.Fatalf("%s: protected replacement reused old admission", name)
+		}
+	}
+	save("public", "policy changed")
+	save(".coopignore", "later\n")
+	checkJoin(false)
+	fourth := up()
+	for name, id := range third {
+		if fourth[name] == id {
+			t.Fatalf("%s: policy change reused old admission", name)
+		}
+	}
+	reject := func() {
+		t.Helper()
+		broken, err := yaml.Marshal(map[string]any{"services": services})
+		if err != nil {
+			t.Fatal(err)
+		}
+		save("compose.yml", string(broken))
+		if _, err := UpServicesReviewed(rt, repo, file, nil, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "failed its health check") {
+			t.Fatalf("expected failed health check: %v", err)
+		}
+	}
+	bad := map[string]any{"test": []string{"CMD", "false"}, "interval": "1s", "timeout": "2s", "retries": 1}
+	services["gamma"] = map[string]any{"image": appleBase(), "command": []string{"sleep", "60"}, "healthcheck": bad}
+	reject()
+	if left := instances(); len(left) != 2 || left["alpha"] != fourth["alpha"] || left["beta"] != fourth["beta"] {
+		t.Fatal("failed addition displaced an existing service")
+	}
+	delete(services, "gamma")
+	// A failed replacement of the second service must leave the first running.
+	services["beta"].(map[string]any)["healthcheck"] = bad
+	reject()
+	if left := instances(); len(left) != 1 || left["alpha"] != fourth["alpha"] {
+		t.Fatal("failed launch did not preserve just the healthy sibling")
+	}
+	save("compose.yml", string(data))
+	if again := up(); again["alpha"] != fourth["alpha"] || again["beta"] == fourth["beta"] {
+		t.Fatal("unexpected service replacement after recovery")
+	}
+}
+
 func TestFilesystemServiceReuseRuntime(t *testing.T) {
-	image := os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
+	image := filesystemClientImage()
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
-		t.Skip("requires explicit local Docker qualification")
+		t.Skip("requires explicit local runtime qualification")
 	}
 	repo, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -867,6 +1130,11 @@ func TestFilesystemServiceReuseRuntime(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0644); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if os.Getenv("COOP_RUNTIME") == "container" {
+		t.Run("direct", checkAppleDirectBinds)
+		t.Run("stack", func(t *testing.T) { checkAppleServiceReuse(t, repo) })
+		return
 	}
 	doc := map[string]any{"services": map[string]any{"fixture": map[string]any{
 		"image": image, "volumes": []string{".:/workspace:ro"}, "working_dir": "/workspace", "command": []string{"sleep", "120"},
@@ -1347,7 +1615,7 @@ func TestFilesystemBootGuardRuntime(t *testing.T) {
 // A host rename can replace a pathname already warm in the guest cache. Sparse
 // final identity checks are safe only if those fresh opens see the pinned object.
 func TestFilesystemWarmedPublicAliasesRuntime(t *testing.T) {
-	image := os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
+	image := filesystemClientImage()
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
 		t.Skip("requires an installed client image and local runtime")
 	}
@@ -1392,18 +1660,45 @@ func TestFilesystemWarmedPublicAliasesRuntime(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	a, err := prepareFilesystemAdmission(ctx, runtime.Runtime{Name: "docker"}, []string{repo}, [][]string{grants}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := a.close(); err != nil {
-			t.Error(err)
+	cfg := &config.Config{}
+	rt := fixtureRuntime(t, cfg)
+	var launch func(string, io.Writer) (int, error)
+	if rt.AppleReady() {
+		guard, err := prepareAppleGuest(ctx, rt, cfg, t.TempDir(), []Mount{{Kind: Bind, Source: repo, Target: "/workspace"}}, func(string) {}, "", false, grants)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}()
-	image, _, err = a.docker.Image(ctx, image)
-	if err != nil {
-		t.Fatal(err)
+		defer func() {
+			if err := guard.release(); err != nil {
+				t.Error(err)
+			}
+		}()
+		launch = func(script string, output io.Writer) (int, error) {
+			args := []string{"run", "--rm", "--network", "none", "--workdir", "/workspace", "-v", repo + ":/workspace"}
+			args = append(args, guard.options...)
+			args = append(args, image, "python3", "-c", script)
+			return guard.run(ctx, func(child context.Context) (int, error) {
+				return rt.RunInterruptible(child, nil, output, output, args...)
+			})
+		}
+	} else {
+		a, err := prepareFilesystemAdmission(ctx, rt, []string{repo}, [][]string{grants}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := a.close(); err != nil {
+				t.Error(err)
+			}
+		}()
+		image, _, err = a.docker.Image(ctx, image)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		launch = func(script string, output io.Writer) (int, error) {
+			return a.run(ctx, image, []string{"python3", "-c", script}, []string{"--network", "none", "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--workdir", "/workspace", "--mount", networkMount("bind", repo, "/workspace", false)}, nil, output, output, nil)
+		}
 	}
 	script := `import errno,os,time
 for i in range(3):
@@ -1441,7 +1736,7 @@ print('all warmed aliases enforced')`
 	var output bytes.Buffer
 	done := make(chan error, 1)
 	go func() {
-		code, err := a.run(ctx, image, []string{"python3", "-c", script}, []string{"--network", "none", "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--workdir", "/workspace", "--mount", networkMount("bind", repo, "/workspace", false)}, nil, &output, &output, nil)
+		code, err := launch(script, &output)
 		if code != 0 && err == nil {
 			err = fmt.Errorf("alias probe exited %d", code)
 		}

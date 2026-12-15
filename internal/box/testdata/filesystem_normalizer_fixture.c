@@ -84,7 +84,15 @@ static int test_control(int argc, char **argv) {
         return !owner || kill(owner, SIGUSR2);
     }
     /* Each lookup FD is closed immediately so observation cannot retain an object. */
-    for (int attempt = 0; attempt < 200; attempt++) {
+    /* The kernel retires objects asynchronously. Retain the original
+       two-second observation, then follow the very same IDs under load. */
+    struct timespec start, now;
+    if (clock_gettime(CLOCK_MONOTONIC, &start)) return 1;
+    int reported = 0;
+    for (;;) {
+        if (clock_gettime(CLOCK_MONOTONIC, &now)) return 1;
+        long elapsed = (now.tv_sec - start.tv_sec)*1000 + (now.tv_nsec - start.tv_nsec)/1000000;
+        int report = (!reported && elapsed >= 2000) || elapsed >= 30000;
         int alive = 0;
         for (int i = 2; i < argc; i++) {
             char kind[16], extra; unsigned id;
@@ -94,11 +102,20 @@ static int test_control(int argc, char **argv) {
             else if (!strcmp(kind, "map")) fd = bpf_map_get_fd_by_id(id);
             else if (!strcmp(kind, "link")) fd = bpf_link_get_fd_by_id(id);
             else return 1;
-            if (fd >= 0) { close(fd); alive++; }
+            if (fd >= 0) {
+                close(fd);
+                alive++;
+                if (report) fprintf(stderr, "%s still visible at %ld ms\n", argv[i], elapsed);
+            }
             else if (errno != ENOENT) { perror(argv[i]); return 1; }
         }
-        if (!alive) return 0;
-        usleep(10000);
+        if (!alive) {
+            fprintf(stderr, "all captured identities absent at %ld ms\n", elapsed);
+            return 0;
+        }
+        if (elapsed >= 30000) break;
+        if (report) reported = 1;
+        usleep(reported ? 100000 : 10000);
     }
     fprintf(stderr, "captured BPF identities survived retirement\n");
     return 1;

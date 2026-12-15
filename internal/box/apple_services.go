@@ -22,6 +22,7 @@ import (
 )
 
 const appleStackLabel = "coop.apple.definition"
+const appleProtectionLabel = "coop.apple.protection"
 const appleStackLaunch = "coop.apple.launch"
 
 type appleStack struct {
@@ -30,6 +31,7 @@ type appleStack struct {
 	controller                                     bool
 	grants                                         map[string][]string
 	shadows                                        map[string][]serviceDecoy
+	policyCopies                                   map[string][]byte
 	pins                                           map[string]string
 	rt                                             runtime.Runtime
 	project, network, dir, file, workspace, launch string
@@ -142,7 +144,7 @@ func (a *appleStack) mounts(ctx context.Context, p appleStep, entries *[]runtime
 				}
 				switch {
 				case d.bindSource != "":
-					body, e := os.ReadFile(d.bindSource)
+					body, e := a.policyCopy(d.bindSource)
 					if e != nil {
 						return nil, nil, e
 					}
@@ -327,8 +329,168 @@ func (a *appleStack) launchStep(ctx context.Context, p appleStep, id string) (re
 	return a.startContainer(ctx, p, id, append(args, volumes...), nil)
 }
 
+func (a *appleStack) planProtection(ctx context.Context, data []byte) ([]string, error) {
+	var hidden []string
+	var err error
+	plans := shadowPlansFrom(ctx)
+	if plans == nil {
+		plans = &shadowPlans{}
+	}
+	a.shadows, hidden, _, err = plans.plan(a.workspace, a.file, data)
+	if err != nil {
+		return nil, err
+	}
+	if grant, ok := ApprovedServiceSecrets(a.workspace, a.file, data); ok {
+		names, e := activeElevatedServiceNames(plans, a.workspace, a.file, data, grant)
+		if e != nil {
+			return nil, e
+		}
+		a.pins = map[string]string{}
+		for _, name := range names {
+			if grant.Images[name] == "" {
+				return nil, fmt.Errorf("missing approved image for %s", name)
+			}
+			a.pins[name] = grant.Images[name]
+		}
+		decoys := a.shadows
+		a.shadows, hidden = keepDecoysOutside(decoys, grant.Paths)
+		a.grants = grantedFilesystemPaths(decoys, a.shadows)
+	}
+	return hidden, nil
+}
+
+func appleWorkspaceBound(s serviceSpec) bool {
+	for _, volume := range s.Volumes {
+		source, _ := bindSourceTarget(volume)
+		if serviceVolumeIsBind(volume, source) {
+			return true
+		}
+	}
+	return false
+}
+
+// Use the exact same bytes for the mounted policy copy and its reuse label.
+func (a *appleStack) policyCopy(path string) ([]byte, error) {
+	if b, ok := a.policyCopies[path]; ok {
+		return b, nil
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if a.policyCopies == nil {
+		a.policyCopies = make(map[string][]byte)
+	}
+	a.policyCopies[path] = body
+	return body, nil
+}
+
+// Exact decoys have no guest filesystem admission. Other workspace
+// subpaths share a single guarded root, regardless of the bind count.
+func (a *appleStack) protection(name string, guard *appleAdmission) (string, error) {
+	var live bool
+	parts := []string{a.pins[name]}
+volumes:
+	for _, v := range a.doc.Services[name].Volumes {
+		source, target := bindSourceTarget(v)
+		if !serviceVolumeIsBind(v, source) {
+			continue
+		}
+		for _, d := range a.shadows[name] {
+			if d.target != target {
+				continue
+			}
+			kind := "file"
+			if d.dir {
+				kind = "directory"
+			}
+			if d.bindSource != "" {
+				body, err := a.policyCopy(d.bindSource)
+				if err != nil {
+					return "", err
+				}
+				kind = fmt.Sprintf("policy:%x", sha256.Sum256(body))
+			}
+			parts = append(parts, target, kind)
+			continue volumes
+		}
+		live = true
+	}
+	if !live {
+		return serviceDefinition([]byte("decoys"), parts), nil
+	}
+	var snapshot *filesystemSnapshot
+	if guard != nil {
+		if len(guard.snapshots) != 1 {
+			return "", errors.New("missing service workspace admission")
+		}
+		snapshot = guard.snapshots[0]
+	} else {
+		_, root, err := workspaceRoots(a.workspace)
+		if err != nil {
+			return "", err
+		}
+		profile, err := filesystemVolumeProfile(root, a.dir)
+		if err != nil {
+			return "", err
+		}
+		snapshot, err = captureFilesystemSnapshot(root, profile, a.grants[name], nil)
+		if err != nil {
+			return "", err
+		}
+	}
+	digest, err := snapshot.digest()
+	if err != nil {
+		return "", err
+	}
+	return serviceDefinition([]byte(digest), parts), nil
+}
+
+// Compute expectations separately from observation. A shared-lock join
+// may decline a stale VM but only an exclusive start may replace it.
+func appleJoinProtections(ctx context.Context, workspace, file string, data []byte, services, exposed []string) (map[string]string, error) {
+	a := appleStack{workspace: workspace, file: file}
+	if err := yaml.Unmarshal(data, &a.doc); err != nil {
+		return nil, err
+	}
+	want := map[string]string{}
+	for _, name := range services {
+		service, ok := a.doc.Services[name]
+		if !ok {
+			return nil, errors.New("unknown Apple service")
+		}
+		if !appleWorkspaceBound(service) {
+			continue
+		}
+		if a.dir == "" {
+			dir, err := privateWorkspaceTempDir(workspace, "coop-apple-join-", exposed...)
+			if err != nil {
+				return nil, err
+			}
+			a.dir = dir
+			defer os.RemoveAll(dir)
+			if _, err := a.planProtection(ctx, data); err != nil {
+				return nil, err
+			}
+		}
+		digest, err := a.protection(name, nil)
+		if err != nil {
+			return nil, err
+		}
+		want[name] = digest
+	}
+	return want, nil
+}
+
 func (a *appleStack) startContainer(ctx context.Context, p appleStep, id string, args []string, guard *appleAdmission) error {
 	labels := maps.Clone(a.labels)
+	if appleWorkspaceBound(p.service) {
+		protection, err := a.protection(p.name, guard)
+		if err != nil {
+			return err
+		}
+		labels[appleProtectionLabel] = protection
+	}
 	labels[composeServiceLabel] = p.name
 	labels[runtime.AppleStopSeconds] = fmt.Sprint(p.stopSeconds)
 	labels[appleStackLaunch] = a.launch
@@ -415,7 +577,15 @@ func (a *appleStack) step(ctx context.Context, p appleStep) error {
 	if len(rows) > 1 || len(rows) == 1 && rows[0].ID != id {
 		return errors.New("conflicting service identity")
 	}
-	if len(rows) == 1 && (a.filtered || rows[0].Configuration.Labels[appleStackLabel] != a.labels[appleStackLabel] || rows[0].Status.State != "running") {
+	reuse := len(rows) == 1 && !a.filtered && rows[0].Configuration.Labels[appleStackLabel] == a.labels[appleStackLabel] && rows[0].Status.State == "running"
+	if reuse && appleWorkspaceBound(p.service) {
+		protection, err := a.protection(p.name, nil)
+		if err != nil {
+			return err
+		}
+		reuse = rows[0].Configuration.Labels[appleProtectionLabel] == protection
+	}
+	if len(rows) == 1 && !reuse {
 		if _, err = a.rt.RemoveByLabels(ctx, labels); err != nil {
 			return err
 		}
@@ -533,27 +703,9 @@ func startAppleServices(ctx context.Context, rt runtime.Runtime, workspace, file
 	if filtered {
 		a.launch = scope.launch
 	}
-	a.grants, err = serviceFilesystemGrants(shadowPlansFrom(ctx), workspace, file, data)
+	result.hidden, err = a.planProtection(ctx, data)
 	if err != nil {
 		return result, err
-	}
-	a.shadows, result.hidden, _, err = shadowPlansFrom(ctx).plan(workspace, file, data)
-	if err != nil {
-		return result, err
-	}
-	if grant, ok := ApprovedServiceSecrets(workspace, file, data); ok {
-		names, e := activeElevatedServiceNames(shadowPlansFrom(ctx), workspace, file, data, grant)
-		if e != nil {
-			return result, e
-		}
-		a.pins = map[string]string{}
-		for _, name := range names {
-			if grant.Images[name] == "" {
-				return result, fmt.Errorf("missing approved image for %s", name)
-			}
-			a.pins[name] = grant.Images[name]
-		}
-		a.shadows, result.hidden = keepDecoysOutside(a.shadows, grant.Paths)
 	}
 	maps.Copy(a.labels, labels)
 	a.labels[composeProjectLabel] = project
@@ -570,15 +722,25 @@ func startAppleServices(ctx context.Context, rt runtime.Runtime, workspace, file
 		a.labels[controllerServiceJobLabel] = job
 		a.labels[controllerServiceDaemonLabel] = fmt.Sprintf("%x", sha256.Sum256([]byte(daemon)))
 	}
-	// Reuse also needs the same grant, private data, runtime role and limits.
+	if mark, _ := ctx.Value(markServiceDefinitionKey{}).(bool); mark {
+		a.labels[serviceDefinitionLabel] = sessionServiceDefinition(data, result.names)
+	}
+	// A checkout can keep a healthy sibling when another definition
+	// changes. Session owners still require the entire definition above.
 	uses, _ := ctx.Value(usesEnvKey{}).(UsesEnvironment)
-	identity, err := json.Marshal([]any{uses.Env, network, filtered, controller != nil, a.labels, a.pins, a.grants, a.config.Pids, result.names})
+	identity, err := json.Marshal([]any{uses.Env, network, filtered, controller != nil, a.labels, a.config.Pids})
 	if err != nil {
 		return result, err
 	}
-	a.labels[appleStackLabel] = serviceDefinition(data, []string{string(identity)})
-	if mark, _ := ctx.Value(markServiceDefinitionKey{}).(bool); mark {
-		a.labels[serviceDefinitionLabel] = sessionServiceDefinition(data, result.names)
+	definitions := map[string]string{}
+	for _, p := range steps {
+		one := doc
+		one.Services = map[string]serviceSpec{p.name: p.service}
+		spec, err := yaml.Marshal(one)
+		if err != nil {
+			return result, err
+		}
+		definitions[p.name] = serviceDefinition(spec, []string{string(identity), a.pins[p.name]})
 	}
 	resource, err := a.resource(ctx, "network", network)
 	if err != nil {
@@ -597,6 +759,12 @@ func startAppleServices(ctx context.Context, rt runtime.Runtime, workspace, file
 		}
 	}
 	for _, p := range steps {
+		// A service receives a static hosts file for previously started peers.
+		hosts, err := json.Marshal(a.hosts)
+		if err != nil {
+			return result, err
+		}
+		a.labels[appleStackLabel] = serviceDefinition(hosts, []string{definitions[p.name]})
 		if err = a.step(ctx, p); err != nil {
 			clean, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()

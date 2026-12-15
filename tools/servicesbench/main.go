@@ -131,7 +131,7 @@ func run(ctx context.Context, args []string, b *bench, stdout, stderr io.Writer)
 	b.env = append(os.Environ(), "COOP_AUTO_UP=1")
 
 	taken, err := b.measure(ctx, *samples)
-	_ = b.step(context.WithoutCancel(ctx), "down") // leave the services stopped, however it ended
+	err = errors.Join(err, b.step(context.WithoutCancel(ctx), "down")) // leave the services stopped, however it ended
 	if err != nil {
 		fmt.Fprintf(stderr, "servicesbench: %v\n", err)
 		return 1
@@ -321,11 +321,11 @@ func alive(group int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
-// summarize counts a launch that never announced itself as failed, and never times it.
+// summarize times only launches that announced themselves and exited successfully.
 func summarize(rows []row) summary {
 	var seconds []float64
 	for _, r := range rows {
-		if r.Seconds != nil {
+		if r.Seconds != nil && r.Exit == 0 {
 			seconds = append(seconds, *r.Seconds)
 		}
 	}

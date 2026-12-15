@@ -95,7 +95,7 @@ func (e *appleExecution) sample(ctx context.Context, terminal bool) error {
 
 // The guest waits for this checkpoint before starting the entry point.
 // One writer advances the sequence until the supervisor joins it at exit.
-func (e *appleExecution) start(ctx context.Context) error {
+func (e *appleExecution) start(ctx context.Context, stopWorkload context.CancelFunc) error {
 	if err := e.sample(ctx, false); err != nil {
 		return err
 	}
@@ -119,7 +119,10 @@ func (e *appleExecution) start(ctx context.Context) error {
 				err := e.sample(sample, false)
 				cancel()
 				if err != nil {
-					e.done <- err
+					// finish joins this observer only after the workload returns.
+					// Stop it now so a long-running job cannot outlive observation.
+					stopWorkload()
+					e.done <- fmt.Errorf("network observation stopped on Apple Container: %w", err)
 					return
 				}
 			}

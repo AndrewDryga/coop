@@ -27,6 +27,7 @@ func TestSummaryCountsAFailedLaunchWithoutTimingIt(t *testing.T) {
 	}{
 		{[]row{{Seconds: seconds(4)}, {}, {Seconds: seconds(2)}, {Seconds: seconds(3)}}, `{"n":3,"failed":1,"p50":3,"min":2,"max":4}`},
 		{[]row{{Seconds: seconds(4)}, {Seconds: seconds(2.5)}}, `{"n":2,"failed":0,"p50":3.25,"min":2.5,"max":4}`},
+		{[]row{{Seconds: seconds(2), Exit: 1}}, `{"n":0,"failed":1,"p50":null,"min":null,"max":null}`},
 		{[]row{{}}, `{"n":0,"failed":1,"p50":null,"min":null,"max":null}`},
 	} {
 		if got, _ := json.Marshal(summarize(tc.rows)); string(got) != tc.want {
@@ -40,6 +41,7 @@ func TestSummaryCountsAFailedLaunchWithoutTimingIt(t *testing.T) {
 const standIn = `#!/bin/sh
 printf '%s|%s|%s\n' "$(pwd -P)" "$*" "$COOP_AUTO_UP" >> "@LOG@"
 [ "$1" = up ] && [ -n "$STAND_IN_UP_FAILS" ] && { echo "services did not start" >&2; exit 1; }
+[ "$1" = down ] && [ -n "$STAND_IN_FINAL_FAILS" ] && [ "$(wc -l < "@LOG@")" -eq 9 ] && exit 4
 [ "$1" = run ] || exit 0
 echo $$ > "@LOG@.tmp" && mv "@LOG@.tmp" "@LOG@.pid"
 [ -n "$STAND_IN_CHATTY" ] && head -c 1000000 /dev/zero | tr '\0' x
@@ -233,6 +235,15 @@ func TestAnInterruptedBenchStillStopsTheServices(t *testing.T) {
 	}
 	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Errorf("the interrupted launch was left running: %v", err)
+	}
+}
+
+func TestAFailedFinalDownStopsTheBench(t *testing.T) {
+	t.Setenv("STAND_IN_FINAL_FAILS", "1")
+	repo, coop, _ := project(t)
+	code, _, said := benchOn(t, context.Background(), newBench(), repo, coop, 1)
+	if code != 1 || !strings.Contains(said, "coop down exited 4") {
+		t.Fatalf("exit %d, said %q", code, said)
 	}
 }
 

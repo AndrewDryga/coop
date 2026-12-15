@@ -141,6 +141,27 @@ func TestAppleCachesAreSharedOnlyWithinTheirScope(t *testing.T) {
 	}
 }
 
+func TestApplePrivateFoldersWaitForAutoRemoval(t *testing.T) {
+	checkout := realTempDir(t)
+	cli := filepath.Join(t.TempDir(), "container")
+	script := fmt.Sprintf(`#!/bin/sh
+if mkdir "$0.seen" 2>/dev/null; then
+  echo '[{"id":"retiring","configuration":{"labels":{"%s":"%s"}}}]'
+else
+  echo '[]'
+fi
+`, LabelPrivateCheckout, applePrivateName(checkout))
+	if err := os.WriteFile(cli, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RemovePrivateVolumes(t.Context(), runtime.Runtime{Name: cli}, checkout); err != nil {
+		t.Fatalf("retiring VM: %v", err)
+	}
+	if _, err := os.Stat(cli + ".seen"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestApplePrivateFoldersRefuseCleanupWithLiveVM(t *testing.T) {
 	checkout := realTempDir(t)
 	cli := filepath.Join(t.TempDir(), "container")

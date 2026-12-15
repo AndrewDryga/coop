@@ -513,7 +513,7 @@ apple-runtime-e2e: ## Exercise real Apple VMs after coop net setup, without live
 
 apple-filesystem-e2e: export COOP_RUNTIME := container
 apple-filesystem-e2e:
-	@COOP_FILESYSTEM_RUNTIME_TEST=1 go test -tags filesystemruntimee2e -run '^TestFilesystem(BoxRun|LateSecrets|LateSecretModes|LateSecretLinks|HiddenLinksAtLaunch|BoxRunNamesItsStop|BoxRunStopsOnAHostSignal|PolicyOperations|HiddenSockets)Runtime$$' -count=1 -timeout 20m -v $(LIVE_TEST_FLAGS) ./internal/box/
+	@COOP_FILESYSTEM_RUNTIME_TEST=1 go test -tags filesystemruntimee2e -run '^TestFilesystem(BoxRun|LateSecrets|LateSecretModes|LateSecretLinks|HiddenLinksAtLaunch|BoxRunNamesItsStop|BoxRunStopsOnAHostSignal|PolicyOperations|HiddenSockets|Service|ServiceGrants|ServiceReuse|WarmedPublicAliases)Runtime$$' -count=1 -timeout 20m -v $(LIVE_TEST_FLAGS) ./internal/box/
 
 box-runtime-e2e: ## Init/reaping, signal, and entrypoint descendant-supervision contracts (set COOP_RUNTIME=docker or container)
 	@test -n "$$COOP_RUNTIME" || { echo 'COOP_RUNTIME is required (for example: COOP_RUNTIME=docker make box-runtime-e2e)'; exit 2; }

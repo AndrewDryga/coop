@@ -2429,7 +2429,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			if err != nil {
 				return finish(-1, err)
 			}
-			defer func() { result = errors.Join(result, remove()) }()
+			appleGuard.releaseClient = remove
 			if spec.CapturedEgress.appleSmoke || spec.HandshakeOnly {
 				spec.appleMeter, err = networkgateway.NewAppleMeter(networkview.Snapshot{}, *appleNetwork, appleGuard.protected...)
 				if err != nil {

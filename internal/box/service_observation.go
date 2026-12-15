@@ -196,7 +196,18 @@ func stackRunning(ctx context.Context, rt runtime.Runtime, repo, file, owner str
 	if owner != "" {
 		labels[serviceDefinitionLabel] = sessionServiceDefinition(data, services)
 	}
+	var protections map[string]string
+	if bound.AppleReady() {
+		protections, err = appleJoinProtections(ctx, repo, file, data, services, exposedRoots)
+		if err != nil {
+			return startedServices{}, false
+		}
+	}
 	for _, service := range services {
+		delete(labels, appleProtectionLabel)
+		if protection := protections[service]; protection != "" {
+			labels[appleProtectionLabel] = protection
+		}
 		labels[composeServiceLabel] = service
 		container, found, err := bound.ObserveServiceContainer(ctx, labels)
 		if err != nil || !found {
