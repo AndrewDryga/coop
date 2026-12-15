@@ -179,6 +179,24 @@ func TestStartUsesStartsAnAutoProducerAndWaitsForItsPorts(t *testing.T) {
 	}
 }
 
+// Without a terminal, as in the desktop app's Start services, the producer's output still shows
+// while coop up waits: each new latest line of its log is a line of coop up's output, once.
+func TestStartUsesPrintsTheProducersProgressWithoutATerminal(t *testing.T) {
+	consumer, _, hostPorts := tcpPair(t)
+	_, launch := fakeProducer(t, "echo 'Pulling images'; sleep 0.3; echo 'Building api'; exec sleep 30")
+	shortReadyWait(t, 5*time.Second, 5*time.Second, 5*time.Second)
+	listenAfterStart(t, launch, 900*time.Millisecond, hostPorts...)
+	var err error
+	out := captureStderr(t, func() { err = (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer)) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	pulling, building := strings.Index(out, "  uses.api: Pulling images\n"), strings.Index(out, "  uses.api: Building api\n")
+	if !strings.Contains(out, "Starting uses.api in ") || pulling < 0 || building < pulling || strings.Count(out, "Building api") != 1 {
+		t.Fatalf("coop up without a terminal printed:\n%s", out)
+	}
+}
+
 func TestStartUsesFailuresNameTheFix(t *testing.T) {
 	t.Run("not approved", func(t *testing.T) {
 		consumer, _ := usesPair(t, webUsesAPI+"    start: auto\n")

@@ -7,9 +7,14 @@
 //! questions in its words, and a start whose services changed after they were shown is refused. A
 //! start that asks nothing begins at once: pressing Start services asked for it.
 //!
+//! While the start runs, the panel shows what coop prints as it prints it: a dependency's start, its
+//! latest log lines and Compose's output can take minutes.
+//!
 //! A review coop can answer only at a terminal (`needs_terminal`) goes to `coop up` in the
 //! window's console.
 
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,6 +47,9 @@ struct State {
     answers: Vec<bool>,
     /// `coop up --digest <digest> --yes` is running.
     starting: bool,
+    /// The start's output so far: its last `OUTPUT_LINES` lines, and how many came before them.
+    output: VecDeque<String>,
+    earlier: usize,
     /// What coop said after the start, and whether the services started.
     after: Vec<String>,
     done: Option<bool>,
@@ -52,6 +60,10 @@ pub const VOLUMES_QUESTION: &str = "Allow these volumes?";
 pub const FILES_QUESTION: &str = "Allow services to read these files?";
 pub const READING: &str = "Reading what the services need…";
 const STARTING: &str = "Starting services…";
+/// The title of the start's output in the panel.
+pub const OUTPUT: &str = "coop up";
+/// How many of the start's last output lines the panel keeps.
+const OUTPUT_LINES: usize = 200;
 
 impl Session {
     /// Reads the project's start review with `coop up --json` in `dir`, in the background.
@@ -181,7 +193,7 @@ impl Session {
         let shared = self.clone();
         std::thread::spawn(move || {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            let out = shared.coop(&args);
+            let out = shared.coop_following(&args);
             let mut state = shared.lock();
             state.starting = false;
             match out {
@@ -220,6 +232,12 @@ impl Session {
             return review;
         };
         review.parts = parts(doc);
+        if !state.output.is_empty() {
+            let row = |text: String| Row { mark: ' ', depth: 0, text };
+            let earlier = (state.earlier > 0).then(|| row(format!("{} earlier lines not kept", state.earlier)));
+            let rows = earlier.into_iter().chain(state.output.iter().cloned().map(row)).collect();
+            review.parts.push(Part { title: OUTPUT.into(), legend: String::new(), rows });
+        }
         let terminal = text(doc, "needs_terminal");
         if !terminal.is_empty() {
             review.needs_terminal = Some(terminal);
@@ -230,19 +248,56 @@ impl Session {
         if state.done.is_none() {
             review.question = (!state.starting).then(|| asked.get(state.answers.len()).map(|q| q.to_string())).flatten();
             review.working = review.question.is_none().then_some(STARTING);
+            // The latest line stays in sight below it while the output above scrolls.
+            if state.starting {
+                review.after = state.output.back().cloned().into_iter().collect();
+            }
         }
         review
     }
 
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(&self.program);
+        command.args(args).current_dir(&self.dir).env("PATH", live::child_path()).env("NO_COLOR", "1").stdin(Stdio::null());
+        command
+    }
+
     fn coop(&self, args: &[&str]) -> std::io::Result<(bool, String, String)> {
-        let out = Command::new(&self.program)
-            .args(args)
-            .current_dir(&self.dir)
-            .env("PATH", live::child_path())
-            .env("NO_COLOR", "1")
-            .stdin(Stdio::null())
-            .output()?;
+        let out = self.command(args).output()?;
         Ok((out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned()))
+    }
+
+    /// `coop` with each line it prints added to the session's output as it comes.
+    fn coop_following(&self, args: &[&str]) -> std::io::Result<(bool, String, String)> {
+        let mut child = self.command(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+        let (stdout, stderr) = std::thread::scope(|s| {
+            let out = s.spawn(|| self.follow(stdout));
+            let err = self.follow(stderr);
+            (out.join().unwrap_or_default(), err)
+        });
+        Ok((child.wait()?.success(), stdout, stderr))
+    }
+
+    /// Everything a pipe carried, each line added to the output as it arrives.
+    fn follow(&self, pipe: Option<impl Read>) -> String {
+        let Some(pipe) = pipe else { return String::new() };
+        let mut all = String::new();
+        for line in BufReader::new(pipe).split(b'\n').map_while(Result::ok) {
+            let line = String::from_utf8_lossy(&line);
+            let shown = crate::model::plain_line(&line).trim().to_string();
+            if !shown.is_empty() {
+                let mut state = self.lock();
+                if state.output.len() == OUTPUT_LINES {
+                    state.output.pop_front();
+                    state.earlier += 1;
+                }
+                state.output.push_back(shown);
+            }
+            all.push_str(&line);
+            all.push('\n');
+        }
+        all
     }
 }
 
@@ -376,11 +431,14 @@ fn parts(doc: &Value) -> Vec<Part> {
 }
 
 /// What a start that succeeded said that matters here: each ✓ and ⚠ line, such as the secret files
-/// that stay hidden, and each URL it published.
+/// that stay hidden, and each URL it published. A dependency's log lines, indented under its start,
+/// stay in the output only.
 fn started(output: &str) -> Vec<String> {
     let lines: Vec<String> = output
         .lines()
-        .map(|l| crate::model::plain_line(l).trim().to_string())
+        .map(crate::model::plain_line)
+        .filter(|l| !(l.starts_with(char::is_whitespace) && l.trim_start().starts_with("uses.")))
+        .map(|l| l.trim().to_string())
         .filter(|l| l.starts_with(['✓', '⚠']) || l.contains("://localhost:") || l.starts_with("uses."))
         .map(|l| l.trim_start_matches(['✓', '⚠']).trim().to_string())
         .collect();
@@ -561,6 +619,48 @@ mod tests {
         assert!(review.after.iter().any(|l| l.contains("changed since it was shown")));
         assert!(!review.after.iter().any(|l| l.contains("[Compose output]")), "Compose's progress is not coop's reason");
         assert_eq!(std::fs::read_to_string(args).unwrap().trim(), "up --digest d2 --yes");
+        // The output stays in the panel with the reason.
+        let output = review.parts.iter().find(|p| p.title == OUTPUT).map(|p| p.rows.len());
+        assert_eq!(output, Some(4), "{:?}", review.parts.iter().map(|p| &p.title).collect::<Vec<_>>());
+    }
+
+    /// The owner's immersive-web: coop up started a dependency for minutes, and the panel said only
+    /// "Starting services…". Each line coop prints shows while it runs, the latest below the output.
+    #[test]
+    fn a_running_start_shows_what_coop_prints_as_it_prints_it() {
+        let dir = scratch("following");
+        let doc = json!({"version": 1, "ask_volumes": false, "digest": "d3"});
+        let says = "'Starting uses.api in /x/api…' '  uses.api: \u{1b}[1mPulling images\u{1b}[0m' >&2; \
+            while [ ! -f go ]; do sleep 0.02; done; \
+            printf '%s\\n' '  uses.api: Listening on http://localhost:5173' '✓ uses.api is ready' '✓ Services ready: db' >&2";
+        let (program, _) = fake_coop(dir.as_path(), &doc, 0, says);
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program);
+        let review = wait(&session, |r| r.parts.iter().any(|p| p.rows.len() == 2));
+        assert_eq!(review.done, None);
+        assert_eq!(review.working, Some(STARTING));
+        let output = review.parts.iter().filter(|p| p.title == OUTPUT);
+        let rows: Vec<&str> = output.flat_map(|p| p.rows.iter().map(|r| r.text.as_str())).collect();
+        assert_eq!(rows, ["Starting uses.api in /x/api…", "uses.api: Pulling images"]);
+        assert_eq!(review.after, ["uses.api: Pulling images"], "the latest line, in sight below the output");
+        std::fs::write(dir.join("go"), "").unwrap();
+        let review = wait(&session, |r| r.done.is_some());
+        assert_eq!(review.done, Some(true));
+        // The dependency's log lines are output, not the start's result.
+        assert_eq!(review.after, ["Services ready: db", "uses.api is ready"]);
+        assert_eq!(review.parts.iter().find(|p| p.title == OUTPUT).map(|p| p.rows.len()), Some(5));
+    }
+
+    #[test]
+    fn the_output_keeps_its_last_lines_and_counts_the_rest() {
+        let dir = scratch("long-output");
+        let doc = json!({"version": 1, "ask_volumes": false, "digest": "d4"});
+        let (program, _) = fake_coop(dir.as_path(), &doc, 0, "'x' >&2; seq 1 250 >&2; printf '%s\\n' '✓ Services ready: db' >&2");
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program);
+        let review = wait(&session, |r| r.done.is_some());
+        let rows = &review.parts.iter().find(|p| p.title == OUTPUT).unwrap().rows;
+        assert_eq!(rows.len(), OUTPUT_LINES + 1);
+        assert_eq!(rows[0].text, "52 earlier lines not kept");
+        assert_eq!(rows.last().unwrap().text, "✓ Services ready: db");
     }
 
     #[test]

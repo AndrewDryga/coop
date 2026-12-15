@@ -1470,6 +1470,13 @@ fn main() {
                                     shell.answer_services(true, cx);
                                 }
                             }
+                            // "services-in=<project>:<folder>": Start services with the coop on the PATH,
+                            // run in that folder, such as a stand-in that prints a dependency's start.
+                            ("services-in", at) => {
+                                let (project, dir) = at.split_once(':').unwrap_or((at, ""));
+                                shell.set_scope(Some(project.to_string()), None, cx);
+                                shell.start_review = Some(start::Session::start(project, dir));
+                            }
                             // A review coop answers only at a terminal.
                             ("approval-terminal", project) => {
                                 shell.open_approval(project, cx);

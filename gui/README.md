@@ -470,7 +470,9 @@ does not name it back is not read, nor is one whose object or ref store links el
   the secret files and the exact images. It asks coop's questions, "Allow these volumes?"
   and "Allow services to read these files?", then starts with `coop up --digest <digest> --yes`,
   which refuses a review that changed after it was shown. A start that asks nothing begins at once.
-  The panel then shows what coop said: the services that are ready and their URLs.
+  While the start runs, the panel shows coop's output as it prints it, with the latest line below:
+  a dependency it starts and that dependency's latest log lines, then Compose's output. When it
+  ends, the panel shows the services that are ready and their URLs, or coop's error.
 - **Stop**, on a running fork, runs `coop fork stop <name>`. The fork's work and its task stay.
 - **Open in editor**, on a fork, runs `coop fork open <name>`. **Open**, on a file in a diff,
   starts your editor on that file at its first changed line. The editor is chosen the way coop

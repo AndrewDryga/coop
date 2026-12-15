@@ -243,22 +243,36 @@ func (w producerWait) over(now time.Time) string {
 }
 
 // producerStatus shows a starting producer's latest log line on one line that a terminal updates in
-// place. Without a terminal it shows nothing, and the log file keeps every line.
+// place. Without a terminal, as in the desktop app's Start services, each new latest line is printed
+// on a line of its own, so whoever reads the output sees the start go on. Under a live region it
+// shows nothing. The log file keeps every line.
 type producerStatus struct {
 	name   string
 	region *ui.Region
+	plain  bool
+	last   string
 }
 
 func newProducerStatus(name string) *producerStatus {
-	if !ui.IsTerminal(os.Stderr) || ui.LiveActive() {
+	if ui.LiveActive() {
 		return &producerStatus{}
+	}
+	if !ui.IsTerminal(os.Stderr) {
+		return &producerStatus{name: name, plain: true}
 	}
 	return &producerStatus{name: name, region: ui.NewRegion(os.Stderr, func() int { return ui.TermWidth(os.Stderr) })}
 }
 
 func (s *producerStatus) show(line string) {
-	if s.region != nil && line != "" {
+	if line == "" || line == s.last {
+		return
+	}
+	s.last = line
+	switch {
+	case s.region != nil:
 		s.region.Update("", []string{"  uses." + s.name + ": " + line})
+	case s.plain:
+		ui.Note("  uses.%s: %s", s.name, line)
 	}
 }
 

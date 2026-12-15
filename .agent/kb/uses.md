@@ -2,7 +2,7 @@
 name: uses
 description: how uses: resolves another project's dev server on the host, where its per-machine state lives, what coop approve records for it, how a project's other boxes reach its own serve box, and how a producer learns its consumers' URLs
 subsystem: box/services
-sources: [internal/box/own_serve.go, internal/cli/acp_serve.go, internal/box/gone_checkouts.go, internal/box/filtered_cleanup.go, internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/up_review_json.go, internal/cli/status.go, gui/src/views/boxes.rs, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go, internal/box/uses_network.go, internal/networkgateway/uses_routes.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/filesystem_execution.go, internal/box/project_mcp.go, internal/box/fork_approvals.go, internal/box/uses_consumers.go]
+sources: [internal/box/own_serve.go, internal/cli/acp_serve.go, internal/box/gone_checkouts.go, internal/box/filtered_cleanup.go, internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/up_review_json.go, internal/cli/status.go, gui/src/views/boxes.rs, gui/src/start.rs, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go, internal/box/uses_network.go, internal/networkgateway/uses_routes.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/filesystem_execution.go, internal/box/project_mcp.go, internal/box/fork_approvals.go, internal/box/uses_consumers.go]
 updated: 2026-12-15
 ---
 `uses:` (consumer) and named `serve.ports` / `provides:` (producer) are parsed in
@@ -55,7 +55,10 @@ to create that file, so box setup and the producer's own services never count. P
 wait continues while the log file grows and ends after `usesQuietPeriod` (1m) without growth; the upper
 bound is `usesReadyLimit` (15m) past the timeout, from `cmd.Start`, and applies before the launch too.
 At a terminal (and no live sink) the latest log line (`lastLogLine`, last 4 KiB, last `\r` segment)
-shows in a one-line `ui.Region`; elsewhere nothing repaints.
+shows in a one-line `ui.Region`. Without a terminal (the desktop's Start services pipes) each new latest
+line prints once as `  uses.<name>: <line>`, deduplicated per poll; under a live sink nothing shows.
+The desktop panel (`gui/src/start.rs`) streams both pipes line by line and keeps those indented
+`uses.` lines out of the start's result.
 
 Restart offer (`offerRestart`): `UsesReview.Approve` stamps `usesState.PortsApproved[name]` when a
 dependency's grant is new or its `Ports`/`ServePorts` changed (other grant changes keep the stamp).
@@ -195,6 +198,7 @@ running its own dev server.
 
 ## Changelog
 
+- 2026-12-15 — `coop up` without a terminal prints the producer's latest log lines; the desktop panel streams them.
 - 2026-12-15 — `coop down` in a producer stops the `coop up --serve` a consumer's `coop up` started.
 - 2026-12-15 — desktop service discovery and reviewed starts for consumers without Compose.
 - 2026-12-14 — editor-session boxes wait on the own-serve networks on standby; the session names the
