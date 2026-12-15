@@ -71,6 +71,7 @@ actions!(
         LineComment,
         StepDown,
         NextUnviewed,
+        QuickSwitch,
         CopyDebugInfo
     ]
 );
@@ -183,8 +184,9 @@ fn menus_and_keys(cx: &mut App) {
             }
         })
     });
-    cx.on_action(|_: &StepUp, cx| with_window(cx, |shell, window, cx| shell.lightbox_change(-1, window, cx)));
-    cx.on_action(|_: &StepDown, cx| with_window(cx, |shell, window, cx| shell.lightbox_change(1, window, cx)));
+    cx.on_action(|_: &StepUp, cx| with_window(cx, |shell, window, cx| shell.arrow(-1, window, cx)));
+    cx.on_action(|_: &StepDown, cx| with_window(cx, |shell, window, cx| shell.arrow(1, window, cx)));
+    cx.on_action(|_: &QuickSwitch, cx| with_window(cx, |shell, window, cx| shell.toggle_switcher(window, cx)));
     go_on::<GoOverview>(cx, Page::Overview);
     go_on::<GoNeeds>(cx, Page::Needs);
     go_on::<GoTasks>(cx, Page::Tasks);
@@ -197,6 +199,7 @@ fn menus_and_keys(cx: &mut App) {
         KeyBinding::new("shift-tab", FocusPrevious, None),
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-j", AskAgent, None),
+        KeyBinding::new("cmd-k", QuickSwitch, None),
         KeyBinding::new("cmd-shift-u", NextUnviewed, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("cmd-o", OpenProject, None),
@@ -247,6 +250,7 @@ fn menus_and_keys(cx: &mut App) {
             MenuItem::action("Accounts", GoAccounts),
             MenuItem::separator(),
             MenuItem::action("Super Agent", AskAgent),
+            MenuItem::action("Go to…", QuickSwitch),
             MenuItem::separator(),
             MenuItem::action("Back", GoBack),
             MenuItem::action("Forward", GoForward),
@@ -298,6 +302,7 @@ KEYS
   cmd-1 to cmd-7    Overview, Needs you, Tasks, Review, Network, Boxes, Accounts
   cmd-[ and cmd-]   back and forward
   cmd-j             ask the project agent
+  cmd-k             go to a project, fork, task or command tab by typing
   cmd-shift-u       next unviewed file or outstanding comment
   Tab, Shift-Tab    move keyboard focus
   cmd-w, cmd-q      close the window and quit
@@ -1249,6 +1254,11 @@ fn main() {
                                     w.projects.push(p);
                                 }
                             }),
+                            // "switch=<typed>": the quick switcher open, with that in its filter.
+                            ("switch", typed) => {
+                                shell.toggle_switcher(window, cx);
+                                shell.menu_filter.update(cx, |i, cx| i.set_text(typed, cx));
+                            }
                             // "review-search=<typed>": that in the search above the Review page's list.
                             ("review-search", typed) => shell.review_search.update(cx, |i, cx| i.set_text(typed, cx)),
                             // "long-project": a copy of the first project with forks, under a 60-character name.
@@ -3324,6 +3334,26 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     if word != "beta" {
         println!("      selected {word:?}");
     }
+    // Up in the review note, inside its menu, moves the caret up a line and keeps the focus there.
+    let note_caret = window
+        .update(cx, |shell, window, cx| {
+            shell.review_note.update(cx, |input, cx| input.set_text("one\ntwo\nthree", cx));
+            window.focus(&gpui::Focusable::focus_handle(shell.review_note.read(cx), cx), cx);
+            shell.review_note.read(cx).caret()
+        })
+        .unwrap_or(0);
+    send(cx, Vec::new());
+    key(cx, "up");
+    let after = window
+        .update(cx, |shell, window, cx| {
+            let note = shell.review_note.read(cx);
+            (shell.run_menu, gpui::Focusable::focus_handle(note, cx).is_focused(window), note.caret())
+        })
+        .ok();
+    check(
+        "Up in a menu's note field moves its caret, not the focus",
+        after.is_some_and(|(menu, focused, caret)| menu == Some("review") && focused && caret < note_caret),
+    );
     let _ = window.update(cx, |shell, _, cx| {
         shell.review_note.update(cx, |input, cx| input.set_text("", cx));
         shell.run_menu = None;
@@ -4943,6 +4973,100 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         })
         .unwrap_or(false);
     check("the automatic review leaves its findings on a commit's lines", found);
+
+    // cmd-k opens the quick switcher: typing narrows it, Down reaches a row, and Return opens it.
+    let write = |cx: &mut gpui::AsyncApp, text: &str| {
+        for c in text.chars() {
+            let _ = cx.update_window(any, |_, window, cx| {
+                let stroke = Keystroke { modifiers: Modifiers::default(), key: c.to_string(), key_char: Some(c.to_string()) };
+                window.dispatch_keystroke(stroke, cx);
+            });
+        }
+        send(cx, vec![]);
+    };
+    let _ = window.update(cx, |s, _, cx| {
+        s.set_scope(None, None, cx);
+        s.go(Page::Overview, cx);
+    });
+    send(cx, vec![]);
+    key(cx, "cmd-k");
+    let open = window
+        .update(cx, |s, window, cx| {
+            s.run_menu == Some(views::switcher::MENU) && gpui::Focusable::focus_handle(s.menu_filter.read(cx), cx).is_focused(window)
+        })
+        .unwrap_or(false);
+    write(cx, "csv-exp");
+    snap(cx, "switcher");
+    key(cx, "down");
+    let on_row = window
+        .update(cx, |s, window, cx| {
+            !gpui::Focusable::focus_handle(s.menu_filter.read(cx), cx).is_focused(window)
+                && ui::trap_focus(ui::Trap::Menu).is_some_and(|inside| inside.contains_focused(window, cx))
+        })
+        .unwrap_or(false);
+    key(cx, "enter");
+    send(cx, vec![]);
+    let forked = window
+        .update(cx, |s, _, _| {
+            s.run_menu.is_none()
+                && s.page == Page::Review
+                && s.landing == Some(ui::Landing::Fork { project: "ledger".into(), name: "csv-export".into() })
+        })
+        .unwrap_or(false);
+    check("cmd-k opens the switcher; typing, Down and Return open the fork it found", open && on_row && forked);
+    // Down past the rows in view scrolls the focused one into view under the filter field.
+    key(cx, "cmd-k");
+    for _ in 0..20 {
+        key(cx, "down");
+    }
+    send(cx, vec![]);
+    let scrolled = window
+        .update(cx, |s, _, _| (s.switch_rows.borrow().1, f32::from(s.scroll("switch-rows").handle.offset().y)))
+        .unwrap_or((None, 0.0));
+    key(cx, "escape");
+    send(cx, vec![]);
+    check("Down through the switcher scrolls the focused row into view", scrolled.0 == Some(19) && scrolled.1 < 0.0);
+    // Among thousands of finished tasks, Return in the filter opens the one typed.
+    let _ = window.update(cx, |s, _, _| {
+        s.shared().update(|w| {
+            let Some(p) = w.projects.iter_mut().find(|p| p.name == "ledger") else { return };
+            let Some(base) = p.tasks.first().cloned() else { return };
+            p.tasks.extend((0..3000).map(|i| model::Task {
+                id: format!("2025-01-01-bulk-{i}"),
+                title: format!("Bulk task {i}"),
+                state: model::TaskState::Done,
+                ..base.clone()
+            }));
+        })
+    });
+    send(cx, vec![]);
+    key(cx, "cmd-k");
+    write(cx, "bulk task 2999");
+    let drawn = window
+        .update(cx, |s, _, cx| {
+            let typed = s.menu_filter.read(cx).text().to_string();
+            let find = |typed: &str| s.switcher.borrow().as_ref().map(|i| (i.entries.len(), views::switcher::find(&i.entries, typed)));
+            find(&typed).zip(find("")).map(|((all, found), (_, page))| (all, found.1, page.0.len()))
+        })
+        .ok()
+        .flatten();
+    key(cx, "enter");
+    send(cx, vec![]);
+    let opened = window.update(cx, |s, _, _| s.task.clone()).ok().flatten();
+    check(
+        "the switcher over 3000 more tasks draws one page and Return opens the one typed",
+        drawn.is_some_and(|(all, found, page)| all > 3000 && found == 1 && page == views::switcher::SHOWN)
+            && opened == Some(("ledger".into(), "2025-01-01-bulk-2999".into())),
+    );
+    let _ = window.update(cx, |s, _, cx| {
+        s.close_task(cx);
+        s.shared().update(|w| {
+            if let Some(p) = w.projects.iter_mut().find(|p| p.name == "ledger") {
+                p.tasks.retain(|t| !t.id.starts_with("2025-01-01-bulk-"));
+            }
+        });
+    });
+    send(cx, vec![]);
 
     // Tab stays inside an open menu and reaches its rows.
     let _ = window.update(cx, |s, _, cx| {

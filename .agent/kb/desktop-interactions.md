@@ -2,7 +2,7 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/acp.rs, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go]
+sources: [gui/src/acp.rs, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs]
 updated: 2026-12-14
 ---
 
@@ -413,6 +413,19 @@ The New task form offers its projects as chips up to `PROJECT_CHIPS`, and past t
 `projects=<n>` copies the demo's projects until there are n, and `project-menu=<typed>` opens the
 form's project menu (after `new`).
 
+The quick switcher (cmd-k, `views::switcher`) is the run menu `"switch"` drawn over the page with
+the shared `menu_filter`. Its entries are built once into `Shell::switcher` while the task lists
+(`TaskList::same`), the names, paths and branches and the consoles are unchanged, and dropped
+while it is closed, so a closed console is not held; the rows for a typed text are worked out once
+per text, all entries filtered but only `SHOWN` sorted and drawn. Each row tracks its own focus
+handle (`Shell::switch_rows`), so the row Up or Down reached is scrolled into view under the
+filter field. Return in the filter opens `first`. Up and Down move focus through any open menu:
+from a row the window's `StepUp`/`StepDown` (or the diff's `LineUp`/`LineDown` while a menu is open)
+go to `Shell::arrow`, which calls `tab`; from `menu_filter` itself `menu_card` captures the text
+field's `Up`/`Down` first. Any other field in a menu, such as the review's note, keeps them. `toggle_switcher` clears `run_menu_shut`, whose
+0.3 s guard against a click outside reopening a menu would otherwise swallow a quick second cmd-k.
+Shot hook: `COOP_GUI_TASKS=switch=<typed>`.
+
 The open task's documents (task, subtasks, decision, state) are cut into `Prose` blocks by
 `parse_prose` and drawn by `draw_prose`. `kept_prose` keeps the blocks in `Shell::task_prose` by
 the document's `Doc` slot and a hash of the file's text, so an edit made in place (a docs refresh,
@@ -475,6 +488,7 @@ has `flex_1`, so its own width does not feed back into the measurement.
 - 2026-12-15 — each Screens card's id, and why repeated components need one.
 - 2026-12-14 — the Screens view's visit set, a header that opens its task, viewer comments to the Super agent.
 - 2026-12-14 — areas keep their measured size and shaped lines, and paint only the lines in view.
+- 2026-12-14 — the quick switcher's cached entries and capped rows, and Up/Down in menus.
 - 2026-12-14 — Review's list search: what it matches, and why older commits are read on a press.
 - 2026-12-14 — the rail lists every project; git readers stay capped, the open one is read, rows page through `rows_shown`.
 - 2026-12-14 — the bottom bar's folded tabs: the measured width and why the count sits inside it.

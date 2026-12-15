@@ -22,9 +22,11 @@ and skips the real project, account, network and Docker readers.
 | cmd-1 to cmd-7 | Overview, Needs you, Tasks, Review, Network, Boxes, Accounts |
 | cmd-[ and cmd-] | Go back and forward |
 | cmd-j | Ask the project agent |
+| cmd-k | Go to a project, fork, task or command tab by typing |
 | cmd-shift-u | Go to the next unviewed file, then the next outstanding inline comment |
 | Tab and Shift-Tab | Move focus forward and backward |
 | Return or Space | Activate a focused button |
+| Up and Down | In an open menu, move to the row above or below |
 | Escape | Dismiss a menu, editor, selection or viewer |
 | cmd-=, cmd-minus, cmd-0 | Zoom in, zoom out or fit a screenshot |
 | cmd-w, cmd-q | Close the window and quit |
@@ -65,6 +67,12 @@ account that needs a sign-in first, then the fullest limits. Each line shows the
 account will reach first and when it resets. Point at a line to read all of that account's limits,
 or click it to open Accounts. The scope does not narrow this panel, because accounts belong to
 this Mac and not to a project.
+
+cmd-k, or **Go to…** in the View menu, lists every project, fork, command tab and task, done tasks
+and backlog ideas included, under a filter field. Typing narrows the list to the items that hold
+every word typed, in their name, project or ID; names that start with the text come first. Return
+opens the first row, and Up and Down move to the others. The list draws 50 rows and counts the
+rest.
 
 To choose the projects yourself, pass their paths: `gui/run ~/Projects/os/coop ~/Projects/emisar`.
 Without paths, the window follows the projects known to Coop and the folders you add or hide.

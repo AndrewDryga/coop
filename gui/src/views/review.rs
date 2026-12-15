@@ -921,8 +921,13 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
         .track_focus(&shell.diff_focus)
         .tab_index(0)
         .key_context("Diff")
-        .on_action(cx.listener(|this, _: &crate::LineUp, _, cx| this.step_line(-1, cx)))
-        .on_action(cx.listener(|this, _: &crate::LineDown, _, cx| this.step_line(1, cx)))
+        // A menu opened over the diff takes the arrows while it is open.
+        .on_action(cx.listener(|this, _: &crate::LineUp, window, cx| {
+            if this.run_menu.is_some() { this.arrow(-1, window, cx) } else { this.step_line(-1, cx) }
+        }))
+        .on_action(cx.listener(|this, _: &crate::LineDown, window, cx| {
+            if this.run_menu.is_some() { this.arrow(1, window, cx) } else { this.step_line(1, cx) }
+        }))
         .on_action(cx.listener(|this, _: &crate::LineComment, window, cx| this.comment_line(window, cx)))
         .flex_1()
         .min_h_0()

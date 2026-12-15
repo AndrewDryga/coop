@@ -7,5 +7,6 @@ pub mod network;
 pub mod overview;
 pub mod review;
 pub mod setup;
+pub mod switcher;
 pub mod tasks;
 pub mod timeline;

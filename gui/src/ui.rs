@@ -991,6 +991,10 @@ pub struct Shell {
     pub toolbar_w: Rc<Cell<[f32; 3]>>,
     /// The Tasks board's filtered and sorted lists, kept until a task, the search or the labels change.
     pub board: RefCell<Option<Rc<views::tasks::Board>>>,
+    /// The quick switcher's entries, kept until a project, fork, task list or console changes.
+    pub switcher: RefCell<Option<Rc<views::switcher::Index>>>,
+    /// The focus handles of the quick switcher's rows, and the row that had focus last frame.
+    pub switch_rows: RefCell<(Vec<gpui::FocusHandle>, Option<usize>)>,
     /// The open task's documents as drawn, kept until their text changes.
     pub task_prose: views::tasks::ProseKept,
     /// The console that is open, of `consoles`. None while they are all collapsed.
@@ -1181,6 +1185,22 @@ impl Shell {
         cx.subscribe(&menu_filter, |this: &mut Shell, _, nudge: &crate::input::Nudge, cx| {
             if *nudge == crate::input::Nudge::Escape {
                 this.shut_run_menu(cx);
+            }
+        })
+        .detach();
+        // Return in the quick switcher's filter opens the best row.
+        cx.subscribe(&menu_filter, |this: &mut Shell, field, _: &crate::input::Submitted, cx| {
+            if this.run_menu != Some(views::switcher::MENU) {
+                return;
+            }
+            let typed = field.read(cx).text().to_string();
+            let pick = {
+                let shared = this.shared().clone();
+                let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+                views::switcher::first(this, &world, &typed)
+            };
+            if let Some(pick) = pick {
+                views::switcher::open(this, pick, cx);
             }
         })
         .detach();
@@ -1505,6 +1525,8 @@ impl Shell {
             strip_w: Rc::new(Cell::new(0.)),
             toolbar_w: Rc::new(Cell::new([0.0; 3])),
             board: RefCell::default(),
+            switcher: RefCell::default(),
+            switch_rows: RefCell::default(),
             task_prose: RefCell::default(),
             console: None,
             consoles: Vec::new(),
@@ -11019,6 +11041,25 @@ impl Shell {
         cx.notify();
     }
 
+    /// Up and Down outside a text field: the screenshot viewer steps through changes, and an open
+    /// menu moves focus to its row above or below, which Return then opens.
+    pub fn arrow(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.lightbox.is_some() {
+            self.lightbox_change(by, window, cx)
+        } else if self.run_menu.is_some() {
+            self.tab(by > 0, window, cx)
+        }
+    }
+
+    /// cmd-k: opens the quick switcher with its filter empty and focused, or closes it.
+    pub fn toggle_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.lightbox.is_none() && self.setup.is_none() {
+            // A key is not a click outside the menu that just closed it: it always toggles.
+            self.run_menu_shut = ("", 0.);
+            self.toggle_filter_menu(views::switcher::MENU, window, cx);
+        }
+    }
+
     /// Escape dismisses one layer, starting at the front.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
         if self.fork_ask.is_some() {
@@ -12032,6 +12073,10 @@ impl Render for Shell {
             }
         }
         self.track_place();
+        // A closed switcher lets go of its entries, which hold the consoles it listed.
+        if self.run_menu != Some(views::switcher::MENU) {
+            self.switcher.get_mut().take();
+        }
         self.watch_approval(cx);
         self.watch_services(cx);
         self.want_history(cx);
@@ -12209,6 +12254,9 @@ impl Render for Shell {
                 d.children(views::network::services_panel(self, w, cx).map(|panel| framed("services-panel").child(panel)))
             })
             .children(views::tasks::fork_ask(self, cx))
+            .when(self.run_menu == Some(views::switcher::MENU) && !onboarding, |d| {
+                d.child(gpui::deferred(views::switcher::render(self, w, window, cx)).with_priority(3))
+            })
             .when_some(self.toast.clone(), |d, toast| {
                 let age = (now() - toast.at) as f32;
                 let fade = if self.toast_held {

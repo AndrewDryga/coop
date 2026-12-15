@@ -4065,6 +4065,20 @@ pub fn menu_card(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui:
         }])
         .occlude()
         .on_mouse_down_out(cx.listener(|this, _, _, cx| this.shut_run_menu(cx)))
+        // Up and Down in the menu's filter field move to its rows, as they do from a row. Any other
+        // field in a menu, such as a review's note, keeps them for its caret.
+        .capture_action(cx.listener(|this, _: &crate::input::Up, window, cx| {
+            if this.menu_filter.read(cx).focus_handle(cx).is_focused(window) {
+                cx.stop_propagation();
+                this.tab(false, window, cx)
+            }
+        }))
+        .capture_action(cx.listener(|this, _: &crate::input::Down, window, cx| {
+            if this.menu_filter.read(cx).focus_handle(cx).is_focused(window) {
+                cx.stop_propagation();
+                this.tab(true, window, cx)
+            }
+        }))
 }
 
 fn menu_head(text: &'static str) -> Div {
