@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use gpui::{Context, Div, FontWeight, IntoElement, SharedString, Window, div, prelude::*, px};
+use gpui::{Context, Div, FontWeight, IntoElement, SharedString, Window, div, prelude::*, px, relative};
 
 use crate::charts::{self, FlowGeometry, FlowLink};
 use crate::model::*;
@@ -122,6 +122,37 @@ fn reached(w: &World, scope: &Scope, sources: &[usize]) -> Vec<Reached> {
     out
 }
 
+/// The hosts the diagram draws, in the page's order, and the ones past `MAX_DESTS` that the
+/// "and N more" menu lists. A host waiting for approval or blocked is drawn before any other, so
+/// the cut never hides one while there are fewer of them than the diagram holds.
+fn drawn(hosts: &[Reached]) -> (Vec<&Reached>, Vec<&Reached>) {
+    let mut first: Vec<usize> = (0..hosts.len()).collect();
+    first.sort_by_key(|&i| !(hosts[i].pending || hosts[i].dest.verdict == Verdict::Blocked));
+    let mut kept = vec![false; hosts.len()];
+    for &i in first.iter().take(MAX_DESTS) {
+        kept[i] = true;
+    }
+    let (drawn, hidden): (Vec<_>, Vec<_>) = hosts.iter().zip(kept).partition(|(_, k)| *k);
+    (drawn.into_iter().map(|(r, _)| r).collect(), hidden.into_iter().map(|(r, _)| r).collect())
+}
+
+fn host(d: &Dest) -> String {
+    if d.port == 443 || d.port == 0 { d.host.clone() } else { format!("{}:{}", d.host, d.port) }
+}
+
+/// What the diagram says beside a host, in words, for the menu of the hosts it has no room for.
+fn note(r: &Reached) -> String {
+    match r.dest.verdict {
+        _ if r.pending => "Needs approval".into(),
+        _ if r.unused => "Not used".into(),
+        Verdict::Blocked => format!("Blocked {}×", r.conns),
+        _ if r.rate > 50.0 => fmt_rate(r.rate as f64),
+        _ if r.bytes > 0 => fmt_bytes(r.bytes as f64),
+        Verdict::Unknown => "Not attributed".into(),
+        _ => format!("{} conn", r.conns),
+    }
+}
+
 fn stat(label: &str, value: String, color: gpui::Hsla) -> Div {
     div()
         .flex_1()
@@ -183,14 +214,14 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
 
     let src_y = |i: usize| TOP + 30.0 + i as f32 * SRC_PITCH + SRC_H / 2.0;
     let frame_h = if sources.is_empty() { 132.0 } else { 30.0 + sources.len() as f32 * SRC_PITCH + 6.0 };
-    let hidden = hosts.len().saturating_sub(MAX_DESTS);
+    let (drawn, hidden) = drawn(hosts);
 
     let mut y = 6.0;
     let mut group = "";
     let mut dest_nodes = Vec::new();
     let mut links = Vec::new();
     let now_t = now();
-    for r in hosts.iter().take(MAX_DESTS) {
+    for r in drawn {
         let d = &r.dest;
         if d.group != group {
             group = d.group;
@@ -273,7 +304,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                         .font_family(MONO)
                         .text_size(px(12.))
                         .text_color(if r.unused { theme::body() } else { theme::text() })
-                        .child(if d.port == 443 || d.port == 0 { d.host.clone() } else { format!("{}:{}", d.host, d.port) }),
+                        .child(host(d)),
                 )
                 .child(right),
         );
@@ -292,16 +323,49 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
         }
         y += DEST_PITCH;
     }
-    if hidden > 0 {
-        dest_nodes.push(
+    if !hidden.is_empty() {
+        // The hosts that did not fit, in a menu: each with what the diagram would say beside it.
+        let open = shell.run_menu == Some("net-hosts");
+        let rows = hidden.iter().map(|r| {
+            let color = match r.dest.verdict {
+                _ if r.pending => theme::warning(),
+                Verdict::Allowed => theme::success(),
+                Verdict::Blocked => theme::danger(),
+                Verdict::Unknown => theme::muted(),
+            };
+            let dot = div().size(px(6.)).flex_none().rounded(px(3.));
+            let name = div().flex_1().min_w_0().truncate().font_family(MONO).text_size(px(12.)).text_color(theme::text());
+            let said = div().flex_none().text_size(px(12.)).text_color(if r.pending { theme::warning() } else { theme::muted() });
             div()
-                .absolute()
-                .right(px(FRAME_X))
-                .top(px(y))
-                .w(px(DEST_W))
-                .text_size(px(12.))
-                .text_color(theme::muted())
-                .child(format!("and {hidden} more: coop net inspect")),
+                .h(px(28.))
+                .px(px(8.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.))
+                .child(if r.unused { dot.border_1().border_color(color) } else { dot.bg(color) })
+                .child(name.child(host(&r.dest)))
+                .child(said.child(note(r)))
+        });
+        dest_nodes.push(
+            div().absolute().right(px(FRAME_X)).top(px(y)).w(px(DEST_W)).child(
+                action("net-hosts-more")
+                    .h(px(22.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(12.))
+                    .text_color(theme::body())
+                    .hover(|s| s.text_color(theme::text()))
+                    .child(format!("and {} more", hidden.len()))
+                    .child(icon("chevron-down", 12., theme::muted()))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("net-hosts", "", cx)))
+                    .when(open, |d| {
+                        d.child(gpui::deferred(
+                            super::tasks::menu_card("menu-net-hosts", DEST_W, cx).top(relative(1.)).left_0().mt(px(4.)).children(rows),
+                        ))
+                    }),
+            ),
         );
         y += 22.0;
     }
@@ -1730,6 +1794,34 @@ fn next_page(arrived: usize, total: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn reached_host(host: &str, verdict: Verdict, pending: bool) -> Reached {
+        let group = if verdict == Verdict::Blocked { "Blocked" } else { "Project rules" };
+        let dest = Dest { host: host.into(), port: 443, proto: "TLS".into(), verdict, group, reason: String::new() };
+        Reached { dest, conns: 1, bytes: 0, rate: 0.0, seen: 0.0, from: Vec::new(), unused: pending, pending }
+    }
+
+    #[test]
+    fn hosts_that_wait_or_were_blocked_are_never_cut() {
+        let names = |list: Vec<&Reached>| list.into_iter().map(|r| r.dest.host.clone()).collect::<Vec<_>>();
+        // Thirty hosts allowed and used, then two waiting for approval, then three blocked: the
+        // page's order, which puts them last.
+        let mut hosts: Vec<Reached> = (0..30).map(|i| reached_host(&format!("a{i}"), Verdict::Allowed, false)).collect();
+        hosts.extend(["p0", "p1"].map(|h| reached_host(h, Verdict::Allowed, true)));
+        hosts.extend(["b0", "b1", "b2"].map(|h| reached_host(h, Verdict::Blocked, false)));
+        let (shown, hidden) = drawn(&hosts);
+        assert_eq!((shown.len(), hidden.len()), (MAX_DESTS, hosts.len() - MAX_DESTS));
+        let shown = names(shown);
+        // They are drawn, and still in the page's order, after the allowed hosts that fit.
+        assert_eq!(shown[MAX_DESTS - 5..], ["p0", "p1", "b0", "b1", "b2"]);
+        assert_eq!(shown[..MAX_DESTS - 5], names((0..13).map(|i| &hosts[i]).collect()));
+        // The menu lists every host the diagram left out.
+        assert_eq!(names(hidden), names((13..30).map(|i| &hosts[i]).collect()));
+
+        // A few hosts are all drawn, in the same order.
+        let (shown, hidden) = drawn(&hosts[25..]);
+        assert_eq!((names(shown), hidden.len()), (names(hosts[25..].iter().collect()), 0));
+    }
 
     #[test]
     fn a_record_asks_for_one_page_past_what_arrived() {

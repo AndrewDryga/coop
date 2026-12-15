@@ -229,6 +229,8 @@ may reach.
   the networking guide lists for an agent, and shows only the ones coop confirms.
 - With a box whose agent is known, only that agent's provider hosts are listed. With none, every
   agent's are, because any of them may run next.
+- The map draws up to 18 hosts. Hosts that wait for approval and blocked hosts are drawn before
+  the others, and **and N more** under the map opens a list of the hosts it left out.
 
 On the throughput chart, each blocked attempt is a dotted red line at the moment it happened.
 Point at one to see the host, the box that asked and the reason. Attempts a few pixels apart
@@ -502,8 +504,8 @@ name files in that folder in the project conversation, with one file missing; `h
 simulated one.
 `COOP_GUI_GROW` gives the simulation more than it has, for a picture of a crowded page: a comma
 list of `runs` (twenty more boxes in one project), `long-name` (a need from a project with a
-60-character name), `accounts` (twenty accounts), `providers` (a fifth provider) and `needs`
-(thirty more needs of every kind). `consoles=<n>` in `COOP_GUI_TASKS` opens that many command tabs,
+60-character name), `accounts` (twenty accounts), `providers` (a fifth provider), `needs`
+(thirty more needs of every kind) and `hosts` (sixteen more hosts on the network map). `consoles=<n>` in `COOP_GUI_TASKS` opens that many command tabs,
 and `picker=<dir>` opens the screenshot viewer on that folder's pictures, choosing one to compare.
 
 ## The code

@@ -1050,8 +1050,8 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
 
 /// `COOP_GUI_GROW`, for a screenshot of what the simulation has too little of: a comma list of
 /// "runs" (atlas-api gets twenty more boxes), "long-name" (a need from a project with a
-/// 60-character name), "accounts" (twenty accounts), "providers" (a fifth provider) and "needs"
-/// (thirty more needs, of every kind).
+/// 60-character name), "accounts" (twenty accounts), "providers" (a fifth provider), "needs"
+/// (thirty more needs, of every kind) and "hosts" (sixteen more hosts reached).
 fn grow(w: &mut World, spec: Option<&str>) {
     let Some(spec) = spec else { return };
     for key in spec.split(',') {
@@ -1094,6 +1094,18 @@ fn grow(w: &mut World, spec: Option<&str>) {
             "providers" => {
                 let base = w.providers[2].clone();
                 w.providers.push(Provider { name: "Kimi".into(), ..base });
+            }
+            "hosts" => {
+                for n in 1..=16 {
+                    let host = format!("mirror-{n}.packages.example.com");
+                    let (proto, reason) = ("TLS".to_string(), String::new());
+                    w.net.dests.push(Dest { host, port: 443, proto, verdict: Verdict::Allowed, group: "Project rules", reason });
+                    let dst = w.net.dests.len() - 1;
+                    for src in [0, 1] {
+                        let hist = Series::default();
+                        w.net.links.push(Link { src, dst, rate: 0.0, conns: 3, sent: 4_000, recv: 90_000, seen: f64::MIN, hist });
+                    }
+                }
             }
             "needs" => {
                 let kinds = [
