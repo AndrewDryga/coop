@@ -15,7 +15,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/networkview"
 )
 
-func executionFixture(t *testing.T) (*Store, Execution) {
+func executionFixture(t testing.TB) (*Store, Execution) {
 	t.Helper()
 	s := openStore(t)
 	project := t.TempDir()

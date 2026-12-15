@@ -130,7 +130,9 @@ type ExecutionSpec struct {
 }
 
 // Evidence cannot create resources, grant authority, or replace live snapshots.
-// Its root is opened without creating/regenerating an owner key. Inspection and
+// Its root is opened without creating/regenerating an owner key. A run listing
+// (ExecutionIndex) also rewrites the run index, best effort, signed with the
+// existing owner key; without one it writes nothing. Inspection and
 // exact-owned cleanup do not depend on the source project still existing.
 // Besides a run's own artifacts it deletes only what retention lets go: finished
 // runs' records and unused admitted policy snapshots.
@@ -139,6 +141,8 @@ type Evidence struct{ files *Store }
 // Path is the store's folder, where the records a page names live.
 func (e *Evidence) Path() string { return e.files.path }
 
+// OpenEvidence opens the store to read run evidence. It creates no directory or key; the only
+// file a read writes is the run index, best effort (ExecutionIndex).
 func OpenEvidence(path string, exposed []string) (*Evidence, error) {
 	files, err := openFiles(path, exposed, false)
 	if err != nil {
@@ -255,6 +259,9 @@ func (s *Store) createExecution(ctx context.Context, spec ExecutionSpec, smoke *
 		}
 		return s.publish("execution-"+id+".json", data, false)
 	})
+	if err == nil {
+		s.indexExecution(record)
+	}
 	// Preserve the intended identity on an ambiguous fsync failure. The caller
 	// can reread this ID; it must not create another runtime resource blindly.
 	return record, err
@@ -430,6 +437,14 @@ func (s *Store) LockSetup(ctx context.Context, operation func() error) error {
 // for the duration of operation, waiting until ctx expires. Nothing unlinks
 // these files, so the flock on the inode the name answers is the exclusion.
 func (s *Store) lockFile(ctx context.Context, name string, operation func() error) error {
+	return s.lockFileMode(ctx, name, true, operation)
+}
+
+// errLockBusy is a lock tried once without waiting that another process holds.
+var errLockBusy = errors.New("network lock is busy")
+
+// lockFileMode is lockFile; without wait it tries the lock once and returns errLockBusy.
+func (s *Store) lockFileMode(ctx context.Context, name string, wait bool, operation func() error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -459,6 +474,9 @@ func (s *Store) lockFile(ctx context.Context, name string, operation func() erro
 		}
 		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EAGAIN) {
 			return fmt.Errorf("acquire network lock %s: %w", name, err)
+		}
+		if !wait {
+			return errLockBusy
 		}
 		select {
 		case <-ctx.Done():
@@ -644,8 +662,17 @@ func (e *Evidence) executions(after string, limit int) (ExecutionPage, error) {
 	if limit > 0 && len(ids) > limit {
 		ids, page.Next = ids[:limit], ids[limit-1]
 	}
-	// Recovery reads every retained record. Bound concurrent reads without
-	// retaining their full snapshots or changing the listing's sorted order.
+	read := e.files.summaries(ids)
+	page.Executions = read.Executions
+	page.Incomplete = page.Incomplete || read.Incomplete
+	page.Unreadable += read.Unreadable
+	page.UnreadableNames = append(page.UnreadableNames, read.UnreadableNames...)
+	return page, nil
+}
+
+// summaries reads and validates the named records. Recovery reads every retained record, so the
+// reads are bounded in number, retain no full snapshot, and keep the order given.
+func (s *Store) summaries(ids []string) ExecutionPage {
 	results := make([]struct {
 		summary ExecutionSummary
 		err     error
@@ -655,7 +682,7 @@ func (e *Evidence) executions(after string, limit int) (ExecutionPage, error) {
 	for worker := range workers {
 		reads.Go(func() {
 			for i := worker; i < len(ids); i += workers {
-				record, err := e.Execution(ids[i])
+				record, err := s.execution(ids[i])
 				results[i].err = err
 				if err == nil {
 					results[i].summary = summarize(record)
@@ -664,6 +691,7 @@ func (e *Evidence) executions(after string, limit int) (ExecutionPage, error) {
 		})
 	}
 	reads.Wait()
+	var page ExecutionPage
 	for i, result := range results {
 		if errors.Is(result.err, ErrEvidenceUnavailable) {
 			// Only retention removes a record, and only a finished one. Gone
@@ -677,5 +705,5 @@ func (e *Evidence) executions(after string, limit int) (ExecutionPage, error) {
 		}
 		page.Executions = append(page.Executions, result.summary)
 	}
-	return page, nil
+	return page
 }

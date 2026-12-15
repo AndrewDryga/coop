@@ -19,10 +19,10 @@ type UnretainedKind struct {
 // retainedName matches the files a rule removes or that stay on purpose: run records and their
 // artifact folders (run retention, the session service), marked snapshots and their marks, setup
 // records and their use marks, a project's approval, withdrawal and anchors (`coop net forget`),
-// the fixed lock files and the owner key.
+// the run index (rewritten from the run records), the fixed lock files and the owner key.
 var retainedName = regexp.MustCompile(`^(execution-[0-9a-f]{32}\.json|artifacts-[0-9a-f]{32}|admitted-[0-9a-f]{64}\.json|` +
 	`qualification-(held-)?[0-9a-f]{64}\.json|(approval|withdrawn)-[0-9a-f]{64}\.json|project-[0-9a-f]{64}-[0-9a-f]{32}\.anchor|` +
-	`(execution|approval)-lock-[0-9a-f]{2}|(snapshot|setup|qualification|approval-generation)-lock|approval-generation\.json|owner\.key)$`)
+	`(execution|approval)-lock-[0-9a-f]{2}|(snapshot|setup|qualification|approval-generation|run-index)-lock|approval-generation\.json|run-index\.json|owner\.key)$`)
 
 var (
 	snapshotName = regexp.MustCompile(`^snapshot-([0-9a-f]{64})\.json$`)

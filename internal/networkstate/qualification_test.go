@@ -67,7 +67,7 @@ func qualificationFixture(t *testing.T) (*QualificationSmoke, ExecutionSpec) {
 	return smoke, spec
 }
 
-func executionSmoke(t *testing.T, s *Store) *QualificationSmoke {
+func executionSmoke(t testing.TB, s *Store) *QualificationSmoke {
 	t.Helper()
 	spec := candidateFixture()
 	spec.ClientImage, spec.GatewayImage = spec.GatewayImage, spec.ClientImage

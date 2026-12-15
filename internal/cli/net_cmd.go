@@ -681,7 +681,7 @@ func (a *app) cmdNetRuns(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	page, err := netExecutions()
+	index, err := netRunIndex()
 	if err != nil {
 		return 1, err
 	}
@@ -689,8 +689,13 @@ func (a *app) cmdNetRuns(args []string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	page.Unreadable += unreadable
-	summaries, project := page.Executions, ""
+	page := networkstate.ExecutionPage{Incomplete: index.Incomplete, Unreadable: index.Unreadable + unreadable}
+	// Rows start as the index names each run; only the rows shown have their record read.
+	recorded := make([]networkstate.ExecutionSummary, 0, len(index.Runs))
+	for _, run := range index.Runs {
+		recorded = append(recorded, networkstate.ExecutionSummary{ID: run.ID, Project: run.Project, StartedAt: run.StartedAt})
+	}
+	summaries, project := recorded, ""
 	if !opts.allProjects {
 		repo, err := netProject(a.cfg.RepoOverride)
 		if err != nil {
@@ -699,22 +704,38 @@ func (a *app) cmdNetRuns(args []string) (int, error) {
 		project = netResolvedPath(repo)
 		summaries = netFilterProject(summaries, project)
 	}
-	listed := netListedRuns(summaries, logs, page.Executions, project)
-	total := len(listed)
-	if !opts.all && !opts.allProjects && len(listed) > netRecentRuns {
-		listed = listed[:netRecentRuns]
-	}
+	listed := netListedRuns(summaries, logs, recorded, project)
+	var total int
 	if opts.allProjects && !opts.json {
-		// The text view lists each project's newest runs, so only those need their evidence read.
+		// The text view shows each project's newest runs, so only those have their records read.
 		groups := netGroupByProject(listed)
-		for _, runs := range groups {
-			if err := netRunOutcomes(runs[:min(len(runs), netRecentRuns)], true); err != nil {
+		for i, runs := range groups {
+			head, rest, err := netConfirmNewest(runs, netRecentRuns, &page)
+			if err != nil {
 				return 1, err
 			}
+			if err := netRunOutcomes(head, true); err != nil {
+				return 1, err
+			}
+			// rest is unread: writeNetRuns counts it in "Showing 25 of N" and never prints it, as
+			// head holds 25 rows whenever rest holds any.
+			groups[i] = append(head, rest...)
 		}
 		listed = slices.Concat(groups...)
-	} else if err := netRunOutcomes(listed, !opts.json); err != nil { // the JSON listing carries no ACTIVITY
-		return 1, err
+		total = len(listed)
+	} else {
+		limit := len(listed) // --all, and --json across projects, show every run
+		if !opts.all && !opts.allProjects {
+			limit = netRecentRuns
+		}
+		head, rest, err := netConfirmNewest(listed, limit, &page)
+		if err != nil {
+			return 1, err
+		}
+		listed, total = head, len(head)+len(rest)
+		if err := netRunOutcomes(listed, !opts.json); err != nil { // the JSON listing carries no ACTIVITY
+			return 1, err
+		}
 	}
 	if opts.json {
 		return 0, netWriteJSON(os.Stdout, netListingDTO(listed, total, page, opts.allProjects))
@@ -920,6 +941,82 @@ func netListingDTO(runs []netRun, total int, page networkstate.ExecutionPage, wi
 	return out
 }
 
+// netRunIndex lists every retained run's project and start time from the store's run index,
+// reading only the records it does not name yet.
+func netRunIndex() (networkstate.ExecutionIndexPage, error) {
+	evidence, err := openNetEvidence()
+	if errors.Is(err, fs.ErrNotExist) {
+		return networkstate.ExecutionIndexPage{}, nil // an accurate empty listing, and no directory created to say so
+	}
+	if err != nil {
+		return networkstate.ExecutionIndexPage{}, err
+	}
+	defer evidence.Close()
+	return evidence.ExecutionIndex()
+}
+
+// netConfirmNewest reads the records of the first runs until n of them are confirmed or none are
+// left, and returns those and the runs after them, unread. No row is shown from the index alone: a
+// run whose record is gone, unreadable or disagrees with the index gives its place to the next.
+func netConfirmNewest(runs []netRun, n int, page *networkstate.ExecutionPage) (confirmed, rest []netRun, err error) {
+	for len(runs) > 0 && len(confirmed) < n {
+		batch := runs[:min(len(runs), n-len(confirmed))]
+		runs = runs[len(batch):]
+		records, err := netReadRecords(batch, page)
+		if err != nil {
+			return nil, nil, err
+		}
+		confirmed = append(confirmed, netWithRecords(batch, records)...)
+	}
+	return confirmed, runs, nil
+}
+
+// netReadRecords reads and validates the records of the listed runs, counting into page each one
+// that could not be read or disagrees with the index. A run listed from its SSH log alone has no
+// record.
+func netReadRecords(runs []netRun, page *networkstate.ExecutionPage) (map[string]networkstate.ExecutionSummary, error) {
+	var indexed []networkstate.IndexedExecution
+	for _, run := range runs {
+		if run.sshMode == "" {
+			indexed = append(indexed, networkstate.IndexedExecution{ID: run.ID, Project: run.Project, StartedAt: run.StartedAt})
+		}
+	}
+	if len(indexed) == 0 {
+		return nil, nil
+	}
+	evidence, err := openNetEvidence()
+	if err != nil {
+		return nil, err
+	}
+	defer evidence.Close()
+	read := evidence.ConfirmExecutions(indexed)
+	page.Incomplete = page.Incomplete || read.Incomplete
+	page.Unreadable += read.Unreadable
+	records := make(map[string]networkstate.ExecutionSummary, len(read.Executions))
+	for _, summary := range read.Executions {
+		records[summary.ID] = summary
+	}
+	return records, nil
+}
+
+// netWithRecords gives each listed run its record's summary. A run whose record is gone or
+// unreadable is dropped, and so is one whose record says otherwise than the index about whose run
+// it is or when it started: the index chose the rows, but only a record is evidence.
+func netWithRecords(runs []netRun, records map[string]networkstate.ExecutionSummary) []netRun {
+	out := make([]netRun, 0, len(runs))
+	for _, run := range runs {
+		if run.sshMode == "" {
+			record, ok := records[run.ID]
+			if !ok || record.Project != run.Project || !record.StartedAt.Equal(run.StartedAt) {
+				continue
+			}
+			run.ExecutionSummary = record
+		}
+		out = append(out, run)
+	}
+	return out
+}
+
 // netExecutions reads every retained run, newest first. Paging is internal: the
 // store's cursor is lexical over random ids, so a user-facing page would show
 // an arbitrary hundred rather than the recent ones anybody asked for.
@@ -1026,8 +1123,15 @@ func netListedRuns(summaries []networkstate.ExecutionSummary, logs []sshagent.Ru
 func netFilterProject(runs []networkstate.ExecutionSummary, project string) []networkstate.ExecutionSummary {
 	var out []networkstate.ExecutionSummary
 	resolved := netResolvedPath(project)
+	// Thousands of runs name a few dozen projects: resolve each path once.
+	matches := map[string]bool{}
 	for _, run := range runs {
-		if run.Project == project || netResolvedPath(run.Project) == resolved {
+		match, seen := matches[run.Project]
+		if !seen {
+			match = run.Project == project || netResolvedPath(run.Project) == resolved
+			matches[run.Project] = match
+		}
+		if match {
 			out = append(out, run)
 		}
 	}

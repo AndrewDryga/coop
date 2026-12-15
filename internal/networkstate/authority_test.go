@@ -14,7 +14,7 @@ import (
 func rule(name string) egress.Rule {
 	return egress.Rule{To: egress.Destination{Domain: name}, Protocol: "tls", Ports: []int{443}}
 }
-func openStore(t *testing.T) *Store {
+func openStore(t testing.TB) *Store {
 	t.Helper()
 	s, err := Open(filepath.Join(t.TempDir(), "network"), nil)
 	if err != nil {

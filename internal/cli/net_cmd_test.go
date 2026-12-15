@@ -1139,6 +1139,87 @@ func TestNetRunsAllProjectsListsTheNewestOfEachProject(t *testing.T) {
 	}
 }
 
+// The run index chooses the rows, but each row shown is its record: one whose record names another
+// project or start than the index said, or that has no readable record, is not listed, so an index
+// that gives this project another project's run never shows it here.
+func TestNetRunsShowOnlyRunsTheirRecordsConfirm(t *testing.T) {
+	now := time.Date(2026, 12, 14, 18, 0, 0, 0, time.UTC)
+	row := func(id, project string) netRun {
+		return netRun{ExecutionSummary: networkstate.ExecutionSummary{ID: id, Project: project, StartedAt: now}, Outcome: netActivityUnknown}
+	}
+	open := row("open", "/work/mine")
+	open.sshMode = "open"
+	runs := []netRun{row("confirmed", "/work/mine"), row("foreign", "/work/mine"), row("moved", "/work/mine"), row("gone", "/work/mine"), open}
+	records := map[string]networkstate.ExecutionSummary{
+		"confirmed": {ID: "confirmed", Project: "/work/mine", StartedAt: now, Final: true, Epoch: "e"},
+		"foreign":   {ID: "foreign", Project: "/work/other", StartedAt: now},
+		"moved":     {ID: "moved", Project: "/work/mine", StartedAt: now.Add(time.Second)},
+	}
+	got := netWithRecords(runs, records)
+	if len(got) != 2 || got[0].ID != "confirmed" || !got[0].Final || got[0].Epoch != "e" || got[1].ID != "open" {
+		t.Fatalf("listed %+v; want the confirmed run with its record's summary and the open run", got)
+	}
+}
+
+// Every row a listing prints comes from a record it read: when one of a project's newest 25 cannot
+// be read, the next run takes its place, and the counts leave it out, in text and JSON alike.
+func TestNetRunsFillTheNewestFromReadRecords(t *testing.T) {
+	store := netHostFixture(t)
+	project := netFixtureProject(t)
+	var ids []string
+	for range netRecentRuns + 2 {
+		ids = append(ids, netRecordRun(t, store, project).ID)
+	}
+	a := &app{cfg: &config.Config{RepoOverride: project}}
+	runs := func(t *testing.T, args ...string) string {
+		t.Helper()
+		return captureStdout(t, func() {
+			if code, err := a.cmdNetRuns(args); code != 0 || err != nil {
+				t.Fatalf("coop net runs %v = (%d, %v)", args, code, err)
+			}
+		})
+	}
+	_ = runs(t, "--json") // the index names every run before the newest record is damaged
+	broken := ids[len(ids)-1]
+	if err := os.WriteFile(filepath.Join(store.Path(), "execution-"+broken+".json"), []byte("invalid"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	readable := map[string]bool{}
+	for _, id := range ids[:len(ids)-1] {
+		readable[networkreport.ShortID(id)] = true
+	}
+	for _, args := range [][]string{{"--all-projects"}, nil} {
+		out := runs(t, args...)
+		rows := 0
+		for _, line := range strings.Split(out, "\n") {
+			id, _, found := strings.Cut(strings.TrimPrefix(line, "  "), "  ")
+			if !found || len(id) != networkreport.ShortIDLen || strings.Trim(id, "0123456789abcdef") != "" {
+				continue
+			}
+			if !readable[id] {
+				t.Fatalf("coop net runs %v printed run %s, whose record it did not read:\n%s", args, id, out)
+			}
+			rows++
+		}
+		if rows != netRecentRuns || !strings.Contains(out, "Showing 25 of 26 · coop net runs --all") ||
+			!strings.Contains(out, "1 record could not be read") || strings.Contains(out, "final record missing") {
+			t.Errorf("coop net runs %v showed %d rows:\n%s", args, rows, out)
+		}
+	}
+	for _, tc := range []struct {
+		args        []string
+		runs, total int
+	}{{[]string{"--json"}, netRecentRuns, netRecentRuns + 1}, {[]string{"--all", "--json"}, netRecentRuns + 1, netRecentRuns + 1}} {
+		var listing netListingJSON
+		if err := json.Unmarshal([]byte(runs(t, tc.args...)), &listing); err != nil {
+			t.Fatal(err)
+		}
+		if len(listing.Runs) != tc.runs || listing.Total != tc.total || listing.Unreadable != 1 || !listing.Incomplete {
+			t.Errorf("coop net runs %v = %d runs of %d, %d unreadable; want %d of %d, 1", tc.args, len(listing.Runs), listing.Total, listing.Unreadable, tc.runs, tc.total)
+		}
+	}
+}
+
 // A folder outside Git is the project `coop run` uses there, so every view reads that folder's runs
 // and access from it, and the home folder, which Coop never uses as a project, is refused for that
 // reason — never as records Coop could not read.
