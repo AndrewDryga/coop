@@ -3450,6 +3450,9 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
     let branches: Vec<(&Project, &Branch)> = projects.iter().filter_map(|p| unpushed(p).map(|b| (*p, b))).collect();
     let worktrees: Vec<&Project> = projects.iter().copied().filter(|p| listed_worktree(w, p)).collect();
     if !has_list(w, &shell.scope) {
+        if projects.iter().any(|p| p.history_unread) {
+            return blank("Reading the history…", "").into_any_element();
+        }
         return blank("Nothing to land here yet", "").into_any_element();
     }
 

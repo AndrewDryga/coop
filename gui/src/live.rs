@@ -14,8 +14,9 @@ use serde_json::Value;
 
 use crate::model::*;
 
-/// How many projects the list follows. Each one has a reader of its own that runs git now and
-/// then, and coop lists every folder it ever ran in. The rest are listed apart, to be added.
+/// How many projects get a git reader of their own, which runs git now and then. coop lists every
+/// folder it ever ran in, so the rest are listed with their coop status only, and the one a person
+/// opens gets a reader while it is open.
 const MAX_PROJECTS: usize = 40;
 
 // ---- running commands ----
@@ -270,8 +271,6 @@ struct Parts {
     /// The projects coop lists: every one it was run in on this Mac.
     known_paths: Vec<String>,
     projects: Vec<ProjectPart>,
-    /// The folders past the number of projects the list follows, the one used last first.
-    more_projects: Vec<String>,
     provider_rules: Vec<Rule>,
     providers: Vec<Provider>,
     total: Option<String>,
@@ -469,7 +468,6 @@ fn build_projects(parts: &mut Parts, w: &mut World, now: SystemTime) -> Built {
             project
         })
         .collect();
-    w.more_projects = parts.more_projects.clone();
     let needs = project_needs(parts);
 
     // What shipped: commits that name the task they close.
@@ -2056,19 +2054,21 @@ fn project_name(path: &str) -> String {
     Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string())
 }
 
-/// The projects the list follows, and the ones past `MAX_PROJECTS` it leaves out, from the ones
-/// coop was run in (the one used last first) and the ones added by hand. Every project added by
-/// hand and every one with a box running is followed. The others go by when coop last ran in
-/// them, so a new one is not the one left out. Two folders with one name would be told apart
-/// nowhere: the one first in the saved order is kept, the same one after every start.
+/// Every project the list shows, in the order it was dragged into, from the ones coop was run in
+/// (the one used last first) and the ones added by hand, and the ones among them that get a git
+/// reader: every project added by hand, every one with a box running and the folders `opened`,
+/// then the rest by when coop last ran in them, up to `MAX_PROJECTS`. Two folders with one name
+/// would be told apart nowhere: the one first in the saved order is kept, the same one after every
+/// start.
 fn pick_projects(
     known: &[String],
     added: &[String],
     running: &[String],
     hidden: &[String],
     order: &[String],
+    opened: &[String],
     exists: impl Fn(&str) -> bool,
-) -> (Vec<String>, Vec<String>) {
+) -> (Vec<String>, HashSet<String>) {
     let place: HashMap<&str, usize> = order.iter().enumerate().map(|(i, o)| (o.as_str(), i)).collect();
     let mut candidates: Vec<&String> = known.iter().chain(added).collect();
     candidates.sort_by_key(|c| place.get(c.as_str()).copied().unwrap_or(usize::MAX));
@@ -2082,14 +2082,30 @@ fn pick_projects(
     let used: HashMap<&str, usize> = known.iter().enumerate().map(|(i, k)| (k.as_str(), i)).collect();
     let always: HashSet<&str> = added.iter().chain(running).map(String::as_str).collect();
     all.sort_by_key(|p| (!always.contains(p.as_str()), used.get(p.as_str()).copied().unwrap_or(usize::MAX)));
-    let kept = MAX_PROJECTS.max(all.iter().filter(|p| always.contains(p.as_str())).count()).min(all.len());
-    let more = all.split_off(kept);
-    (all.into_iter().cloned().collect(), more.into_iter().cloned().collect())
+    let n = MAX_PROJECTS.max(all.iter().filter(|p| always.contains(p.as_str())).count()).min(all.len());
+    let mut read: HashSet<String> = all[..n].iter().map(|p| p.to_string()).collect();
+    // The order the list was dragged into. A project it does not name and that gets a reader is
+    // new, such as one coop just ran in, and goes first; one with no reader was never in the list
+    // before and goes last. The order is then saved with them, so each stays where it first showed.
+    let mut shown: Vec<String> = all.into_iter().cloned().collect();
+    shown.sort_by_cached_key(|p| place.get(p.as_str()).map_or(if read.contains(p) { 0 } else { usize::MAX }, |i| i + 1));
+    read.extend(shown.iter().filter(|p| opened.contains(p)).cloned());
+    (shown, read)
+}
+
+/// The folders of the projects opened last, by name, and of their git worktrees: these are read
+/// wherever they are in the list, so going back to one does not read it all again.
+fn opened_paths(rows: &[ProjectPart], recent: &[String]) -> Vec<String> {
+    let main: HashSet<&str> = rows.iter().filter(|p| recent.contains(&p.project.name)).map(|p| p.project.path.as_str()).collect();
+    let opened = |p: &&ProjectPart| main.contains(p.project.path.as_str()) || main.contains(p.project.worktree_of.as_str());
+    rows.iter().filter(opened).map(|p| p.project.path.clone()).collect()
 }
 
 fn projects_loop(live: Arc<Live>) {
     let mut provider_asked: Option<Instant> = None;
     let mut watching = HashMap::<String, Arc<AtomicBool>>::new();
+    // The projects opened last, the newest first.
+    let mut recent: Vec<String> = Vec::new();
     loop {
         if !live.shared.is_active() {
             std::thread::sleep(Duration::from_millis(300));
@@ -2117,7 +2133,12 @@ fn projects_loop(live: Arc<Live>) {
             }
         }
         // Agree on the project list: the paths given, or the ones coop ran in lately.
-        let (wanted, more): (Vec<String>, Vec<String>) = {
+        if let Some(open) = OPEN.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            recent.retain(|r| *r != open);
+            recent.insert(0, open);
+            recent.truncate(3);
+        }
+        let (wanted, read): (Vec<String>, HashSet<String>) = {
             let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
             if parts.fixed_paths.is_empty() {
                 let (added, hidden) = chosen();
@@ -2127,37 +2148,38 @@ fn projects_loop(live: Arc<Live>) {
                 let mut running: Vec<String> =
                     parts.runs.iter().filter(|r| r.live).filter_map(|r| parts.run_paths.get(&r.id)).cloned().collect();
                 running.extend(parts.projects.iter().filter(|p| !p.running.is_empty()).map(|p| p.project.path.clone()));
-                let (mut wanted, more) =
-                    pick_projects(&parts.known_paths, &added, &running, &hidden, &order, |p| Path::new(p).is_dir());
-                // The order the list was dragged into. A project it does not name is new and
-                // goes first; the order is then saved with it, so it stays where it first showed.
-                wanted.sort_by_key(|w| order.iter().position(|o| o == w).map_or(0, |i| i + 1));
-                if wanted.iter().any(|w| !order.contains(w)) {
+                let opened = opened_paths(&parts.projects, &recent);
+                let (wanted, read) =
+                    pick_projects(&parts.known_paths, &added, &running, &hidden, &order, &opened, |p| Path::new(p).is_dir());
+                let named: HashSet<&String> = order.iter().collect();
+                if wanted.iter().any(|w| !named.contains(w)) {
+                    let listed: HashSet<&String> = wanted.iter().collect();
                     let mut kept = wanted.clone();
-                    kept.extend(order.iter().filter(|o| !wanted.contains(o)).cloned());
+                    kept.extend(order.iter().filter(|o| !listed.contains(o)).cloned());
                     save_order(kept);
                 }
-                (wanted, more)
+                (wanted, read)
             } else {
-                (parts.fixed_paths.clone(), Vec::new())
+                (parts.fixed_paths.clone(), parts.fixed_paths.iter().cloned().collect())
             }
         };
         // Nearly always the list shown already, which is then not rebuilt.
-        let same = {
-            let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
-            parts.more_projects == more && parts.projects.iter().map(|p| &p.project.path).eq(wanted.iter())
-        };
+        let same = live.parts.lock().unwrap_or_else(|e| e.into_inner()).projects.iter().map(|p| &p.project.path).eq(wanted.iter());
         if !same {
+            let mut fresh = Vec::new();
             live.update(|parts| {
-                parts.more_projects = more;
-                parts.projects.retain(|p| wanted.contains(&p.project.path));
+                let listed: HashSet<&String> = wanted.iter().collect();
+                parts.projects.retain(|p| listed.contains(&p.project.path));
+                let had: HashSet<String> = parts.projects.iter().map(|p| p.project.path.clone()).collect();
                 for path in &wanted {
-                    if !parts.projects.iter().any(|p| &p.project.path == path) {
+                    if !had.contains(path) {
+                        fresh.push(path.clone());
                         parts.projects.push(ProjectPart {
                             project: Project {
                                 name: project_name(path),
                                 path: path.clone(),
                                 worktree_of: worktree_of(path),
+                                history_unread: true,
                                 ..Default::default()
                             },
                             running: Vec::new(),
@@ -2171,20 +2193,38 @@ fn projects_loop(live: Arc<Live>) {
                         });
                     }
                 }
-                parts.projects.sort_by_key(|p| wanted.iter().position(|w| w == &p.project.path));
+                let at: HashMap<&String, usize> = wanted.iter().enumerate().map(|(i, w)| (w, i)).collect();
+                parts.projects.sort_by_key(|p| at.get(&p.project.path).copied());
             });
+            // A project with no reader shows the last state coop gave for it: the first listing
+            // came before its row was there.
+            fresh.retain(|path| !read.contains(path));
+            if !fresh.is_empty() {
+                let live = live.clone();
+                std::thread::spawn(move || restore_status(&live, &fresh));
+            }
         }
 
-        // Each project is read by a watcher of its own, side by side, and the last state each
-        // one saw is shown at once on the next start.
+        // Each project with a reader is read by a watcher of its own, side by side, and the last
+        // state each one saw is shown at once on the next start.
+        let mut stopped = Vec::new();
         watching.retain(|path, active| {
-            let keep = wanted.contains(path);
+            let keep = read.contains(path);
             if !keep {
                 active.store(false, Ordering::Release);
+                stopped.push(path.clone());
             }
             keep
         });
-        for path in &wanted {
+        // What a reader read stops changing when it stops, so it goes rather than stay old.
+        if !stopped.is_empty() {
+            live.update(|parts| {
+                for p in parts.projects.iter_mut().filter(|p| stopped.contains(&p.project.path)) {
+                    forget_history(p);
+                }
+            });
+        }
+        for path in wanted.iter().filter(|w| read.contains(*w)) {
             watching.entry(path.clone()).or_insert_with(|| {
                 let active = Arc::new(AtomicBool::new(true));
                 let (live, path, keep) = (live.clone(), path.clone(), active.clone());
@@ -3750,12 +3790,27 @@ fn apply_status(live: &Live, path: &str, line: &str, persist: bool) -> bool {
 }
 
 fn apply_document(live: &Live, path: &str, line: &str, v: Value, persist: bool) -> bool {
+    document(path, line, v).is_some_and(|doc| !apply_documents(live, vec![doc], persist).is_empty())
+}
+
+/// One `coop status --json` document, read and ready to go on its project's row.
+struct Document {
+    path: String,
+    line: String,
+    generated: Option<SystemTime>,
+    unavailable: bool,
+    apply: Box<dyn FnOnce(&mut ProjectPart)>,
+}
+
+fn document(path: &str, line: &str, v: Value) -> Option<Document> {
     if v["project"].as_str() != Some(path) || !v["version"].is_number() || !v.get("queues").is_some_and(|q| q.is_null() || q.is_array()) {
-        return false;
+        return None;
     }
     let generated = time_of(&v, "generated_at");
     let problems = list(&v, "problems");
     let failed = |part: &str| problems.iter().any(|s| s.as_str().and_then(|s| s.split_once(':')).is_some_and(|(label, _)| label == part));
+    let failed_parts = ["forks", "network", "approvals", "checks", "execution registry", "loop"].map(failed);
+    let problems: Vec<String> = problems.iter().filter_map(|p| p.as_str().map(str::to_string)).collect();
     let queues = list(&v, "queues");
     let missing = queues.iter().filter(|q| !text(q, "error").is_empty() || !q["counts"].is_object()).count();
     let unavailable = failed("tasks") || (missing > 0 && missing == queues.len());
@@ -3789,68 +3844,92 @@ fn apply_document(live: &Live, path: &str, line: &str, v: Value, persist: bool) 
     });
     let checks = v.get("checks").map(Check::list).unwrap_or_default();
     let compose = has_services(path);
+    let [forks_failed, network_failed, approvals_failed, checks_failed, running_failed, loop_failed] = failed_parts;
+    let destination = destinations(path, queues);
+    let (looping, loop_ran) = (flag(&v["loop"], "running"), !text(&v["loop"], "started_at").is_empty());
+    let apply = move |p: &mut ProjectPart| {
+        if let Some((tasks, backlog, counts)) = tasks {
+            p.project.backlog = backlog.into();
+            p.project.tasks = tasks.into();
+            p.project.counts = counts;
+        }
+        p.project.queues = destination;
+        p.project.task_warning = if unavailable {
+            Some("Tasks unavailable. Any cards shown are from the previous read.".into())
+        } else if missing > 0 {
+            Some(format!(
+                "{missing} {} unavailable. Counts only include queues Coop could read.",
+                if missing == 1 { "queue" } else { "queues" }
+            ))
+        } else {
+            None
+        };
+        p.project.status_problems = problems;
+        if !forks_failed {
+            p.project.forks = forks;
+        }
+        p.unsigned = branch.as_ref().is_some_and(|b| b.ahead.iter().any(|c| !c.signed));
+        p.project.branch = branch;
+        if !network_failed {
+            p.project.policy = policy;
+        }
+        p.project.box_build = box_build;
+        if !approvals_failed {
+            p.project.unapproved = unapproved;
+        }
+        if !checks_failed {
+            p.project.checks = checks;
+        }
+        p.project.compose = compose;
+        if !running_failed {
+            p.running = running;
+        }
+        p.project.background_loop = (!loop_failed).then_some(looping);
+        if !loop_failed {
+            p.project.loop_ran = loop_ran;
+        }
+        p.project.loaded |= !unavailable;
+    };
+    Some(Document { path: path.to_string(), line: line.to_string(), generated, unavailable, apply: Box::new(apply) })
+}
+
+/// Puts documents on their projects' rows in one update, and says which projects' it took.
+fn apply_documents(live: &Live, docs: Vec<Document>, persist: bool) -> HashSet<String> {
     // A slower read must not replace a newer one. Do the parsing and project file
     // reads before serializing acceptance, publication and caching.
     let mut snapshots = live.snapshots.lock().unwrap_or_else(|e| e.into_inner());
-    if generated.as_ref() < snapshots.get(path) {
-        return false;
+    let mut taken = Vec::new();
+    for doc in docs {
+        if doc.generated.as_ref() < snapshots.get(&doc.path) {
+            continue;
+        }
+        if let Some(at) = doc.generated {
+            snapshots.insert(doc.path.clone(), at);
+        }
+        taken.push(doc);
     }
-    if let Some(at) = generated {
-        snapshots.insert(path.to_owned(), at);
+    let paths: HashSet<String> = taken.iter().map(|d| d.path.clone()).collect();
+    if taken.is_empty() {
+        return paths;
     }
+    let saved: Vec<(String, String)> =
+        taken.iter().filter(|d| persist && !d.unavailable).map(|d| (d.path.clone(), d.line.clone())).collect();
     live.update(|parts| {
-        if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) {
-            if let Some((tasks, backlog, counts)) = tasks {
-                p.project.backlog = backlog.into();
-                p.project.tasks = tasks.into();
-                p.project.counts = counts;
+        let at: HashMap<String, usize> = parts.projects.iter().enumerate().map(|(i, p)| (p.project.path.clone(), i)).collect();
+        for doc in taken {
+            if let Some(&i) = at.get(&doc.path) {
+                (doc.apply)(&mut parts.projects[i]);
             }
-            p.project.queues = destinations(path, queues);
-            p.project.task_warning = if unavailable {
-                Some("Tasks unavailable. Any cards shown are from the previous read.".into())
-            } else if missing > 0 {
-                Some(format!(
-                    "{missing} {} unavailable. Counts only include queues Coop could read.",
-                    if missing == 1 { "queue" } else { "queues" }
-                ))
-            } else {
-                None
-            };
-            p.project.status_problems = problems.iter().filter_map(|p| p.as_str().map(str::to_string)).collect();
-            if !failed("forks") {
-                p.project.forks = forks;
-            }
-            p.unsigned = branch.as_ref().is_some_and(|b| b.ahead.iter().any(|c| !c.signed));
-            p.project.branch = branch;
-            if !failed("network") {
-                p.project.policy = policy;
-            }
-            p.project.box_build = box_build;
-            if !failed("approvals") {
-                p.project.unapproved = unapproved;
-            }
-            if !failed("checks") {
-                p.project.checks = checks;
-            }
-            p.project.compose = compose;
-            if !failed("execution registry") {
-                p.running = running;
-            }
-            p.project.background_loop = (!failed("loop")).then(|| flag(&v["loop"], "running"));
-            if !failed("loop") {
-                p.project.loop_ran = !text(&v["loop"], "started_at").is_empty();
-            }
-            p.project.loaded |= !unavailable;
         }
     });
-    if persist && !unavailable {
-        let cache = status_cache(path);
+    for (path, line) in saved {
+        let cache = status_cache(&path);
         if let Some(parent) = cache.parent() {
             let _ = std::fs::create_dir_all(parent);
             let _ = std::fs::write(cache, line);
         }
     }
-    true
+    paths
 }
 
 /// The projects a person added to the list by hand, and the ones they took off it.
@@ -4090,25 +4169,45 @@ fn status_interrupted(live: &Live, path: &str) {
     });
 }
 
+/// Shows a project's saved snapshot. Discovery can receive a failed queue read before a project
+/// has a row. The failure never replaces its cache. Ask once for the missing status.
+/// Many projects' snapshots go on in one update, so a long list does not publish once per row.
+fn restore_status(live: &Live, paths: &[String]) {
+    let docs = paths.iter().filter_map(|path| {
+        let saved = std::fs::read_to_string(status_cache(path)).ok()?;
+        document(path, &saved, serde_json::from_str(&saved).ok()?)
+    });
+    let restored = apply_documents(live, docs.collect(), false);
+    let seen: Vec<&String> = {
+        let snapshots = live.snapshots.lock().unwrap_or_else(|e| e.into_inner());
+        paths.iter().filter(|p| !restored.contains(*p) && snapshots.contains_key(*p)).collect()
+    };
+    let missing: Vec<String> = {
+        let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
+        let unread: HashSet<&String> = parts
+            .projects
+            .iter()
+            .filter(|p| !p.project.loaded && p.project.task_warning.is_none())
+            .map(|p| &p.project.path)
+            .collect();
+        seen.into_iter().filter(|p| unread.contains(p)).cloned().collect()
+    };
+    for path in missing {
+        read_once(live, &path);
+    }
+}
+
+/// Drops what a project's git reader read: its commits, log, releases and worktree state.
+fn forget_history(p: &mut ProjectPart) {
+    (p.commits, p.unlanded, p.log) = (Vec::new(), Vec::new(), Vec::new());
+    (p.log_head, p.log_more, p.history_stale) = (String::new(), false, false);
+    (p.project.releases, p.project.worktree, p.project.history_unread) = (Vec::new(), None, true);
+}
+
 /// Read the saved snapshot, then follow changes from coop status --json --watch.
 fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
     use std::io::BufRead;
-    let cache = status_cache(&path);
-    let restored = std::fs::read_to_string(&cache).is_ok_and(|saved| apply_status(&live, &path, &saved, false));
-    // Discovery can receive a failed queue read before a project has a row.
-    // The failure never replaces its cache. Ask once for the missing status.
-    if !restored && live.snapshots.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&path) {
-        let missing = live
-            .parts
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .projects
-            .iter()
-            .any(|p| p.project.path == path && !p.project.loaded && p.project.task_warning.is_none());
-        if missing {
-            read_once(&live, &path);
-        }
-    }
+    restore_status(&live, std::slice::from_ref(&path));
     {
         let (live, path) = (live.clone(), path.clone());
         std::thread::spawn(move || {
@@ -4120,7 +4219,7 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
             // The forks' commits main lacks, and what the last view of them depended on.
             let (mut forked, mut forks_seen) = (ForkCommits::default(), String::new());
             let mut releases = Releases::default();
-            let mut log_seen: Option<String> = None;
+            let (mut log_seen, mut first): (Option<String>, bool) = (None, true);
             while active.load(Ordering::Acquire) {
                 // HEAD on the first line, then every tag and remote branch, and last the branch HEAD
                 // is on: what the release states and the places depend on, in the one call that reads HEAD.
@@ -4138,7 +4237,8 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
                 {
                     log_seen = Some(sha.clone());
                     live.update(|parts| {
-                        if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) {
+                        let stays = active.load(Ordering::Acquire);
+                        if let Some(p) = parts.projects.iter_mut().find(|p| stays && p.project.path == path) {
                             match new_on_top(&page, &p.log) {
                                 Some(new) => {
                                     page.truncate(new);
@@ -4201,7 +4301,8 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
                 }
                 if reload || moved || landed || forks_moved || tags.is_some() {
                     live.update(|parts| {
-                        if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) {
+                        let stays = active.load(Ordering::Acquire);
+                        if let Some(p) = parts.projects.iter_mut().find(|p| stays && p.project.path == path) {
                             if reload {
                                 p.history_stale = commits.is_none() && !p.commits.is_empty();
                                 if let Some(commits) = commits {
@@ -4223,7 +4324,19 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
                         }
                     });
                 }
+                if !active.load(Ordering::Acquire) {
+                    break;
+                }
                 read_worktree(&live, &path);
+                // The history has been read once: the views stop saying it is being read.
+                if std::mem::take(&mut first) {
+                    live.update(|parts| {
+                        let stays = active.load(Ordering::Acquire);
+                        if let Some(p) = parts.projects.iter_mut().find(|p| stays && p.project.path == path) {
+                            p.project.history_unread = false;
+                        }
+                    });
+                }
                 live.shared.pause(Duration::from_secs(if busy(&live, &path) { 30 } else { 300 }));
             }
         });
@@ -5445,37 +5558,84 @@ mod tests {
     }
 
     #[test]
-    fn projects_past_the_limit_are_listed_and_new_ones_are_kept() {
+    fn every_project_is_listed_and_only_the_first_forty_are_read() {
         // coop lists 45 projects, the one used last first. The saved order names the 40 oldest,
         // and one more was added by hand.
         let known: Vec<String> = (0..45).map(|i| format!("/p/{i}")).collect();
         let order: Vec<String> = known[5..].to_vec();
         let added = vec!["/mine/added".to_string()];
-        let (shown, more) = pick_projects(&known, &added, &[], &[], &order, |_| true);
-        assert_eq!(shown.len(), MAX_PROJECTS);
-        assert!(shown.contains(&added[0]) && shown.contains(&known[0]));
-        assert_eq!(more, known[39..]);
-        // One with a box running is followed whatever its place, and so is one that coop named
-        // after the first listing: it joins coop's list at the front.
-        let running = vec![known[44].clone()];
-        let (shown, more) = pick_projects(&known, &added, &running, &[], &order, |_| true);
-        assert!(shown.contains(&known[44]) && !more.contains(&known[44]) && more.len() == 6);
+        let (shown, read) = pick_projects(&known, &added, &[], &[], &order, &[], |_| true);
+        // All 46 in one list, each once: the new ones first, then the saved order as it was.
+        assert_eq!(shown.len(), 46);
+        assert_eq!(shown.iter().collect::<HashSet<_>>().len(), 46);
+        assert_eq!(shown[0], added[0]);
+        assert_eq!(shown[1..6], known[..5]);
+        assert_eq!(shown[6..], order[..]);
+        // The 40th and the 41st row are both listed; only the first 40 by use get a git reader.
+        assert_eq!(read.len(), MAX_PROJECTS);
+        assert!(read.contains(&added[0]) && read.contains(&known[38]) && !read.contains(&known[39]));
+        assert!(shown.contains(&known[39]) && shown.contains(&known[44]));
+        // One the saved order never named and that gets no reader was left out of the list
+        // before: it goes last, so the rows a person ordered keep their places.
+        let (shown, _) = pick_projects(&known, &[], &[], &[], &known[..40], &[], |_| true);
+        assert_eq!(shown[..40], known[..40]);
+        assert_eq!(shown[40..], known[40..]);
+        // One that coop named after the first listing joins coop's list at the front.
         let mut seen = known.clone();
         joined(&mut seen, "/p/new".into(), true);
-        let (shown, _) = pick_projects(&seen, &added, &[], &[], &order, |_| true);
-        assert!(shown.contains(&"/p/new".to_string()));
+        let (shown, read) = pick_projects(&seen, &added, &[], &[], &order, &[], |_| true);
+        assert!(shown.contains(&"/p/new".to_string()) && read.contains("/p/new"));
         joined(&mut seen, "/p/late".into(), false);
         assert_eq!(seen.last().map(String::as_str), Some("/p/late"));
-        // A hidden folder, one that is gone and a second folder of one name are in neither list.
-        let hidden = vec![known[0].clone()];
-        let twin = vec!["/q/7".to_string()];
-        let (shown, more) = pick_projects(&known, &twin, &[], &hidden, &order, |p| p != "/p/1");
-        let both: Vec<&String> = shown.iter().chain(&more).collect();
-        assert_eq!(both.len(), 43);
-        assert!(!both.contains(&&known[0]) && !both.contains(&&known[1]) && !both.contains(&&twin[0]));
-        // Every project added by hand is followed, past the limit too.
-        let (shown, more) = pick_projects(&[], &known, &[], &[], &order, |_| true);
-        assert_eq!((shown.len(), more.len()), (45, 0));
+        // Every project added by hand is read, past the limit too.
+        let (shown, read) = pick_projects(&[], &known, &[], &[], &order, &[], |_| true);
+        assert_eq!((shown.len(), read.len()), (45, 45));
+    }
+
+    #[test]
+    fn hidden_running_and_open_projects_hold_across_a_refresh() {
+        let known: Vec<String> = (0..45).map(|i| format!("/p/{i}")).collect();
+        // A hidden folder, one that is gone and a second folder of one name are not listed.
+        let (hidden, twin) = (vec![known[0].clone()], vec!["/q/7".to_string()]);
+        let (shown, read) = pick_projects(&known, &twin, &[], &hidden, &known, &[], |p| p != "/p/1");
+        assert_eq!(shown.len(), 43);
+        assert!(!shown.contains(&known[0]) && !shown.contains(&known[1]) && !shown.contains(&twin[0]));
+        assert!(!read.contains(&known[0]));
+        // The projects opened last, by name, and their git worktrees are read.
+        let row = |path: &str, of: &str| ProjectPart {
+            project: Project { name: project_name(path), path: path.into(), worktree_of: of.into(), ..Default::default() },
+            running: Vec::new(),
+            unsigned: false,
+            commits: Vec::new(),
+            unlanded: Vec::new(),
+            history_stale: false,
+            log: Vec::new(),
+            log_head: String::new(),
+            log_more: false,
+        };
+        let rows = vec![row("/p/43", ""), row("/p/43-wt", "/p/43"), row("/p/42", ""), row("/p/5", "")];
+        let opened = opened_paths(&rows, &["43".to_string(), "5".to_string()]);
+        assert_eq!(opened, ["/p/43", "/p/43-wt", "/p/5"]);
+        // A reader that stops leaves nothing it read behind to go old, and says it is unread.
+        let mut read_once = row("/p/43", "");
+        (read_once.log_head, read_once.log_more, read_once.history_stale) = ("head".into(), true, true);
+        forget_history(&mut read_once);
+        assert!(read_once.log_head.is_empty() && !read_once.log_more && !read_once.history_stale);
+        assert!(read_once.project.history_unread);
+        // One with a box running and the ones a person opened are read wherever they are listed.
+        let running = vec![known[44].clone()];
+        let (shown, read) = pick_projects(&known, &[], &running, &[], &known, &opened, |_| true);
+        assert_eq!(shown, known);
+        assert_eq!(read.len(), MAX_PROJECTS + 1);
+        assert!(read.contains(&known[44]) && read.contains(&known[43]) && !read.contains(&known[42]));
+        // coop lists them used last first, which changes as they are used. Once saved, the list
+        // keeps its order, so no row moves under the pointer and the open one stays listed and read.
+        let (first, _) = pick_projects(&known, &[], &[], &[], &[], &opened, |_| true);
+        let mut used = known.clone();
+        used.reverse();
+        let (again, read) = pick_projects(&used, &[], &[], &[], &first, &opened, |_| true);
+        assert_eq!(again, first);
+        assert!(read.contains(&known[43]) && read.contains(&known[44]) && !read.contains(&known[0]));
     }
 
     #[test]

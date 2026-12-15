@@ -908,6 +908,11 @@ fn main() {
                                 .scroll("screens-feed")
                                 .handle
                                 .set_offset(gpui::point(gpui::px(0.), gpui::px(-y.parse::<f32>().unwrap_or(0.)))),
+                            // "rail-scroll=<points>": the rail's project list scrolled down.
+                            ("rail-scroll", y) => shell
+                                .scroll("projects")
+                                .handle
+                                .set_offset(gpui::point(gpui::px(0.), gpui::px(-y.parse::<f32>().unwrap_or(0.)))),
                             ("days", n) => shell.timeline_days = n.parse().unwrap_or(7),
                             // "done=<n>": n more finished tasks in the first project.
                             ("done", n) => {

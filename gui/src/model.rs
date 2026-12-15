@@ -803,6 +803,9 @@ pub struct Project {
     pub worktree_of: String,
     /// For a worktree, once it has been read.
     pub worktree: Option<Worktree>,
+    /// Its git history has not been read yet: a project past the ones read in the background
+    /// is read once it is opened.
+    pub history_unread: bool,
     pub tasks: TaskList,
     /// Todo, in progress, blocked, done. Kept apart from `tasks` because the
     /// demo and partial snapshots can contain fewer cards than the queue total.
@@ -2017,8 +2020,6 @@ pub struct World {
     pub demo: bool,
     pub version: String,
     pub projects: Vec<Project>,
-    /// The folders of projects past the number the list follows, which a person can add to it.
-    pub more_projects: Vec<String>,
     pub runs: Vec<Run>,
     pub needs: Vec<Need>,
     pub net: Net,

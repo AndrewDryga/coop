@@ -239,6 +239,21 @@ repository's approved rule. The approval panel's header adds "worktree of <repo>
 Shot hook: `COOP_GUI_TASKS=worktree-wait=<project>` adds the worktree `<project>-rollout`,
 listed before its repository as on the owner's Mac.
 
+The rail lists every project coop knows (`pick_projects` in `live.rs`); only the git readers
+(`watch_project`) stop at `MAX_PROJECTS`, plus the added and running ones and the last three
+opened (`OPEN`, kept in `projects_loop`'s `recent`) with their git worktrees (`opened_paths`).
+`set_scope` pokes the loop so an opened project's reader starts at once. A reader that stops
+drops what it read (`forget_history`), and its writes check `active`, so no old history stays
+behind; `Project::history_unread` is set until a reader's first pass, and Review's empty list then
+says "Reading the history…". A row with no reader gets its status from `follow_all`, whose first
+lines come before the row exists, so `projects_loop` restores the saved status for new rows with no
+reader (`restore_status`, all of them in one `apply_documents` update). A project the saved order
+does not name goes first when it is read (new) and last when it is not (never listed before), so
+the order a person dragged stays put. The rail draws its rows through `rows_shown("projects", 60,
+…)`, always as far as the selected row; `reconcile_scope` keeps that key, so a click past the
+first page does not shrink the list, and `rows_shown` grows a list that fits without scrolling.
+Shot hooks: `COOP_GUI_TASKS=projects=<n>,rail-scroll=<points>`.
+
 `views::tasks::said` draws a conversation in the task panel, the Super agent drawer and the
 fork's review. It draws only the rows near the view of the place `Shell::talk_place` names. A row
 is one message or one run of steps, cut once per change into `TalkRows`. Each drawn row records
@@ -306,6 +321,7 @@ mode a thumbnail loaded after the first frame needs `wait=…,grow` to be drawn;
 `agent=screens` set up the view. Fork review tiles carry no eye marks yet.
 
 ## Changelog
+- 2026-12-14 — the rail lists every project; git readers stay capped, the open one is read, rows page through `rows_shown`.
 - 2026-12-14 — opened screenshots: the seen store and its key, the Screens group, its thumbnails, and the Super agent's `screens` offer.
 - 2026-12-14 — the Super agent brief is written on the message's thread, skips unchanged conversations; the attachment sweep reads one file at a time.
 - 2026-12-14 — the drawer's "+N more" needs row, and the `needs=` and `wheel=` shot hooks.

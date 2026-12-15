@@ -527,11 +527,6 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         p.recount();
     }
     w.projects = projects;
-    // Folders coop ran in once, past the number of projects the list follows.
-    w.more_projects = ["landing-2024", "scratch", "billing-spike", "atlas-api-old", "docs-site"]
-        .iter()
-        .map(|name| format!("~/Projects/{name}"))
-        .collect();
 
     let run =
         |id: &str, project: &str, kind, title: &str, step: &str, target: &str, mins: u64, tokens: u64, cost: f32, peers: Vec<Peer>| Run {
