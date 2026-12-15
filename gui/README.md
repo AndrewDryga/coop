@@ -241,6 +241,8 @@ The Review page follows work from a fork to the remote:
      expand icon beside the viewed count to hide or restore the review list.
      Click the count or press cmd-shift-u to advance to the next unviewed file,
      then the next outstanding comment. Mark files **Viewed** and send the review separately.
+     The wrap button beside **Auto review** wraps long lines onto more rows, so every
+     character can be read; the window remembers the choice.
    - **Checks**: what the fork goes through before it lands (below).
    - **Activity**: what this window did to the fork, and the fork's own loop output.
 
@@ -455,6 +457,8 @@ and checks coop then has nothing left to write. Give it a scratch folder and thr
 `--tab summary`, `files`, `checks` or `activity`, opens the Review page there, for `--shot`.
 `--comment <row>:<text>` puts a comment on a row of the open diff, and `--compose <row>` opens
 the comment field on one.
+`COOP_GUI_DIFF=<file>` shows that file's diff, for example `git show` output, in place of every
+simulated one.
 
 ## The code
 

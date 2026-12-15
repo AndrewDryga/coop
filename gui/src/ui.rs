@@ -887,6 +887,8 @@ pub struct Shell {
     pub line_reveal: Cell<Option<usize>>,
     pub diff_anchor: Rc<Cell<Option<usize>>>,
     pub wide_diff: bool,
+    /// Long lines of a diff wrap onto more rows instead of running past the pane.
+    pub wrap_diff: bool,
     /// Forks whose agent was asked for changes, as (project, fork).
     pub asked: HashMap<(String, String), Asked>,
     /// What the open fork looked like when its review was read.
@@ -1252,6 +1254,7 @@ impl Shell {
             line_reveal: Cell::new(None),
             diff_anchor: Rc::default(),
             wide_diff: false,
+            wrap_diff: false,
             review_sent: HashMap::new(),
             review_rounds: HashMap::new(),
             round: None,
@@ -1956,7 +1959,8 @@ impl Shell {
         // a folder's name would break the file's lines, so such a folder is not kept.
         let setup = self.setup.as_ref().filter(|s| !s.dir.contains(['\n', '\t'])).map(|s| s.dir.as_str()).unwrap_or("");
         format!(
-            "list={}\npage={:?}\nproject={project}\ngroup={:?}\nbacklog={}\ndays={}\nzoom={}\nneeds={needs}\nlabels={}\nhelpers={}\nboxes={}\nwindow={x:.0},{y:.0},{w:.0},{h:.0}\ndock={:.0}\nsetup={setup}\n",
+            "list={}\npage={:?}\nproject={project}\ngroup={:?}\nbacklog={}\ndays={}\nzoom={}\nneeds={needs}\nlabels={}\nhelpers={}\n\
+             boxes={}\nwindow={x:.0},{y:.0},{w:.0},{h:.0}\ndock={:.0}\nsetup={setup}\nwrap={}\n",
             if self.wide_diff { "hidden" } else { "shown" },
             self.page,
             self.task_group,
@@ -1967,6 +1971,7 @@ impl Shell {
             self.show_helpers,
             boxes.join("\t"),
             self.dock_h,
+            self.wrap_diff,
         )
     }
 
@@ -2203,6 +2208,7 @@ impl Shell {
                 "labels" => self.task_labels = value.split('\t').filter(|l| !l.is_empty()).map(String::from).collect(),
                 "helpers" => self.show_helpers = value == "true",
                 "list" => self.wide_diff = value == "hidden",
+                "wrap" => self.wrap_diff = value == "true",
                 "boxes" => self.box_open = value.split('\t').filter(|b| !b.is_empty()).map(String::from).collect(),
                 _ => {}
             }

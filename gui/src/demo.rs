@@ -1651,6 +1651,10 @@ index 4e0d2aa..7fb1c95 100644
 /// The diff a simulated commit is shown with. The commit's id picks which
 /// files it touched, so the same commit always shows the same change.
 pub fn diff_for(project: &str, sha: &str) -> String {
+    // A screenshot of a real diff: `COOP_GUI_DIFF=<file>` stands in for every simulated one.
+    if let Some(text) = std::env::var("COOP_GUI_DIFF").ok().and_then(|f| std::fs::read_to_string(f).ok()) {
+        return text;
+    }
     let pool = if project == "orbit-web" { WEB_FILES } else { GO_FILES };
     let bits = sha.bytes().fold(7usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
     let mut out = String::new();

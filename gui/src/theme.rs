@@ -150,6 +150,7 @@ fn icon_svg(name: &str) -> Option<&'static str> {
         "plus" => icon!(r#"<path d="M5 12h14"/> <path d="M12 5v14"/>"#),
         "comment" => icon!(r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#),
         "minus" => icon!(r#"<path d="M5 12h14"/>"#),
+        "wrap" => icon!(r#"<path d="M3 6h18"/> <path d="M3 12h15a3 3 0 1 1 0 6h-4"/> <path d="m16 16-2 2 2 2"/> <path d="M3 18h7"/>"#),
         "sidebar" => icon!(r#"<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M9 3v18"/>"#),
         "columns" => icon!(r#"<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M12 3v18"/>"#),
         "x" => icon!(r#"<path d="M18 6 6 18"/> <path d="m6 6 12 12"/>"#),

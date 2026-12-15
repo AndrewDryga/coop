@@ -255,8 +255,9 @@ fn file_row(
 const FILE_ROW: f32 = 36.0;
 const FILE_GAP: f32 = 14.0;
 
-/// One line of a diff. `marked` is a line a comment is being made on.
-fn diff_row(ix: usize, rows: &[DiffRow], marked: bool, cursor: bool, cx: &mut Context<Shell>) -> AnyElement {
+/// One line of a diff. `marked` is a line a comment is being made on. `wrap` lets a long
+/// line take more rows, each as tall as a short line, so every character can be read.
+fn diff_row(ix: usize, rows: &[DiffRow], marked: bool, cursor: bool, wrap: bool, cx: &mut Context<Shell>) -> AnyElement {
     let row = &rows[ix];
     let line_no = |n: Option<u32>| {
         div()
@@ -268,7 +269,12 @@ fn diff_row(ix: usize, rows: &[DiffRow], marked: bool, cursor: bool, cx: &mut Co
             .child(n.map(|n| n.to_string()).unwrap_or_default())
     };
     // Full width, so a row's tint runs to the edge and not just to the end of its text.
-    let base = div().h(px(ROW)).w_full().flex().items_center().font_family(MONO).text_size(px(12.)).whitespace_nowrap().overflow_hidden();
+    let base = div().w_full().flex().font_family(MONO).text_size(px(12.)).overflow_hidden();
+    let base = if wrap {
+        base.min_h(px(ROW)).items_start().line_height(px(ROW))
+    } else {
+        base.h(px(ROW)).items_center().whitespace_nowrap()
+    };
     match row.kind {
         RowKind::File => div().into_any_element(),
         RowKind::Hunk => {
@@ -350,7 +356,7 @@ fn diff_row(ix: usize, rows: &[DiffRow], marked: bool, cursor: bool, cx: &mut Co
                         .text_color(if kind == RowKind::Add { theme::success() } else { theme::danger() })
                         .child(sign),
                 )
-                .child(div().text_color(color).child(row.text.clone()))
+                .child(div().when(wrap, |d| d.flex_1().min_w_0()).text_color(color).child(row.text.clone()))
                 .into_any_element()
         }
     }
@@ -813,7 +819,8 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
     };
     let comments = comments.unwrap_or_default();
     let mut hasher = DefaultHasher::new();
-    (layout, items.len(), shell.replying).hash(&mut hasher);
+    // Wrapping changes the height of every long line.
+    (layout, items.len(), shell.replying, shell.wrap_diff).hash(&mut hasher);
     // A thread that grew, or closed, is measured again.
     for c in comments.iter() {
         (c.replies.len(), c.resolved, c.sent.is_some()).hash(&mut hasher);
@@ -928,7 +935,8 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
                     Some(Item::Row(row)) if rows[*row].kind == RowKind::File => div().h(px(FILE_ROW)).into_any_element(),
                     Some(Item::Row(row)) => {
                         let cursor = this.diff_focus.is_focused(window) && this.line_cursor() == Some(*row);
-                        diff_row(*row, &rows, this.marked_rows().is_some_and(|(first, last)| first <= *row && *row <= last), cursor, cx)
+                        let marked = this.marked_rows().is_some_and(|(first, last)| first <= *row && *row <= last);
+                        diff_row(*row, &rows, marked, cursor, this.wrap_diff, cx)
                     }
                     Some(Item::Note(c)) => note_row(this, *c, &comments[*c], cx),
                     Some(Item::Field) => field_row(this, cx),
@@ -1093,6 +1101,14 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         })
         .children(went)
         .child(div().flex_1())
+        .child(
+            icon_button("diff-wrap", "wrap", if shell.wrap_diff { "Show long lines on one row" } else { "Wrap long lines" })
+                .when(shell.wrap_diff, |d| d.bg(theme::white(0.10)))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.wrap_diff = !this.wrap_diff;
+                    cx.notify();
+                })),
+        )
         // On a fork: the super agent reviews it first and leaves its findings on the lines. The
         // button opens a card: who reviews, what to look for if anything, and the start.
         .children(match &shell.landing {
