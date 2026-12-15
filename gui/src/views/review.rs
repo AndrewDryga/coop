@@ -38,6 +38,11 @@ fn blocks(added: u32, removed: u32) -> Div {
 
 /// The size of a change: lines added in green, removed in red, then the squares.
 pub(super) fn counts(added: u32, removed: u32) -> Div {
+    numbers(added, removed).child(blocks(added, removed))
+}
+
+/// Lines added in green and removed in red.
+fn numbers(added: u32, removed: u32) -> Div {
     div()
         .flex()
         .flex_none()
@@ -48,7 +53,19 @@ pub(super) fn counts(added: u32, removed: u32) -> Div {
         .font_features(theme::tnum())
         .child(div().text_color(theme::success()).child(format!("+{added}")))
         .child(div().text_color(theme::danger()).child(format!("−{removed}")))
-        .child(blocks(added, removed))
+}
+
+/// The most digits both counts of a list row may have and still keep their squares.
+const ROW_DIGITS: usize = 7;
+
+/// A commit row's size. Past `ROW_DIGITS` the squares are dropped: with the mark, sha and a dated
+/// age they would reach past the list column, and a cut square would misstate the split.
+fn row_counts(added: u32, removed: u32) -> Div {
+    if row_squares(added, removed) { counts(added, removed) } else { numbers(added, removed) }
+}
+
+fn row_squares(added: u32, removed: u32) -> bool {
+    added.to_string().len() + removed.to_string().len() <= ROW_DIGITS
 }
 
 /// Shows a row of the open diff at the top of the Files tab.
@@ -3357,13 +3374,15 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                         .child(div().min_w_0().truncate().text_color(theme::body()).child(repo_name(w, project)))
                         .child(dot_sep())
                         .when_some(who, |d, who| d.child(div().min_w_0().truncate().child(who)).child(dot_sep()))
-                        .child(
-                            div()
-                                .id("commit-hash")
+                        .child({
+                            let full = sha.to_string();
+                            action("commit-hash")
                                 .flex_none()
-                                .tooltip(tip(sha.to_string()))
-                                .child(mono(sha.chars().take(8).collect::<String>())),
-                        )
+                                .hover(|s| s.text_color(theme::text()))
+                                .tooltip(tip(format!("{sha} · click to copy")))
+                                .on_click(cx.listener(move |this, _, _, cx| this.copy(&full, cx)))
+                                .child(mono(sha.chars().take(8).collect::<String>()))
+                        })
                         .when_some(at, |d, at| d.child(dot_sep()).child(num(fmt_ago(at))))
                         .when_some(totals, |d, (files, added, removed)| {
                             d.child(dot_sep())
@@ -4039,15 +4058,14 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                                 .text_size(px(12.))
                                 .text_color(theme::muted())
                                 .child(mark)
-                                .child(
-                                    div().flex_none().max_w(px(110.)).truncate().text_color(theme::body()).child(repo_name(w, &c.project)),
-                                )
+                                // The name gives way first, so the sha, age and counts stay whole.
+                                .child(div().min_w_0().max_w(px(110.)).truncate().text_color(theme::body()).child(repo_name(w, &c.project)))
                                 .child(dot_sep())
                                 .child(mono(c.sha.chars().take(7).collect::<String>()))
                                 .child(dot_sep())
                                 .child(num(commit_age(c.at)))
                                 .child(div().flex_1())
-                                .child(counts(c.added, c.removed)),
+                                .child(row_counts(c.added, c.removed)),
                         ),
                 )
                 .into_any_element(),
@@ -4276,6 +4294,15 @@ mod shipped_tests {
         // A repository the list does not follow is named by its folder.
         let w = World { projects: vec![project("infra", "/r/rollout/infra", "/r/blitz-infra")], ..w };
         assert_eq!(repo_name(&w, "infra"), "blitz-infra");
+    }
+
+    /// A list row keeps its squares while its counts are short, and drops them whole past that.
+    #[test]
+    fn a_commit_row_drops_its_squares_when_the_counts_are_long() {
+        assert!(row_squares(0, 0));
+        assert!(row_squares(1234, 567));
+        assert!(!row_squares(25814, 6815));
+        assert!(!row_squares(12345678, 0));
     }
 
     /// Plain commits are listed with task commits, newest first, and a project with older

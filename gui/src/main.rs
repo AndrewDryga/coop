@@ -1322,6 +1322,12 @@ fn main() {
                                 p.path = format!("/tmp/{}", p.name);
                                 w.projects.push(p);
                             }),
+                            // "big-commits": every shipped commit changes +25814 −6815 lines, for the list row's width.
+                            ("big-commits", _) => shell.shared().update(|w| {
+                                for c in w.shipped.iter_mut().chain(w.history.iter_mut()) {
+                                    (c.added, c.removed) = (25814, 6815);
+                                }
+                            }),
                             // "project-menu=<typed>": the New task form's project menu open, with that in its filter.
                             ("project-menu", typed) => {
                                 shell.toggle_filter_menu("create-project", window, cx);

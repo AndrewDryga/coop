@@ -139,6 +139,10 @@ search the list's end is always in view, so `near_end` no longer reads the next 
 history; while `live::reading_history` holds, the row reads "Reading older commits…".
 Shot hooks: `COOP_GUI_TASKS=review-search=<typed>` and `long-project` (a project with
 forks under a 60-character name).
+A Shipped row's meta line is wider than the column with a dated age and a long name: the name
+shrinks first (`min_w_0`) and `row_squares` drops the five squares whole past seven count digits.
+Shot hook: `COOP_GUI_TASKS=big-commits` (every commit +25814 −6815; `COOP_GUI_DO=end` scrolls to them).
+The commit header's short sha copies the full one on a click (`Shell::copy`, with a toast).
 Fetch and rebase runs `live::pull_rebase` in one job for every project in view
 that follows a remote and runs no loop, listed in `Shell::pulling` until it
 reports once. A repository and its worktrees share remote branches, so their
@@ -550,6 +554,7 @@ get a badge beside the labels. The Screens group and individual pictures keep th
 
 - 2026-12-15 — timeline: one target per stack of close commit marks, tooltips on every bar, wrapped tooltip text.
 - 2026-12-15 — the history reader counts task commits newest first, keeps counts by sha, and shares patch ids.
+- 2026-12-15 — Shipped rows keep their counts inside the list column; the header's short sha copies the full one.
 - 2026-12-15 — fixed date and commit positions on finished task cards.
 - 2026-12-15 — thumbnails not drawn in the last frame are dropped from GPUI's cache; far Screens rows draw marks.
 - 2026-12-15 — the sidebar's Network row counts the waiting panel's rows (`Project::network_ask`).
