@@ -4,6 +4,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -223,6 +225,38 @@ func freezeReaders(t *testing.T, pgid int) []int {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// The box's descendant drain reaps a consult its provider stranded only when the process carries
+// COOP_CONSULT_OWNED=1 in /proc/<pid>/environ, which holds the environment the process started
+// with. The wrapper waits on its peer in the provider's session, so a marker it merely exported
+// left the wrapper looking like agent work, and a stranded consult ended in a handoff (exit 190).
+func TestConsultWrapperStartsWithOwnershipMarker(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("reads /proc/<pid>/environ, which only Linux has")
+	}
+	dir := consultStubDir(t)
+	ready, release := filepath.Join(dir, "peer-ready"), filepath.Join(dir, "release")
+	writeStub(t, dir, "agy", `: >"`+ready+`"; while [ ! -e "`+release+`" ]; do sleep 0.05; done`)
+	cmd := consultWrapperCommand(t, dir, "")
+	// The lead's environment does not carry the marker; the wrapper must add it.
+	cmd.Env = append(cmd.Env, "COOP_CONSULT_OWNED=")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }()
+	wait.ForFile(t, ready)
+	environ, err := os.ReadFile("/proc/" + strconv.Itoa(cmd.Process.Pid) + "/environ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(strings.Split(string(environ), "\x00"), "COOP_CONSULT_OWNED=1") {
+		t.Fatalf("the waiting wrapper's exec-time environment lacks COOP_CONSULT_OWNED=1:\n%s", strings.ReplaceAll(string(environ), "\x00", "\n"))
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
 }
 
 // consultStubDir is a scratch consult with the three commands the wrapper reaches for. The setsid

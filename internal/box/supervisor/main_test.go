@@ -208,6 +208,30 @@ func TestDrainFailsOnUnreadableInventoryAndPreservesTimeout(t *testing.T) {
 	}
 }
 
+// A consult stranded by its provider is the coop-consult wrapper, still in the provider's session
+// and waiting on its peer, plus the peer it started in a session of its own. Both carry the
+// ownership marker in their exec-time environment, so both are reaped and nothing is handed off:
+// a wrapper counted as work would turn the reap into exit 190 and rerun a finished task.
+func TestStrandedConsultWrapperIsReapedWithoutHandoff(t *testing.T) {
+	fs := procFS{root: t.TempDir(), self: 10}
+	// PIDs above any kernel's pid_max, so the reap's signals cannot reach a real host process.
+	wrapper := process{identity{2000000001, "600"}, 1, 50, "S", "coop-consult", false}
+	peer := process{identity{2000000002, "610"}, wrapper.pid, 2000000002, "S", "claude", false}
+	for _, p := range []process{wrapper, peer} {
+		fixtureProcess(t, fs.root, p)
+		if err := os.WriteFile(fs.path(p.pid, "environ"), []byte("PATH=/usr/bin\x00COOP_CONSULT_OWNED=1\x00"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var log strings.Builder
+	if code, err := fs.drain(context.Background(), 50, 30*time.Second, &log); code != 0 || err != nil {
+		t.Fatalf("stranded consult: exit %d, err %v; want 0 (reaped, no handoff)\n%s", code, err, log.String())
+	}
+	if !strings.Contains(log.String(), "reaping: coop-consult claude") {
+		t.Fatalf("reap not reported with both processes named:\n%s", log.String())
+	}
+}
+
 func TestTimeoutAndProviderExitStatus(t *testing.T) {
 	for _, value := range []string{"", "-1", "bad", "999999999999999999999999"} {
 		if descendantTimeout(value) != 900*time.Second {

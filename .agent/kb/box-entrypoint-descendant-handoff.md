@@ -2,8 +2,8 @@
 name: box-entrypoint-descendant-handoff
 description: Supervised loop/review boxes authenticate forwarder exemptions and hand off live detached jobs
 subsystem: box
-sources: [internal/box/supervisor/main.go, internal/box/supervisor.go, internal/box/image.go, internal/box/run.go, internal/loop/loop.go, internal/loop/ratelimit.go, internal/loop/watchdog.go]
-updated: 2026-11-17
+sources: [internal/box/supervisor/main.go, internal/box/supervisor.go, internal/box/image.go, internal/box/run.go, internal/loop/loop.go, internal/loop/ratelimit.go, internal/loop/watchdog.go, internal/consult/wrapper.go]
+updated: 2026-12-15
 ---
 
 `RunSpec.SuperviseDescendants` is set only for loop and review iterations. In that mode
@@ -35,6 +35,14 @@ seconds, then TERM/KILL with a line naming them; with no other job seen the exit
 the provider's session, or that still writes to a pipe or file (a `setsid setsid sh -c` job or a
 client's detached background shell), keeps the full window.
 
+A stranded consult is not work either (`procFS.owned`): a process whose `/proc/<pid>/environ` holds
+`COOP_CONSULT_OWNED=1` is reaped at once, and with no other job seen the exit stays 0. That file is
+the environment the process was started with, so a variable a shell exports for itself never shows
+there. `coop-consult` therefore re-execs itself with the marker before anything else: the wrapper
+waits on its peer in the provider's session, and while unmarked it counted as work, so every
+stranded consult ended in exit 190. A process between fork and exec also shows its parent's or an
+empty environment, so a fixture must let a marked process finish starting before the provider exits.
+
 Host loop and review handling records the reserved codes separately as `background_drained` and
 `background_timeout`. It restores a premature work completion or discards a review receipt, then
 bounds such fresh attempts at three for the task (a provider timeout between them does not reset
@@ -43,6 +51,8 @@ stops with exit 1, never the reserved code. Interactive boxes retain the normal 
 path.
 
 ## Changelog
+- 2026-12-15 — documented the consult ownership marker: `coop-consult` re-execs with it so the waiting
+  wrapper is reaped too, not drained into exit 190; the Docker fixture waits for its consult to start.
 - 2026-11-17 — added the files where the card's named symbols live to sources (audit K1-5; checked with grep).
 - 2026-11-10 — revalidated classification snapshots and excluded single-thread kernel exit
   transitions after hosted daemon-only failures. Synthetic stale/exit/thread controls and the

@@ -71,8 +71,14 @@ func TestRuntimeEntrypointDescendantSupervision(t *testing.T) {
 		// The provider stamps its own exit, so a slow run can be attributed: the supervision phase
 		// (provider exit → container exit, the part this test is about) versus container
 		// create/start/teardown under a starved runtime, which the whole-run bound also counts.
+		// The consult has coop-consult's shape: a shell started with the marker stays in the provider's
+		// session waiting on a peer in a session of its own. The provider exits only once the peer is
+		// running: before that the first scan can catch a launcher between fork and exec, whose
+		// environment does not show the marker yet, count it as work and hand off (exit 190).
 		code, err := run(
-			"COOP_CONSULT_OWNED=1 setsid setsid sh -c 'trap \"\" TERM; while :; do sleep 1; done' & "+
+			"rm -f /workspace/consult-ready; "+
+				"COOP_CONSULT_OWNED=1 sh -c 'setsid sh -c \"trap \\\"\\\" TERM; : > /workspace/consult-ready; while :; do sleep 1; done\" & wait \"$!\"' & "+
+				fmt.Sprintf("i=0; while [ ! -e /workspace/consult-ready ]; do i=$((i+1)); [ \"$i\" -lt %d ] || exit 97; sleep %g; done; ", int(wait.Deadline/wait.Poll), wait.Poll.Seconds())+
 				"date +%s.%N > /workspace/provider-exit",
 			"-e", "COOP_DESCENDANT_TIMEOUT=30",
 		)
