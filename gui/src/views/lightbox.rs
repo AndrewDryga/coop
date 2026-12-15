@@ -1071,7 +1071,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                     let shot = &view.shots[i];
                                     // A thumbnail, not the picture decoded whole: a task can hold a hundred.
                                     let modified = view.picked.get(shot.as_str()).copied().flatten();
-                                    let shown = thumb_or_picture(&this.thumbs, shot, modified);
+                                    let shown = this.tile_picture(shot, modified);
                                     action(("pick-shot", i))
                                         .w(px(cell))
                                         .flex()

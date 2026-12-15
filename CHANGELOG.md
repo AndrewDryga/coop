@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **The desktop Screens feed lets go of thumbnails far off screen.** Scrolling through many screenshots keeps memory bounded: thumbnails more than a view-height away are released and decoded again when they come back.
 - **The desktop bottom bar sizes each tab to its label.** A short tab such as "Loop" is no longer padded out to a fixed width; when tabs are crowded they shrink and cut their labels, and the rest fold behind "+N more".
 - **coop up succeeds in a project whose only setup is its uses: dependencies.** It starts the projects it uses and stops there, instead of exiting with "No services are configured" after they were ready.
 - **coop net runs reads only the runs it shows.** A small index of each run's project and start time picks the rows, so listing one project on a host with thousands of runs no longer reads every run record; a missing, stale or damaged index is rebuilt from the records automatically.

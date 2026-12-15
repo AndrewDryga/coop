@@ -764,6 +764,9 @@ pub struct Shell {
     /// making them.
     pub thumb_queue: std::collections::VecDeque<Artifact>,
     thumbing: bool,
+    /// The thumbnails drawn, each with the last frame that drew it: GPUI keeps a decoded picture
+    /// until it is dropped, so one not drawn in the last frame lets go of it.
+    pub drawn_thumbs: RefCell<DrawnThumbs>,
     /// The file link the pointer rests on in a message. Its preview is drawn over the page.
     pub link_hover: Option<LinkHover>,
     /// The Quick Look window this app opened last, closed when the next one opens.
@@ -1501,6 +1504,7 @@ impl Shell {
             thumbs: HashMap::new(),
             thumb_queue: Default::default(),
             thumbing: false,
+            drawn_thumbs: RefCell::default(),
             link_hover: None,
             quick_look: None,
             diff: None,
@@ -6273,6 +6277,9 @@ impl Shell {
         let framed = *near && !gone;
         let made = |t: &(Option<std::time::SystemTime>, Thumb)| t.1.made().cloned().filter(|_| t.0 == *modified);
         let thumb = framed.then(|| self.thumbs.get(&path).and_then(made)).flatten();
+        if let Some(t) = &thumb {
+            self.drawn_thumbs.borrow_mut().draw(t);
+        }
         let card = tip_frame()
             .w(px(260.))
             .flex()
@@ -7596,6 +7603,14 @@ impl Shell {
             }
         })
         .detach();
+    }
+
+    /// `thumb_or_picture` for a tile drawn in this frame, which keeps its thumbnail decoded.
+    pub fn tile_picture(&self, path: &str, modified: Option<std::time::SystemTime>) -> Option<std::path::PathBuf> {
+        if let Some(thumb) = self.thumbs.get(path).filter(|t| t.0 == modified).and_then(|t| t.1.made()) {
+            self.drawn_thumbs.borrow_mut().draw(thumb);
+        }
+        thumb_or_picture(&self.thumbs, path, modified)
     }
 
     /// Drops each picture drawn again under its name, or seen here for the first time, from GPUI's
@@ -12192,6 +12207,12 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.keep_link_hover(cx);
+        // Memory follows what is on screen, not how far the person scrolled: a thumbnail the last
+        // frame did not draw lets go of its decoded picture. Its file stays, so showing it again
+        // only decodes it.
+        for thumb in self.drawn_thumbs.get_mut().next_frame() {
+            gpui::ImageSource::from(thumb).remove_asset(cx);
+        }
         let at = window.bounds();
         self.window_at.set((f32::from(at.origin.x), f32::from(at.origin.y), f32::from(at.size.width), f32::from(at.size.height)));
         self.focused = window.is_window_active();
@@ -12868,6 +12889,38 @@ impl Thumb {
     }
 }
 
+/// The thumbnails drawn, each with the last frame that drew it.
+#[derive(Default)]
+pub struct DrawnThumbs {
+    frame: u64,
+    last: HashMap<std::path::PathBuf, u64>,
+}
+
+impl DrawnThumbs {
+    /// Records a thumbnail as drawn in this frame.
+    pub fn draw(&mut self, thumb: &std::path::Path) {
+        self.last.insert(thumb.to_path_buf(), self.frame);
+    }
+
+    /// Starts the next frame. Gives back, and forgets, the thumbnails the last frame did not draw.
+    pub fn next_frame(&mut self) -> Vec<std::path::PathBuf> {
+        let mut gone = Vec::new();
+        self.last.retain(|thumb, at| {
+            let kept = *at == self.frame;
+            if !kept {
+                gone.push(thumb.clone());
+            }
+            kept
+        });
+        self.frame += 1;
+        gone
+    }
+
+    pub fn count(&self) -> usize {
+        self.last.len()
+    }
+}
+
 /// Whether a file has no thumbnail for the way it is now: none was asked for, or the file
 /// changed since.
 pub fn wants_thumb(thumbs: &HashMap<String, (Option<std::time::SystemTime>, Thumb)>, f: &Artifact) -> bool {
@@ -12895,7 +12948,8 @@ fn in_folders(roots: &[std::path::PathBuf], path: &str) -> bool {
 /// What a tile of a picture draws: the thumbnail made for the picture as it was at `modified`,
 /// or the picture itself when Quick Look has none. None while it is made: GPUI keeps every
 /// decoded picture for the life of the window, so a tile never decodes one only to bridge that
-/// wait.
+/// wait. A view draws it through `Shell::tile_picture`, which records the thumbnail as drawn:
+/// the next frame drops one it did not record from GPUI's image cache.
 pub fn thumb_or_picture(
     thumbs: &HashMap<String, (Option<std::time::SystemTime>, Thumb)>,
     path: &str,
@@ -14981,6 +15035,26 @@ mod artifact_tests {
         thumbs.insert("/t/artifacts/a.pdf".to_string(), (Some(then), Thumb::Made("/c/a.pdf.png".into())));
         assert!(!wants_thumb(&thumbs, &file(Some(then))));
         assert!(wants_thumb(&thumbs, &file(Some(then + Duration::from_secs(1)))));
+    }
+
+    #[test]
+    fn a_thumbnail_the_last_frame_did_not_draw_is_let_go() {
+        let (a, b) = (std::path::Path::new("/c/a.png"), std::path::Path::new("/c/b.png"));
+        let mut drawn = DrawnThumbs::default();
+        assert!(drawn.next_frame().is_empty());
+        drawn.draw(a);
+        drawn.draw(b);
+        assert!(drawn.next_frame().is_empty());
+        // Scrolled on: only b is still drawn.
+        drawn.draw(b);
+        assert_eq!(drawn.next_frame(), vec![a.to_path_buf()]);
+        assert_eq!(drawn.count(), 1);
+        // Let go once, not again each frame; drawn again, it is kept again.
+        assert_eq!(drawn.next_frame(), vec![b.to_path_buf()]);
+        assert!(drawn.next_frame().is_empty());
+        drawn.draw(a);
+        assert!(drawn.next_frame().is_empty());
+        assert_eq!(drawn.count(), 1);
     }
 
     #[test]

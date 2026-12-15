@@ -2303,6 +2303,113 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         check("the simulated world has a finished task to show screenshots of", false);
     }
     let _ = std::fs::remove_dir_all(picture.ancestors().nth(3).unwrap_or(&picture));
+    // Scrolled through sixty tasks' screenshots, the Screens view keeps decoded only the
+    // thumbnails of the rows near its view: the first rows' let go of theirs once scrolled past.
+    let scratch = std::env::temp_dir().join(format!("coop-gui-scroll-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&scratch);
+    let mut added: Vec<String> = Vec::new();
+    let thumbs: Vec<std::path::PathBuf> = window
+        .update(cx, |shell, _, _| {
+            let small = image::RgbaImage::from_pixel(64, 40, image::Rgba([40, 90, 140, 255]));
+            let mut made = Vec::new();
+            shell.shared().update(|w| {
+                // The simulated world gets sixty more finished tasks, taken away again below.
+                let before = w.projects.first().map_or(0, |p| p.tasks.len());
+                demo::add_finished(w, 60);
+                added = w.projects.first().map(|p| p.tasks.iter().skip(before).map(|t| t.id.clone()).collect()).unwrap_or_default();
+                let done = w.projects.iter_mut().flat_map(|p| p.tasks.iter_mut()).filter(|t| t.state == model::TaskState::Done);
+                for (i, t) in done.take(60).enumerate() {
+                    t.more.shots = ["before-view", "after-view"]
+                        .iter()
+                        .map(|name| {
+                            let path = scratch.join(format!("t{i}/screenshots/{name}.png"));
+                            let _ = std::fs::create_dir_all(path.parent().unwrap_or(&path));
+                            let _ = small.save(&path);
+                            let path = path.to_string_lossy().into_owned();
+                            model::Shot { key: model::shot_key(&path), path }
+                        })
+                        .collect();
+                    made.extend(t.more.shots.clone());
+                }
+            });
+            made.iter()
+                .enumerate()
+                .map(|(i, shot)| {
+                    let thumb = scratch.join(format!("thumb-{i}.png"));
+                    let _ = small.save(&thumb);
+                    let modified = shot.key.as_deref().and_then(model::shot_modified);
+                    shell.thumbs.insert(shot.path.clone(), (modified, ui::Thumb::Made(thumb.clone())));
+                    thumb
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_task(cx);
+        (shell.task_group, shell.screens_show_seen, shell.screens_pick) = (model::TaskGroup::Screens, true, None);
+        shell.scroll("screens-feed").handle.set_offset(point(px(0.), px(0.)));
+        cx.notify();
+    });
+    let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+    // Which thumbnails GPUI holds (loading or decoded), and how many tiles the view counts as drawn.
+    let held = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |shell, _, cx| {
+                #[cfg(feature = "shots")]
+                let held: Vec<std::path::PathBuf> =
+                    thumbs.iter().filter(|t| gpui::ImageSource::from((*t).clone()).is_asset_cached(cx)).cloned().collect();
+                #[cfg(not(feature = "shots"))]
+                let held: Vec<std::path::PathBuf> = { let _ = cx; Vec::new() };
+                (held, shell.drawn_thumbs.borrow().count())
+            })
+            .unwrap_or_default()
+    };
+    let (top, _) = held(cx);
+    // To the end, a view's height at a time, as a wheel does: the list grows a page as its end nears.
+    // The most tiles one frame drew on the way, page-ins included.
+    let mut most = 0;
+    for _ in 0..400 {
+        let end = window
+            .update(cx, |shell, _, cx| {
+                let feed = shell.scroll("screens-feed").handle;
+                let (at, max) = (-feed.offset().y, feed.max_offset().y);
+                feed.set_offset(point(px(0.), -(at + feed.bounds().size.height).min(max)));
+                cx.notify();
+                at >= max && feed.children_count() > 60
+            })
+            .unwrap_or(true);
+        let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+        most = most.max(window.update(cx, |shell, _, _| shell.drawn_thumbs.borrow().count()).unwrap_or(0));
+        if end {
+            break;
+        }
+    }
+    let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+    let (bottom, drawn) = held(cx);
+    let freed = !top.is_empty() && top.iter().all(|t| !bottom.contains(t));
+    let bounded = !bottom.is_empty() && bottom.len() <= 40 && drawn <= 40 && most <= 40;
+    check("the Screens view lets go of the thumbnails of rows scrolled far past", cfg!(not(feature = "shots")) || (freed && bounded));
+    if cfg!(feature = "shots") && !(freed && bounded) {
+        println!("     held at the top {}, at the end {}, drawn {drawn}, at most {most}, of {}", top.len(), bottom.len(), thumbs.len());
+    }
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.shared().update(|w| {
+            for t in w.projects.iter_mut().flat_map(|p| p.tasks.iter_mut()) {
+                t.more.shots.retain(|s| !s.path.starts_with(&*scratch.to_string_lossy()));
+            }
+            if let Some(p) = w.projects.first_mut() {
+                p.tasks.retain(|t| !added.contains(&t.id));
+                p.recount();
+            }
+        });
+        for shot in thumbs.iter() {
+            gpui::ImageSource::from(shot.clone()).remove_asset(cx);
+        }
+        shell.thumbs.retain(|path, _| !path.starts_with(&*scratch.to_string_lossy()));
+        (shell.task_group, shell.screens_show_seen) = (model::TaskGroup::State, false);
+        cx.notify();
+    });
+    let _ = std::fs::remove_dir_all(&scratch);
     // Two pictures that differ in two places far apart, one of them two marks close together.
     let dir = std::env::temp_dir().join(format!("coop-gui-diff-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);

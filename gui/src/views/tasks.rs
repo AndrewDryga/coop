@@ -1342,10 +1342,21 @@ fn shot_file(shot: &Shot) -> Artifact {
     Artifact { path: shot.path.clone(), size: None, modified: shot.key.as_deref().and_then(shot_modified) }
 }
 
-/// What a Screens tile draws, for the picture as its seen key last found it.
-fn feed_thumb(shell: &Shell, path: &str, shots: &[Shot]) -> Option<std::path::PathBuf> {
+/// What a Screens tile draws, for the picture as its seen key last found it: nothing, only a mark,
+/// for a row far from the view, so the decoded pictures follow the rows on screen.
+fn feed_thumb(shell: &Shell, path: &str, shots: &[Shot], near: bool) -> Option<std::path::PathBuf> {
     let modified = shots.iter().find(|s| s.path == path).map(shot_file).and_then(|f| f.modified);
-    thumb_or_picture(&shell.thumbs, path, modified)
+    near.then(|| shell.tile_picture(path, modified)).flatten()
+}
+
+/// Whether a scrolled area's child `i` was within a view's height of its view when last laid out,
+/// or has not been laid out yet. Rows paged in after it do not move it, and a line added above it
+/// moves it less than that margin.
+fn near_view(handle: &gpui::ScrollHandle, i: usize) -> bool {
+    let (view, y) = (handle.bounds(), handle.offset().y);
+    handle.bounds_for_item(i).is_none_or(|row| {
+        row.bottom() + y >= view.top() - view.size.height && row.top() + y <= view.bottom() + view.size.height
+    })
 }
 
 /// The Screens view: finished tasks with screenshots, newest first, each with its pictures large
@@ -1375,7 +1386,10 @@ fn screens_feed(
         })
         .detach();
     }
+    // The line naming unknown ids comes before the rows.
+    let (feed, first) = (shell.scroll("screens-feed").handle, usize::from(unknown.is_some()));
     let entries = list.into_iter().take(shown).enumerate().map(|(i, Screen { project: p, task: t, shots, new, number })| {
+        let near = near_view(&feed, first + i);
         let (project, id) = (p.name.clone(), t.id.clone());
         let keys: Vec<String> = shots.iter().filter_map(|s| s.key.clone()).collect();
         let paths: Vec<String> = t.more.shots.iter().map(|s| s.path.clone()).collect();
@@ -1477,7 +1491,7 @@ fn screens_feed(
                         )
                     }),
             )
-            .child(screenshots(shell, &paths, &opened_paths(shell, t), Some((project, id, &t.more.shots)), cx).pt(px(4.)))
+            .child(screenshots(shell, &paths, &opened_paths(shell, t), Some((project, id, &t.more.shots, near)), cx).pt(px(4.)))
     });
     div()
         .id("screens-feed")
@@ -3810,7 +3824,11 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
                         Some(std::path::PathBuf::from(path))
                     } else {
                         // One made for the file as it was read, not before it changed.
-                        shell.thumbs.get(path).filter(|t| t.0 == file.modified).and_then(|t| t.1.made().cloned())
+                        let made = shell.thumbs.get(path).filter(|t| t.0 == file.modified).and_then(|t| t.1.made().cloned());
+                        if let Some(thumb) = &made {
+                            shell.drawn_thumbs.borrow_mut().draw(thumb);
+                        }
+                        made
                     };
                     let (open, show) = (path.clone(), path.clone());
                     let set = Rc::clone(&pictures);
@@ -3903,22 +3921,23 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
 /// the loose pictures, with an eye on each one opened. A tile opens the viewer on its view's whole
 /// history. `feed` is the Screens view's task, by project and id, with its shots and their seen
 /// keys: its larger tiles, two views a row, are drawn from small copies of the pictures made for
-/// them as they are now, and the viewer's comments go to the project's agent.
+/// them as they are now, and the viewer's comments go to the project's agent; a feed row far from
+/// the view draws marks in place of its pictures.
 pub fn screenshots(
     shell: &Shell,
     shots: &[String],
     opened: &std::collections::HashSet<String>,
-    feed: Option<(String, String, &[Shot])>,
+    feed: Option<(String, String, &[Shot], bool)>,
     cx: &mut Context<Shell>,
 ) -> Div {
     let (views, alone) = shot_views(shots);
     let caption = |text: String| div().mt(px(5.)).truncate().text_size(px(11.5)).text_color(theme::muted()).child(text);
     let picture = |cx: &mut Context<Shell>, id: String, path: &str, set: Rc<Vec<String>>, at: usize| {
         let source = match &feed {
-            Some((_, _, shots)) => feed_thumb(shell, path, shots),
+            Some((_, _, shots, near)) => feed_thumb(shell, path, shots, *near),
             None => Some(std::path::PathBuf::from(path)),
         };
-        let of = feed.as_ref().map(|(project, id, _)| (project.clone(), id.clone()));
+        let of = feed.as_ref().map(|(project, id, ..)| (project.clone(), id.clone()));
         action(SharedString::from(id))
             .relative()
             .w_full()

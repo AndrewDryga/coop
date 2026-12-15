@@ -267,7 +267,20 @@ file inside a project's or a fork's folder, links followed (`in_folders`; the de
 any other file is `Failed`. A thumbnail made again drops the old one from GPUI's image cache. The
 Screens tiles and the Compare picker draw the same way (`thumb_or_picture`): the thumbnail, a mark
 while it is made, and the picture itself only when Quick Look has none, since GPUI keeps every
-decoded picture for the life of the window. The viewer reads a picture's size from its header
+decoded picture until `remove_asset` drops it. Every place that draws a thumbnail (Screens tiles and
+the Compare picker through `Shell::tile_picture`, document tiles in `artifacts()`, the link hover
+card) records it in `Shell::drawn_thumbs`; at the start of `Shell::render`,
+`DrawnThumbs::next_frame` gives back the thumbnails the last frame did not draw and the render
+drops each with `remove_asset`. Dropping the cache's `Arc<RenderImage>` is enough: GPUI's window
+atlas (`WindowImageAtlasCache`) removes a tile whose image has no other owner at the end of the
+frame. Only thumbnail files are tracked, never a picture drawn whole, which the viewer may hold;
+the files stay on disk, so drawing one again only decodes it. The Screens feed lays out every row
+it has paged in, and an `img` loads in layout even off screen, so a row more than a view's height
+from the view (`near_view`, from the feed's `ScrollHandle` child bounds of the last layout) draws
+marks in place of its tiles; only a row with no bounds yet (one just paged in) draws regardless, so a
+page-in decodes the new rows, not every row again (the self-test also bounds the tiles drawn per frame).
+Measured on 200 pictures scrolled to the end: about 660 MB footprint before, about 120 MB after.
+Self-test: "the Screens view lets go of the thumbnails of rows scrolled far past". The viewer reads a picture's size from its header
 the first time it shows it. GPUI keeps a decoded `img(path)` by its path alone, so a screenshot
 drawn again under its name would keep its old picture: `Shell::forget_redrawn` records each shown
 picture's change time and drops it with `ImageSource::remove_asset` the first time it sees it (a
@@ -465,7 +478,8 @@ lightbox marks the picture it opens and the one it compares against. The Screens
 (`TaskGroup::Screens`) shows finished tasks with unopened pictures from `Board::pictured_shown`, so
 a frame only checks marks; its tiles are Quick Look thumbnails from `want_thumbs`, keyed by the
 change time in each picture's seen key (`shot_modified`), because GPUI's image cache keeps every
-decoded picture for the life of the window. A tile shows a mark while its thumbnail is made and the
+decoded picture until it is dropped; rows far from the view draw marks, so the decoded tiles follow
+the rows on screen. A tile shows a mark while its thumbnail is made and the
 picture itself only when Quick Look has none. The Super agent's
 `screens <id> …` offer sets `screens_pick`, which shows those tasks numbered by its order whatever
 their state, scope or search, and names the ids that match no task (`picked_tasks`). In `--shot`
@@ -519,6 +533,7 @@ get a badge beside the labels. The Screens group and individual pictures keep th
 ## Changelog
 
 - 2026-12-15 — fixed date and commit positions on finished task cards.
+- 2026-12-15 — thumbnails not drawn in the last frame are dropped from GPUI's cache; far Screens rows draw marks.
 - 2026-12-15 — the sidebar's Network row counts the waiting panel's rows (`Project::network_ask`).
 - 2026-12-15 — a project whose services need rules is a row of the Network page's waiting panel; `service-rules=` hook.
 - 2026-12-15 — the New task form's subproject menu past five queues, and its shot hooks.
