@@ -2307,12 +2307,15 @@ Read the result: coop eval inspect
 Guide:           https://coop.dryga.com/evals.html`,
 	"eval runs": `coop eval runs: find recorded evaluation results
 
-Usage: coop eval runs
+Usage: coop eval runs [--all]
 
-  Shows newest first: run ID, suite, configurations, passes, grading coverage
-  and nonzero failure counts. A run without a final summary may be running or
-  interrupted. An unreadable record remains visible. Internal starter caches
-  do not appear.
+OPTIONS
+  --all  show every recorded run
+
+  Shows the 10 newest runs: run ID, suite, configurations, passes, grading
+  coverage and nonzero failure counts. A run without a final summary may be
+  running or interrupted. An unreadable record remains visible. Internal
+  starter caches do not appear.
 
 Inspect latest: coop eval inspect
 Inspect older:  coop eval inspect <run-id>

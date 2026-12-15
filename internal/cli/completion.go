@@ -328,6 +328,9 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 		if prev[1] == "run" {
 			return a.evalRunCandidates(prev[2:], cur)
 		}
+		if prev[1] == "runs" && len(prev) == 2 {
+			return []string{"--all"}
+		}
 	case "credentials":
 		if len(prev) == 1 {
 			return agents.Names()

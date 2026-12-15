@@ -80,10 +80,15 @@ func (a *app) evalList(args []string) (int, error) {
 	return 0, nil
 }
 
+// evalRecentRuns is how many runs `coop eval runs` shows without --all: each takes about four lines,
+// so hundreds would scroll the newest away.
+const evalRecentRuns = 10
+
 // evalRuns lists recorded runs, newest first, so a user can find the two ids to compare.
 func (a *app) evalRuns(args []string) (int, error) {
-	if err := rejectArgs("eval runs", args); err != nil {
-		return 2, err
+	all := len(args) == 1 && args[0] == "--all"
+	if !all && len(args) != 0 {
+		return 2, extraArgErr(args[0], "coop eval runs", "coop eval runs [--all]", []string{"--all"})
 	}
 	root, err := evalStateRoot()
 	if err != nil {
@@ -99,6 +104,10 @@ func (a *app) evalRuns(args []string) (int, error) {
 		return 0, nil
 	}
 	fmt.Println("Recorded runs (newest first):")
+	total := len(ids)
+	if !all && total > evalRecentRuns {
+		ids = ids[:evalRecentRuns] // only the runs shown are read
+	}
 	for _, id := range ids {
 		run, rerr := eval.LoadRun(root, id)
 		if rerr != nil {
@@ -115,6 +124,9 @@ func (a *app) evalRuns(args []string) (int, error) {
 		} else {
 			fmt.Println("  No final summary: the run is still running or was interrupted.")
 		}
+	}
+	if total > len(ids) {
+		fmt.Printf("\nShowing %d of %d · coop eval runs --all\n", len(ids), total)
 	}
 	fmt.Println("\nInspect latest: coop eval inspect")
 	fmt.Println("Inspect older:  coop eval inspect <run-id>")

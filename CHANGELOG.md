@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **`coop eval runs` shows the 10 newest runs.** With more, it says how many and points to `coop eval runs --all`, which lists every run.
 - **`coop secrets ls` fits the terminal.** A secret with many hosts shows the first two and how many more; the new `coop secrets ls --json` lists every host, never a value.
 - **`coop net runs --all-projects` shows each project's 25 newest runs.** A project with more runs says how many and points to `coop net runs --all`; only the listed runs' evidence is read. `--json` still lists every run.
 - **Long network reports stay readable.** `coop net inspect` and the stats after a filtered run list the first 10 peers, unattributed endpoints and blocked addresses in each group, then how many more there are and `coop net inspect <id> --json` to see them all.

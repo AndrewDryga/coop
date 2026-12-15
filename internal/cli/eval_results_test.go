@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -155,6 +156,45 @@ func TestEvalInspectionEmptyMissingAndUnreadable(t *testing.T) {
 	}
 	if code, err := a.cmdEval([]string{"inspect", "broken"}); code != 1 || err == nil {
 		t.Errorf("unreadable = %d, %v", code, err)
+	}
+}
+
+// coop eval runs lists the 10 newest and reads only those: the oldest record is unreadable, and the
+// listing does not notice it until --all lists every run. Exactly 10 runs print no count.
+func TestEvalRunsListsTheTenNewestAndAllListsEvery(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	a := &app{cfg: &config.Config{}}
+	runs := func(args ...string) string {
+		t.Helper()
+		return captureStdout(t, func() {
+			if code, err := a.cmdEval(append([]string{"runs"}, args...)); code != 0 || err != nil {
+				t.Errorf("eval runs %v = %d, %v", args, code, err)
+			}
+		})
+	}
+	for i := range 10 {
+		seedEvalResults(t, fmt.Sprintf("20261214-%02d", 10+i), true)
+	}
+	if out := runs(); strings.Count(out, "coop-core") != 10 || strings.Contains(out, "Showing") {
+		t.Errorf("10 runs:\n%s", out)
+	}
+	for i := range 110 {
+		seedEvalResults(t, fmt.Sprintf("20261213-%03d", i), true)
+	}
+	oldest := filepath.Join(seedEvalResults(t, "20261212-old", true), "run.json")
+	if err := os.WriteFile(oldest, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := runs()
+	if strings.Count(out, "coop-core") != 10 || !strings.Contains(out, "20261214-19") || strings.Contains(out, "20261213-109") ||
+		strings.Contains(out, "unreadable") || !strings.Contains(out, "\nShowing 10 of 121 · coop eval runs --all\n") {
+		t.Errorf("121 runs:\n%s", out)
+	}
+	if out := runs("--all"); strings.Count(out, "coop-core") != 120 || !strings.Contains(out, "20261212-old — unreadable record") || strings.Contains(out, "Showing") {
+		t.Errorf("--all:\n%s", out)
+	}
+	if code, err := a.cmdEval([]string{"runs", "--al"}); code != 2 || err == nil {
+		t.Errorf("eval runs --al = %d, %v", code, err)
 	}
 }
 

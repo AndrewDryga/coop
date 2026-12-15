@@ -101,7 +101,8 @@ agents.
    suite again. Find the run IDs, then compare them:
 
    ```bash
-   coop eval runs
+   coop eval runs        # the 10 newest runs
+   coop eval runs --all  # every run
    coop eval compare <before-id> <after-id>
    ```
 
