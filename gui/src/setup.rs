@@ -492,31 +492,21 @@ pub fn diff_text(change: &Change) -> String {
         return out;
     }
     out.push_str(&format!("--- a/{0}\n+++ b/{0}\n", change.path));
-    // The longest common run of lines, by the usual table. These files are short: a
-    // .gitignore, a project file.
-    let (n, m) = (before.len(), after.len());
-    let mut table = vec![vec![0u32; m + 1]; n + 1];
-    for i in (0..n).rev() {
-        for j in (0..m).rev() {
-            table[i][j] = if before[i] == after[j] { table[i + 1][j + 1] + 1 } else { table[i + 1][j].max(table[i][j + 1]) };
-        }
+    // An instructions append can follow tens of thousands of short lines.
+    // Keep unchanged ends out of the quadratic comparison.
+    let prefix = before.iter().zip(&after).take_while(|(a, b)| a == b).count();
+    let mut ops: Vec<_> = before[..prefix].iter().map(|&l| (' ', l)).collect();
+    let (before, after) = (&before[prefix..], &after[prefix..]);
+    let suffix = before.iter().rev().zip(after.iter().rev()).take_while(|(a, b)| a == b).count();
+    let (n, m) = (before.len() - suffix, after.len() - suffix);
+    if n * m > 1_000_000 {
+        // A whole replacement is still an exact diff, with bounded memory.
+        ops.extend(before[..n].iter().map(|&l| ('-', l)));
+        ops.extend(after[..m].iter().map(|&l| ('+', l)));
+    } else {
+        changed_lines(&before[..n], &after[..m], &mut ops);
     }
-    // (sign, text, old line, new line)
-    let mut ops: Vec<(char, &str)> = Vec::new();
-    let (mut i, mut j) = (0, 0);
-    while i < n || j < m {
-        if i < n && j < m && before[i] == after[j] {
-            ops.push((' ', before[i]));
-            i += 1;
-            j += 1;
-        } else if j < m && (i == n || table[i][j + 1] > table[i + 1][j]) {
-            ops.push(('+', after[j]));
-            j += 1;
-        } else {
-            ops.push(('-', before[i]));
-            i += 1;
-        }
-    }
+    ops.extend(before[n..].iter().map(|&l| (' ', l)));
     // Hunks: each changed line with up to three unchanged lines on either side.
     let keep: Vec<bool> = (0..ops.len()).map(|k| ops[k.saturating_sub(3)..(k + 4).min(ops.len())].iter().any(|o| o.0 != ' ')).collect();
     let (mut old, mut new) = (1u32, 1u32);
@@ -546,6 +536,30 @@ pub fn diff_text(change: &Change) -> String {
         k = end;
     }
     out
+}
+
+fn changed_lines<'a>(before: &[&'a str], after: &[&'a str], ops: &mut Vec<(char, &'a str)>) {
+    let (n, m) = (before.len(), after.len());
+    let mut table = vec![vec![0u32; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            table[i][j] = if before[i] == after[j] { table[i + 1][j + 1] + 1 } else { table[i + 1][j].max(table[i][j + 1]) };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    while i < n || j < m {
+        if i < n && j < m && before[i] == after[j] {
+            ops.push((' ', before[i]));
+            i += 1;
+            j += 1;
+        } else if j < m && (i == n || table[i][j + 1] > table[i + 1][j]) {
+            ops.push(('+', after[j]));
+            j += 1;
+        } else {
+            ops.push(('-', before[i]));
+            i += 1;
+        }
+    }
 }
 
 /// One tool of the check as a sentence: what the box has, or what adds it. A tool the setup page

@@ -484,11 +484,20 @@ fn instructions_preview(shell: &Shell, p: &crate::onboard::Proposal, cx: &mut Co
     let body: AnyElement = match (&p.plan, &p.error, change) {
         (_, Some(why), _) => notice(Tone::Fail, "Coop could not show the change", why.clone()).into_any_element(),
         (None, None, _) => div().text_size(px(12.5)).text_color(theme::muted()).child("Reading the change…").into_any_element(),
+        (Some(_), None, None) if p.incomplete() => notice(
+            Tone::Warn,
+            "The full change is too large to preview",
+            "AGENTS.md will stay unchanged. Copy the section and review it in your editor. Replace the existing marked section if there is one.",
+        )
+        .into_any_element(),
         (Some(_), None, None) => notice(Tone::Warn, "Coop has no change for AGENTS.md now", "The file changed since the page read it.")
             .into_any_element(),
         (Some(_), None, Some(_)) => diff_panel(shell, "setup-instructions-content", p.rows.clone(), &p.scroll, cx),
     };
     let accept = match change {
+        None if p.incomplete() => button("setup-copy-instructions", "Copy the section", false)
+            .on_click(cx.listener(|this, _, _, cx| this.copy_setup_instructions(cx)))
+            .into_any_element(),
         Some(_) => button("setup-accept-instructions", "Accept the change", true)
             .tooltip(tip("Adds this change to the files to write. Nothing is written until Write these files."))
             .on_click(cx.listener(|this, _, _, cx| this.setup_accept_instructions(cx)))
@@ -598,6 +607,12 @@ fn fork_box_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div
     Some(div().flex().flex_col().child(line).child(preview))
 }
 
+// A uniform list measures only one row. The first row is a short hunk
+// heading, so measure the longest line to allow horizontal scrolling.
+fn widest(rows: &[DiffRow]) -> Option<usize> {
+    rows.iter().enumerate().max_by_key(|(_, r)| r.text.len()).map(|(i, _)| i)
+}
+
 /// Rows of one file's change in a panel as tall as they are, up to a limit, scrolled inside.
 fn diff_panel(
     shell: &Shell,
@@ -615,6 +630,8 @@ fn diff_panel(
             uniform_list(id, rows.len(), cx.processor(move |_: &mut Shell, range: std::ops::Range<usize>, _, _| {
                 range.map(|i| line(&drawn[i])).collect::<Vec<_>>()
             }))
+            .with_width_from_item(widest(&rows))
+            .with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained)
             .track_scroll(scroll)
             .size_full(),
         )
@@ -955,6 +972,8 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                             range.map(|i| line(&drawn[i])).collect::<Vec<_>>()
                         }),
                     )
+                    .with_width_from_item(widest(&rows))
+                    .with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained)
                     .track_scroll(&scroll)
                     .size_full(),
                 )
@@ -1012,7 +1031,18 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
 
 /// One line of a file's content, drawn as the review page draws a diff line.
 fn line(r: &DiffRow) -> AnyElement {
-    let base = div().h(px(22.)).w_full().flex().items_center().font_family(MONO).text_size(px(12.)).whitespace_nowrap().overflow_hidden();
+    // The measured row can have more UTF-8 bytes but fewer glyphs than a
+    // different line. Reserve a monospace cell per byte plus the gutter.
+    let base = div()
+        .h(px(22.))
+        .w_full()
+        .min_w(px(64. + r.text.len() as f32 * 8.))
+        .flex()
+        .items_center()
+        .font_family(MONO)
+        .text_size(px(12.))
+        .whitespace_nowrap()
+        .overflow_hidden();
     let number = |n: Option<u32>| {
         div()
             .w(px(44.))

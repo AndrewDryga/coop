@@ -125,12 +125,25 @@ impl Proposal {
 
     /// The AGENTS.md change of the proposed plan.
     pub fn change(&self) -> Option<&setup::Change> {
-        self.plan.as_ref().and_then(instructions_change).filter(|c| c.after.is_some())
+        self.plan.as_ref().and_then(instructions_change).filter(|c| c.changes && !self.incomplete())
+    }
+
+    pub fn incomplete(&self) -> bool {
+        self.plan.as_ref().and_then(instructions_change).is_some_and(|c| {
+            c.changes
+                && (c.before.is_none()
+                    || c.after.is_none()
+                    || self.rows.is_empty()
+                    || self.rows.iter().any(|r| r.kind == crate::model::RowKind::Note))
+        })
     }
 
     fn read(&mut self, plan: Plan) {
+        self.rows = instructions_change(&plan)
+            .filter(|c| c.changes && c.before.is_some() && c.after.is_some())
+            .map(change_rows)
+            .unwrap_or_default();
         self.plan = Some(plan);
-        self.rows = self.change().map(change_rows).unwrap_or_default();
     }
 }
 
@@ -1912,6 +1925,37 @@ mod tests {
         assert!(s.choices.add_instructions && plan.digest == "with" && s.instructions_preview.is_none());
         assert!(s.writes(&plan), "a set-up project has the accepted change to write");
         assert_eq!((s.reviewing, s.open_file.as_deref()), (true, Some("AGENTS.md")));
+    }
+
+    #[test]
+    fn an_incomplete_instructions_diff_is_never_accepted() {
+        for before in [true, false] {
+            let mut s = previewed("new");
+            let preview = s.instructions_preview.as_mut().unwrap();
+            let mut plan = preview.plan.take().unwrap();
+            let change = &mut plan.changes[0];
+            if before {
+                change.before = None;
+            } else {
+                change.after = None;
+            }
+            preview.read(plan);
+            assert!(preview.incomplete());
+            assert!(s.accept_instructions().is_err());
+            assert_eq!(s.plan.unwrap().digest, "kept");
+        }
+        assert!(previewed(&"new\n".repeat(4100)).accept_instructions().is_err());
+    }
+
+    #[test]
+    fn an_append_after_many_short_lines_keeps_the_entire_long_line() {
+        let mut c = agents_change("");
+        let long = "a".repeat(1085);
+        c.before = Some("\n".repeat(60_000));
+        c.after = Some(format!("{}{long}\n", c.before.as_ref().unwrap()));
+        let rows = change_rows(&c);
+        assert!(rows.len() < 10);
+        assert_eq!(rows.last().unwrap().text, long);
     }
 
     #[test]

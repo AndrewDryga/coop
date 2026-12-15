@@ -2,7 +2,7 @@
 name: init-plan-runs-on-a-mirror
 description: coop init --plan runs the real setup on a mirror of the project and reports the difference; what the mirror holds, why a recording dry run was rejected, what the digest binds, and what --apply checks afterwards
 subsystem: cli
-sources: [internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go, internal/box/network_admission.go, internal/box/derived_image.go, internal/box/filtered.go, internal/box/run.go]
+sources: [gui/src/onboard.rs, gui/src/views/setup.rs, gui/src/setup.rs, internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go, internal/box/network_admission.go, internal/box/derived_image.go, internal/box/filtered.go, internal/box/run.go]
 updated: 2026-12-15
 ---
 
@@ -66,6 +66,11 @@ link there, so the plan succeeds and the link is never followed, written through
 file hidden from the box, one over 1 MiB, one that is not UTF-8, one that already has one of the
 section's headings, or one whose delimited section was edited gets
 `available: false` with the reason, and is never written.
+
+The desktop accepts an instructions edit only when it can show both versions and the complete
+change. The mirror omits text above 64 KiB. If either side is omitted or the row limit is hit,
+the person can copy the section. Long lines scroll horizontally. The comparison skips matching
+ends before allocating the table, since even 64 KiB can contain thousands of short lines.
 
 **A section from another Coop version.** The section's first line is
 `<!-- coop:instructions:start sha256:<hex> -->`, the hash of the lines between the two delimiter
@@ -186,6 +191,7 @@ inside the project. The plan does not get that far: `planToolchains` sees the li
 and returns a notice with the lines to add to the link's target.
 
 ## Changelog
+- 2026-12-15 — documented the instructions preview limits and manual fallback.
 - 2026-12-15: the setup-files commit stores the bytes the digest read (task
   2026-12-15-commit-setup-files-from-the-bytes-coop-showed-no).
 - 2026-12-14: the desktop's Fix missing tools uses `--pin-tools`, the named build and `--check-tools`
