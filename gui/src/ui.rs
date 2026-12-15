@@ -725,6 +725,10 @@ pub struct Shell {
     pub screens_show_seen: bool,
     /// The tasks an agent asked the Screens view to show, by project and id, in its order.
     pub screens_pick: Option<Vec<(String, String)>>,
+    /// The tasks the Screens view listed with unopened pictures since it was opened, by project and
+    /// id: one whose pictures were then all opened stays until the person leaves the view, so the
+    /// list does not move under them.
+    pub screens_visit: RefCell<HashSet<(String, String)>>,
     /// The files in the artifacts/ folders of the open fork's tasks.
     pub fork_files: Vec<String>,
     /// A small picture of each artifact Quick Look could draw, by the file's path. A file that
@@ -1414,6 +1418,7 @@ impl Shell {
             save_seen: mode == Mode::Live,
             screens_show_seen: false,
             screens_pick: None,
+            screens_visit: RefCell::default(),
             fork_files: Vec::new(),
             thumbs: HashMap::new(),
             quick_look: None,
@@ -4453,6 +4458,7 @@ impl Shell {
         };
         // In a comparison the box is on both pictures.
         let beside = view.other.and_then(|o| view.shots.get(o).cloned());
+        let task = view.task.clone();
         if note.is_empty() {
             return;
         }
@@ -4479,43 +4485,35 @@ impl Shell {
             format!("the area from ({l}, {t}) to ({r}, {b}) of {} {w}x{h} pixels: {note}", if files.len() > 1 { "their" } else { "its" });
         // No task or fork named: the pictures are the project conversation's.
         let to_agent = !fork && view.about.as_ref().is_some_and(|a| a.2.is_empty());
+        // From the Screens view the note goes to the Super agent of the task's project.
+        if to_agent && task.is_some() && self.agent_open.as_deref() != Some(project.as_str()) {
+            self.show_agent(&project, cx);
+            // The project is gone: its warning stays, and no other project's message gets the note.
+            if self.agent_open.as_deref() != Some(project.as_str()) {
+                return;
+            }
+        }
         self.prune_tags(if to_agent { 1 } else { 0 }, cx);
-        let (field, line) = if to_agent {
-            if let Some((tag, _, _)) =
-                files.iter().find(|(tag, _, path)| self.agent_files.iter().any(|(held, at)| held == tag && at != path))
-            {
-                return self.say(format!("Another file named {tag} is in this message already."), cx);
-            }
-            for (tag, _, path) in &files {
-                if !self.agent_files.iter().any(|(held, _)| held == tag) {
-                    self.agent_files.push((tag.clone(), path.clone()));
-                }
-            }
-            (
-                self.agent_input.clone(),
-                format!("{} {about}", files.iter().map(|(tag, _, _)| format!("[@{tag}]")).collect::<Vec<_>>().join(" and ")),
-            )
-        } else if fork {
+        let (field, line) = if fork {
             (
                 self.fork_input.clone(),
                 format!("{} {about}", files.iter().map(|(tag, file, _)| format!("[@{tag}]({file})")).collect::<Vec<_>>().join(" and ")),
             )
         } else {
-            // One name, one file: the name is what stands in the message.
-            if let Some((tag, _, _)) =
-                files.iter().find(|(tag, _, path)| self.message_files.iter().any(|(held, at)| held == tag && at != path))
-            {
-                return self.say(format!("Another file named {tag} is in this message already."), cx);
-            }
-            for (tag, _, path) in &files {
-                if !self.message_files.iter().any(|(held, _)| held == tag) {
-                    self.message_files.push((tag.clone(), path.clone()));
-                }
-            }
-            (
-                self.thread_input.clone(),
-                format!("{} {about}", files.iter().map(|(tag, _, _)| format!("[@{tag}]")).collect::<Vec<_>>().join(" and ")),
-            )
+            // Each file goes by one name in the message; one named like another gets a number.
+            let held = if to_agent { &mut self.agent_files } else { &mut self.message_files };
+            let tags: Vec<String> = files
+                .iter()
+                .map(|(tag, _, path)| {
+                    let name = free_tag(held, tag, path);
+                    if !held.iter().any(|(taken, _)| *taken == name) {
+                        held.push((name.clone(), path.clone()));
+                    }
+                    format!("[@{name}]")
+                })
+                .collect();
+            let of = task.as_ref().map(|id| format!(" of task {id}:")).unwrap_or_default();
+            (if to_agent { self.agent_input.clone() } else { self.thread_input.clone() }, format!("{}{of} {about}", tags.join(" and ")))
         };
         field.update(cx, |i, cx| {
             let held = i.text().trim_end().to_string();
@@ -4527,7 +4525,11 @@ impl Shell {
             view.mark = None;
             view.boxing = None;
         }
-        self.say("Added to your message", cx);
+        let added = match task {
+            Some(_) if to_agent => format!("Added to the Super agent's message in {project}"),
+            _ => "Added to your message".to_string(),
+        };
+        self.say(added, cx);
         cx.notify();
     }
 
@@ -8804,6 +8806,22 @@ impl Shell {
         .detach();
     }
 
+    /// A task's pictures marked as opened with its Mark seen: it leaves the Screens view now.
+    pub fn mark_task_seen(&mut self, task: &(String, String), keys: Vec<String>, cx: &mut Context<Self>) {
+        self.screens_visit.borrow_mut().remove(task);
+        self.mark_seen(keys, cx);
+    }
+
+    /// The viewer on pictures of a task in the Screens view. A comment on one goes to the Super
+    /// agent of the task's project and names the task: the view is a pass over many tasks.
+    pub fn open_screen(&mut self, project: &str, id: &str, shots: Vec<String>, at: usize, cx: &mut Context<Self>) {
+        self.open_lightbox(shots, at, cx);
+        if let Some(view) = self.lightbox.as_mut() {
+            view.about = Some((false, project.to_string(), String::new()));
+            view.task = Some(id.to_string());
+        }
+    }
+
     /// The Screens view on the tasks an agent named, from the top.
     pub fn show_screens(&mut self, pick: Vec<(String, String)>, cx: &mut Context<Self>) {
         self.close_task(cx);
@@ -11437,6 +11455,10 @@ impl Render for Shell {
         if std::mem::take(&mut self.focus_subtask) {
             window.focus(&self.subtask_input.read(cx).focus_handle(cx), cx);
         }
+        // A visit to the Screens view ends when the person leaves it.
+        if self.page != Page::Tasks || self.task_group != TaskGroup::Screens {
+            self.screens_visit.get_mut().clear();
+        }
         // A menu or card closed while focus was inside it: focus goes back to what opened it.
         if self.run_menu.is_none() && !self.auto_review_open
             && let Some(back) = self.menu_return.take()
@@ -11945,6 +11967,15 @@ fn fix_for(output: &str, origin: &str) -> Option<Fix> {
     };
     let (dir, argv) = host_action(line, origin)?;
     (argv[1] == verb).then(|| Fix { label, origin: origin.to_string(), dir, argv, force: None })
+}
+
+#[test]
+fn a_picture_named_like_another_in_the_message_gets_a_number() {
+    let held = vec![("v2.png".to_string(), "/a/v2.png".to_string()), ("v2-2.png".to_string(), "/b/v2.png".to_string())];
+    assert_eq!(free_tag(&held, "v2.png", "/b/v2.png"), "v2-2.png", "a file already in the message keeps its name");
+    assert_eq!(free_tag(&held, "v2.png", "/c/v2.png"), "v2-3.png");
+    assert_eq!(free_tag(&held, "before.png", "/c/before.png"), "before.png");
+    assert_eq!(free_tag(&[("notes".to_string(), "/a/notes".to_string())], "notes", "/b/notes"), "notes-2");
 }
 
 #[test]
@@ -12970,6 +13001,19 @@ fn write_run_choices(last: &str, agents: &HashMap<String, RunChoices>) {
         let _ = std::fs::create_dir_all(dir);
     }
     let _ = std::fs::write(path, text);
+}
+
+/// The name `path` goes by in a message that holds `held`: the one it has there already, its own
+/// name `tag`, or that name with a number when another file of the message has it.
+fn free_tag(held: &[(String, String)], tag: &str, path: &str) -> String {
+    if let Some((name, _)) = held.iter().find(|(_, file)| file == path) {
+        return name.clone();
+    }
+    let (stem, ext) = tag.rsplit_once('.').map_or((tag, String::new()), |(stem, ext)| (stem, format!(".{ext}")));
+    std::iter::once(tag.to_string())
+        .chain((2..).map(|n| format!("{stem}-{n}{ext}")))
+        .find(|name| !held.iter().any(|(taken, _)| taken == name))
+        .unwrap_or_default()
 }
 
 /// The screenshots the person opened, as `shot_key` names them. State, not cache: losing it would

@@ -43,6 +43,9 @@ pub struct Lightbox {
     /// Whose pictures these are: a fork (true) or a task, its project, and its name or id.
     /// A comment on a picture goes to that conversation.
     pub about: Option<(bool, String, String)>,
+    /// The task the pictures are of when a comment goes to the project's agent, which the comment
+    /// names: the Screens view's.
+    pub task: Option<String>,
     /// A drag draws a box to comment on, not a move of the picture.
     pub noting: bool,
     /// Where the box being drawn started, in the picture's pixels.
@@ -91,6 +94,7 @@ impl Lightbox {
         let sizes = shots.iter().filter_map(|s| image::image_dimensions(s).ok().map(|d| (s.clone(), d))).collect();
         Lightbox {
             about: None,
+            task: None,
             noting: false,
             boxing: None,
             box_shift: 0.0,

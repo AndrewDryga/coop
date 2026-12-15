@@ -872,21 +872,37 @@ fn main() {
                                 });
                             }
                             // "seen=<title part>", "seen-half=<title part>": that task's shown pictures, or half of
-                            // them, opened.
-                            (how @ ("seen" | "seen-half"), title) => {
-                                let shots = {
-                                    let shared = shell.shared().clone();
-                                    let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
-                                    let mut tasks = world.projects.iter().flat_map(|p| p.tasks.iter());
-                                    tasks.find(|t| t.title.contains(title)).map(|t| t.more.shots.clone())
-                                }
-                                .unwrap_or_default();
+                            // them, opened. "visit-seen=<title part>": all opened while it was on the Screens view.
+                            (how @ ("seen" | "seen-half" | "visit-seen"), title) => {
+                                let found = task_titled(shell, title);
+                                let (project, id, shots) = found.unwrap_or_default();
                                 let paths: Vec<String> = shots.iter().map(|s| s.path.clone()).collect();
                                 let shown = model::shown_shots(&paths);
-                                let take = if how == "seen" { shown.len() } else { shown.len() / 2 };
+                                let take = if how == "seen-half" { shown.len() / 2 } else { shown.len() };
                                 let keys = shown.iter().take(take).filter_map(|p| shots.iter().find(|s| s.path == *p)?.key.clone());
+                                if how == "visit-seen" {
+                                    shell.screens_visit.borrow_mut().insert((project, id));
+                                }
                                 shell.mark_seen(keys.collect::<Vec<_>>(), cx);
                             }
+                            // "screen=<title part>": the viewer on that task's first picture, opened from the Screens
+                            // view, with a box drawn for a comment; "send-note=<text>" adds the comment.
+                            ("screen", title) => {
+                                let found = task_titled(shell, title);
+                                if let Some((project, id, shots)) = found {
+                                    let paths: Vec<String> = shots.iter().map(|s| s.path.clone()).collect();
+                                    shell.open_screen(&project, &id, paths, 0, cx);
+                                    if let Some(view) = shell.lightbox.as_mut() {
+                                        view.noting = true;
+                                        view.mark = Some((380.0, 260.0, 1500.0, 900.0));
+                                    }
+                                }
+                            }
+                            ("send-note", text) => {
+                                shell.shot_input.update(cx, |i, cx| i.set_text(text, cx));
+                                shell.send_shot_note(cx);
+                            }
+                            ("close-viewer", _) => shell.close_lightbox(cx),
                             ("show-seen", _) => shell.screens_show_seen = true,
                             // "pick-screens": the Screens view on every task with screenshots, as an agent's offer opens it.
                             ("pick-screens", _) => {
@@ -1882,7 +1898,117 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             })
             .unwrap_or(false);
         check("an agent's screens offer opens those tasks' screenshots and can be pressed again", opened);
+        // A task's title in the Screens view opens its panel, clicked where the view laid it out.
         let _ = window.update(cx, |shell, _, cx| {
+            shell.screens_pick = None;
+            shell.screens_show_seen = true;
+            shell.close_task(cx);
+        });
+        let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+        let head = window
+            .update(cx, |shell, _, _| {
+                let feed = shell.scroll("screens-feed").handle;
+                feed.bounds_for_item(0).map(|b| b.origin + feed.offset())
+            })
+            .ok()
+            .flatten();
+        if let Some(at) = head {
+            click(cx, f32::from(at.x) + 40., f32::from(at.y) + 26.);
+        }
+        let opened = window.update(cx, |shell, _, _| shell.task == Some((project.clone(), id.clone()))).unwrap_or(false);
+        check("a task's title in the Screens view opens its panel", head.is_some() && opened);
+        // The line under the title opens it too.
+        let _ = window.update(cx, |shell, _, cx| shell.close_task(cx));
+        let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+        if let Some(at) = head {
+            click(cx, f32::from(at.x) + 40., f32::from(at.y) + 50.);
+        }
+        let opened = window.update(cx, |shell, _, _| shell.task == Some((project.clone(), id.clone()))).unwrap_or(false);
+        check("the date line under a task's title in the Screens view opens its panel", opened);
+        // A task whose pictures were all opened stays in the Screens view until the person leaves it.
+        let key = model::shot_key(&picture.to_string_lossy());
+        let listed = |cx: &mut gpui::AsyncApp| {
+            window
+                .update(cx, |shell, _, _| {
+                    let new = key.as_ref().map_or(0, |k| usize::from(!shell.seen.contains(k)));
+                    views::tasks::listed_in_screens(shell, &project, &id, new)
+                })
+                .unwrap_or(false)
+        };
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.close_task(cx);
+            shell.screens_show_seen = false;
+        });
+        let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+        let _ = window.update(cx, |shell, _, cx| shell.mark_seen(key.clone(), cx));
+        let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+        let stays = key.is_some() && listed(cx);
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.task_group = model::TaskGroup::State;
+            cx.notify();
+        });
+        let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+        check("a task whose screenshots were all opened stays in the Screens view until it is left", stays && !listed(cx));
+        // A task listed only by Show seen goes when Show seen is turned off.
+        let shown = |cx: &mut gpui::AsyncApp, all: bool| {
+            let _ = window.update(cx, |shell, _, cx| {
+                (shell.task_group, shell.screens_show_seen) = (model::TaskGroup::Screens, all);
+                cx.notify();
+            });
+            let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+        };
+        shown(cx, true);
+        let with_seen = listed(cx);
+        shown(cx, false);
+        check("a seen task that Show seen listed leaves the Screens view when Show seen is turned off", with_seen && !listed(cx));
+        // A comment on a picture opened from the Screens view goes to the Super agent of the
+        // task's project and names the task; a second picture named alike gets a number.
+        let other = picture.parent().and_then(|d| d.parent()).and_then(|d| d.parent()).map(|d| d.join("u/screenshots/v1.png"));
+        let other = other.filter(|o| std::fs::create_dir_all(o.parent().unwrap_or(o)).and_then(|()| std::fs::write(o, b"other")).is_ok());
+        let note = |cx: &mut gpui::AsyncApp, task: &str, path: &std::path::Path| {
+            let (task, path) = (task.to_string(), path.to_string_lossy().into_owned());
+            let _ = window.update(cx, |shell, _, cx| {
+                shell.open_screen(&project, &task, vec![path], 0, cx);
+                if let Some(view) = shell.lightbox.as_mut() {
+                    view.noting = true;
+                    view.mark = Some((10., 10., 40., 30.));
+                }
+                shell.shot_input.update(cx, |i, cx| i.set_text("the chip is cut off", cx));
+                shell.send_shot_note(cx);
+            });
+        };
+        let had_thread = window.update(cx, |shell, _, _| shell.project_threads.contains_key(&project)).unwrap_or(true);
+        note(cx, &id, &picture);
+        if let Some(o) = &other {
+            note(cx, "2026-12-14-another", o);
+        }
+        let sent = window
+            .update(cx, |shell, _, cx| {
+                let text = shell.agent_input.read(cx).text();
+                shell.agent_open.as_deref() == Some(project.as_str())
+                    && text.contains(&format!("[@v1.png] of task {id}: the area"))
+                    && text.contains("[@v1-2.png] of task 2026-12-14-another: the area")
+                    && shell.agent_files.len() == 2
+            })
+            .unwrap_or(false);
+        check("a comment from the Screens view goes to the Super agent, names its task, and same-named pictures both attach", sent);
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.close_lightbox(cx);
+            shell.agent_input.update(cx, |i, cx| i.set_text("", cx));
+            shell.agent_files.clear();
+            shell.ask_agent(cx);
+            // Its "Added to …" note would cover the window's bottom for the checks after.
+            shell.toast = None;
+            if !had_thread {
+                shell.project_threads.remove(&project);
+            }
+        });
+        if let Some(o) = &other {
+            let _ = std::fs::remove_dir_all(o.parent().and_then(|d| d.parent()).unwrap_or(o));
+        }
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.close_task(cx);
+            shell.screens_show_seen = false;
             shell.screens_pick = None;
             shell.task_group = model::TaskGroup::State;
             cx.notify();
@@ -5257,6 +5383,14 @@ fn blocked_mark(shell: &Shell) -> Option<gpui::Point<gpui::Pixels>> {
 
 /// For a picture: puts real ids of the simulated project in a reply's text. `{todo1}` and
 /// `{todo2}` become two of its todo tasks, `{done1}` one that is done.
+/// For a shot hook: the first task whose title holds `title`, by project and id, with its pictures.
+fn task_titled(shell: &Shell, title: &str) -> Option<(String, String, Vec<model::Shot>)> {
+    let shared = shell.shared().clone();
+    let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+    let mut tasks = world.projects.iter().flat_map(|p| p.tasks.iter().map(move |t| (p, t)));
+    tasks.find(|(_, t)| t.title.contains(title)).map(|(p, t)| (p.name.clone(), t.id.clone(), t.more.shots.clone()))
+}
+
 fn demo_ids(shell: &ui::Shell, project: &str, text: String) -> String {
     let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
     let Some(p) = world.project(project) else { return text };

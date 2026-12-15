@@ -1093,7 +1093,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 ));
             }
             if !docs.shots.is_empty() && t.state == TaskState::Done {
-                let shots = screenshots(shell, &docs.shots, &opened_paths(shell, t), false, cx);
+                let shots = screenshots(shell, &docs.shots, &opened_paths(shell, t), None, cx);
                 parts.push(("Screenshots", "image", shots.into_any_element()));
             }
             parts.push((
@@ -1120,7 +1120,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 parts.push(("Subtasks", "check", draw_prose(&subtasks, &subtasks_doc, cx).into_any_element()));
             }
             if !docs.shots.is_empty() && t.state != TaskState::Done {
-                let shots = screenshots(shell, &docs.shots, &opened_paths(shell, t), false, cx);
+                let shots = screenshots(shell, &docs.shots, &opened_paths(shell, t), None, cx);
                 parts.push(("Screenshots", "image", shots.into_any_element()));
             }
             if !docs.files.is_empty() {
@@ -1253,6 +1253,12 @@ fn screens_chip(key: &str, total: usize, new: usize) -> gpui::Stateful<Div> {
     }
 }
 
+/// Whether the Screens view lists a finished task: it has pictures not opened, the person asked for
+/// the seen ones too, or it was on the list earlier in this visit.
+pub fn listed_in_screens(shell: &Shell, project: &str, id: &str, new: usize) -> bool {
+    new > 0 || shell.screens_show_seen || shell.screens_visit.borrow().contains(&(project.to_string(), id.to_string()))
+}
+
 /// A task in the Screens view: its pictures as its panel shows them, how many of those are not
 /// opened yet, and its place in an agent's list.
 struct Screen<'a> {
@@ -1330,6 +1336,10 @@ fn screens_feed(
             (n, 0) => format!("All {n} seen"),
             (n, new) => format!("{} of {n} seen", n - new),
         };
+        // Opened on this visit: it stays, quieter, until the person leaves the view.
+        let done = new == 0 && !shell.screens_show_seen && !picked;
+        let head = SharedString::from(format!("screens-head-{i}"));
+        let open = (project.clone(), id.clone());
         div()
             .flex_none()
             .flex()
@@ -1340,25 +1350,61 @@ fn screens_feed(
             .border_1()
             .border_color(if new > 0 { alpha(theme::cyan(), 0.35) } else { theme::ring() })
             .bg(theme::surface())
+            .when(done, |d| d.opacity(0.6))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    // An agent's list keeps its numbers, so the person can answer about "the third".
-                    .when_some(number, |d, n| d.child(num(n.to_string()).flex_none().text_size(px(14.)).text_color(theme::muted())))
+                    // The title and the line under it open the task's panel.
                     .child(
-                        action(SharedString::from(format!("screens-title-{i}")))
+                        action(head.clone())
+                            .group(head.clone())
+                            .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::text())
-                            .hover(|s| s.text_color(theme::cyan()))
-                            .child(t.title.clone())
-                            .on_click(cx.listener(move |this, _, _, cx| this.open_task(&project, &id, cx))),
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.))
+                                    // An agent's list keeps its numbers, so the person can answer about "the third".
+                                    .when_some(number, |d, n| {
+                                        d.child(num(n.to_string()).flex_none().text_size(px(14.)).text_color(theme::muted()))
+                                    })
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(14.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme::text())
+                                            .group_hover(head.clone(), |s| s.text_color(theme::cyan()))
+                                            .child(t.title.clone()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .text_size(px(12.))
+                                    .text_color(theme::muted())
+                                    // An agent may show work that is not done yet: its state comes first.
+                                    .when(t.state != TaskState::Done, |d| {
+                                        d.child(div().size(px(6.)).flex_none().rounded(px(3.)).bg(state_color(t.state)))
+                                            .child(t.state.label())
+                                            .child(dot_sep())
+                                    })
+                                    .when(!one || picked, |d| {
+                                        d.child(div().text_color(theme::body()).child(p.name.clone())).child(dot_sep())
+                                    })
+                                    .child(fmt_day(t.date())),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| this.open_task(&open.0, &open.1, cx))),
                     )
-                    .child(div().flex_1())
                     .child(
                         div()
                             .flex_none()
@@ -1373,29 +1419,14 @@ fn screens_feed(
                             .child(seen_line),
                     )
                     .when(new > 0, |d| {
+                        let task = (project.clone(), id.clone());
                         d.child(
                             button(SharedString::from(format!("screens-seen-{i}")), "Mark seen", false)
-                                .on_click(cx.listener(move |this, _, _, cx| this.mark_seen(keys.clone(), cx))),
+                                .on_click(cx.listener(move |this, _, _, cx| this.mark_task_seen(&task, keys.clone(), cx))),
                         )
                     }),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_size(px(12.))
-                    .text_color(theme::muted())
-                    // An agent may show work that is not done yet: its state comes first.
-                    .when(t.state != TaskState::Done, |d| {
-                        d.child(div().size(px(6.)).flex_none().rounded(px(3.)).bg(state_color(t.state)))
-                            .child(t.state.label())
-                            .child(dot_sep())
-                    })
-                    .when(!one || picked, |d| d.child(div().text_color(theme::body()).child(p.name.clone())).child(dot_sep()))
-                    .child(fmt_day(t.date())),
-            )
-            .child(screenshots(shell, &paths, &opened_paths(shell, t), true, cx).pt(px(4.)))
+            .child(screenshots(shell, &paths, &opened_paths(shell, t), Some((project, id)), cx).pt(px(4.)))
     });
     div()
         .id("screens-feed")
@@ -2303,8 +2334,12 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                 let (project, task) = a.of(&projects);
                 screens_of(shell, task).map(|(shots, new)| Screen { project, task, shots, new, number: None })
             })
-            .filter(|screen| shell.screens_show_seen || screen.new > 0)
+            .filter(|screen| listed_in_screens(shell, &screen.project.name, &screen.task.id, screen.new))
             .collect();
+        // A task listed with pictures to open stays for this visit once they are all opened; one
+        // listed only by Show seen does not, so turning Show seen off takes it away.
+        let unopened = screens.iter().filter(|s| s.new > 0);
+        shell.screens_visit.borrow_mut().extend(unopened.map(|s| (s.project.name.clone(), s.task.id.clone())));
     }
     let empty = match (shell.screens_pick.is_some(), lists.pictured_shown.is_empty(), filtering) {
         (true, _, _) => ("No task here has these ids", ""),
@@ -2442,7 +2477,10 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             d.child(
                                 button("screens-all-seen", "Mark all seen", false)
                                     .tooltip(tip("Marks every screenshot listed here as opened."))
-                                    .on_click(cx.listener(move |this, _, _, cx| this.mark_seen(keys.clone(), cx))),
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.screens_visit.borrow_mut().clear();
+                                        this.mark_seen(keys.clone(), cx)
+                                    })),
                             )
                         })
                         .when(shell.task_group == TaskGroup::State, |d| {
@@ -2481,17 +2519,18 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                 )
                 .when(fits && !labels.is_empty(), |d| d.child(chips_slot.take().unwrap()))
                 .child(div().flex_1())
-                .child(
-                    search_field("search-clear", &shell.task_search, cx)
-                        .w(px(190.))
-                        .when(wrap_toolbar && total > 0., |d| d.w(px((total - 98. - extra).clamp(90., 190.)))),
-                )
+                // Search and New task stay together: a narrow toolbar takes them to its next line as one.
                 .child(
                     div()
                         .flex_none()
                         .flex()
                         .items_center()
                         .gap(px(8.))
+                        .child(
+                            search_field("search-clear", &shell.task_search, cx)
+                                .w(px(190.))
+                                .when(wrap_toolbar && total > 0., |d| d.w(px((total - 98. - extra).clamp(90., 190.)))),
+                        )
                         .child(
                             button("new-task", "New task", true).on_click(cx.listener(|this, _, window, cx| this.start_task(window, cx))),
                         ),
@@ -3551,34 +3590,36 @@ pub fn artifacts(shell: &Shell, files: &[String], cx: &mut Context<Shell>) -> Di
     out
 }
 
-/// A task's screenshots: each view as two pictures, the one to compare against and the current
-/// result, then the rest in a grid. A picture opens over the window on its view's whole history.
 /// A task's screenshots as tiles: each view's picture before the change beside its latest, then
-/// the loose pictures. An opened picture carries an eye. `feed` draws the larger tiles of the
-/// Screens view, two views a row, from small copies of the pictures.
+/// the loose pictures, with an eye on each one opened. A tile opens the viewer on its view's whole
+/// history. `feed` is the Screens view's task, by project and id: its larger tiles, two views a
+/// row, are drawn from small copies of the pictures, and the viewer's comments go to the project's
+/// agent.
 pub fn screenshots(
     shell: &Shell,
     shots: &[String],
     opened: &std::collections::HashSet<String>,
-    feed: bool,
+    feed: Option<(String, String)>,
     cx: &mut Context<Shell>,
 ) -> Div {
     let (views, alone) = shot_views(shots);
     let caption = |text: String| div().mt(px(5.)).truncate().text_size(px(11.5)).text_color(theme::muted()).child(text);
     let picture = |cx: &mut Context<Shell>, id: String, path: &str, set: Vec<String>, at: usize| {
-        let source = if feed { shell.thumbs.get(path).cloned().flatten() } else { Some(std::path::PathBuf::from(path)) };
+        let source = if feed.is_some() { shell.thumbs.get(path).cloned().flatten() } else { Some(std::path::PathBuf::from(path)) };
+        let of = feed.clone();
         action(SharedString::from(id))
             .relative()
             .w_full()
-            .h(px(if feed { 170. } else { 128. }))
+            .h(px(if feed.is_some() { 170. } else { 128. }))
             .rounded(px(8.))
             .overflow_hidden()
             .border_1()
             .border_color(theme::ring())
             .bg(theme::inset())
             .hover(|s| s.border_color(alpha(theme::cyan(), 0.6)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.open_lightbox(set.clone(), at, cx);
+            .on_click(cx.listener(move |this, _, _, cx| match &of {
+                Some((project, id)) => this.open_screen(project, id, set.clone(), at, cx),
+                None => this.open_lightbox(set.clone(), at, cx),
             }))
             .map(|d| match source {
                 Some(file) => d.child(gpui::img(file).size_full().object_fit(gpui::ObjectFit::Cover)),
@@ -3600,7 +3641,7 @@ pub fn screenshots(
                 )
             })
     };
-    let mut out = div().pt(px(12.)).gap(px(14.)).map(|d| if feed { d.grid().grid_cols(2) } else { d.flex().flex_col() });
+    let mut out = div().pt(px(12.)).gap(px(14.)).map(|d| if feed.is_some() { d.grid().grid_cols(2) } else { d.flex().flex_col() });
     for (i, view) in views.iter().enumerate() {
         let set = view.all();
         // The current result on the right; on the left what it replaced: the picture from
