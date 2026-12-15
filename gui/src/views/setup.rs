@@ -668,9 +668,12 @@ fn tool_check_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) 
     };
     let lines: Vec<String> = check.tools.iter().map(setup::tool_line).collect();
     if check.unchecked() {
-        let mut lines = vec![check.tools[0].reason.clone()];
-        lines.push("Check again once the project sandbox below is built.".into());
-        return Some(row(Mark::Todo, title, lines.join(" "), vec![press]));
+        let tool = &check.tools[0];
+        let mut detail = tool.reason.clone();
+        if !tool.next.is_empty() {
+            detail.push_str(&format!(" Run {}.", tool.next.join(", then ")));
+        }
+        return Some(row(Mark::Todo, title, detail, vec![press]));
     }
     let (mark, title) = if check.ok { (Mark::Done, title) } else { (Mark::Problem, "The agents' box lacks a tool this project uses") };
     let mut actions = vec![press];

@@ -232,7 +232,7 @@ Each tool gets one of four states:
 | `found` | The command ran. The row shows the first line it printed. |
 | `missing` | The command is not in the box. The row lists the commands that add it. |
 | `failed` | The command is in the box, and it exited with an error or gave no answer in 10 seconds. |
-| `unchecked` | No box ran. The row gives the reason and the command that fixes it, such as `coop build` for an image that is not built, or `coop net setup` for a host not set up for filtered runs. |
+| `unchecked` | Coop could not run the check or verify that its results still apply. If the image or project requirements changed, check again. The row gives the reason and any suggested command, such as `coop build` for an image that is not built, or `coop net setup` for a host not set up for filtered runs. |
 
 The command exits 0 when every tool is found and 1 otherwise. Run it again after a build. In a
 filtered project, a filtered box that cannot start with nothing allowed leaves every row

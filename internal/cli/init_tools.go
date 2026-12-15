@@ -326,6 +326,12 @@ func (a *app) checkTools(ctx context.Context, repo string, tb toolBox) *toolChec
 		}
 		return unchecked(reason)
 	}
+	// A result shown immediately must meet the same freshness check as a
+	// saved result. Never offer a repair for a different image or tool set.
+	if !a.sameToolImage(ctx, repo, tb, image, id) ||
+		requirements != scaffold.ToolRequirements(repo, project.DockerfilePath(repo), scaffold.ToolProbes(repo)) {
+		return unchecked("The project requirements or sandbox image changed or could not be verified. Check again.")
+	}
 	advice := a.toolAdvice(repo, dockerfile, toolBuild)
 	out.OK = true
 	for i := range out.Tools {
@@ -354,14 +360,8 @@ func (a *app) checkTools(ctx context.Context, repo string, tb toolBox) *toolChec
 		}
 		out.OK = out.OK && row.State == toolFound
 	}
-	// Saved only for an image and requirements that held still for the whole check: an image that
-	// was rebuilt meanwhile, or a file that changed, is not what these rows describe. A filtered
-	// image's name must still stand for the image its box ran.
-	if after, _ := tb.imageID(ctx, image); id != "" && after == id &&
-		requirements == scaffold.ToolRequirements(repo, project.DockerfilePath(repo), scaffold.ToolProbes(repo)) {
-		if err := saveToolCheck(repo, savedToolCheck{Image: image, ImageID: id, Requirements: requirements, Result: out}); err != nil {
-			ui.Warning("Could not save the tool check", sentence(firstLine(err)), "coop init --plan --json will not show this result.")
-		}
+	if err := saveToolCheck(repo, savedToolCheck{Image: image, ImageID: id, Requirements: requirements, Result: out}); err != nil {
+		ui.Warning("Could not save the tool check", sentence(firstLine(err)), "coop init --plan --json will not show this result.")
 	}
 	return out
 }
@@ -514,23 +514,28 @@ func (a *app) currentToolCheck(repo string) *toolCheckJSON {
 	if tb.ready(ctx) != nil {
 		return nil
 	}
-	image := box.ImageForRepo(repo, a.cfg.BaseImage, a.cfg.ImageOverride)
-	filtered, err := a.toolNetwork(ctx, repo)
-	if err != nil {
-		return nil
-	}
-	if filtered {
-		if image, err = tb.filteredImage(ctx, repo); err != nil {
-			return nil
-		}
-	}
-	if saved.Image != image {
-		return nil
-	}
-	if id, _ := tb.imageID(ctx, image); id != saved.ImageID {
+	if !a.sameToolImage(ctx, repo, tb, saved.Image, saved.ImageID) {
 		return nil
 	}
 	return saved.Result
+}
+
+func (a *app) sameToolImage(ctx context.Context, repo string, tb toolBox, name, id string) bool {
+	image := box.ImageForRepo(repo, a.cfg.BaseImage, a.cfg.ImageOverride)
+	filtered, err := a.toolNetwork(ctx, repo)
+	if err != nil {
+		return false
+	}
+	if filtered {
+		if image, err = tb.filteredImage(ctx, repo); err != nil {
+			return false
+		}
+	}
+	if image != name || id == "" {
+		return false
+	}
+	current, ok := tb.imageID(ctx, image)
+	return ok && current == id
 }
 
 // cmdInitCheckTools is coop init --check-tools [--json]. It exits 0 when every tool was found and 1

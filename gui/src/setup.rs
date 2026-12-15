@@ -111,7 +111,7 @@ impl ToolCheck {
         self.tools.iter().filter(|t| t.state == "missing" && t.option == "--pin-tools").collect()
     }
 
-    /// No command ran: the image is not built, or the runtime is not there.
+    /// No usable results, including a check discarded when the inputs changed.
     pub fn unchecked(&self) -> bool {
         !self.tools.is_empty() && self.tools.iter().all(|t| t.state == "unchecked")
     }
@@ -571,10 +571,17 @@ pub fn tool_line(t: &Tool) -> String {
         "missing" if t.option == "--pin-tools" => {
             format!("{}: missing. Fix missing tools adds {} to .tool-versions and rebuilds the box.", t.name, list(&t.pins))
         }
-        "missing" if t.next.is_empty() && !t.dockerfile.is_empty() => format!("{}: missing. Add it to {}.", t.name, t.dockerfile),
+        "missing" if !t.dockerfile.is_empty() => format!("{}: missing. Add it to {}.{run}", t.name, t.dockerfile),
+        "missing" if t.reason.contains("COOP_IMAGE") => {
+            format!("{}: missing. {} Update the custom image or select one that has this tool.", t.name, t.reason)
+        }
+        "missing" if t.pins.iter().any(|p| p.contains("<version>")) => {
+            format!("{}: missing. Choose a version for {} in .tool-versions.{run}", t.name, list(&t.pins))
+        }
+        "missing" if !t.reason.is_empty() => format!("{}: missing. {}{run}", t.name, t.reason),
         "missing" => format!("{}: missing.{run}", t.name),
-        "failed" => format!("{}: the version command failed. {}", t.name, if t.reason.is_empty() { &t.output } else { &t.reason }),
-        _ => format!("{}: not checked. {}", t.name, t.reason),
+        "failed" => format!("{}: the version command failed. {}{run}", t.name, if t.reason.is_empty() { &t.output } else { &t.reason }),
+        _ => format!("{}: not checked. {}{run}", t.name, t.reason),
     }
 }
 
@@ -799,6 +806,15 @@ mod tests {
         ]}))
         .unwrap();
         assert_eq!(check.fixable().iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["cargo"]);
+        assert!(tool_line(&check.tools[2]).contains("ruby <version>"));
+        let java = tool_line(&check.tools[3]);
+        assert!(java.contains(".agent/Dockerfile") && java.contains("coop build"));
+        let custom = Tool { state: "missing".into(), reason: "COOP_IMAGE names this image.".into(), ..Tool::default() };
+        assert!(tool_line(&custom).contains("Update the custom image"));
+        for state in ["failed", "unchecked"] {
+            let row = Tool { state: state.into(), next: vec!["coop build".into()], ..Tool::default() };
+            assert!(tool_line(&row).contains("coop build"));
+        }
         // A row that is not missing is never fixed, whatever it names.
         let failed = json!({"ok": false, "tools": [{"name": "go", "state": "failed", "option": "--pin-tools"}]});
         let failed = parse_tool_check(&failed).unwrap();

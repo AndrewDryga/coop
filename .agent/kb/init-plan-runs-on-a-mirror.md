@@ -109,7 +109,9 @@ capture's qualification, and the run pins the ID as `ExpectedImageID`. The captu
 file, and skips `box.ssh`, `box.secrets` and `uses:` resolution; `prepareFilteredExecution` refuses
 a run that still asks for a way out (`asksToReach`, before Docker) and a gateway configuration that
 reaches anything (`reachableFrom`). Any failure leaves every row unchecked; there is no fallback to
-the offline image. The result is saved in the project's private state
+the offline image. After the probe, Coop verifies the image name, image ID and requirements again.
+If they changed, the immediate result is unchecked and no result is saved. Otherwise Coop saves
+the result in the project's private state
 (`forkspace.OpenStateRoot(repo, "tool-check")`) with the image name, the image ID and
 `scaffold.ToolRequirements`. The plan reads a filtered image's name with `box.FilteredImageName`
 (the locked definition's tag, or the project build's tag), without starting anything. The plan shows
@@ -194,6 +196,7 @@ inside the project. The plan does not get that far: `planToolchains` sees the li
 and returns a notice with the lines to add to the link's target.
 
 ## Changelog
+- 2026-12-15 — recheck the sandbox and requirements before reporting probe results.
 - 2026-12-15 — documented how the one-file commit preserves concurrent staging.
 - 2026-12-15 — documented the instructions preview limits and manual fallback.
 - 2026-12-15: the setup-files commit stores the bytes the digest read (task

@@ -381,24 +381,52 @@ func TestPlanShowsTheToolCheckOnlyWhileItStillMatches(t *testing.T) {
 	}
 }
 
-// A result is not saved when the image changed while the box ran: the rows describe neither image.
-func TestCheckToolsDoesNotSaveAcrossAnImageChange(t *testing.T) {
-	fake := &changingToolBox{fakeToolBox: fakeToolBox{anyID: "sha256:one", stdout: "RESULT go 0 go version go1.24.0\n"}}
-	a, repo := planFixture{files: map[string]string{"go.mod": goAndNode["go.mod"]}}.build(t)
-	a.cfg.BaseImage = testBaseImage
-	a.cfg.SetEgress("open")
-	if out := a.checkTools(context.Background(), repo, fake); !out.OK {
-		t.Fatalf("check = %+v", out)
-	}
-	if _, err := forkspace.OpenStateRoot(repo, toolCheckFolder, false); err == nil {
-		t.Fatal("a result was saved although the image changed during the check")
+// A change during a check invalidates both the immediate result and the saved one.
+func TestCheckToolsDiscardsResultsAcrossAChange(t *testing.T) {
+	for _, what := range []string{"image", "language", "pins", "filtered image"} {
+		t.Run(what, func(t *testing.T) {
+			fake := &changingToolBox{fakeToolBox: *filteredToolBox("RESULT go 0 go version go1.24.0\nRESULT javascript 0 v24.0.0\n")}
+			access := "open"
+			if what == "filtered image" {
+				access = "filtered"
+			}
+			a, repo := toolProjectIn(t, &fake.fakeToolBox, "", accessProject(access))
+			fake.change = func() {
+				switch what {
+				case "image":
+					fake.anyID = "sha256:two"
+				case "language":
+					writeSetupFile(t, repo, "Cargo.toml", "[package]\nname = \"example\"\n")
+				case "pins":
+					writeSetupFile(t, repo, ".tool-versions", "golang 1.25.0\n")
+				case "filtered image":
+					fake.filteredName = "other"
+					fake.ids["other"] = filteredID
+				}
+			}
+			out := a.checkTools(context.Background(), repo, fake)
+			if out.OK || len(out.Tools) == 0 {
+				t.Fatalf("check = %+v", out)
+			}
+			for _, row := range out.Tools {
+				if row.State != toolUnchecked || !strings.Contains(row.Reason, "Check again") || row.Output != "" {
+					t.Fatalf("stale result: %+v", row)
+				}
+			}
+			if _, err := forkspace.OpenStateRoot(repo, toolCheckFolder, false); err == nil {
+				t.Fatal("a stale result was saved")
+			}
+		})
 	}
 }
 
-type changingToolBox struct{ fakeToolBox }
+type changingToolBox struct {
+	fakeToolBox
+	change func()
+}
 
 func (f *changingToolBox) run(ctx context.Context, repo, image string, launch *box.CapturedEgress, script string) (string, error) {
-	f.anyID = "sha256:two"
+	f.change()
 	return f.fakeToolBox.run(ctx, repo, image, launch, script)
 }
 

@@ -522,17 +522,20 @@ impl Setup {
             }
         };
         let rows: Vec<&setup::Tool> = fix.tools.iter().filter_map(|name| check.tools.iter().find(|t| &t.name == name)).collect();
-        if rows.len() == fix.tools.len() && rows.iter().all(|t| t.state == "found") {
+        if check.ok && rows.len() == fix.tools.len() && check.tools.iter().all(|t| t.state == "found") {
             let found: Vec<String> =
                 rows.iter().map(|t| format!("{}: {}", t.name, if t.output.is_empty() { "found" } else { &t.output })).collect();
             self.fix = None;
             return FixNext::Done(found.join(", "));
         }
-        let unchecked = rows.iter().find(|t| t.state == "unchecked").map(|t| t.reason.clone());
+        let unchecked = check.tools.iter().find(|t| t.state == "unchecked").map(setup::tool_line);
         match unchecked {
             Some(why) => fix.fail("The tools were not checked after the rebuild", why),
             None => {
-                let lines: Vec<String> = rows.iter().filter(|t| t.state != "found").map(|t| setup::tool_line(t)).collect();
+                let mut lines: Vec<_> = check.tools.iter().filter(|t| t.state != "found").map(setup::tool_line).collect();
+                if lines.is_empty() {
+                    lines.push(format!("Check again to verify {} in the rebuilt box.", fix.tools.join(", ")));
+                }
                 fix.fail("A tool is still missing after the rebuild", lines.join("\n"));
             }
         }
@@ -2119,9 +2122,16 @@ mod tests {
         assert_eq!(s.fix_checked(&check(tool("Cargo", "missing", ""))), FixNext::Nothing);
         assert!(s.fix.as_ref().unwrap().note.as_ref().unwrap().0.contains("still missing"));
         let mut s = built();
-        assert!(s.fix_checked(&check(tool("Cargo", "unchecked", ""))) == FixNext::Nothing && stage(&s) == Some(FixStage::Failed));
+        let mut unavailable = tool("Cargo", "unchecked", "");
+        unavailable.next = vec!["coop net setup".into()];
+        assert!(s.fix_checked(&check(unavailable)) == FixNext::Nothing && stage(&s) == Some(FixStage::Failed));
+        assert!(s.fix.as_ref().unwrap().note.as_ref().unwrap().1.contains("coop net setup"));
         let mut s = built();
         assert!(s.fix_checked(&Err("the runtime stopped".into())) == FixNext::Nothing && stage(&s) == Some(FixStage::Failed));
+        let mut s = built();
+        let partial = Ok(setup::ToolCheck { ok: false, tools: vec![tool("Cargo", "found", "cargo 1.90"), tool("Go", "missing", "")] });
+        assert_eq!(s.fix_checked(&partial), FixNext::Nothing);
+        assert!(s.fix.as_ref().unwrap().note.as_ref().unwrap().1.contains("Go"));
         // A check that does not name the tool did not find it.
         let mut s = built();
         let none = Ok(setup::ToolCheck { ok: true, tools: vec![tool("Go", "found", "go1.27.5")] });
