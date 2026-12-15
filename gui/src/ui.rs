@@ -6200,11 +6200,11 @@ impl Shell {
         };
         self.history_loading = true;
         cx.spawn(async move |this, cx| {
-            let read = cx.background_executor().spawn(async move { places.into_iter().map(|(name, dir, forks)| (name, Arc::new(crate::history::read(&dir, &forks)))).collect::<Vec<_>>() }).await;
+            let read = cx.background_executor().spawn(async move { crate::history::read_all(places) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.history_loading = false;
                 this.history_at = now();
-                this.histories.extend(read);
+                this.histories.extend(read.into_iter().map(|(name, h)| (name, Arc::new(h))));
                 cx.notify();
             });
         })

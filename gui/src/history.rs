@@ -12,7 +12,9 @@
 //! task its run finished.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::SystemTime;
 
 use serde_json::Value;
 
@@ -153,27 +155,61 @@ pub fn parse_run(text: &str) -> (Vec<Seg>, Vec<Seg>) {
     (segs, open)
 }
 
+/// A run file's stages as last parsed, with the file's time and size then.
+struct Parsed {
+    modified: SystemTime,
+    len: u64,
+    segs: Vec<Seg>,
+    open: Vec<Seg>,
+}
+
+/// The parsed run files of each `.agent/runs` folder. The timeline reads every project's history
+/// again every twenty seconds, and most run files have not changed since: only a new file, or one
+/// whose time or size moved (a run still writing stages), is read and parsed again.
+static PARSED: LazyLock<Mutex<HashMap<PathBuf, HashMap<PathBuf, Parsed>>>> = LazyLock::new(Default::default);
+
 /// Reads one runner's run files, newest last. Only the files that changed in the last `days`.
 fn read_lane(name: &str, fork: bool, dir: &str, days: u64) -> Lane {
     let runs = Path::new(dir).join(".agent/runs");
-    let mut files: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(&runs)
+    let mut parsed = PARSED.lock().unwrap_or_else(|e| e.into_inner()).remove(&runs).unwrap_or_default();
+    let lane = read_runs(name, fork, &runs, days, &mut parsed);
+    PARSED.lock().unwrap_or_else(|e| e.into_inner()).insert(runs, parsed);
+    lane
+}
+
+/// Reads the run files in `runs`, taking each unchanged one from `parsed`, and leaves in `parsed`
+/// only the files read this time.
+fn read_runs(name: &str, fork: bool, runs: &Path, days: u64, parsed: &mut HashMap<PathBuf, Parsed>) -> Lane {
+    let mut files: Vec<(SystemTime, PathBuf, u64)> = std::fs::read_dir(runs)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|e| e.file_name().to_string_lossy().ends_with(".jsonl") && !e.file_name().to_string_lossy().ends_with(".peers.jsonl"))
-        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
-        .filter(|(at, _)| at.elapsed().is_ok_and(|age| age.as_secs() < days * 86_400))
+        .filter_map(|e| {
+            let meta = e.metadata().ok()?;
+            Some((meta.modified().ok()?, e.path(), meta.len()))
+        })
+        .filter(|(at, _, _)| at.elapsed().is_ok_and(|age| age.as_secs() < days * 86_400))
         .collect();
     files.sort();
     // A project can hold years of runs. The newest are the ones a chart of months can show.
     let skip = files.len().saturating_sub(400);
     let mut lane = Lane { name: name.to_string(), fork, ..Default::default() };
-    for (_, path) in files.into_iter().skip(skip) {
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
-        let (segs, open) = parse_run(&text);
-        lane.segs.extend(segs);
-        lane.open = open;
+    let mut kept = HashMap::new();
+    for (modified, path, len) in files.into_iter().skip(skip) {
+        let file = match parsed.remove(&path) {
+            Some(p) if p.modified == modified && p.len == len => p,
+            _ => {
+                let Ok(text) = std::fs::read_to_string(&path) else { continue };
+                let (segs, open) = parse_run(&text);
+                Parsed { modified, len, segs, open }
+            }
+        };
+        lane.segs.extend(file.segs.iter().cloned());
+        lane.open = file.open.clone();
+        kept.insert(path, file);
     }
+    *parsed = kept;
     lane.segs.sort_by(|a, b| a.begin.total_cmp(&b.begin));
     lane
 }
@@ -190,6 +226,17 @@ pub fn assemble(lanes: Vec<Lane>) -> History {
         segs.sort_by(|a, b| a.begin.total_cmp(&b.begin));
     }
     History { by_task, lanes }
+}
+
+/// Each project's history, by (name, folder, its forks' (name, folder)). The parsed run files of
+/// any other folder, such as a fork that is gone, are dropped.
+pub fn read_all(places: Vec<(String, String, Vec<(String, String)>)>) -> Vec<(String, History)> {
+    let read: Vec<(String, History)> = places.iter().map(|(name, dir, forks)| (name.clone(), self::read(dir, forks))).collect();
+    let runs = |dir: &String| Path::new(dir).join(".agent/runs");
+    let kept: std::collections::HashSet<PathBuf> =
+        places.iter().flat_map(|(_, dir, forks)| std::iter::once(runs(dir)).chain(forks.iter().map(|f| runs(&f.1)))).collect();
+    PARSED.lock().unwrap_or_else(|e| e.into_inner()).retain(|folder, _| kept.contains(folder));
+    read
 }
 
 /// A project's history from its folder and its forks' folders, by (name, folder).
@@ -315,6 +362,58 @@ mod tests {
             println!("{id}: {}", segs.iter().map(|s| format!("{} {:.0}m{}", s.name(), s.minutes(), if s.sent_back { " (sent back)" } else { "" })).collect::<Vec<_>>().join(", "));
         }
         println!("tasks with history: {}, typical: {:?} min", h.by_task.len(), h.typical_days().map(|d| (d * 1440.0).round()));
+    }
+
+    /// A second read parses only the run files that are new or changed, a file growing in place
+    /// included, and the cache keeps only the newest 400 files a lane reads.
+    #[test]
+    fn unchanged_run_files_are_not_parsed_again() {
+        use std::io::Write;
+        let runs = std::env::temp_dir().join(format!("coop-gui-runs-{}", std::process::id()));
+        std::fs::create_dir_all(&runs).unwrap();
+        let line = |n: usize| {
+            let m = n % 60;
+            format!("{{\"stage\":\"work\",\"outcome\":\"success\",\"start\":\"2026-12-12T10:{m:02}:00Z\",\"end\":\"2026-12-12T10:{m:02}:30Z\"}}\n")
+        };
+        for n in 0..450 {
+            std::fs::write(runs.join(format!("run-{n:03}.jsonl")), line(n)).unwrap();
+        }
+        let mut parsed = std::collections::HashMap::new();
+        let lane = super::read_runs("Loop", false, &runs, 200, &mut parsed);
+        assert_eq!((lane.segs.len(), parsed.len()), (400, 400));
+        // What is cached is what a second read shows: blank it, and unchanged files stay blank.
+        for p in parsed.values_mut() {
+            p.segs.clear();
+        }
+        assert_eq!(super::read_runs("Loop", false, &runs, 200, &mut parsed).segs.len(), 0);
+        // A run still writing stages grows in place, and is read again.
+        let mut grows = std::fs::OpenOptions::new().append(true).open(runs.join("run-449.jsonl")).unwrap();
+        grows.write_all(line(1).as_bytes()).unwrap();
+        assert_eq!(super::read_runs("Loop", false, &runs, 200, &mut parsed).segs.len(), 2);
+        std::fs::write(runs.join("run-450.jsonl"), line(2)).unwrap();
+        let lane = super::read_runs("Loop", false, &runs, 200, &mut parsed);
+        assert_eq!((lane.segs.len(), parsed.len()), (3, 400));
+        std::fs::remove_dir_all(&runs).unwrap();
+    }
+
+    /// A folder no longer read, such as a fork that is gone, leaves the cache on the next pass.
+    #[test]
+    fn a_folder_no_longer_read_leaves_the_cache() {
+        let root = std::env::temp_dir().join(format!("coop-gui-places-{}", std::process::id()));
+        let (project, fork) = (root.join("p"), root.join("p-forks/f"));
+        for dir in [&project, &fork] {
+            std::fs::create_dir_all(dir.join(".agent/runs")).unwrap();
+            let line = "{\"stage\":\"work\",\"start\":\"2026-12-12T10:00:00Z\",\"end\":\"2026-12-12T10:05:00Z\"}\n";
+            std::fs::write(dir.join(".agent/runs/r.jsonl"), line).unwrap();
+        }
+        let text = |p: &std::path::Path| p.to_str().unwrap().to_string();
+        let cached = |p: &std::path::Path| super::PARSED.lock().unwrap().contains_key(&p.join(".agent/runs"));
+        let read = super::read_all(vec![("p".into(), text(&project), vec![("f".into(), text(&fork))])]);
+        assert_eq!(read[0].1.lanes.len(), 2);
+        assert!(cached(&project) && cached(&fork));
+        super::read_all(vec![("p".into(), text(&project), vec![])]);
+        assert!(cached(&project) && !cached(&fork));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
