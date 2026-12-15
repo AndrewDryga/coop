@@ -1091,6 +1091,7 @@ impl Shell {
             this.keep_state(cx);
             // A message sent just now is in a save of its own: the file gets it before the app ends.
             crate::acp::finish_saves(Duration::from_secs(5));
+            stop_thumbnails();
             std::future::ready(())
         })
         .detach();
@@ -13009,6 +13010,7 @@ fn thumbnail(path: &str) -> Option<std::path::PathBuf> {
         .stderr(std::process::Stdio::null())
         .spawn()
         .ok()?;
+    thumbnailing(child.id(), true);
     let started = std::time::Instant::now();
     loop {
         match child.try_wait() {
@@ -13021,7 +13023,27 @@ fn thumbnail(path: &str) -> Option<std::path::PathBuf> {
             }
         }
     }
+    thumbnailing(child.id(), false);
     out.is_file().then_some(out)
+}
+
+/// The Quick Look thumbnail processes not reaped yet. The app kills them as it quits: the thread
+/// that would kill one after fifteen seconds ends with the app, and qlmanage would keep running.
+static THUMBNAILING: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+fn thumbnailing(pid: u32, running: bool) {
+    let mut pids = THUMBNAILING.lock().unwrap_or_else(|e| e.into_inner());
+    pids.retain(|p| *p != pid);
+    if running {
+        pids.push(pid);
+    }
+}
+
+/// Kills every thumbnail process still running, as the app quits.
+fn stop_thumbnails() {
+    for pid in THUMBNAILING.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    }
 }
 
 /// A parsed message with the names it can open made into links, and each commit link
@@ -15226,5 +15248,25 @@ mod artifact_tests {
         assert!(docs.files.iter().enumerate().all(|(n, f)| f.path.ends_with(&format!("f{n:03}.txt")) && f.size == Some(n as u64)));
         assert!(docs.files.iter().all(|f| f.modified.is_some()));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod thumbnail_tests {
+    use std::os::unix::process::ExitStatusExt;
+
+    /// A thumbnail process still running when the app quits is killed; one already reaped is
+    /// forgotten, so quitting signals no process that has since taken its number.
+    #[test]
+    fn quitting_kills_the_thumbnail_processes_still_running() {
+        let mut running = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let reaped = 1 << 30; // no such process: recorded, then cleared as the reader reaps it
+        super::thumbnailing(running.id(), true);
+        super::thumbnailing(reaped, true);
+        super::thumbnailing(reaped, false);
+        assert!(!super::THUMBNAILING.lock().unwrap().contains(&reaped));
+        super::stop_thumbnails();
+        assert_eq!(running.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert!(super::THUMBNAILING.lock().unwrap().is_empty());
     }
 }
