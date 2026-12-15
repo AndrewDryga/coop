@@ -176,6 +176,14 @@ If every queue fails to load, Tasks keeps the last readable board with a warning
 first read it shows that tasks are unavailable. If only some queues are readable, the
 counts include those queues alone. The window retries a disconnected watcher automatically.
 
+**Release**, first on the label row, shows the tasks a release shipped: those named by the
+`Coop-Task` trailers of the commits after the tag before it, up to its tag. **Unreleased** shows
+those on HEAD since each project's newest tag, and every task a project without a release tag has
+closed. The menu lists the releases of the last 180 days,
+newest first, each with the task count its label's tooltip on the timeline gives. A release works
+with the search and the labels in every view, and the label chips then count its tasks. A click on
+a release label on the timeline picks that release. Without a release tag there is no Release chip.
+
 Search covers the whole task archive, including cards beyond the first page. When two
 queues use the same task ID, the cards show their queue and actions use that queue.
 If a selection would still be ambiguous, run the queues separately.
@@ -566,6 +574,8 @@ list of `runs` (twenty more boxes in one project), `long-name` (a need from a pr
 (thirty more needs of every kind), `hosts` (sixteen more hosts on the network map),
 `net-runs` (forty ended network runs) and `ports` (five ports on one database). `consoles=<n>` in `COOP_GUI_TASKS` opens that many
 command tabs, and `picker=<dir>` opens the screenshot viewer on that folder's pictures, choosing one to compare.
+`release=<tag>` or `release=unreleased` picks that release on the Tasks page, and `releases` opens
+the Release menu.
 
 ## The code
 

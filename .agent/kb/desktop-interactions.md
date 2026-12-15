@@ -402,6 +402,12 @@ than the window builds cards only in the columns in view and one on each side
 (`column_in_view`); the others draw their header and width. The scroll place read in render is
 the last frame's, so it is clamped to the end of the columns there are now, and the width is the
 window's, which a grown window or a closed side panel cannot outrun.
+A filter that narrows the board belongs in `BoardKey`, or the kept board goes stale: the picked
+release (`Shell::task_release`) enters it as each project's Coop-Task ids (`BoardKey::shipped`).
+Those ids come from the git reader's `Releases::read`, the same `rev-list` that gives a release
+label's tooltip its task count, and `Project::unreleased` is that read over newest-tag..HEAD
+(all of HEAD without a tag), redone when the tags or HEAD move. Shot hooks: `release=<tag>`,
+`release=unreleased`, `releases`.
 A card shows `CARD_LABELS` labels, each cut to a chip's width, and a "+N" chip for the rest; the
 tooltips hold the full names. Shot hook: `COOP_GUI_TASKS=labels=<n>` gives the tasks n labels,
 one of them long, and up to six on a card.
@@ -492,6 +498,7 @@ has `flex_1`, so its own width does not feed back into the measurement.
 ## Changelog
 - 2026-12-15 — a project whose services need rules is a row of the Network page's waiting panel; `service-rules=` hook.
 - 2026-12-15 — the New task form's subproject menu past five queues, and its shot hooks.
+- 2026-12-15 — the Release filter: its ids in `BoardKey`, read with the release counts; Unreleased since the newest tag.
 - 2026-12-15 — `shot_places`: a view folder's loosely named before and after read as one view.
 - 2026-12-15 — each Screens card's id, and why repeated components need one.
 - 2026-12-14 — the Screens view's visit set, a header that opens its task, viewer comments to the Super agent.

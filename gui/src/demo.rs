@@ -302,10 +302,11 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             checks: demo_checks(name),
             // Two releases on one day, close enough on the timeline to share a label. The
             // commits older than the second say they are in it.
+            // Their tasks are the finished ones added below.
             releases: if *name == "atlas-api" {
                 vec![
-                    Tag { name: "v2.2.1".into(), at: ago(2 * 86_400 + 4 * 3600), counts: Some((4, 2)) },
-                    Tag { name: "v2.3.0".into(), at: ago(2 * 86_400), counts: Some((11, 7)) },
+                    Tag { name: "v2.2.1".into(), at: ago(2 * 86_400 + 4 * 3600), counts: Some((4, Default::default())) },
+                    Tag { name: "v2.3.0".into(), at: ago(2 * 86_400), counts: Some((11, Default::default())) },
                 ]
             } else {
                 Vec::new()
@@ -336,6 +337,18 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             let day = day_ago(1 + i / 3);
             let total = 2 + (i as u32 % 3);
             p.tasks.push(task(&day, title, TaskState::Done, total, total));
+        }
+        // The released tasks: two finished three days ago in v2.2.1, those of two days ago in
+        // v2.3.0, and yesterday's on HEAD since.
+        if !p.releases.is_empty() {
+            let finished = |day: usize| -> Vec<String> {
+                p.tasks.iter().filter(|t| t.state == TaskState::Done && t.date() == day_ago(day)).map(|t| t.id.clone()).collect()
+            };
+            let ids = |list: Vec<String>| -> TaskIds { Arc::new(list.into_iter().collect()) };
+            let (three, two, one) = (finished(3), finished(2), finished(1));
+            p.releases[0].counts = Some((4, ids(three.into_iter().take(2).collect())));
+            p.releases[1].counts = Some((11, ids(two)));
+            p.unreleased = Some(ids(one));
         }
         let done_total = [212, 87, 64, 141][pi];
         p.counts = [0, 0, 0, done_total];

@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Filter tasks by release.** A Release chip on the Tasks page shows the tasks a release shipped, or Unreleased for those since the last tag, in every view and together with search and labels. A click on a release label on the timeline picks it.
 - **Fix missing sandbox tools from desktop setup.** When the tool check finds a language missing from the box and coop can pin it, a Fix missing tools button shows every file that changes and the build, then on your yes writes them, rebuilds and is done only when the next check finds every tool.
 - **Commit only .tool-versions from desktop setup.** The fork warning previews the file and commits exactly the bytes shown, as mode 100644, onto the branch HEAD names; coop refuses a .tool-versions with control characters or over 64 KiB or 500 lines.
 - **Preview AGENTS.md changes before accepting them.** In desktop setup, Preview changes shows the exact AGENTS.md diff and changes nothing; Accept the change adopts it for the next write, and a project already set up can write an accepted change.

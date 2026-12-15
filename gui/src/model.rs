@@ -855,6 +855,8 @@ pub struct Project {
     pub checks: Vec<Check>,
     /// Its release tags, oldest first.
     pub releases: Vec<Tag>,
+    /// The Coop-Task trailers on HEAD since its newest release tag. None without a tag.
+    pub unreleased: Option<TaskIds>,
     pub loaded: bool,
 }
 
@@ -1371,24 +1373,51 @@ pub enum Release {
     NotPushed,
 }
 
+/// The distinct Coop-Task trailers of a range of commits: the ids of the tasks it closed.
+pub type TaskIds = Arc<std::collections::HashSet<String>>;
+
 /// A release: a tag named as a semantic version, and when it was cut.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tag {
     pub name: String,
     pub at: SystemTime,
-    /// Its commits and distinct Coop-Task trailers since the release tag before it, once counted.
-    pub counts: Option<(u32, u32)>,
+    /// Its commits and their Coop-Task trailers since the release tag before it, once counted.
+    pub counts: Option<(u32, TaskIds)>,
 }
 
 impl Tag {
     /// "v17.1.0 · Sat Dec 13, 22:29 · 23 commits, 14 tasks".
     pub fn says(&self) -> String {
         let mut line = format!("{} · {}", self.name, weekday_time(self.at));
-        if let Some((commits, tasks)) = self.counts {
-            let s = |n: u32| if n == 1 { "" } else { "s" };
+        if let Some((commits, ids)) = &self.counts {
+            let (commits, tasks) = (*commits as usize, ids.len());
+            let s = |n: usize| if n == 1 { "" } else { "s" };
             line += &format!(" · {commits} commit{}, {tasks} task{}", s(commits), s(tasks));
         }
         line
+    }
+}
+
+/// The release the Tasks page shows the tasks of: a project's release tag, or what each project
+/// has on HEAD since its newest tag.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReleasePick {
+    Unreleased,
+    /// The project's name and the tag's.
+    Tag(String, String),
+}
+
+impl ReleasePick {
+    /// The ids of the tasks it holds in `p`: none for a project it does not cover, or before
+    /// they are counted.
+    pub fn ids<'a>(&self, p: &'a Project) -> Option<&'a TaskIds> {
+        match self {
+            ReleasePick::Unreleased => p.unreleased.as_ref(),
+            ReleasePick::Tag(project, tag) if *project == p.name => {
+                p.releases.iter().find(|t| t.name == *tag).and_then(|t| t.counts.as_ref()).map(|(_, ids)| ids)
+            }
+            ReleasePick::Tag(..) => None,
+        }
     }
 }
 

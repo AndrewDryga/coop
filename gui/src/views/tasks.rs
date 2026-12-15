@@ -1197,8 +1197,12 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
         )
 }
 
-/// Whether a task passes the page's search and labels.
-fn passes(search: &str, labels: &[String], t: &Task) -> bool {
+/// Whether a task passes the page's search and labels, and, with a release picked, is among
+/// `shipped`: the tasks that release holds in the task's project.
+fn passes(search: &str, labels: &[String], shipped: Option<&std::collections::HashSet<String>>, t: &Task) -> bool {
+    if shipped.is_some_and(|ids| !ids.contains(task_target(&t.id).1)) {
+        return false;
+    }
     if !search.is_empty()
         && !t.title.to_lowercase().contains(search)
         && !t.id.contains(search)
@@ -2109,11 +2113,13 @@ pub struct BoardKey {
     group: TaskGroup,
     /// The ideas whose investigation files them for the queue: their cards stand in Todo.
     held: Vec<(String, String)>,
+    /// With a release picked, the ids of the tasks it holds in each project of `lists`.
+    shipped: Option<Vec<TaskIds>>,
 }
 
 impl BoardKey {
     fn same(&self, o: &BoardKey) -> bool {
-        (&self.search, &self.labels, self.group, &self.held) == (&o.search, &o.labels, o.group, &o.held)
+        (&self.search, &self.labels, self.group, &self.held, &self.shipped) == (&o.search, &o.labels, o.group, &o.held, &o.shipped)
             && self.lists.len() == o.lists.len()
             && self.lists.iter().zip(&o.lists).all(|(a, b)| a.0 == b.0 && a.1.same(&b.1) && a.2.same(&b.2))
     }
@@ -2122,13 +2128,15 @@ impl BoardKey {
 /// The board's lists, filtered and sorted when what they are made from changes, not on every frame.
 pub struct Board {
     key: BoardKey,
-    /// The tasks, and the ideas that stand in Todo, that the search and the labels let through.
+    /// The tasks, and the ideas that stand in Todo, that the search, the labels and the release
+    /// let through.
     shown: Vec<At>,
     /// The backlog's ideas that pass, for its column.
     ideas: Vec<At>,
-    /// Every label of an open task, and the ones picked, sorted.
+    /// Every label of an open task, or with a release picked of a task in it, and the ones
+    /// picked, sorted.
     labels: Vec<String>,
-    /// How many open tasks carry each of `labels`.
+    /// How many of those tasks carry each of `labels`.
     counts: Vec<usize>,
     /// Each column's cards in order: one per state, per project, or per label and then "No label".
     columns: Vec<Vec<At>>,
@@ -2140,7 +2148,13 @@ pub struct Board {
 fn board(key: BoardKey, projects: &[&Project]) -> Board {
     let task = |a: &At| a.of(projects).1;
     let held = |p: &Project, t: &Task| t.more.backlog && key.held.iter().any(|(project, path)| *project == p.name && *path == t.path);
-    let pass = |a: &At| passes(&key.search, &key.labels, task(a));
+    let shipped = |a: &At| key.shipped.as_ref().map(|ids| &*ids[a.project as usize]);
+    let pass = |a: &At| passes(&key.search, &key.labels, shipped(a), task(a));
+    // The tasks the label chips count: the open ones, or the picked release's, which are finished.
+    let counted = |a: &At| match shipped(a) {
+        Some(ids) => ids.contains(task_target(&task(a).id).1),
+        None => task(a).state != TaskState::Done,
+    };
     let at = |project: usize, backlog: bool, task: usize| At { project: project as u32, backlog, task: task as u32 };
     let mut all: Vec<At> =
         projects.iter().enumerate().flat_map(|(pi, p)| (0..p.tasks.len()).map(move |ti| at(pi, false, ti))).collect();
@@ -2152,12 +2166,15 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
     }
     ideas.retain(pass);
     let shown: Vec<At> = all.iter().copied().filter(pass).collect();
-    let open = |list: &[At]| -> Vec<At> { list.iter().copied().filter(|a| task(a).state != TaskState::Done).collect() };
-    // The open tasks of each label, counted in one pass.
+    // The Project and Label views list open work, or a picked release's tasks, which are finished.
+    let open = |list: &[At]| -> Vec<At> {
+        list.iter().copied().filter(|a| key.shipped.is_some() || task(a).state != TaskState::Done).collect()
+    };
+    // The tasks of each label, counted in one pass.
     let mut used: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for a in &all {
         let t = task(a);
-        if t.state != TaskState::Done {
+        if counted(a) {
             for (i, l) in t.more.labels.iter().enumerate() {
                 if !t.more.labels[..i].contains(l) {
                     *used.entry(l.as_str()).or_default() += 1;
@@ -2265,8 +2282,75 @@ fn label_menu(shell: &Shell, labels: &[String], counts: &[usize], cx: &mut Conte
         }))
 }
 
+/// A choice in the Release menu: what it picks, its words, how many tasks it holds, and when its
+/// tag was cut.
+struct ReleaseChoice {
+    pick: ReleasePick,
+    name: String,
+    count: usize,
+    at: Option<std::time::SystemTime>,
+}
+
+/// The Release menu, newest first: Unreleased, then each counted release tag of the projects in
+/// view, named with its project when more than one is in view. None when no project in view has a
+/// release tag.
+fn release_choices(projects: &[&Project]) -> Option<Vec<ReleaseChoice>> {
+    if projects.iter().all(|p| p.releases.is_empty()) {
+        return None;
+    }
+    let named = projects.len() > 1;
+    let mut tags: Vec<ReleaseChoice> = projects
+        .iter()
+        .flat_map(|p| {
+            p.releases.iter().filter_map(move |t| {
+                let name = if named { format!("{} {}", p.name, t.name) } else { t.name.clone() };
+                let (_, ids) = t.counts.as_ref()?;
+                Some(ReleaseChoice { pick: ReleasePick::Tag(p.name.clone(), t.name.clone()), name, count: ids.len(), at: Some(t.at) })
+            })
+        })
+        .collect();
+    tags.sort_by(|a, b| b.at.cmp(&a.at));
+    // Each project's own since its newest tag.
+    let count = projects.iter().filter_map(|p| p.unreleased.as_ref()).map(|ids| ids.len()).sum();
+    let unreleased = ReleaseChoice { pick: ReleasePick::Unreleased, name: "Unreleased".into(), count, at: None };
+    Some([unreleased].into_iter().chain(tags).collect())
+}
+
+/// A picked release's words when the menu no longer lists it.
+fn release_name(pick: &ReleasePick) -> String {
+    match pick {
+        ReleasePick::Unreleased => "Unreleased".into(),
+        ReleasePick::Tag(_, tag) => tag.clone(),
+    }
+}
+
+/// What the board says when a picked release lets no task through: what it holds or, with a
+/// search or labels too, that nothing in it matches.
+fn release_empty(pick: &ReleasePick, projects: &[&Project], narrowed: bool) -> String {
+    match pick {
+        ReleasePick::Unreleased if narrowed => "Nothing unreleased matches".into(),
+        ReleasePick::Unreleased => match projects {
+            [p] if !p.releases.is_empty() => format!("No tasks shipped since {}", p.releases[p.releases.len() - 1].name),
+            _ => "No tasks shipped since the last release".into(),
+        },
+        ReleasePick::Tag(project, tag) => {
+            let name = if projects.len() > 1 { format!("{project} {tag}") } else { tag.clone() };
+            if narrowed { format!("Nothing in {name} matches") } else { format!("No tasks shipped in {name}") }
+        }
+    }
+}
+
+/// The releases to pick from, with a check on the picked one. A long list scrolls.
+fn release_menu(picked: Option<&ReleasePick>, choices: &[ReleaseChoice], cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    menu_card("menu-releases", 240., cx).top(relative(1.)).left_0().mt(px(6.)).children(choices.iter().enumerate().map(|(i, c)| {
+        let (pick, at) = (c.pick.clone(), c.at);
+        menu_row(("release-row", i), None, c.name.clone(), Some(c.count.to_string()), picked == Some(&c.pick))
+            .on_click(cx.listener(move |this, _, _, cx| this.pick_release(Some(pick.clone()), at, cx)))
+    }))
+}
+
 /// The board's lists for this frame: the ones kept, unless what they are made from changed.
-fn board_for(shell: &Shell, projects: &[&Project], search: String) -> std::rc::Rc<Board> {
+fn board_for(shell: &Shell, projects: &[&Project], search: String, release: Option<&ReleasePick>) -> std::rc::Rc<Board> {
     let mut labels: Vec<String> = shell.task_labels.iter().cloned().collect();
     labels.sort();
     let key = BoardKey {
@@ -2275,6 +2359,7 @@ fn board_for(shell: &Shell, projects: &[&Project], search: String) -> std::rc::R
         labels,
         group: shell.task_group,
         held: shell.investigations.iter().filter(|i| i.to_queue).map(|i| (i.project.clone(), i.path.clone())).collect(),
+        shipped: release.map(|r| projects.iter().map(|p| r.ids(p).cloned().unwrap_or_default()).collect()),
     };
     let mut kept = shell.board.borrow_mut();
     if let Some(board) = kept.as_ref().filter(|b| b.key.same(&key)) {
@@ -2306,10 +2391,15 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     }
     let one = projects.len() == 1;
     let search = shell.task_search.read(cx).text().trim().to_lowercase();
-    let filtering = !search.is_empty() || !shell.task_labels.is_empty();
+    // The releases to pick from. Without a release tag in view there is no Release chip, and
+    // no release picked.
+    let choices = release_choices(&projects);
+    let release = shell.task_release.as_ref().filter(|_| choices.is_some());
+    let narrowed = !search.is_empty() || !shell.task_labels.is_empty();
+    let filtering = narrowed || release.is_some();
     // A task an agent is describing for the queue waits in the backlog, and its card stands in
     // Todo, where it goes once it is described.
-    let lists = board_for(shell, &projects, search);
+    let lists = board_for(shell, &projects, search, release);
     // The finished tasks with screenshots the person has not opened: the Screens segment's count.
     let with_new = lists.pictured.iter().filter(|a| screens_of(shell, a.of(&projects).1).is_some_and(|(_, new)| new > 0)).count();
     let backlog_total: usize = projects.iter().map(|p| p.backlog.len()).sum();
@@ -2384,14 +2474,52 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .size_full()
     };
     let [total, left_w, _] = shell.toolbar_w.get();
+    // The Release chip, first on the label row: "Release" with a chevron, or the picked release
+    // with its count and a × that clears it.
+    let release_chip = choices.as_ref().map(|choices| {
+        let picked = release.map(|r| {
+            choices.iter().find(|c| c.pick == *r).map_or((release_name(r), None), |c| (c.name.clone(), Some(c.count)))
+        });
+        let (text, count) = picked.clone().unwrap_or(("Release".into(), None));
+        let width = chip_w(&text, count) + 18.0;
+        let chip = toggle_chip("release-chip", text, count, picked.is_some(), theme::cyan())
+            .tooltip(tip("Shows the tasks a release shipped"))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("releases", "", cx)));
+        let chip = if picked.is_some() {
+            chip.child(
+                remover("release-clear")
+                    .size(px(16.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .hover(|s| s.bg(theme::white(0.12)))
+                    .tooltip(tip("Shows the tasks of every release"))
+                    .child(icon("x", 10., theme::cyan()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.pick_release(None, None, cx)
+                    })),
+            )
+        } else {
+            chip.child(icon("chevron-down", 11., theme::muted()))
+        };
+        let open = shell.run_menu == Some("releases");
+        let slot = div().relative().flex_none().child(chip).when(open, |d| {
+            d.child(gpui::deferred(release_menu(release, choices, cx)).with_priority(2))
+        });
+        (slot, width)
+    });
+    // The chip and the line after it that sets it apart from the labels.
+    let release_w = release_chip.as_ref().map_or(0.0, |(_, width)| width + 9.0);
     // Worked out from the text, so it is the same on either line.
-    let chips_w: f32 = labels.iter().zip(&lists.counts).map(|(l, n)| chip_w(l, Some(*n))).sum();
+    let chips_w: f32 = labels.iter().zip(&lists.counts).map(|(l, n)| chip_w(l, Some(*n))).sum::<f32>() + release_w;
     let extra = 0.;
     let inline = total - left_w - 190.0 - 96.0 - extra - 4.0 * 8.0;
     let fits = total >= 1.0 && chips_w <= inline;
     // One line at most. On a line of their own the picked labels come first, then the most used
     // that fit, then a chip that opens every label.
-    let room = if total < 1.0 { f32::INFINITY } else if fits { inline } else { total };
+    let room = if total < 1.0 { f32::INFINITY } else if fits { inline - release_w } else { total - release_w };
     let row = label_row(labels, &lists.counts, |l| shell.task_labels.contains(l), room);
     let hidden = labels.len() - row.len();
     let menu_open = shell.run_menu == Some("labels") && hidden > 0;
@@ -2419,6 +2547,9 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .max_w_full()
         .items_center()
         .gap(px(8.))
+        .when_some(release_chip.map(|(slot, _)| slot), |d, slot| {
+            d.child(slot).when(!labels.is_empty(), |d| d.child(div().flex_none().w(px(1.)).h(px(18.)).bg(theme::white(0.12))))
+        })
         .child(shown)
         .when(hidden > 0, |d| {
             d.child(div().relative().flex_none().child(more).when(menu_open, |d| {
@@ -2426,6 +2557,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             }))
         });
     let mut chips_slot = Some(chips);
+    let has_row = !labels.is_empty() || choices.is_some();
     let wrap_toolbar = total < left_w + 300. + extra;
     let toolbar = div()
         .when(w.projects_interrupted, |d| d.child(status("Reconnecting to Coop…", theme::warning())))
@@ -2529,7 +2661,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             }))
                         }),
                 )
-                .when(fits && !labels.is_empty(), |d| d.child(chips_slot.take().unwrap()))
+                .when(fits && has_row, |d| d.child(chips_slot.take().unwrap()))
                 .child(div().flex_1())
                 // Search and New task stay together: a narrow toolbar takes them to its next line as one.
                 .child(
@@ -2548,7 +2680,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         ),
                 ),
         )
-        .when(!fits && !labels.is_empty(), |d| {
+        .when(!fits && has_row, |d| {
             d.child(div().flex().child(chips_slot.take().unwrap().flex_shrink(1.).min_w_0()))
         });
 
@@ -2556,7 +2688,8 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     let mut columns: Vec<Column> = Vec::new();
     match shell.task_group {
         TaskGroup::State => {
-            if shell.show_backlog {
+            // A picked release shows only the columns that hold its tasks.
+            if shell.show_backlog && (release.is_none() || !lists.ideas.is_empty()) {
                 columns.push(Column {
                     key: "backlog".into(),
                     title: "Backlog".into(),
@@ -2569,6 +2702,9 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             }
             for state in TaskState::ALL {
                 let tasks = &lists.columns[state.index()];
+                if release.is_some() && tasks.is_empty() {
+                    continue;
+                }
                 let total = projects.iter().map(|p| p.counts[state.index()] as usize).sum::<usize>();
                 let count = if filtering { tasks.len() } else { total.max(tasks.len()) };
                 columns.push(Column {
@@ -2627,6 +2763,10 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             });
         }
     }
+    // A picked release that lets no task through says so in place of the board or the chart.
+    let release_gone = release
+        .filter(|_| shell.task_group != TaskGroup::Screens && lists.shown.is_empty() && lists.ideas.is_empty())
+        .map(|r| release_empty(r, &projects, narrowed));
 
     let timeline = if shell.task_group == TaskGroup::Timeline {
         let shown: Vec<(&Project, &Task)> = lists.shown.iter().map(|a| a.of(&projects)).collect();
@@ -2761,7 +2901,9 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .min_h_0()
         .flex()
         .child(div().flex_1().min_w_0().h_full().flex().flex_col().px(px(28.)).child(toolbar).child(
-            if shell.task_group == TaskGroup::Timeline {
+            if let Some(empty) = release_gone {
+                page_state(empty_state("tasks", &empty, "")).into_any_element()
+            } else if shell.task_group == TaskGroup::Timeline {
                 timeline.into_any_element()
             } else if shell.task_group == TaskGroup::Screens {
                 screens_feed(shell, screens, unknown, empty, one, cx)
@@ -6635,7 +6777,96 @@ mod board_tests {
             labels: Vec::new(),
             group,
             held: Vec::new(),
+            shipped: None,
         }
+    }
+
+    #[test]
+    fn a_picked_release_shows_its_tasks_with_the_search_and_labels() {
+        let world = vec![
+            Project {
+                name: "atlas".into(),
+                tasks: vec![
+                    task("2026-12-01-shipped", TaskState::Done, &["ui"]),
+                    task("2026-12-02-also", TaskState::Done, &["perf"]),
+                    task("2026-12-03-later", TaskState::Done, &["ui"]),
+                    task("2026-12-04-open", TaskState::Todo, &["ui"]),
+                ]
+                .into(),
+                loaded: true,
+                ..Default::default()
+            },
+            Project {
+                name: "ledger".into(),
+                tasks: vec![task("2026-12-01-shipped", TaskState::Done, &["ui"])].into(),
+                loaded: true,
+                ..Default::default()
+            },
+        ];
+        let view: Vec<&Project> = world.iter().collect();
+        let ids = |list: &[&str]| -> TaskIds { std::sync::Arc::new(list.iter().map(|s| s.to_string()).collect()) };
+        // atlas's release holds two tasks and one id with no folder; ledger has none in it.
+        let release = Some(vec![ids(&["2026-12-01-shipped", "2026-12-02-also", "2026-12-09-gone"]), ids(&[])]);
+        let shown = |made: &Board| -> Vec<(String, String)> {
+            made.shown.iter().map(|a| a.of(&view)).map(|(p, t)| (p.name.clone(), t.id.clone())).collect()
+        };
+        let made = board(BoardKey { shipped: release.clone(), ..key(&view, "", TaskGroup::State) }, &view);
+        let pair = |p: &str, id: &str| (p.to_string(), id.to_string());
+        assert_eq!(shown(&made), [pair("atlas", "2026-12-01-shipped"), pair("atlas", "2026-12-02-also")]);
+        // The label chips count within the release, finished tasks included.
+        assert_eq!((made.labels.clone(), made.counts.clone()), (vec!["perf".to_string(), "ui".to_string()], vec![1, 1]));
+        // The Project and Label views list the release's finished tasks.
+        let by_label = board(BoardKey { shipped: release.clone(), ..key(&view, "", TaskGroup::Label) }, &view);
+        assert_eq!(by_label.columns.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1, 0]);
+        let by_project = board(BoardKey { shipped: release.clone(), ..key(&view, "", TaskGroup::Project) }, &view);
+        assert_eq!(by_project.columns.iter().map(Vec::len).collect::<Vec<_>>(), [2, 0]);
+        // The search and the labels narrow it further.
+        let searched = board(BoardKey { shipped: release.clone(), ..key(&view, "also", TaskGroup::State) }, &view);
+        assert_eq!(shown(&searched), [pair("atlas", "2026-12-02-also")]);
+        let labeled = board(BoardKey { shipped: release.clone(), labels: vec!["ui".into()], ..key(&view, "", TaskGroup::State) }, &view);
+        assert_eq!(shown(&labeled), [pair("atlas", "2026-12-01-shipped")]);
+        // A release that holds nothing here lets nothing through; no release lets everything.
+        let none = board(BoardKey { shipped: Some(vec![ids(&[]), ids(&[])]), ..key(&view, "", TaskGroup::State) }, &view);
+        assert!(none.shown.is_empty());
+        assert!(!made.key.same(&none.key), "another release makes another board");
+        assert_eq!(board(key(&view, "", TaskGroup::State), &view).shown.len(), 5);
+        let t = &world[0].tasks[0];
+        assert!(passes("", &[], None, t) && passes("", &[], Some(&ids(&[&t.id])), t) && !passes("", &[], Some(&ids(&[])), t));
+    }
+
+    #[test]
+    fn the_release_menu_lists_unreleased_then_each_counted_tag_newest_first() {
+        let at = |s: u64| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s);
+        let ids = |n: usize| -> TaskIds { std::sync::Arc::new((0..n).map(|i| format!("t{i}")).collect()) };
+        let tag = |name: &str, s: u64, n: Option<usize>| Tag { name: name.into(), at: at(s), counts: n.map(|n| (n as u32 * 2, ids(n))) };
+        let coop = Project {
+            name: "coop".into(),
+            releases: vec![tag("v1.0.0", 100, None), tag("v1.1.0", 300, Some(3))],
+            unreleased: Some(ids(2)),
+            ..Default::default()
+        };
+        let web =
+            Project { name: "web".into(), releases: vec![tag("v4.0.0", 200, Some(1))], unreleased: Some(ids(4)), ..Default::default() };
+        // No release tag: each task it closed is unreleased.
+        let plain = Project { name: "plain".into(), unreleased: Some(ids(1)), ..Default::default() };
+        let rows = |projects: &[&Project]| -> Vec<(String, usize)> {
+            release_choices(projects).unwrap().into_iter().map(|c| (c.name, c.count)).collect()
+        };
+        let row = |name: &str, n: usize| (name.to_string(), n);
+        // An uncounted tag, older than the timeline reaches, is not offered.
+        assert_eq!(rows(&[&coop]), [row("Unreleased", 2), row("v1.1.0", 3)]);
+        // More than one project: each version carries its project, and Unreleased adds up each one's.
+        assert_eq!(rows(&[&coop, &web, &plain]), [row("Unreleased", 7), row("coop v1.1.0", 3), row("web v4.0.0", 1)]);
+        assert!(release_choices(&[&plain]).is_none(), "no release tag, no Release chip");
+        assert_eq!(release_empty(&ReleasePick::Unreleased, &[&coop], false), "No tasks shipped since v1.1.0");
+        let web_tag = ReleasePick::Tag("web".into(), "v4.0.0".into());
+        assert_eq!(release_empty(&web_tag, &[&coop, &web], false), "No tasks shipped in web v4.0.0");
+        assert_eq!(release_empty(&ReleasePick::Tag("coop".into(), "v1.1.0".into()), &[&coop], true), "Nothing in v1.1.0 matches");
+        // A pick reads its project's ids, and none in another project.
+        let pick = ReleasePick::Tag("coop".into(), "v1.1.0".into());
+        assert_eq!((pick.ids(&coop).map(|i| i.len()), pick.ids(&web)), (Some(3), None));
+        assert_eq!(ReleasePick::Unreleased.ids(&web).map(|i| i.len()), Some(4));
+        assert_eq!(ReleasePick::Unreleased.ids(&plain).map(|i| i.len()), Some(1), "an untagged project's tasks stay shown");
     }
 
     #[test]

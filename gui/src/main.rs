@@ -955,6 +955,17 @@ fn main() {
                             ("pan", n) => shell.timeline_pan = n.parse().unwrap_or(0.0),
                             ("zoom", n) if shell.lightbox.is_none() => shell.timeline_scale = n.parse().unwrap_or(1.0),
                             ("backlog", _) => shell.show_backlog = true,
+                            // "release=unreleased" or "release=<tag>": the tasks of that release; "releases": its menu open.
+                            ("release", "unreleased") => shell.task_release = Some(model::ReleasePick::Unreleased),
+                            ("release", tag) => {
+                                let pick = {
+                                    let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                                    let p = world.projects.iter().find(|p| p.releases.iter().any(|t| t.name == tag));
+                                    p.map(|p| model::ReleasePick::Tag(p.name.clone(), tag.to_string()))
+                                };
+                                shell.task_release = pick;
+                            }
+                            ("releases", _) => shell.run_menu = Some("releases"),
                             // "picker=<dir>": the viewer on the pictures in that folder, choosing what to compare with.
                             ("picker", dir) => {
                                 let mut shots: Vec<String> = std::fs::read_dir(dir)
@@ -3846,7 +3857,13 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     snap(cx, "release-tip");
     let merged = window.update(cx, |shell, _, _| shell.timeline_releases.borrow().iter().any(|r| r.2 == "v2.3.0" && r.3 == 1));
     let released = window.update(cx, |shell, _, _| shell.release_card.borrow().clone()).ok().flatten();
+    // A click on the merged label shows the tasks of its newest tag.
+    if let Some(at) = label {
+        click(cx, f32::from(at.x), f32::from(at.y));
+    }
+    let picked = window.update(cx, |shell, _, _| shell.task_release.clone()).ok().flatten();
     let _ = window.update(cx, |shell, _, cx| {
+        shell.task_release = None;
         shell.task_group = model::TaskGroup::State;
         (shell.page, shell.scope) = (page, scope.clone());
         cx.notify();
@@ -3871,6 +3888,10 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             && released.as_ref().is_some_and(|l| l.len() == 2 && l[0].starts_with("v2.3.0 · ") && l[1].starts_with("v2.2.1 · ")),
     );
     if released.is_none() { println!("      at {label:?}"); }
+    check(
+        "a click on a merged release label shows the tasks of its newest tag",
+        picked == Some(model::ReleasePick::Tag("atlas-api".into(), "v2.3.0".into())),
+    );
     // A reply written under an agent's note goes out with the next message to that agent.
     let _ = window.update(cx, |shell, _, cx| {
         shell.show_agent("atlas-api", cx);

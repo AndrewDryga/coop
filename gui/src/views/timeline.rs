@@ -118,6 +118,16 @@ pub fn span(shell: &Shell) -> f64 {
     (shell.timeline_days.max(1) as f64 * shell.timeline_scale).clamp(SPAN.0, SPAN.1)
 }
 
+/// Moves the chart so `at` is a quarter of the way into its dates, when they do not include it.
+pub fn bring_into_view(shell: &mut Shell, at: SystemTime) {
+    let (now, span, day) = (day_frac(SystemTime::now()), span(shell), day_frac(at));
+    let total = span * (1.0 + AHEAD);
+    let start = now - span + shell.timeline_pan;
+    if day < start || day > start + total {
+        shell.timeline_pan = (day - total * 0.25 - now + span).clamp(-720.0, 720.0);
+    }
+}
+
 /// When an open task ends: where its bar ends, when a run that works one task at a time is
 /// expected to finish it, and whether it is stuck behind a person.
 #[derive(Clone, Copy)]
@@ -855,10 +865,11 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                     .child(chip(("fork-drop-new", i), "a new fork".to_string()).on_drop(cx.listener(|this, d: &DragRow, _, cx| this.run_task(&d.project, &d.id, true, cx))))
             })
             // The project's release labels, over the chart, each at its line. A merged label's
-            // tooltip lists its tags, newest first.
+            // tooltip lists its tags, newest first. A click shows the tasks of its newest tag.
             .when_some(releases.get(&i), |d, groups| {
                 let labels = groups.iter().enumerate().map(|(k, (at, tags))| {
                     let newest = tags[tags.len() - 1];
+                    let pick = ReleasePick::Tag(p.name.clone(), newest.name.clone());
                     div()
                         .id(("release", i * 64 + k))
                         .absolute()
@@ -876,7 +887,11 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         .text_size(px(10.5))
                         .text_color(theme::body())
                         .whitespace_nowrap()
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(theme::text()))
+                        .when(shell.task_release.as_ref() == Some(&pick), |d| d.border_color(theme::cyan()).text_color(theme::cyan()))
                         .tooltip(lines_tip(tags.iter().rev().map(|t| t.says()).collect(), shell.release_card.clone()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.pick_release(Some(pick.clone()), None, cx)))
                         .child(newest.name.clone())
                         .when(tags.len() > 1, |d| d.child(div().text_color(theme::muted()).child(format!("+{}", tags.len() - 1))))
                 });

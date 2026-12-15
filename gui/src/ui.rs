@@ -598,6 +598,8 @@ pub struct Shell {
     /// What narrows the list of a diff's files that the viewed count opens.
     pub file_filter: gpui::Entity<crate::input::TextInput>,
     pub task_labels: HashSet<String>,
+    /// The release whose tasks the Tasks page shows, together with its search and labels.
+    pub task_release: Option<ReleasePick>,
     /// The filter field of the open menu that lists a whole collection, such as every label.
     pub menu_filter: gpui::Entity<crate::input::TextInput>,
     /// The one kind the Needs you page shows, or every kind.
@@ -1414,6 +1416,7 @@ impl Shell {
             file_filter,
             menu_filter,
             task_labels: HashSet::new(),
+            task_release: None,
             needs_kind: None,
             task_group: TaskGroup::State,
             histories: HashMap::new(),
@@ -1996,6 +1999,9 @@ impl Shell {
         }
         if self.picked.iter().any(|(p, _)| !self.scope.has_project(p)) {
             self.picked.clear();
+        }
+        if matches!(&self.task_release, Some(ReleasePick::Tag(p, _)) if !self.scope.has_project(p)) {
+            self.task_release = None;
         }
         if self.landing.as_ref().is_some_and(|l| !self.scope.has_project(l.project())) {
             self.cancel_comment(cx);
@@ -9760,6 +9766,16 @@ impl Shell {
             let focus = self.menu_filter.read(cx).focus_handle(cx);
             window.focus(&focus, cx);
         }
+    }
+
+    /// Shows the tasks of a release on the Tasks page, or of every release again. A release
+    /// picked from the menu is brought into the timeline's dates when they do not include it.
+    pub fn pick_release(&mut self, pick: Option<ReleasePick>, at: Option<std::time::SystemTime>, cx: &mut Context<Self>) {
+        if let Some(at) = at {
+            views::timeline::bring_into_view(self, at);
+        }
+        self.task_release = pick;
+        self.shut_run_menu(cx);
     }
 
     pub fn toggle_task_label(&mut self, label: &str, cx: &mut Context<Self>) {
