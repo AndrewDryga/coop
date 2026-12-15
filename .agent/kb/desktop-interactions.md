@@ -95,6 +95,11 @@ takes parts, then the world, and the window froze when both met. Look commits up
 with `World::commit`, which falls back from `shipped` to `history`. While more
 commits can come (rows not drawn yet, or `history_more` names a project), the
 list ends with a `ui::scramble` row, so its end never looks like the history's.
+`read_log` and `live::commit_diff` pass `--diff-merges=first-parent`: git log prints no diff
+for a merge, and git show's combined diff holds only hand-resolved lines, so a clean merge read
+as +0 −0 and "No text changed". The walk itself stays without `--first-parent`. Both also pass
+`--no-textconv --no-ext-diff` and `NO_REPO_PROGRAMS` (no hooks, no fsmonitor), so a checkout an
+agent wrote to cannot run a program through them; the app's other git reads do not do this yet.
 Fetch and rebase runs `live::pull_rebase` in one job for every project in view
 that follows a remote and runs no loop, listed in `Shell::pulling` until it
 reports once. A repository and its worktrees share remote branches, so their
@@ -330,6 +335,7 @@ has `flex_1`, so its own width does not feed back into the measurement.
 ## Changelog
 - 2026-12-14 — the rail lists every project; git readers stay capped, the open one is read, rows page through `rows_shown`.
 - 2026-12-14 — the bottom bar's folded tabs: the measured width and why the count sits inside it.
+- 2026-12-14 — a merge commit's counts and diff are read against its first parent.
 - 2026-12-14 — opened screenshots: the seen store and its key, the Screens group, its thumbnails, and the Super agent's `screens` offer.
 - 2026-12-14 — the Super agent brief is written on the message's thread, skips unchanged conversations; the attachment sweep reads one file at a time.
 - 2026-12-14 — the drawer's "+N more" needs row, and the `needs=` and `wheel=` shot hooks.

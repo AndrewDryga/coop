@@ -1459,14 +1459,22 @@ fn new_on_top(page: &[Commit], before: &[Commit]) -> Option<usize> {
     (rest.len() <= before.len() && rest.iter().zip(before).all(|(a, b)| a.sha == b.sha)).then_some(at)
 }
 
+/// Settings that keep a checkout's own hooks and file monitor from running when the app runs git
+/// there. Its other configured programs are turned off per command (`--no-textconv`, `--no-ext-diff`).
+const NO_REPO_PROGRAMS: [&str; 4] = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
+
 fn read_log(git: &Path, path: &str, filter: &[&str], head: &str, tasks_only: bool) -> Option<Vec<Commit>> {
     // One header line per commit, marked so it cannot be mistaken for the
     // per-file counts that follow it.
     let format = "--format=%x1e%H%x1f%ct%x1f%s%x1f%(trailers:key=Coop-Task,valueonly,separator=%x20)%x1f%at%x1f%an\
                   %x1f%(trailers:key=Co-Authored-By,valueonly,separator=%x1d)";
-    let mut args = vec!["-C", path, "log"];
+    let mut args = vec!["-C", path];
+    args.extend(NO_REPO_PROGRAMS);
+    args.push("log");
     args.extend_from_slice(filter);
-    args.extend(["--numstat", format, head, "--"]);
+    // git log prints no diff for a merge by default. Against its first parent, a merge counts
+    // the lines it brought onto the branch, as GitHub counts them.
+    args.extend(["--numstat", "--diff-merges=first-parent", "--no-textconv", "--no-ext-diff", format, head, "--"]);
     let out = run(git, &args, None)?;
     let mut commits: Vec<Commit> = Vec::new();
     let mut keep = false;
@@ -4682,6 +4690,20 @@ pub fn terminal_app() -> Option<(&'static str, Vec<&'static str>)> {
         .map(|(app, before)| (*app, before.to_vec()))
 }
 
+/// A commit's diff, as `git show` prints it. A merge is shown against its first parent: git's
+/// default for a merge, the combined diff, holds only hand-resolved lines, so a clean merge would
+/// read as no change.
+pub fn commit_diff(dir: &str, sha: &str) -> String {
+    Command::new(find("git"))
+        .args(["-C", dir])
+        .args(NO_REPO_PROGRAMS)
+        .args(["show", "--format=", "--no-color", "--patch", "-M", "--diff-merges=first-parent", "--no-textconv", "--no-ext-diff", sha])
+        .stdin(Stdio::null())
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
+}
+
 /// What a fork changed since one of its commits, as a diff. The fork's commits are in the
 /// project as the branch `review/<fork>`, which `coop fork review` keeps current. `None` when
 /// git could not tell, such as after the fork's history was rewritten.
@@ -5113,6 +5135,43 @@ mod tests {
         assert_eq!(renamed_to("src/{a.txt => c.txt}"), "src/c.txt");
         assert_eq!(renamed_to("src/{old => }/x.rs"), "src/x.rs");
         assert_eq!(renamed_to("a.txt => b.txt"), "b.txt");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A clean merge counts and shows what it brought onto its first parent, and the commits it
+    /// brought still list on their own.
+    #[test]
+    fn a_clean_merge_reads_the_lines_it_brought_onto_its_first_parent() {
+        let (dir, git) = scratch_repo("merge");
+        git(&["commit", "-q", "--allow-empty", "-m", "Start"]);
+        git(&["checkout", "-q", "-b", "feature"]);
+        std::fs::write(dir.join("b.txt"), "one\ntwo\nthree\n").unwrap();
+        git(&["add", "b.txt"]);
+        git(&["commit", "-q", "-m", "Add b"]);
+        git(&["checkout", "-q", "main"]);
+        std::fs::write(dir.join("c.txt"), "main\n").unwrap();
+        git(&["add", "c.txt"]);
+        git(&["commit", "-q", "-m", "Add c"]);
+        git(&["merge", "-q", "--no-ff", "--no-edit", "-m", "Merge feature", "feature"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        // Programs the repository names for its diffs do not run when the app reads it.
+        let marker = dir.join("ran");
+        let program = dir.join("program.sh");
+        std::fs::write(&program, format!("#!/bin/sh\ntouch '{}'\necho 'from the program'\n", marker.display())).unwrap();
+        Command::new("chmod").args(["755"]).arg(&program).status().unwrap();
+        std::fs::write(dir.join(".git/info/attributes"), "*.txt diff=evil\n").unwrap();
+        git(&["config", "diff.evil.textconv", &program.to_string_lossy()]);
+        git(&["config", "diff.external", &program.to_string_lossy()]);
+        let path = dir.to_string_lossy().into_owned();
+        let log = load_log(&find("git"), &path, &head, 0, 10).unwrap();
+        // The walk still reaches the branch's commit through the merge's second parent.
+        assert_eq!((log.len(), log[0].subject.as_str()), (4, "Merge feature"));
+        assert!(log.iter().any(|c| c.subject == "Add b"));
+        assert_eq!((log[0].files, log[0].added, log[0].removed), (1, 3, 0));
+        let diff = commit_diff(&path, &head);
+        assert!(diff.contains("+++ b/b.txt") && diff.contains("+three"), "{diff}");
+        assert!(!diff.contains("c.txt"), "{diff}");
+        assert!(!marker.exists() && !diff.contains("from the program"), "a repository's diff program ran");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

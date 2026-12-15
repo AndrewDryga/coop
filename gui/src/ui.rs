@@ -6844,13 +6844,7 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let text = cx
                 .background_executor()
-                .spawn(async move {
-                    std::process::Command::new(live::find("git"))
-                        .args(["-C", &dir, "show", "--format=", "--no-color", "--patch", "-M", &sha])
-                        .output()
-                        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-                        .unwrap_or_default()
-                })
+                .spawn(async move { live::commit_diff(&dir, &sha) })
                 .await;
             let diff = Arc::new(parse_diff(&text, 6000));
             let _ = this.update(cx, |this, cx| {
