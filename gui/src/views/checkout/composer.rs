@@ -72,31 +72,33 @@ fn choice(saved: Option<(String, Option<String>)>, providers: &[crate::model::Pr
 }
 
 fn model_picker(shell: &Shell, w: &World, chosen: &Choice, cx: &mut Context<Shell>) -> Div {
-    use super::super::tasks::{menu_card, menu_head, model_label, model_row, picker};
+    use super::super::tasks::{menu_card, menu_head, model_row, picker};
     let open = shell.run_menu == Some(MENU);
     let provider = &chosen.provider;
     let empty = crate::model::ModelList::default();
     let models = shell.models.get(provider).unwrap_or(&empty);
-    let label = if provider.is_empty() {
-        div().min_w_0().clipped("Choose model")
+    let hint = if provider.is_empty() {
+        "Choose a signed-in provider for commit messages.".into()
     } else {
-        model_label(models, chosen.model.as_deref())
-    };
-    let hint = match &chosen.target {
-        Some(_) if chosen.model.is_none() => format!("{} This choice applies only to commit messages.", models.hint(provider)),
-        Some(t) => format!("Commit messages use {t} across projects. Chat and task models stay unchanged."),
-        None => "Choose a signed-in provider for commit messages.".into(),
+        let name = crate::setup::agent_name(provider);
+        let model = models.label(chosen.model.as_deref());
+        if chosen.target.is_none() {
+            format!("{name} · {model} is signed out. Sign in or choose another provider.")
+        } else {
+            format!("Commit message model · {name} · {model}")
+        }
     };
     div()
         .relative()
-        .min_w_0()
-        .max_w(px(220.))
+        .flex_none()
         .child(
             picker("commit-model", open)
-                .min_w_0()
-                .flex_shrink(1.)
-                .when(!provider.is_empty(), |d| d.child(agent_icon(provider, RunKind::Run, 14., theme::body())))
-                .child(label)
+                .gap(px(4.))
+                .child(if theme::mark(provider).is_some() {
+                    agent_icon(provider, RunKind::Run, 15., theme::body())
+                } else {
+                    icon("bot", 15., theme::muted())
+                })
                 .child(icon("chevron-down", 12., theme::muted()))
                 .tooltip(tip(hint))
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_filter_menu(MENU, window, cx))),
@@ -223,51 +225,42 @@ pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mu
     let empty = r.message.read(cx).text().trim().is_empty();
     let chosen = choice(shell.commit_model(), &w.providers);
     let label = if r.checked.is_empty() { "Select files or hunks".into() } else { format!("{} selected", summary(&r.checked)) };
+    let picker = model_picker(shell, w, &chosen, cx);
+    let generate = if r.drafting {
+        div()
+            .id("drafting")
+            .size(px(28.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(crate::charts::pulse(theme::cyan(), 0.).size(px(12.)))
+            .tooltip(tip("Generating commit message…"))
+    } else {
+        let hint = if r.checked.is_empty() {
+            "Select files or hunks to generate a commit message.".into()
+        } else if disabled {
+            "Wait for Git to finish.".into()
+        } else if !empty {
+            "Clear the message to generate a new draft.".into()
+        } else if let Some(target) = &chosen.target {
+            format!("Generate a commit message with {target} using only the selected changes.")
+        } else {
+            "Choose a signed-in provider first.".into()
+        };
+        let target = chosen.target.filter(|_| !disabled && empty);
+        icon_button_if("generate-commit", "wand", hint, target.is_some())
+            .when_some(target, |d, target| d.on_click(cx.listener(move |this, _, _, cx| this.draft_checkout_message(target.clone(), cx))))
+    };
     let tools = div()
         .flex()
         .items_center()
         .min_w_0()
-        .gap(px(10.))
-        .pl(px(6.))
-        .child(icon("commit", 15., theme::muted()))
-        .child(num(label).text_size(px(12.)).text_color(if disabled { theme::muted() } else { theme::body() }))
-        .child(div().w(px(1.)).h(px(14.)).bg(theme::rule()))
-        .child(model_picker(shell, w, &chosen, cx))
-        .child(if r.drafting {
-            busy_button("drafting", "Drafting")
-        } else {
-            let enabled = !disabled && empty && chosen.target.is_some();
-            let hint = if disabled {
-                "Select files or hunks first.".into()
-            } else if !empty {
-                "Clear the message to generate a new draft.".into()
-            } else {
-                chosen.target.as_ref().map_or_else(
-                    || "Choose a signed-in provider first.".into(),
-                    |target| format!("Send only the selected changes to {target} for an editable draft."),
-                )
-            };
-            action_if("generate-commit", enabled)
-                .h(px(28.))
-                .px(px(6.))
-                .rounded(px(6.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .text_size(px(12.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if enabled { theme::body() } else { theme::muted() })
-                .child(icon("sparkles", 14., if enabled { theme::amber() } else { theme::muted() }))
-                .child("Generate message")
-                .tooltip(tip(hint))
-                .when(enabled, |d| {
-                    d.hover(|s| s.bg(theme::white(0.06))).on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(t) = &chosen.target {
-                            this.draft_checkout_message(t.clone(), cx)
-                        }
-                    }))
-                })
-        });
+        .gap(px(3.))
+        .child(generate)
+        .child(div().flex_none().w(px(1.)).h(px(14.)).bg(theme::white(0.14)))
+        .child(picker)
+        .child(num(label).ml(px(5.)).text_size(px(12.)).text_color(if disabled { theme::muted() } else { theme::body() }));
     let actions = div()
         .flex()
         .flex_none()

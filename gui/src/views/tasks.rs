@@ -4422,7 +4422,7 @@ pub(super) fn picker(id: &'static str, open: bool) -> gpui::Stateful<Div> {
         .hover(|s| s.bg(theme::white(0.06)).text_color(theme::text()))
 }
 
-pub(super) fn model_label(models: &ModelList, choice: Option<&str>) -> Div {
+fn model_label(models: &ModelList, choice: Option<&str>) -> Div {
     div()
         .min_w_0()
         .flex()

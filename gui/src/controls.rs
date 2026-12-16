@@ -85,7 +85,7 @@ pub fn icon_button(id: impl Into<ElementId>, glyph: &str, label: &'static str) -
     icon_button_if(id, glyph, label, true)
 }
 
-pub fn icon_button_if(id: impl Into<ElementId>, glyph: &str, label: &'static str, enabled: bool) -> Stateful<Div> {
+pub fn icon_button_if(id: impl Into<ElementId>, glyph: &str, label: impl Into<SharedString>, enabled: bool) -> Stateful<Div> {
     action_if(id, enabled)
         .size(px(28.))
         .flex_none()

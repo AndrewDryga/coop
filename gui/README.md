@@ -465,8 +465,9 @@ in a file checkbox indicates a hunk selection. You can combine files and hunks
 in the same commit. New, deleted, binary and truncated files need whole-file
 selection. If staged and working edits overlap, select both hunks together.
 
-Enter a message or choose **Generate message** with an empty field. Use the
-model menu beside it to search signed-in providers and their models. Coop
+Enter a message or click the wand to draft one from your selection. Hover
+over the provider icon beside the wand to see the current model. Click it
+to search signed-in providers and their models. Coop
 remembers this choice across projects and restarts. Chat, task and review
 model choices stay separate. If the saved provider signs out, sign in again
 or choose another provider.

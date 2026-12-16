@@ -25,11 +25,16 @@ value and an action hint can serve both purposes.
 In a model selector show the configured model name with a muted `*` and
 explain it on hover. Use **Auto** when the provider chooses the model.
 Keep the marker separate from the name so clipping and search still work.
+In the commit toolbar, keep the wand and provider dropdown icon-only.
+Show the provider and model on hover and the full choices in the menu.
 
 ## Changelog
+- 2026-12-16 — Checked the commit, chat and task composers. Only the commit
+  toolbar pairs a draft action with a provider dropdown. Keep both in place
+  as the selection changes and while the draft is being generated.
 - 2026-12-16 — The owner asked for a light asterisk. Checked run, task,
   Super Agent, fork review, automatic review and commit message selectors.
-  Both picker implementations now share the model label and menu row.
+  Both picker implementations share the same menu row.
 
 - 2026-12-16 — Expanded Boxes rows lost their names as the window grew.
   Checked the other desktop views for the same fixed-column switch. Only
