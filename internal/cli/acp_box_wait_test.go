@@ -1204,6 +1204,21 @@ func fakeDocker(t *testing.T) string {
 }
 
 // Only a supervisor's child reports, to the path its supervisor named, and only at the launch boundary.
+func TestDesktopACPStepsOnlyFromSelectedChild(t *testing.T) {
+	t.Setenv("COOP_DESKTOP_ACP", "1")
+	t.Setenv(acpLaunchedEnv, "")
+	for _, kind := range []forkspace.ExecutionKind{forkspace.ExecutionACP, forkspace.ExecutionForkACP} {
+		for _, role := range []forkspace.ExecutionRole{forkspace.ExecutionRoleActive, forkspace.ExecutionRoleWarm, forkspace.ExecutionRoleProbe} {
+			spec := box.RunSpec{ActivityKind: kind, ActivityRole: role}
+			acpReportLaunch(&spec)
+			selected := role == forkspace.ExecutionRoleActive
+			if (spec.OnSetupStep != nil) != selected || (spec.OnRuntimeLaunch != nil) != selected {
+				t.Fatalf("wrong progress hooks for %s %s", kind, role)
+			}
+		}
+	}
+}
+
 func TestACPReportLaunchWritesTheSupervisorsFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "launched")
 	t.Setenv(acpLaunchedEnv, path)

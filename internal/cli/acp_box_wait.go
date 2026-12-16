@@ -15,6 +15,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/acpctl"
 	"github.com/AndrewDryga/coop/internal/acpproxy"
 	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -66,10 +67,22 @@ func acpHoldingChild() bool {
 // supervisor sets the path, and a failed write only leaves the box under the longer limit.
 func acpReportLaunch(spec *box.RunSpec) {
 	path := os.Getenv(acpLaunchedEnv)
-	if os.Getenv("COOP_ACP_INNER") == "" || path == "" {
-		return
+	mark := os.Getenv("COOP_ACP_INNER") != "" && path != ""
+	// Direct and fork conversations share this boundary. Warm children
+	// share stderr, so only the selected child may report desktop steps.
+	if os.Getenv("COOP_DESKTOP_ACP") == "1" && spec.ActivityRole == forkspace.ExecutionRoleActive {
+		spec.OnSetupStep = desktopACPStep
 	}
-	spec.OnRuntimeLaunch = func() { _ = os.WriteFile(path, nil, 0o600) }
+	if mark || spec.OnSetupStep != nil {
+		spec.OnRuntimeLaunch = func() {
+			if mark {
+				_ = os.WriteFile(path, nil, 0o600)
+			}
+			if spec.OnSetupStep != nil {
+				spec.OnSetupStep("agent")
+			}
+		}
+	}
 }
 
 // acpBoxWait keeps an editor connected while its filtered project box cannot start. The session runs

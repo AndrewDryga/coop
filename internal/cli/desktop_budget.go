@@ -67,16 +67,15 @@ func (b *desktopBudget) busy() bool {
 
 func noLease() {}
 
-// One slot is reserved for foreground work. The shared marker also
-// covers queued starts, so a speculative launch cannot jump the queue.
-func (b *desktopBudget) start(ctx context.Context) (func(), error) {
+// A task and Super Agent can start together even during the single spare
+// launch. The shared marker prevents speculative launches passing queued work.
+func (b *desktopBudget) start(ctx context.Context, step func(string)) (func(), error) {
 	if b == nil {
 		return noLease, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	reported := false
 	leave, err := b.foreground(syscall.LOCK_SH)
 	if err != nil {
 		leave = noLease
@@ -86,7 +85,7 @@ func (b *desktopBudget) start(ctx context.Context) (func(), error) {
 			leave()
 			return nil, err
 		}
-		for _, slot := range []string{"first", "second"} {
+		for _, slot := range []string{"first", "second", "third"} {
 			release, _, err := b.cfg.TryLock("desktop-start", slot)
 			if err == nil {
 				return sync.OnceFunc(func() { release(); leave() }), nil
@@ -95,9 +94,9 @@ func (b *desktopBudget) start(ctx context.Context) (func(), error) {
 				return sync.OnceFunc(leave), nil
 			}
 		}
-		if !reported && os.Getenv("COOP_DESKTOP_ACP") == "1" {
-			ui.Note("coop-desktop-start slot")
-			reported = true
+		if step != nil {
+			step("slot")
+			step = nil
 		}
 		select {
 		case <-ctx.Done():
@@ -113,12 +112,16 @@ func (a *app) desktopLaunch(spec *box.RunSpec) (func(), error) {
 		return noLease, nil
 	}
 	b := a.desktopBudget()
-	if b == nil {
-		return noLease, nil
-	}
-	release, err := b.start(spec.Ctx)
+	release, err := b.start(spec.Ctx, spec.OnSetupStep)
 	if err != nil {
 		return nil, err
+	}
+	// End queue timing before filesystem recovery or service preparation.
+	if spec.OnSetupStep != nil {
+		spec.OnSetupStep("box")
+	}
+	if b == nil {
+		return noLease, nil
 	}
 	report := spec.OnRuntimeLaunch
 	spec.OnRuntimeLaunch = func() {

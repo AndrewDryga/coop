@@ -185,7 +185,7 @@ func (a *app) upServices(repo string, p *project.Project, serving bool, answers 
 	// order as box.Run. Dependencies and the dev server get their own.
 	launch, cancelLaunch := context.WithCancel(context.Background())
 	defer cancelLaunch()
-	release, err := a.desktopBudget().start(launch)
+	release, err := a.desktopBudget().start(launch, nil)
 	if err != nil {
 		return 1, err
 	}

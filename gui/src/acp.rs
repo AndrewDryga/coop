@@ -409,9 +409,9 @@ struct Startup {
 }
 
 impl Startup {
-    fn new(label: &'static str) -> Self {
+    fn new() -> Self {
         let now = std::time::Instant::now();
-        Self { label, started: now, changed: now, active: true, retry: false }
+        Self { label: "Checking the project", started: now, changed: now, active: true, retry: false }
     }
 }
 
@@ -739,7 +739,7 @@ impl Thread {
             saving: Mutex::new(()),
             saves: std::sync::atomic::AtomicUsize::new(0),
             pending: Mutex::new(None),
-            startup: Mutex::new(Startup::new("Starting the box")),
+            startup: Mutex::new(Startup::new()),
             timings: Mutex::default(),
             sending: AtomicU64::new(0),
             dispatched: AtomicU64::new(kept["dispatched"].as_u64().unwrap_or(0)),
@@ -803,6 +803,17 @@ impl Thread {
         *locked(&t.items) = Arc::new(items);
         *locked(&t.state) = state;
         t
+    }
+
+    #[cfg(feature = "shots")]
+    pub fn show_startup(&self, stalled: bool) {
+        let mut step = locked(&self.startup);
+        let elapsed = std::time::Duration::from_secs(if stalled { 24 } else { 4 });
+        step.changed -= elapsed;
+        step.started = step.changed - std::time::Duration::from_secs(6);
+        step.label = "Starting box helpers";
+        *locked(&self.timings) = vec![("Checking the project", 1.2), ("Checking the box image", 1.7), ("Preparing the box", 3.1)];
+        locked(&self.startup_output).feed("Checking the project\nChecking the box image\nPreparing the box\nStarting box helpers\n");
     }
 
     pub fn bind_decision(&self, key: &str) {
@@ -936,10 +947,8 @@ impl Thread {
         step.label = label;
         step.changed = std::time::Instant::now();
         drop(step);
-        if self.spec.project_agent {
-            locked(&self.startup_output).feed(&format!("{label}\n"));
-            crate::diagnostics::note(&self.spec.dir, previous.label, previous.changed.elapsed().as_secs_f64(), "Step finished");
-        }
+        locked(&self.startup_output).feed(&format!("{label}\n"));
+        crate::diagnostics::note(&self.spec.dir, previous.label, previous.changed.elapsed().as_secs_f64(), "Step finished");
         self.touch();
     }
 
@@ -953,12 +962,12 @@ impl Thread {
         let finished = *step;
         locked(&self.timings).push((finished.label, finished.changed.elapsed().as_secs_f64()));
         drop(step);
-        if self.spec.project_agent {
-            let mut log = locked(&self.startup_output);
-            log.feed(&format!("{detail}\n"));
-            // This tab follows a log. The last line reports the outcome, there is no process exit code.
-            log.exit = Some(0);
-            drop(log);
+        let mut log = locked(&self.startup_output);
+        log.feed(&format!("{detail}\n"));
+        // This tab follows a log. The last line reports the outcome, there is no process exit code.
+        log.exit = Some(0);
+        drop(log);
+        if !self.spec.argv.is_empty() {
             crate::diagnostics::note(&self.spec.dir, finished.label, finished.changed.elapsed().as_secs_f64(), detail);
             crate::diagnostics::note(&self.spec.dir, "Agent startup", finished.started.elapsed().as_secs_f64(), detail);
         }
@@ -1255,18 +1264,19 @@ impl Thread {
 
     fn start(self: &Arc<Self>, state: State) {
         locked(&self.timings).clear();
-        *locked(&self.startup) = Startup::new(if self.spec.project_agent { "Checking the project" } else { "Starting the box" });
-        if self.spec.project_agent {
-            crate::diagnostics::note(&self.spec.dir, "Agent startup", 0.0, "Started");
-        }
+        let step = Startup::new();
+        *locked(&self.startup) = step;
+        crate::diagnostics::note(&self.spec.dir, "Agent startup", 0.0, "Started");
         locked(&self.errs).clear();
-        *locked(&self.startup_output) = live::ConsoleText::default();
+        let mut log = live::ConsoleText::default();
+        log.feed(&format!("{}\n", step.label));
+        *locked(&self.startup_output) = log;
         self.set(state);
         let this = self.clone();
         std::thread::spawn(move || {
             let end = this.run();
             this.finish_startup(if end.is_err() { "Startup failed" } else { "Stopped" });
-            if end.is_err() && this.spec.project_agent {
+            if end.is_err() {
                 crate::diagnostics::note(&this.spec.dir, "ACP connection", this.busy_for(), "Connection failed");
             }
             let mut wire = locked(&this.wire);
@@ -1467,6 +1477,10 @@ impl Thread {
     pub fn cancel_startup(&self) {
         let mut wire = locked(&self.wire);
         if matches!(self.state(), State::Preparing | State::Starting) && locked(&self.startup).active {
+            if self.spec.argv.is_empty() {
+                self.finish_startup("Stopped");
+                return self.close();
+            }
             self.close_wire(&mut wire);
         }
     }
@@ -1495,15 +1509,10 @@ impl Thread {
         let argv = locked(&self.command).clone();
         let program = argv.first().ok_or("This conversation has no agent command")?;
         let mut command = Command::new(live::find(program));
-        command.env("COOP_DESKTOP_STARTUP", "1");
-        // Let the supervisor defer warming until the first message is sent.
-        // Leave the user's COOP_ACP_WARM setting intact.
-        let recovery = if self.spec.project_agent {
-            command.env("COOP_DESKTOP_ACP", "1");
-            crate::acp_host::attach(&mut command).ok()
-        } else {
-            None
-        };
+        // Every desktop conversation defers spare launches until its first prompt.
+        // Only direct ACP consumes the recovery descriptor. Forks recover locally.
+        command.env("COOP_DESKTOP_STARTUP", "1").env("COOP_DESKTOP_ACP", "1");
+        let recovery = if argv.get(1).is_some_and(|a| a == "acp") { crate::acp_host::attach(&mut command).ok() } else { None };
         let mut child = command
             .args(&argv[1..])
             .current_dir(&self.spec.dir)
@@ -1523,9 +1532,7 @@ impl Thread {
             let me = self.clone();
             std::thread::spawn(move || {
                 for line in BufReader::new(err).lines().map_while(Result::ok) {
-                    if me.spec.project_agent
-                        && let Some(step) = line.strip_prefix("coop-desktop-start ")
-                    {
+                    if let Some(step) = line.strip_prefix("coop-desktop-start ") {
                         let label = match step {
                             "slot" => "Waiting for a startup slot",
                             "cleanup" => "Checking for abandoned boxes",
@@ -1540,7 +1547,7 @@ impl Thread {
                         me.startup_step(label, true);
                         continue;
                     }
-                    if me.spec.project_agent && !line.trim().is_empty() {
+                    if !line.trim().is_empty() {
                         let mut log = locked(&me.startup_output);
                         if log.exit.is_none() {
                             log.feed(&line);
@@ -1898,6 +1905,48 @@ impl Thread {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn task_startup_uses_desktop_scheduling_and_reports_the_selected_child() {
+        use std::time::{Duration, Instant};
+        let script = r#"
+            read -r init || exit 1
+            test "$COOP_DESKTOP_ACP" = 1 || exit 2
+            test -n "$COOP_DESKTOP_ACP_RECOVERY_FD" || exit 3
+            echo 'coop-desktop-start slot' >&2
+            echo 'coop-desktop-start box' >&2
+            echo 'coop-desktop-start helpers' >&2
+            read -r unexpected && exit 4
+            exit 0
+        "#;
+        // Exercise the direct ACP command shape, including the recovery handoff.
+        let dir = std::env::temp_dir().join(format!("coop-gui-task-start-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("acp"), script).unwrap();
+        let task = Thread::open(Spec {
+            dir: dir.to_string_lossy().into_owned(),
+            argv: vec!["/bin/sh".into(), "acp".into(), "--label".into(), "Task: test".into()],
+            ..Default::default()
+        });
+        task.prepare();
+        let until = Instant::now() + Duration::from_secs(5);
+        while task.state() == State::Preparing && task.startup_label() != "Starting box helpers" && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let steps: Vec<_> = task.startup_breakdown().into_iter().map(|(label, _)| label).collect();
+        task.cancel_startup();
+        while !task.can_retry_startup() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::fs::remove_file(dir.join("acp")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+        assert_eq!(steps, ["Checking the project", "Waiting for a startup slot", "Preparing the box", "Starting box helpers"]);
+        assert!(task.can_retry_startup());
+        assert!(task.items().is_empty());
+        let log = locked(&task.startup_output);
+        assert!(log.exit.is_some());
+        assert!(log.lines.iter().any(|l| l == "Waiting for a startup slot"));
+    }
 
     #[test]
     fn startup_step_time_resets_and_transport_cannot_overwrite_handshake() {

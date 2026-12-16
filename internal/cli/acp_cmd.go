@@ -531,19 +531,6 @@ func (a *app) cmdACP(args []string) (int, error) {
 		spec.CapturedEgress = capture
 	}
 	acpReportLaunch(&spec)
-	if os.Getenv("COOP_DESKTOP_ACP") == "1" && spec.ActivityRole == forkspace.ExecutionRoleActive {
-		// Keep progress off the ACP wire. Warm children share stderr with the
-		// selected agent and must never overwrite its startup status.
-		spec.OnSetupStep = desktopACPStep
-		spec.OnSetupStep("box")
-		report := spec.OnRuntimeLaunch
-		spec.OnRuntimeLaunch = func() {
-			if report != nil {
-				report()
-			}
-			spec.OnSetupStep("agent")
-		}
-	}
 	code, err := a.runBox(spec)
 	return stoppedQuietly(spec.Ctx, code, err)
 }
@@ -864,7 +851,7 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 		}
 		return child, err
 	})
-	// Super Agent initializes while the user types. Neither that handshake nor
+	// Desktop conversations initialize while the user types. Neither that handshake nor
 	// the editor grace timer should let spare boxes race the first message.
 	hooks := ctrl.Hooks()
 	if desktop != nil {

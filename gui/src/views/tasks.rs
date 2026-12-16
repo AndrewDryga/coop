@@ -651,10 +651,16 @@ fn sections(
                 .child(num(format!("{done} of {total}")).text_size(px(12.)).text_color(theme::body()))
         })
     };
+    let startup = shell.open_thread().map(|th| (th.key(), th.startup_breakdown()));
+    let right = |ix: usize, title: &str, cx: &mut Context<Shell>| match title {
+        "Subtasks" => count(),
+        "Conversation" => startup.as_ref().and_then(|(key, timing)| shell.startup_toggle(*key, timing, Some(ix), cx)),
+        _ => listed(title),
+    };
     let pinned = |ix: usize, at_top: bool, cx: &mut Context<Shell>| {
         let (title, glyph) = titles[ix];
         let talk = title == "Conversation";
-        let right = if title == "Subtasks" { count() } else { listed(title) };
+        let right = right(ix, title, cx);
         section_title(ix, title, glyph, Some(at_top), false, right)
             .on_click(cx.listener(move |this, _, _, cx| this.jump_section(ix, talk && !at_top, cx)))
     };
@@ -679,9 +685,12 @@ fn sections(
                     this.thread_follow.set(dy <= 0.0 && at_end);
                 }))
                 .children(parts.into_iter().enumerate().map(|(ix, (title, glyph, body))| {
-                    let right = if title == "Subtasks" { count() } else { listed(title) };
+                    let right = right(ix, title, cx);
                     div()
                         .child(section_title(ix, title, glyph, None, ix == 0, right))
+                        .when(title == "Conversation", |d| {
+                            d.children(startup.as_ref().and_then(|(key, timing)| shell.startup_rows(*key, timing)))
+                        })
                         .child(div().px(px(20.)).pb(px(if ix == last { 28. } else { 20. })).child(body))
                 }))
                 .when(n == 0, |d| d.child(empty_state("file", "No task.md here", "")))
@@ -6268,8 +6277,8 @@ fn talk_rows(
     talk
 }
 
-fn startup_link(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
-    action(id)
+fn startup_link(id: &'static str, key: usize, label: &'static str) -> gpui::Stateful<Div> {
+    action((id, key))
         .relative()
         .flex_none()
         .text_size(px(12.))
@@ -6633,12 +6642,16 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
     shell.talk_drawn.set(drawn);
     // What the agent is doing now, as one quiet line where its next message will be: a pulse,
     // the words breathing slowly, and how long it has been at it.
-    let startup = thread.spec.project_agent && matches!(&state, State::Starting | State::Preparing);
-    let doing = |color: gpui::Hsla, text: String, mono: bool| {
-        let (secs, total) = if startup { thread.startup_times() } else { (thread.busy_for(), 0.0) };
-        let breath = 0.62 + 0.30 * ((secs * 2.2).sin() as f32 * 0.5 + 0.5);
+    let startup = matches!(&state, State::Starting | State::Preparing);
+    let compact = startup && !thread.spec.project_agent;
+    let (secs, total) = if startup { thread.startup_times() } else { (thread.busy_for(), 0.0) };
+    let timer = || {
         let took =
             if startup { format!("{} this step · {} total", fmt_dur(secs as u64), fmt_dur(total as u64)) } else { fmt_dur(secs as u64) };
+        num(took).flex_none().text_size(px(12.)).text_color(alpha(theme::muted(), 0.7))
+    };
+    let doing = |color: gpui::Hsla, text: String, mono: bool| {
+        let breath = 0.62 + 0.30 * ((secs * 2.2).sin() as f32 * 0.5 + 0.5);
         div()
             .h(px(24.))
             .flex()
@@ -6653,7 +6666,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                     .when(mono, |d| d.font_family(MONO).text_size(px(12.)))
                     .clipped(text),
             )
-            .child(num(took).flex_none().text_size(px(12.)).text_color(alpha(theme::muted(), 0.7)))
+            .when(!compact, |d| d.child(timer()))
     };
     // The steps the agent listed for this answer, ticked as it goes.
     let plan = thread.plan();
@@ -6692,13 +6705,17 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
         }
         out = out.child(steps);
     }
-    if thread.spec.project_agent
-        && thread.can_retry_startup()
+    if thread.can_retry_startup()
         && !thread.delivery_uncertain()
-        && shell.agent_open.as_ref().is_some_and(|p| !shell.queues.waits(&crate::queue::To::Agent(p.clone())))
+        && if thread.spec.project_agent {
+            shell.agent_open.as_ref().is_some_and(|p| !shell.queues.waits(&crate::queue::To::Agent(p.clone())))
+        } else {
+            thread.spec.argv.get(1).is_some_and(|cmd| cmd == "acp")
+                && shell.task.as_ref().is_some_and(|(p, id)| !shell.queues.waits(&crate::queue::To::Task(p.clone(), id.clone())))
+        }
     {
         let agent = thread.clone();
-        out = out.child(div().flex().child(button("retry-agent-startup", "Retry startup", false).on_click(cx.listener(
+        out = out.child(div().flex().child(button(("retry-agent-startup", thread.key()), "Retry startup", false).on_click(cx.listener(
             move |_, _, _, cx| {
                 agent.retry_startup();
                 cx.notify();
@@ -6710,28 +6727,37 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
     }
     match state {
         State::Preparing | State::Starting => {
-            let slow = startup && thread.startup_times().0 >= 20.0;
+            let slow = secs >= 20.0;
             let mut line = doing(if slow { theme::amber() } else { theme::cyan() }, thread.startup_label().into(), false);
             if slow {
                 let agent = thread.clone();
-                line = line.child(startup_link("cancel-stalled-start", "Cancel").on_click(cx.listener(move |_, _, _, cx| {
-                    agent.cancel_startup();
-                    cx.notify();
-                })));
-            }
-            if startup && let Some(p) = w.projects.iter().find(|p| p.path == thread.spec.dir) {
-                if let Some(tab) = shell.box_console(p) {
-                    line = line.child(startup_link("startup-build-log", "Build log").on_click(cx.listener(move |this, _, _, cx| {
-                        this.show_console(tab.clone(), cx);
+                line =
+                    line.child(startup_link("cancel-stalled-start", thread.key(), "Cancel").on_click(cx.listener(move |_, _, _, cx| {
+                        agent.cancel_startup();
+                        cx.notify();
                     })));
+            }
+            if let Some(p) = w.projects.iter().find(|p| p.path == thread.spec.dir) {
+                if let Some(tab) = shell.box_console(p) {
+                    line = line.child(startup_link("startup-build-log", thread.key(), "Build log").on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.show_console(tab.clone(), cx);
+                        },
+                    )));
                 } else if thread.startup_output.lock().is_ok_and(|log| !log.lines.is_empty()) {
                     let (agent, project) = (thread.clone(), p.name.clone());
-                    line = line.child(startup_link("startup-logs", "View logs").on_click(cx.listener(move |this, _, _, cx| {
-                        this.show_startup_log(&agent, &project, cx);
-                    })));
+                    line =
+                        line.child(startup_link("startup-logs", thread.key(), "View logs").on_click(cx.listener(move |this, _, _, cx| {
+                            this.show_startup_log(&agent, &project, cx);
+                        })));
                 }
             }
-            out.child(line)
+            if compact {
+                // Leave the lower right corner clear for the task's conversation arrows.
+                out.child(div().flex().flex_col().child(line).child(div().pl(px(21.)).child(timer())))
+            } else {
+                out.child(line)
+            }
         }
         State::Working if thread.switching() => out.child(doing(theme::cyan(), "Switching agent settings".into(), false)),
         State::Working => match items.last() {

@@ -350,9 +350,13 @@ and open threads before starting ACP so a drawer opened during the read wins.
 Opening Super Agent reuses the session or prepares it on demand. `BeganWriting` does the same after
 an idle shutdown. A paused queue stays paused. `State::Preparing` accepts one submission.
 `send_as` and `opened` use the wire lock so that submission either
-joins startup or goes straight to the waiting session. The desktop marks project sessions
-with `COOP_DESKTOP_ACP=1` so the supervisor waits for the first successful prompt write
-before warming one alternative. The drawer uses the supervisor's confirmed selectors for
+joins startup or goes straight to the waiting session. Task chats prepare on first input.
+Skip a queued task, an existing fork or a different command until Send. Preparing remains
+available for input while the window updates its timers. Startup events redraw without
+rereading the task files. The desktop marks all conversations with `COOP_DESKTOP_ACP=1`
+so the supervisor waits for the first successful prompt write before warming one alternative.
+Only direct ACP processes take the recovery descriptor. The task and drawer share startup
+timings and actions, identified by conversation key. The drawer uses the supervisor's confirmed selectors for
 compatible switches. The main session uses the timeout in Settings, initially 30 idle minutes. Open Startup
 for per-step elapsed time. See `acp-warm-pool-identity` and `acp-target-commit`.
 
@@ -681,6 +685,7 @@ is current only once this process has seen its status from the watch. A runtime 
 can hide services, so leave restart to the user for that session.
 
 ## Changelog
+- 2026-12-16 — Traced the task, fork and Super Agent launch paths and shared their startup feedback.
 - 2026-12-16 — Recorded the fork PR preview and separate screenshot branch.
 - 2026-12-16 — Documented Review's checkout watcher and selection rules.
 - 2026-12-16 — Recorded how persistent service helpers follow project scope.

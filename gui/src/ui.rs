@@ -541,7 +541,7 @@ pub struct Shell {
     pub(crate) update_status: Option<crate::updater::Status>,
     idle_update: settings::Idle,
     pub diagnostic_steps: bool,
-    startup_details: bool,
+    startup_details: Option<usize>,
     session_guard: Option<crate::diagnostics::Session>,
     contexts: HashMap<String, Arc<crate::brief::Cache>>,
     prepared: Option<(String, u64, u64, f64)>,
@@ -1249,6 +1249,7 @@ impl Shell {
         let answer_input = cx.new(|cx| crate::input::TextInput::new("Your answer", cx).area().sends().low());
         let thread_input =
             cx.new(|cx| crate::input::TextInput::new("Ask an agent about this task", cx).area().sends().bare().low().chips());
+        cx.subscribe(&thread_input, |this: &mut Shell, _, _: &crate::input::BeganWriting, cx| this.prepare_task_agent(cx)).detach();
         cx.subscribe(&thread_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.send_thread(cx)).detach();
         cx.subscribe(&thread_input, |this: &mut Shell, _, pasted: &crate::input::Pasted, cx| this.attach_pasted(&pasted.0, 0, cx)).detach();
         let fork_input = cx.new(|cx| crate::input::TextInput::new("Message the fork's agent", cx).area().sends().bare().low().chips());
@@ -1672,7 +1673,7 @@ impl Shell {
             update_status: cx.try_global::<crate::updater::Updater>().map(crate::updater::Updater::status),
             idle_update: settings::Idle::default(),
             diagnostic_steps: false,
-            startup_details: false,
+            startup_details: None,
             session_guard: None,
             contexts: HashMap::new(),
             prepared: None,
@@ -1703,6 +1704,7 @@ impl Shell {
                     .as_ref()
                     .and_then(|p| self.project_threads.get(p))
                     .is_some_and(|t| t.busy() || t.state() == crate::acp::State::Preparing)
+                || self.open_thread().is_some_and(|t| t.state() == crate::acp::State::Preparing)
                 || self.threads.values().chain(self.fork_threads.values()).any(|t| t.busy())
                 || self.console.as_ref().is_some_and(|c| c.text.lock().is_ok_and(|t| t.exit.is_none())));
         (revision, busy)
@@ -3223,9 +3225,14 @@ impl Shell {
         if let Some(tab) = self.consoles.iter().find(|c| Arc::ptr_eq(&c.text, &agent.startup_output)).cloned() {
             return self.show_console(tab, cx);
         }
+        let name = if agent.spec.project_agent {
+            "Super Agent"
+        } else {
+            agent.spec.argv.windows(2).find(|a| a[0] == "--label").map_or("Task", |a| a[1].as_str())
+        };
         let tab = Arc::new(Console {
             label: format!("Startup · {project}"),
-            title: format!("Super Agent · {project}"),
+            title: format!("{name} · {project}"),
             text: agent.startup_output.clone(),
             follows: true,
             asks_nothing: Default::default(),
@@ -4608,7 +4615,30 @@ impl Shell {
         Some(crate::acp::Spec { file: Self::thread_file(&dir, id), dir, argv, brief, project_agent: false })
     }
 
-    /// Brings back a task's conversation from an earlier start of the window.
+    /// Browsing a task starts nothing. On first input open only the direct task
+    /// transport. Handing a conversation to a fork or another agent waits for Send.
+    fn prepare_task_agent(&mut self, cx: &mut Context<Self>) {
+        let Some((project, id)) = self.task.clone() else { return };
+        if self.mode != Mode::Live
+            || self.queues.waits(&crate::queue::To::Task(project.clone(), id.clone()))
+            || self.task_fork(&project, &id).is_some()
+        {
+            return;
+        }
+        self.use_picks_of(0, &project);
+        let Some(spec) = self.thread_spec(&project, &id) else { return };
+        let thread = match self.threads.entry((project, id)) {
+            std::collections::hash_map::Entry::Occupied(e) if e.get().matches_command(&spec) => e.into_mut(),
+            std::collections::hash_map::Entry::Occupied(_) => return,
+            std::collections::hash_map::Entry::Vacant(e) => e.insert(crate::acp::Thread::open(spec)),
+        };
+        if thread.state() == crate::acp::State::Off {
+            thread.prepare();
+            self.thread_follow.set(true);
+            cx.notify();
+        }
+    }
+
     /// The fork that carries a task, and whether its loop runs now.
     fn task_fork(&self, project: &str, id: &str) -> Option<(String, bool)> {
         let shared = self.shared().clone();
@@ -4616,6 +4646,7 @@ impl Shell {
         world.project(project)?.forks.iter().find(|f| f.tasks.iter().any(|t| t.id == id)).map(|f| (f.name.clone(), f.running))
     }
 
+    /// Brings back a task's conversation from an earlier start of the window.
     fn kept_thread(&mut self, project: &str, id: &str) {
         let key = (project.to_string(), id.to_string());
         if self.mode == Mode::Demo {
@@ -5225,7 +5256,10 @@ impl Shell {
             self.thread_seen.set(rev);
             return;
         }
-        if !docs_due(thread.busy(), self.docs_read_at) {
+        // Stage changes redraw the timer, but the agent has not received a turn yet.
+        if matches!(thread.state(), crate::acp::State::Preparing | crate::acp::State::Starting)
+            || !docs_due(thread.busy(), self.docs_read_at)
+        {
             return;
         }
         self.thread_seen.set(rev);
@@ -6284,6 +6318,52 @@ impl Shell {
             }))
     }
 
+    pub fn startup_toggle(&self, key: usize, timing: &[(&str, f64)], section: Option<usize>, cx: &mut Context<Self>) -> Option<Div> {
+        if timing.is_empty() {
+            return None;
+        }
+        let total = timing.iter().map(|(_, t)| t).sum::<f64>();
+        let open = self.startup_details == Some(key);
+        Some(
+            div().child(
+                action(("startup-details", key))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(12.))
+                    .text_color(theme::muted())
+                    .hover(|s| s.text_color(theme::text()))
+                    .child(format!("Startup · {total:.1}s"))
+                    .child(icon(if open { "chevron-up" } else { "chevron-down" }, 12., theme::muted()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.startup_details = (!open).then_some(key);
+                        if !open && let Some(ix) = section {
+                            this.jump_section(ix, false, cx);
+                        }
+                        cx.notify();
+                    })),
+            ),
+        )
+    }
+
+    pub fn startup_rows(&self, key: usize, timing: &[(&'static str, f64)]) -> Option<gpui::Stateful<Div>> {
+        (self.startup_details == Some(key) && !timing.is_empty()).then(|| {
+            div().id(("startup-timings", key)).max_h(px(124.)).overflow_y_scroll().px(px(28.)).pb(px(8.)).children(
+                timing.iter().copied().map(|(name, secs)| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .text_color(theme::muted())
+                        .text_size(px(12.))
+                        .child(div().w(px(210.)).clipped(name))
+                        .child(div().font_family(MONO).child(format!("{secs:.2}s")))
+                }),
+            )
+        })
+    }
+
     fn agent_panel(&self, w: &World, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
         let project = self.agent_open.clone()?;
         let thread = self.project_threads.get(&project)?.clone();
@@ -6346,24 +6426,7 @@ impl Shell {
                                 .child(format!("Super Agent · {project}")),
                         )
                         .child(div().flex_1())
-                        .when(!timing.is_empty(), |d| {
-                            let total = timing.iter().map(|(_, t)| t).sum::<f64>();
-                            d.child(
-                                action("agent-startup-details")
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .text_size(px(12.))
-                                    .text_color(theme::muted())
-                                    .hover(|s| s.text_color(theme::text()))
-                                    .child(format!("Startup · {total:.1}s"))
-                                    .child(icon(if self.startup_details { "chevron-up" } else { "chevron-down" }, 12., theme::muted()))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.startup_details = !this.startup_details;
-                                        cx.notify();
-                                    })),
-                            )
-                        })
+                        .children(self.startup_toggle(thread.key(), &timing, None, cx))
                         .child(self.dock_toggle(cx))
                         .child(
                             action("agent-fold")
@@ -6380,20 +6443,7 @@ impl Shell {
                                 })),
                         ),
                 )
-                .when(self.startup_details && !timing.is_empty(), |d| {
-                    d.child(div().id("agent-startup-timings").max_h(px(100.)).overflow_y_scroll().px(px(28.)).pb(px(8.)).children(
-                        timing.into_iter().map(|(name, secs)| {
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(12.))
-                                .text_color(theme::muted())
-                                .text_size(px(12.))
-                                .child(div().w(px(210.)).clipped(name))
-                                .child(div().font_family(MONO).child(format!("{secs:.2}s")))
-                        }),
-                    ))
-                })
+                .children(self.startup_rows(thread.key(), &timing))
                 .child(
                     div()
                         .flex_1()

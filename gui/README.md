@@ -10,7 +10,10 @@ When Coop restores a project at launch, it starts that project's Super Agent in 
 background. If you left **All projects** selected, Coop skips this step. Opening the
 drawer reuses the session or starts one on demand. If the box idles out while the
 drawer is open, typing starts it again. Drafts stay local until you send them.
-Click **Startup** in the drawer to see the time for each step. After 20 seconds on one
+In a task conversation, typing starts the box for that task. Opening the task alone
+starts nothing. If the task belongs to a fork, sending uses the fork's conversation.
+Click **Startup** beside **Conversation** or in the Super Agent drawer for the time
+spent on each step. **View logs** opens the startup terminal. After 20 seconds on one
 step you can cancel the start. Coop keeps an unsent message with its attachments for editing
 or retry. If delivery was possible but unconfirmed, read the conversation before sending again.
 
@@ -18,14 +21,15 @@ After the first prompt goes out, Coop can warm one other signed-in provider in t
 background. It favors a provider you have used recently. The desktop allows two parked
 boxes across projects and releases spares under memory pressure or after ten idle minutes.
 Use `COOP_ACP_WARM=0` to turn warming off. The active Super Agent stops after 30 idle minutes by default.
-The desktop limits launches to two at once and serializes project builds. Interactive starts
-have priority over spare agents and queued automatic builds.
+The desktop allows three launches at once. Only one can be a background warmup,
+so a task and Super Agent can start together even then. Project builds run one at a time.
+Interactive starts have priority over spare agents and queued automatic builds.
 
 Changing provider, model or effort can reuse the open session's supervisor. A provider
 switch waits for the new session to report its settings before the prompt goes out.
 Account changes, presets, resets and unsupported controls can require a fresh session.
 
-Super Agent shares one background helper across Docker projects to check for
+Super Agent and direct task chats share one background helper across Docker projects to check for
 interrupted runs. It starts on demand and exits with the app. Each project keeps
 its own ACP worker, conversation, permissions and services.
 

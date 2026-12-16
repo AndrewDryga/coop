@@ -1182,8 +1182,15 @@ fn main() {
                                         said.push(Item::You("Again.".into()));
                                         said.push(Item::Agent(after));
                                     }
-                                    let state = match stage { "starting" => State::Starting, "failed" => State::Failed("No provider is signed in".into()), "waiting" => State::Waiting, _ => State::Working };
-                                    let thread = acp::Thread::shown(said, state);
+                                    let state = match stage { "starting" | "stalled" => State::Starting, "failed" => State::Failed("No provider is signed in".into()), "waiting" => State::Waiting, _ => State::Working };
+                                    let mut thread = acp::Thread::shown(said, state);
+                                    if matches!(stage, "starting" | "stalled") {
+                                        let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                                        if let Some(p) = world.project(&key.0) {
+                                            std::sync::Arc::get_mut(&mut thread).unwrap().spec.dir = p.path.clone();
+                                        }
+                                        thread.show_startup(stage == "stalled");
+                                    }
                                     // COOP_GUI_USAGE is "used/size/cost", for a picture of the context meter.
                                     if let Some(u) = std::env::var("COOP_GUI_USAGE").ok().map(|u| u.split('/').filter_map(|n| n.parse::<f64>().ok()).collect::<Vec<f64>>()).filter(|u| u.len() == 3) {
                                         thread.set_usage(u[0] as u64, u[1] as u64, u[2]);
@@ -1668,6 +1675,11 @@ fn main() {
                 let name = std::path::Path::new(&dir).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let _ = window.update(cx, |shell, _, cx| shell.sync_branch_in(dir, name, pull, cx));
                 cx.background_executor().timer(Duration::from_millis(2500)).await;
+                let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+            }
+            // Pinned task titles use the previous frame's measurements. Settle them
+            // before the first scripted pointer event in this invisible window.
+            if std::env::var_os("COOP_GUI_TASKS").is_some() {
                 let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
             }
             // "hover=<x>x<y>" in COOP_GUI_TASKS: the pointer rests there long enough for a tooltip.
