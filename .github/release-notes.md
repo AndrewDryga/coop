@@ -2,16 +2,16 @@
      release skill rewrites this file in each finalize commit, and the release workflow publishes
      its section as is (tools/releasenotes). CHANGELOG.md keeps every change. -->
 
-## 18.1.0
+## 18.2.0
 
-**See what Super Agent is doing during startup.** Open available logs from the timer row. If a step stalls, cancel it from the same row.
+**Get Mac updates from the sidebar.** co:op now checks at launch and every four hours. Choose **Update available** to review a release. In **Settings** (⌘,), you can enable downloads for installation on quit. You can also allow co:op to restart after a minute in the background with no active agents, services or queued work across your projects. Both options are off by default.
 
-**Focus on work you can start.** Scheduled tasks stay visible and join the open count when their start date arrives. Removing a selected worktree takes you back to its parent project. In Review, look for **Uncommitted changes** beside **Open in editor**.
+**Choose how your boxes run.** Pick Docker or Apple Container for the next launch, or keep your existing configuration. Set idle Super Agent boxes to stop after 10, 30, 60 or 120 minutes. The default is still 30 minutes.
 
-**Set up the Mac command line without editing your PATH.** Move co-op.app to Applications and choose **Install Command-Line Tool**. macOS may ask for permission to create the link.
+**Find the installed version and logs.** About shows the app version, build and release notes. Help opens diagnostics and local logs and lets you copy debug information.
 
-**Keep working while Docker starts.** If Docker stalls during startup, co:op can use a running Apple Container. An explicit `COOP_RUNTIME` setting still takes precedence.
+**Upgrading from an earlier version?** Choose **co:op → Check for Updates…** to get this release now. The new schedule takes effect after you upgrade.
 
 **Known issue.** The bundled npm 12.2.3 still uses tar 7.5.22. Avoid extracting untrusted archives with it because of known archive-extraction and memory-exhaustion issues.
 
-[Full changelog](https://github.com/AndrewDryga/coop/compare/v18.0.0...v18.1.0)
+[Full changelog](https://github.com/AndrewDryga/coop/compare/v18.1.0...v18.2.0)
