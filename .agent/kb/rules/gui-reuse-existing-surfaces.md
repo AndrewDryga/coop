@@ -17,6 +17,9 @@ Check the transition into the next row and click through every pinned control.
 Give investigations that need search, sorting and history their own page.
 Start with the selection the reader clicked. Keep a clear route back.
 Use the shared page header for the parent breadcrumb, title and scope.
+Align mixed-size labels to the title's text baseline with `header_text`.
+Center navigation icons in the title row and the branch icon in its own
+row. Check the rendered text and icons at the app's native scale.
 Keep back navigation there. For a live file list, watch the visible checkout
 and show the file count on its entry button. Disable the button when clean
 and keep recovery actions reachable.
@@ -35,6 +38,9 @@ share a launch directory. Count only actual queue time as waiting for a startup 
 Keep preparatory work off the path of the first message.
 
 ## Changelog
+- 2026-12-16 — Checked Review and Network after the owner spotted a low
+  project name, branch and chevron. GPUI's flex baseline aligned boxes
+  with different font metrics. The shared header now measures the fonts.
 - 2026-12-16 — Checked all three transcript callers. Review lacked the timing
   breakdown, and a fork could open its parent's build log.
 - 2026-12-16 — Checked direct task chats, chats handed to forks and Super Agent.

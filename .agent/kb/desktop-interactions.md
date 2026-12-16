@@ -31,6 +31,11 @@ finish the ones others wait on, and the self-test reaches a check later under lo
 reads the world it changed holds the simulation still with `hold` (the `Shared::active` flag, which
 the simulation reads under the world's lock before each step) and builds the data it needs itself.
 
+The shared page header aligns the bottom edges of its text boxes. GPUI's
+macOS line layout uses the magnitude of the font descent, while the raw
+font metric is negative. `header_text` uses the same magnitude to match the
+title baseline across Inter, Inter Display and Menlo. Center the SVGs separately.
+
 GPUI pairs press and release for a focusable Div with a click handler. The
 `action` helper supplies its tab stop and visible focus. A key-down event alone
 misses both that activation and the platform text input path. The answer probe
@@ -725,6 +730,7 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-16 — Measured the shared Review and Network breadcrumb baselines at 2×.
 - 2026-12-16 — Checked repeated hunk discards, selection reconciliation and Undo order.
 - 2026-12-16 — Checked configured model labels in both picker layouts.
 - 2026-12-16 — Checked pinned file headers, hunk navigation and the independent commit model.

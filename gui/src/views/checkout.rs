@@ -65,20 +65,19 @@ pub struct Review {
 }
 
 impl Review {
-    pub fn heading(&self) -> Div {
+    pub fn heading(&self, cx: &gpui::App) -> Div {
         let branch = self.snapshot.branch.strip_prefix("refs/heads/").unwrap_or_default();
         div()
             .ml(px(12.))
             .flex()
-            .items_baseline()
+            .items_end()
             .min_w_0()
             .gap(px(8.))
-            .text_size(px(13.))
             .text_color(theme::muted())
-            .child(div().min_w_0().font_weight(FontWeight::MEDIUM).clipped(self.project.clone()))
+            .child(header_text(div(), theme::SANS, 13., FontWeight::MEDIUM, cx).min_w_0().clipped(self.project.clone()))
             .when(!branch.is_empty(), |d| {
-                d.child(icon("branch", 14., theme::muted()))
-                    .child(div().min_w_0().font_family(MONO).text_size(px(12.)).clipped(branch.to_owned()))
+                d.child(icon("branch", 14., theme::muted()).self_center())
+                    .child(header_text(div(), MONO, 12., FontWeight::NORMAL, cx).min_w_0().clipped(branch.to_owned()))
             })
     }
 

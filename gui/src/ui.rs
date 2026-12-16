@@ -12969,13 +12969,11 @@ impl Shell {
                         )
                     })
                     .child(
-                        div().flex().min_w_0().items_baseline().gap(px(4.))
+                        div().flex().min_w_0().items_end().gap(px(4.))
                             .when(detail.is_some(), |d| {
                                 d.child(
-                                    action("page-root")
+                                    header_text(action("page-root"), SANS, 17., FontWeight::MEDIUM, cx)
                                         .ml(px(8.))
-                                        .text_size(px(17.))
-                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme::muted())
                                         .hover(|s| s.text_color(theme::text()))
                                         .child(self.page.title())
@@ -12987,27 +12985,43 @@ impl Shell {
                                             }
                                         })),
                                 )
-                                .child(icon("right", 16., theme::muted()))
+                                .child(icon("right", 16., theme::muted()).self_center())
                             })
                             .child(
                                 div()
                                     .ml(px(8.))
                                     .font_family(DISPLAY)
-                                    .text_size(px(22.))
-                                    .line_height(px(28.))
+                                    .text_size(px(TITLE_SIZE))
+                                    .line_height(px(TITLE_HEIGHT))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme::text())
                                     .flex_none()
                                     .child(detail.unwrap_or_else(|| self.page.title())),
                             )
-                            .when_some(checkout, |d, review| d.child(review.heading()))
+                            .when_some(checkout, |d, review| d.child(review.heading(cx)))
                             .when(self.mode == Mode::Demo, |d| {
-                                d.child(div().ml(px(8.)).text_size(px(12.)).text_color(theme::amber()).child("Simulated"))
+                                d.child(header_text(div(), SANS, 12., FontWeight::NORMAL, cx).ml(px(8.)).text_color(theme::amber()).child("Simulated"))
                             }),
                     ),
             )
             .when(checkout.is_some(), |d| d.children(self.checkout_undo_button(cx)))
     }
+}
+
+const TITLE_SIZE: f32 = 22.;
+const TITLE_HEIGHT: f32 = 28.;
+
+// GPUI aligns box bottoms. Match the title's space below the baseline,
+// (line height - ascent + |descent|) / 2. On macOS raw descent is negative
+// while the shaped lines GPUI paints use a positive distance.
+pub(crate) fn header_text<T: Styled>(label: T, family: &'static str, size: f32, weight: FontWeight, cx: &App) -> T {
+    let text = cx.text_system();
+    let span = |family: &'static str, size, weight| {
+        let font = text.resolve_font(&gpui::Font { weight, ..gpui::font(family) });
+        text.ascent(font, px(size)) - text.descent(font, px(size)).abs()
+    };
+    let delta = span(family, size, weight) - span(DISPLAY, TITLE_SIZE, FontWeight::SEMIBOLD);
+    label.font_family(family).text_size(px(size)).font_weight(weight).line_height(px(TITLE_HEIGHT) + delta)
 }
 
 impl Render for Shell {
