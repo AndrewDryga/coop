@@ -578,7 +578,7 @@ pub struct ForkReview {
 /// line it does not know is kept and shown as written.
 pub fn parse_review(text: &str) -> ForkReview {
     let split = text.find("\ndiff --git ").map(|i| i + 1).unwrap_or(text.len());
-    let mut r = ForkReview { diff: parse_diff(&text[split..], 6000), ..Default::default() };
+    let mut r = ForkReview { diff: parse_review_diff(&text[split..]), ..Default::default() };
     let mut section = "";
     for line in text[..split].lines() {
         let t = line.trim();
@@ -1660,6 +1660,7 @@ pub struct DiffRow {
 pub struct Diff {
     /// Shared with the list that draws them.
     pub rows: Arc<Vec<DiffRow>>,
+    pub spans: Arc<Vec<FileSpan>>,
     pub files: u32,
     pub added: u32,
     pub removed: u32,
@@ -1668,23 +1669,33 @@ pub struct Diff {
 /// Reads the unified diff `git show` prints. Past `max_rows` it stops and says
 /// so, because a generated file can run to a million lines.
 pub fn parse_diff(text: &str, max_rows: usize) -> Diff {
-    parse_patch(text, max_rows, false)
+    parse_patch(text, Some(max_rows), false)
+}
+
+/// A generated file can exhaust its own preview, never the next file's.
+pub fn parse_review_diff(text: &str) -> Diff {
+    parse_patch(text, None, false)
 }
 
 /// Local previews already name the file in the pane header. Retain the
 /// staging boundaries and metadata that might be the only change.
 pub fn parse_checkout_diff(text: &str) -> Diff {
-    parse_patch(text, 12000, true)
+    parse_patch(text, Some(FILE_PREVIEW_ROWS), true)
 }
 
-fn parse_patch(text: &str, max_rows: usize, local: bool) -> Diff {
+const FILE_PREVIEW_ROWS: usize = 12_000;
+
+fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
     let mut d = Diff::default();
+    let mut tails = BTreeMap::<usize, DefaultHasher>::new();
     let mut rows: Vec<DiffRow> = Vec::new();
     let (mut old, mut new) = (0u32, 0u32);
     let mut file_row: Option<usize> = None;
     let mut in_hunk = false;
     for line in text.lines() {
-        if rows.len() >= max_rows {
+        if max_rows.is_some_and(|limit| rows.len() >= limit) {
             rows.push(DiffRow {
                 kind: RowKind::Note,
                 text: if local { "Preview truncated" } else { "The rest of this diff is not shown. git show prints all of it." }.into(),
@@ -1693,6 +1704,25 @@ fn parse_patch(text: &str, max_rows: usize, local: bool) -> Diff {
                 counts: (0, 0),
             });
             break;
+        }
+        if max_rows.is_none()
+            && let Some(i) = file_row
+            && rows.len() > i + FILE_PREVIEW_ROWS
+            && !line.starts_with("diff --git ")
+        {
+            if rows.len() == i + FILE_PREVIEW_ROWS + 1 {
+                rows.push(DiffRow { kind: RowKind::Note, text: "File preview truncated".into(), old: None, new: None, counts: (0, 0) });
+            }
+            line.hash(tails.entry(i).or_default());
+            // Keep the file and review totals accurate even past the preview.
+            if line.starts_with('+') {
+                d.added += 1;
+                rows[i].counts.0 += 1;
+            } else if line.starts_with('-') {
+                d.removed += 1;
+                rows[i].counts.1 += 1;
+            }
+            continue;
         }
         if local
             && (matches!(line, "Staged" | "Working tree" | "New file" | "Preview truncated")
@@ -1755,6 +1785,16 @@ fn parse_patch(text: &str, max_rows: usize, local: bool) -> Diff {
     }
     if local {
         rows.retain(|r| r.kind != RowKind::File);
+    } else if max_rows.is_none() {
+        let mut spans = file_spans(&rows);
+        // An edit beyond the preview must also clear a previous Viewed mark.
+        for span in &mut spans {
+            if let Some(tail) = tails.get_mut(&span.row) {
+                span.sum.hash(tail);
+                span.sum = tail.finish();
+            }
+        }
+        d.spans = Arc::new(spans);
     }
     d.rows = Arc::new(rows);
     d
@@ -3697,7 +3737,7 @@ pub fn parse_review_json(text: &str) -> ForkReview {
         r.notes.push(format!("Reported cost: ${cost:.2}"));
     }
     r.checks = Some(checks);
-    r.diff = parse_diff(&s(&v, "diff"), 6000);
+    r.diff = parse_review_diff(v["diff"].as_str().unwrap_or_default());
     r
 }
 

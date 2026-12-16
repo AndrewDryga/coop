@@ -1,5 +1,5 @@
 //! A single virtual list for the whole checkout or for a focused file.
-//! One placeholder per unread diff keeps opening a large checkout cheap.
+//! Compute every file height before publishing a snapshot, then draw visible lines only.
 use super::super::review::{self, FILE_GAP, FILE_ROW, ROW};
 use super::*;
 use gpui::{AnyElement, ListAlignment, ListOffset, ListState, list};
@@ -44,7 +44,7 @@ fn hunk_anchors(diff: &mut Diff) -> Option<Vec<Hunk>> {
 }
 
 impl Preview {
-    fn new(file: &Change, result: anyhow::Result<String>) -> Arc<Self> {
+    pub fn new(file: &Change, result: anyhow::Result<String>) -> Arc<Self> {
         let failed = result.is_err() && file.selectable();
         let text = result.unwrap_or_else(|e| format!("{e:#}"));
         let mut diff = parse_checkout_diff(text.strip_prefix("Working tree\n").unwrap_or(&text));
@@ -55,8 +55,11 @@ impl Preview {
     }
 }
 
-#[derive(Default)]
-struct Slot {
+const CACHE_ROWS: usize = 100_000;
+const CACHE_BYTES: usize = 24 << 20;
+
+#[derive(Clone)]
+pub(super) struct Slot {
     preview: Option<Arc<Preview>>,
     rows: usize,
     folded: bool,
@@ -64,8 +67,76 @@ struct Slot {
 }
 
 impl Slot {
+    pub fn new(preview: Arc<Preview>) -> Self {
+        let rows = preview.diff.rows.len();
+        let can_jump = preview.digest.is_some() && !preview.hunks.is_empty();
+        Self { preview: Some(preview), rows, can_jump, folded: false }
+    }
+
     fn height(&self) -> usize {
         if self.folded { 0 } else { self.rows.max(1) }
+    }
+}
+
+// A watch delivers a complete set of row counts in one update. Reuse
+// unchanged files across filesystem events, including measurements for
+// files whose text was evicted. Badge-only watches never read patches.
+#[derive(Default)]
+pub(super) struct Previews {
+    snapshot: Arc<Snapshot>,
+    slots: Vec<Slot>,
+}
+
+impl Previews {
+    pub fn read(&mut self, dir: &str, snapshot: Arc<Snapshot>, cancelled: impl Fn() -> bool) -> Option<Vec<Slot>> {
+        if cancelled() {
+            return None;
+        }
+        if self.snapshot == snapshot && !self.slots.iter().any(|slot| slot.preview.as_ref().is_some_and(|p| p.failed)) {
+            return Some(self.slots.clone());
+        }
+        let mut kept = HashMap::new();
+        if self.snapshot.same_base(&snapshot) {
+            for (f, slot) in self.snapshot.files.iter().zip(self.slots.drain(..)) {
+                if !slot.preview.as_ref().is_some_and(|p| p.failed) {
+                    kept.insert(&f.path, (f, slot));
+                }
+            }
+        }
+        let mut slots = Vec::with_capacity(snapshot.files.len());
+        let (mut rows, mut bytes) = (0, 0);
+        for chunk in snapshot.files.chunks(64) {
+            if cancelled() {
+                return None;
+            }
+            let missing: Vec<_> = chunk.iter().filter(|f| kept.get(&f.path).is_none_or(|(old, _)| old != f)).collect();
+            let mut patches = if missing.is_empty() { HashMap::new() } else { checkout::previews(dir, &missing).unwrap_or_default() };
+            for file in chunk {
+                let mut slot = match kept.remove(&file.path) {
+                    Some((old, slot)) if old == file => slot,
+                    _ => {
+                        if cancelled() {
+                            return None;
+                        }
+                        let text = patches.remove(&file.path).map_or_else(|| checkout::preview(dir, file), Ok);
+                        Slot::new(Preview::new(file, text))
+                    }
+                };
+                if let Some(p) = &slot.preview {
+                    if !p.failed && (rows >= CACHE_ROWS || bytes >= CACHE_BYTES) {
+                        slot.preview = None;
+                    } else {
+                        rows += slot.rows;
+                        bytes += p.bytes;
+                    }
+                }
+                slots.push(slot);
+            }
+        }
+        drop(kept);
+        self.snapshot = snapshot;
+        self.slots = slots;
+        Some(self.slots.clone())
     }
 }
 
@@ -96,7 +167,7 @@ impl Default for Feed {
 impl Feed {
     // Remap by path after an edit. A slot and its hunk offsets belong to the
     // exact index and working copy from which the preview was read.
-    pub fn refresh(&mut self, before: &Snapshot, after: &Snapshot) {
+    pub fn refresh(&mut self, before: &Snapshot, after: &Snapshot, mut slots: Vec<Slot>) {
         self.restore = self.locate(self.state.logical_scroll_top().item_ix).and_then(|(i, row)| {
             let path = &before.files.get(i)?.path;
             after.files.iter().position(|f| &f.path == path).map(|j| (j, row)).or_else(|| {
@@ -104,28 +175,24 @@ impl Feed {
                 Some((i.min(after.files.len().checked_sub(1)?), 0))
             })
         });
-        let same_base = before.same_base(after);
-        let mut kept: HashMap<_, _> = before.files.iter().zip(std::mem::take(&mut self.slots)).map(|(f, s)| (&f.path, (f, s))).collect();
-        self.slots = after
-            .files
-            .iter()
-            .map(|f| {
-                kept.remove(&f.path).filter(|(old, _)| same_base && *old == f).map(|(_, s)| s).unwrap_or_else(|| Slot {
-                    can_jump: f.selectable() && matches!(f.status.as_str(), " M" | "M " | "MM"),
-                    ..Default::default()
-                })
-            })
-            .collect();
+        let mut previous: HashMap<_, _> = before.files.iter().zip(self.slots.drain(..)).map(|(f, s)| (&f.path, (f, s))).collect();
+        if before.same_base(after) {
+            for (f, slot) in after.files.iter().zip(&mut slots) {
+                if let Some((_, prior)) = previous.remove(&f.path).filter(|(old, _)| *old == f) {
+                    slot.folded = prior.folded;
+                    if prior.preview.as_ref().is_some_and(|p| !p.failed) && prior.rows == slot.rows {
+                        *slot = prior;
+                    }
+                }
+            }
+        }
+        self.slots = slots;
         self.loading.clear();
         self.jump.set(None);
     }
 
-    pub fn retry(&mut self) {
-        for slot in &mut self.slots {
-            if slot.preview.as_ref().is_some_and(|p| p.failed) {
-                slot.preview = None;
-            }
-        }
+    pub fn failed(&self) -> bool {
+        self.slots.iter().any(|s| s.preview.as_ref().is_some_and(|p| p.failed))
     }
 
     fn offsets(&mut self) -> usize {
@@ -157,16 +224,11 @@ impl Feed {
         self.files = files;
         self.jump.set(None);
         let len = self.offsets();
-        self.state.reset(len);
+        review::reset_diff(&self.state, len, self.headers.len());
         if refresh
             && let Some((i, local)) = old
             && let Ok(p) = self.files.binary_search(&i)
         {
-            // A changed file starts as one placeholder. Finish restoring the
-            // position once the new rows arrive, unless the user moved on.
-            if local > self.slots[i].height() && self.slots[i].preview.is_none() && !self.slots[i].folded {
-                self.restore = old;
-            }
             self.state
                 .scroll_to(ListOffset { item_ix: self.headers[p] + local.min(self.slots[i].height()), offset_in_item: top.offset_in_item });
         }
@@ -174,10 +236,20 @@ impl Feed {
 
     fn resize(&mut self, i: usize, old: usize) {
         let Ok(p) = self.files.binary_search(&i) else { return };
-        let start = self.headers[p] + 1;
         let height = self.slots[i].height();
-        self.offsets();
-        self.state.splice(start..start + old, height);
+        if old == height {
+            return;
+        }
+        let header = self.headers[p];
+        let mut top = self.state.logical_scroll_top();
+        if top.item_ix > header + old {
+            top.item_ix = top.item_ix - old + height;
+        } else if top.item_ix > header + height {
+            top = ListOffset { item_ix: header, offset_in_item: px(0.) };
+        }
+        let len = self.offsets();
+        review::reset_diff(&self.state, len, self.headers.len());
+        self.state.scroll_to(top);
     }
 
     pub fn expand(&mut self, i: usize) {
@@ -206,27 +278,12 @@ impl Feed {
 
     fn ready(&mut self, i: usize, preview: Arc<Preview>) {
         self.loading.remove(&i);
-        let top = self.state.logical_scroll_top();
         let slot = &mut self.slots[i];
         let old = slot.height();
         slot.rows = preview.diff.rows.len();
         slot.can_jump = preview.digest.is_some() && !preview.hunks.is_empty();
         slot.preview = Some(preview);
         self.resize(i, old);
-        if let Some((at, local)) = self.restore
-            && at == i
-        {
-            self.restore = None;
-            if self.jump.get().is_none()
-                && let Ok(p) = self.files.binary_search(&i)
-                && top.item_ix == self.headers[p] + old
-            {
-                self.state.scroll_to(ListOffset {
-                    item_ix: self.headers[p] + local.min(self.slots[i].height()),
-                    offset_in_item: top.offset_in_item,
-                });
-            }
-        }
         if let Some((at, n)) = self.jump.get()
             && at == i
         {
@@ -245,7 +302,7 @@ impl Feed {
             for j in [Some(i + distance), i.checked_sub(distance).filter(|_| distance > 0)].into_iter().flatten() {
                 let Some(s) = self.slots.get_mut(j) else { continue };
                 let Some(p) = &s.preview else { continue };
-                if distance > 8 && (rows >= 100_000 || bytes >= 24 << 20) {
+                if !p.failed && distance > 8 && (rows >= CACHE_ROWS || bytes >= CACHE_BYTES) {
                     s.preview = None;
                 } else {
                     rows += s.rows;
@@ -306,12 +363,8 @@ impl Shell {
         let snapshot = r.snapshot.clone();
         let file = snapshot.files[i].clone();
         let dir = r.dir.clone();
-        let sample = r.demo_hunks.get(&file.path).map(|hunks| format!("Working tree\ndiff --git a/demo b/demo\n{}", hunks.concat()));
         cx.spawn(async move |this, cx| {
-            let preview = cx
-                .background_executor()
-                .spawn(async move { Preview::new(&file, sample.map_or_else(|| checkout::preview(&dir, &file), Ok)) })
-                .await;
+            let preview = cx.background_executor().spawn(async move { Preview::new(&file, checkout::preview(&dir, &file)) }).await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(r) = this.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, &snapshot)) {
                     r.feed.ready(i, preview);
@@ -438,22 +491,56 @@ mod tests {
         assert!(malformed.hunks.is_empty());
     }
 
+    fn slots(files: &Snapshot) -> Vec<Slot> {
+        files.files.iter().map(|f| Slot::new(preview(f))).collect()
+    }
+
     #[test]
-    fn checkout_feed_splices_folds_and_navigates_only_selectable_hunks() {
+    fn checkout_preloads_offscreen_files_and_retries_failed_reads() {
+        let files = Arc::new(checkout::simulated(&(0..130).map(|i| format!("file-{i}")).collect::<Vec<_>>()));
+        let mut cache = Previews::default();
+        // No repository here. Every missing file must still get a readable
+        // error and a measured row, including the last file of the last batch.
+        let first = cache.read("", files.clone(), || false).unwrap();
+        assert_eq!(first.len(), files.files.len());
+        assert!(first.iter().all(|s| s.height() > 0 && s.preview.as_ref().unwrap().failed));
+        let last = first.last().unwrap().preview.as_ref().unwrap();
+        let next = cache.read("", files.clone(), || false).unwrap();
+        assert!(!Arc::ptr_eq(last, next.last().unwrap().preview.as_ref().unwrap()));
+        assert!(cache.read("", files, || true).is_none());
+    }
+
+    #[test]
+    fn checkout_feed_measures_all_files_before_scroll_and_keeps_heights_after_eviction() {
+        let files = checkout::simulated(&(0..500).map(|i| format!("src/{i}")).collect::<Vec<_>>());
+        let mut feed = Feed::default();
+        let mut measured = slots(&files);
+        measured[490].preview = None;
+        feed.refresh(&Snapshot::default(), &files, measured);
+        feed.display((0..500).collect(), true);
+        assert_eq!(feed.headers[499], 499 * 4);
+        let height = feed.state.max_offset_for_scrollbar().y;
+        let expected = 500. * (FILE_ROW + 2. * ROW) + 499. * FILE_GAP;
+        assert!((f32::from(height) - expected).abs() < 1.);
+        feed.ready(490, preview(&files.files[490]));
+        assert_eq!(feed.state.max_offset_for_scrollbar().y, height);
+        feed.show_file(499);
+        assert_eq!(feed.locate(feed.state.logical_scroll_top().item_ix), Some((499, 0)));
+    }
+
+    #[test]
+    fn checkout_feed_folds_and_navigates_only_selectable_hunks() {
         let mut files = checkout::simulated(&["a".into(), "b".into(), "c".into(), "d".into()]);
         files.files[1].status = "??".to_owned();
         let mut feed = Feed::default();
-        feed.refresh(&Snapshot::default(), &files);
+        let mut measured = slots(&files);
+        measured[2] = Slot::new(Preview::new(&files.files[2], Ok("Working tree\nBinary files a and b differ".into())));
+        feed.refresh(&Snapshot::default(), &files, measured);
         feed.display(vec![0, 1, 2, 3], true);
-        assert_eq!(feed.headers.as_slice(), [0, 3, 6, 9]);
-        feed.ready(0, preview(&files.files[0]));
-        feed.ready(3, preview(&files.files[3]));
-        assert_eq!(feed.headers.as_slice(), [0, 4, 7, 10]);
-        assert_eq!(feed.neighbor(0, 0, false), Some((2, 0)));
-        feed.jump((2, 0));
-        feed.ready(2, Preview::new(&files.files[2], Ok("Working tree\nBinary files a and b differ".into())));
+        assert_eq!(feed.headers.as_slice(), [0, 4, 9, 12]);
         assert_eq!(feed.neighbor(0, 0, false), Some((3, 0)));
         assert_eq!(feed.neighbor(3, 0, true), Some((0, usize::MAX)));
+        feed.jump((3, 0));
         feed.fold(0);
         assert_eq!(feed.neighbor(3, 0, true), None);
         feed.display(vec![3], false);
@@ -469,15 +556,14 @@ mod tests {
         let mut after = checkout::simulated(&["a".into(), "b".into(), "c".into()]);
         after.files[1].set_demo_content("changed");
         let mut feed = Feed::default();
-        feed.refresh(&Snapshot::default(), &before);
+        feed.refresh(&Snapshot::default(), &before, slots(&before));
         feed.display(vec![0, 1, 2], true);
-        feed.ready(1, preview(&before.files[1]));
         feed.state.scroll_to(ListOffset { item_ix: feed.headers[1] + 2, offset_in_item: px(0.) });
-        feed.refresh(&before, &after);
+        feed.refresh(&before, &after, slots(&after));
         feed.display(vec![0, 1, 2], true);
-        feed.ready(1, preview(&after.files[1]));
         assert_eq!(feed.state.logical_scroll_top().item_ix, feed.headers[1] + 2);
-        feed.refresh(&after, &checkout::simulated(&["a".into(), "c".into()]));
+        let removed = checkout::simulated(&["a".into(), "c".into()]);
+        feed.refresh(&after, &removed, slots(&removed));
         feed.display(vec![0, 1], true);
         assert_eq!(feed.state.logical_scroll_top().item_ix, feed.headers[1]);
     }
@@ -488,14 +574,14 @@ mod tests {
         let mut after = checkout::simulated(&["a".into(), "b".into(), "c".into()]);
         after.files[2].status = " D".into();
         let mut feed = Feed::default();
-        feed.refresh(&Snapshot::default(), &before);
+        feed.refresh(&Snapshot::default(), &before, slots(&before));
         feed.display(vec![0, 1], true);
         let b = preview(&before.files[0]);
         let c = preview(&before.files[1]);
         feed.ready(0, b.clone());
         feed.ready(1, c.clone());
         feed.show_file(1);
-        feed.refresh(&before, &after);
+        feed.refresh(&before, &after, slots(&after));
         assert_eq!(feed.restore, Some((2, 0)));
         feed.display(vec![0, 1, 2], true);
         assert!(feed.valid(1, &b));

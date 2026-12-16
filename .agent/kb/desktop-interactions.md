@@ -121,9 +121,12 @@ writer rechecks loop status, branch, index and selection, and builds a commit fr
 HEAD in a private index. A discard moves files aside before restoring them and
 reports the recovery directory if it stops partway through.
 
-The checkout and fork diff share pinned file headings. The checkout keeps
-its own ListState with placeholders for unread files. Splice preview rows into
-the list on the foreground thread. A missing focus means all matching files.
+Checkout and Review share pinned file headings and initial height hints.
+GPUI clears hints on first layout and resize. Restore them after placing
+the visible headings, since converting measurements to hints clears their bounds.
+The open checkout watcher reads patches in batches and publishes every row
+count together. Evicting text keeps its row count. The closed view reads
+only the file list. A missing focus means all matching files.
 A filename changes focus, a checkbox changes selection. Refresh slots by
 path and exact snapshot contents to keep hunk actions bound to their file.
 
@@ -734,6 +737,8 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+
+- 2026-12-16 — Traced both diff scrollbars and documented how to keep the full list reachable from the first frame.
 - 2026-12-16 — Checked the navigation label and the first changed row of staged and working hunks.
 - 2026-12-16 — Measured the shared Review and Network breadcrumb baselines at 2×.
 - 2026-12-16 — Checked repeated hunk discards, selection reconciliation and Undo order.

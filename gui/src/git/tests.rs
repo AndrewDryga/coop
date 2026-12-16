@@ -861,6 +861,11 @@ fn local_changes_are_literal_selected_and_checked_again_before_writing() {
     let edit = index(&data, "edit");
     let patch = checkout::preview(dir, &data.files[edit]).unwrap();
     assert!(patch.contains("+stage") && patch.contains("+working"));
+    let batch = checkout::previews(dir, &data.files.iter().rev().collect::<Vec<_>>()).unwrap();
+    assert_eq!(batch.len(), 4);
+    for file in data.files.iter().filter(|f| f.status != "??") {
+        assert_eq!(batch[&file.path], checkout::preview(dir, file).unwrap());
+    }
     checkout::apply_selection(dir, &data, &[edit, index(&data, "delete")], Some("chosen")).unwrap();
     assert_eq!(s.ok(&repo, &["show", "HEAD:edit"]), "working");
     assert_eq!(s.ok(&repo, &["show", "HEAD:keep"]), "base");
@@ -947,6 +952,32 @@ fn checkout_watch_tracks_edits_and_the_linked_index() {
     changed();
     assert!(checkout::list(dir).unwrap().is_empty());
     assert!(checkout::list(primary.to_str().unwrap()).unwrap().is_empty());
+}
+
+#[test]
+fn checkout_batch_maps_literal_paths_and_skips_stale_files() {
+    let s = Scratch::new("checkout-batch");
+    s.ok(&s.dir, &["init", "-q", "work"]);
+    let work = s.dir.join("work");
+    let dir = work.to_str().unwrap();
+    let names = ["colon : and space", ":(glob)*", "日本語", "binary", "stale"];
+    for name in names {
+        std::fs::write(work.join(name), "base\n").unwrap();
+    }
+    s.ok(&work, &["add", "."]);
+    s.ok(&work, &["commit", "-qm", "base"]);
+    for name in names {
+        std::fs::write(work.join(name), format!("{name}\ndiff --git a/other b/other\n")).unwrap();
+    }
+    std::fs::write(work.join("binary"), b"\0data").unwrap();
+    let data = checkout::inspect(dir).unwrap();
+    std::fs::write(work.join("stale"), "changed again").unwrap();
+    let batch = checkout::previews(dir, &data.files.iter().rev().collect::<Vec<_>>()).unwrap();
+    assert_eq!(batch.len(), 4);
+    assert!(!batch.contains_key("stale"));
+    for file in data.files.iter().filter(|f| f.path != "stale") {
+        assert_eq!(batch[&file.path], checkout::preview(dir, file).unwrap());
+    }
 }
 
 #[test]

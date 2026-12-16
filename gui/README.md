@@ -454,7 +454,10 @@ current checkout and is disabled when it's clean. If a merge stops for tracked
 edits, **Review changes** opens the same view. The list and diff follow edits
 and staging automatically.
 
-**All files** opens a scrolling diff. Click a file header to fold it or a
+**All files** opens a scrolling diff. Both Review and Uncommitted changes
+load all files automatically, so you can scroll straight to the last one.
+Coop marks oversized previews and continues with the next file.
+Click a file header to fold it or a
 filename in the sidebar to focus on that file. Click **All files** above the
 filter to return. Your selection stays checked across views.
 

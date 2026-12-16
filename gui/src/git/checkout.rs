@@ -243,6 +243,70 @@ pub fn inspect(dir: &str) -> Result<Snapshot> {
     Ok(Snapshot { branch, head, staged, files, stats })
 }
 
+const PATCH_ARGS: &[&str] = &["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"];
+
+fn read_patch(dir: &str, args: &[&str], limit: usize) -> Result<Vec<u8>> {
+    let mut child =
+        reader(dir, args)?.env("GIT_LITERAL_PATHSPECS", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let mut bytes = Vec::new();
+    let read = child.stdout.take().unwrap().take(limit as u64 + 1).read_to_end(&mut bytes);
+    let status = child.wait()?;
+    read?;
+    ensure!(status.success() || bytes.len() > limit, "Git could not read this diff.");
+    Ok(bytes)
+}
+
+fn append_section(text: &mut String, title: &str, bytes: &[u8]) {
+    text.push_str(title);
+    text.push('\n');
+    text.push_str(&String::from_utf8_lossy(&bytes[..bytes.len().min(PREVIEW)]));
+    if bytes.len() > PREVIEW {
+        text.push_str("\nPreview truncated\n");
+    }
+}
+
+// Read the two layers in batches. --raw -z identifies each patch by its
+// literal path, even for names that Git quotes in a diff header. If the
+// checkout moves or a batch is too large, fall back to the per-file reader.
+pub fn previews(dir: &str, files: &[&Change]) -> Result<HashMap<String, String>> {
+    let root = File::open(dir)?;
+    let mut patches = HashMap::new();
+    for file in files {
+        if file.selectable() && file.status != "??" && fingerprint(&root, &file.path, &file.status).ok() == file.fingerprint {
+            patches.insert(file.path.clone(), String::new());
+        }
+    }
+    for (index, title) in ["Staged", "Working tree"].iter().enumerate() {
+        let mut args = PATCH_ARGS.to_vec();
+        args.extend(["--raw", "-z", "--patch"]);
+        if index == 0 {
+            args.push("--cached");
+        }
+        args.push("--");
+        let start = args.len();
+        args.extend(files.iter().filter(|f| f.status.as_bytes()[index] != b' ' && patches.contains_key(&f.path)).map(|f| f.path.as_str()));
+        if args.len() == start {
+            continue;
+        }
+        const LIMIT: usize = 8 << 20;
+        let bytes = read_patch(dir, &args, LIMIT)?;
+        ensure!(bytes.len() <= LIMIT, "Large batch");
+        let (raw, patch) = bytes.split_at(bytes.windows(2).position(|pair| pair == b"\0\0").context(STALE)? + 2);
+        let mut names = raw.split(|&b| b == 0).skip(1).step_by(2);
+        let mut rest = patch;
+        let mut expected: HashSet<_> = args[start..].iter().copied().collect();
+        while !rest.is_empty() {
+            let path = std::str::from_utf8(names.next().context(STALE)?)?;
+            ensure!(expected.remove(path) && rest.starts_with(b"diff --git "), "{STALE}");
+            let end = rest.windows(12).position(|w| w == b"\ndiff --git ").map_or(rest.len(), |n| n + 1);
+            append_section(patches.get_mut(path).context(STALE)?, title, &rest[..end]);
+            rest = &rest[end..];
+        }
+        ensure!(expected.is_empty() && names.next() == Some(&b""[..]), "{STALE}");
+    }
+    Ok(patches)
+}
+
 pub fn preview(dir: &str, file: &Change) -> Result<String> {
     let root = File::open(dir)?;
     ensure!(file.selectable(), "Read only. This file is large, conflicted, or not a regular file.");
@@ -268,27 +332,12 @@ pub fn preview(dir: &str, file: &Change) -> Result<String> {
         if file.status.as_bytes()[index] == b' ' {
             continue;
         }
-        let mut args = vec!["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"];
+        let mut args = PATCH_ARGS.to_vec();
         if index == 0 {
             args.push("--cached");
         }
         args.extend(["--", &file.path]);
-        let mut child = reader(dir, &args)?
-            .env("GIT_LITERAL_PATHSPECS", "1")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let mut bytes = Vec::new();
-        child.stdout.take().unwrap().take(PREVIEW as u64 + 1).read_to_end(&mut bytes)?;
-        let status = child.wait()?;
-        ensure!(status.success() || bytes.len() > PREVIEW, "Git could not read this diff.");
-        text.push_str(title);
-        text.push('\n');
-        text.push_str(&String::from_utf8_lossy(&bytes[..bytes.len().min(PREVIEW)]));
-        if bytes.len() > PREVIEW {
-            text.push_str("\nPreview truncated\n");
-        }
+        append_section(&mut text, title, &read_patch(dir, &args, PREVIEW)?);
     }
     Ok(text)
 }

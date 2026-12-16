@@ -965,8 +965,6 @@ pub struct Shell {
     /// Files marked as viewed: the project and path, and the sum of the
     /// file's diff then. A file whose diff changed since is not viewed.
     pub viewed: HashMap<u64, u64>,
-    /// The files of the diff that was drawn last, kept while that diff is open.
-    diff_files: RefCell<(usize, Arc<Vec<FileSpan>>)>,
     /// What a review says about the whole change, sent with the comments on lines.
     pub review_note: gpui::Entity<crate::input::TextInput>,
     /// What the person wants an automatic review of a fork to look at, if anything.
@@ -1479,7 +1477,6 @@ impl Shell {
             selecting: None,
             folded: HashMap::new(),
             viewed: if mode == Mode::Live { read_viewed() } else { HashMap::new() },
-            diff_files: RefCell::new((0, Arc::new(Vec::new()))),
             review_note,
             scrolls: RefCell::new(HashMap::new()),
             activity: views::activity::Activity::new(cx),
@@ -8178,7 +8175,7 @@ impl Shell {
         self.confirm_discard = false;
         self.confirm_push = None;
         if self.mode == Mode::Demo {
-            self.diff = Some(Arc::new(parse_diff(&demo::diff_for(project, sha), 6000)));
+            self.diff = Some(Arc::new(parse_review_diff(&demo::diff_for(project, sha))));
             let body = {
                 let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
                 world.commit(project, sha).map_or_else(String::new, |c| demo::body_for(&c.subject))
@@ -8190,8 +8187,13 @@ impl Shell {
         let Some(dir) = self.project_path(project) else { return cx.notify() };
         let sha = sha.to_string();
         cx.spawn(async move |this, cx| {
-            let (body, text) = cx.background_executor().spawn(async move { live::commit_show(&dir, &sha) }).await;
-            let diff = Arc::new(parse_diff(&text, 6000));
+            let (body, diff) = cx
+                .background_executor()
+                .spawn(async move {
+                    let (body, text) = live::commit_show(&dir, &sha);
+                    (body, Arc::new(parse_review_diff(&text)))
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 // A slow answer for a commit you have already left is dropped.
                 if this.landing.as_ref() == Some(&want) {
@@ -8462,16 +8464,19 @@ impl Shell {
         }
     }
 
-    /// The rows of the diff that is open, whichever kind of work it belongs to.
-    pub fn open_rows(&self) -> Option<Arc<Vec<DiffRow>>> {
+    fn open_diff(&self) -> Option<&Diff> {
         match self.landing.as_ref()? {
-            Landing::Commit { .. } => self.diff.as_ref().map(|d| d.rows.clone()),
+            Landing::Commit { .. } => self.diff.as_deref(),
             Landing::Fork { .. } => match (&self.round, self.round_on) {
-                (Some((diff, _)), true) => Some(diff.rows.clone()),
-                _ => self.review.as_ref().map(|r| r.diff.rows.clone()),
+                (Some((diff, _)), true) => Some(diff),
+                _ => self.review.as_ref().map(|r| &r.diff),
             },
             Landing::Branch { .. } => None,
         }
+    }
+
+    pub fn open_rows(&self) -> Option<Arc<Vec<DiffRow>>> {
+        self.open_diff().map(|d| d.rows.clone())
     }
 
     /// The comments on what is open, sent or not.
@@ -8530,16 +8535,16 @@ impl Shell {
     /// one in view.
     pub fn line_cursor(&self) -> Option<usize> {
         let lines = self.diff_lines.borrow();
-        self.line_at.get().filter(|at| lines.contains(at)).or_else(|| {
+        self.line_at.get().filter(|at| lines.binary_search(at).is_ok()).or_else(|| {
             let top = self.diff_top.get().unwrap_or(0);
-            lines.iter().copied().find(|row| *row >= top).or(lines.first().copied())
+            lines.get(lines.partition_point(|row| *row < top)).or_else(|| lines.first()).copied()
         })
     }
 
     /// Up and Down in the focused diff.
     pub fn step_line(&mut self, by: isize, cx: &mut Context<Self>) {
-        let lines = self.diff_lines.borrow().clone();
-        let Some(at) = self.line_cursor().and_then(|row| lines.iter().position(|r| *r == row)) else { return };
+        let lines = self.diff_lines.borrow();
+        let Some(at) = self.line_cursor().and_then(|row| lines.binary_search(&row).ok()) else { return };
         // The first press shows where the keyboard is; the next ones move.
         let to = if self.line_at.get().is_none() { at } else { (at as isize + by).clamp(0, lines.len() as isize - 1) as usize };
         self.line_at.set(Some(lines[to]));
@@ -8564,13 +8569,7 @@ impl Shell {
 
     /// The files of the open diff.
     pub fn open_files(&self) -> Arc<Vec<FileSpan>> {
-        let Some(rows) = self.open_rows() else { return Arc::new(Vec::new()) };
-        let at = Arc::as_ptr(&rows) as usize;
-        let mut kept = self.diff_files.borrow_mut();
-        if kept.0 != at {
-            *kept = (at, Arc::new(file_spans(&rows)));
-        }
-        kept.1.clone()
+        self.open_diff().map(|d| d.spans.clone()).unwrap_or_default()
     }
 
     fn open_project(&self) -> &str {
@@ -9480,30 +9479,31 @@ impl Shell {
         let Some(dir) = self.project_path(project) else { return cx.notify() };
         let name = name.to_string();
         cx.spawn(async move |this, cx| {
-            let text = cx
+            let review = cx
                 .background_executor()
                 .spawn(async move {
-                    std::process::Command::new(live::find("coop"))
+                    let text = std::process::Command::new(live::find("coop"))
                         .args(["fork", "review", &name, "--json"])
                         .current_dir(dir)
                         .env("PATH", live::child_path())
                         .env("NO_COLOR", "1")
                         .stdin(std::process::Stdio::null())
-                        .output()
+                        .output();
+                    Arc::new(match text {
+                        Ok(out) if out.status.success() => parse_review_json(&String::from_utf8_lossy(&out.stdout)),
+                        Ok(out) if let Some(review) = conflict_review_json(&String::from_utf8_lossy(&out.stdout)) => review,
+                        // coop says why on stderr, after its ✗ mark.
+                        Ok(out) => ForkReview {
+                            failed: plain_line(
+                                &command_failure(&out.stdout, &out.stderr)
+                                    .unwrap_or_else(|| "coop fork review failed and printed nothing".into()),
+                            ),
+                            ..Default::default()
+                        },
+                        Err(err) => ForkReview { failed: format!("Could not run coop: {err}"), ..Default::default() },
+                    })
                 })
                 .await;
-            let review = Arc::new(match text {
-                Ok(out) if out.status.success() => parse_review_json(&String::from_utf8_lossy(&out.stdout)),
-                Ok(out) if let Some(review) = conflict_review_json(&String::from_utf8_lossy(&out.stdout)) => review,
-                // coop says why on stderr, after its ✗ mark.
-                Ok(out) => ForkReview {
-                    failed: plain_line(
-                        &command_failure(&out.stdout, &out.stderr).unwrap_or_else(|| "coop fork review failed and printed nothing".into()),
-                    ),
-                    ..Default::default()
-                },
-                Err(err) => ForkReview { failed: format!("Could not run coop: {err}"), ..Default::default() },
-            });
             let _ = this.update(cx, |this, cx| {
                 if this.review_request == request && this.landing.as_ref() == Some(&want) {
                     if review.failed.is_empty() {
@@ -9542,12 +9542,15 @@ impl Shell {
         let (Some(dir), want) = (self.project_path(&project), Landing::Fork { project, name: name.clone() }) else { return };
         let had = self.round.is_some();
         cx.spawn(async move |this, cx| {
-            let diff = cx.background_executor().spawn(async move { live::round_diff(&dir, &since, &name) }).await;
+            let diff = cx
+                .background_executor()
+                .spawn(async move { live::round_diff(&dir, &since, &name).map(|text| (Arc::new(parse_review_diff(&text)), newer)) })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if this.review_request != request || this.landing.as_ref() != Some(&want) || this.review_rounds.get(&key) != Some(&sha) {
                     return;
                 }
-                this.round = diff.map(|text| (Arc::new(parse_diff(&text, 6000)), newer));
+                this.round = diff;
                 // A round that just appeared is what the fork opens on; a choice made since stays.
                 if !had {
                     this.round_on = this.round.is_some();

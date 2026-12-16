@@ -456,7 +456,7 @@ fn diff_items(
 }
 
 /// The diff as the list lays it out, kept between frames: the window draws many times a
-/// second, and a diff has up to 6000 rows. It holds the rows and the comments it was made
+/// second, and a diff can span thousands of rows. It holds the rows and the comments it was made
 /// from. A change to the comments replaces their shared list, so a new pointer means new
 /// comments, and holding the old list keeps its address from being reused.
 pub struct DiffLayout {
@@ -824,6 +824,18 @@ fn field_row(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
+// GPUI otherwise counts unmeasured rows as zero pixels. Include each file's
+// heading and separator in the estimate without laying out offscreen code.
+fn row_height(count: usize, files: usize) -> gpui::Pixels {
+    let gaps = files.saturating_sub(1);
+    let extra = files as f32 * (FILE_ROW - ROW) + gaps as f32 * (FILE_GAP - ROW);
+    px(ROW + extra / count.max(1) as f32)
+}
+
+pub(super) fn reset_diff(state: &gpui::ListState, count: usize, files: usize) {
+    state.reset_with_uniform_height(count, row_height(count, files));
+}
+
 // Reserve the header rows in the list and draw their controls once, after
 // GPUI measures the visible items and clamps the scroll offset.
 pub(super) fn pinned_files(
@@ -832,6 +844,7 @@ pub(super) fn pinned_files(
     render: impl Fn(&Shell, usize, &mut Context<Shell>) -> AnyElement + 'static,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    let previous_width = header_state.viewport_bounds().size.width;
     gpui::canvas(
         cx.processor(move |this: &mut Shell, bounds: gpui::Bounds<gpui::Pixels>, window, cx| {
             let top = header_state.logical_scroll_top().item_ix;
@@ -859,6 +872,12 @@ pub(super) fn pinned_files(
                     cx,
                 );
                 visible.push(header);
+            }
+            // First layout and width changes clear all height hints in GPUI.
+            // Restore them after reading the visible header bounds.
+            if header_state.viewport_bounds().size.width != previous_width {
+                let height = row_height(header_state.item_count(), headers.len());
+                header_state.clone().with_uniform_item_height(height);
             }
             visible
         }),
@@ -913,14 +932,14 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
     let state = shell.diff_rows.clone();
     if shell.diff_shape.replace(shape) != shape {
         shell.line_at.set(None);
-        state.reset(items.len());
+        reset_diff(&state, items.len(), headers.len());
         shell.diff_anchor.set(None);
         shell.thread_at.set(0);
     } else if shell.diff_folds.replace(folds) != folds {
         // Keep the same row at the top when it is still there.
         let top = state.logical_scroll_top();
         let was = shell.diff_top.get();
-        state.reset(items.len());
+        reset_diff(&state, items.len(), headers.len());
         let at = was.and_then(|row| items.iter().position(|item| matches!(item, Item::Row(r) if *r == row)));
         state.scroll_to(match at {
             Some(item_ix) => ListOffset { item_ix, offset_in_item: top.offset_in_item },
@@ -4631,7 +4650,42 @@ mod shipped_tests {
 mod layout_tests {
     use super::*;
 
-    /// A diff at the window's cap: 6000 rows over 300 files of a header, a hunk and 18 lines.
+    #[test]
+    fn review_diff_reaches_later_files_without_scrolling() {
+        let mut patch = String::new();
+        for i in 0..400 {
+            patch.push_str(&format!("diff --git a/{i} b/{i}\n@@ -0,0 +1,20 @@\n"));
+            patch.push_str(&"+line\n".repeat(20));
+        }
+        let review = parse_review_json(&serde_json::json!({"diff":patch}).to_string());
+        let files = &review.diff.spans;
+        assert_eq!(files.len(), 400);
+        assert_eq!(files.last().unwrap().path, "399");
+        assert_eq!(review.diff.added, 8000);
+        let layout = DiffLayout::new(&review.diff.rows, None, 1, None, files, |_| false);
+        let state = gpui::ListState::new(0, gpui::ListAlignment::Top, px(480.));
+        reset_diff(&state, layout.items.len(), layout.headers.len());
+        let total = 400. * (FILE_ROW + 21. * ROW) + 399. * FILE_GAP;
+        assert!((f32::from(state.max_offset_for_scrollbar().y) - total).abs() < 1.);
+    }
+
+    #[test]
+    fn review_diff_limits_generated_files_individually() {
+        let large = "+row\n".repeat(20_000);
+        let patch = format!("diff --git a/gen b/gen\n@@ -0,0 +1,20000 @@\n{large}diff --git a/end b/end\n@@ -1 +1 @@\n-old\n+new\n");
+        let diff = parse_review_diff(&patch);
+        let spans = &diff.spans;
+        assert_eq!(spans.len(), 2);
+        assert_eq!(diff.rows[spans[1].row - 1].text, "File preview truncated");
+        assert_eq!(diff.rows[0].counts, (20_000, 0));
+        assert_eq!(diff.rows.last().unwrap().text, "new");
+        assert_eq!((diff.added, diff.removed), (20_001, 1));
+        let changed = parse_review_diff(&patch.replace("+row\ndiff --git", "+edited\ndiff --git"));
+        assert_ne!(spans[0].sum, changed.spans[0].sum);
+        assert_eq!(spans[1].sum, changed.spans[1].sum);
+    }
+
+    /// 6000 rows over 300 files of a header, a hunk and 18 lines.
     pub(super) fn big_diff() -> Arc<Vec<DiffRow>> {
         let row = |kind, text: String, new| DiffRow { kind, text, old: None, new, counts: (0, 0) };
         let mut rows = Vec::new();

@@ -2,9 +2,9 @@
 name: every-list-stays-reachable
 description: every list in the desktop app and the CLI reaches every item, and its work grows with what is shown, not with project size
 scope: architecture
-sources: [gui/src/ui.rs, gui/src/views/tasks.rs, gui/src/views/activity.rs, gui/src/views/setup.rs, internal/tasks/cmd.go]
+sources: [gui/src/ui.rs, gui/src/views/tasks.rs, gui/src/views/activity.rs, gui/src/views/setup.rs, gui/src/views/review.rs, gui/src/views/checkout/feed.rs, gui/src/model.rs, internal/tasks/cmd.go]
 check: none
-updated: 2026-12-14
+updated: 2026-12-16
 ---
 
 # Every list stays reachable and fast as projects grow
@@ -22,6 +22,11 @@ through items and not degrade with bigger projects."
   screen, not with the number of tasks, commits, projects or log lines. Cache what a frame would
   rebuild, read files off the UI thread, and read only the part a list shows.
 
+For a review, the scrollbar tells the reader how much work remains. Load every
+file's diff automatically in the background and reserve the full row count
+before scrolling. Keep drawing virtualized. A large file can have a clearly
+marked preview limit, but it must leave every later file reachable.
+
 Reuse what exists instead of inventing a new control:
 
 - `Shell::rows_shown(key, page, available)` in `gui/src/ui.rs` pages a long list as it scrolls.
@@ -36,6 +41,9 @@ silent cut; each fix task names the count its list must show.
 
 ## Changelog
 
+- 2026-12-16: Checked commits, forks, review rounds and Uncommitted changes.
+  Fixed zero-height unseen rows in both diff lists, the global Review cutoff
+  and local previews that grew the list on scroll. Setup has a separate preview.
 - 2026-12-14: written from the owner's standard. Sibling sweep: the 2026-12-14 scale survey filed
   the fixes as separate tasks (projects past 40, Activity's oldest 40 log entries, the bottom tab
   bar, long diff lines and file lists in Review, agent conversations, Timeline, Network runs,

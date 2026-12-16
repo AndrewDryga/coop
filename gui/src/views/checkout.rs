@@ -160,17 +160,25 @@ impl Shell {
             // the entire lifetime on the worker, including on navigation.
             let _reader = cx.background_executor().spawn(async move {
                 let mut first = true;
+                let mut previews = feed::Previews::default();
                 loop {
                     let (tx, events) = async_channel::bounded(1);
                     let watcher = checkout::watch(&path, tx);
                     loop {
                         // Subscribe before reading. An edit during a read queues
                         // one more pass, even for a burst of writes and renames.
-                        let result = if open { checkout::inspect(&path) } else { checkout::list(&path).map(Snapshot::listing) };
+                        let result =
+                            if open { checkout::inspect(&path) } else { checkout::list(&path).map(Snapshot::listing) }.map(Arc::new);
+                        let slots = if open && let Ok(data) = &result {
+                            let Some(slots) = previews.read(&path, data.clone(), || updates.is_closed()) else { return };
+                            slots
+                        } else {
+                            Vec::new()
+                        };
                         let retry = watcher.is_err() || result.is_err();
                         let undo = first.then(|| checkout::undo::latest(&path));
                         first = false;
-                        if updates.send((result, undo)).await.is_err() {
+                        if updates.send((result, slots, undo)).await.is_err() {
                             return;
                         }
                         if retry {
@@ -188,7 +196,7 @@ impl Shell {
                     }
                 }
             });
-            while let Ok((result, undo)) = results.recv().await {
+            while let Ok((result, slots, undo)) = results.recv().await {
                 if this
                     .update(cx, |shell, cx| {
                         if let Some(watch) = &mut shell.checkout_watch
@@ -198,7 +206,7 @@ impl Shell {
                             if let Some(undo) = undo {
                                 watch.undo = undo;
                             }
-                            shell.update_checkout(result, cx);
+                            shell.update_checkout(result, slots, cx);
                         }
                     })
                     .is_err()
@@ -210,7 +218,7 @@ impl Shell {
         self.checkout_watch = Some(Watch { project: project.clone(), dir: dir.clone(), open, count, undo: None, _task: task });
     }
 
-    fn update_checkout(&mut self, result: anyhow::Result<Snapshot>, cx: &mut Context<Self>) {
+    fn update_checkout(&mut self, result: anyhow::Result<Arc<Snapshot>>, slots: Vec<feed::Slot>, cx: &mut Context<Self>) {
         let Some(watch) = &mut self.checkout_watch else { return };
         watch.count = Some(result.as_ref().map(|data| data.files.len()).map_err(|_| ()));
         if let Ok(data) = &result {
@@ -225,7 +233,7 @@ impl Shell {
         }
         cx.notify();
         let Some(r) = self.checkout.as_mut() else { return };
-        if (self.run_menu == Some(selection::MENU) && !result.as_ref().is_ok_and(|data| r.snapshot.as_ref() == data))
+        if (self.run_menu == Some(selection::MENU) && !result.as_ref().is_ok_and(|data| &r.snapshot == data))
             || (self.run_menu == Some(composer::MENU) && !result.as_ref().is_ok_and(|data| !data.files.is_empty()))
         {
             self.run_menu = None;
@@ -233,11 +241,7 @@ impl Shell {
         r.loading = false;
         r.read_error = None;
         let data = match result {
-            Ok(data) if *r.snapshot == data => {
-                // A file can change and change back while its diff is being read.
-                r.feed.retry();
-                return;
-            }
+            Ok(data) if r.snapshot == data && !r.feed.failed() => return,
             Ok(data) => data,
             Err(e) => {
                 r.reset_confirmation();
@@ -247,19 +251,19 @@ impl Shell {
                 return;
             }
         };
-        self.reconcile_checkout(data, cx);
+        self.reconcile_checkout(data, slots, cx);
     }
 
-    fn reconcile_checkout(&mut self, data: Snapshot, cx: &mut Context<Self>) {
+    fn reconcile_checkout(&mut self, data: Arc<Snapshot>, slots: Vec<feed::Slot>, cx: &mut Context<Self>) {
         let Some(r) = &mut self.checkout else { return };
         let previous = r.checked.len();
         let current = reconcile(&r.snapshot, &data, &mut r.checked, r.current);
         if previous != r.checked.len() {
             r.selection_changed(cx);
         }
-        r.feed.refresh(&r.snapshot, &data);
+        r.feed.refresh(&r.snapshot, &data, slots);
         r.reset_confirmation();
-        r.snapshot = Arc::new(data);
+        r.snapshot = data;
         r.current = current;
         self.follow_checkout_filter(true, cx);
     }
@@ -344,6 +348,7 @@ impl Shell {
             let Some(op) = self.check_runs.get(&(true, project.clone(), name.clone())) else { return };
             let Ok(paths) = op.state.lock().map(|state| state.checkout.clone()) else { return };
             let mut snapshot = checkout::simulated(&paths);
+            let mut slots = Vec::new();
             for file in &mut snapshot.files {
                 let hunks = r.demo_hunks.entry(file.path.clone()).or_insert_with(|| match file.path.as_str() {
                     "src/quota.rs" => vec![
@@ -354,10 +359,12 @@ impl Shell {
                     _ => vec!["@@ -1 +1 @@\n-  port: 3000\n+  port: 3001\n"],
                 });
                 file.set_demo_content(&hunks.concat());
+                let patch = format!("Working tree\ndiff --git a/demo b/demo\n{}", hunks.concat());
+                slots.push(feed::Slot::new(feed::Preview::new(file, Ok(patch))));
                 let n = hunks.len() as u32;
                 snapshot.stats.insert(file.path.clone(), (n, n));
             }
-            self.reconcile_checkout(snapshot, cx);
+            self.reconcile_checkout(Arc::new(snapshot), slots, cx);
             return;
         }
         r.current = None;
