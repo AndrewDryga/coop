@@ -460,7 +460,9 @@ filter to return. Your selection stays checked across views.
 
 Use **Select file**, a checkbox, Command-click or Control-click to toggle whole
 files. Shift-click adds a range of visible files. In a modified text file, click
-a hunk header to select just that block. The arrows jump between hunks. A dash
+**Add** on the first changed line of a hunk to include that block in the commit.
+Click **Added** to leave it out again. Hover to see the Git range.
+The arrows jump between hunks. A dash
 in a file checkbox indicates a hunk selection. You can combine files and hunks
 in the same commit. New, deleted, binary and truncated files need whole-file
 selection. If staged and working edits overlap, select both hunks together.

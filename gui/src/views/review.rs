@@ -275,7 +275,15 @@ pub(super) const FILE_GAP: f32 = 14.0;
 
 /// One line of a diff. `marked` is a line a comment is being made on. `wrap` lets a long
 /// line take more rows, each as tall as a short line, so every character can be read.
-pub(super) fn diff_row(ix: usize, rows: &[DiffRow], marked: bool, cursor: bool, wrap: bool, cx: Option<&mut Context<Shell>>) -> AnyElement {
+pub(super) fn diff_row(
+    ix: usize,
+    rows: &[DiffRow],
+    marked: bool,
+    cursor: bool,
+    wrap: bool,
+    cx: Option<&mut Context<Shell>>,
+    tools: Option<AnyElement>,
+) -> AnyElement {
     let row = &rows[ix];
     let line_no = |n: Option<u32>| {
         div()
@@ -307,6 +315,10 @@ pub(super) fn diff_row(ix: usize, rows: &[DiffRow], marked: bool, cursor: bool, 
                 .group("line")
                 .relative()
                 .bg(if marked { alpha(theme::amber(), 0.16) } else { bg })
+                .when(local && matches!(kind, RowKind::Add | RowKind::Del), |d| {
+                    let tint = if kind == RowKind::Add { theme::success() } else { theme::danger() };
+                    d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(alpha(tint, 0.65)))
+                })
                 .when_some(cx, |d, cx| {
                     d.cursor_pointer()
                         // A press starts a comment on this line. Dragging to another
@@ -377,6 +389,9 @@ pub(super) fn diff_row(ix: usize, rows: &[DiffRow], marked: bool, cursor: bool, 
                         .child(sign),
                 )
                 .child(div().when(wrap || local, |d| d.flex_1().min_w_0()).text_color(color).clipped_when(local, row.text.clone()))
+                // Keep the floating controls inside the tint. The label gets
+                // the remaining width, so clipped code still has its tooltip.
+                .children(tools)
                 .into_any_element()
         }
     }
@@ -973,7 +988,7 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
                     Some(Item::Row(row)) => {
                         let cursor = this.diff_focus.is_focused(window) && this.line_cursor() == Some(*row);
                         let marked = this.marked_rows().is_some_and(|(first, last)| first <= *row && *row <= last);
-                        diff_row(*row, &rows, marked, cursor, this.wrap_diff, Some(cx))
+                        diff_row(*row, &rows, marked, cursor, this.wrap_diff, Some(cx), None)
                     }
                     Some(Item::Note(c)) => note_row(this, *c, &comments[*c], cx),
                     Some(Item::Field) => field_row(this, cx),

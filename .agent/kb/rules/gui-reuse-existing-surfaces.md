@@ -17,9 +17,11 @@ Check the transition into the next row and click through every pinned control.
 Give investigations that need search, sorting and history their own page.
 Start with the selection the reader clicked. Keep a clear route back.
 Use the shared page header for the parent breadcrumb, title and scope.
-Align mixed-size labels to the title's text baseline with `header_text`.
-Center navigation icons in the title row and the branch icon in its own
-row. Check the rendered text and icons at the app's native scale.
+Center the parent breadcrumb between its navigation icons. Use `header_text`
+for project and branch labels that share the title's baseline. Center the
+branch icon with those labels. Check the rendered header at native scale.
+Keep hunk actions over the first changed line. Give long code its usual
+hover preview and keep the original range available on the selection control.
 Keep back navigation there. For a live file list, watch the visible checkout
 and show the file count on its entry button. Disable the button when clean
 and keep recovery actions reachable.
@@ -38,6 +40,9 @@ share a launch directory. Count only actual queue time as waiting for a startup 
 Keep preparatory work off the path of the first message.
 
 ## Changelog
+- 2026-12-16 — The parent page looked low beside the arrows. Checked Review
+  and Network. The checkout diff also had a separate control row for every
+  hunk. Checked both diff renderers and kept the toolbar local to the checkout.
 - 2026-12-16 — Checked Review and Network after the owner spotted a low
   project name, branch and chevron. GPUI's flex baseline aligned boxes
   with different font metrics. The shared header now measures the fonts.

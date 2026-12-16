@@ -12972,8 +12972,15 @@ impl Shell {
                         div().flex().min_w_0().items_end().gap(px(4.))
                             .when(detail.is_some(), |d| {
                                 d.child(
-                                    header_text(action("page-root"), SANS, 17., FontWeight::MEDIUM, cx)
+                                    action("page-root")
+                                        .self_center()
+                                        // Center Inter's 17px capitals between the two chevrons.
+                                        .relative()
+                                        .top(px(0.5))
                                         .ml(px(8.))
+                                        .text_size(px(17.))
+                                        .line_height(px(TITLE_HEIGHT))
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme::muted())
                                         .hover(|s| s.text_color(theme::text()))
                                         .child(self.page.title())

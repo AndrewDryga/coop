@@ -34,7 +34,8 @@ the simulation reads under the world's lock before each step) and builds the dat
 The shared page header aligns the bottom edges of its text boxes. GPUI's
 macOS line layout uses the magnitude of the font descent, while the raw
 font metric is negative. `header_text` uses the same magnitude to match the
-title baseline across Inter, Inter Display and Menlo. Center the SVGs separately.
+title baseline across Inter, Inter Display and Menlo. The parent page name
+is a navigation control and centers with the arrows.
 
 GPUI pairs press and release for a focusable Div with a click handler. The
 `action` helper supplies its tab stop and visible focus. A key-down event alone
@@ -126,7 +127,10 @@ the list on the foreground thread. A missing focus means all matching files.
 A filename changes focus, a checkbox changes selection. Refresh slots by
 path and exact snapshot contents to keep hunk actions bound to their file.
 
-Hunk IDs are relative to an exact preview digest. Staged edits in reverse
+Hunk IDs are relative to an exact preview digest. Compute the digest before
+removing selectable hunk headers for display. Anchor one toolbar per Git
+header to the first changed line, even if more edits follow within the hunk.
+Staged edits in reverse
 and working edits forward share the index as their base. Check both round trips
 before combining changes. Preserve the unselected edits and reject overlaps.
 For partial discard, Undo checks both the remaining file and its index entry.
@@ -730,6 +734,7 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-16 — Checked the navigation label and the first changed row of staged and working hunks.
 - 2026-12-16 — Measured the shared Review and Network breadcrumb baselines at 2×.
 - 2026-12-16 — Checked repeated hunk discards, selection reconciliation and Undo order.
 - 2026-12-16 — Checked configured model labels in both picker layouts.

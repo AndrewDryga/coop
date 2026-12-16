@@ -7,21 +7,51 @@ use std::{cell::Cell, collections::HashSet, rc::Rc};
 
 pub(super) struct Preview {
     pub diff: Diff,
-    pub headers: Vec<usize>,
+    pub hunks: Vec<Hunk>,
     pub digest: Option<[u8; 32]>,
     failed: bool,
     bytes: usize,
+}
+
+pub(super) struct Hunk {
+    row: usize,
+    pub range: String,
+}
+
+// Keep the ordinal of every Git header across both staging sections. One
+// hunk may include leading context and several runs of changed lines.
+fn hunk_anchors(diff: &mut Diff) -> Option<Vec<Hunk>> {
+    use crate::model::RowKind;
+    let mut hunks = Vec::new();
+    let mut header = None;
+    for (i, row) in diff.rows.iter().enumerate() {
+        match row.kind {
+            RowKind::Hunk if header.is_some() => return None,
+            RowKind::Hunk => header = Some(&row.text),
+            RowKind::Add | RowKind::Del => {
+                if let Some(range) = header.take() {
+                    hunks.push(Hunk { row: i - hunks.len() - 1, range: range.clone() });
+                }
+            }
+            _ => {}
+        }
+    }
+    if header.is_some() || hunks.is_empty() {
+        return None;
+    }
+    Arc::make_mut(&mut diff.rows).retain(|r| r.kind != RowKind::Hunk);
+    Some(hunks)
 }
 
 impl Preview {
     fn new(file: &Change, result: anyhow::Result<String>) -> Arc<Self> {
         let failed = result.is_err() && file.selectable();
         let text = result.unwrap_or_else(|e| format!("{e:#}"));
-        let diff = parse_checkout_diff(text.strip_prefix("Working tree\n").unwrap_or(&text));
+        let mut diff = parse_checkout_diff(text.strip_prefix("Working tree\n").unwrap_or(&text));
         let digest =
             if failed || diff.rows.last().is_some_and(|r| r.text == "Preview truncated") { None } else { hunks::digest(file, &text) };
-        let headers = selection::hunk_rows(&diff);
-        Arc::new(Self { diff, headers, digest, failed, bytes: text.len() })
+        let hunks = digest.and_then(|_| hunk_anchors(&mut diff)).unwrap_or_default();
+        Arc::new(Self { diff, hunks, digest, failed, bytes: text.len() })
     }
 }
 
@@ -180,7 +210,7 @@ impl Feed {
         let slot = &mut self.slots[i];
         let old = slot.height();
         slot.rows = preview.diff.rows.len();
-        slot.can_jump = preview.digest.is_some() && !preview.headers.is_empty();
+        slot.can_jump = preview.digest.is_some() && !preview.hunks.is_empty();
         slot.preview = Some(preview);
         self.resize(i, old);
         if let Some((at, local)) = self.restore
@@ -230,8 +260,8 @@ impl Feed {
         let mut row = self.headers[p];
         let mut offset = 0.;
         if let Some(preview) = &self.slots[i].preview {
-            if let Some(&h) = preview.headers.get(n.min(preview.headers.len().saturating_sub(1))) {
-                row += 1 + h;
+            if let Some(h) = preview.hunks.get(n.min(preview.hunks.len().saturating_sub(1))) {
+                row += 1 + h.row;
                 offset = -FILE_ROW;
             }
         } else {
@@ -241,7 +271,7 @@ impl Feed {
     }
 
     pub fn neighbor(&self, i: usize, n: usize, back: bool) -> Option<(usize, usize)> {
-        let count = self.slots[i].preview.as_ref()?.headers.len();
+        let count = self.slots[i].preview.as_ref()?.hunks.len();
         if back && n > 0 {
             return Some((i, n - 1));
         }
@@ -363,13 +393,8 @@ fn line(shell: &mut Shell, row: usize, cx: &mut Context<Shell>) -> AnyElement {
     if n >= preview.diff.rows.len() {
         return div().h(px(ROW)).px(px(14.)).text_color(theme::muted()).child("No text changes").into_any_element();
     }
-    let content = if let Ok(k) = preview.headers.binary_search(&n)
-        && let Some(header) = selection::hunk(shell, i, preview, k, cx)
-    {
-        header
-    } else {
-        review::diff_row(n, &preview.diff.rows, false, false, false, None)
-    };
+    let controls = preview.hunks.binary_search_by_key(&n, |h| h.row).ok().and_then(|k| selection::hunk(shell, i, preview, k, cx));
+    let content = review::diff_row(n, &preview.diff.rows, false, false, false, None, controls);
     div().id(("checkout-row", row)).child(content).into_any_element()
 }
 
@@ -397,6 +422,23 @@ mod tests {
     }
 
     #[test]
+    fn checkout_tools_anchor_to_the_first_change_and_keep_git_order() {
+        let files = checkout::simulated(&["x".into()]);
+        let text = "Staged\ndiff --git a/x b/x\n@@ -1,4 +1,4 @@ fn one\n first\n-old\n+new\n context\n-x\n+y\n\
+                    Working tree\ndiff --git a/x b/x\n@@ -9,1 +9,2 @@ fn two\n more\n+last\n@@ -21 +22,0 @@\n-gone\n";
+        let p = Preview::new(&files.files[0], Ok(text.into()));
+        assert_eq!(p.digest, hunks::digest(&files.files[0], text));
+        let anchors: Vec<_> = p.hunks.iter().map(|h| (h.row, p.diff.rows[h.row].text.as_str())).collect();
+        assert_eq!(anchors, [(2, "old"), (9, "last"), (10, "gone")]);
+        assert!(p.hunks[1].range.ends_with("fn two"));
+        assert_eq!(p.diff.rows[7].text, "Working tree");
+        let truncated = Preview::new(&files.files[0], Ok(format!("{text}Preview truncated")));
+        assert!(truncated.hunks.is_empty());
+        let malformed = Preview::new(&files.files[0], Ok(text.replace(" first\n", " first\n@@ -2 +2 @@\n")));
+        assert!(malformed.hunks.is_empty());
+    }
+
+    #[test]
     fn checkout_feed_splices_folds_and_navigates_only_selectable_hunks() {
         let mut files = checkout::simulated(&["a".into(), "b".into(), "c".into(), "d".into()]);
         files.files[1].status = "??".to_owned();
@@ -406,7 +448,7 @@ mod tests {
         assert_eq!(feed.headers.as_slice(), [0, 3, 6, 9]);
         feed.ready(0, preview(&files.files[0]));
         feed.ready(3, preview(&files.files[3]));
-        assert_eq!(feed.headers.as_slice(), [0, 5, 8, 11]);
+        assert_eq!(feed.headers.as_slice(), [0, 4, 7, 10]);
         assert_eq!(feed.neighbor(0, 0, false), Some((2, 0)));
         feed.jump((2, 0));
         feed.ready(2, Preview::new(&files.files[2], Ok("Working tree\nBinary files a and b differ".into())));
@@ -418,7 +460,7 @@ mod tests {
         assert_eq!(feed.locate(1), Some((3, 1)));
         feed.display(vec![0, 1, 2, 3], false);
         feed.expand(0);
-        assert_eq!(feed.locate(5), Some((1, 0)));
+        assert_eq!(feed.locate(4), Some((1, 0)));
     }
 
     #[test]

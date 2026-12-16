@@ -1,5 +1,4 @@
 use super::*;
-use crate::model::RowKind;
 use gpui::{AnyElement, MouseDownEvent};
 
 pub(super) const MENU: &str = "checkout-file-menu";
@@ -156,10 +155,6 @@ pub(super) fn menu(r: &Review, cx: &mut Context<Shell>) -> Option<AnyElement> {
     Some(gpui::deferred(gpui::anchored().position(position).snap_to_window().child(card.relative())).with_priority(2).into_any_element())
 }
 
-pub(super) fn hunk_rows(diff: &Diff) -> Vec<usize> {
-    diff.rows.iter().enumerate().filter_map(|(n, row)| matches!(row.kind, RowKind::Hunk).then_some(n)).collect()
-}
-
 fn toggle(selection: &mut Selection, i: usize, digest: [u8; 32], n: usize, count: usize) {
     let mut ids = match selection.remove(&i) {
         Some(Pick::File) => (0..count).collect(),
@@ -185,14 +180,14 @@ pub(super) fn hunk(shell: &Shell, i: usize, preview: &Arc<feed::Preview>, n: usi
     let enabled = r.pending.is_none() && !r.loading && !shell.checkout_writing;
     let ticket = preview.clone();
     let target = preview.clone();
-    let count = preview.headers.len();
-    let label = preview.diff.rows[preview.headers[n]].text.clone();
+    let count = preview.hunks.len();
+    let range = &preview.hunks[n].range;
     let jump = |back: bool, cx: &mut Context<Shell>| {
         let to = r.feed.neighbor(i, n, back);
         let from = preview.clone();
         let name = if back { "up" } else { "down" };
         action_if(name, to.is_some())
-            .size(px(22.))
+            .size(px(20.))
             .flex()
             .items_center()
             .justify_center()
@@ -208,27 +203,54 @@ pub(super) fn hunk(shell: &Shell, i: usize, preview: &Arc<feed::Preview>, n: usi
                 }))
             })
     };
+    let select = action_if("select-hunk", enabled)
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .h_full()
+        .px(px(7.))
+        .rounded(px(4.))
+        .when(selected, |d| d.text_color(theme::cyan()).child(icon("check", 12., theme::cyan())))
+        .child(if selected { "Added" } else { "Add" })
+        .tooltip(tip(format!("{}\n{range}", if selected { "Remove this hunk from the commit" } else { "Add this hunk to the commit" })))
+        .when(enabled, |d| {
+            d.hover(|s| s.bg(theme::white(0.08))).on_click(cx.listener(move |this, _, _, cx| {
+                if !this.checkout_writing
+                    && let Some(r) = this.checkout.as_mut().filter(|r| !r.loading && r.pending.is_none() && r.feed.valid(i, &ticket))
+                {
+                    toggle(&mut r.checked, i, digest, n, count);
+                    r.selection_changed(cx);
+                    cx.notify();
+                }
+            }))
+        });
     let controls = div()
         .flex_none()
         .flex()
+        .h_full()
         .items_center()
-        .gap(px(1.))
-        .p(px(2.))
-        .rounded(px(7.))
-        .bg(theme::surface())
-        .border_1()
-        .border_color(theme::white(0.09))
+        .ml(px(8.))
+        .mr(px(14.))
+        .px(px(3.))
+        .rounded_b(px(7.))
+        .bg(theme::raised())
+        .border_x_1()
+        .border_b_1()
+        .border_color(theme::white(0.10))
+        .shadow_sm()
+        .font_family(theme::SANS)
         .text_size(px(12.))
         .font_weight(FontWeight::MEDIUM)
+        .text_color(theme::text())
+        .child(select)
         .when(enabled, |d| {
             d.child(
                 action("discard-hunk")
                     .flex()
                     .items_center()
-                    .h(px(22.))
+                    .h_full()
                     .px(px(7.))
-                    .rounded(px(5.))
-                    .text_color(theme::body())
+                    .rounded(px(4.))
                     .hover(|s| s.bg(theme::alpha(theme::danger(), 0.12)).text_color(theme::danger()))
                     .child("Discard")
                     .tooltip(tip("Discard this hunk immediately. Undo is available in the header."))
@@ -238,52 +260,11 @@ pub(super) fn hunk(shell: &Shell, i: usize, preview: &Arc<feed::Preview>, n: usi
                         }
                     })),
             )
-            .child(div().w(px(1.)).h(px(13.)).mx(px(2.)).bg(theme::rule()))
         })
+        .child(div().w(px(1.)).h(px(12.)).mx(px(3.)).bg(theme::white(0.12)))
         .child(jump(false, cx))
         .child(jump(true, cx));
-    Some(
-        div()
-            .h(px(34.))
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .pr(px(10.))
-            .bg(theme::alpha(theme::cyan(), if selected { 0.12 } else { 0.05 }))
-            .child(
-                action_if("select-hunk", enabled)
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .items_center()
-                    .gap(px(10.))
-                    .pl(px(13.))
-                    .child(check(selected, false))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .font_family(MONO)
-                            .text_size(px(12.))
-                            .text_color(if selected { theme::cyan() } else { theme::muted() })
-                            .clipped(label),
-                    )
-                    .when(enabled, |d| {
-                        d.hover(|s| s.bg(theme::white(0.035))).on_click(cx.listener(move |this, _, _, cx| {
-                            if !this.checkout_writing
-                                && let Some(r) = this.checkout.as_mut().filter(|r| r.pending.is_none() && r.feed.valid(i, &ticket))
-                            {
-                                toggle(&mut r.checked, i, digest, n, count);
-                                r.selection_changed(cx);
-                                cx.notify();
-                            }
-                        }))
-                    }),
-            )
-            .child(controls)
-            .into_any_element(),
-    )
+    Some(controls.into_any_element())
 }
 
 #[cfg(test)]
