@@ -1,0 +1,231 @@
+//! A fork is a local checkout, not a GitHub repository. Publish the exact
+//! reviewed commits to the project's origin only after a person sees the PR.
+mod evidence;
+mod publish;
+#[cfg(test)]
+mod tests;
+
+use super::{OpView, op_view, output_within};
+use crate::model::{github_repo, short};
+use anyhow::{Context, Result, ensure};
+use evidence::Gallery;
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+#[derive(Clone, PartialEq)]
+pub struct Source {
+    pub project: String,
+    pub dir: String,
+    pub workspace: String,
+    pub fork: String,
+    pub head: String,
+    pub base: String,
+    pub isolated: bool,
+    pub done: u32,
+}
+
+#[derive(Deserialize, PartialEq)]
+pub struct Task {
+    pub task_id: String,
+    pub title: String,
+    dir: PathBuf,
+    #[serde(default)]
+    pub completed: Vec<String>,
+    #[serde(default)]
+    screenshots: Vec<String>,
+}
+
+#[derive(Deserialize, PartialEq)]
+struct Commit {
+    id: String,
+    subject: String,
+}
+
+#[derive(Deserialize, PartialEq)]
+struct Review {
+    fork: String,
+    into: String,
+    isolated: bool,
+    commits: Vec<Commit>,
+    #[serde(default)]
+    tasks: Vec<Task>,
+}
+
+pub struct Draft {
+    pub source: Source,
+    pub repository: String,
+    pub branch: String,
+    pub title: String,
+    pub gallery: Gallery,
+    review: Review,
+    task_commits: BTreeMap<String, Vec<String>>,
+    parent: String,
+    evidence: Option<String>,
+    // Own the private preview files and scratch object database until the
+    // preview is dismissed or its last background operation finishes.
+    view: OpView,
+}
+
+fn read_review(source: &Source) -> Result<Review> {
+    let args = ["coop", "fork", "review", &source.fork, "--json", "--stat"].map(String::from);
+    let output = crate::ui::run_coop(&args, &source.dir)?;
+    ensure!(output.status.success(), "Could not refresh this fork. Reopen its review and try again.");
+    validate_review(source, &output.stdout)
+}
+
+fn validate_review(source: &Source, bytes: &[u8]) -> Result<Review> {
+    let data: serde_json::Value = serde_json::from_slice(bytes)?;
+    ensure!(data["uncommitted"] == false, "Commit or discard the fork's uncommitted changes first.");
+    let reviewed = &data["reviewed"];
+    ensure!(
+        reviewed.is_null() || (reviewed["unreviewed_fork_commit"].is_null() && reviewed["commit"] == source.head),
+        "The fork changed after review. Review it again first."
+    );
+    ensure!(data["attention"]["merge_blocked"].as_array().is_none_or(Vec::is_empty), "Resolve the project's merge policy findings first.");
+    let review: Review = serde_json::from_value(data)?;
+    ensure!(
+        review.fork == source.fork
+            && review.into == source.base
+            && review.isolated == source.isolated
+            && review.commits.first().is_some_and(|c| c.id == source.head),
+        "The fork or destination changed. Reopen the review."
+    );
+    ensure!(review.tasks.len() >= source.done as usize, "The review is missing completed tasks. Refresh the fork before publishing.");
+    Ok(review)
+}
+
+fn local(view: &OpView, args: &[&str]) -> Result<String> {
+    let out = output_within(view.command(args), Duration::from_secs(10))?;
+    ensure!(out.status.success(), "Could not read the project branch or its GitHub origin.");
+    Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+}
+
+fn repository(view: &OpView) -> Result<String> {
+    let repo = |url: String| -> Result<String> {
+        let name = github_repo(&url)
+            .filter(|name| name.split('/').all(|part| !matches!(part, "." | "..")))
+            .context("Set origin to a GitHub repository before opening a pull request.")?;
+        ensure!(!url.starts_with("http://"), "Use a secure GitHub origin.");
+        Ok(name)
+    };
+    let origin = repo(local(view, &["config", "--get-all", "remote.origin.url"])?)?;
+    for args in [&["remote", "get-url", "--all", "origin"][..], &["remote", "get-url", "--push", "--all", "origin"]] {
+        ensure!(repo(local(view, args)?)?.eq_ignore_ascii_case(&origin), "The fetch and push destinations for origin differ.");
+    }
+    Ok(origin)
+}
+
+fn parent(view: &OpView, base: &str) -> Result<String> {
+    let branch = local(view, &["symbolic-ref", "HEAD"])?;
+    ensure!(branch == format!("refs/heads/{base}"), "The project's current branch changed. Open the preview again.");
+    local(view, &["rev-parse", "--verify", "HEAD^{commit}"])
+}
+
+// Plain text only. Checklist items are agent-authored and must not be able
+// to close a details block, embed tracking images or mention GitHub users.
+fn plain(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.split_whitespace().collect::<Vec<_>>().join(" ").chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '@' => out.push_str("&#64;"),
+            '#' => out.push_str("&#35;"),
+            '\\' | '*' | '_' | '~' | '[' | ']' | '!' | '|' | '\x60' => {
+                out.push_str(&format!("&#{};", c as u32));
+            }
+            c if !c.is_control() => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+impl Draft {
+    pub fn prepare(source: Source) -> Result<Self> {
+        let review = read_review(&source)?;
+        Self::from_review(source, review)
+    }
+
+    fn from_review(source: Source, review: Review) -> Result<Self> {
+        let view = op_view(&source.dir)?;
+        let repository = repository(&view)?;
+        let parent = parent(&view, &source.base)?;
+        let slug = source.fork.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '-' }).take(62).collect::<String>();
+        ensure!(source.head.len() == 40 && source.head.bytes().all(|c| c.is_ascii_hexdigit()), "Expected a full GitHub commit ID.");
+        let branch = format!("coop/{slug}-{}", &source.head[..12]);
+        ensure!(source.base != branch, "Choose a different target branch.");
+        let title = match &review.tasks[..] {
+            [task] => short(&task.title, 120),
+            [] => short(&review.commits[0].subject, 120),
+            _ => short(&source.fork.replace(['-', '_'], " "), 120),
+        };
+        let gallery = Gallery::build(Path::new(&source.workspace), &review.tasks, &view.dir)?;
+        let mut draft =
+            Self { source, repository, branch, title, gallery, review, task_commits: BTreeMap::new(), parent, evidence: None, view };
+        draft.prepare_objects()?;
+        Ok(draft)
+    }
+
+    pub fn tasks(&self) -> &[Task] {
+        &self.review.tasks
+    }
+
+    pub fn commits(&self) -> impl Iterator<Item = &str> {
+        self.review.commits.iter().map(|c| c.subject.as_str())
+    }
+
+    pub fn commits_for(&self, task: &Task) -> &[String] {
+        self.task_commits.get(&task.task_id).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn body(&self, images: bool) -> Result<String> {
+        let body = description(self, self.evidence.as_deref().filter(|_| images));
+        ensure!(body.len() <= 65536, "The pull request description is too long for GitHub. Shorten the tasks or reduce the screenshots.");
+        Ok(body)
+    }
+}
+
+fn description(draft: &Draft, evidence: Option<&str>) -> String {
+    let review = &draft.review;
+    if review.tasks.is_empty() {
+        return format!(
+            "## Changes\n\n{}",
+            review.commits.iter().map(|c| format!("- {}", plain(&c.subject))).collect::<Vec<_>>().join("\n")
+        );
+    }
+    let mut out = String::from("## Completed tasks\n\n");
+    for (i, task) in review.tasks.iter().enumerate() {
+        let summary = short(&task.title, 110);
+        out.push_str(&format!("<details>\n<summary>{}</summary>\n\n", plain(&summary)));
+        if summary != task.title {
+            out.push_str(&format!("{}\n\n", plain(&task.title)));
+        }
+        for line in &task.completed {
+            out.push_str(&format!("- {}\n", plain(line)));
+        }
+        out.push_str(&format!("\nTask &#183; {}\n", plain(&task.task_id)));
+        for commit in draft.commits_for(task) {
+            out.push_str(&format!("\n{}\n", plain(commit)));
+        }
+        if let Some(sha) = evidence {
+            for group in &draft.gallery.tasks[i] {
+                if !group.view.is_empty() {
+                    out.push_str(&format!("\n**{}**\n", plain(&group.view)));
+                }
+                let mut headers = Vec::new();
+                let mut links = Vec::new();
+                for picture in &group.pictures {
+                    headers.push(picture.label);
+                    links.push(format!("![{}](../blob/{sha}/{}?raw=true)", picture.label, picture.name));
+                }
+                out.push_str(&format!("\n| {} |\n|{}\n| {} |\n", headers.join(" | "), " --- |".repeat(headers.len()), links.join(" | ")));
+            }
+        }
+        out.push_str("\n</details>\n\n");
+    }
+    out
+}

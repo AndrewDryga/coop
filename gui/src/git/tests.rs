@@ -67,8 +67,8 @@ const PROGRAMS: [(&str, &str); 14] = [
 const HOOKS: [&str; 8] =
     ["post-checkout", "post-merge", "reference-transaction", "pre-push", "pre-rebase", "post-rewrite", "pre-commit", "post-commit"];
 
-struct Scratch {
-    dir: PathBuf,
+pub(super) struct Scratch {
+    pub(super) dir: PathBuf,
     marks: PathBuf,
     bin: PathBuf,
 }
@@ -81,13 +81,13 @@ impl Drop for Scratch {
     }
 }
 
-fn write_program(path: &Path, body: &str) {
+pub(super) fn write_program(path: &Path, body: &str) {
     std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
     std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
 }
 
 impl Scratch {
-    fn new(name: &str) -> Scratch {
+    pub(super) fn new(name: &str) -> Scratch {
         let dir = std::env::temp_dir().join(format!("coop-gui-plant-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (marks, bin) = (dir.join("marks"), dir.join("bin"));
@@ -133,7 +133,7 @@ impl Scratch {
     }
 
     /// Plain git for the test's own steps, which keeps the plants from running: it knows their names.
-    fn ok(&self, at: &Path, args: &[&str]) -> String {
+    pub(super) fn ok(&self, at: &Path, args: &[&str]) -> String {
         let quiet =
             ["commit.gpgsign=false", "core.hooksPath=/dev/null", "core.fsmonitor=false", "filter.evil.clean=cat", "filter.evil.smudge=cat"];
         let quiet: Vec<&str> = quiet.iter().flat_map(|c| ["-c", c]).collect();

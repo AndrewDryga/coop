@@ -389,6 +389,30 @@ The Review page follows work from a fork to the remote:
    A commit a repository and one of its worktrees share is listed under the repository, and a
    commit only a worktree has carries the repository's name.
 
+### Open a GitHub pull request
+
+In **Review**, select a fork and choose **Merge ▾ → Create pull request…**.
+After checks pass, use the arrow beside **Merge**. Check the destination,
+edit the title and click any screenshot to inspect it. Only the final
+**Create pull request** button publishes anything. Your checkout, local
+fork and task queue stay in place.
+
+Each completed task gets a short heading. Expand it on GitHub to see the
+finished steps, commits tagged with its task ID and any screenshots. For each view Coop includes the original
+and latest image with changes highlighted in a third image. With numbered
+versions and no original, it compares the last two. Tasks without images
+still appear. With no tasks, the description lists the commits.
+
+Use a GitHub.com origin with push access, sign in with `gh auth login` and
+sync the target branch first. Coop pushes the reviewed commit to a new
+`coop/…` branch. **Include screenshots** publishes the previewed images
+on a separate `coop-images/…` branch in the same repository, keeping them
+out of the code diff. Anyone with repository access can see those images.
+Turn it off for a text-only PR. If creation is interrupted, retry to find
+the existing pull request or finish creating it.
+
+### Review changes in your checkout
+
 In **Review**, **Uncommitted changes** shows the changed file count for the
 current checkout and is disabled when it's clean. If a merge stops for tracked
 edits, **Review changes** opens the same view. The list and diff follow edits
@@ -482,6 +506,9 @@ keeps the newest 1 MB, so after a restart an older step shows its title alone.
 
 - **Send answer** uses `coop tasks unblock` in that project. The app sends the active
   question number when available and passes the answer as a single argument.
+- **Create pull request** uses the GitHub CLI account for both the HTTPS push and the
+  GitHub API. The push runs in a private Git directory with the destination and authentication
+  helper set explicitly. The fork's own Git configuration stays out of that directory.
 - **Merge**, **Sign** and **Sign and push**, on the Review page, as described above. A push runs
   with `GIT_TERMINAL_PROMPT=0`, so Git fails and says why where it would have asked for a
   password. The branch then offers **Push in a terminal**.

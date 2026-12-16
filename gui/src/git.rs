@@ -26,6 +26,7 @@
 //! coop keeps that folder out of every box.
 
 pub mod checkout;
+pub mod pull_request;
 
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;

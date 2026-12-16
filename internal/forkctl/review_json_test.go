@@ -14,6 +14,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/tasks"
 )
 
 type reviewJSONForTest struct {
@@ -239,5 +240,14 @@ func TestForkReviewJSONListsUncommittedFiles(t *testing.T) {
 	}
 	if files, truncated := uncommittedFiles(many.String()); len(files) != uncommittedFilesMax || !truncated {
 		t.Errorf("a long list kept %d entries, truncated=%v", len(files), truncated)
+	}
+}
+
+func TestForkReviewJSONIncludesOnlyCompletedSteps(t *testing.T) {
+	item := tasks.Item{ID: "one", Title: "projection", Dir: t.TempDir(),
+		Subtasks: []bool{true, false, true}, SubtaskLabels: []string{"Added a shortcut", "Deferred", "Checked the menu"}}
+	got := reviewedTask(tasks.ForkReviewedTask{Item: item, Title: "Open Review from the keyboard"})
+	if got.Title != "Open Review from the keyboard" || !reflect.DeepEqual(got.Completed, []string{"Added a shortcut", "Checked the menu"}) {
+		t.Fatalf("unexpected task summary: %+v", got)
 	}
 }

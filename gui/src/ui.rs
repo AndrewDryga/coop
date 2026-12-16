@@ -1016,6 +1016,8 @@ pub struct Shell {
     /// The command the window is running or ran last, and its output.
     pub op: Option<Arc<Op>>,
     op_settled: bool,
+    pub pull_request: Option<views::pull_request::Form>,
+    pub publishing_pr: bool,
     /// The merge button was pressed and waits for its second press.
     pub confirm_merge: bool,
     /// The fork's Discard button was pressed once and waits for the second press.
@@ -1618,6 +1620,8 @@ impl Shell {
             review_request: 0,
             op: None,
             op_settled: true,
+            pull_request: None,
+            publishing_pr: false,
             confirm_merge: false,
             confirm_push: None,
             pulling: Vec::new(),
@@ -1806,6 +1810,11 @@ impl Shell {
     }
 
     pub fn go_back(&mut self, cx: &mut Context<Self>) {
+        if self.page == Page::Review && self.pull_request.is_some() && self.lightbox.is_none() {
+            self.pull_request = None;
+            cx.notify();
+            return;
+        }
         if self.page == Page::Review && self.checkout.is_some() {
             self.leave_checkout(cx);
             return;
@@ -1883,6 +1892,7 @@ impl Shell {
     }
 
     pub fn dismiss_transient_controls(&mut self) {
+        self.pull_request = None;
         self.sheet = None;
         // Maximized drawers replace the page. Restore their normal height
         // when navigation would otherwise happen invisibly behind them.
@@ -8026,6 +8036,7 @@ impl Shell {
 
     /// Shows a commit's diff on the Review page.
     fn select_landing(&mut self, want: Landing, cx: &mut Context<Self>) {
+        self.pull_request = None;
         self.checkout = None;
         if self.landing.as_ref() != Some(&want) {
             self.stash_drafts(cx);
@@ -9522,7 +9533,7 @@ impl Shell {
     }
 
     pub fn op_running(&self) -> bool {
-        self.checkout_writing || self.op.as_ref().is_some_and(|op| op.state.lock().map(|s| s.exit.is_none()).unwrap_or(false))
+        self.publishing_pr || self.checkout_writing || self.op.as_ref().is_some_and(|op| op.state.lock().map(|s| s.exit.is_none()).unwrap_or(false))
     }
 
     /// A push is running, and it pushes this project.
@@ -11902,6 +11913,9 @@ impl Shell {
         } else if self.auto_review_open {
             self.auto_review_open = false;
             cx.notify();
+        } else if self.page == Page::Review && self.pull_request.is_some() {
+            self.pull_request = None;
+            cx.notify();
         } else if self.page == Page::Review && self.checkout.is_some() {
             self.leave_checkout(cx)
         } else if self.page == Page::Review && (self.composing.is_some() || self.replying.is_some() || self.note_replying.is_some()) {
@@ -12855,7 +12869,7 @@ impl Shell {
                     .items_center()
                     .gap(px(4.))
                     .child(
-                        icon_button_if("nav-back", "left", "Back  ⌘[", self.checkout.is_some() || !self.back.is_empty())
+                        icon_button_if("nav-back", "left", "Back  ⌘[", self.checkout.is_some() || self.pull_request.is_some() || !self.back.is_empty())
                             .size(px(26.))
                             .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
                     )

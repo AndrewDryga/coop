@@ -6,6 +6,7 @@ pub mod lightbox;
 pub mod needs;
 pub mod network;
 pub mod overview;
+pub mod pull_request;
 pub mod review;
 pub mod setup;
 pub mod switcher;

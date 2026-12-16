@@ -85,12 +85,27 @@ type reviewJSONFile struct {
 }
 
 type reviewJSONTask struct {
-	TaskID string `json:"task_id"`
-	Title  string `json:"title"`
-	Dir    string `json:"dir"` // absolute
+	TaskID    string   `json:"task_id"`
+	Title     string   `json:"title"`
+	Dir       string   `json:"dir"` // absolute
+	Completed []string `json:"completed,omitempty"`
 	// Screenshots and Artifacts are relative to Dir/screenshots and Dir/artifacts.
 	Screenshots []string `json:"screenshots,omitempty"`
 	Artifacts   []string `json:"artifacts,omitempty"`
+}
+
+// Only the finished checklist belongs in a public summary. A task's log and
+// handoff can contain private paths, command output and instructions.
+func reviewedTask(task tasks.ForkReviewedTask) reviewJSONTask {
+	item := task.Item
+	out := reviewJSONTask{TaskID: item.ID, Title: task.Title, Dir: item.Dir,
+		Screenshots: tasks.TaskScreenshots(item.Dir), Artifacts: tasks.TaskArtifacts(item.Dir)}
+	for i, done := range item.Subtasks {
+		if done && i < len(item.SubtaskLabels) && strings.TrimSpace(item.SubtaskLabels[i]) != "" {
+			out.Completed = append(out.Completed, item.SubtaskLabels[i])
+		}
+	}
+	return out
 }
 
 type reviewJSONNote struct {
@@ -247,10 +262,7 @@ func printReviewJSON(b forkBrief, out reviewJSONOut) error {
 		}
 	}
 	for _, task := range b.tasks {
-		doc.Tasks = append(doc.Tasks, reviewJSONTask{
-			TaskID: task.Item.ID, Title: task.Title, Dir: task.Item.Dir,
-			Screenshots: tasks.TaskScreenshots(task.Item.Dir), Artifacts: tasks.TaskArtifacts(task.Item.Dir),
-		})
+		doc.Tasks = append(doc.Tasks, reviewedTask(task))
 	}
 	for _, note := range b.notes {
 		doc.Notes = append(doc.Notes, reviewJSONNote{TaskID: note.ID, Title: note.Title, Notes: note.Notes, BeforeRebase: b.notesBeforeRebase(note) != 0, WrittenForRound: b.notesBeforeRebase(note)})

@@ -2614,6 +2614,19 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
             None
         }
     };
+    let source = crate::git::pull_request::Source {
+        project: project.name.clone(),
+        dir: project.path.clone(),
+        workspace: f.path.clone(),
+        fork: f.name.clone(),
+        head: head.clone(),
+        base: into.clone(),
+        isolated: f.isolated,
+        done: f.done,
+    };
+    if let Some(form) = shell.pull_request.as_ref().filter(|form| form.matches(&source)) {
+        return super::pull_request::render(shell, form, &source, held("publish").is_some(), cx);
+    }
     let (name_a, project_a) = (f.name.clone(), project.name.clone());
     let broken = matches!(standing_of(shell, &project.name, f), "Failed" | "Checks failed");
     // coop refused the last merge for the person's checkout: once it is clean, the same merge goes.
@@ -2678,70 +2691,59 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                     .on_click(cx.listener(move |this, _, _, cx| this.restart_fork(&project_r, &name_r, &agent, cx))),
             })
         })
+        .when(broken && shell.mode == Mode::Live && held("publish").is_none(), |d| {
+            let source = source.clone();
+            d.child(button("fork-pr", "Create pull request…", false)
+                .on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx))))
+        })
         .when(!broken, |d| {
-            d.child(match held("merge") {
-                Some(why) => idle_button("fork-merge", merge_label, why).into_any_element(),
-                None if checked || refused => button("fork-merge", merge_label, true)
-                    .when(refused, |d| d.tooltip(tip("Retry the merge after reviewing local changes.")))
+            if let Some(why) = held("merge") {
+                return d.child(idle_button("fork-merge", merge_label, why));
+            }
+            let direct = checked || refused;
+            let open = shell.run_menu == Some("merge-more");
+            let merge = |cx: &mut Context<Shell>| button("fork-merge", merge_label, true)
+                .when(refused, |d| d.tooltip(tip("Retry the merge after reviewing local changes.")))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.confirm_discard = false;
+                    this.confirm_merge = true;
+                    cx.notify();
+                }));
+            if direct && shell.mode == Mode::Demo {
+                return d.child(merge(cx));
+            }
+            let choices = open.then(|| super::tasks::menu_card("menu-merge", 260., cx)
+                .top(relative(1.)).right_0().mt(px(6.))
+                .when(!direct, |d| d.child(menu_row("merge-checks", None, "Run checks first".into(), None, false)
+                    .tooltip(tip("Tests a temporary copy rebased onto your branch. It changes nothing."))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.confirm_discard = false;
-                        this.confirm_merge = true;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                // The checks have not passed on what the fork holds now: Merge is not the lit
-                // button, and its menu has the two ways on.
-                None => {
-                    let open = shell.run_menu == Some("merge-more");
-                    div()
-                        .relative()
-                        .flex_none()
-                        .child(
-                            action("fork-merge")
-                                .h(px(30.))
-                                .pl(px(12.))
-                                .pr(px(8.))
-                                .flex()
-                                .items_center()
-                                .gap(px(7.))
-                                .rounded(px(8.))
-                                .border_1()
-                                .border_color(theme::white(0.14))
-                                .bg(theme::white(if open { 0.10 } else { 0.05 }))
-                                .hover(|s| s.bg(theme::white(0.10)))
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme::muted())
-                                .tooltip(tip("The checks have not passed on this fork's newest commit. Run them first, or merge anyway."))
-                                .child("Merge")
-                                .child(icon("chevron-down", 13., theme::muted()))
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("merge-more", "", cx))),
-                        )
-                        .when(open, |d| {
-                            d.child(
-                                gpui::deferred(
-                                    super::tasks::menu_card("menu-merge", 300., cx)
-                                        .top(relative(1.))
-                                        .right_0()
-                                        .mt(px(6.))
-                                        .child(menu_row("merge-checks", None, "Run checks first".into(), None, false).tooltip(tip("Tests a temporary copy rebased onto your branch. It changes nothing.")).on_click(cx.listener(|this, _, _, cx| {
-                                            this.run_menu = None;
-                                            this.start_op(OpKind::Checks, cx)
-                                        })))
-                                        .child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
-                                        .child(menu_row("merge-anyway", None, "Merge anyway".into(), None, false).tooltip(tip("Asks once more, then merges. coop runs the project's checks as part of every merge and stops if they fail.")).on_click(cx.listener(|this, _, _, cx| {
-                                            this.run_menu = None;
-                                            this.confirm_discard = false;
-                                            this.confirm_merge = true;
-                                            cx.notify();
-                                        }))),
-                                )
-                                .with_priority(2),
-                            )
-                        })
-                        .into_any_element()
-                }
-            })
+                        this.run_menu = None;
+                        this.start_op(OpKind::Checks, cx)
+                    }))))
+                .when(shell.mode == Mode::Live, |d| d.child(
+                    menu_row("fork-pr", None, "Create pull request…".into(), None, false)
+                        .tooltip(tip("Preview the tasks and screenshots before sharing the fork on GitHub."))
+                        .on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx)))))
+                .when(!direct, |d| d.child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
+                    .child(menu_row("merge-anyway", None, "Merge anyway".into(), None, false)
+                        .tooltip(tip("Asks once more, then merges. coop runs the project's checks as part of every merge and stops if they fail."))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.run_menu = None;
+                            this.confirm_discard = false;
+                            this.confirm_merge = true;
+                            cx.notify();
+                        })))));
+            d.child(div().relative().flex().flex_none().items_center().gap(px(3.))
+                .when(direct, |d| d.child(merge(cx)))
+                .child(action(if direct { "fork-merge-more" } else { "fork-merge" })
+                    .h(px(28.)).px(px(8.)).flex().items_center().gap(px(7.)).rounded(px(8.))
+                    .border_1().border_color(theme::white(0.14)).bg(theme::white(if open { 0.10 } else { 0.05 }))
+                    .hover(|s| s.bg(theme::white(0.10))).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted())
+                    .tooltip(tip(if direct { "More actions for this fork" } else { "Run checks, create a pull request or merge anyway." }))
+                    .when(!direct, |d| d.child("Merge"))
+                    .child(icon("chevron-down", 13., theme::muted()))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("merge-more", "", cx))))
+                .when_some(choices, |d, choices| d.child(gpui::deferred(choices).with_priority(2))))
         });
 
     // The size of the change, from the diff once it is read.
