@@ -980,6 +980,32 @@ func TestAMissingFilteredServiceNetworkIsCalledMissing(t *testing.T) {
 
 // With no Compose file there is nothing to draft: the network COOP_SERVICES_NET names is the whole
 // problem, so the refusal has no rules, and no approval could settle it.
+func TestFilteredEmptyComposeNeedsNoServiceRules(t *testing.T) {
+	repo := t.TempDir()
+	file := filepath.Join(repo, "compose.yml")
+	for _, tc := range []struct {
+		data, network string
+		refuse        bool
+	}{
+		{"services: {}\n", "", false},
+		{"services: {}\n", "shared", true},
+		{"services: {db: {image: postgres}}\n", "", true},
+		{"services: {Bad_Name: {image: example}}\n", "", true},
+		{"services: [", "", true},
+		{"services: {}\nprivileged: true\n", "", true},
+		{"services: null\n", "", true},
+	} {
+		if err := os.WriteFile(file, []byte(tc.data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		err := checkServicesHaveRules(&config.Config{ServicesNet: tc.network}, RunSpec{Repo: repo, Network: true}, file, nil)
+		var refusal *ServicesNeedRules
+		if errors.As(err, &refusal) != tc.refuse || !tc.refuse && err != nil {
+			t.Errorf("compose %q, network %q: %v", tc.data, tc.network, err)
+		}
+	}
+}
+
 func TestServicesNetRefusalHasNoRulesToDraft(t *testing.T) {
 	err := checkServicesHaveRules(&config.Config{ServicesNet: "shared"}, RunSpec{Network: true}, "", nil)
 	const want = "This box cannot start because a filtered box does not join the network COOP_SERVICES_NET names\n\n" +

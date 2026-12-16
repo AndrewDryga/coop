@@ -32,8 +32,18 @@ import (
 // for and approves. The refusal drafts those rules from the Compose file, whole,
 // so they can be pasted as they are wherever the file declares a service's port. review is the command
 // that reviews them (see servicesReviewCommand).
-func servicesNeedRules(spec RunSpec, composeFile, review string) error {
+func servicesNeedRules(cfg *config.Config, spec RunSpec, composeFile, review string) error {
 	refusal := &ServicesNeedRules{name: networkLaunchName(spec), review: review}
+	if composeFile != "" {
+		var empty bool
+		refusal.Services, refusal.digests, empty = serviceRuleDrafts(composeFile, spec.Repo, spec.RepoReadOnly)
+		if empty {
+			if cfg.ServicesNet == "" {
+				return nil
+			}
+			composeFile = ""
+		}
+	}
 	if composeFile == "" {
 		refusal.Reason = "a filtered box does not join the network COOP_SERVICES_NET names"
 		refusal.TurnOff = "Unset COOP_SERVICES_NET, or set box.network: false in " + project.File
@@ -42,7 +52,6 @@ func servicesNeedRules(spec RunSpec, composeFile, review string) error {
 	refusal.Reason = "filtered boxes reach project services only through approved network rules"
 	refusal.Ask = "Ask for each service it uses under box.egress_rules in " + project.File + ":"
 	refusal.TurnOff = "To start without project services, set box.network: false."
-	refusal.Services, refusal.digests = serviceRuleDrafts(composeFile, spec.Repo, spec.RepoReadOnly)
 	drafts := refusal.Services
 	if len(drafts) == 0 { // a Compose file coop cannot read still gets the rule's whole shape
 		drafts = []ServiceDraft{{Name: "<service>"}}
@@ -70,7 +79,7 @@ func (spec RunSpec) forHandshake() RunSpec {
 // checkServicesHaveRules is the refusal itself, shared by the launch and an editor session asking early.
 func checkServicesHaveRules(cfg *config.Config, spec RunSpec, composeFile string, approved []egress.Grant) error {
 	if len(approved) == 0 && spec.Network && (composeFile != "" || cfg.ServicesNet != "") {
-		return servicesNeedRules(spec, composeFile, servicesReviewCommand(cfg, spec))
+		return servicesNeedRules(cfg, spec, composeFile, servicesReviewCommand(cfg, spec))
 	}
 	return nil
 }
@@ -209,14 +218,18 @@ func (d ServiceDraft) RuleText() string {
 // serviceRuleDrafts lists the services of a Compose file in name order, and pins from those same bytes
 // the definitions of the ones with stated ports. A name no rule can carry, which is anything but one
 // lowercase DNS label, is left out, and a file coop cannot read or validate drafts nothing.
-func serviceRuleDrafts(composeFile, repo string, repoReadOnly bool) ([]ServiceDraft, map[string]string) {
+func serviceRuleDrafts(composeFile, repo string, repoReadOnly bool) ([]ServiceDraft, map[string]string, bool) {
 	data, err := readValidatedCompose(composeFile, repo, repoReadOnly)
 	if err != nil {
-		return nil, nil
+		return nil, nil, false
 	}
 	var doc composeDoc
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil, nil
+		return nil, nil, false
+	}
+	// Only an explicitly empty, validated map means there is nothing to request.
+	if doc.Services != nil && len(doc.Services) == 0 {
+		return nil, nil, true
 	}
 	var drafts []ServiceDraft
 	var known []string
@@ -232,9 +245,9 @@ func serviceRuleDrafts(composeFile, repo string, repoReadOnly bool) ([]ServiceDr
 	slices.SortFunc(drafts, func(a, b ServiceDraft) int { return strings.Compare(a.Name, b.Name) })
 	digests, err := composeServiceDigestsData(data, known)
 	if err != nil {
-		return drafts, nil
+		return drafts, nil, false
 	}
-	return drafts, digests
+	return drafts, digests, false
 }
 
 // declaredPorts are the TCP container ports a Compose service declares: its

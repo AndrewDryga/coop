@@ -221,6 +221,22 @@ func TestApproveJSONWithNothingPending(t *testing.T) {
 	}
 }
 
+func TestEmptyComposeNoApprovalOrServiceWarning(t *testing.T) {
+	a, _ := servicesProject(t, "", "services: {}\n")
+	doc, _ := approveJSONRun(t, a)
+	if doc.ServiceRules != nil || doc.ServicesNeedRules != "" || doc.Pending {
+		t.Fatalf("unexpected service approval: %+v", doc)
+	}
+	out := captureStdout(t, func() {
+		if code, err := a.cmdNet([]string{"--json"}); code != 0 || err != nil {
+			t.Fatalf("net: %d %v", code, err)
+		}
+	})
+	if strings.Contains(out, "services_need_rules") {
+		t.Fatalf("unexpected service warning: %s", out)
+	}
+}
+
 // With no access review pending, the rules coop approve offers for services that have none are the
 // review: --json lists them with the definitions they pin and a digest, and writes nothing.
 func TestApproveJSONOffersTheServiceRules(t *testing.T) {
