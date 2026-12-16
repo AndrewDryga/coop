@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/box"
@@ -761,6 +762,18 @@ func restoreConsultLoopTask(t *testing.T, repo, id string) {
 	t.Helper()
 	root := filepath.Join(repo, ".agent", "tasks")
 	blocked := filepath.Join(root, "50_blocked", id)
+	// The loop records its claim. The fixture blocks by rename, so nothing
+	// else may have been added to the log before comparing the whole tree.
+	path := filepath.Join(blocked, "log.md")
+	log := readProcessFile(t, path)
+	stamp, ok := strings.CutPrefix(log, "\n- Task entered in_progress from todo at ")
+	stamp, ended := strings.CutSuffix(stamp, "\n")
+	if _, err := time.Parse(time.RFC3339Nano, stamp); !ok || !ended || err != nil {
+		t.Fatalf("expected only the loop's claim, got %q", log)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(filepath.Join(blocked, "decision.md")); err != nil {
 		t.Fatal(err)
 	}
