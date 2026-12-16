@@ -37,15 +37,16 @@ const (
 )
 
 type stagedJobSource struct {
-	key      string
-	identity workerproto.RepositoryIdentity
-	changed  time.Time
+	key           string
+	identity      workerproto.RepositoryIdentity
+	changed       time.Time
+	defaultSource bool
 }
 
 // pruneJobSources removes the staged copies no session can still use. A copy stays while a
 // session that is not discarded names it, as its repository or a companion's; while a task's
 // session updated within jobSourceTaskRetention names it as its repository; while it is the
-// newest copy of its repository, which the next staging links from, or that repository's first
+// newest default copy within the task retention window, or that repository's first
 // download; while any fork but Coop's own records lives in it; and for jobSourceInUseGrace after
 // it was staged, reused or changed. A copy Coop cannot read stays.
 func (s *Service) pruneJobSources(ctx context.Context, sessions []session.Session, now time.Time) (int, []string) {
@@ -72,7 +73,7 @@ func (s *Service) pruneJobSources(ctx context.Context, sessions []session.Sessio
 			continue
 		}
 		copies = append(copies, staged)
-		if current, seen := newest[staged.identity]; !seen || staged.changed.After(current.changed) {
+		if current, seen := newest[staged.identity]; staged.defaultSource && (!seen || staged.changed.After(current.changed)) {
 			newest[staged.identity] = staged
 		}
 	}
@@ -83,7 +84,8 @@ func (s *Service) pruneJobSources(ctx context.Context, sessions []session.Sessio
 			break
 		}
 		repository := filepath.Join(root, staged.key, "repository")
-		if needed[staged.key] || newest[staged.identity].key == staged.key ||
+		warm := newest[staged.identity].key == staged.key && now.Sub(staged.changed) < jobSourceTaskRetention
+		if needed[staged.key] || warm ||
 			staged.key == staged.identity.FirstDownloadKey() ||
 			now.Sub(staged.changed) < jobSourceInUseGrace || holdsForks(repository) {
 			continue
@@ -166,7 +168,7 @@ func readStagedJobSource(directory string) (stagedJobSource, bool) {
 		forks.ModTime().After(changed) {
 		changed = forks.ModTime()
 	}
-	return stagedJobSource{key: filepath.Base(directory), identity: source.RepositoryIdentity(), changed: changed}, true
+	return stagedJobSource{key: filepath.Base(directory), identity: source.RepositoryIdentity(), changed: changed, defaultSource: source.Binding.Kind == session.SourceDefault}, true
 }
 
 // holdsForks reports whether a copy's fork home holds a fork, or a discard not yet finished.

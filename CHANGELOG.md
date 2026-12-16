@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Workers expire unused task sources after 30 days and stop copying unmerged PR objects into later jobs.
+
 ## 18.2.0
 
 - **See Mac updates in the sidebar.** Coop checks at launch and every four hours. Settings lets you opt into downloads and restarts when all projects are idle.

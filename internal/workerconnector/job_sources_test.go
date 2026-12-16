@@ -906,6 +906,55 @@ func TestStagingANewCommitStartsFromTheEarlierCopyOfTheRepository(t *testing.T) 
 	}
 }
 
+// Linking every pack from a PR kept its discarded commits alive in later jobs.
+func TestDiscardedRevisionDoesNotPropagateToLaterDefaultCheckouts(t *testing.T) {
+	ctx := context.Background()
+	remote, git := gitrepo.New(t)
+	git("commit", "--allow-empty", "-qm", "base")
+	base, err := sourceGitValue(ctx, remote, "", "file", "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := sourceGitValue(ctx, remote, "", "file", "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	git("commit", "--allow-empty", "-qm", "unmerged")
+	head, err := sourceGitValue(ctx, remote, "", "file", "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	git("update-ref", "refs/pull/514/head", head)
+	git("update-ref", "refs/heads/main", base)
+	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	stager := &privateJobSourceStager{transport: &jobSourceGrantFixture{}, stateRoot: root, remoteForTest: remote}
+	source := testJobSource()
+	source.Binding.DefaultCommit, source.Binding.SelectedCommit = base, base
+	source.Binding.BaseCommit, source.Binding.AdmittedTree = base, tree
+	pr := source
+	ref := "refs/pull/514/head"
+	pr.Binding.Kind, pr.Binding.Requested.Kind = session.SourcePullRequest, session.SourcePullRequest
+	pr.Binding.Requested.Number, pr.Binding.PullRequestNumber = 514, 514
+	pr.Binding.SelectedRef, pr.Binding.SelectedCommit = &ref, head
+	if err := stager.Stage(ctx, "job:pr", pr); err != nil {
+		t.Fatal(err)
+	}
+	if err := stager.Stage(ctx, "job:main", source); err != nil {
+		t.Fatal(err)
+	}
+	key, err := source.StagingKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "job-sources", key, "repository")
+	if err := runSourceGit(ctx, dir, "", "file", "cat-file", "-e", head); err == nil {
+		t.Fatal("default checkout inherited the unmerged commit")
+	}
+}
+
 func TestJobSourceGrantIsJobAndExactRepositoryBound(t *testing.T) {
 	source := testJobSource().RepositoryIdentity()
 	grant, _ := (&jobSourceGrantFixture{}).FetchJobSourceGrant(context.Background(), "job:one", source)

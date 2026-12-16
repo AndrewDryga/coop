@@ -206,6 +206,15 @@ func TestStorageMaintenanceRemovesStagedSourcesNoSessionUses(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(root, newestKey)); err != nil {
 		t.Fatalf("maintenance removed the newest copy, the next staging's head start: %v", err)
 	}
+	// An abandoned repository used to keep its final task's source forever.
+	old := time.Now().Add(-31 * 24 * time.Hour)
+	if err := os.Chtimes(filepath.Join(root, newestKey), old, old); err != nil {
+		t.Fatal(err)
+	}
+	result, err = service.ReclaimStorage(ctx)
+	if err != nil || result.SourcesPruned != 1 || len(result.Problems) != 0 {
+		t.Fatalf("expired newest source: %+v, %v", result, err)
+	}
 	if _, err := service.StorageReport(ctx); err != nil {
 		t.Fatalf("storage report after the cleanup: %v", err)
 	}
