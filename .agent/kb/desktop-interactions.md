@@ -616,6 +616,12 @@ In Boxes, `Columns::fixed_width` accounts for all eight gaps, the table
 border and row padding. A row with no role, badge or ports gives that space
 to the container name. Keep the metric widths shared with the header.
 
+Only the persistent service has Compose checkout labels. In `publish`,
+resolve the checkout first, then match the files helper by its synthetic
+`fs:` key before any project filter. Copy only the group. A key claimed by
+multiple services must stay detached even in All projects, where matching
+on that key alone would count one helper under each service.
+
 ## Runtime selection
 
 Finder does not source shell startup files. The desktop reader's `--runtime`
@@ -659,6 +665,7 @@ is current only once this process has seen its status from the watch. A runtime 
 can hide services, so leave restart to the user for that session.
 
 ## Changelog
+- 2026-12-16 — Recorded how persistent service helpers follow project scope.
 - 2026-12-16 — Added the runtime reader's recovery states and switch behavior.
 - 2026-12-16 — Recorded how Boxes budgets space for nested container names.
 - 2026-12-15 — recorded native menu, preferences, updater and idle restart behavior.

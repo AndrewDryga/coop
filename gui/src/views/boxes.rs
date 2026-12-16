@@ -840,7 +840,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             rows.push(row(cols, shell, w, &sum, if sub { Place::SubTotal(open) } else { Place::Total(open) }, cx));
             if open {
                 let mut own = b.clone();
-                if b.is_dev_server() {
+                if b.is_dev_server() || b.is_service() {
                     // The aggregate row keeps the links while the individual containers are visible.
                     own.ports.clear();
                 }

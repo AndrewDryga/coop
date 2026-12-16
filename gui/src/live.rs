@@ -763,6 +763,25 @@ impl Running {
     }
 }
 
+/// Only the service carries Compose's checkout labels. Resolve its files helper
+/// before project filtering, without giving the helper a run or a stop action.
+fn assign_service_files(boxes: &mut [BoxStat]) {
+    let mut projects = HashMap::new();
+    for b in boxes.iter().filter(|b| !b.internal) {
+        let Some(id) = b.exec.as_deref().filter(|id| id.starts_with("fs:")) else { continue };
+        let project = (id != "fs:" && b.is_service() && !b.dir.is_empty() && b.run.is_none()).then(|| b.group.clone());
+        projects.entry(id.to_owned()).and_modify(|p| *p = None).or_insert(project);
+    }
+    for helper in boxes.iter_mut().filter(|b| b.internal && b.role == "files" && b.run.is_none()) {
+        let Some(id) = helper.exec.as_deref().filter(|id| id.starts_with("fs:")) else { continue };
+        match projects.get(id) {
+            Some(Some(project)) if helper.group == "This Mac" || helper.group == *project => helper.group.clone_from(project),
+            // All projects groups by execution ID alone. A shared key would count the helper twice.
+            _ => helper.exec = None,
+        }
+    }
+}
+
 /// A filtered server's controller publishes its ports. Show them on the server that owns them.
 fn assign_server_ports(boxes: &mut [BoxStat], projects: &[Project]) {
     for index in 0..boxes.len() {
@@ -859,6 +878,7 @@ fn publish(parts: &mut Parts, w: &mut World) {
             }
         }
     }
+    assign_service_files(&mut w.boxes);
     assign_server_ports(&mut w.boxes, &w.projects);
     w.boxes.sort_by(|a, b| {
         (a.group == "This Mac")
@@ -6667,6 +6687,73 @@ mod tests {
             ["Dev server", "Command", "Command", "Project checks", "codex/work", "claude", "Box"]
         );
         assert!(runs[0].agent.is_empty() && runs[0].session.is_empty());
+    }
+
+    #[test]
+    fn persistent_services_keep_their_files_helpers_in_project_scope() {
+        let service = |project: &str, key: &str| BoxStat {
+            group: project.into(),
+            dir: format!("/{project}"),
+            role: "service: db".into(),
+            exec: Some(format!("fs:{key}")),
+            container: format!("{key}-service"),
+            mem: 100,
+            cpu: 2.,
+            ..Default::default()
+        };
+        let files = |key: &str| BoxStat {
+            group: "This Mac".into(),
+            internal: true,
+            role: "files".into(),
+            exec: Some(format!("fs:{key}")),
+            container: format!("{key}-owner"),
+            mem: 5,
+            cpu: 1.,
+            ..Default::default()
+        };
+        let mut parts = Parts {
+            boxes: vec![files("a"), service("other", "b"), files("b"), service("api", "a"), files("orphan")],
+            ..Default::default()
+        };
+        let mut w = World::default();
+        let scope = Scope { project: Some("api".into()), ..Default::default() };
+        publish(&mut parts, &mut w);
+        let project: Vec<_> = w.service_boxes_in(&scope).collect();
+        assert_eq!(project.len(), 2);
+        let owner = project.iter().find(|b| b.internal).unwrap();
+        assert_eq!(owner.container, "a-owner");
+        assert!(owner.dir.is_empty() && owner.run.is_none());
+        assert_eq!(project.iter().map(|b| b.mem).sum::<u64>(), 105);
+        assert_eq!(project.iter().map(|b| b.cpu).sum::<f32>(), 3.);
+        assert_eq!(w.service_boxes_in(&Scope::default()).count(), 5);
+        assert_eq!(w.boxes.iter().find(|b| b.container == "b-owner").unwrap().group, "other");
+        assert_eq!(w.boxes.iter().find(|b| b.container == "orphan-owner").unwrap().group, "This Mac");
+
+        // A second claimant must not draw the same helper under both projects.
+        parts.boxes.push(BoxStat { container: "conflicting-service".into(), ..service("other", "a") });
+        publish(&mut parts, &mut w);
+        assert_eq!(w.service_boxes_in(&scope).count(), 1);
+        let owner = w.boxes.iter().find(|b| b.container == "a-owner").unwrap();
+        assert!(owner.exec.is_none() && owner.group == "This Mac");
+    }
+
+    #[test]
+    fn shared_files_controller_and_run_helpers_stay_separate_from_persistent_services() {
+        let files =
+            BoxStat { internal: true, group: "This Mac".into(), role: "files".into(), exec: Some("fs:".into()), ..Default::default() };
+        let service = BoxStat { group: "api".into(), role: "service: db".into(), dir: "/api".into(), ..Default::default() };
+        let mut rows = [
+            BoxStat { exec: Some("fs:db".into()), ..service.clone() },
+            BoxStat { exec: Some("fs:".into()), ..service },
+            BoxStat { role: "files controller".into(), exec: Some("fs:controller".into()), ..files.clone() },
+            BoxStat { run: Some("dev".into()), exec: Some("dev".into()), group: "web".into(), ..files.clone() },
+            files,
+        ];
+        assign_service_files(&mut rows);
+        assert_eq!(rows[2].group, "This Mac");
+        assert_eq!((rows[3].group.as_str(), rows[3].exec.as_deref()), ("web", Some("dev")));
+        assert_eq!(rows[4].group, "This Mac");
+        assert!(rows[4].exec.is_none());
     }
 
     #[test]
