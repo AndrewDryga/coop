@@ -2239,45 +2239,34 @@ impl FollowUp {
     }
 }
 
-/// The task a project gets when Coop's files were just written into it for the first time, as the
-/// arguments of `coop tasks add`. The defaults make a box that starts; this task makes the
-/// project's own checks and its app run in it. The agent that takes it has seen nothing else.
+/// The first task evaluates the setup in the box, where the agent can see which
+/// components actually run. Every checklist item must apply to every project.
 pub fn setup_task() -> Vec<String> {
-    let mut argv: Vec<String> =
-        ["coop", "tasks", "add", "Set this project up so its checks and its app run in the box"].map(String::from).to_vec();
+    let mut argv = ["coop", "tasks", "add", "Verify this project in the Coop box"].map(String::from).to_vec();
     let mut add = |flag: &str, text: &str| argv.extend([flag.to_string(), text.to_string()]);
     add(
         "--context",
-        "Coop's files were just written into this project with defaults. The project's own tests and checks may not run in the box yet, \
-         its services are not defined, and its app was never started there.",
+        "Coop has written the initial setup. Use the `coop-setup` skill at `.agent/skills/coop-setup/SKILL.md`. \
+         If that file is absent, read `.agent/kb/coop-setup.md` instead.",
     );
-    add("--acceptance", "The project's own check command passes in the box.");
-    add("--acceptance", "Every service the tests or the app need is defined in the project's Compose file and starts.");
+    add("--acceptance", "The project's required checks pass inside the box. Any services they or the app need are ready and reachable.");
     add(
         "--acceptance",
-        "A web app starts on a `serve:` port and one screenshot of it is in this task's `screenshots/`. A project with no web app says so.",
+        "Prove each component works. For a web UI, open a real page and save a screenshot in this task's `screenshots/`. \
+         For an API or worker, verify a response or job. For a CLI, check output and exit status. For a library, test its public API. \
+         For infrastructure, run local validation without deploying.",
     );
-    add("--acceptance", "This task's log lists each command that ran with its result, and each one that could not run and why.");
-    add(
-        "--acceptance",
-        "Not done: a check that was only read and never run; a service left out because it needed a network rule; \
-         closing while the box still lacks a tool the checks need.",
-    );
+    add("--acceptance", "Log the commands, results and evidence. A failed, skipped or blocked required check keeps the task open.");
+    add("--approach", "Try the existing setup first. If it works, record the evidence and finish without edits or a commit.");
     add(
         "--approach",
-        "Work in rounds. When the box must be rebuilt or network rules approved before anything more can run, leave the setup files \
-         uncommitted, record what is needed as `needs_host` with `tasks_update_state`, and stop: the next round continues from them.",
+        "For a rebuild or approval, leave setup edits uncommitted. Save the exact host action and pending checks with \
+         `tasks_update_state` and `needs_host`, then stop. Recheck them after resuming.",
     );
-    add("--approach", "The task binds one commit: make it once, when the checks pass and the screenshot is saved.");
-    add("--approach", "Fix what fails in the setup files, not in the project's code.");
-    add(
-        "--subtask",
-        "Read the README, the build files and the CI configuration; write `.tool-versions`, the box Dockerfile, the Compose file, \
-         and `serve:`, `gate:` and `box.egress_rules` in `.agent/project.yaml`",
-    );
-    add("--subtask", "In the rebuilt box, run the project's install, build, tests and checks until they pass");
-    add("--subtask", "Start the app on its `serve:` port, install Chromium with `npx playwright install chromium`, and save a screenshot");
-    add("--subtask", "Write the commands that work into AGENTS.md, then commit the setup files");
+    add("--subtask", "Identify components, tool versions, dependencies and checks from project instructions and CI");
+    add("--subtask", "Run the required build and checks in the box, fixing only setup gaps");
+    add("--subtask", "Exercise each component and record the results in the task log");
+    add("--subtask", "Commit only necessary setup changes once, or document why the existing setup passed unchanged");
     argv
 }
 
@@ -4784,6 +4773,15 @@ mod preset_tests {
         }
         for flag in ["--context", "--acceptance", "--approach", "--subtask"] {
             assert!(options.iter().any(|o| o == flag), "{flag}");
+        }
+        let task = options.join(" ");
+        for guide in [".agent/skills/coop-setup/SKILL.md", ".agent/kb/coop-setup.md"] {
+            assert!(task.contains(guide), "missing in-box guide {guide}");
+        }
+        assert!(!task.contains("playwright install"));
+        for pair in options.chunks_exact(2).filter(|pair| pair[0] == "--subtask") {
+            // Every checklist item is mandatory for every kind of project.
+            assert!(!pair[1].contains("screenshot") && !pair[1].contains("Chromium"));
         }
         // COOP_GUI_PRINT_SETUP_TASK prints the command, to run it against a real coop by hand.
         if std::env::var("COOP_GUI_PRINT_SETUP_TASK").is_ok() {

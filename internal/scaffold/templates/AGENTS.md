@@ -116,6 +116,8 @@ fixing, `/verify-api` before calling anything you're not sure exists, and
 `/review-board` for a thorough multi-hat review before landing. A fresh scaffold keeps them in
 `.agent/skills/`; an existing real `.claude/skills/` remains the project-owned source instead.
 Selected agent dirs (`.agents`, `.claude`, `.codex`, `.grok`) link to the established source.
+For initial verification in a box, read `.agent/skills/coop-setup/SKILL.md`.
+If that file is absent, read `.agent/kb/coop-setup.md` instead.
 
 ## Taste
 Every correction from me becomes a rule the same day: fix it, record it in

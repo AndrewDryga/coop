@@ -1860,8 +1860,7 @@ impl Shell {
         self.live.poke.store(true, Ordering::Relaxed);
         self.set_scope(Some(s.name.clone()), None, cx);
         self.go(Page::Tasks, cx);
-        // A project that just got its first Coop files also gets the task that makes its own
-        // checks and its app run in the box. Nothing starts: the task's buttons start it.
+        // Only a first setup gets a verification task. The user chooses when to run it.
         if s.files_task() {
             if self.mode == Mode::Demo {
                 self.say("Simulated: filed the setup task", cx);

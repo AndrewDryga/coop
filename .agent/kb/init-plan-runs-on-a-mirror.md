@@ -2,7 +2,7 @@
 name: init-plan-runs-on-a-mirror
 description: coop init --plan runs the real setup on a mirror of the project and reports the difference; what the mirror holds, why a recording dry run was rejected, what the digest binds, and what --apply checks afterwards
 subsystem: cli
-sources: [internal/cli/build_cmd.go, internal/box/project_preparation.go, skills/coop/SKILL.md, skills/coop/references/setup.md, gui/src/onboard.rs, gui/src/views/setup.rs, gui/src/setup.rs, internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go, internal/box/network_admission.go, internal/box/derived_image.go, internal/box/filtered.go, internal/box/run.go]
+sources: [gui/src/model.rs, internal/scaffold/stock.go, internal/scaffold/templates/skills/coop-setup/SKILL.md, internal/cli/build_cmd.go, internal/box/project_preparation.go, skills/coop/SKILL.md, skills/coop/references/setup.md, gui/src/onboard.rs, gui/src/views/setup.rs, gui/src/setup.rs, internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go, internal/box/network_admission.go, internal/box/derived_image.go, internal/box/filtered.go, internal/box/run.go]
 updated: 2026-12-16
 ---
 
@@ -15,6 +15,12 @@ The app embeds the same guide at compile time so an external agent needs no skil
 Keep both `coop init` commands on their own lines in the guide. `setup_prompt` substitutes
 the executable and appends `Choices::args()` to each. Its test checks the preview and apply
 commands together. The agent obtains a fresh digest in the selected folder.
+
+**After onboarding.** The first desktop task reads the in-box `coop-setup` skill.
+A project keeping its own Claude skills gets the same text at `.agent/kb/coop-setup.md`.
+The setup commit discovers paths by running init on a stripped mirror. Keep real skill
+source directories empty there so init selects the same guide path without copying
+custom skills. The normal preview still mirrors existing files for no-clobber checks.
 
 **The desktop review.** The optional AGENTS.md change belongs inside the review because the
 page scrolls past the checklist. Only the review button sends `--commit-changes` with
@@ -214,6 +220,7 @@ inside the project. The plan does not get that far: `planToolchains` sees the li
 and returns a notice with the lines to add to the link's target.
 
 ## Changelog
+- 2026-12-16 — Preserved skill source selection for the in-box setup guide and its setup commit.
 - 2026-12-16 — documented scoped commits, reviewed builds and automatic probes from initial setup.
 - 2026-12-16 — traced the desktop clipboard and public skill to one shared setup guide.
 - 2026-12-15 — recheck the sandbox and requirements before reporting probe results.

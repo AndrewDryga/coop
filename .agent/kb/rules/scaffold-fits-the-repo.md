@@ -2,9 +2,9 @@
 name: scaffold-fits-the-repo
 description: "`coop init` generates for the detected stack and stays neutral when it detects nothing"
 scope: scaffold
-sources: [internal/scaffold/scaffold.go, internal/scaffold/gates.go, internal/scaffold/projectfile.go, internal/scaffold/gates_test.go, internal/scaffold/scaffold_test.go]
-check: "go test ./internal/scaffold -run 'TestElixirRustGateListBased|TestGateWarnsWhenTheFormatterIsMissing|TestPreCommitHookStopsWhenTheFormatterFails|TestToolchains|TestInitSkillsSource'"
-updated: 2026-11-17
+sources: [internal/scaffold/scaffold.go, internal/scaffold/gates.go, internal/scaffold/projectfile.go, internal/scaffold/gates_test.go, internal/scaffold/scaffold_test.go, gui/src/model.rs, internal/scaffold/templates/skills/coop-setup/SKILL.md]
+check: "go test ./internal/scaffold -run 'TestElixirRustGateListBased|TestGateWarnsWhenTheFormatterIsMissing|TestPreCommitHookStopsWhenTheFormatterFails|TestToolchains|TestInitSkillsSource|TestSkillsTemplatesMatchCanonical'"
+updated: 2026-12-16
 ---
 
 # coop init scaffolds what the repo uses — it never imposes a stack
@@ -41,6 +41,11 @@ seed Coop templates into an adopted project-owned directory, and preserve any ex
 already resolves to a directory. Box-time synthesis must use the same source priority so an agent
 omitted during init still sees the repo's skills.
 
+**Match verification to the deliverable.** Every subtask on the first desktop task is
+mandatory. Keep the checklist applicable to all stacks and put component-specific proof
+in the acceptance criteria and `coop-setup`. Require a screenshot for a browser UI only.
+A working setup can close on recorded evidence without editing files or making a commit.
+
 **When unsure, don't pollute — ask.** If nothing is detected, the gate is left **neutral**
 (documented but inert: zero imposed checks) rather than guessing. At a terminal `coop init`
 *asks* which gate to add; piped/CI (`!ui.IsTerminal(os.Stdin)`) it stays neutral and never
@@ -69,6 +74,9 @@ blocks. Guessing wrong is worse than doing nothing.
   exception: preserve it and print chaining guidance.
 
 ## Changelog
+- 2026-12-16 — Checked the desktop task generator, the host preview guide and the
+  box's browser help. Only the task checklist forced a browser install. Covered
+  skill delivery for fresh scaffolds and project-owned skill directories.
 - 2026-11-17 — `check:` names the five scaffold tests the body cites as proof of the gate claims;
   the claim that `coop init` stays neutral when it detects nothing stays review-only (audit R3-4;
   checked the tests in internal/scaffold/gates_test.go and scaffold_test.go).

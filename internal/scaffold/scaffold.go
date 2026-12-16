@@ -172,10 +172,13 @@ func Init(repo, stack string, gateLangs, agentDirs []string, services ...string)
 		}
 	}
 
+	// Keep the guide available to the first task without seeding project-owned skills.
 	if skillsRoot == filepath.Join(repo, ".agent", "skills") {
 		if err := s.copySkills(); err != nil {
 			return s.notices, err
 		}
+	} else if err := s.writeIfAbsent(filepath.Join(repo, setupGuide), setupSkill, 0o644); err != nil {
+		return s.notices, err
 	}
 	// The committed per-project config (serve ports, monorepo members). Never clobbers an existing one.
 	subs, err := DetectSubprojects(repo)
@@ -503,6 +506,11 @@ func (s *scaffolder) linkSkillsIfAbsent(target, link string) error {
 		return err == nil && resolved.IsDir()
 	})
 }
+
+const (
+	setupGuide = ".agent/kb/coop-setup.md"
+	setupSkill = "templates/skills/coop-setup/SKILL.md"
+)
 
 func (s *scaffolder) copySkills() error {
 	entries, err := templates.ReadDir("templates/skills")

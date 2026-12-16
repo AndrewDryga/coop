@@ -168,6 +168,13 @@ for it, then runs its own. The fix leaves any pending AGENTS.md change to the se
 coop cannot pin, a custom image, a failed build, and a tool still missing after it each stop the
 fix with what to do next.
 
+When you open a project after first setup, look in **Tasks** for **Verify this project
+in the Coop box**. Run it when ready. Its [coop-setup skill](../.agent/skills/coop-setup/SKILL.md)
+guides the agent through the project's own checks and a smoke test for each component.
+Only a web UI needs a browser screenshot. If the existing setup passes, the agent records
+the results and finishes without a commit. A required rebuild or approval pauses the task
+with the host action and checks still to run.
+
 Use **Copy a setup prompt for my agent** to get help with a project's toolchain, services or
 network requirements. Paste the message into your coding agent. It includes the
 [setup guide](../skills/coop/references/setup.md), project folder, path to `coop` and your

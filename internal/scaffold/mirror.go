@@ -214,6 +214,15 @@ func (m *mirror) subfolder(child, name string, depth int, whole, queue, state bo
 		return nil
 	case name == ".agent" || (depth == 0 && m.owned[name]):
 		if m.bare && depth == 0 {
+			// The chosen skills source determines where Init writes the setup guide.
+			// Preserve directory presence for that choice, never the user's skills.
+			for _, rel := range append(agents.EstablishedSkillsSources(), ".agent/skills") {
+				if filepath.Dir(rel) == child {
+					if info, err := m.src.Lstat(rel); err == nil && info.IsDir() {
+						return os.MkdirAll(filepath.Join(m.dst, rel), 0o755)
+					}
+				}
+			}
 			return nil
 		}
 		if err := mk(); err != nil || m.bare {

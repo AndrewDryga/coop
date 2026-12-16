@@ -82,6 +82,8 @@ func stockContents(repo, rel string) []string {
 	switch rel {
 	case "AGENTS.md":
 		template("templates/AGENTS.md")
+	case setupGuide:
+		template(setupSkill)
 	case ".agent/tasks/README.md":
 		template("templates/agent/tasks/README.md")
 	case ".agent/loop.yaml":

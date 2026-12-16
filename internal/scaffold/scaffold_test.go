@@ -501,10 +501,14 @@ func TestInit(t *testing.T) {
 	}
 
 	// Skills were copied into the canonical dir.
-	for _, s := range []string{"spec", "investigate", "review-board"} {
+	for _, s := range []string{"spec", "investigate", "review-board", "coop-setup"} {
 		if _, err := os.Stat(filepath.Join(repo, ".agent/skills", s, "SKILL.md")); err != nil {
 			t.Errorf("skill %s not copied: %v", s, err)
 		}
+	}
+
+	if _, err := os.Lstat(filepath.Join(repo, ".agent/kb/coop-setup.md")); !os.IsNotExist(err) {
+		t.Errorf("fresh project has a duplicate setup guide: %v", err)
 	}
 
 	// The canonical cross-agent instructions teach professional use of native
@@ -595,6 +599,23 @@ func TestInitSkillsSource(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(repo, ".claude", "skills", "spec")); !os.IsNotExist(err) {
 			t.Errorf("init seeded Coop templates into project-owned Claude skills: %v", err)
+		}
+		// The first task needs the same guide without seeding the adopted skill source.
+		guide := ".agent/kb/coop-setup.md"
+		if !Stock(repo, guide) {
+			t.Errorf("missing stock setup guide at %s", guide)
+		}
+		if _, err := os.Lstat(filepath.Join(repo, ".claude/skills/coop-setup")); !os.IsNotExist(err) {
+			t.Errorf("setup guide leaked into the project's own skills: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, guide), []byte("our setup"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Init(repo, "", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(filepath.Join(repo, guide)); err != nil || string(got) != "our setup" {
+			t.Fatalf("re-init changed the project's setup guide: %v", err)
 		}
 		agents, err := os.ReadFile(filepath.Join(repo, "AGENTS.md"))
 		if err != nil {
