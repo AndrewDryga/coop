@@ -1,8 +1,7 @@
 # Changelog
 
-## Unreleased
+## 18.0.0
 
-<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 - **Review local changes before merging.** Select files to inspect, commit or discard in Review. Undo discard can recover the contents and staging for seven days, including after restarting the app.
 - **Find related blockers together in Needs you.** Review network access, see box builds and open the corresponding project or task. When only Coop's image changed, the desktop can rebuild approved inputs in the background. `coop build --approved-only` refuses changed inputs.
 - **See where Super Agent startup time goes.** Open Startup for step timings or Boxes for diagnostics. The app prepares the restored project in the background, limits concurrent starts and stops an idle Super Agent after 30 minutes.

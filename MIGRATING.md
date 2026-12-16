@@ -3,7 +3,7 @@
 Older upgrade notes are in
 [the v16.2.2 copy of this file](https://github.com/AndrewDryga/coop/blob/v16.2.2/MIGRATING.md).
 
-## Unreleased
+## v18.0.0
 
 ### Name the recommended option when blocking a task
 
