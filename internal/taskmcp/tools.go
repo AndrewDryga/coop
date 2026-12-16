@@ -820,18 +820,17 @@ func (s *Server) appendLog(_ context.Context, args json.RawMessage) *toolResult 
 
 const completionEvidenceHandoff = " — write nothing more inside that folder. Host finalization removes tmp/; never cite tmp/ as retained evidence. Cite only durable artifacts you verified before completion, or say the full log was not retained. Stored output is not independent proof a check ran."
 
-// bulkNote follows a completion with the bulk warning `coop tasks done` prints, or nothing when the
-// folder holds no bulk. Its advice is not the host's (record the build in log.md instead): the agent
-// has just been told to write nothing more inside that folder, so it leaves the decision to a person.
-// The folder is measured from the workspace, so a folder swapped for a link since the task was
-// located measures nothing.
+// bulkNote reports completion warnings without asking the agent to edit a
+// closed task. Start the walk at the workspace so swapped links stay out.
 func (s *Server) bulkNote(dir string) string {
-	headline, facts, ok := tasks.TaskBulkWarningBelow(s.authority.Workspace, dir)
-	if !ok {
+	headline, facts, bulk := tasks.TaskBulkWarningBelow(s.authority.Workspace, dir)
+	if headline == "" {
 		return ""
 	}
-	return "\n\n" + headline + ".\n" + strings.Join(facts, "\n") +
-		"\nLeave the folder as it is and say what these files are in your final reply, so a person can decide what to keep."
+	if bulk {
+		facts = append(facts, "Leave the folder as it is and say what these files are in your final reply, so a person can decide what to keep.")
+	}
+	return "\n\n" + headline + ".\n" + strings.Join(facts, "\n")
 }
 
 func (s *Server) complete(_ context.Context, args json.RawMessage) *toolResult {

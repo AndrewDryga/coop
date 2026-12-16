@@ -134,6 +134,12 @@ func TestCompletionResultWarnsAboutBulk(t *testing.T) {
 		setup: func(t *testing.T, dir string) { write(t, filepath.Join(dir, "artifacts", "coop"), elf, 0o755, 0) },
 		want:  []string{"\n\nThe task folder holds 1 compiled program.\nPrograms: artifacts/coop" + kept},
 	}, {
+		name: "screenshot outside Screens",
+		setup: func(t *testing.T, dir string) {
+			write(t, filepath.Join(dir, "artifacts", "review.png"), "image", 0o644, 0)
+		},
+		want: []string{"Tasks → Screens", "screenshots/<view>/v1.png"},
+	}, {
 		name: "oversized folder",
 		setup: func(t *testing.T, dir string) {
 			write(t, filepath.Join(dir, "artifacts", "trace.jsonl"), "", 0o644, 25_000_001)

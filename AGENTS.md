@@ -96,10 +96,14 @@ churn.
   `10_in_progress/` task, or you after a review — resumes from the note instead of re-deriving it
   from the diff. Overwrite, not append (that's the task's `log.md`); never blanked by hand — it
   travels with the task to `99_done/`.
+- Save UI screenshots in the task's `screenshots/<view>/` before completing it. Keep
+  `before.png` for an existing view, then `v1.png`, `v2.png` and so on at the same size.
+  Check that each view appears in the task's `screenshots` list in `coop status --json`
+  when available. Only pictures in `screenshots/` appear in Tasks → Screens.
 - `tmp/` · `artifacts/` — task-local working outputs with different lifetimes. Put disposable,
   resumable scratch work (including temporary worktrees and patches) in `tmp/`; it follows todo,
-  in-progress, and blocked moves, then Coop removes it when the task reaches done. Promote evidence
-  worth retaining to `artifacts/` before completion; artifacts remain with the archived task.
+  in-progress, and blocked moves, then Coop removes it when the task reaches done. Keep UI captures
+  in `screenshots/` and other lasting evidence in `artifacts/`. Both survive completion.
   A task folder cannot hold symbolic links: create virtual environments, node_modules and similar
   link-heavy trees under /tmp, not the task's tmp/.
 - `tmp/attachments/` — directly under `.agent/`, not a task's `tmp/`: the files a person hands to an

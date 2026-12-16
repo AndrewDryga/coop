@@ -2,12 +2,20 @@
 name: task-folders-keep-evidence-not-bulk
 description: "a task folder keeps evidence, never rebuildable bulk (record commit, sha256 and build command); scratch goes in tmp/; only the layout sits at the queue root"
 scope: agent-workflow
-sources: [internal/tasks/clutter.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/loop/loop.go, internal/loop/prompts.go, internal/forkctl/land.go, internal/forkctl/isolated_land.go, internal/taskmcp/tools.go, internal/scaffold/templates/agent/tasks/README.md, .agent/tasks/README.md]
-check: "go test ./internal/tasks -run 'TestDoneWarnsAboutRebuildableBulk|TestTaskBulkWarningSkipsScratch|TestTaskBulkWarningStopsAtItsLimits|TestListWarnsAboutQueueRootStrays'"
-updated: 2026-10-16
+sources: [AGENTS.md, internal/scaffold/templates/AGENTS.md, internal/tasks/snapshot.go, internal/tasks/clutter.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/loop/loop.go, internal/loop/prompts.go, internal/forkctl/land.go, internal/forkctl/isolated_land.go, internal/taskmcp/tools.go, internal/scaffold/templates/agent/tasks/README.md, .agent/tasks/README.md]
+check: "go test ./internal/tasks -run 'TestDoneWarnsWhenImagesAreOnlyInArtifacts|TestDoneWarnsAboutRebuildableBulk|TestTaskBulkWarningSkipsScratch|TestTaskBulkWarningStopsAtItsLimits|TestListWarnsAboutQueueRootStrays'"
+updated: 2026-12-16
 ---
 
 # Keep evidence in a task folder, never what a build can recreate
+
+Save each UI view in the task's `screenshots/<view>/` before completion. Capture
+`before.png` for existing views and number the results `v1.png`, `v2.png`, etc.
+Keep widths and distinct states in separate folders. Check the filenames against
+the task's `screenshots` in `coop status --json` when available. Tasks → Screens
+uses that list to count unopened pictures. Images in `artifacts/` can be reference
+material, so warn on completion when only that folder has images. Leave the
+choice of which images to share with the author.
 
 A task folder is the archive a reviewer or future maintainer reads. `artifacts/` holds evidence:
 repros, captured output, the logs that prove a check ran. It does not hold rebuildable bulk:
@@ -47,6 +55,10 @@ agents did, and `coop tasks done` only ever removed `tmp/`.
   `coop tasks rm` and a person's call.
 
 ## Changelog
+- 2026-12-16 — Five new desktop tasks kept all 14 screenshots in `artifacts/`.
+  Restored them to Screens. Of 81 archived tasks with image artifacts, 60 had
+  no filed screenshots. Left older material alone because artifacts can be inputs.
+  Checked host, loop, fork and in-box completion paths. They share the bounded walk.
 - 2026-10-16 — `coop fork merge` warns too, for each task a plain or isolated landing archives,
   naming the task's folder (`WarnTaskBulkWithFolder`), since a landing can archive several
   (`TestMergeWarnsAboutBulkInALandedTask` in `internal/forkctl`; `check:` names one package, so

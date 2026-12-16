@@ -51,6 +51,41 @@ func sparseFile(t *testing.T, path string, size int64) {
 	}
 }
 
+func TestDoneWarnsWhenImagesAreOnlyInArtifacts(t *testing.T) {
+	root := t.TempDir()
+	id := "2026-12-16-review"
+	dir := filepath.Join(root, StateInProgress, id)
+	writeTaskFile(t, filepath.Join(dir, "task.md"), "# Review\n- [x] Done\n")
+	writeTaskFile(t, filepath.Join(dir, "artifacts", "review.PNG"), "capture")
+	writeTaskFile(t, filepath.Join(dir, "screenshots", "one", "too-deep", "v1.png"), "not listed")
+	writeTaskFile(t, filepath.Join(dir, "tmp", "draft.png"), "draft")
+	stderr := captureStderr(t, func() {
+		if code, err := tasksFolderMove(root, []string{id}, StateDone, "done"); code != 0 || err != nil {
+			t.Fatalf("done = (%d, %v)", code, err)
+		}
+	})
+	if !strings.Contains(stderr, "Tasks → Screens") || !strings.Contains(stderr, "screenshots/<view>/v1.png") || strings.Contains(stderr, "build command") {
+		t.Fatalf("expected a screenshot filing reminder, got %s", stderr)
+	}
+	done := filepath.Join(root, StateDone, id)
+	if _, err := os.Stat(filepath.Join(done, "artifacts", "review.PNG")); err != nil || len(taskScreenshots(done)) != 0 {
+		t.Fatal("the reminder must leave the artifact alone")
+	}
+	writeTaskFile(t, filepath.Join(done, "screenshots", "Review", "v1.png"), "capture")
+	if headline, _, _ := TaskBulkWarning(root, done); headline != "" {
+		t.Errorf("warned after filing the screenshot: %s", headline)
+	}
+}
+
+func TestImageReminderKeepsBulkAdvice(t *testing.T) {
+	queue, dir := doneTaskDir(t)
+	sparseFile(t, filepath.Join(dir, "artifacts", "shot.webp"), bulkWarnBytes+1)
+	headline, facts, bulk := TaskBulkWarning(queue, dir)
+	if !bulk || !strings.Contains(headline, "25.0 MB") || !strings.Contains(strings.Join(facts, " "), "Tasks → Screens") {
+		t.Errorf("expected both warnings: %s %q", headline, facts)
+	}
+}
+
 // `coop tasks done` points out rebuildable bulk in the folder it archives — compiled programs and
 // more than 25 MB in all, wherever in the folder they sit — and still completes the task, deleting
 // nothing. Readable evidence (a log, an executable repro script), a non-executable ELF file,
@@ -220,12 +255,12 @@ func TestTaskBulkWarningSkipsScratch(t *testing.T) {
 	writeTaskFile(t, filepath.Join(dir, "task.md"), "# Ship it\n")
 	writeTaskBytes(t, filepath.Join(dir, "tmp", "coop"), elf, 0o755)
 	sparseFile(t, filepath.Join(dir, "tmp", "go.tar.gz"), 30_000_000)
-	if headline, facts, ok := TaskBulkWarning(queue, dir); ok {
+	if headline, facts, bulk := TaskBulkWarning(queue, dir); bulk || headline != "" {
 		t.Errorf("scratch in tmp/ warned: %s %q", headline, facts)
 	}
 	fileQueue, file := doneTaskDir(t)
 	sparseFile(t, filepath.Join(file, "tmp"), 30_000_000)
-	if headline, facts, ok := TaskBulkWarning(fileQueue, file); ok {
+	if headline, facts, bulk := TaskBulkWarning(fileQueue, file); bulk || headline != "" {
 		t.Errorf("a tmp file warned: %s %q", headline, facts)
 	}
 
@@ -270,7 +305,7 @@ func TestTaskBulkWarningStopsAtItsLimits(t *testing.T) {
 	// A chain of exactly 64 folders is measured fully, and holds nothing to warn about.
 	limitQueue, limit := doneTaskDir(t)
 	chain(t, limit, 64)
-	if headline, facts, ok := TaskBulkWarning(limitQueue, limit); ok {
+	if headline, facts, bulk := TaskBulkWarning(limitQueue, limit); bulk || headline != "" {
 		t.Errorf("64 levels of folders warned: %s %q", headline, facts)
 	}
 
@@ -282,7 +317,7 @@ func TestTaskBulkWarningStopsAtItsLimits(t *testing.T) {
 		}
 	}
 	writeTaskFile(t, filepath.Join(full, "tmp", "scratch.log"), "")
-	if headline, facts, ok := TaskBulkWarning(fullQueue, full); ok {
+	if headline, facts, bulk := TaskBulkWarning(fullQueue, full); bulk || headline != "" {
 		t.Errorf("10,000 entries warned: %s %q", headline, facts)
 	}
 	writeTaskFile(t, filepath.Join(full, "task.md"), "# Ship it\n")
@@ -359,7 +394,7 @@ func TestBulkWalkNeverFollowsALinkAboveTheTask(t *testing.T) {
 			if err := os.Symlink(outside, filepath.Join(project, swapped)); err != nil {
 				t.Fatal(err)
 			}
-			if headline, facts, ok := TaskBulkWarning(queue, dir); ok {
+			if headline, facts, bulk := TaskBulkWarning(queue, dir); bulk || headline != "" {
 				t.Errorf("the walk followed %s to a folder outside the project: %s %q", swapped, headline, facts)
 			}
 		})
@@ -394,7 +429,7 @@ func TestBulkWalkFromTheWorkspaceNeverFollowsALink(t *testing.T) {
 			if _, _, ok := TaskBulkWarning(queue, dir); !ok {
 				t.Fatal("from the project folder the walk did not reach the other project, so the swap proves nothing")
 			}
-			if headline, facts, ok := TaskBulkWarningBelow(workspace, dir); ok {
+			if headline, facts, bulk := TaskBulkWarningBelow(workspace, dir); bulk || headline != "" {
 				t.Errorf("the walk followed %s to another project: %s %q", swapped, headline, facts)
 			}
 		})

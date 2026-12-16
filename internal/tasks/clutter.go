@@ -36,23 +36,34 @@ const (
 )
 
 // TaskBulkWarning is the heads-up about a task that was just completed in the queue at queueRoot: a
-// headline and the facts behind it, one per line, when its folder holds a compiled program or more
-// than bulkWarnBytes, or is too deep or too full to measure. ok is false otherwise, which is most of
-// the time. It looks at the whole folder, not only artifacts/: agents also leave builds at the
+// headline and the facts behind it, one per line, for rebuildable bulk, an incomplete walk,
+// or images in artifacts/ with none in Screens. An empty headline means no warning. bulk
+// selects the extra advice for large files and programs. Agents also leave builds at the
 // task's top level and in folders of their own naming. `coop tasks done` and the loop print it with
 // WarnTaskBulk, a fork landing with WarnTaskBulkWithFolder; the in-box task tool returns it to the
 // agent that completed the task, through TaskBulkWarningBelow.
-func TaskBulkWarning(queueRoot, taskDir string) (headline string, facts []string, ok bool) {
+func TaskBulkWarning(queueRoot, taskDir string) (headline string, facts []string, bulk bool) {
 	return TaskBulkWarningBelow(filepath.Dir(filepath.Dir(queueRoot)), taskDir)
 }
 
 // TaskBulkWarningBelow is TaskBulkWarning measured from top, a folder that holds the task folder.
 // The in-box task tool passes the folder the box mounts, which the box cannot replace, so the walk
 // down to the task never starts below a folder the box could swap for a link (taskFolderBulk).
-func TaskBulkWarningBelow(top, taskDir string) (headline string, facts []string, ok bool) {
+func TaskBulkWarningBelow(top, taskDir string) (headline string, facts []string, bulk bool) {
 	m := taskFolderBulk(top, taskDir)
 	big := m.size > bulkWarnBytes
-	if !big && len(m.programs) == 0 && m.stopped == "" {
+	bulk = big || len(m.programs) > 0 || m.stopped != ""
+	// Artifacts can also be reference images. Never move them into the
+	// screenshot feed or make them eligible for publication automatically.
+	if m.stopped == "" && m.artifactImage && !m.screenshot {
+		const why = "Images in artifacts/ stay out of Tasks → Screens"
+		const how = "For UI changes, save each view in screenshots/<view>/v1.png before completing the task."
+		if !bulk {
+			return why, []string{how}, false
+		}
+		facts = append(facts, why+". "+how)
+	}
+	if !bulk {
 		return "", nil, false
 	}
 	if m.stopped != "" {
@@ -97,16 +108,19 @@ func WarnTaskBulkWithFolder(queueRoot, taskDir string) bool {
 // warnTaskBulk prints TaskBulkWarning, led by the task's folder when withFolder is set. Agents name
 // task folders too, so the folder is escaped like the names after it.
 func warnTaskBulk(queueRoot, taskDir string, withFolder bool) bool {
-	headline, facts, ok := TaskBulkWarning(queueRoot, taskDir)
-	if !ok {
+	headline, facts, bulk := TaskBulkWarning(queueRoot, taskDir)
+	if headline == "" {
 		return false
 	}
 	if withFolder {
 		facts = slices.Insert(facts, 0, "Folder: "+ui.SafeInline(displayPath(taskDir)))
 	}
 	ui.Note("")
-	ui.Warning(headline, strings.Join(facts, "\n"),
-		"For a file a build can recreate, record its commit, sha256 and build command in log.md instead.")
+	advice := ""
+	if bulk {
+		advice = "For a file a build can recreate, record its commit, sha256 and build command in log.md instead."
+	}
+	ui.Warning(headline, strings.Join(facts, "\n"), advice)
 	return true
 }
 
@@ -120,11 +134,13 @@ type taskFile struct {
 // executables among them that are compiled programs, its namesShown largest files, biggest first,
 // and, when the walk stopped at a limit, the fact that says which.
 type bulkMeasure struct {
-	size     int64
-	programs []string
-	largest  []taskFile
-	entries  int
-	stopped  string
+	artifactImage bool
+	screenshot    bool
+	size          int64
+	programs      []string
+	largest       []taskFile
+	entries       int
+	stopped       string
 }
 
 // taskFolderBulk measures the task folder taskDir, which top holds. Its top-level tmp/ does not
@@ -213,6 +229,16 @@ func (m *bulkMeasure) measureFile(dir *os.File, base, name string) {
 		return
 	}
 	m.size += st.Size
+	if isPicture(base) {
+		// Match the two levels read by taskScreenshots without a second,
+		// unbounded walk of the agent-writable task folder.
+		switch {
+		case strings.HasPrefix(name, "artifacts/"):
+			m.artifactImage = true
+		case strings.HasPrefix(name, "screenshots/") && strings.Count(name, "/") <= 2:
+			m.screenshot = true
+		}
+	}
 	m.largest = append(m.largest, taskFile{name, st.Size})
 	slices.SortStableFunc(m.largest, func(a, b taskFile) int { return cmp.Compare(b.size, a.size) })
 	m.largest = m.largest[:min(len(m.largest), namesShown)]

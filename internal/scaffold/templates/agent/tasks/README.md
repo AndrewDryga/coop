@@ -281,6 +281,8 @@ before you edit and `v1.png` once it works. After each later change to that view
 number (`v2.png`, `v3.png`) and keep the earlier ones: the highest number is the current result.
 Use the same window size, page and scroll position for every picture in a folder, so a tool can
 compare them pixel by pixel. A view the change adds has no `before.png`.
+Only pictures in `screenshots/` appear in Tasks → Screens. If images are present
+only in `artifacts/`, completion gives a reminder and leaves the files in place.
 
 `artifacts/` holds other durable evidence a reviewer or future maintainer needs: repros, captured data, the logs that
 prove a check ran. Both remain with the task in `99_done/` until a human prunes the archive, so
