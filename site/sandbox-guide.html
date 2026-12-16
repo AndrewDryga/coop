@@ -101,7 +101,10 @@
       <div class="guide-intro">
         <p class="guide-eyebrow"><a href="docs.html">Documentation</a> / Get started</p>
         <h1>Run Claude Code or Codex in a sandbox.</h1>
-        <p class="guide-lead">Set up co:op, run one small task, and review the changes.</p>
+        <p class="guide-lead">Use your own Git project. Choose what the agent can read and where it can connect, then review its changes.</p>
+        <div class="guide-prerequisites">
+          <p>Prefer a sample project? Start with <a href="claude-code-sandbox.html">Claude Code</a>, <a href="codex-sandbox.html">Codex CLI</a>, <a href="antigravity-cli-sandbox.html">Antigravity CLI</a> or <a href="grok-cli-sandbox.html">Grok CLI</a>.</p>
+        </div>
         <div class="guide-prerequisites">
           <h2>Before you start</h2>
           <ul>
@@ -125,8 +128,7 @@
       <article class="docs-main" aria-label="Step-by-step instructions">
         <section class="doc-section guide-section" id="setup">
             <h2><span class="guide-step" aria-hidden="true">01</span>Install co:op and sign in</h2>
-<p>co:op runs your coding agent in a disposable container on your computer. Open a terminal and start your container runtime. The agent edits the project you start it from, so choose a checkout where you can review its changes.</p>
-<p class="guide-location">Host terminal</p>
+<p>The container goes away when the session ends. Edits to your checkout stay on disk.</p>
 <ul class="cmds" role="list">
               <li data-copy-kind="install"><code data-copy-source>curl -fsSL https://coop.dryga.com/<wbr>install.sh | sh</code></li>
             </ul>
@@ -135,26 +137,22 @@
               <li><code data-copy-source>coop version</code></li>
               <li><code data-copy-source>coop login claude</code></li>
             </ul>
-<p>Sign in to Claude Code. You keep the same models and subscription limits as in Claude Code.</p>
+<p>Your usual Claude Code models and subscription limits apply.</p>
 <details class="guide-detail"><summary>Using Codex instead?</summary><div><p>Sign in with this command, then use <code>coop codex</code> in step 5. The project, file and network checks are the same.</p><ul class="cmds" role="list">
               <li><code data-copy-source>coop login codex</code></li>
             </ul></div></details>
-<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>Check that <code>coop version</code> prints a version, your container runtime is running and you are signed in to your provider.</p></div>
           </section><section class="doc-section guide-section" id="project">
             <h2><span class="guide-step" aria-hidden="true">02</span>Initialize the checkout you will use</h2>
 <p>In your terminal, change into the root of your Git project. Check for existing work, then initialize co:op there.</p>
-<p class="guide-location">Host terminal · project root</p>
 <ul class="cmds" role="list">
               <li><code data-copy-source>git status --short</code></li>
               <li><code data-copy-source>coop init</code></li>
             </ul>
 <p>Review or commit any changes you already have so you can tell them apart from the agent’s work. To work in a separate copy, follow the <a href="overnight-guide.html#isolate">fork workflow</a> before starting the agent.</p>
 <p><code>coop init</code> may ask which languages and services this project uses. Press Enter to skip a question. A new project uses filtered networking. co:op keeps any existing project settings, so read <code>.agent/project.yaml</code> and the generated instructions to check how your project is configured.</p>
-<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>Check which checkout the agent will change, and review its co:op configuration. The container is disposable, but the agent’s edits to your project are not undone with it, unless you use a <a href="docs.html#forks">fork</a>.</p></div>
           </section><section class="doc-section guide-section" id="files">
             <h2><span class="guide-step" aria-hidden="true">03</span>Decide what the agent can read</h2>
 <p>co:op hides common secret files, including environment files and private keys, from the container. Check for other private data in your project, including files ignored by Git. If you already use VS Code Dev Containers, see <a href="box.html#reusing-a-devcontainer">how workspace mounts and SSH access differ</a>.</p>
-<p class="guide-location">Host terminal · project root</p>
 <ul class="cmds" role="list">
               <li><code data-copy-source>coop secrets find --include-ignored</code></li>
             </ul>
@@ -170,47 +168,40 @@ customer-export.csv</pre></div>
           </section><section class="doc-section guide-section" id="network">
             <h2><span class="guide-step" aria-hidden="true">04</span>Check the network and the sandbox</h2>
 <p>Check what a new run can reach before starting the agent.</p>
-<p class="guide-location">Host terminal · project root</p>
 <ul class="cmds" role="list">
               <li><code data-copy-source>coop net</code></li>
             </ul>
 <p>For this walkthrough, use filtered access. The agent should reach only its provider and the destinations you approved. If <code>coop net</code> shows open access or an unfamiliar rule, check <a href="docs.html#networking">the networking configuration</a> before starting.</p>
 <p>If the report says new runs need your approval, run <code>coop approve</code> on the host and review the requested access. Approve only the destinations you need. A new filtered project with no extra rules needs no approval.</p>
 <p>If your project has an <code>.agent/Dockerfile</code>, review it and the files it copies, then build the image before launching the agent:</p>
-<p class="guide-location">Host terminal · project root · when using a project image</p>
 <ul class="cmds" role="list"><li><code data-copy-source>coop build</code></li></ul>
 <p>The run’s filtered network rules do not apply during this build. If you change the Dockerfile or its inputs later, rebuild and restart the agent.</p>
 <p>Now run co:op’s isolation checks:</p>
-<p class="guide-location">Host terminal · project root</p>
 <ul class="cmds" role="list"><li><code data-copy-source>coop doctor</code></li></ul>
-<p>Read the full report, including checks it could not run. Fix failed checks and follow any setup instructions before continuing. A successful exit alone does not mean every check ran. These checks also do not verify your project’s secrets, dependencies or tests.</p>
+<p>Fix any failures before you start the agent.</p>
 <details class="guide-detail"><summary>A dependency or documentation site is blocked</summary><div><p>On the host, run <code>coop net blocked &lt;host&gt;</code> with the exact hostname that was blocked. Read the proposed rule and add the access you need to <code>.agent/project.yaml</code>. Review it with <code>coop approve</code>, then exit and restart the terminal agent session to use the new access.</p><p>The <a href="docs.html#networking">networking reference</a> explains rule syntax and approval.</p></div></details>
-<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>Review the network access and the isolation report, and fix any failure or setup problem they show.</p></div>
           </section><section class="doc-section guide-section" id="run">
             <h2><span class="guide-step" aria-hidden="true">05</span>Start with a task you can inspect</h2>
 <p>Launch the provider you signed in to. On the first filtered run, co:op prepares its own images and checks that the runtime can enforce the network rules. It starts the agent only if those checks pass.</p>
-<p class="guide-location">Host terminal · the same project root</p>
 <ul class="cmds" role="list">
               <li><code data-copy-source>coop_review_base=$(git rev-parse HEAD)</code></li>
               <li><code data-copy-source>coop claude</code></li>
             </ul>
-<p>The first command saves the starting commit in your host shell. If it fails, stop and fix the problem before starting the agent. Keep this terminal open for the final review. If you use another terminal, find that original commit before comparing changes. Comparing with the latest commit could miss work the agent has already committed.</p>
-<p>For Codex, run <code>coop codex</code> instead. A useful first prompt asks the agent to understand the project before changing it:</p>
+<p>The first command saves your starting commit. If it fails, fix that before launching the agent. Use the same terminal for the review so the diff includes any commits the agent makes.</p>
+<p>For Codex, run <code>coop codex</code> instead. Start by asking how the project runs its tests.</p>
 <blockquote class="guide-example"><p class="guide-label">Example prompt · inside the agent</p><p>Read AGENTS.md and find the command for the project’s focused tests. Explain which files and services the check needs. Do not edit files or install dependencies yet. If anything is missing or blocked, report it and wait.</p></blockquote>
 <p>Check its answer against the repository. Then ask for one small change, tell it which check to run, and ask it to stop when it can explain what changed and whether the check passed.</p>
 <p>If a check needs a tool or service missing from the container, follow the <a href="docs.html#toolchain">project image</a> or <a href="box.html#project-services">services documentation</a> to set it up before expanding the task. Filtered runs do not install your project’s build tools automatically.</p>
 <p>After setting up the tools and services, have the agent run your project’s actual check in the container. Fix any remaining setup problems before attempting an unattended run.</p>
-<p>Exit the agent with its normal quit command. Back in the same host terminal, inspect new files, commits, and the complete tracked diff from the starting commit:</p>
+<p>Exit the agent with its normal quit command. In the same terminal, check for new files and review the commits and changes since you started.</p>
 <ul class="cmds" role="list">
               <li><code data-copy-source>git status --short</code></li>
               <li><code data-copy-source>git log --oneline "$coop_review_base"..HEAD</code></li>
               <li><code data-copy-source>git diff "$coop_review_base"</code></li>
             </ul>
-<p>The diff shows all tracked changes since the starting commit, including work the agent staged or committed. Open any untracked files separately; their contents are not in this diff. Run the relevant project checks yourself and try the behavior you asked the agent to change.</p>
-<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>Review every changed file until you can explain the result, and run the project’s checks yourself.</p></div>
+<p>The diff includes staged and committed changes. Open untracked files separately, then run the project’s checks and try the change yourself.</p>
           </section><section class="doc-section guide-section" id="next">
             <h2><span class="guide-step" aria-hidden="true">06</span>Build on a verified first run</h2>
-<p>Want instructions for your agent? Choose <a href="claude-code-sandbox.html">Claude Code</a>, <a href="codex-sandbox.html">Codex CLI</a>, <a href="antigravity-cli-sandbox.html">Antigravity CLI</a> or <a href="grok-cli-sandbox.html">Grok CLI</a>.</p>
 <p><a href="coding-agent-sandboxes.html">See what Claude, Codex and Grok can read</a> with their own sandbox settings, and what changes when the whole agent runs in co:op.</p>
 <p>Keep the next task small until the project builds and tests reliably inside the container. For a queue that can continue without your supervision, use the overnight walkthrough.</p>
 <details class="guide-detail"><summary>Other runtimes and editor sessions</summary><div><p>Docker and <a href="install.html#container-runtimes">Apple Container</a> both keep your provider credentials outside the sandbox. If Docker is running, co:op prefers it. Set <code>COOP_RUNTIME=container</code> to choose Apple Container.</p><p>An agent connected through ACP can ask your editor to read files or run commands on your computer. The editor controls that access. Read the <a href="docs.html#editors">editor documentation</a> before using it.</p></div></details>
