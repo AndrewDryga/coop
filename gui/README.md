@@ -12,8 +12,9 @@ drawer reuses the session or starts one on demand. If the box idles out while th
 drawer is open, typing starts it again. Drafts stay local until you send them.
 In a task conversation, typing starts the box for that task. Opening the task alone
 starts nothing. If the task belongs to a fork, sending uses the fork's conversation.
-Click **Startup** beside **Conversation** or in the Super Agent drawer for the time
-spent on each step. **View logs** opens the startup terminal. After 20 seconds on one
+Click **Startup** in a task, the Super Agent drawer or **Review → Conversation** for
+the time spent on each step. **View logs** opens the startup terminal for that agent.
+A fork has its own log even while the parent project is building. After 20 seconds on one
 step you can cancel the start. Coop keeps an unsent message with its attachments for editing
 or retry. If delivery was possible but unconfirmed, read the conversation before sending again.
 
@@ -21,8 +22,8 @@ After the first prompt goes out, Coop can warm one other signed-in provider in t
 background. It favors a provider you have used recently. The desktop allows two parked
 boxes across projects and releases spares under memory pressure or after ten idle minutes.
 Use `COOP_ACP_WARM=0` to turn warming off. The active Super Agent stops after 30 idle minutes by default.
-The desktop allows three launches at once. Only one can be a background warmup,
-so a task and Super Agent can start together even then. Project builds run one at a time.
+The desktop allows five launches at once. Only one can be a background warmup,
+leaving room for four interactive starts. Project builds run one at a time.
 Interactive starts have priority over spare agents and queued automatic builds.
 
 Changing provider, model or effort can reuse the open session's supervisor. A provider

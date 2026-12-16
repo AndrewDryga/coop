@@ -878,6 +878,13 @@ fn main() {
             // COOP_GUI_TASKS sets up the Tasks page for a shot: "group=project,backlog,new,open=<title part>".
             if let Ok(spec) = std::env::var("COOP_GUI_TASKS") {
                 let _ = window.update(cx, |shell, window, cx| {
+                    let show_startup = |shell: &ui::Shell, thread: &mut std::sync::Arc<acp::Thread>, project: &str, stage: &str| {
+                        let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(p) = world.project(project) {
+                            std::sync::Arc::get_mut(thread).unwrap().spec.dir = p.path.clone();
+                        }
+                        thread.show_startup(stage == "stalled");
+                    };
                     for part in spec.split(',') {
                         match part.split_once('=').unwrap_or((part, "")) {
                             ("group", "project") => shell.task_group = model::TaskGroup::Project,
@@ -1185,11 +1192,7 @@ fn main() {
                                     let state = match stage { "starting" | "stalled" => State::Starting, "failed" => State::Failed("No provider is signed in".into()), "waiting" => State::Waiting, _ => State::Working };
                                     let mut thread = acp::Thread::shown(said, state);
                                     if matches!(stage, "starting" | "stalled") {
-                                        let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
-                                        if let Some(p) = world.project(&key.0) {
-                                            std::sync::Arc::get_mut(&mut thread).unwrap().spec.dir = p.path.clone();
-                                        }
-                                        thread.show_startup(stage == "stalled");
+                                        show_startup(shell, &mut thread, &key.0, stage);
                                     }
                                     // COOP_GUI_USAGE is "used/size/cost", for a picture of the context meter.
                                     if let Some(u) = std::env::var("COOP_GUI_USAGE").ok().map(|u| u.split('/').filter_map(|n| n.parse::<f64>().ok()).collect::<Vec<f64>>()).filter(|u| u.len() == 3) {
@@ -1239,7 +1242,11 @@ fn main() {
                                     use acp::{Item, State};
                                     let items: Vec<Item> = std::iter::once(Item::You("Two comments on src/export.rs: stop the retry loop after five tries, and name the constant.".into())).chain(said.iter().map(|l| match l.strip_prefix("▸ ") { Some(t) => Item::Tool(t.to_string()), None => Item::Agent(l.to_string()) })).collect();
                                     let thread = match stage {
-                                        "starting" => acp::Thread::shown(items[..1].to_vec(), State::Starting),
+                                        "starting" | "stalled" => {
+                                            let mut t = acp::Thread::shown(items[..1].to_vec(), State::Starting);
+                                            show_startup(shell, &mut t, &project, stage);
+                                            t
+                                        }
                                         "failed" => acp::Thread::shown(items[..1].to_vec(), State::Failed("No fork named \"csv-export\"".into())),
                                         "done" => acp::Thread::shown(items, State::Waiting),
                                         _ => acp::Thread::shown(items[..5].to_vec(), State::Working),

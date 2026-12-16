@@ -32,7 +32,7 @@ func TestDesktopStartupLeases(t *testing.T) {
 	if second.spare() != nil {
 		t.Fatal("overlapping spare launches")
 	}
-	// Even mid-warmup, a task conversation and Super Agent can start together.
+	// A single warmup leaves room for four interactive launches.
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	launched := false
@@ -42,15 +42,19 @@ func TestDesktopStartupLeases(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	other, err := second.start(ctx, nil)
-	if err != nil {
-		t.Fatalf("a spare blocked the second interactive start: %v", err)
+	var others []func()
+	for i := 2; i <= 4; i++ {
+		done, err := second.start(ctx, nil)
+		if err != nil {
+			t.Fatalf("spare blocked interactive start %d: %v", i, err)
+		}
+		defer done()
+		others = append(others, done)
 	}
-	defer other()
 	short, stop := context.WithTimeout(ctx, 20*time.Millisecond)
 	defer stop()
 	if _, err := second.start(short, nil); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("fourth launch: %v", err)
+		t.Fatalf("sixth launch: %v", err)
 	}
 	// Release a slot while a selected child waits. It must stop reporting
 	// queue time on admission, before the first helper has even started.
@@ -58,7 +62,7 @@ func TestDesktopStartupLeases(t *testing.T) {
 	waiting := box.RunSpec{Ctx: ctx, OnSetupStep: func(step string) {
 		steps = append(steps, step)
 		if step == "slot" {
-			other()
+			others[0]()
 		}
 	}}
 	done, err := a.desktopLaunch(&waiting)
@@ -70,6 +74,9 @@ func TestDesktopStartupLeases(t *testing.T) {
 		t.Fatalf("queued start steps: %q", steps)
 	}
 	done()
+	for _, finish := range others {
+		finish()
+	}
 	lease.started()
 	if second.spare() != nil {
 		t.Fatal("foreground start lost priority")

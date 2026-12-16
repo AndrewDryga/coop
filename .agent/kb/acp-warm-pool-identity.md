@@ -20,8 +20,8 @@ start it. The user's `COOP_ACP_WARM=0` still disables the pool. Desktop sessions
 use `FocusSpare` to keep one alternative per supervisor, favoring the most recently
 used eligible provider in the last week. Check memory pressure and idle time off
 the prompt path. Drop spares after ten minutes. Host file locks bound parked boxes
-to two and speculative launches to one of three launch slots. Even while a spare starts,
-two foreground launches fit. Only the selected child reports a wait. Report preparation
+to two and speculative launches to one of five launch slots. Even while a spare starts,
+four foreground launches fit. Only the selected child reports a wait. Report preparation
 as soon as the host grants the lease, before filesystem recovery.
 Release launch leases at the runtime callback or early exit. Release a parked lease
 on checkout or stop. These leases confer no authority to share a provider across
@@ -126,6 +126,7 @@ editor session's (`COOP_ACP_INNER`, no session run ID): a session daemon's child
 and still reports the stop.
 
 ## Changelog
+- 2026-12-16 — Raised the desktop launch limit to five. Only one spare can start at a time.
 - 2026-12-16 — Shared desktop warming with task and fork chats and reserved capacity for two interactive starts.
 - 2026-12-15 — added desktop startup leases, pressure handling and recent-provider preference.
 - 2026-12-15 — skip checkout proofs for empty slots and defer desktop warming until prompt delivery.

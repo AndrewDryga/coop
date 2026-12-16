@@ -67,8 +67,8 @@ func (b *desktopBudget) busy() bool {
 
 func noLease() {}
 
-// A task and Super Agent can start together even during the single spare
-// launch. The shared marker prevents speculative launches passing queued work.
+// A single spare can take one of five slots. The shared marker prevents
+// speculative launches passing queued work.
 func (b *desktopBudget) start(ctx context.Context, step func(string)) (func(), error) {
 	if b == nil {
 		return noLease, nil
@@ -85,7 +85,7 @@ func (b *desktopBudget) start(ctx context.Context, step func(string)) (func(), e
 			leave()
 			return nil, err
 		}
-		for _, slot := range []string{"first", "second", "third"} {
+		for _, slot := range []string{"first", "second", "third", "fourth", "fifth"} {
 			release, _, err := b.cfg.TryLock("desktop-start", slot)
 			if err == nil {
 				return sync.OnceFunc(func() { release(); leave() }), nil

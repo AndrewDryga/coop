@@ -3221,18 +3221,29 @@ impl Shell {
         Some(console)
     }
 
+    /// A fork is launched in the parent directory, so its path alone cannot
+    /// identify which startup the log and build links belong to.
+    pub fn startup_fork(&self, agent: &Arc<crate::acp::Thread>) -> Option<&str> {
+        self.fork_threads.iter().find(|(_, t)| Arc::ptr_eq(t, agent)).map(|((_, fork), _)| fork.as_str())
+    }
+
     pub fn show_startup_log(&mut self, agent: &Arc<crate::acp::Thread>, project: &str, cx: &mut Context<Self>) {
         if let Some(tab) = self.consoles.iter().find(|c| Arc::ptr_eq(&c.text, &agent.startup_output)).cloned() {
             return self.show_console(tab, cx);
         }
-        let name = if agent.spec.project_agent {
-            "Super Agent"
+        let (label, title) = if let Some(fork) = self.startup_fork(agent) {
+            (format!("Startup · {fork}"), format!("Fork: {fork} · {project}"))
         } else {
-            agent.spec.argv.windows(2).find(|a| a[0] == "--label").map_or("Task", |a| a[1].as_str())
+            let name = if agent.spec.project_agent {
+                "Super Agent"
+            } else {
+                agent.spec.argv.windows(2).find(|a| a[0] == "--label").map_or("Task", |a| a[1].as_str())
+            };
+            (format!("Startup · {project}"), format!("{name} · {project}"))
         };
         let tab = Arc::new(Console {
-            label: format!("Startup · {project}"),
-            title: format!("{name} · {project}"),
+            label,
+            title,
             text: agent.startup_output.clone(),
             follows: true,
             asks_nothing: Default::default(),

@@ -6738,7 +6738,9 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                     })));
             }
             if let Some(p) = w.projects.iter().find(|p| p.path == thread.spec.dir) {
-                if let Some(tab) = shell.box_console(p) {
+                if let Some(tab) = shell.box_console(p)
+                    && shell.startup_fork(thread).is_none()
+                {
                     line = line.child(startup_link("startup-build-log", thread.key(), "Build log").on_click(cx.listener(
                         move |this, _, _, cx| {
                             this.show_console(tab.clone(), cx);

@@ -29,11 +29,14 @@ Keep a blocked action compact. Show the count and a route to the files, with
 the tools to resolve the issue there. On a timeline distinguish measured state
 durations from the age of an item and the execution time of its agent.
 
-Show the same live startup stages, timings and log actions in task conversations
-and Super Agent. Count only actual queue time as waiting for a startup slot.
+Show the same live startup stages, timings and log actions in tasks, Review
+conversations and Super Agent. Match the log to the conversation even when forks
+share a launch directory. Count only actual queue time as waiting for a startup slot.
 Keep preparatory work off the path of the first message.
 
 ## Changelog
+- 2026-12-16 — Checked all three transcript callers. Review lacked the timing
+  breakdown, and a fork could open its parent's build log.
 - 2026-12-16 — Checked direct task chats, chats handed to forks and Super Agent.
   All three now use the desktop scheduler and report the selected child's startup.
 - 2026-12-16 — Checked Review's fork, branch, commit and empty views against

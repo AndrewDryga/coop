@@ -86,8 +86,15 @@ func (a *app) superviseForkACP(repo, workspace, name string, target agents.Targe
 	restarter := &acpproxy.Restarter{}
 	a.acpBoxWait = a.newACPBoxWait(ctrl, restarter, box.RunSpec{Repo: workspace, Workdir: workspace, Agent: target.Provider, Network: a.cfg.Network, SupervisorID: superID}, func() {}, func() {})
 	defer a.acpBoxWait.close()
+	desktop := os.Getenv("COOP_DESKTOP_ACP") == "1"
+	if desktop {
+		desktopACPStep("image")
+	}
 	if err := a.acpBoxWait.refresh(context.Background()); err != nil {
 		acpproxy.Trace("box wait: could not look: %v", err) // proves nothing: the first child's own proofs decide
+	}
+	if desktop {
+		desktopACPStep("cleanup")
 	}
 	a.sweepBeforeFirstBox(workspace) // the fork's own children run their boxes and services in the fork
 	factory := func(ctx context.Context) (*acpproxy.Child, error) {

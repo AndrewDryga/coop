@@ -2902,21 +2902,30 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         None if f.last_checks.as_ref().is_some_and(|l| l.passed) => Mark::Dot(theme::success()),
         _ => Mark::None,
     };
-    let bar = tabs(
+    let thread = shell.fork_thread(&project.name, &f.name);
+    let mut bar = tabs(
         shell,
         vec![
             (Tab::Summary, "Summary".into(), Mark::None),
             (Tab::Checks, "Checks".into(), check_mark),
             (Tab::Files, if files > 0 { format!("Files changed  {files}") } else { "Files changed".into() }, Mark::None),
-            (
-                Tab::Activity,
-                "Conversation".into(),
-                if shell.fork_thread(&project.name, &f.name).is_some_and(|t| t.busy()) { Mark::Busy } else { Mark::None },
-            ),
+            (Tab::Activity, "Conversation".into(), if thread.as_ref().is_some_and(|t| t.busy()) { Mark::Busy } else { Mark::None }),
             (Tab::Output, "Loop output".into(), if shell.fork_loop_runs(&project.name, f) { Mark::Busy } else { Mark::None }),
         ],
         cx,
     );
+    // Keep startup controls above the transcript so following the agent never
+    // scrolls the breakdown away. A different fork has its own timing history.
+    let mut breakdown = None;
+    if shell.tab == Tab::Activity
+        && let Some(thread) = thread
+    {
+        let timing = thread.startup_breakdown();
+        if let Some(toggle) = shell.startup_toggle(thread.key(), &timing, None, cx) {
+            bar = bar.flex_wrap().child(div().flex_1()).child(toggle.flex_none());
+            breakdown = shell.startup_rows(thread.key(), &timing).map(|rows| div().flex_none().flex().justify_end().child(rows));
+        }
+    }
     let _ = mine;
     // A loop in the project's own checkout, whose uncommitted work can be what stops a merge.
     let looping = project.background_loop == Some(true) || w.runs.iter().any(|r| r.project == project.name && r.kind == RunKind::Loop);
@@ -3055,7 +3064,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                 .scrolled(&shell.scroll("fork-summary")),
         ),
     };
-    div().flex_1().min_w_0().h_full().flex().flex_col().child(header).child(bar).child(body)
+    div().flex_1().min_w_0().h_full().flex().flex_col().child(header).child(bar).children(breakdown).child(body)
 }
 
 /// Where a worktree stands, in a few words: what removing it would lose comes first.

@@ -1907,30 +1907,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn task_startup_uses_desktop_scheduling_and_reports_the_selected_child() {
+    fn task_and_review_startup_report_the_selected_child() {
+        check_startup(&["acp", "--label", "Task: test"], State::Preparing);
+        check_startup(&["fork", "example", "acp", "--label", "Fork: example"], State::Starting);
+    }
+
+    fn check_startup(args: &[&str], state: State) {
         use std::time::{Duration, Instant};
         let script = r#"
             read -r init || exit 1
             test "$COOP_DESKTOP_ACP" = 1 || exit 2
-            test -n "$COOP_DESKTOP_ACP_RECOVERY_FD" || exit 3
+            if [ "$0" = fork ]; then
+                test -z "$COOP_DESKTOP_ACP_RECOVERY_FD" || exit 3
+            else
+                test -n "$COOP_DESKTOP_ACP_RECOVERY_FD" || exit 3
+            fi
+            echo 'coop-desktop-start image' >&2
+            echo 'coop-desktop-start cleanup' >&2
             echo 'coop-desktop-start slot' >&2
             echo 'coop-desktop-start box' >&2
             echo 'coop-desktop-start helpers' >&2
             read -r unexpected && exit 4
             exit 0
         "#;
-        // Exercise the direct ACP command shape, including the recovery handoff.
+        // Only direct ACP receives the shared recovery descriptor. A fork handles its own sweep.
         let dir = std::env::temp_dir().join(format!("coop-gui-task-start-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
-        std::fs::write(dir.join("acp"), script).unwrap();
+        std::fs::write(dir.join(args[0]), script).unwrap();
         let task = Thread::open(Spec {
             dir: dir.to_string_lossy().into_owned(),
-            argv: vec!["/bin/sh".into(), "acp".into(), "--label".into(), "Task: test".into()],
+            argv: std::iter::once("/bin/sh").chain(args.iter().copied()).map(String::from).collect(),
             ..Default::default()
         });
-        task.prepare();
+        if state == State::Preparing {
+            task.prepare();
+        } else {
+            task.send("Check this fork".into());
+        }
         let until = Instant::now() + Duration::from_secs(5);
-        while task.state() == State::Preparing && task.startup_label() != "Starting box helpers" && Instant::now() < until {
+        while task.state() == state && task.startup_label() != "Starting box helpers" && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(10));
         }
         let steps: Vec<_> = task.startup_breakdown().into_iter().map(|(label, _)| label).collect();
@@ -1938,11 +1953,22 @@ mod tests {
         while !task.can_retry_startup() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(10));
         }
-        std::fs::remove_file(dir.join("acp")).unwrap();
+        std::fs::remove_file(dir.join(args[0])).unwrap();
         std::fs::remove_dir(dir).unwrap();
-        assert_eq!(steps, ["Checking the project", "Waiting for a startup slot", "Preparing the box", "Starting box helpers"]);
+        assert_eq!(
+            steps,
+            [
+                "Checking the project",
+                "Checking the box image",
+                "Checking for abandoned boxes",
+                "Waiting for a startup slot",
+                "Preparing the box",
+                "Starting box helpers",
+            ]
+        );
         assert!(task.can_retry_startup());
-        assert!(task.items().is_empty());
+        assert_eq!(task.items().is_empty(), state == State::Preparing);
+        assert!(!task.delivery_uncertain());
         let log = locked(&task.startup_output);
         assert!(log.exit.is_some());
         assert!(log.lines.iter().any(|l| l == "Waiting for a startup slot"));
