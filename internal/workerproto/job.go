@@ -96,6 +96,11 @@ type JobSource struct {
 	Submodules         []JobSubmodule        `json:"submodules"`
 }
 
+// IsDefault reports whether this job selected only the default branch.
+func (s JobSource) IsDefault() bool {
+	return s.Binding.Kind == session.SourceDefault
+}
+
 // RepositoryIdentity is the scope of a host-only GitHub credential. Exact
 // commits and trees remain in the job; GitHub's token grants repository access.
 type RepositoryIdentity struct {

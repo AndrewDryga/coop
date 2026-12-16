@@ -168,7 +168,7 @@ func readStagedJobSource(directory string) (stagedJobSource, bool) {
 		forks.ModTime().After(changed) {
 		changed = forks.ModTime()
 	}
-	return stagedJobSource{key: filepath.Base(directory), identity: source.RepositoryIdentity(), changed: changed, defaultSource: source.Binding.Kind == session.SourceDefault}, true
+	return stagedJobSource{key: filepath.Base(directory), identity: source.RepositoryIdentity(), changed: changed, defaultSource: source.IsDefault()}, true
 }
 
 // holdsForks reports whether a copy's fork home holds a fork, or a discard not yet finished.
