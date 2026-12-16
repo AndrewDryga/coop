@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/session"
 	"github.com/AndrewDryga/coop/internal/workerproto"
 )
 
@@ -485,6 +486,13 @@ func (s *privateJobSourceStager) stageCopy(ctx context.Context, jobRef string, s
 	if err := reuseStagedSourcePayloads(ctx, seed, repository, previous, source, os.Link); err != nil {
 		return err
 	}
+	// Older copies may have inherited whole packs from a PR even when their
+	// own checkout was on main. Only mark newly staged default-only copies.
+	if source.Binding.Kind == session.SourceDefault {
+		if err := os.WriteFile(filepath.Join(temporary, defaultSeedMarker), nil, 0600); err != nil {
+			return err
+		}
+	}
 	document, err := json.Marshal(source)
 	if err != nil {
 		return err
@@ -807,7 +815,9 @@ func onBranch(ctx context.Context, repository, commit, ref string) error {
 // the remote only for what that commit does not already have. It is gone before verification.
 const stagedSeedRef = "refs/coop/staged-seed"
 
-// previousStagedRepository is the newest staged copy of the same repository: emisar's default
+const defaultSeedMarker = "default-only"
+
+// previousStagedRepository is the newest default-only copy of the same repository: emisar's default
 // branch moved on 2026-10-01 and every new session cloned its 93,414 objects again at 93 KB/s,
 // past the command's lease, from scratch on each retry, while every other worker command,
 // routing's too, waited behind it. Only a copy whose receipt names this exact repository is
@@ -831,6 +841,13 @@ func previousStagedRepository(parent, key string, identity workerproto.Repositor
 		var recorded workerproto.JobSource
 		if json.Unmarshal(document, &recorded) != nil || recorded.RepositoryIdentity() != identity {
 			continue
+		}
+		// The first download fetches only default history even for PR jobs.
+		if name != identity.FirstDownloadKey() {
+			marker, err := os.Lstat(filepath.Join(parent, name, defaultSeedMarker))
+			if recorded.Binding.Kind != session.SourceDefault || err != nil || !marker.Mode().IsRegular() {
+				continue
+			}
 		}
 		info, err := entry.Info()
 		if err != nil {
