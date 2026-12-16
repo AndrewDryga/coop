@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+
 ## 18.0.0
 
 - **Review local changes before merging.** Select files to inspect, commit or discard in Review. Undo discard can recover the contents and staging for seven days, including after restarting the app.
