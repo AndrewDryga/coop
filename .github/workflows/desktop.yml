@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths:
       - 'gui/**'
+      - 'skills/coop/references/setup.md'
       - 'internal/cli/init_*.go'
       - 'internal/scaffold/**'
       - 'Makefile'
@@ -17,6 +18,7 @@ on:
   pull_request:
     paths:
       - 'gui/**'
+      - 'skills/coop/references/setup.md'
       - 'internal/cli/init_*.go'
       - 'internal/scaffold/**'
       - 'Makefile'

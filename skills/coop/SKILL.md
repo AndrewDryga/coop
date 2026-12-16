@@ -1,6 +1,6 @@
 ---
 name: coop
-description: Use Coop (co:op) to run Claude Code, Codex, Antigravity CLI or Grok in a sandbox, delegate changes to repository forks, and work task queues unattended. Use when the user asks to operate Coop, set up a Coop project, review a Coop fork, or diagnose a Coop launch or loop.
+description: Set up a repository for Coop (co:op), preview init changes, configure box toolchains, Compose services, secrets and networking, run sandboxed agents, delegate to forks, review work or troubleshoot task loops.
 license: MIT
 ---
 
@@ -13,7 +13,21 @@ fork when the user wants work kept out of their checkout.
 This skill operates Coop in the user's project. It does not impose the Coop
 source repository's development rules, Make targets or release process.
 
-## Establish where you are
+## Set up a project
+
+For a request to prepare, initialize or adapt a repository for Coop, read
+[the setup guide](references/setup.md) before acting. It covers project
+discovery, toolchains, Compose, secret handling, network access and review
+of the exact file changes. Work on the host with the supplied executable.
+Start with a read-only `coop init --plan --json` preview after static inspection.
+Wait for approval of the exact digest before applying it. If the plan goes
+stale, review the replacement with the user. Setup consent covers only that
+plan. Leave builds, permission grants and commits for separate decisions.
+
+For installation questions see the [installation guide](https://coop.dryga.com/install.html).
+Login is interactive. Never collect credentials in chat.
+
+## Establish where you are for other operations
 
 - If `COOP_BOX=1`, you are already inside a box. Use the runtime's tools for
   the assigned work and its `coop-tasks` tools for task state when available.
@@ -26,59 +40,6 @@ source repository's development rules, Make targets or release process.
 - Use the installed CLI's `coop help <command>` to check flags before an
   unfamiliar operation. These examples are starting points, not a replacement
   for the installed version's help.
-
-## Set up a project
-
-Use Docker on macOS or Linux, or Apple Container on an Apple silicon Mac with
-macOS 26 or later. Install Coop separately using the
-[installation guide](https://coop.dryga.com/install.html). For a new setup, the operator signs in before initializing:
-
-```sh
-coop login claude
-coop init
-coop doctor
-```
-
-Substitute the requested provider. Login is an interactive user step; do not
-collect credentials in chat. `coop init` creates project settings, task
-infrastructure and agent instructions: inspect existing files before running it,
-and do not reinitialize an established project to repair an unrelated failure.
-
-To show the operator what setup changes before anything is written, use the
-preview instead of running `coop init` directly:
-
-```sh
-coop init --check --json            # Git, the container runtime, the box image
-coop init --plan --json             # every file to create or change; writes nothing
-coop init --apply <digest> --json   # makes exactly the previewed changes
-coop init --check-tools --json      # which of the project's tools the box has
-```
-
-Read the plan's `changes` (path, `create` or `change`, and the text before and
-after), its `effects` (changes outside the project's files, such as Git's hooks
-path) and its `notices`. Summarize them for the operator and wait for a clear
-yes. Then pass the plan's `digest` to `--apply`, with the same `--agents`,
-`--services`, `--stack`, `--pin-tools` and `--add-instructions` options the
-plan had. If the folder or the options
-changed, `--apply` writes nothing, exits 1 and prints a new plan under
-`"stale": true`: show that plan and ask again. A plan with `"ready": false`
-carries a question, such as whether to create a Git repository. Put the
-question to the operator and add `--git-init` only on their yes. A ready plan
-can carry the `tools` question: the box cannot build the project's language.
-On the operator's yes, plan again with `--pin-tools`, which adds the pin to
-`.tool-versions` and the box Dockerfile to the changes; `--check` then names
-the `coop build` command a run waits for. When the project has its own
-`AGENTS.md`, `choices.instructions` holds the `text` Coop can add after it.
-Show that text, and on the operator's yes plan again with `--add-instructions`:
-the `AGENTS.md` change then holds the file before and after. With
-`"available": false`, Coop will not edit the file: give the operator the
-`reason` and the `text` to add by hand. `--check-tools` runs each detected
-language's version command with no network, in the box the project's agents
-run, and builds nothing: each entry
-of `tools` has a `state` of `found`, `missing`, `failed` or `unchecked`, and a
-`missing` one lists its `next` commands. After a
-successful apply, check that `differences` is empty. The desktop app shows the
-same preview on its setup page, so a project set up there needs none of this.
 
 ## Run in the current checkout
 

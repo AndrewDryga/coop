@@ -160,8 +160,12 @@ files**. A project that changed since the preview gets the new changes shown for
 coop cannot pin, a custom image, a failed build, and a tool still missing after it each stop the
 fix with what to do next.
 
-**Copy a setup prompt for my agent** copies a message
-for a coding agent you already use, for a project whose build needs more than the defaults.
+Use **Copy a setup prompt for my agent** to get help with a project's toolchain, services or
+network requirements. Paste the message into your coding agent. It includes the
+[setup guide](../skills/coop/references/setup.md), project folder, path to `coop` and your
+selected options. The agent can work offline without installing a skill. It should show you
+the file changes, explain its choices and wait for your approval. If the plan changes before
+it can apply it, you get the new plan to review.
 
 ## The app as it ships
 

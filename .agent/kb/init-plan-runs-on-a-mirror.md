@@ -2,13 +2,19 @@
 name: init-plan-runs-on-a-mirror
 description: coop init --plan runs the real setup on a mirror of the project and reports the difference; what the mirror holds, why a recording dry run was rejected, what the digest binds, and what --apply checks afterwards
 subsystem: cli
-sources: [gui/src/onboard.rs, gui/src/views/setup.rs, gui/src/setup.rs, internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go, internal/box/network_admission.go, internal/box/derived_image.go, internal/box/filtered.go, internal/box/run.go]
-updated: 2026-12-15
+sources: [skills/coop/SKILL.md, skills/coop/references/setup.md, gui/src/onboard.rs, gui/src/views/setup.rs, gui/src/setup.rs, internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go, internal/box/network_admission.go, internal/box/derived_image.go, internal/box/filtered.go, internal/box/run.go]
+updated: 2026-12-16
 ---
 
 `coop init --plan --json` shows what setup would change, for a program that shows it to a person
 first (the desktop app, a setup agent). `--apply <digest> --json` makes those changes.
 `--check --json` reports Git, the container runtime and the image, and is unrelated to the mirror.
+
+**Desktop handoff.** The public skill points to `skills/coop/references/setup.md`.
+The app embeds the same guide at compile time so an external agent needs no skill install.
+Keep both `coop init` commands on their own lines in the guide. `setup_prompt` substitutes
+the executable and appends `Choices::args()` to each. Its test checks the preview and apply
+commands together. The agent obtains a fresh digest in the selected folder.
 
 **Why a mirror.** Setup's later steps read what its earlier steps wrote: the skills source decides
 the links, `Stock` reads the `AGENTS.md` just written, subproject registration re-reads
@@ -196,6 +202,7 @@ inside the project. The plan does not get that far: `planToolchains` sees the li
 and returns a notice with the lines to add to the link's target.
 
 ## Changelog
+- 2026-12-16 — traced the desktop clipboard and public skill to one shared setup guide.
 - 2026-12-15 — recheck the sandbox and requirements before reporting probe results.
 - 2026-12-15 — documented how the one-file commit preserves concurrent staging.
 - 2026-12-15 — documented the instructions preview limits and manual fallback.

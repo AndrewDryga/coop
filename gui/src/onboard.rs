@@ -1758,8 +1758,8 @@ impl Shell {
     }
 
     pub fn copy_setup_prompt(&mut self, cx: &mut Context<Self>) {
-        let Some(dir) = self.setup.as_ref().map(|s| s.dir.clone()) else { return };
-        cx.write_to_clipboard(ClipboardItem::new_string(setup::agent_prompt(&dir)));
+        let Some(setup) = &self.setup else { return };
+        cx.write_to_clipboard(ClipboardItem::new_string(setup::agent_prompt(&setup.dir, &setup.choices)));
         self.say("Copied. Paste it to a coding agent you already use.", cx);
     }
 

@@ -664,26 +664,41 @@ fn step_of(line: &str) -> Option<(u32, u32)> {
     (of > 0 && n <= of).then_some((n, of))
 }
 
-/// The message to give a coding agent that should set the project up through coop's own plan.
-pub fn agent_prompt(dir: &str) -> String {
+/// The external agent may have no Coop skill, internet access or CLI on PATH.
+pub fn agent_prompt(dir: &str, choices: &Choices) -> String {
     let coop = live::find("coop");
-    let coop = if coop.is_absolute() { shell_quote(&coop.to_string_lossy()) } else { "coop".to_string() };
-    format!(
-        "Prepare the repository at {dir} for Coop.\n\n\
-         Inspect its development instructions, CI, toolchain versions, dependency manifests, test commands and service definitions. \
-         Identify independent subprojects, the names of required environment variables and the network destinations it needs.\n\n\
-         Then run `{coop} init --plan --json` in that folder. It prints the files setup would create or change and writes nothing. \
-         Add `--agents <list>` or `--services <list>` if the project needs a different choice than the plan shows.\n\n\
-         Show me the file changes, the evidence for each choice and any open question. \
-         Stop for my review before writing files, running repository code or granting permissions. \
-         Do not print secrets or the contents of environment files.\n\n\
-         When I agree, apply exactly what I reviewed with `{coop} init --apply <digest> --json` and the same options. \
-         If it answers \"stale\": true, show me the new plan instead."
-    )
+    let executable = coop.to_string_lossy();
+    setup_prompt(dir, if coop.is_absolute() { &executable } else { "coop" }, choices)
+}
+
+// The product skill and desktop share the entire setup procedure. Only its
+// two command lines need the local executable and the setup page's choices.
+const SETUP_GUIDE: &str = include_str!("../../skills/coop/references/setup.md");
+
+fn setup_prompt(dir: &str, executable: &str, choices: &Choices) -> String {
+    let project = Value::String(dir.to_string());
+    let mut prompt = format!(
+        "Use the guide below to prepare my project for Coop. Stop at the proposal for my review.\nProject folder (JSON string)\n{project}\n\n"
+    );
+    let cli = shell_quote(executable);
+    let options = choices.args();
+    for line in SETUP_GUIDE.lines() {
+        if let Some(args) = line.strip_prefix("coop init ") {
+            prompt.push_str(&format!("{cli} init {args}"));
+            for arg in &options {
+                prompt.push(' ');
+                prompt.push_str(&shell_quote(arg));
+            }
+        } else {
+            prompt.push_str(line);
+        }
+        prompt.push('\n');
+    }
+    prompt
 }
 
 fn shell_quote(text: &str) -> String {
-    if text.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c)) {
+    if !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || "/._-,".contains(c)) {
         return text.to_string();
     }
     format!("'{}'", text.replace('\'', "'\\''"))
@@ -910,6 +925,32 @@ mod tests {
         assert_eq!(c.args(), ["--agents", "claude,codex", "--services", "postgres", "--git-init", "--pin-tools", "--add-instructions"]);
         // An empty agent list is left to coop, which refuses an empty --agents value.
         assert!(Choices { agents: Some(Vec::new()), ..Default::default() }.args().is_empty());
+    }
+
+    #[test]
+    fn setup_prompt_preserves_target_and_options_without_requiring_an_installed_skill() {
+        let dir = "/work/a project\nwith a \"quote\" and $USER";
+        let choices = Choices {
+            agents: Some(vec!["claude".into(), "codex".into()]),
+            services: vec!["postgres".into(), "redis".into()],
+            git_init: true,
+            pin_tools: true,
+            add_instructions: true,
+        };
+        let prompt = setup_prompt(dir, "/Apps/Pat's Coop/coop", &choices);
+        let folder: String = serde_json::from_str(prompt.lines().nth(2).unwrap()).unwrap();
+        assert_eq!(folder, dir);
+        let commands =
+            |text: &str| text.split("```sh\n").skip(1).map(|block| block.split_once("\n```").unwrap().0.to_string()).collect::<Vec<_>>();
+        let executable = r"'/Apps/Pat'\''s Coop/coop'";
+        let options = choices.args().join(" ");
+        assert_eq!(
+            commands(&prompt),
+            [format!("{executable} init --plan --json {options}"), format!("{executable} init --apply REVIEWED_DIGEST --json {options}")]
+        );
+        let defaults = setup_prompt("/work", "coop", &Choices::default());
+        assert_eq!(commands(&defaults), ["coop init --plan --json", "coop init --apply REVIEWED_DIGEST --json"]);
+        assert!(defaults.trim_end().ends_with(SETUP_GUIDE.trim_end()));
     }
 
     /// A fake coop that answers `init --commit <digest> --tool-versions --json` with `answer`,
