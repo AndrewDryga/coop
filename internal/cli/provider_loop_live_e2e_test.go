@@ -276,6 +276,17 @@ func verifyProviderLoopLiveProposal(layout procharness.Layout) ([]string, error)
 	}
 	for name, want := range wantFiles {
 		got, err := readProviderLoopLiveFile(layout, filepath.Join(layout.Repo, dir, name))
+		if name == "log.md" {
+			// Only the filing time varies. Reconstruct the complete expected
+			// log so extra lines and changes to the template still fail.
+			const filed = "\n- Task entered todo from new at "
+			_, stamp, _ := strings.Cut(string(got), filed)
+			at, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSuffix(stamp, "\n"))
+			if parseErr != nil {
+				return nil, errors.New("live loop proposal filing time mismatch")
+			}
+			want += filed + at.UTC().Format(time.RFC3339Nano) + "\n"
+		}
 		if err != nil || string(got) != want {
 			return nil, errors.New("live loop proposal resume files changed")
 		}
@@ -876,7 +887,7 @@ func TestProviderLoopLiveContract(t *testing.T) {
 			t.Fatal("altered search archive passed exact verification")
 		}
 	})
-	for _, altered := range []string{"task body", "metadata comment", "state", "log", "second proposal"} {
+	for _, altered := range []string{"task body", "metadata comment", "state", "log", "filing time", "second proposal"} {
 		t.Run("rejects altered proposal "+altered, func(t *testing.T) {
 			layout, before, target, marker := newCompleted(t)
 			todo := filepath.Join(layout.Repo, tasksRoot, stateTodo)
@@ -895,6 +906,8 @@ func TestProviderLoopLiveContract(t *testing.T) {
 				name := "task.md"
 				if altered == "state" || altered == "log" {
 					name = altered + ".md"
+				} else if altered == "filing time" {
+					name = "log.md"
 				}
 				path := filepath.Join(dir, name)
 				body, err := os.ReadFile(path)
@@ -903,6 +916,8 @@ func TestProviderLoopLiveContract(t *testing.T) {
 				}
 				if altered == "metadata comment" {
 					body = []byte(strings.Replace(string(body), "labels: []", "# unrequested metadata\nlabels: []", 1))
+				} else if altered == "filing time" {
+					body = []byte(strings.Replace(string(body), "from new at ", "from new at invalid-", 1))
 				} else {
 					body = append(body, []byte("\nunrequested change\n")...)
 				}
