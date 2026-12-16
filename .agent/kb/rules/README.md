@@ -210,5 +210,6 @@ updated: <YYYY-MM-DD>                # last edit
 - [gui-reuse-existing-surfaces](gui-reuse-existing-surfaces.md) — reuse desktop controls and give detailed investigations a navigable page
 - [gui-clipped-labels](gui-clipped-labels.md) — reveal the full text of shortened desktop labels on hover
 - [desktop-package-build](desktop-package-build.md) — verify the packaged desktop build when changing feature-gated GUI code
+- [desktop-selection-scope](desktop-selection-scope.md) — keep Git actions and commit drafts within the reviewed selection
 - [desktop-starts-selected-project](desktop-starts-selected-project.md) — start the selected dev server even when a dependency is already running, and group published ports by owner
 - [desktop-approvals-are-native](desktop-approvals-are-native.md) — the desktop app answers every approval in its own panel from coop's JSON review and digest, never in its console

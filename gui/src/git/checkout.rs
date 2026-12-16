@@ -12,7 +12,9 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+pub mod hunks;
 pub mod undo;
+use hunks::{Pick, Selection};
 
 const STALE: &str = "The checkout changed. Review your selection again.";
 const LIMIT: u64 = 16 << 20;
@@ -39,6 +41,7 @@ pub struct Snapshot {
     head: String,
     staged: Vec<u8>,
     pub files: Vec<Change>,
+    pub stats: HashMap<String, (u32, u32)>,
 }
 
 impl Snapshot {
@@ -213,7 +216,27 @@ pub fn inspect(dir: &str) -> Result<Snapshot> {
             file.fingerprint = None;
         }
     }
-    Ok(Snapshot { branch, head, staged, files })
+    // One batched read per layer, so the counts match the two preview sections.
+    let mut stats = HashMap::new();
+    for staged_only in [false, true] {
+        let mut args = vec!["diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv", "--no-renames"];
+        if staged_only {
+            args.extend(["--cached", &head]);
+        }
+        args.push("--");
+        for row in read(&args)?.split(|&b| b == 0) {
+            let Ok(line) = std::str::from_utf8(row) else { continue };
+            let mut parts = line.splitn(3, '\t');
+            if let (Some(a), Some(d), Some(name)) = (parts.next(), parts.next(), parts.next())
+                && let (Ok(a), Ok(d)) = (a.parse::<u32>(), d.parse::<u32>())
+            {
+                let counts = stats.entry(name.to_owned()).or_insert((0, 0));
+                counts.0 += a;
+                counts.1 += d;
+            }
+        }
+    }
+    Ok(Snapshot { branch, head, staged, files, stats })
 }
 
 pub fn preview(dir: &str, file: &Change) -> Result<String> {
@@ -301,15 +324,85 @@ fn ensure_no_operation(git: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn apply(dir: &str, before: &Snapshot, selected: &[usize], message: Option<&str>) -> Result<()> {
+pub fn apply(dir: &str, before: &Snapshot, selected: &Selection, message: Option<&str>) -> Result<()> {
     ensure!(!selected.is_empty() && message.is_none_or(|m| !m.trim().is_empty()), "Select files and enter a commit message.");
     ensure_idle(dir)?;
-    apply_selection(dir, before, selected, message)
+    write(dir, before, selected, message)
 }
 
 // Kept separate so a scratch repository can exercise the Git operation
 // without starting Coop or relying on a running desktop.
+#[cfg(test)]
 pub(super) fn apply_selection(dir: &str, before: &Snapshot, selected: &[usize], message: Option<&str>) -> Result<()> {
+    write(dir, before, &selected.iter().map(|&i| (i, Pick::File)).collect(), message)
+}
+
+struct Plan<'a> {
+    files: Vec<&'a Change>,
+    partial: HashMap<String, hunks::Image>,
+}
+
+impl<'a> Plan<'a> {
+    fn new(dir: &str, before: &'a Snapshot, selected: &Selection, discard: bool) -> Result<Self> {
+        let fresh = inspect(dir)?;
+        ensure!(!selected.is_empty() && fresh.same_base(before), "{STALE}");
+        let current: HashMap<_, _> = fresh.files.iter().map(|f| (&f.path, f)).collect();
+        let mut files = Vec::new();
+        let mut partial = HashMap::new();
+        for (&i, pick) in selected {
+            let f = before.files.get(i).context(STALE)?;
+            ensure!(f.selectable() && current.get(&f.path) == Some(&f), "{STALE}");
+            if matches!(pick, Pick::Hunks { .. }) {
+                partial.insert(f.path.clone(), hunks::image(dir, f, pick, discard)?);
+            }
+            files.push(f);
+        }
+        Ok(Self { files, partial })
+    }
+
+    // Only whole files can go through add or restore. A path with selected
+    // hunks always gets its two separately computed blobs instead.
+    fn paths(&self, view: &OpView, skip: &str) -> Result<Option<String>> {
+        let mut names = Vec::new();
+        for f in self.files.iter().filter(|f| f.status != skip && !self.partial.contains_key(&f.path)) {
+            names.extend_from_slice(f.path.as_bytes());
+            names.push(0);
+        }
+        if names.is_empty() {
+            return Ok(None);
+        }
+        let spec = view.dir.join("selection");
+        fs::write(&spec, names)?;
+        Ok(Some(format!("--pathspec-from-file={}", spec.display())))
+    }
+
+    fn tree(&self, view: &OpView, before: &Snapshot) -> Result<String> {
+        let index = view.dir.join("selected-index");
+        let private = |args: &[&str]| -> Result<String> {
+            let mut cmd = local(view, args);
+            cmd.env("GIT_INDEX_FILE", &index);
+            Ok(String::from_utf8(output(cmd)?)?.trim_end_matches('\n').to_owned())
+        };
+        private(&["read-tree", &before.head])?;
+        if let Some(spec) = self.paths(view, "")? {
+            private(&["add", "-A", "--pathspec-file-nul", &spec])?;
+        }
+        for (path, image) in &self.partial {
+            hunks::put(view, &index, path, &image.target)?;
+        }
+        let tree = private(&["write-tree"])?;
+        ensure!(tree != private(&["rev-parse", "HEAD^{tree}"])?, "The selection has no net change.");
+        let changed = private(&["diff", "--cached", "--name-only", "--no-renames", "-z", &before.head, "--"])?;
+        let actual: HashSet<_> = changed.split_terminator('\0').collect();
+        ensure!(
+            actual.len() == self.files.len() && self.files.iter().all(|f| actual.contains(f.path.as_str())),
+            "Select only files with a net change."
+        );
+        Ok(tree)
+    }
+}
+
+pub(super) fn write(dir: &str, before: &Snapshot, selected: &Selection, message: Option<&str>) -> Result<()> {
     let view = op_view(dir)?;
     let git = &view.repo.git_dir;
     ensure_no_operation(git)?;
@@ -322,67 +415,37 @@ pub(super) fn apply_selection(dir: &str, before: &Snapshot, selected: &[usize], 
         ensure!(original.metadata()?.is_file(), "Expected a regular Git index.");
         std::io::copy(&mut original, &mut locked)?;
         drop(locked);
-        let fresh = inspect(dir)?;
-        ensure!(fresh.same_base(before), "{STALE}");
-        let current: HashMap<_, _> = fresh.files.iter().map(|f| (&f.path, f)).collect();
-        let mut files = Vec::new();
-        for &i in selected {
-            let f = before.files.get(i).context(STALE)?;
-            ensure!(f.selectable() && current.get(&f.path) == Some(&f), "{STALE}");
-            files.push(f);
-        }
+        let plan = Plan::new(dir, before, selected, message.is_none())?;
+        let files = &plan.files;
         ensure!(fs::read(git.join("HEAD"))? == view.head && view.repo.work == fs::canonicalize(dir)?, "{STALE}");
-        let spec = view.dir.join("selection");
-        let write_spec = |skip: &str| -> Result<bool> {
-            let mut names = Vec::new();
-            for f in files.iter().filter(|f| f.status != skip) {
-                names.extend_from_slice(f.path.as_bytes());
-                names.push(0);
+        for (path, image) in &plan.partial {
+            hunks::put(&view, &lock, path, &image.index)?;
+        }
+        let restore = |source: &str, skip: &str| -> Result<()> {
+            if let Some(spec) = plan.paths(&view, skip)? {
+                let mut cmd = local(&view, &["restore", "--staged", "--source", source, "--pathspec-file-nul", &spec]);
+                cmd.env("GIT_INDEX_FILE", &lock);
+                output(cmd)?;
             }
-            fs::write(&spec, &names)?;
-            Ok(!names.is_empty())
-        };
-        let spec_arg = format!("--pathspec-from-file={}", spec.display());
-        let restore = |source: &str| -> Result<()> {
-            let args = ["restore", "--staged", "--source", source, "--pathspec-file-nul", &spec_arg];
-            let mut cmd = local(&view, &args);
-            cmd.env("GIT_INDEX_FILE", &lock);
-            output(cmd)?;
             Ok(())
         };
         if let Some(message) = message {
-            let private = |args: &[&str]| -> Result<String> {
-                let mut cmd = local(&view, args);
-                cmd.env("GIT_INDEX_FILE", view.dir.join("selected-index"));
-                Ok(String::from_utf8(output(cmd)?)?.trim_end_matches('\n').to_owned())
-            };
-            write_spec("")?;
-            private(&["read-tree", &before.head])?;
-            private(&["add", "-A", "--pathspec-file-nul", &spec_arg])?;
-            let tree = private(&["write-tree"])?;
-            ensure!(tree != private(&["rev-parse", "HEAD^{tree}"])?, "The selected files have no net change.");
-            // An operand must never expand to a directory or match another file.
-            let changed = private(&["diff", "--cached", "--name-only", "--no-renames", "-z", &before.head, "--"])?;
-            let actual: HashSet<_> = changed.split_terminator('\0').collect();
-            ensure!(
-                actual.len() == files.len() && files.iter().all(|f| actual.contains(f.path.as_str())),
-                "Select only files with a net change."
-            );
-
-            let commit = private(&["-c", "user.useConfigOnly=true", "commit-tree", &tree, "-p", &before.head, "-m", message])?;
-            // An already staged deletion exists in neither the new commit nor the index.
-            if write_spec("D ")? {
-                restore(&commit)?;
-            }
+            let tree = plan.tree(&view, before)?;
+            let commit = String::from_utf8(output(local(
+                &view,
+                &["-c", "user.useConfigOnly=true", "commit-tree", &tree, "-p", &before.head, "-m", message],
+            ))?)?;
+            let commit = commit.trim_end();
+            restore(commit, "D ")?;
             let root = File::open(dir)?;
-            for f in &files {
+            for f in files {
                 ensure!(fingerprint(&root, &f.path, &f.status).ok() == f.fingerprint, "{STALE}");
             }
             ensure!(fs::read(git.join("HEAD"))? == view.head, "{STALE}");
-            output(local(&view, &["update-ref", &before.branch, &commit, &before.head]))?;
+            output(local(&view, &["update-ref", &before.branch, commit, &before.head]))?;
             fs::rename(&lock, &index).context("Commit created. Git could not update staging.")?;
         } else {
-            let tracked = write_spec("??")?;
+            let tracked = files.iter().any(|f| f.status != "??");
             let root = File::open(dir)?;
             // Move the actual files aside before restoring. If an editor saved
             // during the review, even after the last check, keep its version.
@@ -392,7 +455,7 @@ pub(super) fn apply_selection(dir: &str, before: &Snapshot, selected: &[usize], 
                 std::process::id()
             ));
             fs::DirBuilder::new().mode(0o700).create(&backup)?;
-            let info = match undo::prepare(&view, &backup, before, &files) {
+            let info = match undo::prepare(&view, &backup, before, &plan, &lock) {
                 Ok(info) => info,
                 Err(err) => {
                     // No file has moved yet.
@@ -404,7 +467,7 @@ pub(super) fn apply_selection(dir: &str, before: &Snapshot, selected: &[usize], 
             fs::create_dir(&displaced)?;
             let saved = File::open(&displaced)?;
             let discard = (|| -> Result<()> {
-                for f in &files {
+                for f in files {
                     ensure!(fingerprint(&root, &f.path, &f.status).ok() == f.fingerprint, "{STALE}");
                     if matches!(f.status.as_str(), " D" | "D " | "MD") {
                         continue;
@@ -425,14 +488,14 @@ pub(super) fn apply_selection(dir: &str, before: &Snapshot, selected: &[usize], 
                     for f in files.iter().filter(|f| f.status != "??") {
                         fingerprint(&root, &f.path, " D")?;
                     }
-                    restore(&before.head)?;
+                    restore(&before.head, "??")?;
                     undo::publish(&info, &backup, &root)?;
                     fs::rename(&lock, &index)?;
                 } else {
                     fs::remove_file(&lock)?;
                 }
                 published = true;
-                for f in &files {
+                for f in files {
                     if !matches!(f.status.as_str(), " D" | "D " | "MD") {
                         ensure!(fingerprint(&saved, &f.path, &f.status).ok() == f.fingerprint, "{STALE}");
                     }
@@ -447,4 +510,54 @@ pub(super) fn apply_selection(dir: &str, before: &Snapshot, selected: &[usize], 
         let _ = fs::remove_file(lock);
     }
     result
+}
+
+/// The exact tree the Commit button would write, without adjacent lines,
+/// hunk function names or object IDs that can describe other work.
+pub fn draft_patch(dir: &str, before: &Snapshot, selected: &Selection) -> Result<String> {
+    let view = op_view(dir)?;
+    let plan = Plan::new(dir, before, selected, false)?;
+    // A draft can be cancelled or contain a protected file. Keep new
+    // objects out of the project's store, even if the draft is rejected.
+    let objects = view.dir.join("objects");
+    fs::rename(&objects, view.dir.join("original-objects"))?;
+    fs::create_dir_all(objects.join("info"))?;
+    fs::write(objects.join("info/alternates"), "../original-objects\n")?;
+    let tree = plan.tree(&view, before)?;
+    let mut cmd = local(
+        &view,
+        &[
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--unified=0",
+            "--inter-hunk-context=0",
+            &before.head,
+            &tree,
+            "--",
+        ],
+    );
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let mut bytes = Vec::new();
+    const MAX: u64 = 64 * 1024;
+    child.stdout.take().unwrap().take(MAX + 1).read_to_end(&mut bytes)?;
+    let status = child.wait()?;
+    ensure!(bytes.len() <= MAX as usize, "The selection is too large to summarize. Select fewer changes.");
+    ensure!(status.success(), "Git could not read the selected changes.");
+    let mut patch = String::new();
+    for line in std::str::from_utf8(&bytes).context("Select text files to generate a message.")?.lines() {
+        if line.starts_with("index ") {
+            continue;
+        }
+        if line.starts_with("@@ ") {
+            patch.push_str("@@");
+        } else {
+            patch.push_str(line);
+        }
+        patch.push('\n');
+    }
+    Plan::new(dir, before, selected, false)?;
+    Ok(patch)
 }

@@ -5295,7 +5295,7 @@ fn compose_action(id: &'static str, enabled: bool) -> gpui::Stateful<Div> {
     action_if(id, enabled).size(px(28.)).flex().flex_none().items_center().justify_center().rounded(px(8.))
 }
 
-fn compose_card(input: gpui::Entity<crate::input::TextInput>, tools: Option<Div>, act: impl IntoElement, bottom: f32) -> Div {
+pub(super) fn compose_card(input: gpui::Entity<crate::input::TextInput>, tools: Option<Div>, act: impl IntoElement, bottom: f32) -> Div {
     let focus = input.clone();
     div()
         .rounded(px(12.))

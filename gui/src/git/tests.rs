@@ -971,3 +971,120 @@ fn checkout_badge_and_file_list_agree_on_replacements_and_untracked_files() {
     assert!(!snapshot.files.iter().find(|f| f.path == "one").unwrap().selectable());
     assert!(checkout::list(work.join("new").to_str().unwrap()).is_err());
 }
+
+#[test]
+fn checkout_hunk_commit_discard_undo_and_draft_isolate_the_selection() {
+    use checkout::hunks::{self, Pick, Selection};
+    let scratch = Scratch::new("checkout-hunks");
+    let repo = &scratch.dir.join("work");
+    std::fs::create_dir(repo).unwrap();
+    let dir = repo.to_str().unwrap();
+    let git = |args: &[&str]| scratch.ok(repo, args);
+    git(&["init", "-q"]);
+    git(&["config", "user.name", "Pat"]);
+    git(&["config", "user.email", "pat@example.invalid"]);
+    let text = |a: &str, b: &str, c: &str| format!("{a}\n1\n2\n3\n4\n5\n6\n7\n8\n{b}\n1\n2\n3\n4\n5\n6\n7\nprivate context\n{c}");
+    let put = |body: String| std::fs::write(repo.join("edit"), body).unwrap();
+    put(text("first", "second", "last"));
+    git(&["add", "edit"]);
+    git(&["commit", "-m", "base"]);
+    std::fs::write(repo.join("other"), "other secret").unwrap();
+    put(text("staged\nextra", "second", "last"));
+    git(&["add", "other", "edit"]);
+    let work = text("staged\nextra", "unused", "chosen");
+    put(work.clone());
+    let data = checkout::inspect(dir).unwrap();
+    assert_eq!(data.stats["edit"], (4, 3));
+    let i = data.files.iter().position(|f| f.path == "edit").unwrap();
+    let pick = |data: &checkout::Snapshot, n| {
+        let f = &data.files[i];
+        let patch = checkout::preview(dir, f).unwrap();
+        Selection::from([(i, Pick::Hunks { digest: hunks::digest(f, &patch).unwrap(), ids: [n].into() })])
+    };
+    let last = pick(&data, 2);
+    let patch = checkout::draft_patch(dir, &data, &last).unwrap();
+    assert!(patch.contains("+chosen") && patch.contains("-last"), "{patch}");
+    for hidden in ["private context", "unused", "staged", "extra", "other"] {
+        assert!(!patch.contains(hidden), "{patch}");
+    }
+    checkout::write(dir, &data, &last, None).unwrap();
+    assert_eq!(std::fs::read_to_string(repo.join("edit")).unwrap(), text("staged\nextra", "unused", "last"));
+    assert_eq!(git(&["show", ":edit"]), text("staged\nextra", "second", "last"));
+    let undo = checkout::undo::latest(dir).unwrap();
+    checkout::undo::restore_selection(dir, &undo).unwrap();
+    assert_eq!(std::fs::read_to_string(repo.join("edit")).unwrap(), work);
+    checkout::write(dir, &data, &pick(&data, 0), None).unwrap();
+    assert_eq!(git(&["show", ":edit"]), text("first", "second", "last"));
+    assert_eq!(std::fs::read_to_string(repo.join("edit")).unwrap(), text("first", "unused", "chosen"));
+    checkout::undo::restore_selection(dir, &checkout::undo::latest(dir).unwrap()).unwrap();
+    checkout::write(dir, &data, &last, Some("change last")).unwrap();
+    assert_eq!(git(&["show", "HEAD:edit"]), text("first", "second", "chosen"));
+    assert_eq!(git(&["show", ":edit"]), text("staged\nextra", "second", "chosen"));
+    assert_eq!(git(&["show", ":other"]), "other secret");
+    assert_eq!(std::fs::read_to_string(repo.join("edit")).unwrap(), work);
+    assert!(checkout::draft_patch(dir, &data, &last).is_err());
+    let fresh = checkout::inspect(dir).unwrap();
+    let staged = pick(&fresh, 0);
+    checkout::write(dir, &fresh, &staged, Some("commit staged only")).unwrap();
+    assert_eq!(git(&["show", "HEAD:edit"]), text("staged\nextra", "second", "chosen"));
+    assert_eq!(git(&["diff", "--name-only"]), "edit");
+    assert_eq!(git(&["diff", "--cached", "--name-only"]), "other");
+}
+
+#[test]
+fn checkout_hunks_refuse_overlap_stale_edits_and_stale_undo() {
+    use checkout::hunks::{self, Pick, Selection};
+    let s = Scratch::new("checkout-overlap");
+    let repo = &s.dir.join("work");
+    std::fs::create_dir(repo).unwrap();
+    let dir = repo.to_str().unwrap();
+    s.ok(repo, &["init", "-q"]);
+    let put = |bytes: &str| std::fs::write(repo.join("edit"), bytes).unwrap();
+    put("old\n");
+    s.ok(repo, &["add", "edit"]);
+    s.ok(repo, &["commit", "-m", "base"]);
+    put("staged\n");
+    s.ok(repo, &["add", "edit"]);
+    put("working\n");
+    let data = checkout::inspect(dir).unwrap();
+    let f = &data.files[0];
+    let digest = hunks::digest(f, &checkout::preview(dir, f).unwrap()).unwrap();
+    let choice = Selection::from([(0, Pick::Hunks { digest, ids: [1].into() })]);
+    assert!(checkout::draft_patch(dir, &data, &choice).unwrap_err().to_string().contains("overlap"));
+    put("different\n");
+    assert!(checkout::write(dir, &data, &choice, None).is_err());
+    put("working\n");
+    checkout::write(dir, &data, &choice, None).unwrap();
+    let undo = checkout::undo::latest(dir).unwrap();
+    s.ok(repo, &["reset", "-q", "HEAD", "--", "edit"]);
+    assert!(checkout::undo::restore_selection(dir, &undo).is_err());
+    assert_eq!(std::fs::read_to_string(repo.join("edit")).unwrap(), "staged\n");
+}
+
+#[test]
+fn checkout_hunks_do_not_fuse_lines_or_publish_uncommitted_draft_objects() {
+    use checkout::hunks::{self, Pick, Selection};
+    let s = Scratch::new("checkout-hunk-ends");
+    let repo = &s.dir.join("work");
+    std::fs::create_dir(repo).unwrap();
+    let dir = repo.to_str().unwrap();
+    s.ok(repo, &["init", "-q"]);
+    let put = |bytes: &str| std::fs::write(repo.join("edit"), bytes).unwrap();
+    put("first");
+    s.ok(repo, &["add", "edit"]);
+    s.ok(repo, &["commit", "-m", "base"]);
+    put("first\n");
+    s.ok(repo, &["add", "edit"]);
+    put("first\nnext\n");
+    let data = checkout::inspect(dir).unwrap();
+    let f = &data.files[0];
+    let digest = hunks::digest(f, &checkout::preview(dir, f).unwrap()).unwrap();
+    let pick = |n| Selection::from([(0, Pick::Hunks { digest, ids: [n].into() })]);
+    assert!(checkout::draft_patch(dir, &data, &pick(1)).unwrap_err().to_string().contains("overlap"));
+    assert!(checkout::write(dir, &data, &pick(0), None).is_err());
+    assert_eq!(std::fs::read_to_string(repo.join("edit")).unwrap(), "first\nnext\n");
+    let oid = s.ok(repo, &["hash-object", "edit"]);
+    let whole = Selection::from([(0, Pick::File)]);
+    assert!(checkout::draft_patch(dir, &data, &whole).unwrap().contains("+next"));
+    assert!(!s.plain(repo, &["cat-file", "-e", &oid]).status.success());
+}

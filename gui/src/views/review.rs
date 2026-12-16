@@ -20,7 +20,7 @@ use crate::theme::{self, DISPLAY, MONO, alpha};
 use crate::ui::*;
 
 /// The height of one line of a diff.
-const ROW: f32 = 22.0;
+pub(super) const ROW: f32 = 22.0;
 
 /// Five squares that show how a change splits into added and removed lines.
 fn blocks(added: u32, removed: u32) -> Div {
@@ -60,7 +60,7 @@ const ROW_DIGITS: usize = 7;
 
 /// A commit row's size. Past `ROW_DIGITS` the squares are dropped: with the mark, sha and a dated
 /// age they would reach past the list column, and a cut square would misstate the split.
-fn row_counts(added: u32, removed: u32) -> Div {
+pub(super) fn row_counts(added: u32, removed: u32) -> Div {
     if row_squares(added, removed) { counts(added, removed) } else { numbers(added, removed) }
 }
 

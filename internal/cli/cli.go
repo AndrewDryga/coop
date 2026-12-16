@@ -621,6 +621,8 @@ func (a *app) dispatch(argv []string) (int, error) {
 		}
 	}
 	switch sub {
+	case "__desktop-commit-message":
+		return a.desktopCommitMessage(os.Stdin, os.Stdout)
 	case "run":
 		return a.cmdRun(rest)
 	case "shell":

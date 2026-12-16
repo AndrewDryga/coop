@@ -12950,40 +12950,43 @@ impl Shell {
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_list(cx))),
                         )
                     })
-                    .when(detail.is_some(), |d| {
-                        d.child(
-                            action("page-root")
-                                .ml(px(8.))
-                                .text_size(px(17.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme::muted())
-                                .hover(|s| s.text_color(theme::text()))
-                                .child(self.page.title())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if this.page == Page::Review {
-                                        this.leave_checkout(cx);
-                                    } else {
-                                        this.go(Page::Network, cx);
-                                    }
-                                })),
-                        )
-                        .child(icon("right", 16., theme::muted()))
-                    })
                     .child(
-                        div()
-                            .ml(px(8.))
-                            .font_family(DISPLAY)
-                            .text_size(px(22.))
-                            .line_height(px(28.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::text())
-                            .flex_none()
-                            .child(detail.unwrap_or_else(|| self.page.title())),
-                    )
-                    .when_some(checkout, |d, review| d.child(review.heading()))
-                    .when(self.mode == Mode::Demo, |d| {
-                        d.child(div().ml(px(8.)).text_size(px(12.)).text_color(theme::amber()).child("Simulated"))
-                    }),
+                        div().flex().min_w_0().items_baseline().gap(px(4.))
+                            .when(detail.is_some(), |d| {
+                                d.child(
+                                    action("page-root")
+                                        .ml(px(8.))
+                                        .text_size(px(17.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme::muted())
+                                        .hover(|s| s.text_color(theme::text()))
+                                        .child(self.page.title())
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            if this.page == Page::Review {
+                                                this.leave_checkout(cx);
+                                            } else {
+                                                this.go(Page::Network, cx);
+                                            }
+                                        })),
+                                )
+                                .child(icon("right", 16., theme::muted()))
+                            })
+                            .child(
+                                div()
+                                    .ml(px(8.))
+                                    .font_family(DISPLAY)
+                                    .text_size(px(22.))
+                                    .line_height(px(28.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme::text())
+                                    .flex_none()
+                                    .child(detail.unwrap_or_else(|| self.page.title())),
+                            )
+                            .when_some(checkout, |d, review| d.child(review.heading()))
+                            .when(self.mode == Mode::Demo, |d| {
+                                d.child(div().ml(px(8.)).text_size(px(12.)).text_color(theme::amber()).child("Simulated"))
+                            }),
+                    ),
             )
             .when(checkout.is_some(), |d| d.children(self.checkout_undo_button(cx)))
     }

@@ -440,6 +440,17 @@ type ControllerJobConfig interface {
 	ControllerJobMCP(cfg *config.Config, workdir string) (MCPConfig, error)
 }
 
+// HeadlessOutsideRepo runs a one-shot prompt in an empty workspace.
+// Keep the normal repository checks for all project commands.
+func HeadlessOutsideRepo(a Agent, cfg *config.Config, prompt string) []string {
+	if adapter, ok := a.(interface {
+		headlessOutsideRepo(*config.Config, string) []string
+	}); ok {
+		return adapter.headlessOutsideRepo(cfg, prompt)
+	}
+	return a.Headless(cfg, prompt)
+}
+
 // Agent is everything coop needs to drive one coding agent. To add an agent, write a
 // new file implementing this interface and self-register it from an init().
 type Agent interface {

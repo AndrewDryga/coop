@@ -21,6 +21,8 @@ pub(super) struct Receipt {
     head: String,
     at: u64,
     patch: [u8; 32],
+    #[serde(default)]
+    partial: HashMap<String, String>,
     files: Vec<(Change, [u8; 32])>,
 }
 
@@ -67,7 +69,8 @@ pub fn latest(dir: &str) -> Option<Undo> {
         .map(|(_, folder, count)| Undo { folder, count })
 }
 
-pub(super) fn prepare(view: &OpView, folder: &Path, before: &Snapshot, selected: &[&Change]) -> Result<Receipt> {
+pub(super) fn prepare(view: &OpView, folder: &Path, before: &Snapshot, plan: &Plan, lock: &Path) -> Result<Receipt> {
+    let selected = &plan.files;
     let path = folder.join("staged.patch");
     let patch = File::create(&path)?;
     for group in selected.chunks(24) {
@@ -98,6 +101,7 @@ pub(super) fn prepare(view: &OpView, folder: &Path, before: &Snapshot, selected:
         head: before.head.clone(),
         at: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
         patch: digest(&path)?,
+        partial: HashMap::new(),
         files: selected.iter().map(|f| ((**f).clone(), [0; 32])).collect(),
     };
     // Capture the expected post-discard bytes in a private worktree before touching
@@ -108,7 +112,8 @@ pub(super) fn prepare(view: &OpView, folder: &Path, before: &Snapshot, selected:
     let mut read = local(view, &["read-tree", &before.head]);
     read.env("GIT_INDEX_FILE", &private_index);
     output(read)?;
-    let tracked: Vec<_> = selected.iter().filter(|f| !matches!(f.status.as_str(), "??" | "A " | "AM")).collect();
+    let tracked: Vec<_> =
+        selected.iter().filter(|f| !plan.partial.contains_key(&f.path) && !matches!(f.status.as_str(), "??" | "A " | "AM")).collect();
     for group in tracked.chunks(24) {
         let mut cmd = local(view, &["restore", "--worktree", "--source", &before.head, "--"]);
         cmd.env("GIT_INDEX_FILE", &private_index)
@@ -116,6 +121,14 @@ pub(super) fn prepare(view: &OpView, folder: &Path, before: &Snapshot, selected:
             .current_dir(&expected)
             .args(group.iter().map(|f| &f.path));
         output(cmd)?;
+    }
+    for (path, image) in &plan.partial {
+        use std::os::unix::fs::PermissionsExt;
+        let out = expected.join(path);
+        fs::create_dir_all(out.parent().context(STALE)?)?;
+        fs::write(&out, &image.target)?;
+        fs::set_permissions(&out, fs::Permissions::from_mode(image.mode & 0o777))?;
+        info.partial.insert(path.clone(), hunks::entry(view, lock, path)?);
     }
     let expected_root = File::open(&expected)?;
     for (file, after) in &mut info.files {
@@ -204,7 +217,17 @@ pub(in crate::git) fn restore_selection(dir: &str, undo: &Undo) -> Result<()> {
         let root = File::open(dir)?;
         let saved = File::open(folder.join("files"))?;
         for (file, after) in &info.files {
-            ensure!(safe_path(&file.path) && file.selectable() && !changed.contains(&file.path), "{STALE}");
+            ensure!(safe_path(&file.path) && file.selectable(), "{STALE}");
+            if let Some(expected) = info.partial.get(&file.path) {
+                ensure!(hunks::entry(&view, &lock, &file.path)? == *expected, "{STALE}");
+                // The saved staged patch is relative to HEAD. Reset only
+                // this entry in the lock copy before replaying that patch.
+                let mut cmd = local(&view, &["restore", "--staged", "--source", &info.head, "--", &file.path]);
+                cmd.env("GIT_INDEX_FILE", &lock);
+                output(cmd)?;
+            } else {
+                ensure!(!changed.contains(&file.path), "{STALE}");
+            }
             unchanged(&root, file, after)?;
             ensure!(fingerprint(&saved, &file.path, &file.status).ok() == file.fingerprint, "{STALE}");
             if *after != [0; 32] {

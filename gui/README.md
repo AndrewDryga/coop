@@ -447,12 +447,29 @@ the existing pull request or finish creating it.
 In **Review**, **Uncommitted changes** shows the changed file count for the
 current checkout and is disabled when it's clean. If a merge stops for tracked
 edits, **Review changes** opens the same view. The list and diff follow edits
-and staging automatically. Filter the files, click a path to read its changes,
-and check the files to act on. A file that changes under review loses its check.
-Changing the branch, HEAD or staging clears the whole selection. **Commit**
-uses their full working copies and leaves other staged files alone. **Discard**
-asks for confirmation before restoring tracked files to HEAD and removing selected
-new files. **Undo discard** restores their previous contents and staging, even after a
+and staging automatically.
+
+Click a file to preview it. Check whole files or use Command-click or Control-click
+to toggle them. Shift-click adds a range of visible files. For a modified text
+file, click a hunk header to include just that block. A dash in a file checkbox
+indicates a hunk selection. You can combine files and hunks in the same commit.
+New, deleted, binary and truncated files need whole-file selection. If staged
+and working edits overlap, select the overlapping hunks together.
+
+Enter a message or choose **Generate message** with an empty field. Coop sends
+only the selected diff, without surrounding lines, to the selected Super Agent
+provider. For a preset it uses the first signed-in provider. You can edit the
+draft before clicking **Commit**. Offline projects, protected files, suspected
+credentials and diffs over 64 KiB require a manual message or a smaller selection.
+
+**Commit** includes the full working copy of each checked file and just the
+chosen blocks of partially checked files. Other staging stays intact. A changed
+file loses its check. Changing the branch, HEAD or staging clears the selection.
+
+Use **Discard…** for the selection, **Discard hunk…** for one block or
+right-click a file to discard its changes. Coop asks for confirmation first.
+Discarding a whole file restores the version in HEAD or removes a new file.
+**Undo discard** restores the previous contents and staging, even after a
 restart. It checks the branch, commit and selected paths first and leaves other staging
 alone. Coop saves discarded files and their staged patch outside the checkout for seven
 days. When a discard leaves the checkout clean, **Undo discard…** is also

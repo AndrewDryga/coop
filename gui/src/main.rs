@@ -1718,16 +1718,29 @@ fn main() {
                 cx.background_executor().timer(Duration::from_millis(400)).await;
             }
             // "click=<x>x<y>" in COOP_GUI_TASKS, any number of times: a click at each point in turn.
-            for (x, y) in std::env::var("COOP_GUI_TASKS").ok().into_iter().flat_map(|v| v.split(',').filter_map(|k| k.strip_prefix("click=").and_then(|at| at.split_once('x')).and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?)))).collect::<Vec<_>>()) {
+            let clicks = std::env::var("COOP_GUI_TASKS").unwrap_or_default();
+            for (button, modifiers, x, y) in clicks.split(',').filter_map(|k| {
+                let (kind, at) = k.split_once('=')?;
+                let mut modifiers = gpui::Modifiers::default();
+                let button = match kind {
+                    "click" => gpui::MouseButton::Left,
+                    "right-click" => gpui::MouseButton::Right,
+                    "cmd-click" => { modifiers.platform = true; gpui::MouseButton::Left }
+                    "shift-click" => { modifiers.shift = true; gpui::MouseButton::Left }
+                    _ => return None,
+                };
+                let (x, y) = at.split_once('x')?;
+                Some((button, modifiers, x.parse::<f32>().ok()?, y.parse::<f32>().ok()?))
+            }) {
                 let at = gpui::point(gpui::px(x), gpui::px(y));
                 let _ = cx.update_window(any, |_, window, cx| {
-                    window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: at, pressed_button: None, modifiers: Default::default() }), cx);
-                    window.dispatch_event(gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { button: gpui::MouseButton::Left, position: at, modifiers: Default::default(), click_count: 1, first_mouse: false }), cx);
+                    window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: at, pressed_button: None, modifiers }), cx);
+                    window.dispatch_event(gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { button, position: at, modifiers, click_count: 1, first_mouse: false }), cx);
                 });
                 // As a hand does it: the button comes up a moment after it went down, with a frame between.
                 cx.background_executor().timer(Duration::from_millis(40)).await;
                 let _ = cx.update_window(any, |_, window, cx| {
-                    window.dispatch_event(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button: gpui::MouseButton::Left, position: at, modifiers: Default::default(), click_count: 1 }), cx);
+                    window.dispatch_event(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button, position: at, modifiers, click_count: 1 }), cx);
                 });
                 cx.background_executor().timer(Duration::from_millis(std::env::var("COOP_GUI_CLICK_WAIT").ok().and_then(|v| v.parse().ok()).unwrap_or(500))).await;
                 let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));

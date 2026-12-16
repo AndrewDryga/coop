@@ -787,6 +787,11 @@ func (a codexAgent) Headless(cfg *config.Config, prompt string) []string {
 	return append(append([]string{b[0], "exec"}, b[1:]...), "--", prompt)
 }
 
+func (a codexAgent) headlessOutsideRepo(cfg *config.Config, prompt string) []string {
+	cmd := a.Headless(cfg, prompt)
+	return slices.Insert(cmd, 2, "--skip-git-repo-check")
+}
+
 func (a codexAgent) HeadlessSession(cfg *config.Config, prompt, id string, resume bool) ([]string, bool) {
 	if !resume {
 		return a.Headless(cfg, prompt), true

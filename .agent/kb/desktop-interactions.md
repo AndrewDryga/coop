@@ -2,7 +2,7 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/approve/settings.rs, gui/src/approve.rs, internal/cli/fork_acp.go, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/evidence.rs, internal/forkctl/review_json.go, gui/src/ui/settings.rs, gui/src/updater.rs, gui/package.sh, gui/src/shelltool.rs, internal/cli/status_containers.go, internal/runtime/runtime.go, gui/src/changes.rs, gui/src/diagnostics.rs, gui/src/acp/switch.rs, gui/src/git/checkout/undo.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/acp.rs, gui/src/git.rs, gui/src/git/checkout.rs, gui/src/views/checkout.rs, internal/tasks/state_periods.go, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs, gui/src/setup.rs, internal/cli/init_plan.go]
+sources: [gui/src/git/checkout/hunks.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, internal/cli/desktop_commit.go, gui/src/approve/settings.rs, gui/src/approve.rs, internal/cli/fork_acp.go, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/evidence.rs, internal/forkctl/review_json.go, gui/src/ui/settings.rs, gui/src/updater.rs, gui/package.sh, gui/src/shelltool.rs, internal/cli/status_containers.go, internal/runtime/runtime.go, gui/src/changes.rs, gui/src/diagnostics.rs, gui/src/acp/switch.rs, gui/src/git/checkout/undo.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/acp.rs, gui/src/git.rs, gui/src/git/checkout.rs, gui/src/views/checkout.rs, internal/tasks/state_periods.go, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs, gui/src/setup.rs, internal/cli/init_plan.go]
 updated: 2026-12-16
 ---
 
@@ -109,11 +109,22 @@ review. Activity alone cannot establish that a fork answered a change request.
 A `changed` fork carries `drift` and `drift_line`: Review again (`Fork::reviews_again`) is offered
 only for the drifts whose line names `coop fork <name> --loop`; the others show coop's line. A merge
 that exits 3 (`MERGE_CHECKOUT_CHANGED`) was refused for the person's checkout before any step, so
-Review shows a count of changed tracked files and offers Merge again. Local changes
+Review shows a count of changed tracked files and offers Merge again. Uncommitted changes
 includes untracked files too. Its own diff has no fork comment targets. The Git
 writer rechecks loop status, branch, index and selection, and builds a commit from
 HEAD in a private index. A discard moves files aside before restoring them and
 reports the recovery directory if it stops partway through.
+
+Hunk IDs are relative to an exact preview digest. Staged edits in reverse
+and working edits forward share the index as their base. Check both round trips
+before combining changes. Preserve the unselected edits and reject overlaps.
+For partial discard, Undo checks both the remaining file and its index entry.
+The file menu and individual hunk action keep separate confirmation targets.
+
+Generate message uses the same candidate tree in a temporary object store.
+Only a zero-context diff and selected paths go to the CLI. It checks protected
+paths, credentials and offline mode, then runs the provider in an empty workspace.
+Accept the reply only for the same field, snapshot and selection with no typed text.
 
 The demo and live reader share `Fork::review_need` and `World::shipped_in`.
 Keep a reviewed assignment open in the parent until Merge. Only commits that
@@ -699,6 +710,7 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-16 — Traced hunk selection through commit, discard, undo and isolated commit drafts.
 - 2026-12-16 — Traced a release-only startup fixture compile error to the two Cargo configurations.
 - 2026-12-16 — Checked settings on the map and in the shared approval panel.
 - 2026-12-16 — Added Review's fork timing disclosure and separated fork and parent logs.
