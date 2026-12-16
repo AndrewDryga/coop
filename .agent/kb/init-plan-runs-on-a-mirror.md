@@ -2,7 +2,7 @@
 name: init-plan-runs-on-a-mirror
 description: coop init --plan runs the real setup on a mirror of the project and reports the difference; what the mirror holds, why a recording dry run was rejected, what the digest binds, and what --apply checks afterwards
 subsystem: cli
-sources: [skills/coop/SKILL.md, skills/coop/references/setup.md, gui/src/onboard.rs, gui/src/views/setup.rs, gui/src/setup.rs, internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go, internal/box/network_admission.go, internal/box/derived_image.go, internal/box/filtered.go, internal/box/run.go]
+sources: [internal/cli/build_cmd.go, internal/box/project_preparation.go, skills/coop/SKILL.md, skills/coop/references/setup.md, gui/src/onboard.rs, gui/src/views/setup.rs, gui/src/setup.rs, internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go, internal/box/network_admission.go, internal/box/derived_image.go, internal/box/filtered.go, internal/box/run.go]
 updated: 2026-12-16
 ---
 
@@ -15,6 +15,18 @@ The app embeds the same guide at compile time so an external agent needs no skil
 Keep both `coop init` commands on their own lines in the guide. `setup_prompt` substitutes
 the executable and appends `Choices::args()` to each. Its test checks the preview and apply
 commands together. The agent obtains a fresh digest in the selected folder.
+
+**The desktop review.** The optional AGENTS.md change belongs inside the review because the
+page scrolls past the checklist. Only the review button sends `--commit-changes` with
+`--apply`. The commit compares pre-write files to the original Git tree, excludes staged
+paths and records the exact reviewed bytes with a private index. An index merge keeps
+other staging. The broader `--commit` remains a separate, explicit action.
+
+For a new generated toolchain, `setup_build` binds the mirror's three build inputs,
+checkout and settings. The button also captures `runtime.target` from the readiness check.
+`coop build --setup-digest` compares the private snapshot and runtime before building.
+The poller ignores responses from before the write. It probes tools once the current
+sandbox is ready. A changed image invalidates the result. Failures wait for a retry.
 
 **Why a mirror.** Setup's later steps read what its earlier steps wrote: the skills source decides
 the links, `Stock` reads the `AGENTS.md` just written, subproject registration re-reads
@@ -127,8 +139,8 @@ digest. The desktop's **Fix missing tools** acts only on rows with `option: --pi
 the `--plan --pin-tools` changes, applies them by digest after a yes, runs the build `--check`
 names, and counts a tool as added only when the next `--check-tools` finds it.
 
-**Setup files that are not committed.** A fork starts from the last commit and setup commits
-nothing, so the plan's `git.uncommitted` lists the setup files the last commit lacks, with
+**Setup files that are not committed.** A fork starts from the last commit. For a plain
+apply or any files left over, `git.uncommitted` lists the setup files the last commit lacks, with
 `git.uncommitted_digest` over their paths and content; `--apply` prints both again with the
 `commit` command. Neither is part of the plan's digest. "Setup files" has no list of its own
 (`setupFiles` in `init_commit.go`): it is every path `scaffoldProject` writes in two runs in one
@@ -202,6 +214,7 @@ inside the project. The plan does not get that far: `planToolchains` sees the li
 and returns a notice with the lines to add to the link's target.
 
 ## Changelog
+- 2026-12-16 — documented scoped commits, reviewed builds and automatic probes from initial setup.
 - 2026-12-16 — traced the desktop clipboard and public skill to one shared setup guide.
 - 2026-12-15 — recheck the sandbox and requirements before reporting probe results.
 - 2026-12-15 — documented how the one-file commit preserves concurrent staging.

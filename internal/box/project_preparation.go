@@ -296,6 +296,37 @@ func (b *PreparedProjectBuild) verifySnapshot(ctx context.Context) error {
 	return nil
 }
 
+// SetupBuildDigest binds the preview's generated toolchain to this checkout
+// and build settings. Only the three files shown by setup can enter the build.
+func SetupBuildDigest(ctx context.Context, repo, mirror, runtimeName string) string {
+	entries, err := buildContextSelection(ctx, mirror)
+	if err != nil || len(entries) != 4 || filteredProjectDockerfile(mirror) != project.DefaultDockerfile {
+		return ""
+	}
+	for _, entry := range entries {
+		switch filepath.ToSlash(entry.rel) {
+		case ".agent", project.DefaultDockerfile, project.DefaultDockerfile + ".dockerignore", ".tool-versions":
+		default:
+			return ""
+		}
+	}
+	digest, err := contextDigest(ctx, mirror, entries, nil)
+	if err != nil {
+		return ""
+	}
+	return setupBuildDigest(repo, project.DefaultDockerfile, digest, projectBuildSettings(), runtimeName)
+}
+
+func setupBuildDigest(repo, dockerfile, digest, settings, runtimeName string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{repo, dockerfile, digest, settings, runtimeName}, "\x00"))))
+}
+
+// MatchesSetup checks the captured, private copy. Build verifies that same copy
+// again and never reselects inputs from the working tree.
+func (b *PreparedProjectBuild) MatchesSetup(digest, runtimeName string) bool {
+	return digest != "" && digest == setupBuildDigest(b.repo, b.dockerfile, b.digest, b.settings, runtimeName)
+}
+
 func PrepareFilteredProjectBuild(ctx context.Context, cfg *config.Config, spec RunSpec) (*PreparedProjectBuild, error) {
 	repo, err := canonicalProjectDir(projectPolicyRepo(spec))
 	if err != nil {

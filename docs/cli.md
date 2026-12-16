@@ -2473,6 +2473,9 @@ OPTIONS
 PREVIEW, FOR ANOTHER PROGRAM
   --plan --json             print the changes setup would make; writes nothing
   --apply <digest> --json   make the changes of the plan with that digest
+  --commit-changes          with --apply, commit only the files setup wrote
+                            that had no prior edits. A commit failure leaves
+                            the files written and reports commit_error.
   --commit <digest> --json  commit the setup files the plan lists under
                             git.uncommitted, without asking; the digest is
                             the plan's git.uncommitted_digest
@@ -2502,6 +2505,7 @@ coop build: build the Coop box image
 Usage:
   coop build [--egress <mode>]
   coop build --approved-only
+  coop build --setup-digest <setup_build>:<target>
 
   Builds the shared image, or this project's image when it has a box
   Dockerfile (.agent/Dockerfile, or box.dockerfile in .agent/project.yaml)
@@ -2516,6 +2520,10 @@ OPTIONS
 
   --approved-only  rebuild a missing or outdated filtered image only from
                    previously approved inputs. This grants no new approval.
+
+  --setup-digest   approve and build only the generated toolchain reviewed
+                   during setup. Use setup_build from init --plan and
+                   runtime.target from init --check. Changed inputs stop it.
 
   An explicit build approves the build files for filtered launches. If only
   Coop's image changed, the same files rebuild without asking. If you edit them,

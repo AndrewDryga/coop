@@ -153,6 +153,8 @@ pub struct Plan {
     pub changes: Vec<Change>,
     /// Changes outside the project's files, as sentences.
     pub effects: Vec<String>,
+    /// A generated toolchain build the first review can approve, with its exact pins.
+    pub setup_build: Option<(String, String)>,
     pub digest: String,
 }
 
@@ -193,6 +195,7 @@ pub struct Check {
     pub runtime: Runtime,
     /// docker or container, or empty when none is installed.
     pub runtime_name: String,
+    pub runtime_target: String,
     pub runtime_detail: String,
     /// filtered, open or offline
     pub network: String,
@@ -231,6 +234,11 @@ pub fn parse_plan(v: &Value) -> Option<Plan> {
             digest: digest.to_string(),
         }),
         tool_check: parse_tool_check(&v["tool_check"]),
+        setup_build: v["setup_build"]
+            .as_str()
+            .zip(v["build_tools"].as_str())
+            .filter(|(digest, pins)| digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()) && !pins.is_empty())
+            .map(|(digest, pins)| (digest.to_string(), pins.to_string())),
         // Every language coop recognized; a coop from before it listed them names its stacks.
         stacks: Some(strings(&v["detected"]["languages"])).filter(|l| !l.is_empty()).unwrap_or_else(|| strings(&v["detected"]["stacks"])),
         tool_versions: v["detected"]["tool_versions"].as_bool().unwrap_or(false),
@@ -315,6 +323,7 @@ pub fn parse_check(v: &Value) -> Option<Check> {
             _ => Runtime::Missing,
         },
         runtime_name: text(&v["runtime"]["name"]),
+        runtime_target: text(&v["runtime"]["target"]),
         runtime_detail: text(&v["runtime"]["detail"]),
         network: text(&v["image"]["network"]),
         prepare: strings(&v["image"]["prepare"]),
@@ -434,8 +443,8 @@ fn commit_tool_versions_with(coop: &std::path::Path, dir: &str, digest: &str) ->
 }
 
 pub enum Applied {
-    /// Every planned change was made. The strings are what coop kept as it was.
-    Done,
+    /// The files were written. A failed commit is reported separately.
+    Done(Option<String>),
     /// The project or the choices changed since the plan: nothing was written, and this is
     /// the plan to show now.
     Stale(Box<Plan>),
@@ -444,8 +453,11 @@ pub enum Applied {
 }
 
 /// Makes the changes of the plan with this digest, and no others.
-pub fn apply(dir: &str, digest: &str, choices: &Choices) -> Result<Applied, String> {
+pub fn apply(dir: &str, digest: &str, choices: &Choices, commit_changes: bool) -> Result<Applied, String> {
     let mut args = vec!["--apply".to_string(), digest.to_string(), "--json".into()];
+    if commit_changes {
+        args.push("--commit-changes".into());
+    }
     args.extend(choices.args());
     let (v, _) = init_json(dir, &args)?;
     if v["stale"].as_bool() == Some(true) {
@@ -460,7 +472,7 @@ pub fn apply(dir: &str, digest: &str, choices: &Choices) -> Result<Applied, Stri
     if !differs.is_empty() {
         return Ok(Applied::Differs(differs));
     }
-    Ok(Applied::Done)
+    Ok(Applied::Done(v["commit_error"].as_str().map(str::to_owned)))
 }
 
 /// A change as unified diff text, which the diff rows are read from. A new file is all added

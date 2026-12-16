@@ -486,6 +486,9 @@ func TestInitPlanUsage(t *testing.T) {
 		{"--apply"},
 		{"--plan", "--apply", "abc", "--json"},
 		{"--plan", "--json", "--services"},
+		{"--commit-changes"},
+		{"--plan", "--json", "--commit-changes"},
+		{"--commit", "--commit-changes"},
 		{"--check"},
 		{"--check", "--plan", "--json"},
 		{"--check", "--json", "--git-init"},
@@ -539,6 +542,7 @@ func TestInitCheckReportsTheRuntimeState(t *testing.T) {
 		{name: "no runtime", state: "missing"},
 		{name: "daemon not answering", script: "exit 1", state: "stopped"},
 		{name: "ready, new project", script: "exit 0", state: "ready", rebuild: &yes},
+		{name: "identified daemon", script: `[ "$1" = info ] && echo example-id; exit 0`, state: "ready", rebuild: &yes},
 		{name: "ready, filtered project with its image", script: `[ "$1" = image ] && echo sha256:abc; exit 0`, state: "ready", initialized: true, rebuild: &no},
 		{name: "ready, open project with its image", script: `[ "$1" = image ] && echo sha256:abc; exit 0`, state: "ready", initialized: true, open: true, built: &yes, rebuild: &no},
 		{name: "ready, open project without its image", script: `[ "$1" = image ] && exit 1; exit 0`, state: "ready", initialized: true, open: true, built: &no, rebuild: &yes},
@@ -562,6 +566,9 @@ func TestInitCheckReportsTheRuntimeState(t *testing.T) {
 			var check initCheckJSON
 			if code := runInitJSON(t, a, []string{"--check", "--json"}, &check); code != 0 {
 				t.Fatalf("check exit = %d", code)
+			}
+			if (tc.name == "identified daemon") != (check.Runtime.Target != "") {
+				t.Errorf("unexpected setup build destination %q", check.Runtime.Target)
 			}
 			if check.Runtime.State != tc.state || !check.Git.Installed || !check.Git.Repository || check.Root != repo {
 				t.Errorf("check = %+v, want runtime state %q in a repository", check, tc.state)
@@ -743,6 +750,9 @@ func TestInitPlanPinsTheToolsTheBoxLacks(t *testing.T) {
 		if ch.After != nil {
 			planned[ch.Path] = *ch.After
 		}
+	}
+	if pinned.SetupBuild == "" || pinned.BuildTools != planned[".tool-versions"] {
+		t.Fatal("the first review does not include the generated toolchain")
 	}
 	_, dockerfile := planned[".agent/Dockerfile"]
 	if planned[".agent/Dockerfile.dockerignore"] != scaffold.ToolchainDockerignore {
@@ -971,5 +981,28 @@ func TestInitPlanNamesOtherLanguagesAndTheirToolchains(t *testing.T) {
 	}
 	if len(java.Notices) != 1 || !strings.Contains(java.Notices[0].Action, "`java <version>`, `maven <version>`") {
 		t.Fatalf("notices = %+v", java.Notices)
+	}
+}
+
+func TestInitPlanReviewedSandbox(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	const pins = "golang 1.27.5\n"
+	a, repo := planFixture{agent: "codex", files: map[string]string{"go.mod": "module x\n", ".tool-versions": pins}}.build(t)
+	var preview initPlanJSON
+	runInitJSON(t, a, []string{"--plan", "--json"}, &preview)
+	if len(preview.SetupBuild) != 64 || preview.BuildTools != pins {
+		t.Fatalf("missing setup review for generated files (%q)", preview.BuildTools)
+	}
+	writeSetupFile(t, repo, ".tool-versions", "golang 1.27.4\n")
+	var stale initApplyJSON
+	if runInitJSON(t, a, []string{"--apply", preview.Digest, "--json"}, &stale) == 0 || !stale.Stale || stale.Plan.SetupBuild == preview.SetupBuild {
+		t.Fatal("changed pins still authorized")
+	}
+	writeSetupFile(t, repo, ".agent/Dockerfile", "FROM local\n")
+	var custom initPlanJSON
+	runInitJSON(t, a, []string{"--plan", "--json"}, &custom)
+	if custom.SetupBuild != "" {
+		t.Fatal("custom recipe approved implicitly")
 	}
 }

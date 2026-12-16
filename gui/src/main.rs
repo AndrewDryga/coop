@@ -861,9 +861,14 @@ fn main() {
             #[cfg(feature = "shots")]
             if let Ok(stage) = std::env::var("COOP_GUI_SETUP") {
                 // "look" is the review stage reached by pressing Look at the files.
-                let _ = window.update(cx, |shell, _, cx| shell.stage_setup(if stage == "look" { "review" } else { &stage }, cx));
+                let fixture = match stage.as_str() {
+                    "look" => "review",
+                    "instructions-look" => "instructions",
+                    other => other,
+                };
+                let _ = window.update(cx, |shell, _, cx| shell.stage_setup(fixture, cx));
                 cx.background_executor().timer(Duration::from_millis(400)).await;
-                if stage == "look" {
+                if matches!(stage.as_str(), "look" | "instructions-look") {
                     for _ in 0..2 {
                         let _ = window.update(cx, |shell, _, cx| shell.setup_review(cx));
                         cx.background_executor().timer(Duration::from_millis(100)).await;
@@ -6311,7 +6316,7 @@ async fn setup_for_real(window: WindowHandle<Shell>, dir: String, cx: &mut gpui:
         println!("FAIL  the review shows no file content");
         return false;
     }
-    let _ = window.update(cx, |shell, _, cx| shell.setup_apply(cx));
+    let _ = window.update(cx, |shell, _, cx| shell.setup_apply(None, cx));
     if !wait(cx, "the files were not written and read back", |s| !s.applying && !s.planning && (s.apply_error.is_some() || s.plan.as_ref().is_some_and(|p| p.done())))(cx).await {
         return false;
     }

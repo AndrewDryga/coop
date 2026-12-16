@@ -30,6 +30,14 @@ const approvedOnly = "--approved-only"
 func (a *app) cmdBuild(args []string) (int, error) {
 	// This form can never reach an explicit build, even if the checkout
 	// changed between the status read and the desktop opening the tab.
+	review, target := "", ""
+	if len(args) == 2 && args[0] == "--setup-digest" {
+		review, target, _ = strings.Cut(args[1], ":")
+		if len(review) != 64 || len(target) != 64 {
+			return 2, errors.New("expected the setup build digest from the reviewed plan")
+		}
+		args = nil
+	}
 	rebuild := slices.Equal(args, []string{approvedOnly})
 	if rebuild {
 		args = nil
@@ -67,6 +75,27 @@ func (a *app) cmdBuild(args []string) (int, error) {
 		return 1, err
 	}
 	defer release()
+	if review != "" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		prepared, err := box.PrepareFilteredProjectBuild(ctx, a.cfg, box.RunSpec{Repo: repo})
+		if err != nil {
+			return 1, err
+		}
+		defer prepared.Close()
+		current, err := setupTarget(ctx, a.rt)
+		if err != nil || current != target {
+			return 1, errors.New("the container runtime changed since setup. Review the build again")
+		}
+		if !prepared.MatchesSetup(review, a.cfg.RuntimeName) {
+			return 1, errors.New("the sandbox inputs changed since setup. Review the files before building")
+		}
+		if err := prepared.Build(ctx, a.rt, a.cfg, os.Stdout, os.Stderr); err != nil {
+			return 1, err
+		}
+		ui.OK("Project box ready")
+		return 0, nil
+	}
 	if rebuild {
 		spec := box.RunSpec{Repo: repo, Ctx: context.Background()}
 		err := box.ProjectBuildStatus(a.cfg.Clone(), a.rt, spec, a.network.admission())

@@ -136,6 +136,9 @@ func (a *app) cmdInit(args []string) (int, error) {
 	var preview initPreview
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
+		case "--commit-changes":
+			preview.commitChanges = true
+			continue
 		case "--plan":
 			preview.plan = true
 			continue

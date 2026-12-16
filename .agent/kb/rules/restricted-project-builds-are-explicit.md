@@ -2,9 +2,9 @@
 name: restricted-project-builds-are-explicit
 description: only a person approves new project build files; restricted launches rebuild by themselves only the exact files already approved
 scope: security
-sources: [internal/box/build_context_ignore.go, internal/box/derived_image.go, internal/box/project_build.go, internal/box/project_preparation.go, internal/box/image.go, internal/networkstate/project_builds.go, internal/cli/project_build.go, internal/cli/build_cmd.go, internal/cli/acp_cmd.go, internal/cli/commands.go, internal/cli/fork_cmd.go, internal/loop/loop.go, internal/forkctl/merge.go, internal/cli/acp_box_wait.go, internal/runtime/project_build.go]
+sources: [gui/src/onboard.rs, gui/src/views/setup.rs, internal/cli/init_plan.go, internal/box/build_context_ignore.go, internal/box/derived_image.go, internal/box/project_build.go, internal/box/project_preparation.go, internal/box/image.go, internal/networkstate/project_builds.go, internal/cli/project_build.go, internal/cli/build_cmd.go, internal/cli/acp_cmd.go, internal/cli/commands.go, internal/cli/fork_cmd.go, internal/loop/loop.go, internal/forkctl/merge.go, internal/cli/acp_box_wait.go, internal/runtime/project_build.go]
 check: "go test ./internal/box -run 'TestFilteredProjectImageRequiresExplicitBuild|TestFilteredProjectImageReusesAnUnchangedBuild|TestAutomaticProjectBuildRequiresOpenNetworking|TestReviewedProjectBuildExecutesOnlyItsPrivateSnapshot|TestDockerignoredEditsDoNotChangeBuildInputs|TestDockerignoreCannotRestoreSanitizedInputs|TestApprovedProjectFilesRebuildByThemselvesWhenOnlyCoopChanged|TestOnlyTheApprovedFilesRebuildByThemselves|TestAgentEditAfterTheCheckBuildsNothing|TestALaterApprovalReplacesTheEarlierOne|TestAdmissionRebuildsOnlyApprovedFilesAndOnlyWhenAllowed|TestStagingStaysInsideTheSnapshot|TestSameNamedProjectsGetTheirOwnTags|TestAutomaticRebuildGetsAFiniteEnvironment|TestSecondAutomaticBuildReusesTheFirst|TestALaunchWaitingForTheBuildLockHoldsNoSnapshot|TestANetworkRuleEditAsksForNoProjectBuild|TestABuildThatCopiesTheProjectSettingsIsRefused'"
-updated: 2026-11-04
+updated: 2026-12-16
 ---
 
 # Only a person approves new project build files when networking is restricted
@@ -23,6 +23,11 @@ waits, running no turn (see [[acp-box-wait]]). Offline launches build nothing.
 Open-network editor connections may prepare a missing project image automatically; ordinary runs only
 warn on stale project inputs and need an explicit build. Explicit host builds remain available; say
 plainly that their networking is not restricted by the run's egress policy.
+
+The desktop setup review may combine writing, committing and approving a generated toolchain.
+Show the optional AGENTS.md change, tool versions and ordinary network access before that click.
+Commit only changes made by this setup. Verify the approved inputs and runtime before building.
+When the sandbox is ready, check its tools automatically. Opening a folder grants nothing.
 
 **Why:** the audit found that a boxed agent could edit a copied build script, then obtain ordinary
 networking through the next filtered launch's automatic rebuild. The human chose explicit builds,
@@ -55,6 +60,9 @@ turns and review gates consume no project image in any mode, and a worker never 
 instructions.
 
 ## Changelog
+- 2026-12-16 — swept setup review, repair, headless setup, resume and automatic rebuild paths.
+  Only the reviewed desktop action requests the new scoped commit and generated build.
+  Tested changed pins, wider inputs, other runtimes, staged edits and delayed tool checks.
 - 2026-11-04 — a live session on 2026-11-03 asked for another build right after a network rule edit,
   and a rule's approval marker did the same in a project with no Git. Chose the shared selection over
   a `coop init` ignore file, which misses existing projects and can be deleted. Swept the six

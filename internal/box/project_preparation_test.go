@@ -1839,3 +1839,37 @@ func TestEditorBoxReadinessSaysTheProjectFileIsBroken(t *testing.T) {
 		t.Fatalf("readiness once the file loads = %v, want the pending request", err)
 	}
 }
+
+func TestSetupBuildDigestMatchesOnlyTheReviewedSnapshot(t *testing.T) {
+	ctx := context.Background()
+	_, _, repo, write := projectPreparationFixture(t)
+	write(".agent/Dockerfile", "FROM base\nCOPY .tool-versions /tmp/versions\n")
+	write(".agent/Dockerfile.dockerignore", "**\n!.tool-versions\n")
+	write(".tool-versions", "golang 1.27.5\n")
+	digest := SetupBuildDigest(ctx, repo, repo, "docker")
+	if digest == "" {
+		t.Fatal("no build digest")
+	}
+	snapshot := func() *PreparedProjectBuild {
+		b, err := snapshotProjectBuild(ctx, t.TempDir(), repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = b.Close() })
+		return b
+	}
+	b := snapshot()
+	if !b.MatchesSetup(digest, "docker") || b.MatchesSetup(digest, "container") || b.MatchesSetup(SetupBuildDigest(ctx, "other", repo, "docker"), "docker") {
+		t.Fatal("preview does not bind snapshot to runtime and project")
+	}
+	write(".tool-versions", "golang 1.27.6\n")
+	if snapshot().MatchesSetup(digest, "docker") {
+		t.Fatal("new tool versions passed")
+	}
+	write(".tool-versions", "golang 1.27.5\n")
+	write(".agent/Dockerfile.dockerignore", "\n")
+	write("new-input", "private\n")
+	if SetupBuildDigest(ctx, repo, repo, "docker") != "" || snapshot().MatchesSetup(digest, "docker") {
+		t.Fatal("wider context passed")
+	}
+}

@@ -447,26 +447,20 @@ fn tools_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
 /// files to write. `None` when the file is coop's own or already has the section.
 fn instructions_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     let offer = s.plan.as_ref()?.instructions.as_ref()?;
-    let lacks = "Agents read AGENTS.md first. Yours does not tell them about the task queue and one commit per task.";
+    let lacks = "Add Coop’s task queue and commit rules after your own instructions.";
     let note = |detail: String| match &s.instructions_note {
         Some(why) => (Mark::Problem, format!("{why}\n{detail}")),
         None => (Mark::Todo, detail),
     };
     if s.choices.add_instructions || offer.selected {
         let (title, detail) = match offer.update {
-            true => (
-                "Coop's instructions in AGENTS.md will be updated",
-                "You accepted the change. The marked section is replaced when the files are written. Your text stays as it is.",
-            ),
-            false => (
-                "Coop's instructions will be added to AGENTS.md",
-                "You accepted the change. A marked section goes after your own text when the files are written. Your text stays as it is.",
-            ),
+            true => ("Update AGENTS.md", "Only Coop’s marked section will change."),
+            false => ("Include AGENTS.md", "Coop’s instructions will follow yours."),
         };
-        let undo = button("setup-keep-instructions", "Leave AGENTS.md as it is", false)
+        let undo = button("setup-keep-instructions", "Keep original", false)
             .tooltip(tip("Takes the change out of the files to write."))
             .on_click(cx.listener(|this, _, _, cx| this.setup_leave_instructions(cx)));
-        return Some(row(Mark::Todo, title, detail, vec![undo.into_any_element()]));
+        return Some(row(Mark::Done, title, detail, vec![undo.into_any_element()]));
     }
     if !offer.available {
         let detail = format!("{lacks} {}", offer.reason);
@@ -486,15 +480,8 @@ fn instructions_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option
         ],
     };
     let (title, detail) = match offer.update {
-        true => (
-            "Coop's instructions in AGENTS.md have a newer text",
-            "The section Coop added to your AGENTS.md is from another version. Coop can replace it. Your own text stays as it is."
-                .to_string(),
-        ),
-        false => (
-            "Your AGENTS.md lacks Coop's instructions",
-            format!("{lacks} Coop can add a marked section after your own text, which stays as it is."),
-        ),
+        true => ("Update AGENTS.md", "Preview the latest version of Coop’s section. Your own instructions stay as they are.".to_string()),
+        false => ("Add Coop instructions to AGENTS.md", lacks.to_string()),
     };
     let (mark, detail) = note(detail);
     let line = row(mark, title, detail, actions);
@@ -525,7 +512,7 @@ fn instructions_preview(shell: &Shell, p: &crate::onboard::Proposal, cx: &mut Co
             .on_click(cx.listener(|this, _, _, cx| this.copy_setup_instructions(cx)))
             .into_any_element(),
         Some(_) => button("setup-accept-instructions", "Accept the change", true)
-            .tooltip(tip("Adds this change to the files to write. Nothing is written until Write these files."))
+            .tooltip(tip("Includes this change in the setup review. Nothing is written yet."))
             .on_click(cx.listener(|this, _, _, cx| this.setup_accept_instructions(cx)))
             .into_any_element(),
         None => idle_button("setup-accept-instructions", "Accept the change", "There is no change on screen to accept.").into_any_element(),
@@ -555,7 +542,10 @@ fn in_fork(s: &Setup) -> bool {
 /// The setup files the last commit lacks, with the press that commits them and nothing else.
 /// `None` when the last commit holds them all, and before the files are written.
 fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
-    let plan = s.plan.as_ref().filter(|p| p.set_up() && !p.uncommitted.is_empty())?;
+    let plan = s.plan.as_ref().filter(|p| p.set_up())?;
+    if plan.uncommitted.is_empty() {
+        return s.commit_error.as_ref().map(|why| row(Mark::Problem, "Check the setup commit", why.clone(), Vec::new()));
+    }
     let n = plan.uncommitted.len();
     let title = if n == 1 { "1 setup file is not committed".to_string() } else { format!("{n} setup files are not committed") };
     if s.committing {
@@ -674,7 +664,7 @@ fn tool_check_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) 
         return Some(row(Mark::Busy, title, "Running each language's version command in the box…", Vec::new()));
     }
     let check = s.tool_check.as_ref().or(plan.tool_check.as_ref());
-    let label = if check.is_some() || s.tools_error.is_some() { "Check again" } else { "Check the tools in the box" };
+    let label = "Check again";
     let stopped = matches!(s.step(w), Step::GetRuntime | Step::StartRuntime);
     let press = match stopped {
         true => idle_button("setup-check-tools", label, "Needs the container runtime to be running.").into_any_element(),
@@ -690,7 +680,7 @@ fn tool_check_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) 
         return Some(row(Mark::Problem, "The tools were not checked", why.clone(), vec![press]));
     }
     let Some(check) = check else {
-        return Some(row(Mark::Todo, title, "Not checked yet. An agent can only build with the languages its box has.", vec![press]));
+        return Some(row(Mark::Todo, title, "Coop checks the tools automatically when the sandbox is ready.", Vec::new()));
     };
     let lines: Vec<String> = check.tools.iter().map(setup::tool_line).collect();
     if check.unchecked() {
@@ -859,6 +849,9 @@ fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         };
         return row(Mark::Done, "Project sandbox", says, Vec::new());
     }
+    if s.reviewed_build.is_some() && !s.prepare_failed {
+        return row(Mark::Busy, "Project sandbox", "Coop will build the reviewed toolchain as soon as the runtime is ready.", Vec::new());
+    }
     if s.confirming {
         return row(Mark::Busy, "Checking the project sandbox", "The build ended. Coop checks that a run starts in it.", Vec::new());
     }
@@ -874,7 +867,7 @@ fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
     }
     let title = if s.prepare_failed { "The sandbox was not prepared" } else { "Project sandbox" };
     let detail = if s.prepare_failed {
-        "The panel below says why. You can try again, or continue: the first task prepares it too."
+        "Review the current build inputs before trying again."
     } else if s.base.is_some() {
         "Wait for the sandbox image above to finish building."
     } else if s.needs_build_approval() {
@@ -901,6 +894,7 @@ fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
 /// The files setup writes: what to choose, the list, and the open file's content.
 fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     let plan = s.plan.as_ref().filter(|p| s.reviewing && p.ready && s.writes(p))?;
+    let instructions = instructions_row(shell, s, cx).map(|offer| panel().child(offer));
     let agents = plan.agents_available.iter().enumerate().map(|(i, agent)| {
         let (on, agent) = (plan.agents.contains(agent), agent.clone());
         toggle_chip(("setup-agent", i), setup::agent_name(&agent), None, on, theme::cyan())
@@ -1018,6 +1012,7 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
             .flex()
             .flex_col()
             .gap(px(12.))
+            .children(instructions)
             .child(
                 panel()
                     .px(px(18.))
@@ -1035,6 +1030,13 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                         "A starter Compose file agents can start. Leave off if the project has its own.",
                         services.map(|c| c.into_any_element()).collect(),
                     ))
+                    .child(div().text_size(px(12.5)).text_color(theme::body())
+                        .child("Coop commits the files it writes. Files with earlier edits stay uncommitted."))
+                    .when_some(s.build_offer(), |d, (_, pins)| {
+                        d.child(div().text_size(px(12.5)).text_color(theme::body())
+                            .child("This also approves the generated Dockerfile and these .tool-versions for a build with ordinary network access."))
+                            .child(div().font_family(MONO).text_size(px(12.)).child(pins.trim_end().to_string()))
+                    })
                     .children((!plan.effects.is_empty()).then(|| {
                         div().pt(px(4.)).flex().flex_col().gap(px(3.)).children(plan.effects.iter().map(|e| {
                             div()
@@ -1177,7 +1179,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         // A fork's folder is set up through its checkout, which the Git line opens.
         Step::Write | Step::Prepare | Step::Open if in_fork(s) => {
             let label = match step {
-                Step::Write => "Write these files",
+                Step::Write => "Write and commit",
                 Step::Prepare => "Prepare the sandbox",
                 _ => "Open the project",
             };
@@ -1193,10 +1195,21 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         Step::Write if !s.reviewing => {
             big("setup-next", "Look at the files", true).on_click(cx.listener(|this, _, _, cx| this.setup_review(cx))).into_any_element()
         }
-        Step::Write => {
-            big("setup-next", "Write these files", true).on_click(cx.listener(|this, _, _, cx| this.setup_apply(cx))).into_any_element()
+        Step::Write if s.instructions_preview.is_some() => {
+            idle_button("setup-next", "Review AGENTS.md", "Accept or cancel the preview first.").h(px(38.)).px(px(18.)).into_any_element()
         }
-        Step::Prepare if s.prepare.is_some() => {
+        Step::Write => {
+            let review = s.review_action();
+            let label = if review.as_ref().is_some_and(|r| r.build.is_some()) { "Write, commit and build" } else { "Write and commit" };
+            big("setup-next", label, true)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(review) = &review {
+                        this.setup_apply(Some(review), cx);
+                    }
+                }))
+                .into_any_element()
+        }
+        Step::Prepare if s.prepare.is_some() || s.reviewed_build.is_some() || s.confirming => {
             idle_button("setup-next", "Preparing…", "The sandbox is being built. You can open the project meanwhile.")
                 .h(px(38.))
                 .px(px(18.))
@@ -1251,7 +1264,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         _ => s.dir.clone(),
     };
     let found = s.plan.as_ref().map(setup::found).unwrap_or_default();
-    let wide = s.reviewing;
+    let wide = s.reviewing && s.plan.as_ref().is_some_and(|p| p.ready && s.writes(p));
     let body = div()
         .w_full()
         .max_w(px(if wide { 1040. } else { 760. }))
@@ -1307,7 +1320,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .child(divider())
                 .child(files_row(s, cx))
                 .children(tools_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
-                .children(instructions_row(shell, s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
+                .when(!wide, |d| d.children(instructions_row(shell, s, cx).map(|r| div().flex().flex_col().child(divider()).child(r))))
                 .children(commit_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .children(fork_box_row(shell, s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .child(divider())

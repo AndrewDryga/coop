@@ -52,6 +52,9 @@ pub struct Setup {
     /// here. A plan that changes afterwards asks for another command, and then this one built
     /// something else.
     pub prepare_cmd: Vec<String>,
+    /// Single-use approval from this page's successful write. Never restored on reopen.
+    pub reviewed_build: Option<String>,
+    tool_generation: u64,
     pub built: Option<Vec<String>>,
     /// The images of a project with no Dockerfile of its own were all there at the last check.
     pub images_ready: bool,
@@ -103,6 +106,13 @@ pub struct Setup {
     previews: u64,
     /// Told apart from another setup opened later for the same folder.
     opened: u64,
+}
+
+/// Captured by the button that was actually drawn, including the selected build destination.
+#[derive(PartialEq, Debug)]
+pub struct SetupReview {
+    digest: String,
+    pub build: Option<String>,
 }
 
 /// A change shown for reading before it is chosen: the plan coop gives for these choices, kept
@@ -298,6 +308,8 @@ impl Setup {
             login: None,
             prepare: None,
             prepare_cmd: Vec::new(),
+            reviewed_build: None,
+            tool_generation: 0,
             built: None,
             images_ready: false,
             confirming: false,
@@ -459,7 +471,7 @@ impl Setup {
     pub fn fix_applied(&mut self, done: Result<Applied, String>) -> bool {
         let Some(fix) = self.fix.as_mut().filter(|f| f.stage == FixStage::Applying) else { return false };
         match done {
-            Ok(Applied::Done) => {
+            Ok(Applied::Done(_)) => {
                 fix.stage = FixStage::Building;
                 return true;
             }
@@ -483,7 +495,7 @@ impl Setup {
     }
 
     /// The choices the fix plans with: the page's, with the pins. An AGENTS.md change accepted for
-    /// the page's files stays out of it: only Write these files writes that.
+    /// the page's files stays out of it: only the setup review writes that.
     pub fn fix_choices(&self) -> Choices {
         Choices { pin_tools: true, add_instructions: false, ..self.choices.clone() }
     }
@@ -618,6 +630,65 @@ impl Setup {
 
     pub fn needs_build_approval(&self) -> bool {
         self.check.as_ref().is_some_and(|c| c.prepare == ["coop", "build", "--egress", "filtered"])
+    }
+
+    pub fn build_offer(&self) -> Option<(&str, &str)> {
+        let check = self.check.as_ref()?;
+        let (digest, pins) = self.plan.as_ref()?.setup_build.as_ref()?;
+        (check.runtime == Runtime::Ready && check.runtime_target.len() == 64 && check.network == "filtered" && self.check_error.is_none())
+            .then_some((digest, pins))
+    }
+
+    pub fn review_action(&self) -> Option<SetupReview> {
+        let digest = self.plan.as_ref()?.digest.clone();
+        let build = self.build_offer().zip(self.check.as_ref()).map(|((digest, _), check)| format!("{digest}:{}", check.runtime_target));
+        Some(SetupReview { digest, build })
+    }
+
+    fn invalidate_tools(&mut self) {
+        self.tool_generation += 1;
+        self.tool_check = None;
+        self.tools_error = None;
+        if let Some(plan) = self.plan.as_mut() {
+            plan.tool_check = None;
+        }
+    }
+
+    fn can_continue(&self) -> bool {
+        !self.applying
+            && !self.planning
+            && self.plan_error.is_none()
+            && self.check_error.is_none()
+            && self.check.as_ref().is_some_and(|c| c.runtime == Runtime::Ready)
+            && self.plan.as_ref().is_some_and(|p| p.set_up() && p.fork.is_none())
+            && self.prepare.is_none()
+            && self.base.is_none()
+            && !self.confirming
+            && self.fix.is_none()
+    }
+
+    fn should_check_tools(&self) -> bool {
+        self.can_continue()
+            && self.sandbox_ready()
+            && !self.checking_tools
+            && self.tools_error.is_none()
+            && self.tool_check.is_none()
+            && self.plan.as_ref().is_some_and(|p| !p.stacks.is_empty() && p.tool_check.as_ref().is_none_or(|c| c.unchecked()))
+    }
+
+    fn should_prepare(&self) -> bool {
+        self.can_continue()
+            && !self.prepare_started
+            && !self.sandbox_ready()
+            && self.check.as_ref().is_some_and(|c| {
+                if self.reviewed_build.is_some() {
+                    return self.needs_build_approval() && c.image_built != Some(true);
+                }
+                !self.needs_build_approval()
+                    && !c.prepare.is_empty()
+                    && c.prepare != ["coop", "net", "setup"]
+                    && c.image_built != Some(true)
+            })
     }
 
     /// The first thing still missing, in the order a person has to do them.
@@ -932,7 +1003,8 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let mut accounts = None::<Vec<String>>;
             loop {
-                let Ok(Some(dir)) = this.update(cx, |this, _| this.setup.as_ref().filter(|s| s.opened == opened).map(|s| s.dir.clone()))
+                let Ok(Some((dir, asked))) =
+                    this.update(cx, |this, _| this.setup.as_ref().filter(|s| s.opened == opened).map(|s| (s.dir.clone(), s.asked)))
                 else {
                     return;
                 };
@@ -950,15 +1022,36 @@ impl Shell {
                         Setup::accounts(&world)
                     };
                     let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened) else { return None };
+                    // A poll begun before apply may describe the shared image instead of the new project box.
+                    if asked != s.asked || s.applying {
+                        return Some(!s.applying);
+                    }
                     match check {
                         Ok(check) => {
                             // A plan changed during setup asks for another preparation: what
                             // was started or failed before was for the old one.
-                            if s.prepare_seen != check.prepare || s.check.as_ref().is_some_and(|old| old.runtime_name != check.runtime_name) {
+                            if s.prepare_seen != check.prepare
+                                || s.check
+                                    .as_ref()
+                                    .is_some_and(|old| old.runtime_name != check.runtime_name || old.runtime_target != check.runtime_target)
+                            {
+                                if s.check.is_some() {
+                                    s.invalidate_tools();
+                                }
                                 s.built = None;
                                 s.images_ready = false;
                                 s.prepare_seen = check.prepare.clone();
                                 (s.prepare_started, s.prepare_failed) = (false, false);
+                            }
+                            if s.reviewed_build.is_some()
+                                && check.runtime == Runtime::Ready
+                                && check.prepare != ["coop", "build", "--egress", "filtered"]
+                            {
+                                s.reviewed_build = None;
+                                if check.prepare != ["coop", "build", "--approved-only"] {
+                                    // Never downgrade a reviewed snapshot to an unrestricted build.
+                                    (s.prepare_started, s.prepare_failed) = (true, true);
+                                }
                             }
                             (s.check, s.check_error, s.confirming) = (Some(check), None, false);
                         }
@@ -1012,18 +1105,11 @@ impl Shell {
                     // Nothing to build: the images are there, and a run checks the rest itself.
                     // Said again at every check, so it follows a plan that changes.
                     s.images_ready = net_only && clients == Some(true) && s.check.as_ref().is_some_and(|c| c.rebuild == Some(false));
-                    // Preparing a filtered project build also approves its current inputs.
-                    // Opening or resuming setup cannot supply that approval.
-                    let prepare = !s.prepare_started
-                        && !s.sandbox_ready()
-                        && !s.confirming
-                        && !net_only
-                        && !s.needs_build_approval()
-                        && s.prepare.is_none()
-                        && s.base.is_none()
-                        && ready
-                        && s.plan.as_ref().is_some_and(|p| p.set_up())
-                        && s.check.as_ref().is_some_and(|c| c.image_built != Some(true) && !c.prepare.is_empty());
+                    let prepare = !replan && s.should_prepare();
+                    let check_tools = !replan && s.should_check_tools();
+                    if s.sandbox_ready() {
+                        s.reviewed_build = None;
+                    }
                     let build = first && s.check.as_ref().is_some_and(|c| c.rebuild == Some(true));
                     network |= first && !build && clients == Some(false);
                     if replan {
@@ -1040,6 +1126,8 @@ impl Shell {
                         this.setup_build_network(cx);
                     } else if prepare {
                         this.setup_prepare_with(false, cx);
+                    } else if check_tools {
+                        this.setup_check_tools(cx);
                     }
                     cx.notify();
                     Some(again)
@@ -1263,16 +1351,16 @@ impl Shell {
             let done = cx
                 .background_executor()
                 .spawn(async move {
-                    let done = setup::apply(&dir, &digest, &choices);
+                    let done = setup::apply(&dir, &digest, &choices, false);
                     // The files decide the build: a project with a box Dockerfile now builds it.
-                    let check = matches!(done, Ok(Applied::Done)).then(|| setup::check(&dir));
+                    let check = matches!(done, Ok(Applied::Done(None))).then(|| setup::check(&dir));
                     (done, check)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened) else { return };
                 let (done, check) = done;
-                let written = matches!(done, Ok(Applied::Done) | Ok(Applied::Differs(_)));
+                let written = matches!(done, Ok(Applied::Done(None)) | Ok(Applied::Differs(_)));
                 let build = s.fix_applied(done);
                 if build {
                     match check {
@@ -1416,12 +1504,17 @@ impl Shell {
         }
         let Some(s) = self.setup.as_mut().filter(|s| !s.checking_tools) else { return };
         (s.checking_tools, s.tools_error) = (true, None);
+        let generation = s.tool_generation;
         let (dir, opened) = (s.dir.clone(), s.opened);
         cx.spawn(async move |this, cx| {
             let done = cx.background_executor().spawn(async move { setup::check_tools(&dir) }).await;
             let _ = this.update(cx, |this, cx| {
                 let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened) else { return };
                 s.checking_tools = false;
+                if generation != s.tool_generation && s.fix.is_none() {
+                    cx.notify();
+                    return;
+                }
                 let next = s.fix_checked(&done);
                 match done {
                     Ok(check) => s.tool_check = Some(check),
@@ -1500,20 +1593,42 @@ impl Shell {
     }
 
     /// Writes the files of the plan on screen. Coop refuses when the folder changed since.
-    pub fn setup_apply(&mut self, cx: &mut Context<Self>) {
+    pub fn setup_apply(&mut self, review: Option<&SetupReview>, cx: &mut Context<Self>) {
         let Some(s) = self.setup.as_mut() else { return };
-        let Some(plan) = s.plan.as_ref().filter(|_| !s.applying && !s.planning) else { return };
+        if review.is_some() && review != s.review_action().as_ref() {
+            return self.say("Setup changed. Review the current files and build before continuing.", cx);
+        }
+        let Some(plan) = s.plan.as_ref().filter(|p| {
+            s.reviewing
+                && p.ready
+                && p.fork.is_none()
+                && s.writes(p)
+                && !s.applying
+                && !s.planning
+                && s.instructions_preview.is_none()
+                && s.plan_error.is_none()
+                && !s.committing
+                && !s.committing_tool_versions
+        }) else {
+            return;
+        };
+        let reviewed = review.is_some();
+        let build = review.and_then(|r| r.build.clone());
         s.applying = true;
         s.apply_error = None;
         let (dir, digest, choices, opened) = (s.dir.clone(), plan.digest.clone(), s.choices.clone(), s.opened);
         cx.spawn(async move |this, cx| {
-            let done = cx.background_executor().spawn(async move { setup::apply(&dir, &digest, &choices) }).await;
+            let done = cx.background_executor().spawn(async move { setup::apply(&dir, &digest, &choices, reviewed) }).await;
             let _ = this.update(cx, |this, cx| {
                 let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened) else { return };
                 s.applying = false;
                 match done {
-                    Ok(Applied::Done) => {
+                    Ok(Applied::Done(commit_error)) => {
                         s.reviewing = false;
+                        s.commit_error = commit_error;
+                        s.reviewed_build = build;
+                        s.check = None;
+                        s.invalidate_tools();
                         // The repository exists now, so the choice is spent.
                         s.choices.git_init = false;
                         s.choices.pin_tools = false;
@@ -1687,10 +1802,16 @@ impl Shell {
             return self.say(format!("Simulated data. On this Mac it would run  {}", crate::model::shell_line(&argv)), cx);
         }
         let dir = s.dir.clone();
-        let started = self.start_console("Prepare the sandbox", &dir, &argv, false, cx);
+        let command = match &s.reviewed_build {
+            Some(_) if !s.needs_build_approval() => return,
+            Some(digest) => vec!["coop".into(), "build".into(), "--setup-digest".into(), digest.clone()],
+            None => argv.clone(),
+        };
+        let started = self.start_console("Prepare the sandbox", &dir, &command, false, cx);
         // The build can change which tools the box has.
         if let Some(s) = self.setup.as_mut() {
-            (s.tool_check, s.tools_error) = (None, None);
+            s.reviewed_build = None;
+            s.invalidate_tools();
         }
         if let (true, Some(console)) = (show, &started) {
             self.show_console(console.clone(), cx);
@@ -1901,6 +2022,75 @@ mod tests {
         let mut s = Setup::new(Plan::default(), Choices::default(), 1);
         s.check = Some(Check { prepare: words(prepare), image_built, ..Check::default() });
         s
+    }
+
+    #[test]
+    fn a_review_never_grants_a_later_build_or_a_different_runtime() {
+        let mut s = setup("coop net setup", None);
+        let files = s.review_action().unwrap();
+        s.plan.as_mut().unwrap().setup_build = Some(("d".repeat(64), "golang 1.27.5".into()));
+        let check = s.check.as_mut().unwrap();
+        check.runtime = Runtime::Ready;
+        check.network = "filtered".into();
+        check.runtime_target = "a".repeat(64);
+        let build = s.review_action().unwrap();
+        assert_ne!(files, build);
+        assert_eq!(build.build, Some(format!("{}:{}", "d".repeat(64), "a".repeat(64))));
+        s.check.as_mut().unwrap().runtime_target = "b".repeat(64);
+        assert_ne!(Some(build), s.review_action());
+    }
+
+    #[test]
+    fn only_a_successfully_reviewed_build_or_a_previously_approved_one_can_start() {
+        let mut s = setup("coop build --egress filtered", Some(false));
+        s.plan = Some(Plan { ready: true, initialized: true, stacks: vec!["go".into()], ..Plan::default() });
+        assert!(!s.should_prepare() && !s.should_check_tools());
+        s.reviewed_build = Some("review".into());
+        assert!(!s.should_prepare());
+        s.check.as_mut().unwrap().runtime = Runtime::Ready;
+        assert!(s.should_prepare());
+        s.check.as_mut().unwrap().image_built = None;
+        assert!(s.should_prepare());
+        s.check.as_mut().unwrap().prepare = words("coop build");
+        assert!(!s.should_prepare());
+        s.check.as_mut().unwrap().prepare = words("coop build --egress filtered");
+        s.planning = true;
+        assert!(!s.should_prepare());
+        s.planning = false;
+        s.prepare_started = true;
+        assert!(!s.should_prepare());
+        s.prepare_started = false;
+        s.reviewed_build = None;
+        s.check.as_mut().unwrap().prepare = words("coop build --approved-only");
+        assert!(s.should_prepare());
+        s.plan.as_mut().unwrap().fork = Some(("fork".into(), "/checkout".into()));
+        assert!(!s.should_prepare());
+    }
+
+    #[test]
+    fn automatic_tool_checks_wait_for_readiness_and_do_not_repeat_failures() {
+        let mut s = setup("coop build --egress filtered", Some(false));
+        s.plan = Some(Plan { ready: true, initialized: true, stacks: vec!["go".into()], ..Plan::default() });
+        assert!(!s.should_check_tools());
+        s.check.as_mut().unwrap().image_built = Some(true);
+        assert!(!s.should_check_tools());
+        s.check.as_mut().unwrap().runtime = Runtime::Ready;
+        s.confirming = true;
+        assert!(!s.should_check_tools());
+        s.confirming = false;
+        assert!(s.should_check_tools());
+        s.checking_tools = true;
+        assert!(!s.should_check_tools());
+        s.checking_tools = false;
+        s.tools_error = Some("failed".into());
+        assert!(!s.should_check_tools());
+        s.invalidate_tools();
+        assert!(s.should_check_tools());
+        s.tool_check = Some(setup::ToolCheck { ok: true, tools: vec![] });
+        assert!(!s.should_check_tools());
+        s.invalidate_tools();
+        s.plan.as_mut().unwrap().initialized = false;
+        assert!(!s.should_check_tools());
     }
 
     #[test]
@@ -2132,7 +2322,7 @@ mod tests {
         assert!(!s.fix_applied(Err("permission denied".into())) && stage(&s) == Some(FixStage::Failed));
         // Before the yes, an answer from coop changes nothing.
         let mut s = fixing();
-        assert!(!s.fix_applied(Ok(Applied::Done)) && stage(&s) == Some(FixStage::Review));
+        assert!(!s.fix_applied(Ok(Applied::Done(None))) && stage(&s) == Some(FixStage::Review));
     }
 
     #[test]
@@ -2140,7 +2330,7 @@ mod tests {
         let built = || {
             let mut s = fixing();
             s.fix.as_mut().unwrap().stage = FixStage::Applying;
-            assert!(s.fix_applied(Ok(Applied::Done)));
+            assert!(s.fix_applied(Ok(Applied::Done(None))));
             assert_eq!(s.fix_built(0), FixNext::Check, "a finished build is followed by a check, never taken as the answer");
             assert_eq!(stage(&s), Some(FixStage::Checking));
             s
@@ -2180,7 +2370,7 @@ mod tests {
     fn a_tool_fix_builds_again_after_a_build_it_did_not_start() {
         let mut s = fixing();
         s.fix.as_mut().unwrap().stage = FixStage::Applying;
-        assert!(s.fix_applied(Ok(Applied::Done)));
+        assert!(s.fix_applied(Ok(Applied::Done(None))));
         s.fix.as_mut().unwrap().waits = true;
         assert_eq!(s.fix_built(0), FixNext::Build, "an earlier build's end starts the fix's own");
         assert_eq!(stage(&s), Some(FixStage::Building));
@@ -2199,7 +2389,7 @@ mod tests {
     fn a_failed_tool_fix_build_is_not_checked_and_can_be_built_again() {
         let mut s = fixing();
         s.fix.as_mut().unwrap().stage = FixStage::Applying;
-        assert!(s.fix_applied(Ok(Applied::Done)));
+        assert!(s.fix_applied(Ok(Applied::Done(None))));
         assert_eq!(s.fix_built(1), FixNext::Nothing);
         let fix = s.fix.as_ref().unwrap();
         assert!(fix.stage == FixStage::Failed && fix.retry_build);

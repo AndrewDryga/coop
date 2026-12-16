@@ -112,16 +112,15 @@ A Mac where coop knows no project opens on a welcome page with two buttons: **Op
 data in the same window, and **Leave the demo** in the header returns.
 
 Opening a folder Coop has not set up shows the setup page. A folder that is already set up joins
-the project list at once. The page has five lines, and its one main button does the first thing
-still missing:
+the project list at once. The main button follows the first unfinished step.
 
 | Line | Ready when | The button |
 | --- | --- | --- |
 | Git repository | Git is installed and the folder is a repository | Installs Apple's developer tools, or creates the repository together with the files |
 | Container runtime | Apple Container with Coop's network filters or a Docker daemon answers | Starts Apple Container or opens the installed Docker app |
 | AI account | One agent is signed in | Runs `coop login <agent>` in the panel at the bottom |
-| Project files | `coop init --plan` has nothing left to write | Shows every file with its content, then writes them |
-| Sandbox | The images agents run in are built | Runs `coop net setup`, or `coop build` for an open or offline project |
+| Project files | `coop init --plan` has nothing left to write | Shows the proposed files, then writes and commits the reviewed changes |
+| Sandbox | The images agents run in are built | Prepares the images and checks the tools in the box |
 
 On Apple silicon with macOS 26 or later, install Apple Container 1.7.1 or a newer
 1.x release. You can use the desktop app without Docker or Compose. Choose
@@ -130,15 +129,21 @@ Coop prefers Docker. To use Apple Container, choose it in **Settings** and
 select **Restart to apply**. Boxes and logs follow the same choice.
 
 The page asks `coop init --check --json` every few seconds, so installing or starting the runtime
-elsewhere moves it on by itself. Nothing is written before **Write these files**: the app passes
-the plan's digest to `coop init --apply`, and coop refuses when the folder changed since the files
-were shown. Then the page shows the new plan.
+elsewhere moves it on by itself. **Look at the files** shows the setup plan. If the project has
+its own AGENTS.md, **Preview changes** shows exactly what Coop can add or update. Accept the
+change to include it in the first write, or cancel to keep your file. A different change to
+AGENTS.md needs a new review.
 
-A project whose own AGENTS.md lacks Coop's instructions gets a line with **Preview changes**. It
-shows the exact change below the line and chooses nothing: **Cancel**, or leaving the page, keeps
-AGENTS.md out of the files to write. **Accept the change** adds it to them, and **Leave AGENTS.md as
-it is** takes it back before **Write these files**. A change read for other choices is read again
-and shown. A plan that would write anything else to AGENTS.md takes the accepted change back.
+**Write and commit** applies the plan by digest. If the project changed, Coop shows the new
+plan first. The local commit includes only the reviewed files Coop wrote. Files with earlier
+edits, including untracked files that already existed, stay out of it. Other staged changes
+stay staged. If Git cannot commit, the files stay on disk and you can retry from setup.
+
+When Coop generates a toolchain Dockerfile, **Write, commit and build** also approves the
+displayed build inputs. The build runs with ordinary network access. A changed recipe,
+tool version, build context or runtime requires a new review. Existing custom builds keep
+their own approval step. As soon as the sandbox is ready, Coop checks the project's tools
+without network access. **Check again** retries an unsuccessful check.
 
 When the box Dockerfile copies a `.tool-versions` the last commit lacks, a fork's box cannot be
 built. **Commit .tool-versions** on that line shows the file as the commit would hold it, and
@@ -155,8 +160,7 @@ follows. Nothing is written before **Change the files and rebuild**. Then the ap
 plan by its digest, runs the build coop names for the project's network mode, and checks the tools
 again. The fix is done only when that check finds every tool, and the page shows the versions they
 print. A build or tool check that was running before the fix's own does not count: the fix waits
-for it, then runs its own. The fix plans without an AGENTS.md change accepted for **Write these
-files**. A project that changed since the preview gets the new changes shown for a new yes. A tool
+for it, then runs its own. The fix leaves any pending AGENTS.md change to the setup review. A project that changed since the preview gets the new changes shown for a new yes. A tool
 coop cannot pin, a custom image, a failed build, and a tool still missing after it each stop the
 fix with what to do next.
 

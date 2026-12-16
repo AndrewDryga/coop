@@ -24,7 +24,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-// A fork starts from the project's last commit, and setup commits nothing. So the first fork of
+// A fork starts from the project's last commit, and plain init commits nothing. So the first fork of
 // a project that was just set up lacks the files setup wrote, writes its own, and its merge
 // conflicts with the ones in the checkout. `coop init --plan --json` therefore lists the setup
 // files that are not committed, and `coop init --commit` commits exactly those files on the
@@ -242,11 +242,7 @@ func readPaths(root *os.Root, paths []string) ([]pathRead, error) {
 		if len(text) > setupFileLimit {
 			return nil, fmt.Errorf("%s is larger than 1 MiB", p)
 		}
-		mode := "100644"
-		// Git records whether a file is executable, and nothing else of its mode.
-		if info.Mode()&0o100 != 0 {
-			mode = "100755"
-		}
+		mode := gitFileMode(info.Mode())
 		reads = append(reads, pathRead{path: p, mode: mode, text: text})
 	}
 	return reads, nil
@@ -607,7 +603,7 @@ func (a *app) initCommit(repo, digest string, asJSON, toolVersions bool) (int, e
 			return 0, nil
 		}
 	}
-	id, err := commitPaths(repo, setup, message, toolVersions)
+	id, err := commitPaths(repo, setup, message, toolVersions, nil)
 	if err != nil {
 		var refused *ui.UsageError
 		if errors.As(err, &refused) {
@@ -645,6 +641,116 @@ func commitWhat(toolVersions bool) string {
 	return "the setup files"
 }
 
+type setupBase struct{ branch, head string }
+
+func currentSetupBase(repo string) *setupBase {
+	return &setupBase{
+		branch: forkspace.GitOut(repo, "symbolic-ref", "-q", "HEAD"),
+		head:   forkspace.GitOut(repo, "rev-parse", "--quiet", "--verify", "HEAD^{commit}"),
+	}
+}
+
+// commitApplied excludes any path carrying earlier work, even a setup file.
+// Compare the original bytes with Git, and commit only the exact reviewed result.
+func commitApplied(repo string, plan *initPlanJSON, before map[string]scaffold.TreeEntry, base *setupBase) (string, error) {
+	if !repositoryTop(repo) || plan.Fork != nil || gitOperationInProgress(repo) != "" {
+		return "", errors.New("Finish any Git operation and commit from the project root.")
+	}
+	changes := map[string]initChangeJSON{}
+	var paths []string
+	for _, c := range plan.Changes {
+		if c.Kind == "link" || c.After != nil {
+			paths = append(paths, c.Path)
+			changes[c.Path] = c
+		}
+	}
+	pending, err := uncommittedAmong(repo, paths)
+	if err != nil || len(pending.paths) == 0 {
+		return "", err
+	}
+	// Never use a live index as the baseline. It can change under us.
+	var specs []string
+	for _, path := range pending.paths {
+		specs = append(specs, ":(literal)"+path)
+	}
+	entries := map[string]string{}
+	if base.head != "" {
+		tree, err := forkspace.GitOutput(repo, append([]string{"ls-tree", "-z", base.head, "--"}, specs...)...)
+		if err != nil {
+			return "", err
+		}
+		for entry := range strings.SplitSeq(tree, "\x00") {
+			if meta, p, ok := strings.Cut(entry, "\t"); ok {
+				entries[p] = meta
+			}
+		}
+	}
+	staged, err := forkspace.GitOutput(repo, append([]string{"diff", "--cached", "--no-renames", "--name-only", "-z", "--"}, specs...)...)
+	if err != nil {
+		return "", err
+	}
+	blobs, err := forkspace.GitBlobs(context.Background(), repo)
+	if err != nil {
+		return "", err
+	}
+	defer blobs.Close()
+	var selected uncommittedSetup
+	for _, read := range pending.reads {
+		c, planned := changes[read.path]
+		if !planned || strings.Contains("\x00"+staged, "\x00"+read.path+"\x00") {
+			continue
+		}
+		old, exists := before[read.path]
+		meta, tracked := entries[read.path]
+		if exists != tracked || exists != (c.Action == "change") {
+			continue
+		}
+		if exists {
+			fields := strings.Fields(meta)
+			if len(fields) != 3 || fields[1] != "blob" || old.Kind != "file" || !old.HasTxt ||
+				old.Sum != c.BeforeSum || fields[0] != gitFileMode(old.Mode) {
+				continue
+			}
+			previous, err := blobs.Read(fields[2], setupFileLimit)
+			if err != nil {
+				return "", err
+			}
+			if string(previous) != old.Text {
+				continue
+			}
+		}
+		if c.Kind == "link" {
+			if read.mode != "120000" || string(read.text) != c.Target {
+				continue
+			}
+		} else if read.mode != gitFileModeFromPlan(c.Mode) || string(read.text) != *c.After {
+			continue
+		}
+		selected.paths = append(selected.paths, read.path)
+		selected.reads = append(selected.reads, read)
+	}
+	if len(selected.paths) == 0 {
+		return "", nil
+	}
+	selected.digest = readsDigest(selected.reads)
+	return commitPaths(repo, selected, setupCommitMessage, false, base)
+}
+
+func gitFileModeFromPlan(mode string) string {
+	perm, err := strconv.ParseUint(mode, 8, 32)
+	if err != nil {
+		return ""
+	}
+	return gitFileMode(os.FileMode(perm))
+}
+
+func gitFileMode(mode os.FileMode) string {
+	if mode&0o100 != 0 {
+		return "100755"
+	}
+	return "100644"
+}
+
 // beforeSetupStore is nil except in a test, which changes a path between the read and the store.
 var beforeSetupStore func()
 
@@ -664,7 +770,7 @@ var beforeSetupStore func()
 // of .gitattributes, and refuses before step 2 when the stored blobs are not what the digest names.
 // With toolVersions the one path is the project's own .tool-versions, and step 1 also refuses when
 // the person staged another version. Step 4 checks again under Git’s index lock.
-func commitPaths(repo string, setup uncommittedSetup, message string, toolVersions bool) (string, error) {
+func commitPaths(repo string, setup uncommittedSetup, message string, toolVersions bool, applied *setupBase) (string, error) {
 	ctx := context.Background()
 	failed := setupCommitFailed
 	if toolVersions {
@@ -684,6 +790,9 @@ func commitPaths(repo string, setup uncommittedSetup, message string, toolVersio
 	}
 	// Empty in a repository with no commit, where this commit is the first.
 	head := forkspace.GitOut(repo, "rev-parse", "--quiet", "--verify", tip+"^{commit}")
+	if applied != nil && (applied.head != head || applied.branch != branch || gitOperationInProgress(repo) != "") {
+		return "", errors.New("The Git checkout changed during setup. Review the files before committing.")
+	}
 	dir, err := os.MkdirTemp("", "coop-init-commit-")
 	if err != nil {
 		return "", err
@@ -719,13 +828,13 @@ func commitPaths(repo string, setup uncommittedSetup, message string, toolVersio
 		if entry != "" {
 			return "", initFailed(failed, "The last commit already has .tool-versions.", "No commit was made.")
 		}
-		if head == "" {
-			empty, err := private("", "write-tree")
-			if err != nil {
-				return "", err
-			}
-			base = strings.TrimSpace(empty)
+	}
+	if (toolVersions || applied != nil) && head == "" {
+		empty, err := private("", "write-tree")
+		if err != nil {
+			return "", err
 		}
+		base = strings.TrimSpace(empty)
 	}
 	if beforeSetupStore != nil {
 		beforeSetupStore()
@@ -776,14 +885,17 @@ func commitPaths(repo string, setup uncommittedSetup, message string, toolVersio
 	if branch == "" {
 		move = forkspace.GitRefCommand(ctx, repo, "update-ref", "-m", "commit: "+message, "--no-deref", "HEAD", id, old)
 	}
+	if applied != nil && (*currentSetupBase(repo) != *applied || gitOperationInProgress(repo) != "") {
+		return "", errors.New("The Git checkout changed during setup. Review the files before committing.")
+	}
 	if text, err := move.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git update-ref: %s", lastLine(string(text), err))
 	}
-	if toolVersions {
+	if toolVersions || applied != nil {
 		if err := recordToolVersions(repo, base, id); err != nil {
-			return "", initFailed("Committed .tool-versions, and could not update the index",
+			return id, initFailed("Committed "+commitWhat(toolVersions)+", and could not update the index",
 				sentence(ui.SafeInline(firstLine(err))), "Commit: "+shortCommitID(id)+" "+message,
-				"Check what is still staged: git diff --cached -- .tool-versions")
+				"Check what is still staged: git diff --cached -- "+ui.SafeInline(shellWords(setup.paths)))
 		}
 		return id, nil
 	}
@@ -810,7 +922,7 @@ func commitPaths(repo string, setup uncommittedSetup, message string, toolVersio
 }
 
 // A two-tree merge checks and updates the index under one Git lock. The trees
-// differ only at .tool-versions. A competing staged edit makes the merge refuse
+// differ only at the selected paths. A competing staged edit makes the merge refuse
 // instead of being overwritten between ls-files and update-index. -i leaves
 // the working tree alone, including any newer edit of the file.
 func recordToolVersions(repo, base, commit string) error {

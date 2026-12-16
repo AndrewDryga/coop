@@ -116,9 +116,10 @@ func (a *app) scaffoldProject(repo string, c initChoices) (initDone, error) {
 
 // initPreview is the --plan, --apply and --check request.
 type initPreview struct {
-	plan      bool
-	readiness bool
-	apply     string
+	plan          bool
+	readiness     bool
+	apply         string
+	commitChanges bool
 	// commit is --commit, and commitDigest the digest that may follow it.
 	commit       bool
 	commitDigest string
@@ -140,6 +141,8 @@ func (p initPreview) check(servicesChooser, choices bool) error {
 		return &ui.UsageError{Headline: headline, Rows: [][2]string{{"Fix:", fix}, {"Preview setup:", "coop init --plan --json"}}}
 	}
 	switch {
+	case p.commitChanges && p.apply == "":
+		return usage("--commit-changes works only with --apply", "Review the plan and apply it by its digest.")
 	case p.toolVersions && !p.commit:
 		return &ui.UsageError{Headline: "--tool-versions works only with --commit", Rows: [][2]string{{"Fix:", "Add --commit, or remove the option."}, {"Example:", "coop init --commit --tool-versions"}}}
 	case p.commit && p.active():
@@ -168,6 +171,8 @@ func (p initPreview) check(servicesChooser, choices bool) error {
 
 // initPlanJSON is coop init --plan --json.
 type initPlanJSON struct {
+	SetupBuild string `json:"setup_build,omitempty"`
+	BuildTools string `json:"build_tools,omitempty"`
 	// pins are the .tool-versions lines applying adds, set when --pin-tools said yes.
 	pins []string
 	// boxCopiesToolVersions is whether the box Dockerfile, as setup leaves it, copies
@@ -325,8 +330,10 @@ type initEffectJSON struct {
 
 // initApplyJSON is coop init --apply <digest> --json.
 type initApplyJSON struct {
-	Version int  `json:"version"`
-	Applied bool `json:"applied"`
+	Version     int    `json:"version"`
+	Applied     bool   `json:"applied"`
+	Committed   string `json:"committed,omitempty"`
+	CommitError string `json:"commit_error,omitempty"`
 	// Stale is true when the project or the choices changed since the digest was made. Plan
 	// then holds the new preview to show.
 	Stale bool          `json:"stale"`
@@ -358,6 +365,7 @@ type initCheckGitJSON struct {
 }
 
 type initCheckRunJSON struct {
+	Target string `json:"target,omitempty"`
 	// Name is docker or container, or "" when none is installed.
 	Name string `json:"name"`
 	// State is ready, stopped (installed, and its daemon does not answer) or missing.
@@ -377,8 +385,7 @@ type initCheckImgJSON struct {
 	Name    string   `json:"name,omitempty"`
 	// Built is whether the runtime holds the image an open or offline project's boxes start
 	// from. For a filtered project with a box Dockerfile it is whether a run would start without
-	// `coop build`: the image is built, or a person approved those files and the run rebuilds
-	// them. It is absent for a filtered project with no Dockerfile, whose images Coop checks
+	// `coop build`. An approved image that still needs rebuilding uses --approved-only. It is absent for a filtered project with no Dockerfile, whose images Coop checks
 	// when a run starts, when that could not be asked, and while the runtime is not ready.
 	Built *bool `json:"built,omitempty"`
 	// Rebuild is whether the next run builds the project's box image before it starts: the
@@ -408,6 +415,23 @@ func appleDeveloperTools() bool {
 	return exec.Command("/usr/bin/xcode-select", "-p").Run() == nil
 }
 
+// setupTarget reuses the daemon probe for readiness. A runtime without
+// an identifiable build destination may still be used for manual setup.
+func setupTarget(ctx context.Context, rt runtime.Runtime) (string, error) {
+	if rt.IsApple() {
+		if err := rt.EnsureDaemonContext(ctx); err != nil {
+			return "", err
+		}
+	} else {
+		id, err := rt.DaemonID(ctx)
+		if err != nil || id == "" {
+			return "", err
+		}
+		return fmt.Sprintf("%x", sha256.Sum256([]byte(rt.Name+"\x00"+id))), nil
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(rt.Name))), nil
+}
+
 func (a *app) initCheck(repo string) (int, error) {
 	out := initCheckJSON{Version: 1, Root: repo}
 	out.Git.Installed = gitInstalled(exec.LookPath, appleDeveloperTools)
@@ -417,10 +441,14 @@ func (a *app) initCheck(repo string) (int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
 	defer cancel()
 	rt, err := runtime.DetectContext(ctx, a.cfg.RuntimeName)
+	var probeErr error
+	if err == nil {
+		out.Runtime.Target, probeErr = setupTarget(ctx, rt)
+	}
 	switch {
 	case err != nil:
 		out.Runtime.State, out.Runtime.Detail = "missing", sentence(firstLine(err))
-	case rt.EnsureDaemonContext(ctx) != nil:
+	case probeErr != nil:
 		out.Runtime.Name, out.Runtime.State = filepath.Base(rt.Name), "stopped"
 		out.Runtime.Detail = runtimeTitle(rt.Name) + " is installed, and it is not running."
 		out.Runtime.Filters = rt.SupportsFilteredNetwork()
@@ -439,10 +467,13 @@ func (a *app) initCheck(repo string) (int, error) {
 		out.Image.Prepare = []string{"coop", "build", "--egress", "filtered"}
 		if out.Runtime.State == "ready" {
 			// It only reads. Another error is a failure to look, which says nothing either way.
-			err := box.CheckProjectBuild(a.cfg.Clone(), rt, box.RunSpec{Repo: repo, Ctx: ctx}, a.network.admission())
+			err := box.ProjectBuildStatus(a.cfg.Clone(), rt, box.RunSpec{Repo: repo, Ctx: ctx}, a.network.admission())
 			var required *box.ProjectBuildRequired
 			if built := err == nil; built || errors.As(err, &required) {
 				out.Image.Built = &built
+				if required != nil && required.Approved && !required.Refused {
+					out.Image.Prepare = []string{"coop", "build", approvedOnly}
+				}
 			}
 		}
 	}
@@ -513,6 +544,10 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 	if err != nil {
 		return 1, setupFailure(repo, err)
 	}
+	var base *setupBase
+	if p.commitChanges {
+		base = currentSetupBase(repo)
+	}
 	c.langs, c.pins, c.instructions = plan.Detected.Stacks, plan.pins, plan.instructions
 	done, err := a.scaffoldProject(repo, c)
 	if errors.Is(err, scaffold.ErrInstructionsChanged) {
@@ -544,6 +579,13 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 		return 1, setupFailure(repo, err)
 	}
 	out.Differences = append(out.Differences, unplanned(before, after, plan.Changes, out.Differences)...)
+	// A commit failure cannot turn a successful write into an invitation to apply it again.
+	if base != nil && len(out.Differences) == 0 {
+		out.Committed, err = commitApplied(repo, plan, before, base)
+		if err != nil {
+			out.CommitError = ui.SafeInline(firstLine(err))
+		}
+	}
 	// The changes are made whether or not this list can be read, and the plan reports a list it
 	// cannot read.
 	if setup, err := a.uncommittedSetupFiles(repo); err == nil && len(setup.paths) > 0 {
@@ -852,6 +894,21 @@ func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error 
 		}
 		plan.Changes = append(plan.Changes, change)
 	}
+	// A single review can cover a newly generated box. An existing recipe
+	// or a wider build context still goes through the normal build review.
+	const df = project.DefaultDockerfile
+	pins := after[toolVersionsFile]
+	if !plan.Initialized && plan.Fork == nil && before[df].Kind == "" && after[df].HasTxt &&
+		after[df+".dockerignore"].Text == scaffold.ToolchainDockerignore &&
+		pins.HasTxt && len(pins.Text) <= toolVersionsLimit && strings.IndexFunc(pins.Text, toolVersionsHiddenRune) < 0 &&
+		strings.Count(pins.Text, "\n") < toolVersionsLineLimit {
+		if recipe, err := scaffold.ToolchainDockerfile([]byte(pins.Text)); err == nil && recipe == after[df].Text {
+			plan.SetupBuild = box.SetupBuildDigest(context.Background(), repo, mirror, a.cfg.RuntimeName)
+			if plan.SetupBuild != "" {
+				plan.BuildTools = pins.Text
+			}
+		}
+	}
 	if plan.Git.Init {
 		plan.Effects = append(plan.Effects, initEffectJSON{Kind: "git_init", Detail: "Create a Git repository in this folder"})
 	}
@@ -876,19 +933,20 @@ func (p *initPlanJSON) digest(c initChoices) string {
 		changes = append(changes, change{ch.Path, ch.Action, ch.Kind, ch.Mode, ch.Target, ch.BeforeSum, ch.AfterSum})
 	}
 	body, _ := json.Marshal(struct {
-		Version   int
-		Root      string
-		Ready     bool
-		Git       initPlanGitJSON
-		Stack     string
-		Langs     []string
-		Agents    []string
-		Services  []string
-		Changes   []change
-		Effects   []initEffectJSON
-		Questions []initQuestionJSON
-		Pins      []string
-	}{p.Version, p.Root, p.Ready, git, c.stack, c.langs, c.agentDirs, c.services, changes, p.Effects, p.Questions, c.pins})
+		Version    int
+		Root       string
+		Ready      bool
+		Git        initPlanGitJSON
+		Stack      string
+		Langs      []string
+		Agents     []string
+		Services   []string
+		Changes    []change
+		Effects    []initEffectJSON
+		Questions  []initQuestionJSON
+		Pins       []string
+		SetupBuild string
+	}{p.Version, p.Root, p.Ready, git, c.stack, c.langs, c.agentDirs, c.services, changes, p.Effects, p.Questions, c.pins, p.SetupBuild})
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:])
 }

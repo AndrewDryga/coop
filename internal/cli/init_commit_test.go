@@ -543,3 +543,61 @@ func TestInitCommitRefusesAnOversizedSetupFile(t *testing.T) {
 		t.Fatalf("reading a setup file of exactly 1 MiB = %v", err)
 	}
 }
+
+func TestInitApplyCommitChanges(t *testing.T) {
+	for _, state := range []string{"clean", "unborn", "dirty", "stale", "busy"} {
+		t.Run(state, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			hermeticGit(t)
+			a, repo := planFixture{agent: "codex", files: map[string]string{"AGENTS.md": "My instructions\n", ".gitignore": "out/\n", "go.mod": "module x\n"}}.build(t)
+			if state != "unborn" {
+				projectGit(t, repo, "add", ".")
+				projectGit(t, repo, "commit", "-qm", "Start")
+			}
+			if state == "dirty" {
+				writeSetupFile(t, repo, "AGENTS.md", "personal edit\n")
+				writeSetupFile(t, repo, ".gitignore", "stage-this/\n")
+				projectGit(t, repo, "add", ".gitignore")
+				writeSetupFile(t, repo, ".gitignore", "out/\n")
+				writeSetupFile(t, repo, ".agent/loop.yaml", "# user file\n")
+			}
+			writeSetupFile(t, repo, "other", "staged\n")
+			projectGit(t, repo, "add", "other")
+			writeSetupFile(t, repo, "other", "still editing\n")
+			var plan initPlanJSON
+			runInitJSON(t, a, []string{"--plan", "--add-instructions", "--json"}, &plan)
+			if state == "stale" {
+				writeSetupFile(t, repo, "AGENTS.md", "changed after preview\n")
+			}
+			if state == "busy" {
+				writeSetupFile(t, repo, ".git/MERGE_HEAD", projectGit(t, repo, "rev-parse", "HEAD")+"\n")
+			}
+			var result map[string]any
+			code := runInitJSON(t, a, []string{"--apply", plan.Digest, "--commit-changes", "--add-instructions", "--json"}, &result)
+			if state == "stale" || state == "busy" {
+				if projectGit(t, repo, "log", "-1", "--format=%s") != "Start" || (state == "stale" && (result["stale"] != true || code == 0)) || (state == "busy" && (result["applied"] != true || result["commit_error"] == nil)) {
+					t.Fatalf("unexpected result %v", result)
+				}
+				return
+			}
+			if code != 0 || result["applied"] != true || result["committed"] != projectGit(t, repo, "rev-parse", "HEAD") {
+				t.Fatalf("setup result %v", result)
+			}
+			files := strings.Split(projectGit(t, repo, "ls-tree", "-r", "--name-only", "HEAD"), "\n")
+			if !slices.Contains(files, ".agent/project.yaml") || slices.Contains(files, "other") || projectGit(t, repo, "show", ":other") != "staged" || projectGit(t, repo, "status", "--short", "--", "other") != "AM other" {
+				t.Fatalf("tree or index wrong %v", files)
+			}
+			if state == "dirty" {
+				if projectGit(t, repo, "show", "HEAD:AGENTS.md") != "My instructions" || projectGit(t, repo, "show", "HEAD:.gitignore") != "out/" || projectGit(t, repo, "show", ":.gitignore") != "stage-this/" || slices.Contains(files, ".agent/loop.yaml") {
+					t.Fatal("prior edit committed or staging changed")
+				}
+			} else if state == "unborn" {
+				if slices.Contains(files, "AGENTS.md") || slices.Contains(files, ".gitignore") || slices.Contains(files, "go.mod") {
+					t.Fatal("preexisting untracked files committed")
+				}
+			} else if len(projectGit(t, repo, "show", "HEAD:AGENTS.md")) <= len("My instructions") || projectGit(t, repo, "status", "--short", "--", "AGENTS.md", ".agent", ".gitignore") != "" {
+				t.Fatal("clean instructions or setup changes left behind")
+			}
+		})
+	}
+}
