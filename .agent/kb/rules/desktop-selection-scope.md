@@ -11,8 +11,9 @@ updated: 2026-12-16
 
 Bind a partial selection to the exact diff the user reviewed. Recheck the
 file and index before writing, reject ambiguous overlaps and preserve other
-staging. Give a one-item discard its own confirmation target so cancellation
-keeps the original selection. Build an AI draft from the same candidate as
+staging. Discard one hunk directly and keep Undo in the header. Confirm
+whole files and multiple hunks in a compact row. Keep the discard target
+separate from the composer's selection. Build an AI draft from the same candidate as
 Commit and isolate the provider from the working directory. Drop stale replies.
 
 Keep the commit provider and model independent of chat, task and review
@@ -20,6 +21,9 @@ preferences. Changing file focus must preserve selected blocks in other files.
 Keep a visible route to the complete diff from any single file.
 
 ## Changelog
+- 2026-12-16 — Checked the hunk toolbar, composer and file menu. The owner
+  found repeated hunk confirmations disruptive. Only a single hunk skips
+  confirmation. Tested consecutive discards and newest-first recovery.
 - 2026-12-16 — The owner requested separate draft settings and scrolling across
   files. Checked task, review, Super Agent and automatic review picker storage.
   The shared picker writes run defaults. Commit messages now save a separate

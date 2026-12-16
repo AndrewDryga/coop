@@ -4,6 +4,10 @@ use gpui::{AnyElement, MouseDownEvent};
 
 pub(super) const MENU: &str = "checkout-file-menu";
 
+pub(super) fn single_hunk(targets: &Selection) -> bool {
+    targets.len() == 1 && matches!(targets.values().next(), Some(Pick::Hunks { ids, .. }) if ids.len() == 1)
+}
+
 pub(super) fn check(on: bool, partial: bool) -> Div {
     div()
         .size(px(14.))
@@ -70,11 +74,15 @@ impl Shell {
         cx.notify();
     }
 
-    pub(super) fn confirm_checkout_discard(&mut self, targets: Selection, cx: &mut Context<Self>) {
+    pub(super) fn request_checkout_discard(&mut self, targets: Selection, cx: &mut Context<Self>) {
         if self.checkout_writing {
             return;
         }
-        let Some(r) = self.checkout.as_mut().filter(|r| r.pending.is_none()) else { return };
+        let Some(r) = self.checkout.as_mut().filter(|r| !r.loading && r.pending.is_none()) else { return };
+        if single_hunk(&targets) {
+            self.write_checkout(Edit::Discard(targets), cx);
+            return;
+        }
         let Some((&i, first)) = targets.first_key_value() else { return };
         let hunk = match first {
             Pick::Hunks { ids, .. } => ids.first().copied(),
@@ -126,7 +134,7 @@ pub(super) fn menu(r: &Review, cx: &mut Context<Shell>) -> Option<AnyElement> {
             move |this, _, _, cx| {
                 this.shut_run_menu(cx);
                 if this.checkout.as_ref().is_some_and(|r| Arc::ptr_eq(&r.snapshot, &ticket)) {
-                    this.confirm_checkout_discard(Selection::from([(i, Pick::File)]), cx);
+                    this.request_checkout_discard(Selection::from([(i, Pick::File)]), cx);
                 }
             },
         )),
@@ -140,7 +148,7 @@ pub(super) fn menu(r: &Review, cx: &mut Context<Shell>) -> Option<AnyElement> {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.shut_run_menu(cx);
                     if this.checkout.as_ref().is_some_and(|r| Arc::ptr_eq(&r.snapshot, &ticket) && r.checked == selected) {
-                        this.confirm_checkout_discard(selected.clone(), cx);
+                        this.request_checkout_discard(selected.clone(), cx);
                     }
                 })),
         );
@@ -174,7 +182,7 @@ pub(super) fn hunk(shell: &Shell, i: usize, preview: &Arc<feed::Preview>, n: usi
         Some(Pick::Hunks { ids, digest: d }) => *d == digest && ids.contains(&n),
         None => false,
     };
-    let enabled = r.pending.is_none() && !shell.checkout_writing;
+    let enabled = r.pending.is_none() && !r.loading && !shell.checkout_writing;
     let ticket = preview.clone();
     let target = preview.clone();
     let count = preview.headers.len();
@@ -222,11 +230,11 @@ pub(super) fn hunk(shell: &Shell, i: usize, preview: &Arc<feed::Preview>, n: usi
                     .rounded(px(5.))
                     .text_color(theme::body())
                     .hover(|s| s.bg(theme::alpha(theme::danger(), 0.12)).text_color(theme::danger()))
-                    .child("Discard…")
-                    .tooltip(tip("Discard only this hunk"))
+                    .child("Discard")
+                    .tooltip(tip("Discard this hunk immediately. Undo is available in the header."))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.checkout.as_ref().is_some_and(|r| r.feed.valid(i, &target)) {
-                            this.confirm_checkout_discard(Selection::from([(i, Pick::Hunks { digest, ids: [n].into() })]), cx);
+                            this.request_checkout_discard(Selection::from([(i, Pick::Hunks { digest, ids: [n].into() })]), cx);
                         }
                     })),
             )
@@ -281,6 +289,20 @@ pub(super) fn hunk(shell: &Shell, i: usize, preview: &Arc<feed::Preview>, n: usi
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_one_hunk_can_skip_confirmation() {
+        let mut s = Selection::new();
+        assert!(!single_hunk(&s));
+        s.insert(1, Pick::File);
+        assert!(!single_hunk(&s));
+        s.insert(1, Pick::Hunks { digest: [1; 32], ids: [0, 1].into() });
+        assert!(!single_hunk(&s));
+        toggle(&mut s, 1, [1; 32], 1, 2);
+        assert!(single_hunk(&s));
+        s.insert(2, Pick::File);
+        assert!(!single_hunk(&s));
+    }
+
     #[test]
     fn checkout_hunk_unchecking_from_whole_preserves_other_blocks() {
         let mut s = Selection::from([(4, Pick::File), (5, Pick::File)]);

@@ -35,6 +35,14 @@ impl Watch {
     }
 }
 
+enum Edit {
+    Commit,
+    Discard(Selection),
+    Undo,
+}
+
+type DemoHunks = HashMap<String, Vec<&'static str>>;
+
 pub struct Review {
     project: String,
     dir: String,
@@ -45,7 +53,8 @@ pub struct Review {
     pending: Option<Selection>,
     anchor: Option<usize>,
     menu: Option<(usize, gpui::Point<gpui::Pixels>)>,
-    demo_hunks: HashMap<String, Vec<&'static str>>,
+    demo_hunks: DemoHunks,
+    demo_undo: Vec<(Vec<String>, DemoHunks)>,
     drafting: bool,
     generated: Option<String>,
     current: Option<usize>,
@@ -239,6 +248,11 @@ impl Shell {
                 return;
             }
         };
+        self.reconcile_checkout(data, cx);
+    }
+
+    fn reconcile_checkout(&mut self, data: Snapshot, cx: &mut Context<Self>) {
+        let Some(r) = &mut self.checkout else { return };
         let previous = r.checked.len();
         let current = reconcile(&r.snapshot, &data, &mut r.checked, r.current);
         if previous != r.checked.len() {
@@ -293,6 +307,7 @@ impl Shell {
             anchor: None,
             menu: None,
             demo_hunks: HashMap::new(),
+            demo_undo: Vec::new(),
             drafting: false,
             generated: None,
             current: None,
@@ -325,35 +340,31 @@ impl Shell {
         if r.loading || self.checkout_writing {
             return;
         }
+        if self.mode == Mode::Demo {
+            let Some(Landing::Fork { project, name }) = &self.landing else { return };
+            let Some(op) = self.check_runs.get(&(true, project.clone(), name.clone())) else { return };
+            let Ok(paths) = op.state.lock().map(|state| state.checkout.clone()) else { return };
+            let mut snapshot = checkout::simulated(&paths);
+            for file in &mut snapshot.files {
+                let hunks = r.demo_hunks.entry(file.path.clone()).or_insert_with(|| match file.path.as_str() {
+                    "src/quota.rs" => vec![
+                        "@@ -1 +1 @@\n-const LIMIT: u32 = 5;\n+const LIMIT: u32 = 10;\n",
+                        "@@ -27 +27 @@\n-    assert_eq!(limit(), 5);\n+    assert_eq!(limit(), 10);\n",
+                    ],
+                    "README.md" => vec!["@@ -1 +1 @@\n-Five requests per minute.\n+Ten requests per minute.\n"],
+                    _ => vec!["@@ -1 +1 @@\n-  port: 3000\n+  port: 3001\n"],
+                });
+                file.set_demo_content(&hunks.concat());
+                let n = hunks.len() as u32;
+                snapshot.stats.insert(file.path.clone(), (n, n));
+            }
+            self.reconcile_checkout(snapshot, cx);
+            return;
+        }
         r.current = None;
         r.checked.clear();
         r.selection_changed(cx);
         r.reset_confirmation();
-        if self.mode == Mode::Demo {
-            if let Some(Landing::Fork { project, name }) = &self.landing
-                && let Some(op) = self.check_runs.get(&(true, project.clone(), name.clone()))
-                && let Ok(state) = op.state.lock()
-            {
-                let mut snapshot = checkout::simulated(&state.checkout);
-                for path in &state.checkout {
-                    let hunks = r.demo_hunks.entry(path.clone()).or_insert_with(|| match path.as_str() {
-                        "src/quota.rs" => vec![
-                            "@@ -1 +1 @@\n-const LIMIT: u32 = 5;\n+const LIMIT: u32 = 10;\n",
-                            "@@ -27 +27 @@\n-    assert_eq!(limit(), 5);\n+    assert_eq!(limit(), 10);\n",
-                        ],
-                        "README.md" => vec!["@@ -1 +1 @@\n-Five requests per minute.\n+Ten requests per minute.\n"],
-                        _ => vec!["@@ -1 +1 @@\n-  port: 3000\n+  port: 3001\n"],
-                    });
-                    let n = hunks.len() as u32;
-                    snapshot.stats.insert(path.clone(), (n, n));
-                }
-                r.snapshot = Arc::new(snapshot);
-            }
-            r.feed = feed::Feed::default();
-            r.feed.refresh(&Snapshot::default(), &r.snapshot);
-            self.follow_checkout_filter(true, cx);
-            return;
-        }
         r.loading = true;
         r.snapshot = Arc::default();
         r.read_error = None;
@@ -365,108 +376,92 @@ impl Shell {
 
     pub fn checkout_undo_button(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
         let r = self.checkout.as_ref()?;
-        let undo = self.checkout_watch.as_ref()?.undo.as_ref()?;
-        let caption = if undo.count == 1 { "Undo discard" } else { "Undo discards" };
-        (r.pending.is_none() && !self.checkout_writing && !r.loading)
-            .then(|| button("undo-discard", caption, false).on_click(cx.listener(|this, _, _, cx| this.undo_discard(cx))))
-    }
-
-    fn undo_discard(&mut self, cx: &mut Context<Self>) {
-        let Some(r) = &self.checkout else { return };
-        let Some(undo) = self.checkout_watch.as_ref().and_then(|w| w.undo.clone()) else { return };
-        if self.mode != Mode::Live
-            || r.loading
-            || self.checkout_writing
-            || r.pending.is_some()
-            || self.op_running()
-            || self.pulling.contains(&r.project)
-            || self.project_path(&r.project).as_deref() != Some(&r.dir)
-        {
-            return;
-        }
-        let dir = r.dir.clone();
-        self.checkout_writing = true;
-        cx.spawn(async move |this, cx| {
-            let result = cx.background_executor().spawn(async move { checkout::undo::restore(&dir, &undo) }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.checkout_writing = false;
-                this.checkout_watch = None;
-                this.live.poke.store(true, Ordering::Relaxed);
-                match result {
-                    Ok(()) => {
-                        this.say("Restored discarded files and staging.", cx);
-                        this.reload_checkout(cx);
-                    }
-                    Err(e) => this.warn(format!("{e:#}"), cx),
-                }
-                cx.notify();
-            });
+        let count = match self.mode {
+            Mode::Live => self.checkout_watch.as_ref()?.undo.as_ref()?.count,
+            Mode::Demo => r.demo_undo.last().map(|_| 1)?,
+        };
+        let caption = if count == 1 { "Undo discard" } else { "Undo discards" };
+        (r.pending.is_none() && !self.checkout_writing && !r.loading).then(|| {
+            button("undo-discard", caption, false)
+                .tooltip(tip("Restore the last discard. Available for seven days if the files and staging stay unchanged."))
+                .on_click(cx.listener(|this, _, _, cx| this.write_checkout(Edit::Undo, cx)))
         })
-        .detach();
-        cx.notify();
     }
 
-    fn write_checkout(&mut self, discard: bool, cx: &mut Context<Self>) {
+    fn write_checkout(&mut self, edit: Edit, cx: &mut Context<Self>) {
         if self.op_running() {
-            return;
-        }
-        if self.mode == Mode::Demo {
-            let Some(r) = &mut self.checkout else { return };
-            if let Some(Landing::Fork { project, name }) = &self.landing
-                && let Some(op) = self.check_runs.get(&(true, project.clone(), name.clone()))
-                && let Ok(mut state) = op.state.lock()
-            {
-                for (i, pick) in r.selection().clone() {
-                    let path = &r.snapshot.files[i].path;
-                    if let Some(hunks) = r.demo_hunks.get_mut(path) {
-                        match pick {
-                            Pick::File => hunks.clear(),
-                            Pick::Hunks { ids, .. } => {
-                                for n in ids.into_iter().rev() {
-                                    hunks.remove(n);
-                                }
-                            }
-                        }
-                    }
-                }
-                state.checkout.retain(|path| r.demo_hunks.get(path).is_none_or(|h| !h.is_empty()));
-                state.checkout_reviewed = true;
-            }
-            self.reload_checkout(cx);
             return;
         }
         let Some(r) = &self.checkout else { return };
         if r.loading
-            || r.read_error.is_some()
-            || r.pending.is_some() != discard
-            || r.selection().is_empty()
             || self.pulling.contains(&r.project)
-            || self.project_path(&r.project).as_deref() != Some(r.dir.as_str())
+            || (self.mode == Mode::Live && self.project_path(&r.project).as_deref() != Some(&r.dir))
         {
             return;
         }
-        let message = (!discard).then(|| r.message.read(cx).text().trim().to_owned());
-        if message.as_ref().is_some_and(String::is_empty) {
+        // A row action owns its one reviewed hunk, never the composer's checks.
+        // Larger discards must still match the exact pending confirmation.
+        let commit = matches!(edit, Edit::Commit);
+        let (selected, success) = match edit {
+            Edit::Discard(targets) => {
+                let allowed = match &r.pending {
+                    Some(pending) => !targets.is_empty() && *pending == targets,
+                    None => selection::single_hunk(&targets),
+                };
+                if !allowed {
+                    return;
+                }
+                (Some(targets), "Discarded selected changes.")
+            }
+            Edit::Commit if r.pending.is_none() && !r.checked.is_empty() => (Some(r.checked.clone()), "Committed selected changes."),
+            Edit::Undo if r.pending.is_none() => (None, "Restored discarded changes."),
+            _ => return,
+        };
+        let message = commit.then(|| r.message.read(cx).text().trim().to_owned());
+        if (selected.is_some() && r.read_error.is_some()) || message.as_ref().is_some_and(String::is_empty) {
             return;
         }
-        let selected = r.selection().clone();
+        if self.mode == Mode::Demo {
+            self.edit_demo_checkout(selected, commit, cx);
+            return;
+        }
         let (dir, ticket) = (r.dir.clone(), r.snapshot.clone());
+        let undo = self.checkout_watch.as_ref().and_then(|w| w.undo.clone());
+        let in_place = r.pending.is_none() && !commit;
         self.checkout_writing = true;
+        if let Some(r) = &mut self.checkout {
+            r.loading = in_place;
+            r.error = None;
+        }
         cx.spawn(async move |this, cx| {
             let snapshot = ticket.clone();
-            let result =
-                cx.background_executor().spawn(async move { checkout::apply(&dir, &snapshot, &selected, message.as_deref()) }).await;
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    if let Some(selected) = selected {
+                        checkout::apply(&dir, &snapshot, &selected, message.as_deref())
+                    } else if let Some(undo) = undo {
+                        checkout::undo::restore(&dir, &undo)
+                    } else {
+                        anyhow::bail!("There is no discard to undo.")
+                    }
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 this.checkout_writing = false;
+                // Re-subscribe before reading the new snapshot and its Undo receipt.
+                // Keep the old feed mounted until reconciliation so the scroll anchor,
+                // draft and still-valid picks survive repeated hunk actions.
                 this.checkout_watch = None;
                 this.live.poke.store(true, Ordering::Relaxed);
                 let same = this.checkout.as_ref().is_some_and(|r| Arc::ptr_eq(&r.snapshot, &ticket));
                 match result {
+                    Ok(()) if in_place && same => {}
                     Ok(()) => {
-                        this.say(if discard { "Discarded selected changes." } else { "Committed selected changes." }, cx);
+                        this.say(success, cx);
                         if same {
                             if let Some(r) = &this.checkout
-                                && !discard
+                                && commit
                             {
                                 r.message.update(cx, |field, cx| field.set_text("", cx));
                             }
@@ -477,6 +472,7 @@ impl Shell {
                         if let Some(r) = this.checkout.as_mut().filter(|_| same) {
                             r.reset_confirmation();
                             r.error = Some(format!("{e:#}"));
+                            this.follow_checkout_filter(false, cx);
                         } else {
                             this.warn(format!("{e:#}"), cx);
                         }
@@ -487,6 +483,41 @@ impl Shell {
         })
         .detach();
         cx.notify();
+    }
+
+    fn edit_demo_checkout(&mut self, selected: Option<Selection>, commit: bool, cx: &mut Context<Self>) {
+        let Some(r) = &mut self.checkout else { return };
+        let Some(Landing::Fork { project, name }) = &self.landing else { return };
+        let Some(op) = self.check_runs.get(&(true, project.clone(), name.clone())) else { return };
+        let Ok(mut state) = op.state.lock() else { return };
+        if let Some(selected) = selected {
+            if commit {
+                r.demo_undo.clear();
+                r.message.update(cx, |field, cx| field.set_text("", cx));
+            } else {
+                r.demo_undo.push((state.checkout.clone(), r.demo_hunks.clone()));
+            }
+            for (i, pick) in selected {
+                let path = &r.snapshot.files[i].path;
+                if let Some(hunks) = r.demo_hunks.get_mut(path) {
+                    match pick {
+                        Pick::File => hunks.clear(),
+                        Pick::Hunks { ids, .. } => {
+                            for n in ids.into_iter().rev() {
+                                hunks.remove(n);
+                            }
+                        }
+                    }
+                }
+            }
+            state.checkout.retain(|path| r.demo_hunks.get(path).is_none_or(|h| !h.is_empty()));
+        } else if let Some((paths, hunks)) = r.demo_undo.pop() {
+            state.checkout = paths;
+            r.demo_hunks = hunks;
+        }
+        state.checkout_reviewed = true;
+        drop(state);
+        self.reload_checkout(cx);
     }
 }
 
@@ -688,7 +719,7 @@ fn file_list(r: &Review, cx: &mut Context<Shell>) -> Div {
 
 fn actions(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> Div {
     let row = div().flex_none().flex().items_center().gap(px(12.));
-    if shell.checkout_writing {
+    if shell.checkout_writing && !r.loading {
         return row.child(busy_button("checkout-writing", if r.pending.is_some() { "Discarding" } else { "Updating checkout" }));
     }
     if w.project(&r.project).is_some_and(|p| p.background_loop == Some(true))
@@ -700,19 +731,26 @@ fn actions(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> Div
                 d.child(button("cancel-pending", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.leave_checkout(cx))))
             });
     }
-    let disabled = r.selection().is_empty() || shell.op_running() || shell.pulling.contains(&r.project);
-    if r.pending.is_some() {
-        let what = composer::summary(r.selection());
+    let disabled = r.loading || r.selection().is_empty() || shell.op_running() || shell.pulling.contains(&r.project);
+    if let Some(targets) = &r.pending {
+        let what = composer::summary(targets);
         return row
-            .child(
-                notice(Tone::Warn, format!("Discard {what}?"), "Undo is available here for seven days if these files stay unchanged.")
-                    .flex_1(),
-            )
+            .justify_end()
+            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(format!("Discard {what}?")))
             .child(button("checkout-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.leave_checkout(cx))))
             .child(if disabled {
                 idle_button("checkout-discard", "Discard", "Wait for Git to finish.")
             } else {
-                danger_button("checkout-discard", "Discard").on_click(cx.listener(|this, _, _, cx| this.write_checkout(true, cx)))
+                let targets = targets.clone();
+                let ticket = r.snapshot.clone();
+                danger_button("checkout-discard", "Discard")
+                    .tooltip(tip("Undo is available for seven days if the files and staging stay unchanged."))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.checkout.as_ref().is_some_and(|r| Arc::ptr_eq(&r.snapshot, &ticket) && r.pending.as_ref() == Some(&targets))
+                        {
+                            this.write_checkout(Edit::Discard(targets.clone()), cx);
+                        }
+                    }))
             });
     }
     composer::card(shell, r, w, disabled, cx)
@@ -726,7 +764,7 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
     if let Some(e) = &r.error {
         page = page.child(notice(Tone::Fail, "Could not finish the request", SharedString::from(e.clone())));
     }
-    if r.loading || r.snapshot.files.is_empty() {
+    if r.snapshot.files.is_empty() {
         return page.child(div().flex_1().flex().items_center().justify_center().child(if r.loading {
             empty_state("", "Reading changes…", "")
         } else {

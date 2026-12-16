@@ -481,8 +481,12 @@ smaller selection.
 chosen blocks of partially checked files. Other staging stays intact. A changed
 file loses its check. Changing the branch, HEAD or staging clears the selection.
 
-Use **Discard…** in the composer for the selection, **Discard…** beside a hunk for one block or
-right-click a file to discard its changes. Coop asks for confirmation first.
+Click **Discard** beside a hunk to remove just that block immediately. The composer
+also skips confirmation for a single selected hunk. Use **Undo discard** in
+the header to restore the last discard. Each click undoes one action, newest first.
+
+Coop asks for confirmation when you select **Discard…** for multiple hunks
+or whole files, including when you right-click a file to discard its changes.
 Discarding a whole file restores the version in HEAD or removes a new file.
 **Undo discard** restores the previous contents and staging, even after a
 restart. It checks the branch, commit and selected paths first and leaves other staging

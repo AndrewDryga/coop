@@ -33,6 +33,10 @@ impl Change {
     pub fn selectable(&self) -> bool {
         self.fingerprint.is_some()
     }
+
+    pub fn set_demo_content(&mut self, text: &str) {
+        self.fingerprint = Some(Sha256::digest(text.as_bytes()).into());
+    }
 }
 
 #[derive(Default, PartialEq)]

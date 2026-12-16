@@ -1011,6 +1011,13 @@ fn checkout_hunk_commit_discard_undo_and_draft_isolate_the_selection() {
     assert_eq!(std::fs::read_to_string(repo.join("edit")).unwrap(), text("staged\nextra", "unused", "last"));
     assert_eq!(git(&["show", ":edit"]), text("staged\nextra", "second", "last"));
     let undo = checkout::undo::latest(dir).unwrap();
+    // Repeated one-click discards unwind one at a time, newest first.
+    let next = checkout::inspect(dir).unwrap();
+    checkout::write(dir, &next, &pick(&next, 1), None).unwrap();
+    assert_eq!(std::fs::read_to_string(repo.join("edit")).unwrap(), text("staged\nextra", "second", "last"));
+    assert!(checkout::undo::restore_selection(dir, &undo).is_err());
+    checkout::undo::restore_selection(dir, &checkout::undo::latest(dir).unwrap()).unwrap();
+    assert_eq!(std::fs::read_to_string(repo.join("edit")).unwrap(), text("staged\nextra", "unused", "last"));
     checkout::undo::restore_selection(dir, &undo).unwrap();
     assert_eq!(std::fs::read_to_string(repo.join("edit")).unwrap(), work);
     checkout::write(dir, &data, &pick(&data, 0), None).unwrap();

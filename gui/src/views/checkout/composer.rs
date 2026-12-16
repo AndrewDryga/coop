@@ -261,6 +261,7 @@ pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mu
         .child(div().flex_none().w(px(1.)).h(px(14.)).bg(theme::white(0.14)))
         .child(picker)
         .child(num(label).ml(px(5.)).text_size(px(12.)).text_color(if disabled { theme::muted() } else { theme::body() }));
+    let single = selection::single_hunk(&r.checked);
     let actions = div()
         .flex()
         .flex_none()
@@ -276,11 +277,14 @@ pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mu
                 .text_size(px(12.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(if disabled { theme::muted() } else { theme::danger() })
-                .child("Discard…")
+                .child(if single { "Discard" } else { "Discard…" })
+                .when(single, |d| d.tooltip(tip("Discard the selected hunk immediately. Undo is available in the header.")))
                 .when(!disabled, |d| {
-                    d.hover(|s| s.bg(theme::alpha(theme::danger(), 0.1))).on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(r) = &this.checkout {
-                            this.confirm_checkout_discard(r.checked.clone(), cx);
+                    let targets = r.checked.clone();
+                    let ticket = r.snapshot.clone();
+                    d.hover(|s| s.bg(theme::alpha(theme::danger(), 0.1))).on_click(cx.listener(move |this, _, _, cx| {
+                        if this.checkout.as_ref().is_some_and(|r| Arc::ptr_eq(&r.snapshot, &ticket) && r.checked == targets) {
+                            this.request_checkout_discard(targets.clone(), cx);
                         }
                     }))
                 }),
@@ -290,7 +294,7 @@ pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mu
         } else {
             button("checkout-commit", "Commit", true)
                 .tooltip(tip("Commit only the selected files and hunks."))
-                .on_click(cx.listener(|this, _, _, cx| this.write_checkout(false, cx)))
+                .on_click(cx.listener(|this, _, _, cx| this.write_checkout(Edit::Commit, cx)))
         });
     super::super::tasks::compose_card(r.message.clone(), Some(tools), actions, 8.).flex_none()
 }

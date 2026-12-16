@@ -125,7 +125,10 @@ Hunk IDs are relative to an exact preview digest. Staged edits in reverse
 and working edits forward share the index as their base. Check both round trips
 before combining changes. Preserve the unselected edits and reject overlaps.
 For partial discard, Undo checks both the remaining file and its index entry.
-The file menu and individual hunk action keep separate confirmation targets.
+The hunk toolbar and a single checked hunk bypass confirmation. File and
+multi-hunk actions require the pending selection. Direct discards and Undo
+restart the watcher with the current diff mounted. Reconcile its first
+snapshot in place and load the newest remaining Undo receipt.
 
 Generate message uses the same candidate tree in a temporary object store.
 Only a zero-context diff and selected paths go to the CLI. It checks protected
@@ -722,6 +725,7 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-16 — Checked repeated hunk discards, selection reconciliation and Undo order.
 - 2026-12-16 — Checked configured model labels in both picker layouts.
 - 2026-12-16 — Checked pinned file headers, hunk navigation and the independent commit model.
 - 2026-12-16 — Traced hunk selection through commit, discard, undo and isolated commit drafts.

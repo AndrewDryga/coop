@@ -69,7 +69,10 @@ impl Feed {
     pub fn refresh(&mut self, before: &Snapshot, after: &Snapshot) {
         self.restore = self.locate(self.state.logical_scroll_top().item_ix).and_then(|(i, row)| {
             let path = &before.files.get(i)?.path;
-            after.files.iter().position(|f| &f.path == path).map(|j| (j, row))
+            after.files.iter().position(|f| &f.path == path).map(|j| (j, row)).or_else(|| {
+                // Discarding the last hunk removes the file. Stay by its neighbor.
+                Some((i.min(after.files.len().checked_sub(1)?), 0))
+            })
         });
         let same_base = before.same_base(after);
         let mut kept: HashMap<_, _> = before.files.iter().zip(std::mem::take(&mut self.slots)).map(|(f, s)| (&f.path, (f, s))).collect();
@@ -129,6 +132,11 @@ impl Feed {
             && let Some((i, local)) = old
             && let Ok(p) = self.files.binary_search(&i)
         {
+            // A changed file starts as one placeholder. Finish restoring the
+            // position once the new rows arrive, unless the user moved on.
+            if local > self.slots[i].height() && self.slots[i].preview.is_none() && !self.slots[i].folded {
+                self.restore = old;
+            }
             self.state
                 .scroll_to(ListOffset { item_ix: self.headers[p] + local.min(self.slots[i].height()), offset_in_item: top.offset_in_item });
         }
@@ -168,12 +176,27 @@ impl Feed {
 
     fn ready(&mut self, i: usize, preview: Arc<Preview>) {
         self.loading.remove(&i);
+        let top = self.state.logical_scroll_top();
         let slot = &mut self.slots[i];
         let old = slot.height();
         slot.rows = preview.diff.rows.len();
         slot.can_jump = preview.digest.is_some() && !preview.headers.is_empty();
         slot.preview = Some(preview);
         self.resize(i, old);
+        if let Some((at, local)) = self.restore
+            && at == i
+        {
+            self.restore = None;
+            if self.jump.get().is_none()
+                && let Ok(p) = self.files.binary_search(&i)
+                && top.item_ix == self.headers[p] + old
+            {
+                self.state.scroll_to(ListOffset {
+                    item_ix: self.headers[p] + local.min(self.slots[i].height()),
+                    offset_in_item: top.offset_in_item,
+                });
+            }
+        }
         if let Some((at, n)) = self.jump.get()
             && at == i
         {
@@ -396,6 +419,25 @@ mod tests {
         feed.display(vec![0, 1, 2, 3], false);
         feed.expand(0);
         assert_eq!(feed.locate(5), Some((1, 0)));
+    }
+
+    #[test]
+    fn checkout_feed_keeps_position_when_discard_reloads_or_removes_a_file() {
+        let before = checkout::simulated(&["a".into(), "b".into(), "c".into()]);
+        let mut after = checkout::simulated(&["a".into(), "b".into(), "c".into()]);
+        after.files[1].set_demo_content("changed");
+        let mut feed = Feed::default();
+        feed.refresh(&Snapshot::default(), &before);
+        feed.display(vec![0, 1, 2], true);
+        feed.ready(1, preview(&before.files[1]));
+        feed.state.scroll_to(ListOffset { item_ix: feed.headers[1] + 2, offset_in_item: px(0.) });
+        feed.refresh(&before, &after);
+        feed.display(vec![0, 1, 2], true);
+        feed.ready(1, preview(&after.files[1]));
+        assert_eq!(feed.state.logical_scroll_top().item_ix, feed.headers[1] + 2);
+        feed.refresh(&after, &checkout::simulated(&["a".into(), "c".into()]));
+        feed.display(vec![0, 1], true);
+        assert_eq!(feed.state.logical_scroll_top().item_ix, feed.headers[1]);
     }
 
     #[test]
