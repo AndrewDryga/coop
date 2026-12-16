@@ -878,12 +878,13 @@ fn main() {
             // COOP_GUI_TASKS sets up the Tasks page for a shot: "group=project,backlog,new,open=<title part>".
             if let Ok(spec) = std::env::var("COOP_GUI_TASKS") {
                 let _ = window.update(cx, |shell, window, cx| {
-                    let show_startup = |shell: &ui::Shell, thread: &mut std::sync::Arc<acp::Thread>, project: &str, stage: &str| {
+                    let show_startup = |shell: &ui::Shell, thread: &mut std::sync::Arc<acp::Thread>, project: &str, _stage: &str| {
                         let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(p) = world.project(project) {
                             std::sync::Arc::get_mut(thread).unwrap().spec.dir = p.path.clone();
                         }
-                        thread.show_startup(stage == "stalled");
+                        #[cfg(feature = "shots")]
+                        thread.show_startup(_stage == "stalled");
                     };
                     for part in spec.split(',') {
                         match part.split_once('=').unwrap_or((part, "")) {

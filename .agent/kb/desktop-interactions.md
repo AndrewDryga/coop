@@ -11,6 +11,11 @@ shared controls and readers. `cargo build --locked` followed by
 `target/debug/coop-gui --selftest` drives the hidden macOS window. Set
 `COOP_GUI_SNAPS` to an existing directory to inspect the rendered checkpoints.
 
+Cargo enables `shots` by default. The packaged binary uses
+`--release --no-default-features`. Rust type-checks the `COOP_GUI_TASKS` handlers
+in both builds, even when a handler only runs during a screenshot. See
+[the desktop build check](rules/desktop-package-build.md).
+
 Under load one self-test step and its two draws can take seconds. A check waits with
 `draw_until` for what the window shows (a field's `drawn()` bounds and text, say) instead of a
 fixed timer. Time-based app rules run on the wall clock too: a held wheel gesture ends after 3 s
@@ -694,6 +699,7 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-16 — Traced a release-only startup fixture compile error to the two Cargo configurations.
 - 2026-12-16 — Checked settings on the map and in the shared approval panel.
 - 2026-12-16 — Added Review's fork timing disclosure and separated fork and parent logs.
 - 2026-12-16 — Traced the task, fork and Super Agent launch paths and shared their startup feedback.
