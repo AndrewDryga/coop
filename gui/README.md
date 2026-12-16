@@ -463,8 +463,11 @@ filter to return. Your selection stays checked across views.
 
 Use **Select file**, a checkbox, Command-click or Control-click to toggle whole
 files. Shift-click adds a range of visible files. In a modified text file, click
-**Add** on the first changed line of a hunk to include that block in the commit.
-Click **Added** to leave it out again. Hover to see the Git range.
+**Stage** on the first changed line of a hunk to include that block in the
+Coop commit. A cyan gutter and line numbers mark the selected edits. Red
+and green still distinguish removals and additions. Click **Staged** to
+leave the hunk out again. Hover to see the Git range. Changing this selection
+leaves your Git index untouched.
 The arrows jump between hunks. A dash
 in a file checkbox indicates a hunk selection. You can combine files and hunks
 in the same commit. New, deleted, binary and truncated files need whole-file

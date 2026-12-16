@@ -133,6 +133,9 @@ path and exact snapshot contents to keep hunk actions bound to their file.
 Hunk IDs are relative to an exact preview digest. Compute the digest before
 removing selectable hunk headers for display. Anchor one toolbar per Git
 header to the first changed line, even if more edits follow within the hunk.
+For each added or deleted line, use the nearest preceding anchor and the
+preview digest to check partial staging. Use the composer's checked set
+for the tint, since pending discard targets can differ from that selection.
 Staged edits in reverse
 and working edits forward share the index as their base. Check both round trips
 before combining changes. Preserve the unselected edits and reject overlaps.
@@ -738,6 +741,7 @@ missing service rules.
 
 ## Changelog
 
+- 2026-12-16 — Checked staged lines across multiple runs and both Git sections.
 - 2026-12-16 — Traced both diff scrollbars and documented how to keep the full list reachable from the first frame.
 - 2026-12-16 — Checked the navigation label and the first changed row of staged and working hunks.
 - 2026-12-16 — Measured the shared Review and Network breadcrumb baselines at 2×.

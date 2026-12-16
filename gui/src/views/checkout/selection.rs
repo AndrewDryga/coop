@@ -169,29 +169,31 @@ fn toggle(selection: &mut Selection, i: usize, digest: [u8; 32], n: usize, count
     }
 }
 
-pub(super) fn hunk(shell: &Shell, i: usize, preview: &Arc<feed::Preview>, n: usize, cx: &mut Context<Shell>) -> Option<AnyElement> {
+pub(super) fn hunk(
+    shell: &Shell,
+    i: usize,
+    preview: &Arc<feed::Preview>,
+    n: usize,
+    staged: bool,
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
     let r = shell.checkout.as_ref()?;
     let digest = preview.digest?;
-    let selected = match r.selection().get(&i) {
-        Some(Pick::File) => true,
-        Some(Pick::Hunks { ids, digest: d }) => *d == digest && ids.contains(&n),
-        None => false,
-    };
     let enabled = r.pending.is_none() && !r.loading && !shell.checkout_writing;
     let ticket = preview.clone();
     let target = preview.clone();
     let count = preview.hunks.len();
     let range = &preview.hunks[n].range;
+    // Leave two points inside the toolbar on each side of the hover fill.
+    let tool = |id: &'static str, active| {
+        action_if(id, active).flex().items_center().justify_center().h(px(super::super::review::ROW - 5.)).rounded(px(4.))
+    };
     let jump = |back: bool, cx: &mut Context<Shell>| {
         let to = r.feed.neighbor(i, n, back);
         let from = preview.clone();
         let name = if back { "up" } else { "down" };
-        action_if(name, to.is_some())
-            .size(px(20.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(5.))
+        tool(name, to.is_some())
+            .w(px(20.))
             .child(icon(name, 13., if to.is_some() { theme::body() } else { theme::white(0.2) }))
             .tooltip(tip(if back { "Previous hunk" } else { "Next hunk" }))
             .when_some(to, |d, to| {
@@ -203,16 +205,15 @@ pub(super) fn hunk(shell: &Shell, i: usize, preview: &Arc<feed::Preview>, n: usi
                 }))
             })
     };
-    let select = action_if("select-hunk", enabled)
-        .flex()
-        .items_center()
+    let select = tool("select-hunk", enabled)
+        .w(px(68.))
         .gap(px(4.))
-        .h_full()
-        .px(px(7.))
-        .rounded(px(4.))
-        .when(selected, |d| d.text_color(theme::cyan()).child(icon("check", 12., theme::cyan())))
-        .child(if selected { "Added" } else { "Add" })
-        .tooltip(tip(format!("{}\n{range}", if selected { "Remove this hunk from the commit" } else { "Add this hunk to the commit" })))
+        .when(staged, |d| d.text_color(theme::cyan()).child(icon("check", 12., theme::cyan())))
+        .child(if staged { "Staged" } else { "Stage" })
+        .tooltip(tip(format!(
+            "{}\n{range}",
+            if staged { "Unstage this hunk from the Coop commit" } else { "Stage this hunk for the Coop commit" }
+        )))
         .when(enabled, |d| {
             d.hover(|s| s.bg(theme::white(0.08))).on_click(cx.listener(move |this, _, _, cx| {
                 if !this.checkout_writing
@@ -231,7 +232,7 @@ pub(super) fn hunk(shell: &Shell, i: usize, preview: &Arc<feed::Preview>, n: usi
         .items_center()
         .ml(px(8.))
         .mr(px(14.))
-        .px(px(3.))
+        .px(px(2.))
         .rounded_b(px(7.))
         .bg(theme::raised())
         .border_x_1()
@@ -240,17 +241,14 @@ pub(super) fn hunk(shell: &Shell, i: usize, preview: &Arc<feed::Preview>, n: usi
         .shadow_sm()
         .font_family(theme::SANS)
         .text_size(px(12.))
+        .line_height(px(16.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::text())
         .child(select)
         .when(enabled, |d| {
             d.child(
-                action("discard-hunk")
-                    .flex()
-                    .items_center()
-                    .h_full()
+                tool("discard-hunk", true)
                     .px(px(7.))
-                    .rounded(px(4.))
                     .hover(|s| s.bg(theme::alpha(theme::danger(), 0.12)).text_color(theme::danger()))
                     .child("Discard")
                     .tooltip(tip("Discard this hunk immediately. Undo is available in the header."))

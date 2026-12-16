@@ -273,7 +273,7 @@ fn file_row(
 pub(super) const FILE_ROW: f32 = 36.0;
 pub(super) const FILE_GAP: f32 = 14.0;
 
-/// One line of a diff. `marked` is a line a comment is being made on. `wrap` lets a long
+/// A marked line is staged in the checkout or selected for a comment in Review. `wrap` lets a long
 /// line take more rows, each as tall as a short line, so every character can be read.
 pub(super) fn diff_row(
     ix: usize,
@@ -285,13 +285,15 @@ pub(super) fn diff_row(
     tools: Option<AnyElement>,
 ) -> AnyElement {
     let row = &rows[ix];
+    let local = cx.is_none();
+    let staged = local && marked;
     let line_no = |n: Option<u32>| {
         div()
             .w(px(46.))
             .flex_none()
             .pr(px(8.))
             .text_align(gpui::TextAlign::Right)
-            .text_color(theme::white(if marked { 0.5 } else { 0.28 }))
+            .text_color(if staged { theme::cyan() } else { theme::white(if marked { 0.5 } else { 0.28 }) })
             .child(n.map(|n| n.to_string()).unwrap_or_default())
     };
     // Full width, so a row's tint runs to the edge and not just to the end of its text.
@@ -306,18 +308,18 @@ pub(super) fn diff_row(
         RowKind::Note => base.px(px(14.)).font_family(theme::SANS).text_color(theme::muted()).child(row.text.clone()).into_any_element(),
         kind => {
             let (bg, sign, color) = match kind {
-                RowKind::Add => (alpha(theme::success(), 0.09), "+", theme::text()),
-                RowKind::Del => (alpha(theme::danger(), 0.10), "−", theme::text()),
+                RowKind::Add => (alpha(theme::success(), if staged { 0.19 } else { 0.09 }), "+", theme::text()),
+                RowKind::Del => (alpha(theme::danger(), if staged { 0.20 } else { 0.10 }), "−", theme::text()),
                 _ => (gpui::transparent_black(), "", theme::body()),
             };
-            let local = cx.is_none();
             base.id(("line", ix))
                 .group("line")
                 .relative()
-                .bg(if marked { alpha(theme::amber(), 0.16) } else { bg })
+                .bg(if marked && !local { alpha(theme::amber(), 0.16) } else { bg })
                 .when(local && matches!(kind, RowKind::Add | RowKind::Del), |d| {
                     let tint = if kind == RowKind::Add { theme::success() } else { theme::danger() };
-                    d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(alpha(tint, 0.65)))
+                    let stripe = if staged { theme::cyan() } else { alpha(tint, 0.65) };
+                    d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(stripe))
                 })
                 .when_some(cx, |d, cx| {
                     d.cursor_pointer()

@@ -53,6 +53,22 @@ impl Preview {
         let hunks = digest.and_then(|_| hunk_anchors(&mut diff)).unwrap_or_default();
         Arc::new(Self { diff, hunks, digest, failed, bytes: text.len() })
     }
+
+    // Multiple runs of additions and removals may share one Git hunk.
+    // Only its first change gets controls, but all its edits get the tint.
+    fn line_state(&self, row: usize, pick: Option<&Pick>) -> (Option<usize>, bool) {
+        use crate::model::RowKind;
+        if !matches!(self.diff.rows[row].kind, RowKind::Add | RowKind::Del) {
+            return (None, false);
+        }
+        let hunk = self.hunks.partition_point(|h| h.row <= row).checked_sub(1);
+        let staged = match pick {
+            Some(Pick::File) => true,
+            Some(Pick::Hunks { ids, digest }) => self.digest.as_ref() == Some(digest) && hunk.is_some_and(|k| ids.contains(&k)),
+            None => false,
+        };
+        (hunk.filter(|&k| self.hunks[k].row == row), staged)
+    }
 }
 
 const CACHE_ROWS: usize = 100_000;
@@ -446,8 +462,10 @@ fn line(shell: &mut Shell, row: usize, cx: &mut Context<Shell>) -> AnyElement {
     if n >= preview.diff.rows.len() {
         return div().h(px(ROW)).px(px(14.)).text_color(theme::muted()).child("No text changes").into_any_element();
     }
-    let controls = preview.hunks.binary_search_by_key(&n, |h| h.row).ok().and_then(|k| selection::hunk(shell, i, preview, k, cx));
-    let content = review::diff_row(n, &preview.diff.rows, false, false, false, None, controls);
+    // Pending discard targets are independent of the commit selection.
+    let (anchor, staged) = preview.line_state(n, r.checked.get(&i));
+    let controls = anchor.and_then(|k| selection::hunk(shell, i, preview, k, staged, cx));
+    let content = review::diff_row(n, &preview.diff.rows, staged, false, false, None, controls);
     div().id(("checkout-row", row)).child(content).into_any_element()
 }
 
@@ -489,6 +507,25 @@ mod tests {
         assert!(truncated.hunks.is_empty());
         let malformed = Preview::new(&files.files[0], Ok(text.replace(" first\n", " first\n@@ -2 +2 @@\n")));
         assert!(malformed.hunks.is_empty());
+    }
+
+    #[test]
+    fn checkout_staging_marks_every_selected_edit_and_only_its_first_toolbar() {
+        let files = checkout::simulated(&["x".into()]);
+        let patch = "Staged\ndiff --git a/x b/x\n@@ -1,4 +1,4 @@\n first\n-old\n+new\n context\n-x\n+y\n\
+                     Working tree\ndiff --git a/x b/x\n@@ -9 +9 @@\n-next\n+last\n";
+        let p = Preview::new(&files.files[0], Ok(patch.into()));
+        let first = Pick::Hunks { digest: p.digest.unwrap(), ids: [0].into() };
+        let marked = |pick| (0..p.diff.rows.len()).filter(|&n| p.line_state(n, pick).1).collect::<Vec<_>>();
+        assert_eq!(marked(Some(&first)), [2, 3, 5, 6]);
+        assert_eq!(marked(Some(&Pick::File)), [2, 3, 5, 6, 8, 9]);
+        assert!(marked(None).is_empty());
+        assert!(marked(Some(&Pick::Hunks { digest: [0; 32], ids: [0].into() })).is_empty());
+        assert_eq!(p.line_state(2, Some(&first)), (Some(0), true));
+        assert_eq!(p.line_state(5, Some(&first)), (None, true));
+        assert_eq!(p.line_state(8, Some(&first)), (Some(1), false));
+        let new = Preview::new(&files.files[0], Ok("New file\n+one\n+two\n".into()));
+        assert_eq!(new.line_state(1, Some(&Pick::File)), (None, true));
     }
 
     fn slots(files: &Snapshot) -> Vec<Slot> {

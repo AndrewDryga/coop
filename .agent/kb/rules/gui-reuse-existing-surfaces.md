@@ -2,7 +2,7 @@
 name: gui-reuse-existing-surfaces
 description: reuse existing desktop controls and give detailed investigations a navigable page
 scope: architecture
-sources: [gui/src/views/checkout.rs, gui/src/views/timeline.rs, gui/src/views/accounts.rs, gui/src/views/network.rs, gui/src/views/activity.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/ui.rs]
+sources: [gui/src/views/checkout.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/feed.rs, gui/src/views/timeline.rs, gui/src/views/accounts.rs, gui/src/views/network.rs, gui/src/views/activity.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/ui.rs]
 check: none
 updated: 2026-12-16
 ---
@@ -20,11 +20,15 @@ Use the shared page header for the parent breadcrumb, title and scope.
 Center the parent breadcrumb between its navigation icons. Use `header_text`
 for project and branch labels that share the title's baseline. Center the
 branch icon with those labels. Check the rendered header at native scale.
-Keep hunk actions over the first changed line. Give long code its usual
-hover preview and keep the original range available on the selection control.
-Keep back navigation there. For a live file list, watch the visible checkout
+Keep back navigation in the header. For a live file list, watch the visible checkout
 and show the file count on its entry button. Disable the button when clean
 and keep recovery actions reachable.
+
+Keep hunk actions over the first changed line. Give long code its usual
+hover preview and keep the original range available on the selection control.
+Inset every hover fill inside the toolbar outline. Keep the Stage toggle
+the same width in both states and highlight every staged addition and removal
+in the diff itself. Keep unchanged context neutral.
 
 Edit queued messages in the conversation's full composer so paste, file drops
 and screenshots work as they do for a new message. Preserve the existing draft
@@ -40,6 +44,8 @@ share a launch directory. Count only actual queue time as waiting for a startup 
 Keep preparatory work off the path of the first message.
 
 ## Changelog
+- 2026-12-16 — Checked the Stage, Discard and navigation controls together
+  and the shared Review row. Comment selection keeps its own color.
 - 2026-12-16 — The parent page looked low beside the arrows. Checked Review
   and Network. The checkout diff also had a separate control row for every
   hunk. Checked both diff renderers and kept the toolbar local to the checkout.
