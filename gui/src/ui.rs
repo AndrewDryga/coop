@@ -194,7 +194,8 @@ pub enum ServiceAction {
     Stop,
 }
 
-pub const PROJECT_IDLE_MINUTES: f64 = 30.0;
+mod settings;
+pub use settings::{Preferences, Sheet};
 
 /// What stops a box on the Boxes page.
 #[derive(Clone, Debug, PartialEq)]
@@ -533,6 +534,10 @@ impl TaskDraft {
 
 pub struct Shell {
     pub diagnostics_open: bool,
+    pub preferences: Preferences,
+    pub sheet: Option<Sheet>,
+    pub(crate) update_status: Option<crate::updater::Status>,
+    idle_update: settings::Idle,
     pub diagnostic_steps: bool,
     startup_details: bool,
     session_guard: Option<crate::diagnostics::Session>,
@@ -1178,6 +1183,7 @@ impl Shell {
                         this.notify_new_needs(cx);
                         this.refresh_review(cx);
                         this.refresh_open_docs(cx);
+                        this.sync_updates(cx);
                     }
                     this.settle_op(cx);
                     this.seed_demo_checks();
@@ -1651,6 +1657,10 @@ impl Shell {
             frame_dt: 0.0,
             ticks: 0,
             diagnostics_open: false,
+            preferences: Preferences::startup(),
+            sheet: None,
+            update_status: cx.try_global::<crate::updater::Updater>().map(crate::updater::Updater::status),
+            idle_update: settings::Idle::default(),
             diagnostic_steps: false,
             startup_details: false,
             session_guard: None,
@@ -1827,7 +1837,7 @@ impl Shell {
         let step = |window: &mut Window, cx: &mut Context<Self>| if forward { window.focus_next(cx) } else { window.focus_prev(cx) };
         let trap = if self.run_menu.is_some() {
             Some(Trap::Menu)
-        } else if self.auto_review_open {
+        } else if self.auto_review_open || self.sheet.is_some() {
             Some(Trap::Card)
         } else if self.net_modal.get() {
             Some(Trap::Panel)
@@ -1867,6 +1877,7 @@ impl Shell {
     }
 
     pub fn dismiss_transient_controls(&mut self) {
+        self.sheet = None;
         // Maximized drawers replace the page. Restore their normal height
         // when navigation would otherwise happen invisibly behind them.
         self.dock_full = false;
@@ -2721,10 +2732,10 @@ impl Shell {
 
     /// Puts what a bug report needs on the clipboard: the app, coop, the Mac and the state files.
     pub fn copy_debug_info(&mut self, cx: &mut Context<Self>) {
-        let (version, projects, runs) = {
+        let (version, projects, runs, runtime) = {
             let shared = self.shared().clone();
             let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
-            (world.version.clone(), world.projects.len(), world.runs.len())
+            (world.version.clone(), world.projects.len(), world.runs.len(), world.runtime_cli.clone())
         };
         let ran = |program: &str, args: &[&str]| {
             std::process::Command::new(program)
@@ -2734,8 +2745,11 @@ impl Shell {
                 .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
                 .unwrap_or_default()
         };
+        let updates = self.update_status.map_or_else(|| "unavailable".into(), |s| {
+            format!("Sparkle · checks {} · downloads {} · idle install {} · {}", s.checks, s.downloads, self.preferences.install_idle, s.checked())
+        });
         let info = format!(
-            "co:op app {}\ncoop {version}\ncoop binary {}\nmacOS {} ({})\nprojects {projects}, running {runs}\nstate {}\n",
+            "co:op app {}\nupdates {updates}\nruntime {runtime}\ncoop {version}\ncoop binary {}\nmacOS {} ({})\nprojects {projects}, running {runs}\nstate {}\n",
             crate::updater::app_version(),
             live::find("coop").display(),
             ran("/usr/bin/sw_vers", &["-productVersion"]),
@@ -5137,7 +5151,7 @@ impl Shell {
             close_if_idle(t, 10.0);
         }
         for t in self.project_threads.values() {
-            close_if_idle(t, PROJECT_IDLE_MINUTES);
+            close_if_idle(t, f64::from(self.preferences.idle_minutes));
         }
         // What is on screen is read. An answer nobody has looked at is listed under Needs you.
         if let Some(t) = self.open_thread().filter(|_| self.page == Page::Tasks) {
@@ -11868,7 +11882,9 @@ impl Shell {
 
     /// Escape dismisses one layer, starting at the front.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
-        if self.fork_ask.is_some() {
+        if self.sheet.take().is_some() {
+            cx.notify();
+        } else if self.fork_ask.is_some() {
             self.cancel_fork_ask(cx)
         } else if self.lightbox.is_some() {
             self.close_lightbox(cx)
@@ -12682,6 +12698,7 @@ impl Shell {
             .child(div().h(px(52.)).flex_none())
             .child(div().flex_none().px(px(20.)).pb(px(18.)).child(img("coop-lockup.svg").w(px(92.)).h(px(25.))))
             .child(div().flex_none().px(px(10.)).flex().flex_col().gap(px(2.)).children(nav))
+            .children(self.update_link(cx))
             .child(
                 div()
                     .flex_none()
@@ -12897,7 +12914,7 @@ impl Render for Shell {
             self.screens_visit.get_mut().clear();
         }
         // A menu or card closed while focus was inside it: focus goes back to what opened it.
-        if self.run_menu.is_none() && !self.auto_review_open
+        if self.run_menu.is_none() && !self.auto_review_open && self.sheet.is_none()
             && let Some(back) = self.menu_return.take()
         {
             let lost = window.focused(cx).is_none_or(|at| {
@@ -12951,13 +12968,15 @@ impl Render for Shell {
                 .text_size(px(13.))
                 .line_height(relative(1.5))
                 .text_color(theme::body())
-                .child(viewer);
+                .child(viewer)
+                .when_some(self.sheet, |d, sheet| d.child(self.settings_sheet(sheet, cx)));
         }
         // The welcome and a project's setup take the page's place, with no title bar of the
         // usual kind; on a first launch there is no rail either.
         let bare = self.bare(w);
-        let onboarding = bare || self.setup.is_some();
+        let onboarding = (bare || self.setup.is_some()) && !self.diagnostics_open;
         let page = match self.page {
+            _ if self.diagnostics_open => crate::diagnostics::render(self, cx).into_any_element(),
             _ if onboarding => views::setup::render(self, w, cx).into_any_element(),
             Page::Overview => views::overview::render(self, w, window, cx).into_any_element(),
             Page::Needs => views::needs::render(self, w, cx).into_any_element(),
@@ -12965,7 +12984,6 @@ impl Render for Shell {
             Page::Review => views::review::render(self, w, cx).into_any_element(),
             Page::Network if self.activity.open => views::activity::render(self, w, cx).into_any_element(),
             Page::Network => views::network::render(self, w, window, cx).into_any_element(),
-            Page::Boxes if self.diagnostics_open => crate::diagnostics::render(self, cx).into_any_element(),
             Page::Boxes => views::boxes::render(self, w, window, cx).into_any_element(),
             Page::Accounts => views::accounts::render(self, w, cx).into_any_element(),
         };
@@ -13088,6 +13106,7 @@ impl Render for Shell {
             .when(self.run_menu == Some(views::switcher::MENU) && !onboarding, |d| {
                 d.child(gpui::deferred(views::switcher::render(self, w, window, cx)).with_priority(3))
             })
+            .when_some(self.sheet, |d, sheet| d.child(gpui::deferred(self.settings_sheet(sheet, cx)).with_priority(10)))
             .when_some(self.toast.clone(), |d, toast| {
                 let age = (now() - toast.at) as f32;
                 let fade = if self.toast_held {

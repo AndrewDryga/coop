@@ -803,10 +803,12 @@ name = "coop-gui"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "block2 0.6.2",
  "gpui",
  "gpui_platform",
  "image",
  "libc",
+ "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "rustix",
  "serde",

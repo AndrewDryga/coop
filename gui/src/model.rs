@@ -941,6 +941,8 @@ pub struct Project {
     /// The Coop-Task trailers on HEAD since its newest release tag. None without a tag.
     pub unreleased: Option<TaskIds>,
     pub loaded: bool,
+    /// A status from this launch, including a watch event that arrived before discovery.
+    pub live_status: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2352,6 +2354,9 @@ pub struct World {
     /// that failed for it.
     pub runtime_down: bool,
     pub boxes_loaded: bool,
+    /// Start of the last successful inventory, independent of the faster stats samples.
+    pub inventory_at: Option<Instant>,
+    pub runtime_switched: bool,
     pub runtime_cli: String,
     pub projects_interrupted: bool,
     /// coop lists no project on this Mac and none was added here: a first launch.

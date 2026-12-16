@@ -17,7 +17,7 @@ or retry. If delivery was possible but unconfirmed, read the conversation before
 After the first prompt goes out, Coop can warm one other signed-in provider in the
 background. It favors a provider you have used recently. The desktop allows two parked
 boxes across projects and releases spares under memory pressure or after ten idle minutes.
-Use `COOP_ACP_WARM=0` to turn warming off. The active Super Agent stops after 30 idle minutes.
+Use `COOP_ACP_WARM=0` to turn warming off. The active Super Agent stops after 30 idle minutes by default.
 The desktop limits launches to two at once and serializes project builds. Interactive starts
 have priority over spare agents and queued automatic builds.
 
@@ -183,17 +183,31 @@ update the app.
 The app needs macOS 13 or later on Apple silicon. Its version is the release's, and its build
 number is the commit count, so it grows with every release.
 
-**Updates.** A build made with `SPARKLE_PUBLIC_KEY` carries the [Sparkle](https://sparkle-project.org)
-updater, pinned by version and checksum in `package.sh`. It reads the feed at `SUFeedURL`
-(`appcast.xml` of the newest public GitHub release unless `SPARKLE_FEED_URL` says otherwise) once a day, accepts
-only an image signed with that EdDSA key, and installs only after you press Install: it never
-installs by itself, because agents may be running. **Check for Updates…** in the app menu asks
-now. A build without the key has no updater and no menu item. `make desktop-release` with
+**Settings** (⌘,) sets the Super Agent idle timeout to 10, 30, 60 or 120 minutes.
+The countdown in Boxes follows that choice. Pick Docker or Apple Container to select that
+runtime on the next launch. Default follows your Coop configuration. This preference
+applies to the desktop and its commands, leaving commands in your terminal alone.
+
+**Updates.** The released app uses [Sparkle](https://sparkle-project.org) to check on
+launch and every four hours. Turn checks off in Settings or check manually from
+**co:op → Check for Updates…**. An **Update available** link in the sidebar opens
+the offer. **About co:op** shows the app version, build and a link to release notes.
+
+Downloads and idle restarts are off by default. Enable downloads to install on quit,
+or choose **Install and restart** in the sidebar once a download is ready. You can
+also enable **Install and restart when idle**. Coop then waits for a minute in the
+background with no active agents, services, commands or queued messages in any project.
+If it cannot confirm that work has stopped or save drafts, the update waits.
+
+The package pins Sparkle by version and checksum. The feed at `SUFeedURL` uses
+`appcast.xml` from the latest public GitHub release unless `SPARKLE_FEED_URL` overrides it.
+Only updates signed for the bundled `SPARKLE_PUBLIC_KEY` are accepted. Builds without
+the key link to Releases. `make desktop-release` with
 `SPARKLE_KEY_FILE` or `SPARKLE_ACCOUNT` also writes the signed `appcast.xml` for the image. The
 release workflow uploads it to the release beside the image.
 
-`coop-gui --check-bundle` prints which coop, history reader and updater the app carries and exits
-1 when one is missing. The packaging script runs it on every build.
+`coop-gui --check-bundle` shows the app version and build, CLI, history reader and updater.
+A missing companion program makes it exit 1. The packaging script runs it on every build.
 
 **Install Command-Line Tool** in the app menu links `coop` to the app's own coop, in
 a folder your login shell already searches. On a standard Mac, move co-op.app to Applications
@@ -528,10 +542,13 @@ does not name it back is not read, nor is one whose object or ref store links el
   to stop. **Ready** means a passing runtime health check or, for a dev server without one,
   that all its verified local TCP ports accepted connections. Hover the status to tell which.
   With no reliable readiness signal the row says **Running**.
-- **Boxes → Diagnostics** keeps the latest 160 local events across projects, including
+- **Help → Diagnostics** and **Boxes → Diagnostics** open the same view. It keeps the latest 160 local events across projects, including
   startup steps, memory pressure changes and command exit codes. It records project names
   and fixed operation labels. Prompts, arguments, command output and credentials stay out
   of the history. You can also reopen a quiet terminal or review a paused queue there.
+  **Show Logs in Finder** reveals the local diagnostics file or its folder. **Copy Debug
+  Info** includes the app build, CLI version, update settings and runtime. **Report an Issue**
+  opens GitHub without attaching or sending anything.
 - **Needs you** groups related blockers by project. Expand a group to see the affected
   tasks and individual actions. It lists required box builds and opens approvals on **Network**.
   Opening a project starts a missing Docker image rebuild in the background when
@@ -704,7 +721,7 @@ the Release menu.
 | `src/setup.rs` | Asking coop for a project's setup plan, readiness and apply |
 | `src/onboard.rs` | The welcome page's and the setup page's state and actions |
 | `src/shelltool.rs` | The optional `coop` link for a terminal |
-| `src/updater.rs` | Loading Sparkle from the bundle and asking it to check |
+| `src/updater.rs`, `src/ui/settings.rs` | Sparkle, update eligibility, About and Settings |
 | `package.sh` | The release build: bundle, signature, disk image, notarization |
 | `src/views/` | One file per page |
 | `src/charts.rs` | Sparklines, the scrolling throughput chart and the boundary diagram |

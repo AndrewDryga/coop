@@ -59,7 +59,13 @@ actions!(
         GoAccounts,
         OpenProject,
         InstallCommand,
+        AboutCoop,
+        Settings,
         CheckForUpdates,
+        Diagnostics,
+        ShowLogs,
+        Documentation,
+        ReportIssue,
         RemoveCommand,
         GoBack,
         GoForward,
@@ -138,24 +144,31 @@ fn check_bundle() -> i32 {
     i32::from(missing > 0)
 }
 
-fn menus_and_keys(cx: &mut App) {
+fn menus_and_keys(cx: &mut App, checks_available: bool) {
     cx.on_action(|_: &FocusNext, cx| with_window(cx, |shell, window, cx| shell.tab(true, window, cx)));
     cx.on_action(|_: &FocusPrevious, cx| with_window(cx, |shell, window, cx| shell.tab(false, window, cx)));
     cx.on_action(|_: &ToggleList, cx| with_shell(cx, |shell, cx| shell.toggle_list(cx)));
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &CloseWindow, cx| cx.quit());
     cx.on_action(|_: &OpenProject, cx| with_shell(cx, |shell, cx| shell.choose_project(cx)));
-    // The released app carries its updater; any other build has none and shows no menu item.
-    let updates = updater::Updater::start();
-    let can_update = updates.is_some();
-    if let Some(updates) = updates {
+    // A probe, screenshot or self-test must never start a real update session.
+    if checks_available && let Some(updates) = updater::Updater::start() {
         cx.set_global(updates);
     }
-    cx.on_action(|_: &CheckForUpdates, cx| {
-        if let Some(updates) = cx.try_global::<updater::Updater>() {
-            updates.check();
+    cx.on_action(|_: &AboutCoop, cx| with_window(cx, |shell, window, cx| shell.open_sheet(ui::Sheet::About, window, cx)));
+    cx.on_action(|_: &Settings, cx| with_window(cx, |shell, window, cx| shell.open_sheet(ui::Sheet::Settings, window, cx)));
+    cx.on_action(|_: &CheckForUpdates, cx| with_window(cx, Shell::check_updates));
+    cx.on_action(|_: &Diagnostics, cx| with_shell(cx, |shell, cx| {
+        shell.sheet = None;
+        if shell.lightbox.is_some() { shell.close_lightbox(cx); }
+        if !shell.is_bare() {
+            shell.go(Page::Boxes, cx);
         }
-    });
+        shell.show_diagnostics(cx);
+    }));
+    cx.on_action(|_: &ShowLogs, cx| with_shell(cx, Shell::show_logs));
+    cx.on_action(|_: &Documentation, cx| cx.open_url("https://coop.dryga.com/docs.html"));
+    cx.on_action(|_: &ReportIssue, cx| cx.open_url("https://github.com/AndrewDryga/coop/issues/new"));
     cx.on_action(|_: &InstallCommand, cx| with_shell(cx, |shell, cx| shell.install_command(cx)));
     cx.on_action(|_: &RemoveCommand, cx| with_shell(cx, |shell, cx| shell.remove_command(cx)));
     cx.on_action(|_: &CopyDebugInfo, cx| with_shell(cx, |shell, cx| shell.copy_debug_info(cx)));
@@ -202,6 +215,7 @@ fn menus_and_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("tab", FocusNext, None),
         KeyBinding::new("shift-tab", FocusPrevious, None),
+        KeyBinding::new("cmd-,", Settings, None),
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-j", AskAgent, None),
         KeyBinding::new("cmd-k", QuickSwitch, None),
@@ -235,15 +249,18 @@ fn menus_and_keys(cx: &mut App) {
     // focus, and to the window only when none has.
     input::bind_keys(cx);
     cx.set_menus([
-        Menu::new("co:op").items(
-            can_update.then(|| MenuItem::action("Check for Updates…", CheckForUpdates)).into_iter().chain([
+        Menu::new("co:op").items([
+            MenuItem::action("About co:op", AboutCoop),
+            MenuItem::action("Settings…", Settings),
+            MenuItem::action("Check for Updates…", CheckForUpdates),
+            MenuItem::separator(),
             MenuItem::action("Install Command-Line Tool", InstallCommand),
             MenuItem::action("Remove Command-Line Tool", RemoveCommand),
             MenuItem::separator(),
             MenuItem::action("Close Window", CloseWindow),
             MenuItem::separator(),
             MenuItem::action("Quit co:op", Quit),
-        ])),
+        ]),
         Menu::new("File").items([MenuItem::action("Open Project…", OpenProject)]),
         Menu::new("View").items([
             MenuItem::action("Overview", GoOverview),
@@ -260,7 +277,14 @@ fn menus_and_keys(cx: &mut App) {
             MenuItem::action("Back", GoBack),
             MenuItem::action("Forward", GoForward),
         ]),
-        Menu::new("Help").items([MenuItem::action("Copy Debug Info", CopyDebugInfo)]),
+        Menu::new("Help").items([
+            MenuItem::action("Diagnostics…", Diagnostics),
+            MenuItem::action("Show Logs in Finder", ShowLogs),
+            MenuItem::action("Copy Debug Info", CopyDebugInfo),
+            MenuItem::separator(),
+            MenuItem::action("Documentation", Documentation),
+            MenuItem::action("Report an Issue…", ReportIssue),
+        ]),
     ]);
 }
 
@@ -307,6 +331,7 @@ KEYS
   cmd-1 to cmd-7    Overview, Needs you, Tasks, Review, Network, Boxes, Accounts
   cmd-[ and cmd-]   back and forward
   cmd-j             ask the project agent
+  cmd-,             settings
   cmd-k             go to a project, fork, task or command tab by typing
   cmd-shift-u       next unviewed file or outstanding comment
   Tab, Shift-Tab    move keyboard focus
@@ -587,6 +612,11 @@ fn main() {
             _ => 2,
         });
     }
+    // Select one runtime for the lifetime of the desktop and all its child processes.
+    if let Some(runtime) = ui::Preferences::startup().runtime.command() {
+        // SAFETY: the app is single-threaded here, before AppKit, GPUI and live readers start.
+        unsafe { std::env::set_var("COOP_RUNTIME", runtime); }
+    }
     let args = args();
     let live = Arc::new(Shared::default());
     let demo = Arc::new(Shared::default());
@@ -623,9 +653,10 @@ fn main() {
         let checks_test = args.checks_test.clone();
         let setup_test = args.setup_test.clone();
         let (comments, compose, comment_test, push_test) = (args.comments.clone(), args.compose, args.comment_test.clone(), args.push_test);
+        let checks_available = mode == Mode::Live && options.show && !notify_test;
         let window = cx.open_window(options, move |_, cx| cx.new(|cx| Shell::new(live, demo, mode, page, cx)));
         cx.on_window_closed(|cx, _| cx.quit()).detach();
-        menus_and_keys(cx);
+        menus_and_keys(cx, checks_available);
         // The name macOS shows on a notification from this app.
         cx.set_app_identity("com.dryga.coop.gui", "co:op");
         cx.spawn(async move |cx| {
@@ -1883,6 +1914,29 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
 
     let ticks = window.update(cx, |shell, _, _| shell.ticks).unwrap_or(0);
     check("the repaint timer runs", ticks >= 5);
+    key(cx, "cmd-,");
+    check("Command-comma opens Settings", window.update(cx, |s, _, _| s.sheet == Some(ui::Sheet::Settings)).unwrap_or(false));
+    // Simulate a scheduled offer in the hidden window. No actual updater runs here.
+    let _ = window.update(cx, |s, _, cx| {
+        let last_check = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs());
+        s.update_status = Some(updater::Status { checks: true, downloads: false, ready: false, offered: true, last_check });
+        cx.notify();
+    });
+    snap(cx, "mac-settings");
+    let before = window.update(cx, |s, _, _| s.preferences).unwrap_or_default();
+    click(cx, 530., 645.);
+    check("the timeout segment changes the Super Agent limit", window.update(cx, |s, _, _| s.preferences.idle_minutes == 10).unwrap_or(false));
+    let _ = window.update(cx, |s, _, _| s.preferences = before);
+    key(cx, "escape");
+    check("Escape dismisses Settings", window.update(cx, |s, _, _| s.sheet.is_none()).unwrap_or(false));
+    snap(cx, "mac-update");
+    let _ = window.update(cx, |s, window, cx| {
+        s.update_status = None;
+        s.check_updates(window, cx);
+    });
+    check("a build without Sparkle shows About", window.update(cx, |s, _, _| s.sheet == Some(ui::Sheet::About)).unwrap_or(false));
+    snap(cx, "mac-about");
+    key(cx, "escape");
     let wrong = markdown::selftest();
     if !wrong.is_empty() {
         println!("     markdown: {}", wrong.join(", "));

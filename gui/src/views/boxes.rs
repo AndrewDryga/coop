@@ -106,7 +106,7 @@ fn session_idle(shell: &Shell, w: &World, b: &BoxStat) -> Option<String> {
     if session.is_empty() || session.starts_with("editor:") || thread.state() != crate::acp::State::Waiting {
         return None;
     }
-    let minutes = ((PROJECT_IDLE_MINUTES * 60.0 - thread.quiet_for()) / 60.0).ceil().max(0.) as u64;
+    let minutes = ((f64::from(shell.preferences.idle_minutes) * 60.0 - thread.quiet_for()) / 60.0).ceil().max(0.) as u64;
     Some(if minutes == 0 { "Idle · stopping soon".into() } else { format!("Idle · stops in {minutes}m") })
 }
 

@@ -26,6 +26,8 @@ unicode-segmentation = "1"
 unicode-width = "0.2"
 anyhow = "1"
 libc = "0.2"
+block2 = "0.6.2"
+objc2 = "0.6.5"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSBundle", "NSString"] }
 rustix = { version = "1", features = ["fs"] }
 sha2 = "0.11"

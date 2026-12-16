@@ -350,6 +350,8 @@ struct Record {
 struct Parts {
     runtime_cli: String,
     boxes_loaded: bool,
+    inventory_at: Option<Instant>,
+    runtime_switched: bool,
     /// Which box each network record belongs to: the record's id to the id `coop status` gives
     /// the box, both read from the labels coop puts on the box's container.
     net_box: HashMap<String, String>,
@@ -456,7 +458,9 @@ struct Live {
     parts: Mutex<Parts>,
     coop: PathBuf,
     watching: Mutex<HashSet<String>>,
-    snapshots: Mutex<HashMap<String, SystemTime>>,
+    // The watch can publish before discovery and then be replayed from disk.
+    // Keep whether the latest timestamp was actually observed on this launch.
+    snapshots: Mutex<HashMap<String, (SystemTime, bool)>>,
 }
 
 impl Live {
@@ -803,6 +807,8 @@ fn publish(parts: &mut Parts, w: &mut World) {
     w.boxes = parts.boxes.clone();
     w.runtime_cli.clone_from(&parts.runtime_cli);
     w.boxes_loaded = parts.boxes_loaded;
+    w.inventory_at = parts.inventory_at;
+    w.runtime_switched = parts.runtime_switched;
     // A container that is or serves an agent's box goes under that box's project, and the box
     // itself is named for who works in it.
     for b in w.boxes.iter_mut() {
@@ -3367,7 +3373,16 @@ fn docker_rows(cli: &Path, stats: Option<&HashMap<String, Seen>>) -> Option<Vec<
     } else {
         vec!["ps", "--no-trunc", "--format", "{{json .}}"]
     };
-    Some(run(cli, &args, None)?.lines().filter_map(|s| serde_json::from_str(s).ok()).collect())
+    let lines = run(cli, &args, None)?;
+    if stats.is_some() {
+        return Some(lines.lines().filter_map(|s| serde_json::from_str(s).ok()).collect());
+    }
+    // A partial inventory must never be mistaken for an idle machine.
+    docker_inventory(&lines)
+}
+
+fn docker_inventory(lines: &str) -> Option<Vec<Value>> {
+    lines.lines().filter(|s| !s.trim().is_empty()).map(|s| serde_json::from_str(s).ok()).collect()
 }
 
 fn box_identity(v: &Value, apple: bool) -> (String, String, HashMap<String, String>) {
@@ -3424,7 +3439,12 @@ fn engine_rows(cli: &str, stats: Option<&HashMap<String, Seen>>) -> Option<Vec<V
     if cli.is_empty() {
         return None;
     }
-    if is_apple(cli) { apple_rows(Path::new(cli), stats.is_some()) } else { docker_rows(Path::new(cli), stats) }
+    let apple = is_apple(cli);
+    let rows = if apple { apple_rows(Path::new(cli), stats.is_some()) } else { docker_rows(Path::new(cli), stats) }?;
+    if stats.is_none() && rows.iter().any(|r| text(r, if apple { "id" } else { "Names" }).is_empty()) {
+        return None;
+    }
+    Some(rows)
 }
 
 pub fn selected_runtime() -> Option<String> {
@@ -3433,6 +3453,7 @@ pub fn selected_runtime() -> Option<String> {
 
 fn container_loop(live: Arc<Live>) {
     let mut cli = String::new();
+    let mut initial_engine = None;
     let mut known: HashMap<String, Seen> = HashMap::new();
     let mut listed_at: Option<Instant> = None;
     let mut stats_incomplete = false;
@@ -3453,6 +3474,11 @@ fn container_loop(live: Arc<Live>) {
                 last.clear();
                 known.clear();
                 live.update_net(|parts| {
+                    // A service on the previous engine can outlive both its tab
+                    // and its visibility here. Require a manual restart in that case.
+                    if !cli.is_empty() {
+                        parts.runtime_switched |= *initial_engine.get_or_insert(is_apple(&cli)) != is_apple(&cli);
+                    }
                     parts.runtime_cli.clone_from(&cli);
                     parts.boxes_loaded = false;
                     parts.boxes.clear();
@@ -3669,6 +3695,7 @@ fn container_loop(live: Arc<Live>) {
             let mut parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
             parts.boxes = boxes;
             parts.boxes_loaded = true;
+            parts.inventory_at = listed_at;
             parts.note("docker", None);
             let parts = &mut *parts;
             live.shared.update(|w| {
@@ -4380,25 +4407,28 @@ fn apply_documents(live: &Live, docs: Vec<Document>, persist: bool) -> HashSet<S
     let mut snapshots = live.snapshots.lock().unwrap_or_else(|e| e.into_inner());
     let mut taken = Vec::new();
     for doc in docs {
-        if doc.generated.as_ref() < snapshots.get(&doc.path) {
+        let previous = snapshots.get(&doc.path).copied();
+        if doc.generated < previous.map(|(at, _)| at) {
             continue;
         }
+        let live_status = persist || previous.is_some_and(|(at, fresh)| fresh && Some(at) == doc.generated);
         if let Some(at) = doc.generated {
-            snapshots.insert(doc.path.clone(), at);
+            snapshots.insert(doc.path.clone(), (at, live_status));
         }
-        taken.push(doc);
+        taken.push((doc, live_status));
     }
-    let paths: HashSet<String> = taken.iter().map(|d| d.path.clone()).collect();
+    let paths: HashSet<String> = taken.iter().map(|(d, _)| d.path.clone()).collect();
     if taken.is_empty() {
         return paths;
     }
     let saved: Vec<(String, String)> =
-        taken.iter().filter(|d| persist && !d.unavailable).map(|d| (d.path.clone(), d.line.clone())).collect();
+        taken.iter().filter(|(d, _)| persist && !d.unavailable).map(|(d, _)| (d.path.clone(), d.line.clone())).collect();
     live.update(|parts| {
         let at: HashMap<String, usize> = parts.projects.iter().enumerate().map(|(i, p)| (p.project.path.clone(), i)).collect();
-        for doc in taken {
+        for (doc, live_status) in taken {
             if let Some(&i) = at.get(&doc.path) {
                 (doc.apply)(&mut parts.projects[i]);
+                parts.projects[i].project.live_status = live_status;
                 // The cache paints the window before the first live status. It cannot start a build.
                 let build = &mut parts.projects[i].project.box_build;
                 if !persist && build.as_ref().is_some_and(BoxBuild::automatic) {
@@ -6949,6 +6979,13 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_container_listing_is_not_an_empty_inventory() {
+        assert_eq!(docker_inventory("\n"), Some(vec![]));
+        assert!(docker_inventory("not json").is_none());
+        assert!(docker_inventory("{\"Names\":\"web\"}\ntruncated").is_none());
+    }
+
+    #[test]
     fn missing_stats_stay_on_boxes_and_a_stopped_runtime_is_said_once() {
         let mut parts = Parts { boxes: vec![BoxStat { stats_missing: true, ..Default::default() }], ..Default::default() };
         let mut w = World::default();
@@ -6989,6 +7026,7 @@ mod tests {
         let snapshot = || live.parts.lock().unwrap().projects[0].project.clone();
         assert_eq!(snapshot().unapproved, ["uses", "mcp"]);
         assert!(snapshot().waits_for_approval());
+        assert!(!snapshot().live_status);
         // A read that could not look keeps what the last one saw.
         status["unapproved"] = Value::Null;
         status["problems"] = json!(["approvals: unreadable"]);

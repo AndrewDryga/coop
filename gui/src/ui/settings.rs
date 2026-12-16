@@ -1,0 +1,471 @@
+//! The main window owns these settings. Sparkle owns its two native preferences.
+use super::*;
+use crate::updater::{Updater, app_version};
+use serde::{Deserialize, Serialize};
+use std::time::Instant;
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Runtime {
+    #[default]
+    Default,
+    Docker,
+    Container,
+}
+
+impl Runtime {
+    pub fn command(self) -> Option<&'static str> {
+        match self {
+            Self::Default => None,
+            Self::Docker => Some("docker"),
+            Self::Container => Some("container"),
+        }
+    }
+}
+
+const TIMEOUTS: [u16; 4] = [10, 30, 60, 120];
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Preferences {
+    pub runtime: Runtime,
+    pub idle_minutes: u16,
+    pub install_idle: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self { runtime: Runtime::Default, idle_minutes: 30, install_idle: false }
+    }
+}
+
+impl Preferences {
+    fn parse(data: &str) -> Self {
+        serde_json::from_str::<Self>(data).ok().filter(|p| TIMEOUTS.contains(&p.idle_minutes)).unwrap_or_default()
+    }
+
+    pub fn startup() -> Self {
+        static INITIAL: std::sync::OnceLock<Preferences> = std::sync::OnceLock::new();
+        *INITIAL.get_or_init(|| {
+            let data = std::fs::read_to_string(live::config_dir().join("preferences.json")).unwrap_or_default();
+            Self::parse(&data)
+        })
+    }
+
+    fn can_install(self, status: crate::updater::Status) -> bool {
+        self.install_idle && status.checks && status.downloads && status.ready
+    }
+
+    fn save(self) -> std::io::Result<()> {
+        let dir = live::config_dir();
+        std::fs::create_dir_all(&dir)?;
+        crate::files::replace(&dir.join("preferences.json"), &serde_json::to_string(&self)?)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Sheet {
+    About,
+    Settings,
+}
+
+fn inventory_idle(w: &World) -> bool {
+    w.listed
+        && !w.projects_interrupted
+        && w.boxes_loaded
+        && !w.runtime_down
+        && !w.runtime_switched
+        && w.inventory_at.is_some_and(|t| t.elapsed() < Duration::from_secs(12))
+        && w.boxes.is_empty()
+        && w.runs.is_empty()
+        && !w.net.runs.iter().any(|run| run.live)
+        && w.projects.iter().all(|p| {
+            p.loaded
+                && p.live_status
+                && p.task_warning.is_none()
+                && p.status_problems.is_empty()
+                && p.background_loop == Some(false)
+                && !p.forks.iter().any(|f| f.running)
+        })
+}
+
+#[derive(Default)]
+pub(super) struct Idle {
+    since: Option<Instant>,
+    last: Option<Instant>,
+}
+
+impl Idle {
+    // Require a full minute of uninterrupted, observed inactivity. A sleep or
+    // blocked event loop can't turn a single quiet sample into an idle minute.
+    fn elapsed(&mut self, now: Instant, idle: bool) -> bool {
+        if !idle || self.last.is_some_and(|last| now.duration_since(last) > Duration::from_secs(5)) {
+            self.since = None;
+        }
+        self.last = Some(now);
+        idle && now.duration_since(*self.since.get_or_insert(now)) >= Duration::from_secs(60)
+    }
+}
+
+impl Shell {
+    fn idle_for_update(&self, cx: &App) -> bool {
+        self.remember
+            && self.mode == Mode::Live
+            && !self.focused
+            && self.session_guard.as_ref().is_some_and(|s| !s.recovering)
+            && self.preferences.runtime == Preferences::startup().runtime
+            && self.restore_project.is_none()
+            && self.warm_project.is_none()
+            && self.sheet.is_none()
+            && self.lightbox.is_none()
+            && self.setup.is_none()
+            && self.approve.is_none()
+            && self.checkout.is_none()
+            && self.opening.is_none()
+            && !self.sending
+            && !self.creating
+            && self.editing.is_none()
+            && self.composing.is_none()
+            && self.replying.is_none()
+            && self.note_replying.is_none()
+            && self.fork_ask.is_none()
+            && !self.auto_review_open
+            && self.review_ask.read(cx).text().trim().is_empty()
+            && self.note_drafts.is_empty()
+            && self.agent_files.is_empty()
+            && self.message_files.is_empty()
+            && self.fork_tags.is_empty()
+            && self.subtask_editing.is_none()
+            && self.adding_account.is_none()
+            && !self.op_running()
+            && self.pulling.is_empty()
+            && self.check_runs.values().all(|op| op.state.try_lock().is_ok_and(|s| s.exit.is_some()))
+            && self.consoles.iter().all(|c| c.text.try_lock().is_ok_and(|t| t.exit.is_some()))
+            && self.queues.lines().all(|(_, line)| line.items.is_empty())
+            && self
+                .threads
+                .values()
+                .chain(self.project_threads.values())
+                .chain(self.fork_threads.values())
+                .all(|t| !t.busy() && matches!(t.state(), crate::acp::State::Off | crate::acp::State::Failed(_)))
+            && self.live.world.try_lock().is_ok_and(|w| inventory_idle(&w))
+    }
+
+    pub(super) fn sync_updates(&mut self, cx: &mut Context<Self>) {
+        let Some(status) = cx.try_global::<Updater>().map(Updater::status) else { return };
+        if self.update_status != Some(status) {
+            self.update_status = Some(status);
+            cx.notify();
+        }
+        let idle = self.preferences.can_install(status) && self.idle_for_update(cx);
+        if self.idle_update.elapsed(Instant::now(), idle) && self.keep_drafts(cx) && self.idle_for_update(cx) {
+            cx.global::<Updater>().install();
+        }
+    }
+
+    fn set_preferences(&mut self, prefs: Preferences, cx: &mut Context<Self>) {
+        if self.mode == Mode::Live && prefs.save().is_err() {
+            self.sheet = None;
+            self.warn("Could not save settings. Check permissions on the Coop configuration folder.", cx);
+            return;
+        }
+        self.preferences = prefs;
+        cx.notify();
+    }
+
+    pub fn open_sheet(&mut self, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_menu = None;
+        self.auto_review_open = false;
+        if self.sheet.is_none() {
+            self.menu_return = window.focused(cx);
+        }
+        self.update_status = cx.try_global::<Updater>().map(Updater::status);
+        self.sheet = Some(sheet);
+        if let Some(focus) = trap_focus(Trap::Card) {
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn check_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match cx.try_global::<Updater>() {
+            Some(updater) if !updater.status().ready => updater.check(),
+            _ => self.open_sheet(Sheet::About, window, cx),
+        }
+    }
+
+    fn update_now(&mut self, install_clicked: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // Only the explicit restart label authorizes an immediate install, even
+        // if a download finished between drawing the button and clicking it.
+        if !install_clicked {
+            self.check_updates(window, cx);
+        } else if self.keep_drafts(cx) {
+            if let Some(updater) = cx.try_global::<Updater>() {
+                updater.install();
+            }
+        } else {
+            self.sheet = None;
+            self.warn("Could not save drafts. Update postponed.", cx);
+        }
+    }
+
+    pub(super) fn update_link(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let s = self.update_status.filter(|s| s.offered || s.ready)?;
+        Some(
+            action("update-available")
+                .mx(px(10.))
+                .mt(px(8.))
+                .px(px(10.))
+                .h(px(30.))
+                .rounded(px(7.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(7.))
+                .text_color(theme::cyan())
+                .text_size(px(13.))
+                .hover(|d| d.bg(theme::white(0.05)))
+                .child(icon("arrow", 14., theme::cyan()))
+                .child(if s.ready { "Install and restart" } else { "Update available" })
+                .on_click(cx.listener(move |this, _, window, cx| this.update_now(s.ready, window, cx))),
+        )
+    }
+
+    pub(super) fn settings_sheet(&self, sheet: Sheet, cx: &mut Context<Self>) -> Stateful<Div> {
+        let prefs = self.preferences;
+        let about = sheet == Sheet::About;
+        let heading = |s: &str| div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(s.to_string());
+        let hint = |s: &str| div().text_size(px(12.5)).text_color(theme::muted()).child(s.to_string());
+        let row = || div().flex().items_center().justify_between().gap(px(12.));
+        let group = || div().flex().flex_col().gap(px(9.)).border_t_1().border_color(theme::rule()).pt(px(16.));
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .gap(px(18.))
+            .p(px(22.))
+            .w(px(if about { 400. } else { 500. }))
+            .bg(theme::surface())
+            .border_1()
+            .border_color(theme::white(0.13))
+            .rounded(px(14.))
+            .shadow_lg()
+            .child(
+                row()
+                    .child(if about {
+                        img("coop-lockup.svg").w(px(104.)).h(px(28.)).into_any_element()
+                    } else {
+                        heading("Settings").text_size(px(19.)).into_any_element()
+                    })
+                    .child(icon_button("settings-close", "x", "Close").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx)))),
+            );
+        if about {
+            card = card.child(
+                row().child(heading(app_version())).child(
+                    button("release-notes", "Release notes", false)
+                        .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://github.com/AndrewDryga/coop/releases"))),
+                ),
+            );
+        }
+        let mut updates = group();
+        if let Some(s) = self.update_status {
+            let label = if s.ready {
+                "Install and restart"
+            } else if s.offered {
+                "View update"
+            } else {
+                "Check for updates"
+            };
+            updates = updates.child(
+                row()
+                    .child(
+                        div()
+                            .child(heading(if s.ready {
+                                "Update downloaded"
+                            } else if s.offered {
+                                "Update available"
+                            } else {
+                                "Software updates"
+                            }))
+                            .child(hint(&s.checked())),
+                    )
+                    .child(
+                        button("check-now", label, s.ready || s.offered)
+                            .on_click(cx.listener(move |this, _, window, cx| this.update_now(s.ready, window, cx))),
+                    ),
+            );
+            if !about {
+                let toggle = |id: &'static str, label: &'static str, on: bool, enabled: bool| {
+                    action_if(id, enabled)
+                        .flex()
+                        .items_center()
+                        .gap(px(9.))
+                        .when(!enabled, |d| d.opacity(0.48))
+                        .child(
+                            div()
+                                .size(px(16.))
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(theme::white(0.25))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .when(on, |d| d.bg(theme::amber()).child(icon("check", 12., theme::on_accent()))),
+                        )
+                        .child(label)
+                };
+                let allowed = s.checks && s.downloads;
+                updates = updates
+                    .child(toggle("auto-check", "Check at launch and every four hours", s.checks, true).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            cx.global::<Updater>().set_checks(!s.checks);
+                            this.sync_updates(cx);
+                        },
+                    )))
+                    .child(toggle("auto-download", "Download updates and install on quit", s.downloads, s.checks).when(s.checks, |d| {
+                        d.on_click(cx.listener(move |this, _, _, cx| {
+                            cx.global::<Updater>().set_downloads(!s.downloads);
+                            this.sync_updates(cx);
+                        }))
+                    }))
+                    .child(toggle("install-idle", "Install and restart when idle", prefs.install_idle, allowed).when(allowed, |d| {
+                        d.on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_preferences(Preferences { install_idle: !prefs.install_idle, ..prefs }, cx);
+                        }))
+                    }))
+                    .child(hint("Requires a minute in the background with no agents, services or queued work across all projects."));
+            }
+        } else {
+            updates = updates
+                .child(heading("Software updates"))
+                .child(hint("This build has no updater. Get the latest Mac app from Releases."))
+                .when(!about, |d| {
+                    d.child(
+                        row().child(
+                            button("open-releases", "Open Releases", false)
+                                .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://github.com/AndrewDryga/coop/releases"))),
+                        ),
+                    )
+                });
+        }
+        card = card.child(updates);
+        if !about {
+            let mut runtime = segmented();
+            for (i, (value, name)) in
+                [(Runtime::Default, "Default"), (Runtime::Docker, "Docker"), (Runtime::Container, "Apple Container")].into_iter().enumerate()
+            {
+                runtime = runtime.child(
+                    segment(("runtime", i), name, prefs.runtime == value, i == 0)
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_preferences(Preferences { runtime: value, ..prefs }, cx))),
+                );
+            }
+            let mut minutes = segmented();
+            for (i, value) in TIMEOUTS.into_iter().enumerate() {
+                minutes = minutes.child(
+                    segment(("idle-minutes", i), format!("{value} min"), prefs.idle_minutes == value, i == 0)
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_preferences(Preferences { idle_minutes: value, ..prefs }, cx))),
+                );
+            }
+            card = card
+                .child(group().child(heading("Preferred container runtime")).child(row().child(runtime)).child(hint(
+                    if prefs.runtime != Preferences::startup().runtime {
+                        "Quit and reopen co:op to use this runtime."
+                    } else {
+                        "Default follows your Coop configuration. Changes apply next launch."
+                    },
+                )))
+                .child(
+                    group()
+                        .child(heading("Stop idle Super Agent boxes after"))
+                        .child(row().child(minutes))
+                        .child(hint("Active work continues. Task and fork agents keep their own timeout.")),
+                );
+        }
+        div()
+            .id("settings-sheet")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(alpha(theme::bg(), 0.78))
+            .when_some(trap_focus(Trap::Card), |d, focus| d.track_focus(&focus))
+            .child(div().absolute().inset_0().id("settings-backdrop").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx))))
+            .child(div().id("settings-scroll").occlude().max_h(relative(0.92)).overflow_y_scroll().child(card))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_defaults_and_valid_preferences_round_trip() {
+        let prefs = Preferences::default();
+        assert_eq!((prefs.idle_minutes, prefs.runtime.command(), prefs.install_idle), (30, None, false));
+        for bad in ["", "{}", r#"{"runtime":"unknown"}"#, r#"{"idle_minutes":0,"install_idle":true}"#] {
+            assert_eq!(Preferences::parse(bad), prefs);
+        }
+        let chosen = Preferences { runtime: Runtime::Container, idle_minutes: 120, install_idle: true };
+        assert_eq!(Preferences::parse(&serde_json::to_string(&chosen).unwrap()), chosen);
+        assert_eq!(chosen.runtime.command(), Some("container"));
+        assert_eq!(Runtime::Docker.command(), Some("docker"));
+    }
+
+    #[test]
+    fn restart_needs_recent_complete_inventory_across_projects() {
+        let mut w = World { listed: true, boxes_loaded: true, ..World::default() };
+        assert!(!inventory_idle(&w));
+        w.inventory_at = Some(Instant::now() - Duration::from_secs(30));
+        assert!(!inventory_idle(&w));
+        w.inventory_at = Some(Instant::now());
+        assert!(inventory_idle(&w));
+        w.runtime_switched = true;
+        assert!(!inventory_idle(&w));
+        w.runtime_switched = false;
+        w.runtime_down = true;
+        assert!(!inventory_idle(&w));
+        w.runtime_down = false;
+        w.projects.push(Project::default());
+        assert!(!inventory_idle(&w));
+        w.projects[0].loaded = true;
+        w.projects[0].background_loop = Some(false);
+        assert!(!inventory_idle(&w));
+        w.projects[0].live_status = true;
+        assert!(inventory_idle(&w));
+        w.projects[0].background_loop = Some(true);
+        assert!(!inventory_idle(&w));
+        w.projects[0].background_loop = Some(false);
+        w.boxes.push(BoxStat::default());
+        assert!(!inventory_idle(&w));
+    }
+
+    #[test]
+    fn automatic_restart_requires_both_opt_ins_and_a_downloaded_update() {
+        use crate::updater::Status;
+        let ready = Status { checks: true, downloads: true, ready: true, offered: false, last_check: None };
+        let prefs = Preferences { install_idle: true, ..Preferences::default() };
+        assert!(prefs.can_install(ready));
+        assert!(!Preferences::default().can_install(ready));
+        assert!(!prefs.can_install(Status { ready: false, offered: true, ..ready }));
+        assert!(!prefs.can_install(Status { checks: false, ..ready }));
+        assert!(!prefs.can_install(Status { downloads: false, ..ready }));
+    }
+
+    #[test]
+    fn idle_streak_is_reset_by_work_and_sleep() {
+        let mut guard = Idle::default();
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        for i in 0..60 {
+            assert!(!guard.elapsed(at(i), true));
+        }
+        assert!(!guard.elapsed(at(60), false));
+        assert!(!guard.elapsed(at(61), true));
+        assert!(!guard.elapsed(at(500), true));
+        for i in 501..560 {
+            assert!(!guard.elapsed(at(i), true));
+        }
+        assert!(guard.elapsed(at(560), true));
+    }
+}

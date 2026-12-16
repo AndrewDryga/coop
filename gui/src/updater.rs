@@ -1,82 +1,184 @@
-//! Updates for the released app, through the Sparkle framework the release build puts in
-//! `Contents/Frameworks`. Sparkle reads the feed address and the public key that updates must
-//! be signed with from the app's Info.plist, checks once a day, and asks before it installs.
-//! A build without the framework, such as the one `gui/run` makes, has no updater.
-//!
-//! The framework is loaded at launch and called through the Objective-C runtime, so the app
-//! links nothing and a development build needs no copy of it.
-use std::ffi::{CString, c_char, c_void};
+//! Optional, signed Sparkle 2 framework. The scheduler, preferences, feed, signature
+//! verification and interactive installer all belong to Sparkle, including on manual checks.
+use block2::{DynBlock, RcBlock};
+use objc2::{
+    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    rc::{Allocated, Retained},
+    runtime::{AnyClass, AnyObject, NSObject, NSObjectProtocol},
+};
+use std::cell::{Cell, RefCell};
+use std::ffi::CString;
 
-#[link(name = "objc")]
-unsafe extern "C" {
-    fn objc_getClass(name: *const c_char) -> *mut c_void;
-    fn sel_registerName(name: *const c_char) -> *mut c_void;
-    fn objc_msgSend();
+#[derive(Default)]
+struct Reminders {
+    offer: Cell<bool>,
+    install: RefCell<Option<RcBlock<dyn Fn()>>>,
 }
 
-/// Sparkle's standard updater: its scheduled checks, its own windows, and one menu action.
+define_class!(
+    // SAFETY: plain NSObject, used only on the app thread. Selectors and signatures
+    // follow SPUStandardUserDriverDelegate and SPUUpdaterDelegate in Sparkle 2.
+    #[unsafe(super = NSObject)]
+    #[name = "CoopUpdateDelegate"]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Reminders]
+    struct Delegate;
+
+    unsafe impl NSObjectProtocol for Delegate {}
+
+    impl Delegate {
+        #[unsafe(method(supportsGentleScheduledUpdateReminders))]
+        fn gentle(&self) -> bool { true }
+
+        #[unsafe(method(standardUserDriverShouldHandleShowingScheduledUpdate:andInImmediateFocus:))]
+        fn should_show(&self, item: &AnyObject, _focused: bool) -> bool {
+            // Leave urgent alerts to Sparkle. Ordinary updates wait in the sidebar.
+            unsafe { msg_send![item, isCriticalUpdate] }
+        }
+
+        #[unsafe(method(standardUserDriverWillHandleShowingUpdate:forUpdate:state:))]
+        fn show(&self, _handled: bool, _item: &AnyObject, _state: &AnyObject) {
+            self.ivars().offer.set(true);
+        }
+
+        #[unsafe(method(standardUserDriverWillFinishUpdateSession))]
+        fn finish(&self) { self.ivars().offer.set(false); }
+
+        #[unsafe(method(updater:willInstallUpdateOnQuit:immediateInstallationBlock:))]
+        fn ready(&self, _updater: &AnyObject, item: &AnyObject, install: &DynBlock<dyn Fn()>) -> bool {
+            if unsafe { msg_send![item, isCriticalUpdate] } {
+                false
+            } else {
+                // YES holds this update cycle open. Keep an explicit install action
+                // even if idle installation is disabled. Normal quit still installs.
+                *self.ivars().install.borrow_mut() = Some(install.copy());
+                true
+            }
+        }
+
+        #[unsafe(method(updater:didAbortWithError:))]
+        fn abort(&self, _updater: &AnyObject, _error: &AnyObject) {
+            self.ivars().offer.set(false);
+            self.ivars().install.take();
+        }
+    }
+);
+
 pub struct Updater {
-    controller: *mut c_void,
+    controller: Retained<AnyObject>,
+    // The controller keeps only weak references to both delegates.
+    delegate: Retained<Delegate>,
 }
-
 impl gpui::Global for Updater {}
 
-fn sel(name: &str) -> *mut c_void {
-    let name = CString::new(name).unwrap_or_default();
-    // SAFETY: a NUL-terminated name; the runtime copies it.
-    unsafe { sel_registerName(name.as_ptr()) }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Status {
+    pub checks: bool,
+    pub downloads: bool,
+    pub offered: bool,
+    pub ready: bool,
+    pub last_check: Option<u64>,
+}
+
+impl Status {
+    pub fn checked(self) -> String {
+        match self.last_check {
+            Some(t) => format!("Last checked {}", crate::model::fmt_ago(std::time::UNIX_EPOCH + std::time::Duration::from_secs(t))),
+            None => "No update checks yet".into(),
+        }
+    }
 }
 
 impl Updater {
-    /// Loads the framework this app carries and returns its updater class, or nothing when
-    /// the app carries none or it does not load.
-    fn class() -> Option<*mut c_void> {
+    fn class() -> Option<&'static AnyClass> {
         let framework = crate::live::bundle_dir()?.parent()?.join("Frameworks/Sparkle.framework/Sparkle");
         if !framework.is_file() {
             return None;
         }
         let path = CString::new(framework.to_str()?).ok()?;
-        // SAFETY: dlopen of a library inside this app's own signed bundle, by absolute path.
+        // SAFETY: absolute path in our own signed bundle. Keep it loaded for the process lifetime.
         if unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL) }.is_null() {
             eprintln!("coop-gui: the updater did not load from {}", framework.display());
             return None;
         }
-        // SAFETY: a lookup by a constant NUL-terminated name.
-        let class = unsafe { objc_getClass(c"SPUStandardUpdaterController".as_ptr()) };
-        (!class.is_null()).then_some(class)
+        AnyClass::get(c"SPUStandardUpdaterController")
     }
 
-    /// Whether this app carries an updater that loads.
     pub fn available() -> bool {
         Self::class().is_some()
     }
 
-    /// Starts the updater when this app carries Sparkle. Call it on the main thread, once.
     pub fn start() -> Option<Self> {
         let class = Self::class()?;
-        // SAFETY: the class and selectors are Sparkle 2's documented programmatic setup. Each
-        // call casts objc_msgSend to the exact C signature of the method it sends.
+        let delegate = Delegate::alloc(MainThreadMarker::new()?).set_ivars(Reminders::default());
+        // SAFETY: NSObject init and the SPUStandardUpdaterController designated initializer.
         unsafe {
-            let send: extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-            let allocated = send(class, sel("alloc"));
-            let init: extern "C" fn(*mut c_void, *mut c_void, bool, *mut c_void, *mut c_void) -> *mut c_void =
-                std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-            let nil = std::ptr::null_mut();
-            let controller = init(allocated, sel("initWithStartingUpdater:updaterDelegate:userDriverDelegate:"), true, nil, nil);
-            (!controller.is_null()).then_some(Self { controller })
+            let delegate: Retained<Delegate> = msg_send![super(delegate), init];
+            let allocated: Allocated<AnyObject> = msg_send![class, alloc];
+            let controller: Option<Retained<AnyObject>> = msg_send![allocated,
+                initWithStartingUpdater: true, updaterDelegate: &*delegate, userDriverDelegate: &*delegate];
+            let this = Self { controller: controller?, delegate };
+            // Sparkle allows a launch check before the next run loop turn. After
+            // that its own scheduler uses the interval in the app's Info.plist.
+            let updater = this.updater();
+            let enabled: bool = msg_send![&*updater, automaticallyChecksForUpdates];
+            if enabled {
+                let _: () = msg_send![&*updater, checkForUpdatesInBackground];
+            }
+            Some(this)
         }
     }
 
-    /// Checks now and shows Sparkle's window with the answer.
-    pub fn check(&self) {
-        // SAFETY: -checkForUpdates: takes the sender, which may be nil; called on the main thread.
+    fn updater(&self) -> Retained<AnyObject> {
+        // SAFETY: SPUStandardUpdaterController owns a non-null SPUUpdater.
+        unsafe { msg_send![&*self.controller, updater] }
+    }
+
+    pub fn status(&self) -> Status {
+        let updater = self.updater();
+        // SAFETY: SPUUpdater main-thread properties. lastUpdateCheckDate is nullable NSDate.
         unsafe {
-            let send: extern "C" fn(*mut c_void, *mut c_void, *mut c_void) = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-            send(self.controller, sel("checkForUpdates:"), std::ptr::null_mut());
+            let date: Option<Retained<AnyObject>> = msg_send![&*updater, lastUpdateCheckDate];
+            Status {
+                checks: msg_send![&*updater, automaticallyChecksForUpdates],
+                downloads: msg_send![&*updater, automaticallyDownloadsUpdates],
+                offered: self.delegate.ivars().offer.get(),
+                ready: self.delegate.ivars().install.borrow().is_some(),
+                last_check: date.map(|d| {
+                    let seconds: f64 = msg_send![&*d, timeIntervalSince1970];
+                    seconds as u64
+                }),
+            }
+        }
+    }
+
+    pub fn set_checks(&self, enabled: bool) {
+        // SAFETY: SPUUpdater persists these BOOL preferences in the app's defaults.
+        unsafe {
+            let _: () = msg_send![&*self.updater(), setAutomaticallyChecksForUpdates: enabled];
+        }
+    }
+
+    pub fn set_downloads(&self, enabled: bool) {
+        unsafe {
+            let _: () = msg_send![&*self.updater(), setAutomaticallyDownloadsUpdates: enabled];
+        }
+    }
+
+    pub fn check(&self) {
+        // SAFETY: -checkForUpdates: accepts a nil sender and also brings an existing offer forward.
+        unsafe {
+            let _: () = msg_send![&*self.controller, checkForUpdates: Option::<&AnyObject>::None];
+        }
+    }
+
+    pub fn install(&self) {
+        let install = self.delegate.ivars().install.take();
+        if let Some(install) = install {
+            install.call(());
         }
     }
 }
-
 /// The app and its companion CLI are versioned separately. Cargo's version is a placeholder.
 pub fn app_version() -> &'static str {
     use objc2_foundation::{NSBundle, NSString};

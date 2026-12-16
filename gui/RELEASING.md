@@ -79,7 +79,11 @@ beside it. It stops at the first step that fails. An image built by hand has no 
 - `spctl --assess --type execute -vv /Applications/co-op.app` says `accepted` and
   `source=Notarized Developer ID`.
 - `/Applications/co-op.app/Contents/MacOS/coop-gui --check-bundle` lists the coop of this
-  version, the history reader and `updater: Sparkle`.
+  version, the history reader and `updater: Sparkle`. Confirm that **About co:op**
+  and **Help → Copy Debug Info** match the packaged version and build.
+- On a fresh profile, **Settings** enables automatic checks. Downloads and idle
+  restarts start off. Check that a scheduled offer appears in the sidebar and
+  a running agent or service holds an opted-in idle restart.
 - With the previous release installed: **Check for Updates…** offers this version, and Install
   replaces the app and reopens it. Projects, accounts and running loops are as they were.
 

@@ -121,9 +121,10 @@ if [ -n "$sparkle" ]; then
   plutil -replace SUFeedURL -string "${SPARKLE_FEED_URL:-https://github.com/AndrewDryga/coop/releases/latest/download/appcast.xml}" "$app/Contents/Info.plist"
   plutil -replace SUPublicEDKey -string "$SPARKLE_PUBLIC_KEY" "$app/Contents/Info.plist"
   plutil -replace SUEnableAutomaticChecks -bool true "$app/Contents/Info.plist"
-  plutil -replace SUScheduledCheckInterval -integer 86400 "$app/Contents/Info.plist"
-  # An update installs only after a press: agents may be running, and the person decides when.
-  plutil -replace SUAllowsAutomaticUpdates -bool false "$app/Contents/Info.plist"
+  plutil -replace SUScheduledCheckInterval -integer 14400 "$app/Contents/Info.plist"
+  # Allow opt-in downloads. Sparkle installs downloaded updates on normal quit.
+  plutil -replace SUAllowsAutomaticUpdates -bool true "$app/Contents/Info.plist"
+  plutil -replace SUAutomaticallyUpdate -bool false "$app/Contents/Info.plist"
   mkdir -p "$app/Contents/Frameworks"
   cp -R "$sparkle/Sparkle.framework" "$app/Contents/Frameworks/"
   fw="$app/Contents/Frameworks/Sparkle.framework"
@@ -159,6 +160,11 @@ carried="$("$app/Contents/MacOS/coop-gui" --check-bundle)" || {
   echo "$carried" >&2
   exit 1
 }
+case "$carried" in *"app: $short ($BUILD)"*) ;; *)
+  echo "package: the Mac app does not report $short ($BUILD)" >&2
+  exit 1
+  ;;
+esac
 case "$carried" in *"coop version: "*"$VERSION"*) ;; *)
   echo "package: the bundled coop does not report $VERSION:" >&2
   echo "$carried" >&2

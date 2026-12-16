@@ -4,6 +4,9 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **See Mac updates in the sidebar.** Coop checks at launch and every four hours. Settings lets you opt into downloads and restarts when all projects are idle.
+- **Choose a container runtime and Super Agent timeout in Settings.** About and Copy Debug Info show the installed app version and build. Help opens diagnostics, local logs, documentation and the issue tracker.
+
 ## 18.1.0
 
 - **Count scheduled tasks when they become due.** Future tasks stay visible on the board and timeline. They count toward open work starting on their scheduled date.

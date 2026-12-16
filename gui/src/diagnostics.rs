@@ -173,6 +173,16 @@ pub fn command(argv: &[String]) -> &'static str {
 }
 
 impl Shell {
+    pub fn show_logs(&mut self, cx: &mut Context<Self>) {
+        match home() {
+            Ok(dir) => {
+                let recent = dir.join("recent.json");
+                cx.reveal_path(if recent.is_file() { &recent } else { &dir });
+            }
+            Err(_) => self.warn("Could not open the local diagnostics folder.", cx),
+        }
+    }
+
     pub fn show_diagnostics(&mut self, cx: &mut Context<Self>) {
         self.diagnostics_open = true;
         cx.notify();
@@ -194,7 +204,7 @@ pub fn render(shell: &Shell, cx: &mut Context<Shell>) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .child(button("diagnostic-back", "Back to Boxes", false).on_click(cx.listener(|this, _, _, cx| {
+                .child(button("diagnostic-back", if shell.setup.is_some() || shell.page != Page::Boxes { "Back" } else { "Back to Boxes" }, false).on_click(cx.listener(|this, _, _, cx| {
                     this.diagnostics_open = false;
                     cx.notify();
                 })))
