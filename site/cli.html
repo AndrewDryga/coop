@@ -173,6 +173,7 @@
 <li><a href="#coop-doctor-check-that-the-boxs-isolation-works">coop doctor</a></li>
 <li><a href="#coop-approve-review-and-approve-this-projects-requested-access">coop approve</a></li>
 <li><a href="#coop-net-control-network-access-and-see-what-happened">coop net</a></li>
+<li><a href="#coop-net-settings-preview-or-save-project-network-settings">coop net settings</a></li>
 <li><a href="#coop-net-runs-show-recorded-network-runs">coop net runs</a></li>
 <li><a href="#coop-net-inspect-show-a-runs-connections-and-blocked-traffic">coop net inspect</a></li>
 <li><a href="#coop-net-check-check-whether-network-rules-allow-a-connection">coop net check</a></li>
@@ -1883,6 +1884,7 @@ See current access: coop net</code></pre></div></section><section class="doc-sec
 
 ACCESS: control what new runs can reach
   coop net [--json]         show this project&#39;s current access
+  coop net settings --json  view or preview project network settings
   coop approve              review and approve requested access
   coop net check &lt;url&gt;      check access
   coop net forget           withdraw this project&#39;s network approval
@@ -1912,7 +1914,18 @@ HOW TO ADD A NETWORK RULE
 
      coop approve
 
-Command options: coop help net &lt;command&gt;</code></pre></div></section><section class="doc-section reference-section" id="coop-net-runs-show-recorded-network-runs"><h2>coop net runs: show recorded network runs</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop net runs: show recorded network runs code example" tabindex="0"><code>Usage: coop net runs [--all | --all-projects] [--json]
+Command options: coop help net &lt;command&gt;</code></pre></div></section><section class="doc-section reference-section" id="coop-net-settings-preview-or-save-project-network-settings"><h2>coop net settings: preview or save project network settings</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop net settings: preview or save project network settings code example" tabindex="0"><code>Usage: coop net settings --json [&lt;mode&gt; &lt;services&gt;]
+       coop net settings --apply &lt;digest&gt; &lt;mode&gt; &lt;services&gt;
+
+  Choose filtered, open or offline. Set services to on or off. Offline
+  boxes have no network, even with services on. Switching away from
+  filtered removes all egress rules. Turning services off in filtered
+  mode removes only service rules.
+
+  Without a choice, --json shows the current project settings. With a
+  choice, it previews the edit, including removed rules and a digest.
+  --apply saves that exact edit to .agent/project.yaml. Run coop approve
+  to review any pending permissions. Saving settings grants no approval.</code></pre></div></section><section class="doc-section reference-section" id="coop-net-runs-show-recorded-network-runs"><h2>coop net runs: show recorded network runs</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop net runs: show recorded network runs code example" tabindex="0"><code>Usage: coop net runs [--all | --all-projects] [--json]
 
 OPTIONS
   --all           show every run for this project

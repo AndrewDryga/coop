@@ -10523,7 +10523,7 @@ impl Shell {
                     Some((fork, _)) => demo::fork_approval_json(&world, &project, fork),
                     None => demo::approval_json(&world, &project),
                 };
-                crate::approve::Session::simulated(&project, doc)
+                crate::approve::Session::simulated(&project, Some(doc.unwrap_or_else(|| serde_json::json!({"pending": false}))))
             }
             Mode::Live => match self.approval_dir(&project) {
                 Some(dir) => crate::approve::Session::start(&project, &dir),
@@ -10564,6 +10564,9 @@ impl Shell {
             return self.close_approval(cx);
         }
         let Some(session) = self.approve.clone() else { return };
+        if session.take_settings_saved() && self.mode == Mode::Live {
+            self.live.poke.store(true, Ordering::Relaxed);
+        }
         if session.done().is_none() || session.told.swap(true, Ordering::Relaxed) {
             return;
         }

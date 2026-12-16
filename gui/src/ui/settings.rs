@@ -369,40 +369,21 @@ impl Shell {
                     ),
             );
             if !about {
-                let toggle = |id: &'static str, label: &'static str, on: bool, enabled: bool| {
-                    action_if(id, enabled)
-                        .flex()
-                        .items_center()
-                        .gap(px(9.))
-                        .when(!enabled, |d| d.opacity(0.48))
-                        .child(
-                            div()
-                                .size(px(16.))
-                                .rounded(px(4.))
-                                .border_1()
-                                .border_color(theme::white(0.25))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .when(on, |d| d.bg(theme::amber()).child(icon("check", 12., theme::on_accent()))),
-                        )
-                        .child(label)
-                };
                 let allowed = s.checks && s.downloads;
                 updates = updates
-                    .child(toggle("auto-check", "Check at launch and every four hours", s.checks, true).on_click(cx.listener(
+                    .child(checkbox("auto-check", "Check at launch and every four hours", s.checks, true).on_click(cx.listener(
                         move |this, _, _, cx| {
                             cx.global::<Updater>().set_checks(!s.checks);
                             this.sync_updates(cx);
                         },
                     )))
-                    .child(toggle("auto-download", "Download updates and install on quit", s.downloads, s.checks).when(s.checks, |d| {
+                    .child(checkbox("auto-download", "Download updates and install on quit", s.downloads, s.checks).when(s.checks, |d| {
                         d.on_click(cx.listener(move |this, _, _, cx| {
                             cx.global::<Updater>().set_downloads(!s.downloads);
                             this.sync_updates(cx);
                         }))
                     }))
-                    .child(toggle("install-idle", "Install and restart when idle", prefs.install_idle, allowed).when(allowed, |d| {
+                    .child(checkbox("install-idle", "Install and restart when idle", prefs.install_idle, allowed).when(allowed, |d| {
                         d.on_click(cx.listener(move |this, _, _, cx| {
                             this.set_preferences(Preferences { install_idle: !prefs.install_idle, ..prefs }, cx);
                         }))

@@ -85,6 +85,23 @@ To allow a site for a single run, see [access for one run](#access-for-one-run).
 
 ## Network modes
 
+In the desktop app, select the project and open **Network → Network settings**.
+Choose the mode and whether to **Use project services**. The preview lists any
+rules the change removes. **Save settings** updates `.agent/project.yaml`.
+If the panel asks for approval, check the permissions before approving.
+Declining keeps the file edit and leaves the request unapproved.
+
+For a project without extra destinations or services, Filtered works without
+adding rules. If a Compose file lists services this box can skip, clear **Use
+project services**. This sets `box.network` to `false` and removes service rules
+while keeping other filtered rules. Open and Offline remove all filtered rules.
+Offline also prevents the agent from reaching its provider.
+
+The CLI offers the same preview. For example, `coop net settings --json filtered off`
+shows the change and its digest. Save that edit with
+`coop net settings --apply <digest> filtered off`, then use `coop approve` for
+any pending permissions.
+
 Every box uses filtered networking unless you or the project choose another mode, even outside a
 co:op project. `coop init` writes `box.egress: filtered` into new projects and leaves an existing
 project file unchanged. When the mode comes from the default, the run's

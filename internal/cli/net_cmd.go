@@ -54,7 +54,7 @@ const (
 
 // netCommands is the family in the order its help groups them: what a new run
 // may reach, what recorded runs did, and the repair coop normally does itself.
-var netCommands = []string{"check", "forget", "runs", "inspect", "blocked", "watch", "export", "setup", "recover"}
+var netCommands = []string{"settings", "check", "forget", "runs", "inspect", "blocked", "watch", "export", "setup", "recover"}
 
 // cmdNet routes the restricted-networking family. Bare `coop net` is this
 // project's access — what a new run may reach and why — not a listing: `runs`
@@ -68,6 +68,8 @@ func (a *app) cmdNet(args []string) (int, error) {
 	}
 	verb, rest := args[0], args[1:]
 	switch verb {
+	case "settings":
+		return a.cmdNetSettings(rest)
 	case "setup":
 		if err := rejectArgs("net setup", rest); err != nil {
 			return 2, err

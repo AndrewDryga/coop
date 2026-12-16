@@ -768,7 +768,24 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .child(panel_head(
             "What each session reaches",
             // A waiting request, or services with no rules, is not here: the panel under the counters names it.
-            div().min_w_0().text_size(px(12.5)).text_color(if attention { theme::warning() } else { theme::muted() }).clipped(about),
+            div()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_size(px(12.5))
+                        .text_color(if attention { theme::warning() } else { theme::muted() })
+                        .clipped(about),
+                )
+                .when_some(shell.scope.project.clone().filter(|_| !approval_open(shell, w)), |d, project| {
+                    d.child(
+                        button("network-settings", "Network settings", false)
+                            .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&project, cx))),
+                    )
+                }),
         ))
         .child(div().px(px(4.)).pb(px(8.)).child(map))
         .child(legend);
@@ -908,15 +925,55 @@ fn waiting_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
     )
 }
 
-/// Whether a project's waiting request is open beside the page. A fork's request is not in the
-/// project's status, so its review stays open until the person closes it.
+/// Settings are available even when the project has no pending request.
 fn approval_open(shell: &Shell, w: &World) -> bool {
     shell.approval.as_ref().is_some_and(|name| {
         shell.scope.project.as_ref() == Some(name)
             && w.project(name).is_some_and(|p| {
-                shell.approval_fork.is_some() || p.waits_on_network()
+                shell.approval_fork.is_some() || p.waits_on_network() || !shell.approve.as_ref().is_some_and(|s| s.done() == Some(true))
             })
     })
+}
+
+fn network_settings(settings: &crate::approve::Settings, cx: &mut Context<Shell>) -> Div {
+    let services = settings.services;
+    let offline = settings.mode == "offline";
+    let mut modes = segmented().w_full();
+    for (id, label) in [("filtered", "Filtered"), ("open", "Open"), ("offline", "Offline")] {
+        let selected = settings.mode == id;
+        modes = modes.child(segment(id, label, selected, id == "filtered").flex_1().justify_center().when(!selected, |d| {
+            d.on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(session) = &this.approve {
+                    session.preview_settings(id.to_string(), services);
+                }
+                cx.notify();
+            }))
+        }));
+    }
+    let mode = settings.mode.clone();
+    let (hint, color) = match mode.as_str() {
+        "open" => ("The box can reach any address, including private networks.", theme::warning()),
+        "offline" => ("All network access is off, including project services and the agent’s provider.", theme::muted()),
+        _ => ("The box can reach the agent’s provider and approved destinations.", theme::muted()),
+    };
+    div()
+        .mt(px(18.))
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .text_size(px(13.))
+        .text_color(theme::body())
+        .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Outbound access"))
+        .child(modes)
+        .child(div().line_height(px(19.)).text_color(color).child(hint))
+        .child(checkbox("project-services", "Use project services", services && !offline, !offline).when(!offline, |d| {
+            d.on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(session) = &this.approve {
+                    session.preview_settings(mode.clone(), !services);
+                }
+                cx.notify();
+            }))
+        }))
 }
 
 /// One printed row of coop's review, drawn as a line of a diff.
@@ -1009,7 +1066,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
     let policy = project.policy.as_ref().filter(|_| fork.is_none());
     let pending = policy.and_then(|p| p.pending.as_ref());
     let mut review = shell.approve.as_ref().filter(|s| s.project == name).map(|s| s.review()).unwrap_or_default();
-    if let Some((policy, pending)) = policy.zip(pending).filter(|_| review.parts.is_empty()) {
+    if let Some((policy, pending)) = policy.zip(pending).filter(|_| !review.loaded) {
         // coop approve has not printed yet. Draw what coop net already reported in the layout
         // coop approve uses, so the panel does not change shape when the full review arrives.
         use crate::approve::{Part, Row};
@@ -1034,16 +1091,29 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             review.parts.push(Part { title: "Network rules".into(), legend: String::new(), rows });
         }
     }
-    let headline = match &fork {
-        Some(fork) => format!("Fork {fork} needs your approval"),
-        None => pending
+    let preview = review.settings.as_ref().filter(|s| s.changed() && review.working.is_none());
+    let headline = if preview.is_some() {
+        "Review network settings".to_string()
+    } else if let Some(fork) = &fork {
+        format!("Network access · {fork}")
+    } else if review.service_rules {
+        "Services need network rules".into()
+    } else if review.settled || review.working.is_some() || review.done.is_some() {
+        "Network settings".into()
+    } else if review.loaded {
+        "Review project access".into()
+    } else {
+        pending
             .map(|p| p.headline.clone())
             .or_else(|| project.unapproved_words().map(|(headline, _)| headline))
-            .unwrap_or_else(|| "Services need network rules".into()),
+            .unwrap_or_else(|| "Network settings".into())
     };
-    let (label, color) = match (review.done, pending.is_some_and(|p| p.refused)) {
-        (Some(true), _) => ("Approved", theme::success()),
-        (_, true) => ("Cannot start", theme::danger()),
+    let (label, color) = match review.done {
+        Some(true) => ("Approved", theme::success()),
+        _ if preview.is_some() => ("Preview", theme::cyan()),
+        _ if review.settled || review.working.is_some() => ("Project", theme::muted()),
+        _ if !review.loaded && pending.is_some_and(|p| p.refused) => ("Cannot start", theme::danger()),
+        _ if !review.loaded => ("Reading settings", theme::muted()),
         _ => ("Needs approval", theme::warning()),
     };
 
@@ -1054,6 +1124,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         .overflow_y_scroll()
         .px(px(20.))
         .pb(px(20.))
+        .children(review.settings.as_ref().map(|settings| network_settings(settings, cx)))
         .children(review.parts.iter().filter(|p| !p.rows.is_empty()).map(|part| {
             let (plus, minus) = (part.rows.iter().filter(|r| r.mark == '+').count(), part.rows.iter().filter(|r| r.mark == '-').count());
             div()
@@ -1094,9 +1165,38 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             .child(icon(mark, 15., color))
             .child(said(line.trim_start_matches(['✓', '⚠']).trim().to_string(), color))
     }));
-    let foot = match (&review.question, review.done) {
+    let foot = match (preview, &review.question, review.done) {
+        (Some(edit), _, _) => {
+            let digest = edit.digest.clone();
+            foot.child(said("Save the project file, then review any permissions it requests.".into(), theme::body())).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(button("cancel-settings", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.review_approval(cx))))
+                    .child(button("save-settings", "Save settings", true).on_click(cx.listener(
+                        move |this, e: &gpui::ClickEvent, _, cx| {
+                            if e.click_count() == 1
+                                && let Some(session) = &this.approve
+                            {
+                                session.save_settings(&digest);
+                                cx.notify();
+                            }
+                        },
+                    ))),
+            )
+        }
+        (_, None, None) if review.settled => foot.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(icon("check", 15., theme::success()))
+                .child(said("No permissions need approval.".into(), theme::body())),
+        ),
         // No rule coop can add: the person edits the project's file, or turns the services off.
-        (None, None) if !review.by_hand.is_empty() => {
+        (_, None, None) if !review.by_hand.is_empty() => {
             let project = name.clone();
             foot.children(review.by_hand.iter().map(|l| said(l.clone(), theme::body()))).child(
                 div()
@@ -1120,7 +1220,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             )
         }
         // Only a terminal can answer this review: coop's reason, and coop approve in the console.
-        (None, None) if review.needs_terminal.is_some() => {
+        (_, None, None) if review.needs_terminal.is_some() => {
             let project = name.clone();
             foot.children(review.needs_terminal.iter().flat_map(|why| why.lines()).map(|l| said(l.to_string(), theme::body()))).child(
                 div().flex().items_center().gap(px(8.)).child(div().flex_1()).child(
@@ -1134,7 +1234,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         }
         // The review's own question is not repeated: the two buttons are the answer to it. A question
         // after the yes, such as whether to trust a server's host keys, is shown above them.
-        (Some(question), _) => {
+        (_, Some(question), _) => {
             let first = review.answered.is_empty() && !review.asks;
             foot.children((!first).then(|| said(question.clone(), theme::text()))).child(
                 div()
@@ -1156,13 +1256,15 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                     ),
             )
         }
-        (None, Some(true)) => foot.child(div().flex().items_center().gap(px(8.)).child(icon("check", 15., theme::success())).child(said(
-            review.after.last().map(|l| l.trim_start_matches('✓').trim().to_string()).unwrap_or_else(|| "Approved".into()),
-            theme::success(),
-        ))),
+        (_, None, Some(true)) => {
+            foot.child(div().flex().items_center().gap(px(8.)).child(icon("check", 15., theme::success())).child(said(
+                review.after.last().map(|l| l.trim_start_matches('✓').trim().to_string()).unwrap_or_else(|| "Approved".into()),
+                theme::success(),
+            )))
+        }
         // All of coop's output, in a box that scrolls past six lines. Its id names the request, so
         // another refused request opens at its top.
-        (None, Some(false)) => foot
+        (_, None, Some(false)) => foot
             .child(
                 div()
                     .id(SharedString::from(format!("approval-refused-{name}-{headline}")))
@@ -1212,7 +1314,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                             .on_click(cx.listener(|this, _, _, cx| this.review_approval(cx))),
                     ),
             ),
-        (None, None) => foot
+        (_, None, None) => foot
             .child(said(
                 match review.working {
                     Some(working) => working.into(),

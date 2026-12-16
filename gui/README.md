@@ -333,6 +333,17 @@ is available. The ≥ sign marks a lower bound.
 
 ## The policy on the network map
 
+Select a project and open **Network → Network settings**. The same controls appear
+when you review an access request. Choose **Filtered**, **Open** or **Offline**.
+Turn off **Use project services** if the box doesn't need the project's Compose
+services. Offline boxes can't reach services or the agent's provider.
+
+Review the changes before choosing **Save settings**. This updates
+`.agent/project.yaml` in the selected checkout. Filtered mode keeps unrelated
+rules when you turn off services. Open and Offline remove all filtered rules.
+If any permissions need approval, review them separately in the same panel.
+Declining those permissions leaves the saved project file in place.
+
 The map shows what the policy allows as well as what was used. A host a box reached is filled.
 A host the policy allows and nothing has used is outlined and says "Allowed, not used". With a
 project selected and no box running, the map is that project's whole allowlist: what its next run

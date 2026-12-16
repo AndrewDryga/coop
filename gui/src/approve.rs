@@ -27,6 +27,9 @@ use serde_json::Value;
 
 use crate::live;
 
+mod settings;
+pub use settings::Settings;
+
 pub struct Session {
     pub project: String,
     /// The project's folder; empty for the simulated data, which runs no command.
@@ -40,6 +43,9 @@ pub struct Session {
 
 #[derive(Default)]
 struct State {
+    settings: Option<Settings>,
+    settings_saved: bool,
+    editing: Option<&'static str>,
     /// `coop approve --json`, once it has printed.
     doc: Option<Value>,
     /// Why it printed no review.
@@ -95,6 +101,10 @@ pub struct Part {
 /// What the panel draws.
 #[derive(Default)]
 pub struct Review {
+    pub settings: Option<Settings>,
+    pub settled: bool,
+    pub loaded: bool,
+    pub service_rules: bool,
     pub parts: Vec<Part>,
     /// Questions already answered, with the answer.
     pub answered: Vec<(String, bool)>,
@@ -146,12 +156,23 @@ impl Session {
         let shared = session.clone();
         std::thread::spawn(move || {
             let read = shared.read_review();
+            let settings = shared.read_settings();
             let mut state = shared.lock();
+            match settings {
+                Ok(settings) => state.settings = Some(settings),
+                Err(why) if read.as_ref().is_ok_and(|doc| !pending(doc) && !doc["service_rules"].is_object()) => {
+                    state.failed = Some(why);
+                    state.done = Some(false);
+                }
+                Err(_) => {} // An older CLI can still answer the original approval.
+            }
             match read {
                 Ok(doc) => state.doc = Some(doc),
                 Err(why) => {
                     state.failed = Some(why);
-                    state.done = Some(false);
+                    if state.settings.is_none() {
+                        state.done = Some(false);
+                    }
                 }
             }
         });
@@ -169,7 +190,7 @@ impl Session {
             project: project.to_string(),
             dir: String::new(),
             program: PathBuf::new(),
-            state: Mutex::new(State { doc, simulated_keys: keys, ..Default::default() }),
+            state: Mutex::new(State { settings: doc.as_ref().map(Settings::simulated), doc, simulated_keys: keys, ..Default::default() }),
             told: AtomicBool::new(false),
         })
     }
@@ -183,7 +204,13 @@ impl Session {
     pub fn answer(self: &Arc<Session>, yes: bool) {
         let read = {
             let mut state = self.lock();
-            if state.done.is_some() || state.saving {
+            if !state.doc.as_ref().is_some_and(pending)
+                || state.done.is_some()
+                || state.saving
+                || state.editing.is_some()
+                || state.failed.is_some()
+                || state.settings.as_ref().is_some_and(Settings::changed)
+            {
                 return;
             }
             if state.said_yes {
@@ -226,8 +253,10 @@ impl Session {
                             }
                         },
                         Ok((false, stdout, stderr)) => {
-                            state.after = vec![crate::model::command_failure(stdout.as_bytes(), stderr.as_bytes())
-                                .unwrap_or_else(|| "coop could not read the host keys.".into())];
+                            state.after = vec![
+                                crate::model::command_failure(stdout.as_bytes(), stderr.as_bytes())
+                                    .unwrap_or_else(|| "coop could not read the host keys.".into()),
+                            ];
                             state.done = Some(false);
                         }
                         Err(err) => {
@@ -266,7 +295,7 @@ impl Session {
             // read while the panel still shows the save, so the buttons of the review just saved
             // never come back in between.
             let next = match &out {
-                Ok((true, _, _)) => shared.read_review().ok().filter(pending),
+                Ok((true, _, _)) => shared.read_review().ok().filter(|doc| pending(doc) || doc["service_rules"].is_object()),
                 _ => None,
             };
             let lines = |text: &str| {
@@ -278,6 +307,7 @@ impl Session {
             // A line for each part the yes saved, a ✓ or a ⚠ for hosts it left out. A blank line then
             // comes before what coop says about the next review.
             let saved = |text: &str| lines(text.trim_start_matches('\n').split("\n\n").next().unwrap_or(""));
+            let settings = next.as_ref().and_then(|_| shared.read_settings().ok());
             let mut state = shared.lock();
             state.saving = false;
             match out {
@@ -294,6 +324,7 @@ impl Session {
                             }
                             state.earlier.extend(done);
                             state.doc = Some(doc);
+                            state.settings = settings;
                             state.said_yes = false;
                             state.ssh.clear();
                             state.keys = None;
@@ -317,6 +348,10 @@ impl Session {
         self.lock().doc.clone()
     }
 
+    pub fn take_settings_saved(&self) -> bool {
+        std::mem::take(&mut self.lock().settings_saved)
+    }
+
     pub fn done(&self) -> Option<bool> {
         self.lock().done
     }
@@ -325,11 +360,25 @@ impl Session {
         let state = self.lock();
         let mut review =
             Review { done: state.done, after: state.after.clone(), earlier: state.earlier.clone(), yes: "Approve", ..Default::default() };
+        review.loaded = state.doc.is_some() || state.failed.is_some();
+        if !state.said_yes && !state.saving && state.done.is_none() {
+            review.settings = state.settings.clone();
+        }
+        if let Some(working) = state.editing {
+            review.working = Some(working);
+            return review;
+        }
+        if let Some(edit) = review.settings.as_ref().filter(|e| e.changed()) {
+            review.parts.push(edit.changes());
+            return review;
+        }
         if let Some(why) = &state.failed {
+            review.done = Some(false);
             review.after = vec![why.clone()];
             return review;
         }
         let Some(doc) = &state.doc else { return review };
+        review.service_rules = doc["service_rules"].is_object();
         review.parts = parts(doc);
         let terminal = doc.get("needs_terminal").and_then(Value::as_str).unwrap_or("").trim().to_string();
         if !pending(doc) {
@@ -343,12 +392,15 @@ impl Session {
                     } else if !paste.is_empty() {
                         review.by_hand.push(format!("Add these rules to {PROJECT_FILE} yourself."));
                     }
-                    review.by_hand.extend(offer.get("turn_off").and_then(Value::as_str).map(str::to_string));
+                    if review.settings.is_some() && !paste.is_empty() {
+                        review.by_hand.push("If you don’t need these services, turn off Use project services above.".into());
+                    } else {
+                        review.by_hand.extend(offer.get("turn_off").and_then(Value::as_str).map(str::to_string));
+                    }
                 }
                 Some(_) => {}
                 None => {
-                    review.after = vec!["Nothing waits for approval any more.".into()];
-                    review.done = Some(false);
+                    review.settled = true;
                 }
             }
             return review;
@@ -643,7 +695,7 @@ fn parts(doc: &Value) -> Vec<Part> {
         let said = |m: &str| match m {
             "filtered" => "Filtered: only approved network traffic is allowed.".to_string(),
             "open" => "Open: the box may reach any address.".to_string(),
-            "none" => "None: the box has no network.".to_string(),
+            "none" | "offline" => "Offline: the box has no network.".to_string(),
             other => other.to_string(),
         };
         let mut rows = Vec::new();
@@ -826,7 +878,7 @@ pub fn probe(dir: &str, answer: &str) -> i32 {
         }
         false
     };
-    if !wait(&|r| r.question.is_some() || r.needs_terminal.is_some() || r.done.is_some()) {
+    if !wait(&|r| r.loaded) {
         println!("no review within 30 s");
         return 1;
     }
@@ -840,6 +892,12 @@ pub fn probe(dir: &str, answer: &str) -> i32 {
         println!("answered: {:?}", r.answered);
         println!("question: {:?}", r.question);
         println!("needs terminal: {:?}", r.needs_terminal);
+        if r.settled {
+            println!("No permissions need approval.");
+        }
+        for line in &r.by_hand {
+            println!("{line}");
+        }
         println!("after: {:?}", r.after);
         println!("done: {:?}", r.done);
     };
@@ -857,7 +915,7 @@ pub fn probe(dir: &str, answer: &str) -> i32 {
             None => answer,
         };
         session.answer(answer == "y");
-        wait(&|r| r.done.is_some() || r.question.as_ref().is_some_and(|q| *q != asked));
+        wait(&|r| r.done.is_some() || r.settled || !r.by_hand.is_empty() || r.question.as_ref().is_some_and(|q| *q != asked));
         println!("---");
         show(&session.review());
     }
@@ -898,15 +956,19 @@ mod tests {
         let review = Session::simulated("p", Some(offer(json!([]), false))).review();
         assert!(review.question.is_none() && review.needs_terminal.is_none() && review.done.is_none());
         assert_eq!(review.by_hand.len(), 2);
-        assert!(review.by_hand[1].contains("box.network: false"));
+        assert!(review.by_hand[1].contains("Use project services"));
         let review = Session::simulated("p", Some(json!({"version": 2, "project": "/p", "pending": false}))).review();
-        assert_eq!((review.done, review.after.as_slice()), (Some(false), ["Nothing waits for approval any more.".to_string()].as_slice()));
+        assert!(review.settled && review.question.is_none() && review.done.is_none());
+        assert!(review.settings.is_some(), "a clean project can change its settings");
     }
 
     /// A fake coop that saves an access review, then offers the service rules, and is slow to read
     /// the second review: the window the panel's buttons must stay away in.
     fn fake_coop(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
-        fake_coop_saying(name, r"✓ Approved for new runs and running editor sessions\n✓ MCP servers approved\n\n⚠ Services need network rules\n")
+        fake_coop_saying(
+            name,
+            r"✓ Approved for new runs and running editor sessions\n✓ MCP servers approved\n\n⚠ Services need network rules\n",
+        )
     }
 
     /// The same, where the save prints `said` (printf's format) on stderr.
@@ -941,6 +1003,41 @@ esac
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         panic!("the panel never got there");
+    }
+
+    #[test]
+    fn saving_settings_requires_a_separate_approval_of_the_fresh_review() {
+        let (dir, program) = fake_coop("network-edit");
+        let script = r#"#!/bin/sh
+case "$*" in
+  "net settings --json") echo '{"mode":"filtered","services":true,"from_mode":"filtered","from_services":true}' ;;
+  "net settings --json open off") echo '{"mode":"open","services":false,"from_mode":"filtered","from_services":true,"digest":"edit","removed":[{"to":{"service":"db"},"ports":[5432]}]}' ;;
+  "net settings --apply edit open off") touch edited; echo '{"mode":"open","services":false,"from_mode":"filtered","from_services":true}' ;;
+  "approve --json")
+    if [ -f edited ] && [ ! -f approved ]; then echo '{"pending":true,"digest":"permission","approve":{"mode":"open","rules":[]}}'
+    else echo '{"pending":false}'; fi ;;
+  "approve --digest permission --yes") touch approved ;;
+  *) touch unexpected; exit 2 ;;
+esac
+"#;
+        std::fs::write(&program, script).unwrap();
+        let session = Session::start_with("p", dir.to_str().unwrap(), program);
+        wait_for(&session, |r| r.settled);
+        session.preview_settings("open".into(), false);
+        let preview = wait_for(&session, |r| r.settings.as_ref().is_some_and(Settings::changed) && r.working.is_none());
+        assert!(preview.question.is_none());
+        assert!(preview.parts[0].rows.iter().any(|r| r.mark == '-' && r.text == "service db:5432"));
+        session.answer(true);
+        session.save_settings("different");
+        assert!(!dir.join("edited").exists());
+        session.save_settings("edit");
+        let review = wait_for(&session, |r| r.question.is_some());
+        assert!(dir.join("edited").exists() && !dir.join("approved").exists());
+        assert!(review.parts[0].rows.iter().any(|r| r.text.contains("Open")));
+        session.answer(true);
+        wait_for(&session, |r| r.done == Some(true));
+        assert!(dir.join("approved").exists() && !dir.join("unexpected").exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

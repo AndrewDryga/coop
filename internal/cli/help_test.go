@@ -498,7 +498,7 @@ var wantManualOrder = []string{
 	"fork", "fork acp", "fork ls", "fork review", "fork rework", "fork merge", "fork rm",
 	"fork stop", "fork logs", "fork path", "fork open",
 	"up", "down", "uses",
-	"doctor", "approve", "net", "net runs", "net inspect", "net check", "net blocked",
+	"doctor", "approve", "net", "net settings", "net runs", "net inspect", "net check", "net blocked",
 	"net watch", "net export", "net forget", "net setup", "net recover",
 	"secrets", "secrets find", "secrets ls", "secrets add", "secrets rm", "sign",
 	"init", "build", "update", "setup", "setup apparmor", "version",

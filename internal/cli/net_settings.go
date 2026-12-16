@@ -1,0 +1,50 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/scaffold"
+)
+
+// Editing a request is separate from approving it. In particular, never
+// answer a new approval (which may also include secrets, SSH or MCP) here.
+func (a *app) cmdNetSettings(args []string) (int, error) {
+	var mode egress.Mode
+	var services bool
+	var digest string
+	switch {
+	case len(args) == 4 && args[0] == "--apply" && validApproveDigest(args[1]):
+		digest, args = args[1], args[2:]
+	case (len(args) == 1 || len(args) == 3) && args[0] == "--json":
+		args = args[1:]
+	default:
+		return 2, fmt.Errorf("use coop net settings --json [<mode> <on|off>] or coop net settings --apply <digest> <mode> <on|off>")
+	}
+	if len(args) > 0 {
+		m, err := egress.ParseWord(args[0])
+		if err != nil {
+			return 2, err
+		}
+		if args[1] != "on" && args[1] != "off" {
+			return 2, fmt.Errorf("choose on or off for project services")
+		}
+		mode, services = m, args[1] == "on"
+	}
+	repo, err := netApprovalProject(a.cfg.RepoOverride)
+	if err != nil {
+		return 1, err
+	}
+	inherited := func() (egress.Mode, error) {
+		access, err := box.ProjectNetworkAccess(context.Background(), a.cfg, repo)
+		return access.RequestedMode, err
+	}
+	plan, err := scaffold.ProjectNetworkSettings(repo, inherited, mode, services, digest)
+	if err != nil {
+		return 1, err
+	}
+	return 0, netWriteJSON(os.Stdout, plan)
+}

@@ -2078,6 +2078,7 @@ Usage: coop net [<command>]
 
 ACCESS: control what new runs can reach
   coop net [--json]         show this project's current access
+  coop net settings --json  view or preview project network settings
   coop approve              review and approve requested access
   coop net check <url>      check access
   coop net forget           withdraw this project's network approval
@@ -2108,6 +2109,23 @@ HOW TO ADD A NETWORK RULE
      coop approve
 
 Command options: coop help net <command>
+
+==============================================================================
+
+coop net settings: preview or save project network settings
+
+Usage: coop net settings --json [<mode> <services>]
+       coop net settings --apply <digest> <mode> <services>
+
+  Choose filtered, open or offline. Set services to on or off. Offline
+  boxes have no network, even with services on. Switching away from
+  filtered removes all egress rules. Turning services off in filtered
+  mode removes only service rules.
+
+  Without a choice, --json shows the current project settings. With a
+  choice, it previews the edit, including removed rules and a digest.
+  --apply saves that exact edit to .agent/project.yaml. Run coop approve
+  to review any pending permissions. Saving settings grants no approval.
 
 ==============================================================================
 

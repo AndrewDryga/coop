@@ -2,9 +2,9 @@
 name: desktop-approvals-are-native
 description: the desktop app answers every approval in its own panel from coop's JSON review and digest, never by running coop in its console for a person to type y
 scope: architecture
-sources: [gui/src/approve.rs, gui/src/start.rs, gui/src/views/network.rs, gui/src/ui.rs, internal/cli/net_approve_json.go, internal/cli/net_approve.go, internal/cli/up_review_json.go]
+sources: [internal/cli/net_settings.go, gui/src/approve/settings.rs, gui/src/approve.rs, gui/src/start.rs, gui/src/views/network.rs, gui/src/ui.rs, internal/cli/net_approve_json.go, internal/cli/net_approve.go, internal/cli/up_review_json.go]
 check: make desktop-test
-updated: 2026-12-14
+updated: 2026-12-16
 ---
 
 # Answer approvals in the desktop app's own panel, not in a terminal
@@ -32,7 +32,12 @@ Keep coop's words for the question, and show only what a yes saves plus what the
 by hand. A save that leaves another review waiting shows that review next in the same panel. Check
 in the self-test (`--selftest`) that the button opens the panel and a yes settles the request.
 
+Keep a project settings save separate from a permission decision. Preview the
+file changes and removed rules before saving. If the new file requests access,
+read and show the new approval and wait for an explicit answer.
+
 ## Changelog
+- 2026-12-16 — Checked Network, Needs you and fork review entry points. They share the native panel.
 - 2026-12-14 — written with the service rules offer: `coop approve --json` carries `service_rules`
   with a digest, `--digest … --yes` adds and approves them, and the app's Add rules opens the panel
   (2026-12-14-add-a-project-s-missing-service-rules-from-the-d). Swept `gui/src` for console and

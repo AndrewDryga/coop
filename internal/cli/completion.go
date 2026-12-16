@@ -360,6 +360,17 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 			return a.netRunIDs()
 		}
 		switch prev[1] {
+		case "settings":
+			if len(prev) == 2 {
+				return []string{"--json", "--apply"}
+			}
+			if prev[2] == "--apply" && len(prev) < 4 {
+				return nil
+			}
+			if prev[len(prev)-1] == "--json" || len(prev) == 4 && prev[2] == "--apply" {
+				return []string{"filtered", "open", "offline"}
+			}
+			return []string{"on", "off"}
 		case "runs":
 			return []string{"--all", "--all-projects", "--json"}
 		case "inspect", "watch":

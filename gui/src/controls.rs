@@ -240,6 +240,26 @@ pub fn busy_button(id: impl Into<ElementId>, doing: &'static str) -> Stateful<Di
         .child(doing)
 }
 
+pub fn checkbox(id: &'static str, label: &'static str, on: bool, enabled: bool) -> Stateful<Div> {
+    action_if(id, enabled)
+        .flex()
+        .items_center()
+        .gap(px(9.))
+        .when(!enabled, |d| d.opacity(0.48))
+        .child(
+            div()
+                .size(px(16.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(theme::white(0.25))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(on, |d| d.bg(theme::amber()).child(icon("check", 12., theme::on_accent()))),
+        )
+        .child(label)
+}
+
 /// A filter or option that is on or off: its word, a count when it has one, and its color when on.
 pub fn toggle_chip(
     id: impl Into<gpui::ElementId>,

@@ -269,7 +269,7 @@ var manualOrder = append(append([]string{"run", "shell"}, agents.Names()...),
 	"fork", "fork acp", "fork ls", "fork review", "fork rework", "fork merge", "fork rm",
 	"fork stop", "fork logs", "fork path", "fork open",
 	"up", "down", "uses",
-	"doctor", "approve", "net", "net runs", "net inspect", "net check", "net blocked",
+	"doctor", "approve", "net", "net settings", "net runs", "net inspect", "net check", "net blocked",
 	"net watch", "net export", "net forget", "net setup", "net recover",
 	"secrets", "secrets find", "secrets ls", "secrets add", "secrets rm", "sign",
 	"init", "build", "update", "setup", "setup apparmor", "version",
@@ -2455,6 +2455,7 @@ Usage: coop net [<command>]
 
 ACCESS: control what new runs can reach
   coop net [--json]         show this project's current access
+  coop net settings --json  view or preview project network settings
   coop approve              review and approve requested access
   coop net check <url>      check access
   coop net forget           withdraw this project's network approval
@@ -2660,6 +2661,21 @@ OPTIONS
 
 EXAMPLES
   coop net export e644f07a > network-record.json`,
+
+	"net settings": `coop net settings: preview or save project network settings
+
+Usage: coop net settings --json [<mode> <services>]
+       coop net settings --apply <digest> <mode> <services>
+
+  Choose filtered, open or offline. Set services to on or off. Offline
+  boxes have no network, even with services on. Switching away from
+  filtered removes all egress rules. Turning services off in filtered
+  mode removes only service rules.
+
+  Without a choice, --json shows the current project settings. With a
+  choice, it previews the edit, including removed rules and a digest.
+  --apply saves that exact edit to .agent/project.yaml. Run coop approve
+  to review any pending permissions. Saving settings grants no approval.`,
 
 	"net forget": `coop net forget: withdraw this project's network approval
 
