@@ -3,7 +3,7 @@ name: fork-review-scratch-two-copies
 description: forkctl and sessionsvc each keep their own review-scratch clone on purpose — the same 18-line scaffold under opposite anchoring contracts; do not unify them
 subsystem: fork
 sources: [internal/forkctl/review.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go]
-updated: 2026-11-06
+updated: 2026-12-15
 ---
 
 Two packages build a disposable rebased clone for a review gate, and they read like copy-paste:
@@ -26,12 +26,13 @@ commits ids that exist only in the scratch, so the dossier lists `base..tip` ins
 | base | the parent's CURRENT HEAD, read inside the scratch | the CAPTURED `intent.ParentHead`, cloned/fetched by SHA through the trusted source view |
 | source | the fork branch by NAME, whatever it points at now | `intent.SourceHead` by SHA |
 | verification | base is non-empty | parent head+tree, source head+tree, and `CreationBase` ancestry must all match the intent or it refuses |
-| replay | `rebase base name` | `rebase --onto base creationBase name` — exactly the commits captured at session creation |
+| replay | `rebase base name` | `rebase --reapply-cherry-picks --onto base upstream name` |
 
-The last row is load-bearing, and the code says why (the comment above that `rebase --onto`):
-inferring the upstream from the current parent would replay rewritten parent history after a
-force-push. One shared `prepare*` would have to pick one of these two contracts and silently impose
-it on the other caller.
+Session review uses the captured parent as upstream when it contains the creation base. A task
+may already have rebased onto updated main. Replaying shared commits can then cause conflicts
+in files the task never touched. Patch equivalence alone cannot exclude a change that the parent
+later reverted. If a force-push removed the creation base, keep it as the lower bound to exclude
+discarded history through admission.
 
 **Why not one shared home.** A `forkspace.ReviewScratch` IS feasible, and nobody should have to
 re-derive that: forkspace is the leaf both consumers already import, and it holds every primitive
@@ -61,6 +62,7 @@ HEAD, or a fork preview that verifies a captured intent. Then one type would car
 this note is obsolete. See [[fork-lifecycle-state-file]] for the fork state this machinery reviews.
 
 ## Changelog
+- 2026-12-15 — documented session replay after a task refreshes its base and after a parent rewrite.
 - 2026-11-06 — forkctl's candidate gained `tip` (the fork's own tip before the preview rebase), so a
   gated review lists the fork's real commits; the "genuinely identical" paragraph says so. Verified
   against internal/forkctl/review.go.

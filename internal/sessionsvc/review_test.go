@@ -289,9 +289,79 @@ func TestSessionServiceRunReviewUsesConfiguredRemoteParent(t *testing.T) {
 	}
 }
 
+// An old task updated onto main could not publish. Replaying the already
+// integrated release bumps conflicted on a file the task never changed.
+func TestSessionReviewSkipsIntegratedHistoryAfterTaskRebase(t *testing.T) {
+	for _, moves := range []bool{false, true} {
+		t.Run(fmt.Sprintf("parent-moved-%t", moves), func(t *testing.T) {
+			checkRebasedTask(t, moves)
+		})
+	}
+}
+
+func checkRebasedTask(t *testing.T, moves bool) {
+	t.Helper()
+	repo, git := gitrepo.New(t)
+	bump := func(version string) {
+		t.Helper()
+		sessionWorkspaceWrite(t, filepath.Join(repo, "version.txt"), version+"\n")
+		git("add", "version.txt")
+		git("commit", "-qm", "release "+version)
+	}
+	bump("one")
+	gates := 0
+	service := newReviewTestService(t, repo, 1<<20, ReviewGateFunc(func(_ context.Context, req ReviewGateRequest) (ReviewGateResult, error) {
+		gates++
+		files := map[string]string{"version.txt": "three", "alert.txt": "task"}
+		if moves {
+			files["other.txt"] = "current"
+		}
+		for file, want := range files {
+			got, err := os.ReadFile(filepath.Join(req.Candidate, file))
+			if err != nil || strings.TrimSpace(string(got)) != want {
+				t.Errorf("reviewed %s = %q, %v, want %q", file, got, err, want)
+			}
+		}
+		return ReviewGateResult{Configured: true, Passed: true}, nil
+	}))
+	defer service.Stop()
+	sess := createReviewSession(t, service, "integrated-parent")
+	bump("two")
+	bump("three")
+	sessionWorkspaceGit(t, sess.Workspace, "fetch", "-q", "--no-tags", repo, "HEAD")
+	sessionWorkspaceGit(t, sess.Workspace, "rebase", "FETCH_HEAD")
+	sessionWorkspaceWrite(t, filepath.Join(sess.Workspace, "alert.txt"), "task\n")
+	sessionWorkspaceGit(t, sess.Workspace, "add", "alert.txt")
+	sessionWorkspaceGit(t, sess.Workspace, "commit", "-qm", "task change")
+	sourceBefore := reviewSourceSnapshot(sess.Workspace)
+	if moves {
+		// A matching patch that was later reverted must not hide the task.
+		sessionWorkspaceWrite(t, filepath.Join(repo, "alert.txt"), "task\n")
+		git("add", "alert.txt")
+		git("commit", "-qm", "independent change")
+		git("revert", "--no-edit", "HEAD")
+		sessionWorkspaceWrite(t, filepath.Join(repo, "other.txt"), "current\n")
+		git("add", "other.txt")
+		git("commit", "-qm", "unrelated deployment")
+	}
+	parent := gitOut(repo, "rev-parse", "HEAD")
+	dossier, err := service.RunReview(t.Context(), "review-integrated-parent", RunReviewRequest{SessionID: sess.ID, ExpectedRevision: sess.Revision})
+	if err != nil || dossier.Rebase != ReviewRebaseClean || !dossier.Publishable || gates != 1 {
+		t.Fatalf("rebase = %q, publishable = %v, gates = %d, err = %v", dossier.Rebase, dossier.Publishable, gates, err)
+	}
+	if dossier.CreationBase != sess.BaseCommit || dossier.ParentHead != parent || reviewSourceSnapshot(sess.Workspace) != sourceBefore {
+		t.Fatal("review changed the admission base, parent or task source")
+	}
+	if bytes.Count(dossier.Patch, []byte("diff --git ")) != 1 || !bytes.Contains(dossier.Patch, []byte("a/alert.txt b/alert.txt")) {
+		t.Fatalf("want only the task's change, got %q", dossier.Patch)
+	}
+}
+
 func TestSessionServiceRunReviewUsesCapturedBaseAfterParentHistoryRewrite(t *testing.T) {
 	repo, git := gitrepo.New(t)
-	git("commit", "-q", "--allow-empty", "-m", "original base")
+	sessionWorkspaceWrite(t, filepath.Join(repo, "old.txt"), "discarded\n")
+	git("add", "old.txt")
+	git("commit", "-qm", "original base")
 	service := newReviewTestService(t, repo, 1<<20, ReviewGateFunc(func(_ context.Context, _ ReviewGateRequest) (ReviewGateResult, error) {
 		return ReviewGateResult{Configured: true, Passed: true}, nil
 	}))
@@ -306,6 +376,7 @@ func TestSessionServiceRunReviewUsesCapturedBaseAfterParentHistoryRewrite(t *tes
 	// Model a rebased/force-pushed parent with no shared first-parent history. The review must replay
 	// only the task-local commits after the session's captured creation base.
 	git("checkout", "-q", "--orphan", "rewritten")
+	git("rm", "-qf", "old.txt")
 	git("commit", "-q", "--allow-empty", "-m", "rewritten parent")
 
 	dossier, err := service.RunReview(
@@ -319,7 +390,7 @@ func TestSessionServiceRunReviewUsesCapturedBaseAfterParentHistoryRewrite(t *tes
 	if !dossier.Publishable || dossier.Rebase != ReviewRebaseClean {
 		t.Fatalf("rewritten-parent review = %+v", dossier)
 	}
-	if !bytes.Contains(dossier.Patch, []byte("change.txt")) {
+	if !bytes.Contains(dossier.Patch, []byte("change.txt")) || bytes.Contains(dossier.Patch, []byte("old.txt")) {
 		t.Fatalf("candidate patch = %q", dossier.Patch)
 	}
 }

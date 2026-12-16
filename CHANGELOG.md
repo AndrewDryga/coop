@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Session review skips commits already on the updated default branch so a rebased task can publish without conflicts in unrelated files.
+
 ## 18.0.0
 
 - **Review local changes before merging.** Select files to inspect, commit or discard in Review. Undo discard can recover the contents and staging for seven days, including after restarting the app.

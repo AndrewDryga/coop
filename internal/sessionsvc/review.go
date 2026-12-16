@@ -856,9 +856,21 @@ func (s *Service) prepareForkReviewCandidateFromIntent(ctx context.Context, oper
 	if err := forkspace.GitRefCommand(ctx, c.dir, "update-ref", "refs/heads/"+c.name, sourceHead).Run(); err != nil {
 		return c, fmt.Errorf("create captured review branch: %w", err)
 	}
-	// Replay exactly the task-local commits captured at session creation. Inferring the upstream
-	// from the current parent would also replay rewritten parent history after a force-push/rebase.
-	if _, _, err := runSessionCompanionGitContext(ctx, c.dir, sessionWorkspaceGitOutputLimit, "-c", "user.useConfigOnly=true", "rebase", "--onto", c.base, creationBase, c.name); err != nil {
+	// The task may already have rebased onto a refreshed default branch.
+	// On forward history exclude all commits already in the trusted parent.
+	// When the parent no longer contains the creation base, keep that
+	// lower bound so commits through admission cannot be replayed.
+	upstream := creationBase
+	forward, err := sessionReviewIsAncestor(c.dir, creationBase, c.base)
+	if err != nil {
+		return c, fmt.Errorf("verify captured parent ancestry: %w", err)
+	}
+	if forward {
+		upstream = c.base
+	}
+	// A patch-equivalent commit in the parent may since have been reverted.
+	if _, _, err := runSessionCompanionGitContext(ctx, c.dir, sessionWorkspaceGitOutputLimit,
+		"-c", "user.useConfigOnly=true", "rebase", "--reapply-cherry-picks", "--onto", c.base, upstream, c.name); err != nil {
 		unmerged, _, inspectErr := runSessionCompanionGitContext(ctx, c.dir, 4096, "ls-files", "--unmerged", "-z")
 		_, _, abortErr := runSessionCompanionGitContext(ctx, c.dir, sessionWorkspaceGitOutputLimit, "rebase", "--abort")
 		if inspectErr != nil || abortErr != nil || len(unmerged) == 0 {
