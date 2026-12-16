@@ -130,6 +130,9 @@ The file menu and individual hunk action keep separate confirmation targets.
 Generate message uses the same candidate tree in a temporary object store.
 Only a zero-context diff and selected paths go to the CLI. It checks protected
 paths, credentials and offline mode, then runs the provider in an empty workspace.
+Both picker layouts use ModelList from `coop models --json`. Its optional
+`default_model` supplies the label of the unpinned choice. Keep the stored
+model empty for that choice, including when it has a visible name.
 The commit-message key in picks.json belongs to the composer across projects.
 Use the shared menu controls without calling pick_run, which saves other defaults.
 Accept a reply only for the same provider, model, account, field, snapshot and
@@ -719,6 +722,7 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-16 — Checked configured model labels in both picker layouts.
 - 2026-12-16 — Checked pinned file headers, hunk navigation and the independent commit model.
 - 2026-12-16 — Traced hunk selection through commit, discard, undo and isolated commit drafts.
 - 2026-12-16 — Traced a release-only startup fixture compile error to the two Cargo configurations.

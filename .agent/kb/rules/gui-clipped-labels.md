@@ -2,7 +2,7 @@
 name: gui-clipped-labels
 description: show the full text on hover when a desktop label is shortened
 scope: architecture
-sources: [gui/src/controls.rs, gui/src/ui.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/views/boxes.rs]
+sources: [gui/src/model.rs, gui/src/views/checkout/composer.rs, gui/src/controls.rs, gui/src/ui.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/views/boxes.rs]
 check: none
 updated: 2026-12-16
 ---
@@ -22,7 +22,14 @@ Let labels that fit keep their usual hover behavior. Keep row actions clickable
 and give repeated rows distinct IDs. A tooltip that already includes the full
 value and an action hint can serve both purposes.
 
+In a model selector show the configured model name with a muted `*` and
+explain it on hover. Use **Auto** when the provider chooses the model.
+Keep the marker separate from the name so clipping and search still work.
+
 ## Changelog
+- 2026-12-16 — The owner asked for a light asterisk. Checked run, task,
+  Super Agent, fork review, automatic review and commit message selectors.
+  Both picker implementations now share the model label and menu row.
 
 - 2026-12-16 — Expanded Boxes rows lost their names as the window grew.
   Checked the other desktop views for the same fixed-column switch. Only

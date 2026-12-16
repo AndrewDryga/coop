@@ -72,15 +72,18 @@ fn choice(saved: Option<(String, Option<String>)>, providers: &[crate::model::Pr
 }
 
 fn model_picker(shell: &Shell, w: &World, chosen: &Choice, cx: &mut Context<Shell>) -> Div {
-    use super::super::tasks::{menu_card, menu_head, picker};
+    use super::super::tasks::{menu_card, menu_head, model_label, model_row, picker};
     let open = shell.run_menu == Some(MENU);
     let provider = &chosen.provider;
+    let empty = crate::model::ModelList::default();
+    let models = shell.models.get(provider).unwrap_or(&empty);
     let label = if provider.is_empty() {
-        "Choose model".to_owned()
+        div().min_w_0().clipped("Choose model")
     } else {
-        chosen.model.clone().unwrap_or_else(|| format!("{} default", crate::setup::agent_name(provider)))
+        model_label(models, chosen.model.as_deref())
     };
     let hint = match &chosen.target {
+        Some(_) if chosen.model.is_none() => format!("{} This choice applies only to commit messages.", models.hint(provider)),
         Some(t) => format!("Commit messages use {t} across projects. Chat and task models stay unchanged."),
         None => "Choose a signed-in provider for commit messages.".into(),
     };
@@ -93,7 +96,7 @@ fn model_picker(shell: &Shell, w: &World, chosen: &Choice, cx: &mut Context<Shel
                 .min_w_0()
                 .flex_shrink(1.)
                 .when(!provider.is_empty(), |d| d.child(agent_icon(provider, RunKind::Run, 14., theme::body())))
-                .child(div().min_w_0().clipped(label))
+                .child(label)
                 .child(icon("chevron-down", 12., theme::muted()))
                 .tooltip(tip(hint))
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_filter_menu(MENU, window, cx))),
@@ -107,9 +110,9 @@ fn model_picker(shell: &Shell, w: &World, chosen: &Choice, cx: &mut Context<Shel
                 accounts = true;
                 let name = pr.name.to_lowercase();
                 let mut heading = false;
-                let models = shell.models.get(&name).into_iter().flatten();
-                for model in std::iter::once(None).chain(models.map(Some)) {
-                    let label = model.cloned().unwrap_or_else(|| "Default".into());
+                let models = shell.models.get(&name).unwrap_or(&empty);
+                for model in models.choices() {
+                    let label = models.label(model);
                     let searchable = format!("{name} {}", label.to_lowercase());
                     if !query.split_whitespace().all(|q| searchable.contains(q)) {
                         continue;
@@ -118,14 +121,15 @@ fn model_picker(shell: &Shell, w: &World, chosen: &Choice, cx: &mut Context<Shel
                         results = results.child(menu_head(crate::setup::agent_name(&name)));
                         heading = true;
                     }
-                    let selected = provider == &name && chosen.model.as_ref() == model;
-                    let value = (name.clone(), model.cloned());
+                    let selected = provider == &name && models.selected(chosen.model.as_deref(), model);
+                    let value = (name.clone(), model.map(str::to_owned));
                     results = results.child(
-                        menu_row(
+                        model_row(
                             ("draft-model", n),
                             Some(agent_icon(&name, RunKind::Run, 14., theme::body()).into_any_element()),
-                            label,
-                            None,
+                            &name,
+                            models,
+                            model,
                             selected,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| this.save_commit_model(value.0.clone(), value.1.clone(), cx))),

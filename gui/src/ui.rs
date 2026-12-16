@@ -773,7 +773,7 @@ pub struct Shell {
     /// The presets of the project whose run bar is open, from its .agent/presets folder.
     pub run_presets: Vec<String>,
     /// The models each agent offers, by agent, as `coop models` lists them.
-    pub models: HashMap<String, Vec<String>>,
+    pub models: HashMap<String, ModelList>,
     /// Each project's presets, as coop presets --json last listed them.
     pub preset_cache: HashMap<String, Vec<String>>,
     /// The agents each preset of the open menu runs, and the same per project folder.
@@ -1545,7 +1545,16 @@ impl Shell {
             blocked: None,
             blocked_fork: None,
             blocked_info: None,
-            models: HashMap::new(),
+            models: if mode == Mode::Demo {
+                parse_models_json(r#"{"agents":[
+                    {"agent":"claude","default_model":"sonnet","models":["sonnet","fable","opus","haiku"]},
+                    {"agent":"codex","default_model":"gpt-6.2-sol","models":["gpt-6.2-sol","gpt-6.2-astra","gpt-6.1-terra"]},
+                    {"agent":"grok","models":["grok-4.7","grok-4.6"]},
+                    {"agent":"antigravity","models":["gemini-4-hydrogen"]}
+                ]}"#)
+            } else {
+                HashMap::new()
+            },
             live,
             demo,
             mode,
@@ -12042,11 +12051,6 @@ impl Shell {
                 self.preset_agents_cache.get(dir).cloned().unwrap_or_default()
             };
             self.load_presets(dir, cx);
-        }
-        if self.mode == Mode::Demo && self.models.is_empty() {
-            self.models = parse_models(
-                "Claude\n  sonnet · fable · opus · haiku\nCodex\n  gpt-6.2-sol · gpt-6.2-astra · gpt-6.1-terra\nGrok\n  grok-4.7 · grok-4.6\nAntigravity\n  gemini-4-hydrogen\n",
-            );
         }
         cx.notify();
     }

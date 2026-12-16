@@ -34,6 +34,11 @@ Super Agent and direct task chats share one background helper across Docker proj
 interrupted runs. It starts on demand and exits with the app. Each project keeps
 its own ACP worker, conversation, permissions and services.
 
+In model menus, a light `*` marks the model configured for that provider.
+Selecting the starred row follows that setting as it changes. **Auto** lets
+the provider choose when Coop has no configured model to show. A checkmark
+shows your current selection.
+
 In Super Agent or automatic review, open the sliders beside the model to choose **Speed**.
 Codex supports Standard, Fast and Ultrafast on eligible models and accounts. Claude offers
 Fast where available. Faster responses can use more credits. Each picker remembers its own

@@ -4422,6 +4422,30 @@ pub(super) fn picker(id: &'static str, open: bool) -> gpui::Stateful<Div> {
         .hover(|s| s.bg(theme::white(0.06)).text_color(theme::text()))
 }
 
+pub(super) fn model_label(models: &ModelList, choice: Option<&str>) -> Div {
+    div()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .child(div().min_w_0().clipped(models.label(choice).to_owned()))
+        .when(choice.is_none() && models.configured.is_some(), |d| {
+            d.child(div().flex_none().text_color(theme::muted()).text_size(px(12.)).child("*"))
+        })
+}
+
+pub(super) fn model_row(
+    id: impl Into<gpui::ElementId>,
+    icon: Option<gpui::AnyElement>,
+    provider: &str,
+    models: &ModelList,
+    model: Option<&str>,
+    selected: bool,
+) -> gpui::Stateful<Div> {
+    let star = (model.is_none() && models.configured.is_some()).then(|| "*".into());
+    menu_row(id, icon, models.label(model).to_owned(), star, selected).when(model.is_none(), |d| d.tooltip(tip(models.hint(provider))))
+}
+
 /// What a row of agent pickers is for, in front of it: without it the row reads as loose settings.
 fn pickers_label(text: &'static str, says: &'static str) -> gpui::Stateful<Div> {
     div().id(text).flex_none().text_size(px(12.)).text_color(theme::muted()).tooltip(tip(says)).child(text)
@@ -4486,7 +4510,8 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
     let preset = shell.is_preset(&dir, &target);
     let accounts: Vec<&Account> =
         w.providers.iter().filter(|pr| pr.name.to_lowercase() == target).flat_map(|pr| pr.accounts.iter()).collect();
-    let models = shell.models.get(&target).cloned().unwrap_or_default();
+    let empty = ModelList::default();
+    let models = shell.models.get(&target).unwrap_or(&empty);
     let chevron = || icon("chevron-down", 12., theme::muted());
     // Automatic review and the drawer both use the project's live ACP session.
     let speed = !preset && matches!(at, 1 | 4) && matches!(target.as_str(), "codex" | "claude");
@@ -4592,7 +4617,8 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
             picker("pick-model", on("model"))
                 .flex_shrink(1.)
                 .min_w_0()
-                .child(div().min_w_0().clipped(run_model.clone().unwrap_or_else(|| "Default".into())))
+                .child(model_label(models, run_model.as_deref()))
+                .when(run_model.is_none(), |d| d.tooltip(tip(models.hint(&target))))
                 .child(chevron())
                 .on_click({
                     let dir = dir.clone();
@@ -4604,15 +4630,11 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                 gpui::deferred(
                     menu("menu-model", 230., cx)
                         .child(menu_head("Model"))
-                        .child(menu_row("model-default", None, "Default".into(), None, run_model.is_none()).on_click({
-                            let value: Option<String> = None;
-                            cx.listener(move |this, _, _, cx| this.pick_run("model", value.clone(), cx))
-                        }))
-                        .children(models.iter().enumerate().map(|(i, m)| {
-                            menu_row(("model", i), None, m.clone(), None, run_model.as_deref() == Some(m.as_str())).on_click({
-                                let value: Option<String> = Some(m.clone());
-                                cx.listener(move |this, _, _, cx| this.pick_run("model", value.clone(), cx))
-                            })
+                        .children(models.choices().enumerate().map(|(i, m)| {
+                            let selected = models.selected(run_model.as_deref(), m);
+                            let value = m.map(str::to_owned);
+                            model_row(("model", i), None, &target, models, m, selected)
+                                .on_click(cx.listener(move |this, _, _, cx| this.pick_run("model", value.clone(), cx)))
                         })),
                 )
                 .with_priority(2),

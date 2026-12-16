@@ -4365,19 +4365,83 @@ pub fn parse_blocked_json(text: &str) -> Blocked {
     Blocked { host: s(&v, "host"), causes, how: how.to_string(), port, fix, failed: String::new() }
 }
 
-/// `coop models --json`: each agent's models.
-pub fn parse_models_json(text: &str) -> std::collections::HashMap<String, Vec<String>> {
+/// A missing model follows the provider's configuration. Keep that separate
+/// from the displayed name so rendering a picker never pins a model.
+#[derive(Default)]
+pub struct ModelList {
+    pub configured: Option<String>,
+    names: Vec<String>,
+}
+
+impl ModelList {
+    pub fn label<'a>(&'a self, choice: Option<&'a str>) -> &'a str {
+        choice.or(self.configured.as_deref()).unwrap_or("Auto")
+    }
+
+    pub fn choices(&self) -> impl Iterator<Item = Option<&str>> {
+        let configured = self.configured.as_deref();
+        std::iter::once(None).chain(self.names.iter().map(String::as_str).filter(move |&m| Some(m) != configured).map(Some))
+    }
+
+    pub fn selected(&self, choice: Option<&str>, row: Option<&str>) -> bool {
+        choice.filter(|&m| Some(m) != self.configured.as_deref()) == row
+    }
+
+    pub fn hint(&self, provider: &str) -> String {
+        let name = crate::setup::agent_name(provider);
+        match &self.configured {
+            Some(model) => format!("Follows the configured {name} model ({model})."),
+            None => format!("{name} chooses the model when the session starts."),
+        }
+    }
+}
+
+/// The CLI can report a configured model even when the catalog is empty.
+pub fn parse_models_json(text: &str) -> std::collections::HashMap<String, ModelList> {
     let v: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
     v.get("agents")
         .and_then(|a| a.as_array())
         .into_iter()
         .flatten()
         .filter_map(|a| {
-            let name = a.get("agent")?.as_str()?.to_string();
-            let models = a.get("models")?.as_array()?.iter().filter_map(|m| m.as_str().map(String::from)).collect();
-            Some((name, models))
+            let name = a.get("agent")?.as_str()?.to_lowercase();
+            let valid = |s: &str| !s.is_empty() && !s.eq_ignore_ascii_case("default");
+            let configured = a.get("default_model").and_then(|m| m.as_str()).map(str::trim).filter(|s| valid(s)).map(str::to_owned);
+            let names = a
+                .get("models")
+                .and_then(|m| m.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|m| m.as_str())
+                .filter(|s| valid(s))
+                .map(str::to_owned)
+                .collect();
+            Some((name, ModelList { configured, names }))
         })
         .collect()
+}
+
+#[test]
+fn model_choices_show_the_configured_name_once_and_keep_the_follow_value_empty() {
+    let lists = parse_models_json(
+        r#"{"agents":[
+        {"agent":"Claude","default_model":"opus","models":["sonnet","opus","haiku"]},
+        {"agent":"codex","default_model":"custom","models":null},
+        {"agent":"antigravity","models":["default","gemini"]},
+        {"agent":"grok","default_model":"  ","models":null}
+    ]}"#,
+    );
+    let claude = &lists["claude"];
+    assert_eq!(claude.label(None), "opus");
+    assert_eq!(claude.choices().collect::<Vec<_>>(), [None, Some("sonnet"), Some("haiku")]);
+    assert!(claude.selected(Some("opus"), None));
+    assert!(!claude.selected(Some("sonnet"), None));
+    assert_eq!(claude.label(Some("pinned")), "pinned");
+    assert_eq!(lists["codex"].label(None), "custom");
+    assert_eq!(lists["antigravity"].label(None), "Auto");
+    assert_eq!(lists["antigravity"].choices().collect::<Vec<_>>(), [None, Some("gemini")]);
+    assert_eq!(lists["grok"].label(None), "Auto");
+    assert_eq!(ModelList::default().label(None), "Auto");
 }
 
 /// `coop presets --json`: the names of the presets that load, sorted.
