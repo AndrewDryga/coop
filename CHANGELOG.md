@@ -1,14 +1,14 @@
 # Changelog
 
-## Unreleased
+## 18.1.0
 
-<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
-
-- Tasks keeps scheduled cards visible and counts them when they become due. Removing a selected worktree returns to its parent project. Review now puts Uncommitted changes with the checkout actions.
-- Super Agent shows inline startup controls and a link to available logs. During runtime startup, the desktop groups repeated container errors and can use Apple Container if Docker stalls.
-- Install Command-Line Tool uses a directory the login shell already searches. macOS may ask for permission to create the link in `/usr/local/bin`.
-- Filtered boxes retry a missing image check once so a brief Docker lookup failure no longer prompts you to expose long filenames on case-insensitive disks.
-- Session review skips commits already on the updated default branch so a rebased task can publish without conflicts in unrelated files.
+- **Count scheduled tasks when they become due.** Future tasks stay visible on the board and timeline. They count toward open work starting on their scheduled date.
+- **Stay in the project after removing a worktree.** Removing the selected worktree returns you to its parent project. In Review, Uncommitted changes now sits beside Open in editor.
+- **Open Super Agent startup logs from the timer row.** See the build terminal or startup log when output is available. If a step stalls, cancel it from the same row.
+- **Recover from a slow Docker startup.** When both runtimes are installed, automatic selection gives Apple Container time to respond if Docker stalls. The desktop groups repeated container errors, and agent processes keep using the runtime selected for their session.
+- **Install the Mac CLI without editing your PATH.** Install Command-Line Tool uses a directory your login shell already searches. macOS may ask for permission to create the link in `/usr/local/bin`.
+- **Keep long filenames hidden on case-insensitive disks.** Filtered boxes retry a missing image check once so a brief Docker lookup failure no longer prompts you to expose those filenames.
+- **Review only the task's commits after a rebase.** Session review skips commits already on the updated default branch so unrelated changes no longer prevent the task from publishing.
 
 ## 18.0.0
 
