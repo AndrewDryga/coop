@@ -29,7 +29,7 @@ impl Review {
         if !self.snapshot.files[i].selectable() || self.pending.is_some() {
             return;
         }
-        if shift && let Some(start) = self.anchor.or(self.current) {
+        if shift && let Some(start) = self.anchor {
             let q = self.filter.read(cx).text().trim().to_lowercase();
             for n in start.min(i)..=start.max(i) {
                 if self.matches(n, &q) && self.snapshot.files[n].selectable() {
@@ -57,17 +57,15 @@ impl Shell {
         let Some(r) = self.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, ticket)) else { return };
         if (toggle || shift) && r.pending.is_none() && r.snapshot.files[i].selectable() {
             let previous = r.checked.len();
-            let range = shift && r.anchor.or(r.current).is_some();
+            let range = shift && r.anchor.is_some();
             r.select_file(i, shift, cx);
             if !range || previous != r.checked.len() {
                 r.selection_changed(cx)
             }
-        } else if r.pending.is_none() {
-            r.anchor = Some(i);
-            r.current = Some(i);
-            r.feed.expand(i);
-            self.follow_checkout_filter(false, cx);
         } else {
+            if r.pending.is_none() {
+                r.anchor = Some(i);
+            }
             r.feed.show_file(i);
         }
         cx.notify();

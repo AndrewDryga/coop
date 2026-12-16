@@ -1,4 +1,4 @@
-//! A single virtual list for the whole checkout or for a focused file.
+//! A single virtual list for all matching checkout files.
 //! Compute every file height before publishing a snapshot, then draw visible lines only.
 use super::super::review::{self, FILE_GAP, FILE_ROW, ROW};
 use super::*;
@@ -156,13 +156,19 @@ impl Previews {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Jump {
+    File(usize),
+    PendingHunk(usize, usize),
+}
+
 pub(super) struct Feed {
     state: ListState,
     slots: Vec<Slot>,
     files: Vec<usize>,
     headers: Arc<Vec<usize>>,
     loading: HashSet<usize>,
-    jump: Rc<Cell<Option<(usize, usize)>>>,
+    jump: Rc<Cell<Option<Jump>>>,
     restore: Option<(usize, usize)>,
 }
 
@@ -268,17 +274,22 @@ impl Feed {
         self.state.scroll_to(top);
     }
 
-    pub fn expand(&mut self, i: usize) {
-        if self.slots[i].folded {
-            self.fold(i);
+    // The last few files may share a viewport. Keep the clicked file highlighted
+    // until the user scrolls, even if its header cannot reach the top.
+    pub fn current_file(&self) -> Option<usize> {
+        match self.jump.get() {
+            Some(Jump::File(i) | Jump::PendingHunk(i, _)) => Some(i),
+            None => self.locate(self.state.logical_scroll_top().item_ix).map(|(i, _)| i),
         }
     }
 
     pub fn show_file(&mut self, i: usize) {
-        self.expand(i);
-        if let Ok(p) = self.files.binary_search(&i) {
-            self.state.scroll_to(ListOffset { item_ix: self.headers[p], offset_in_item: px(0.) });
+        let Ok(p) = self.files.binary_search(&i) else { return };
+        if self.slots[i].folded {
+            self.fold(i);
         }
+        self.jump.set(Some(Jump::File(i)));
+        self.state.scroll_to(ListOffset { item_ix: self.headers[p], offset_in_item: px(0.) });
     }
 
     fn fold(&mut self, i: usize) {
@@ -300,7 +311,7 @@ impl Feed {
         slot.can_jump = preview.digest.is_some() && !preview.hunks.is_empty();
         slot.preview = Some(preview);
         self.resize(i, old);
-        if let Some((at, n)) = self.jump.get()
+        if let Some(Jump::PendingHunk(at, n)) = self.jump.get()
             && at == i
         {
             self.jump.set(None);
@@ -333,12 +344,13 @@ impl Feed {
         let mut row = self.headers[p];
         let mut offset = 0.;
         if let Some(preview) = &self.slots[i].preview {
+            self.jump.set(Some(Jump::File(i)));
             if let Some(h) = preview.hunks.get(n.min(preview.hunks.len().saturating_sub(1))) {
                 row += 1 + h.row;
                 offset = -FILE_ROW;
             }
         } else {
-            self.jump.set(Some((i, n)));
+            self.jump.set(Some(Jump::PendingHunk(i, n)));
         }
         self.state.scroll_to(ListOffset { item_ix: row, offset_in_item: px(offset) });
     }
@@ -583,8 +595,34 @@ mod tests {
         feed.display(vec![3], false);
         assert_eq!(feed.locate(1), Some((3, 1)));
         feed.display(vec![0, 1, 2, 3], false);
-        feed.expand(0);
+        feed.show_file(0);
         assert_eq!(feed.locate(4), Some((1, 0)));
+    }
+
+    #[test]
+    fn filename_jumps_keep_neighbors_and_override_delayed_hunk_navigation() {
+        let files = checkout::simulated(&["a".into(), "b".into(), "c".into(), "d".into()]);
+        let mut feed = Feed::default();
+        let mut measured = slots(&files);
+        measured[3].preview = None;
+        feed.refresh(&Snapshot::default(), &files, measured);
+        feed.display(vec![0, 2, 3], true);
+        feed.fold(2);
+        feed.show_file(2);
+        assert!(!feed.slots[2].folded);
+        assert_eq!(feed.locate(feed.state.logical_scroll_top().item_ix), Some((2, 0)));
+        assert_eq!(feed.neighbor(2, 0, true), Some((0, usize::MAX)));
+        assert_eq!(feed.neighbor(2, 0, false), Some((3, 0)));
+        feed.jump((3, 0));
+        feed.show_file(0);
+        feed.ready(3, preview(&files.files[3]));
+        assert_eq!(feed.current_file(), Some(0));
+        assert_eq!(feed.state.logical_scroll_top().item_ix, 0);
+        feed.show_file(3);
+        feed.state.scroll_to(ListOffset { item_ix: feed.headers[1], offset_in_item: px(0.) });
+        assert_eq!(feed.current_file(), Some(3));
+        feed.jump.set(None);
+        assert_eq!(feed.current_file(), Some(2));
     }
 
     #[test]

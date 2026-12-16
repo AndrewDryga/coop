@@ -57,7 +57,6 @@ pub struct Review {
     demo_undo: Vec<(Vec<String>, DemoHunks)>,
     drafting: bool,
     generated: Option<String>,
-    current: Option<usize>,
     feed: feed::Feed,
     loading: bool,
     read_error: Option<String>,
@@ -115,7 +114,7 @@ impl Review {
 
 // An edit can reorder the entire list. Keep a checked path only if the
 // exact bytes, staging and base that the person reviewed still match.
-fn reconcile(old: &Snapshot, new: &Snapshot, checked: &mut Selection, current: Option<usize>) -> Option<usize> {
+fn reconcile(old: &Snapshot, new: &Snapshot, checked: &mut Selection, anchor: Option<usize>) -> Option<usize> {
     let positions: HashMap<_, _> = new.files.iter().enumerate().map(|(i, f)| (f.path.as_str(), i)).collect();
     let position = |f: &Change| positions.get(f.path.as_str()).copied();
     let selected = std::mem::take(checked);
@@ -129,7 +128,7 @@ fn reconcile(old: &Snapshot, new: &Snapshot, checked: &mut Selection, current: O
             }
         }
     }
-    current.and_then(|i| position(&old.files[i]))
+    anchor.and_then(|i| position(&old.files[i]))
 }
 
 impl Shell {
@@ -257,29 +256,21 @@ impl Shell {
     fn reconcile_checkout(&mut self, data: Arc<Snapshot>, slots: Vec<feed::Slot>, cx: &mut Context<Self>) {
         let Some(r) = &mut self.checkout else { return };
         let previous = r.checked.len();
-        let current = reconcile(&r.snapshot, &data, &mut r.checked, r.current);
+        let anchor = reconcile(&r.snapshot, &data, &mut r.checked, r.anchor);
         if previous != r.checked.len() {
             r.selection_changed(cx);
         }
         r.feed.refresh(&r.snapshot, &data, slots);
         r.reset_confirmation();
         r.snapshot = data;
-        r.current = current;
+        r.anchor = anchor;
         self.follow_checkout_filter(true, cx);
     }
 
     fn follow_checkout_filter(&mut self, changed: bool, cx: &mut Context<Self>) {
         let Some(r) = self.checkout.as_mut() else { return };
         let q = r.filter.read(cx).text().trim().to_lowercase();
-        let files = if r.pending.is_some() {
-            r.visible(&q)
-        } else if let Some(i) = r.current.filter(|&i| r.matches(i, &q)) {
-            vec![i]
-        } else {
-            r.current = None;
-            r.visible(&q)
-        };
-        r.feed.display(files, changed);
+        r.feed.display(r.visible(&q), changed);
         cx.notify();
     }
 
@@ -313,7 +304,6 @@ impl Shell {
             demo_undo: Vec::new(),
             drafting: false,
             generated: None,
-            current: None,
             feed: feed::Feed::default(),
             loading: false,
             read_error: None,
@@ -367,7 +357,6 @@ impl Shell {
             self.reconcile_checkout(Arc::new(snapshot), slots, cx);
             return;
         }
-        r.current = None;
         r.checked.clear();
         r.selection_changed(cx);
         r.reset_confirmation();
@@ -553,31 +542,7 @@ fn file_list(r: &Review, cx: &mut Context<Shell>) -> Div {
                 .border_color(theme::rule())
                 .text_size(px(13.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .when(r.pending.is_some(), |d| d.child("Selected files"))
-                .when(r.pending.is_none(), |d| {
-                    d.child(
-                        action("checkout-overview")
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .h(px(28.))
-                            .text_color(if r.current.is_some() { theme::cyan() } else { theme::text() })
-                            .child(icon(
-                                if r.current.is_some() { "left" } else { "layers" },
-                                14.,
-                                if r.current.is_some() { theme::cyan() } else { theme::muted() },
-                            ))
-                            .child("All files")
-                            .tooltip(tip("Show all matching files together"))
-                            .hover(|s| s.text_color(theme::cyan()))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(r) = &mut this.checkout {
-                                    r.current = None;
-                                    this.follow_checkout_filter(false, cx);
-                                }
-                            })),
-                    )
-                })
+                .child(if r.pending.is_some() { "Selected files" } else { "Changed files" })
                 .child(num(rows.len().to_string()).text_color(theme::muted()))
                 .child(div().flex_1())
                 .when(r.pending.is_none() && !selectable.is_empty(), |d| {
@@ -618,6 +583,7 @@ fn file_list(r: &Review, cx: &mut Context<Shell>) -> Div {
             rows.len(),
             cx.processor(move |this: &mut Shell, range: std::ops::Range<usize>, _, cx| {
                 let Some(r) = &this.checkout else { return Vec::new() };
+                let current = r.feed.current_file();
                 range
                     .filter_map(|n| {
                         let i = rows[n];
@@ -640,7 +606,7 @@ fn file_list(r: &Review, cx: &mut Context<Shell>) -> Div {
                         let ticket = r.snapshot.clone();
                         let preview = ticket.clone();
                         let context = ticket.clone();
-                        let active = r.pending.is_none() && r.current == Some(i);
+                        let active = current == Some(i);
                         Some(
                             div()
                                 .w_full()

@@ -126,8 +126,11 @@ GPUI clears hints on first layout and resize. Restore them after placing
 the visible headings, since converting measurements to hints clears their bounds.
 The open checkout watcher reads patches in batches and publishes every row
 count together. Evicting text keeps its row count. The closed view reads
-only the file list. A missing focus means all matching files.
-A filename changes focus, a checkbox changes selection. Refresh slots by
+only the file list. The filter and discard confirmation determine which
+files appear. A filename click scrolls to its header and replaces any
+pending hunk jump. Keep the clicked filename highlighted until manual
+scrolling resumes, since several files can share the last viewport.
+The Shift selection anchor is independent of the scroll position. Refresh slots by
 path and exact snapshot contents to keep hunk actions bound to their file.
 
 Hunk IDs are relative to an exact preview digest. Compute the digest before
@@ -741,6 +744,7 @@ missing service rules.
 
 ## Changelog
 
+- 2026-12-16 — Traced sidebar navigation through folded files and delayed hunk previews.
 - 2026-12-16 — Checked staged lines across multiple runs and both Git sections.
 - 2026-12-16 — Traced both diff scrollbars and documented how to keep the full list reachable from the first frame.
 - 2026-12-16 — Checked the navigation label and the first changed row of staged and working hunks.

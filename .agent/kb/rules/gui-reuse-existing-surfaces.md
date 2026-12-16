@@ -23,6 +23,8 @@ branch icon with those labels. Check the rendered header at native scale.
 Keep back navigation in the header. For a live file list, watch the visible checkout
 and show the file count on its entry button. Disable the button when clean
 and keep recovery actions reachable.
+In a continuous diff, clicking a filename reveals its changes in place.
+Keep the other matching files and the user's selection intact.
 
 Keep hunk actions over the first changed line. Give long code its usual
 hover preview and keep the original range available on the selection control.
@@ -44,6 +46,8 @@ share a launch directory. Count only actual queue time as waiting for a startup 
 Keep preparatory work off the path of the first message.
 
 ## Changelog
+- 2026-12-16 — Checked sidebar jumps in Review and Uncommitted changes.
+  Removed the single-file mode and its return button from the checkout.
 - 2026-12-16 — Checked the Stage, Discard and navigation controls together
   and the shared Review row. Comment selection keeps its own color.
 - 2026-12-16 — The parent page looked low beside the arrows. Checked Review
