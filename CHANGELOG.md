@@ -5,6 +5,7 @@
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
 - Workers expire unused task sources after 30 days and stop copying unmerged PR objects into later jobs.
+- New boxes install Debian security updates for the account utilities inherited from the Node image.
 
 ## 18.2.0
 

@@ -284,6 +284,8 @@ func TestBaseDockerfileInstallsTheQualifiedClients(t *testing.T) {
 		"ripgrep fd-find jq tree shellcheck", `ln -s "$(command -v fdfind)" /usr/local/bin/fd`,
 		// Models can commit LFS pointers without host publication credentials.
 		"git git-lfs", "git lfs install --system --skip-repo",
+		// Both inherited shadow packages missed the security update in the pinned Node layer.
+		"login.defs passwd",
 		// coop-consult uses a kernel-held lock that must be present in the built image.
 		"inotify-tools util-linux", "command -v flock >/dev/null",
 		// bare python + pip so an agent reaching for them doesn't self-debug a missing tool.
