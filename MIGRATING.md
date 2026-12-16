@@ -3,6 +3,23 @@
 Older upgrade notes are in
 [the v16.2.2 copy of this file](https://github.com/AndrewDryga/coop/blob/v16.2.2/MIGRATING.md).
 
+## Unreleased
+
+### Name the recommended option when blocking a task
+
+Update scripts that call `coop tasks block` and clients of the `tasks_block` tool.
+Coop labels options in order starting with A. Begin each recommendation with the
+chosen letter, for example `--recommendation "B. It works across machines."` for the
+second option. A free-text recommendation without a choice now leaves the task in
+place and returns an error. Existing open decisions need no edits.
+
+### Handle two more refusals with exit code 3
+
+- `coop fork merge` exits 3 before starting a merge if tracked files in the checkout
+  have uncommitted changes. Review those changes before retrying.
+- `coop tasks reopen` exits 3 when multiple commits carry the task's trailer.
+  File a follow-up task for the fix.
+
 ## v17.0.0: checks and a blocked task's questions are lists in `coop fork review --json` and `coop status --json`
 
 `coop fork review --json` and `coop status --json` now have `"version": 2`, because `gate:` can

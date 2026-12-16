@@ -520,6 +520,9 @@ func (f *filteredExecution) launch(ctx context.Context, spec RunSpec, options []
 			return -1, err
 		}
 	}
+	if spec.OnSetupStep != nil {
+		spec.OnSetupStep("container")
+	}
 	if err := f.createContainer(ctx, "agent", f.image, options, command); err != nil {
 		return -1, refusedBoxCreate(err)
 	}

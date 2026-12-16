@@ -266,7 +266,7 @@ func TestEditorServePortStates(t *testing.T) {
 	if !plan[1].Unassigned || !strings.Contains(note, "port 5173 is NOT published: it was added after this editor session started") || strings.Contains(note, "already in use") {
 		t.Fatalf("note = %s", note)
 	}
-	out := captureStderr(t, func() { announceServePlan(plan[1:]) })
+	out := captureStderr(t, func() { newLaunchSections(spec).announceServePlan(plan[1:], project.Serve{}) })
 	if !strings.Contains(out, "Restart the editor session") || strings.Contains(out, "already in use") {
 		t.Fatalf("terminal warning = %s", out)
 	}

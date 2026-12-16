@@ -79,11 +79,22 @@ type recoverConnect func(ctx context.Context, endpoint string) (recoverDocker, s
 // networkstate.ExecutionRetention lets go and the policy snapshots nothing uses
 // any more.
 func RecoverNetworkRuns(ctx context.Context, rt runtime.Runtime, runID string) ([]NetworkRecovery, error) {
+	return recoverWithCache(ctx, rt, runID, nil)
+}
+
+// RecoverDesktopRuns shares only decoding of unchanged, finished records.
+// Each request reopens the current store and proves ownership of any cleanup.
+func RecoverDesktopRuns(ctx context.Context, rt runtime.Runtime, cache *networkstate.CompletedRuns) error {
+	_, err := recoverWithCache(ctx, rt, "", cache)
+	return err
+}
+
+func recoverWithCache(ctx context.Context, rt runtime.Runtime, runID string, cache *networkstate.CompletedRuns) ([]NetworkRecovery, error) {
 	root, err := NetworkStatePath()
 	if err != nil {
 		return nil, err
 	}
-	evidence, err := networkstate.OpenEvidence(root, nil)
+	evidence, err := cache.OpenEvidence(root)
 	if err != nil {
 		return nil, err
 	}

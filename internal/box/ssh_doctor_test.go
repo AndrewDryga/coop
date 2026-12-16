@@ -87,7 +87,7 @@ func TestSSHAgentProbeServesOnlyDoctorsAgent(t *testing.T) {
 	}
 
 	l.rt = runtime.Runtime{Name: "/usr/local/bin/container"}
-	if _, err := l.attach(RunSpec{SSHAgentProbe: proxy}); err == nil || !strings.Contains(err.Error(), "SSH access needs Docker") {
+	if _, err := l.attach(RunSpec{SSHAgentProbe: proxy}); err == nil || !strings.Contains(err.Error(), "isn't ready for SSH access") {
 		t.Fatalf("Apple runtime = %v", err)
 	}
 }

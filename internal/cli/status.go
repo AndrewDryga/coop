@@ -19,6 +19,7 @@ import (
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -57,8 +58,12 @@ type statusJSON struct {
 	// servers, which runs start without until then.
 	Unapproved []string `json:"unapproved,omitempty"`
 	// AutoServices is true when coop up can start a uses: dependency.
-	AutoServices bool `json:"auto_services,omitempty"`
-	// BoxBuild is set while a box with restricted network access cannot start because the project's
+	AutoServices        bool     `json:"auto_services,omitempty"`
+	AutoServiceProjects []string `json:"auto_service_projects,omitempty"`
+	// A configured server can start even without Compose or an automatic dependency.
+	DevServer  bool              `json:"dev_server,omitempty"`
+	ServePorts []statusServePort `json:"serve_ports,omitempty"`
+	// BoxBuild is set while a box with restricted network access needs a build because the project's
 	// box Dockerfile is not built for the files as they are now. Absent also says Coop could not
 	// look, as with a stopped container runtime, which Problems reports under containers.
 	BoxBuild *statusBoxBuild `json:"box_build,omitempty"`
@@ -69,28 +74,39 @@ type statusJSON struct {
 	Problems []string `json:"problems,omitempty"`
 }
 
-// statusBoxBuild is why the project's box image has to be built, in the words a launch refuses with,
-// and the command a person runs in the project to build it.
+// The runtime listing tells the desktop which of these addresses were actually published.
+type statusServePort struct {
+	Host   int    `json:"host"`
+	Port   int    `json:"port"`
+	Name   string `json:"name,omitempty"`
+	Scheme string `json:"scheme"`
+}
+
+// statusBoxBuild distinguishes a rebuild from a request for new approval.
 type statusBoxBuild struct {
 	Reason  string   `json:"reason"`
 	Command []string `json:"command"`
 	// Refused: Coop refused these exact files, and Reason says what to fix before building again.
-	Refused bool `json:"refused,omitempty"`
+	Refused  bool `json:"refused,omitempty"`
+	Approved bool `json:"approved,omitempty"`
 }
 
 // statusBoxBuildTimeout bounds the box build question. It reads the files a build would read and
 // asks the runtime about two images, and a status document does not wait long for either.
 const statusBoxBuildTimeout = 8 * time.Second
 
-// statusBoxBuildOf asks what a launch asks before it starts a box (box.CheckProjectBuild). It only
+// statusBoxBuildOf asks what a launch asks before it starts a box (box.ProjectBuildStatus). It only
 // reads. A project with no box Dockerfile, or one whose boxes are not network-restricted, costs a
 // file check and no call to the runtime.
 func (a *app) statusBoxBuildOf(repo string, rt runtime.Runtime) *statusBoxBuild {
 	ctx, cancel := context.WithTimeout(context.Background(), statusBoxBuildTimeout)
 	defer cancel()
 	var required *box.ProjectBuildRequired
-	if !errors.As(box.CheckProjectBuild(a.cfg.Clone(), rt, box.RunSpec{Repo: repo, Ctx: ctx}, a.network.admission()), &required) {
+	if !errors.As(box.ProjectBuildStatus(a.cfg.Clone(), rt, box.RunSpec{Repo: repo, Ctx: ctx}, a.network.admission()), &required) {
 		return nil // built, not needed, or a failure to look, which says nothing either way
+	}
+	if required.Approved && !required.Refused {
+		return &statusBoxBuild{Reason: sentence(required.Reason), Command: []string{"coop", "build", approvedOnly}, Approved: true}
 	}
 	return &statusBoxBuild{Reason: sentence(required.Reason), Command: box.ProjectBuildArgv(), Refused: required.Refused}
 }
@@ -533,7 +549,7 @@ func (a *app) statusDocument(repo string) statusJSON {
 	})
 	unapproved := statusInBackground(func() statusUnapprovedPart {
 		reviews, err := a.reviewProjectDependencies(context.Background(), repo)
-		return statusUnapprovedPart{reviews.pending(), reviews.autoServices, reviews.usesErr, err}
+		return statusUnapprovedPart{reviews, err}
 	})
 	boxBuild := statusInBackground(func() *statusBoxBuild {
 		if rtErr != nil {
@@ -599,13 +615,21 @@ func (a *app) statusDocument(repo string) statusJSON {
 	} else {
 		doc.Network = read.network
 	}
-	if read := unapproved(); read.err != nil {
-		problem("approvals", read.err)
+	reviews := unapproved()
+	doc.DevServer = reviews.serve.Command != ""
+	for _, port := range reviews.serve.Entries() {
+		doc.ServePorts = append(doc.ServePorts, statusServePort{
+			Host: project.HostPort(repo, port.Port), Port: port.Port, Name: port.Name, Scheme: port.URLScheme(),
+		})
+	}
+	if reviews.err != nil {
+		problem("approvals", reviews.err)
 	} else {
-		doc.Unapproved = read.names
-		doc.AutoServices = read.autoServices
-		if read.usesErr != nil {
-			problem("uses", read.usesErr) // coop up refuses until it resolves
+		doc.Unapproved = reviews.pending()
+		doc.AutoServices = reviews.autoServices
+		doc.AutoServiceProjects = reviews.autoServiceProjects
+		if reviews.usesErr != nil {
+			problem("uses", reviews.usesErr) // coop up refuses until it resolves
 		}
 	}
 	doc.BoxBuild = boxBuild()
@@ -656,10 +680,8 @@ type (
 		err     error
 	}
 	statusUnapprovedPart struct {
-		names        []string
-		autoServices bool
-		usesErr      error // the dependencies did not resolve
-		err          error
+		approveProjectReviews
+		err error
 	}
 )
 

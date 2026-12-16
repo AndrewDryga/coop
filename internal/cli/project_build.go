@@ -96,6 +96,7 @@ func (a *app) admitInteractiveNetwork(spec box.RunSpec, session bool) (capture *
 		return nil, err
 	}
 	ui.Pass("Project box built")
+	ui.Note("")
 	// Re-admit once, not a rebuild loop. Changes after consent still require a new explicit build,
 	// and the ordinary final launch proofs remain the last authority before execution.
 	return a.admitUntilInterrupted(a.cfg, rt, spec)

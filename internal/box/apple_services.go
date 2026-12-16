@@ -794,6 +794,7 @@ func startAppleServices(ctx context.Context, rt runtime.Runtime, workspace, file
 	for _, p := range steps {
 		result.names = append(result.names, p.name)
 	}
+	defer trackServiceStarts(ctx, rt, workspace, file, result.names)()
 	resolved, err := appleServiceConfig(steps)
 	if err != nil {
 		return result, err

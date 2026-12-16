@@ -2203,6 +2203,7 @@ PREVIEW, FOR ANOTHER PROGRAM
   If a setup file changed since the plan, --commit commits nothing and
   prints the files as they are now.</code></pre></div></section><section class="doc-section reference-section" id="coop-build-build-the-coop-box-image"><h2>coop build: build the Coop box image</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop build: build the Coop box image code example" tabindex="0"><code>Usage:
   coop build [--egress &lt;mode&gt;]
+  coop build --approved-only
 
   Builds the shared image, or this project&#39;s image when it has a box
   Dockerfile (.agent/Dockerfile, or box.dockerfile in .agent/project.yaml)
@@ -2215,8 +2216,11 @@ OPTIONS
   --egress &lt;mode&gt;  prepare the image for filtered, open or offline networking
                    default: this project&#39;s network mode
 
-  Running this approves the build files for filtered launches. If only Coop&#39;s
-  image changed, those same files rebuild without asking. If you change them,
+  --approved-only  rebuild a missing or outdated filtered image only from
+                   previously approved inputs. This grants no new approval.
+
+  An explicit build approves the build files for filtered launches. If only
+  Coop&#39;s image changed, the same files rebuild without asking. If you edit them,
   build again. The build itself uses ordinary networking in every mode: review
   the Dockerfile and the files it copies first. New runs use the rebuilt image,
   and editor sessions on the replaced image restart.

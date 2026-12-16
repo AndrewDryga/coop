@@ -29,9 +29,9 @@ source repository's development rules, Make targets or release process.
 
 ## Set up a project
 
-Coop needs macOS or Linux and Docker. If the binary is missing, use the
-[installation guide](https://coop.dryga.com/install.html); installing this skill
-does not install Coop. For a new setup, the operator signs in before initializing:
+Use Docker on macOS or Linux, or Apple Container on an Apple silicon Mac with
+macOS 26 or later. Install Coop separately using the
+[installation guide](https://coop.dryga.com/install.html). For a new setup, the operator signs in before initializing:
 
 ```sh
 coop login claude

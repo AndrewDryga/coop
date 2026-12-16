@@ -173,6 +173,7 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 	if len(selected) > 0 {
 		started.names = append([]string(nil), selected...)
 	}
+	defer trackServiceStarts(ctx, rt, workspace, file, started.names)()
 	allowCases, _ := ctx.Value(serviceCaseExposureKey{}).(bool)
 	if review != nil {
 		allowCases = review.AllowCaseExposedSecrets
@@ -192,7 +193,7 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 	}
 	upArgs = append(upArgs, selected...)
 	composeCtx := context.Background()
-	if controller != nil {
+	if controller != nil || ctx.Value(trackServiceStartsKey{}) != nil {
 		composeCtx = ctx
 	}
 	upCode, upErr := rt.RunComposeContext(composeCtx, nil, stdout, stderr, upArgs...)

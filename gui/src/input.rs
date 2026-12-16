@@ -74,6 +74,10 @@ pub struct Submitted;
 
 impl EventEmitter<Submitted> for TextInput {}
 
+/// A real insertion into an empty field. Restoring drafts with set_text is silent.
+pub struct BeganWriting;
+impl EventEmitter<BeganWriting> for TextInput {}
+
 /// Keys a plain field has no use for, told to whatever is built around it: a list under the
 /// field moves its highlight, a field of chips drops its last one.
 #[derive(Clone, Copy, PartialEq)]
@@ -304,6 +308,9 @@ impl TextInput {
     pub fn insert(&mut self, text: &str, cx: &mut Context<Self>) {
         if self.reader {
             return;
+        }
+        if self.content.is_empty() && !text.is_empty() {
+            cx.emit(BeganWriting);
         }
         self.record_edit(false);
         let range = self.edit_range(self.selected_range.clone());
@@ -1095,6 +1102,9 @@ impl EntityInputHandler for TextInput {
 
         let range = self.edit_range(range);
         let typing = new_text.chars().count() == 1 && !new_text.ends_with(char::is_whitespace);
+        if self.content.is_empty() && !new_text.is_empty() {
+            cx.emit(BeganWriting);
+        }
         if self.marked_range.is_none() {
             self.record_edit(typing && self.typed_last && range.is_empty() && range == self.selected_range);
         }

@@ -1477,7 +1477,9 @@ func (codexAgent) ACPSessionSettings(target Target) []ACPSessionSetting {
 	if target.Effort != "" {
 		settings = append(settings, ACPSessionSetting{Method: ACPSetConfigOption, ConfigID: "reasoning_effort", Value: target.Effort})
 	}
-	if target.Fast {
+	if target.ACPUltrafast {
+		settings = append(settings, ACPSessionSetting{Method: ACPSetConfigOption, ConfigID: "ultrafast-mode", Value: "on"})
+	} else if target.Fast {
 		settings = append(settings, ACPSessionSetting{Method: ACPSetConfigOption, ConfigID: "fast-mode", Value: "on"})
 	}
 	return settings

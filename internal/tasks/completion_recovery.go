@@ -240,7 +240,7 @@ func ParkUncommittedCompletion(task QueuedTask) error {
 		metadataErr := restoreTaskMetadata(dir, metadata)
 		current := task.Item
 		current.State, current.Dir = StateBlocked, dir
-		return errors.Join(cause, metadataErr, MoveTaskDir(task.Root, current, StateInProgress))
+		return errors.Join(cause, metadataErr, renameTaskDir(task.Root, current, StateInProgress))
 	}
 	if previous := metadata["decision.md"]; previous.exists {
 		if err := AppendTaskLogStrict(dir, "Previous decision before completion repair was exhausted:\n"+string(previous.body)); err != nil {

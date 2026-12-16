@@ -76,7 +76,7 @@ func filteredProjectTag(repo, lockedImage string) string {
 // filteredProjectImage consumes an approved build, never executing repository build instructions:
 // admission does any automatic rebuild, before the launch gets here. Both results are empty without
 // a project Dockerfile: the locked image runs as-is.
-func filteredProjectImage(ctx context.Context, cfg *config.Config, docker filteredDocker, store *networkstate.Store, spec RunSpec, candidate networkstate.CandidateSpec) (image, imageTag string, err error) {
+func filteredProjectImage(ctx context.Context, cfg *config.Config, docker filteredDocker, store *networkstate.Store, spec RunSpec, candidate networkstate.CandidateSpec, sections *launchSections) (image, imageTag string, err error) {
 	if spec.Login || spec.ControllerJob {
 		return "", "", nil // sign-in uses the locked client, never the project's build instructions
 	}
@@ -116,11 +116,10 @@ func filteredProjectImage(ctx context.Context, cfg *config.Config, docker filter
 				if err := proveDerivedImage(ctx, docker, store, candidate.ClientImage, image, closure, dfRel); err != nil {
 					return "", "", err
 				}
-				if !spec.Quiet {
-					ui.Section("Project box")
-					ui.Note("  Using %s", dfRel)
+				if !spec.Quiet && (spec.CapturedEgress == nil || spec.CapturedEgress.reportedBuild != image) {
+					sections.setupHeading("Project box")
+					ui.Note("  Using %s", ui.SafeInline(dfRel))
 					ui.Pass("Unchanged since it was built")
-					ui.Note("")
 				}
 				return image, tag, nil
 			}

@@ -48,9 +48,14 @@ func (a *app) upServe(repo string, p *project.Project, watch bool) (int, error) 
 			return code, err
 		}
 	}
-	ui.Note("Starting the dev server: %s", ui.SafeInline(p.Serve.Command))
-	ui.Note("")
+	devServerHeading(p.Serve.Command)
 	return serveLaunch(a, argv)
+}
+
+func devServerHeading(command string) {
+	ui.Heading("Dev server")
+	ui.Note("  %s", ui.SafeInline(command))
+	ui.Note("")
 }
 
 // serveLaunch is the launch the dev server gets: coop run's. Tests replace it.

@@ -2,9 +2,9 @@
 name: gui-reuse-existing-surfaces
 description: reuse existing desktop controls and give detailed investigations a navigable page
 scope: architecture
-sources: [gui/src/views/accounts.rs, gui/src/views/network.rs, gui/src/views/activity.rs, gui/src/views/review.rs]
+sources: [gui/src/views/checkout.rs, gui/src/views/timeline.rs, gui/src/views/accounts.rs, gui/src/views/network.rs, gui/src/views/activity.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/ui.rs]
 check: none
-updated: 2026-12-12
+updated: 2026-12-15
 ---
 
 # Keep each desktop detail in one place
@@ -17,7 +17,19 @@ Check the transition into the next row and click through every pinned control.
 Give investigations that need search, sorting and history their own page.
 Start with the selection the reader clicked. Keep a clear route back.
 
+Edit queued messages in the conversation's full composer so paste, file drops
+and screenshots work as they do for a new message. Preserve the existing draft
+and the message's position in the queue.
+
+Keep a blocked action compact. Show the count and a route to the files, with
+the tools to resolve the issue there. On a timeline distinguish measured state
+durations from the age of an item and the execution time of its agent.
+
 ## Changelog
+- 2026-12-15 — Checked merge refusal, fork diffs, setup commits and timeline
+  stage and wait bars. Local changes owns checkout edits. Task bars use recorded moves.
+- 2026-12-15 — The inline queue editor could not accept a screenshot. Checked
+  the task, fork and Super Agent composers and moved all three to the full input.
 - 2026-12-12 — owner feedback on duplicate account limits, the inline network
   breakdown and the second file path in Review. Checked the account cards,
   map and record counts, fork and commit diffs, and Overview. Overview's

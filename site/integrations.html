@@ -29,8 +29,8 @@
   <script src="assets/js/analytics.js?v=562e81c244" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 <meta property="article:published_time" content="2026-10-21">
-<meta property="article:modified_time" content="2026-12-06">
-<script type="application/ld+json">{"@context":"https://schema.org","@id":"https://coop.dryga.com/integrations.html#article","@type":"TechArticle","author":{"@type":"Organization","name":"co:op","url":"https://coop.dryga.com/"},"dateModified":"2026-12-06","datePublished":"2026-10-21","description":"Run an agent from your editor and connect it to MCP servers. See which tools run on your computer and which run inside the sandbox.","headline":"Editors, MCP and controllers","inLanguage":"en","mainEntityOfPage":"https://coop.dryga.com/integrations.html","publisher":{"@type":"Organization","name":"co:op","url":"https://coop.dryga.com/"}}</script>
+<meta property="article:modified_time" content="2026-12-15">
+<script type="application/ld+json">{"@context":"https://schema.org","@id":"https://coop.dryga.com/integrations.html#article","@type":"TechArticle","author":{"@type":"Organization","name":"co:op","url":"https://coop.dryga.com/"},"dateModified":"2026-12-15","datePublished":"2026-10-21","description":"Run an agent from your editor and connect it to MCP servers. See which tools run on your computer and which run inside the sandbox.","headline":"Editors, MCP and controllers","inLanguage":"en","mainEntityOfPage":"https://coop.dryga.com/integrations.html","publisher":{"@type":"Organization","name":"co:op","url":"https://coop.dryga.com/"}}</script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -162,8 +162,8 @@ the box. We call this an editor session.</p>
 <h3 id="set-up-zed">Set up Zed</h3>
 <ol>
 <li>Install co:op. The <a href="install.html">install script</a> puts <code>coop</code> in <code>~/.local/bin</code>. If it finds
-Docker, it also builds the box image, which includes the ACP adapters. Check that your shell can
-find <code>coop</code>:</li>
+Docker or Apple Container, it also builds the box image with the ACP adapters. Check that your
+shell can find <code>coop</code>:</li>
 </ol>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Set up Zed code example" tabindex="0"><code class="language-bash">command -v coop      # for example /Users/you/.local/bin/coop
 </code></pre></div>
@@ -333,7 +333,7 @@ session uses, so co:op waits for its reset. If no account is available, co:op po
 <code>Waiting for account &#34;&lt;account&gt;&#34; on &lt;Provider&gt; to reset its usage limit at &lt;Mon 15:04 MST&gt; (in MM:SS). Your message will send automatically.</code>
 and sends your prompt when the limit resets.</p>
 <h3 id="restarts">Restarts</h3>
-<p>A box can stop during <code>coop build</code> or <code>coop update</code>, when it runs out of memory, or when Docker
+<p>A box can stop during <code>coop build</code> or <code>coop update</code>, when it runs out of memory, or when the runtime
 restarts. co:op keeps the editor connected and starts another box, even for a thread that hasn&#39;t
 received a message yet.</p>
 <h3 id="dev-servers">Dev servers</h3>
@@ -476,7 +476,7 @@ the box answers, co:op sends what was waiting. You can cancel a waiting message 
 now has open networking or none, so the thread asks you to reconnect. A message you sent isn&#39;t
 delivered, so send it again after you reconnect.</p>
 <p>A waiting session runs on a box that only keeps the editor connected. If that box can&#39;t start
-either, as happens when Docker has stopped, the session stops, and the agent log has the reason. A
+either, as happens when the runtime has stopped, the session stops, and the agent log has the reason. A
 session started with <code>--egress offline</code> doesn&#39;t wait on a broken <code>.agent/project.yaml</code>, because
 that box would have a network. The editor&#39;s log says what&#39;s wrong.</p>
 <h3 id="files-and-terminals-on-your-computer">Files and terminals on your computer</h3>

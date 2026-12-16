@@ -3,6 +3,7 @@ use std::rc::Rc;
 use gpui::Focusable;
 use gpui::{Context, Div, FontWeight, IntoElement, SharedString, Window, div, prelude::*, px, relative};
 
+use crate::acp::{Speed, Speeds};
 use crate::charts;
 use crate::markdown::Rich;
 use crate::model::*;
@@ -1110,7 +1111,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                             .text_color(theme::muted())
                             .hover(|s| s.text_color(theme::body()))
                             .on_click(cx.listener(move |this, _, _, cx| this.copy(&id, cx)))
-                            .child(div().min_w_0().truncate().font_family(MONO).text_size(px(12.)).child(t.id.clone()))
+                            .child(div().min_w_0().font_family(MONO).text_size(px(12.)).clipped(t.id.clone()))
                             .child(icon("copy", 13., theme::muted())),
                     )
                     .child(label_field(shell, w, &t.more.labels, false, window, cx).mt(px(10.)))
@@ -1442,12 +1443,11 @@ fn screens_feed(
                                     .child(
                                         div()
                                             .min_w_0()
-                                            .truncate()
                                             .text_size(px(14.))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme::text())
                                             .group_hover(head.clone(), |s| s.text_color(theme::cyan()))
-                                            .child(t.title.clone()),
+                                            .clipped(t.title.clone()),
                                     ),
                             )
                             .child(
@@ -1684,9 +1684,7 @@ fn draft_card(d: &DraftCard, labeled: bool, cx: &mut Context<Shell>) -> gpui::St
                         .line_height(px(19.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(if faint { theme::muted() } else { theme::text() })
-                        .line_clamp(3)
-                        .text_ellipsis()
-                        .child(title),
+                        .clamped(3, title),
                 ),
         )
         .when(d.subtasks > 0 && !d.backlog, |c| {
@@ -1713,7 +1711,7 @@ fn draft_card(d: &DraftCard, labeled: bool, cx: &mut Context<Shell>) -> gpui::St
                 .text_size(px(12.))
                 .text_color(theme::muted())
                 .when_some(d.project.clone().filter(|_| labeled), |c, name| {
-                    c.child(div().flex_none().max_w(px(110.)).truncate().text_color(theme::body()).child(name))
+                    c.child(div().flex_none().max_w(px(110.)).text_color(theme::body()).clipped(name))
                 })
                 .when(d.files > 0, |c| {
                     c.child(div().flex().items_center().gap(px(4.)).child(icon("paperclip", 12., theme::muted())).child(d.files.to_string()))
@@ -1874,13 +1872,11 @@ fn card(
                                 .line_height(px(19.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(if open { theme::text() } else { theme::body() })
-                                .line_clamp(3)
-                                .text_ellipsis()
-                                .child(t.title.clone()),
+                                .clamped(3, t.title.clone()),
                         ),
                 )
                 .when_some(task_target(&t.id).0, |d, queue| {
-                    d.child(mono(queue.to_owned()).truncate().text_size(px(11.5)).text_color(theme::muted()))
+                    d.child(div().font_family(MONO).text_size(px(11.5)).text_color(theme::muted()).clipped(queue.to_owned()))
                 })
                 .when(t.total > 0 && open && !t.more.backlog, |d| {
                     d.child(
@@ -1902,7 +1898,7 @@ fn card(
                                 .min_w_0()
                                 .text_color(theme::muted())
                                 .child(icon(if t.more.waits_on.is_some() { "branch" } else { "clock" }, 12., theme::muted()))
-                                .child(div().min_w_0().truncate().child(format!("Waits {what}"))),
+                                .child(div().min_w_0().clipped(format!("Waits {what}"))),
                         )
                     }))
                 })
@@ -1923,7 +1919,7 @@ fn card(
                             .text_size(px(11.))
                             .text_color(theme::body())
                             .tooltip(tip(full))
-                            .child(div().min_w_0().truncate().child(text))
+                            .child(div().min_w_0().clipped(text))
                     };
                     d.child(
                         div()
@@ -1950,9 +1946,7 @@ fn card(
                                     .child(div().flex_none().child(t.state.label()))
                                     .when(labeled, |d| d.child(dot_sep()))
                             })
-                            .when(labeled, |d| {
-                                d.child(div().flex_none().max_w(px(110.)).truncate().text_color(theme::body()).child(p.name.clone()))
-                            })
+                            .when(labeled, |d| d.child(div().flex_none().max_w(px(110.)).text_color(theme::body()).clipped(p.name.clone())))
                             .child(div().flex_1())
                             .when(has_talk, |d| {
                                 d.child(
@@ -1970,42 +1964,49 @@ fn card(
                     )
                 })
                 // Keep the date and commit on opposite ends of the last line.
-                .when(footer, |d| d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(5.))
-                        .text_size(px(12.))
-                        .text_color(theme::muted())
-                        .child(num(fmt_day(t.date())).flex_none())
-                        // What it delivered: the commit that closed it.
-                        .when_some(shipped, |d, c| {
-                            let (project, sha) = (p.name.clone(), c.sha.clone());
-                            d.child(
-                                div()
-                                    .id(SharedString::from(format!("proof-{key}")))
-                                    .flex()
-                                    .min_w_0()
-                                    .items_center()
-                                    .gap(px(4.))
-                                    .rounded(px(5.))
-                                    .hover(|s| s.bg(theme::white(0.08)))
-                                    .tooltip(tip(format!("Open commit {} · +{} −{}", c.sha, c.added, c.removed)))
-                                    .map(|d| match cx {
-                                        Some(cx) => d.on_click(cx.listener(move |this, _, _, cx| {
-                                            cx.stop_propagation();
-                                            this.open_commit(&project, &sha, cx)
-                                        })),
-                                        None => d,
-                                    })
-                                    .child(icon("commit", 12., theme::success()))
-                                    .child(mono(c.sha.chars().take(7).collect::<String>()).flex_none().text_size(px(11.5)).text_color(theme::body()))
-                                    .child(card_delta("+", c.added, theme::success()))
-                                    .child(card_delta("−", c.removed, theme::danger())),
-                            )
-                        }),
-                )),
+                .when(footer, |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(5.))
+                            .text_size(px(12.))
+                            .text_color(theme::muted())
+                            .child(num(fmt_day(t.date())).flex_none())
+                            // What it delivered: the commit that closed it.
+                            .when_some(shipped, |d, c| {
+                                let (project, sha) = (p.name.clone(), c.sha.clone());
+                                d.child(
+                                    div()
+                                        .id(SharedString::from(format!("proof-{key}")))
+                                        .flex()
+                                        .min_w_0()
+                                        .items_center()
+                                        .gap(px(4.))
+                                        .rounded(px(5.))
+                                        .hover(|s| s.bg(theme::white(0.08)))
+                                        .tooltip(tip(format!("Open commit {} · +{} −{}", c.sha, c.added, c.removed)))
+                                        .map(|d| match cx {
+                                            Some(cx) => d.on_click(cx.listener(move |this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                this.open_commit(&project, &sha, cx)
+                                            })),
+                                            None => d,
+                                        })
+                                        .child(icon("commit", 12., theme::success()))
+                                        .child(
+                                            mono(c.sha.chars().take(7).collect::<String>())
+                                                .flex_none()
+                                                .text_size(px(11.5))
+                                                .text_color(theme::body()),
+                                        )
+                                        .child(card_delta("+", c.added, theme::success()))
+                                        .child(card_delta("−", c.removed, theme::danger())),
+                                )
+                            }),
+                    )
+                }),
         )
         // What it needs from the owner: the card's bottom edge, as the working state below is.
         .when(open && (t.needs_answer || stuck.is_some()), |d| {
@@ -2058,44 +2059,48 @@ fn card(
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if mark == Investigating::Waits { theme::text() } else { color })
                     .child(icon(glyph, 13., color))
-                    .child(div().min_w_0().truncate().child(text)),
+                    .child(div().min_w_0().clipped(text)),
             )
         })
         // An agent the person is talking to about the task: open, or with a reply not read yet.
-        .when_some(talk.clone().filter(|th| th.unread() || (th.state() != crate::acp::State::Off && investigating != Some(Investigating::NeedsYou))), |d, th| {
-            let unread = th.unread();
-            let color = if unread { theme::amber() } else { theme::cyan() };
-            let agent = th.spec.argv.get(4).map(|a| a.split([':', '@', '/']).next().unwrap_or("").to_string()).unwrap_or_default();
-            d.child(
-                div()
-                    .h(px(32.))
-                    .px(px(12.))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(7.))
-                    .border_t_1()
-                    .border_color(alpha(color, 0.22))
-                    .bg(alpha(color, 0.08))
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if unread { theme::amber() } else { theme::text() })
-                    .child(if agent.is_empty() || unread {
-                        icon("comment", 13., color)
-                    } else {
-                        agent_icon(&agent, RunKind::Editor, 13., theme::text())
-                    })
-                    .child(div().min_w_0().truncate().child(if unread {
-                        "Replied"
-                    } else if investigating == Some(Investigating::Runs) {
-                        "Investigating"
-                    } else if th.busy() {
-                        "Answering"
-                    } else {
-                        "Agent open"
-                    })),
-            )
-        })
+        .when_some(
+            talk.clone()
+                .filter(|th| th.unread() || (th.state() != crate::acp::State::Off && investigating != Some(Investigating::NeedsYou))),
+            |d, th| {
+                let unread = th.unread();
+                let color = if unread { theme::amber() } else { theme::cyan() };
+                let agent = th.spec.argv.get(4).map(|a| a.split([':', '@', '/']).next().unwrap_or("").to_string()).unwrap_or_default();
+                d.child(
+                    div()
+                        .h(px(32.))
+                        .px(px(12.))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(7.))
+                        .border_t_1()
+                        .border_color(alpha(color, 0.22))
+                        .bg(alpha(color, 0.08))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if unread { theme::amber() } else { theme::text() })
+                        .child(if agent.is_empty() || unread {
+                            icon("comment", 13., color)
+                        } else {
+                            agent_icon(&agent, RunKind::Editor, 13., theme::text())
+                        })
+                        .child(div().min_w_0().clipped(if unread {
+                            "Replied"
+                        } else if investigating == Some(Investigating::Runs) {
+                            "Investigating"
+                        } else if th.busy() {
+                            "Answering"
+                        } else {
+                            "Agent open"
+                        })),
+                )
+            },
+        )
         // Who is on it now, and at which stage: the card's own bottom edge, not a block inside it.
         .when(working && open, |d| {
             let agent = run
@@ -2128,7 +2133,7 @@ fn card(
                     .text_size(px(12.))
                     .child(charts::pulse(theme::success(), ix as f32 * 0.37).size(px(12.)).flex_none())
                     .child(agent_icon(&agent, RunKind::Loop, 13., theme::text()))
-                    .child(div().min_w_0().truncate().text_color(theme::text()).child(if who.is_empty() { agent.clone() } else { who }))
+                    .child(div().min_w_0().text_color(theme::text()).clipped(if who.is_empty() { agent.clone() } else { who }))
                     .when(!stage.is_empty(), |d| {
                         d.child(
                             div()
@@ -2914,7 +2919,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     .items_center()
                     .gap(px(8.))
                     .child(div().size(px(7.)).rounded(px(4.)).bg(col.color))
-                    .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(col.title.clone()))
+                    .child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(col.title.clone()))
                     .child(num(fmt_count(col.count as u64)).text_color(theme::muted()))
                     // The Todo column starts and stops the loop that works it.
                     .when(col.key == format!("s{}", TaskState::Todo.index()), |d| {
@@ -3257,7 +3262,7 @@ fn project_picker(shell: &Shell, projects: &[&Project], chosen: &str, cx: &mut C
                 .border_1()
                 .border_color(theme::white(0.14))
                 .bg(theme::inset())
-                .child(div().min_w_0().truncate().child(if chosen.is_empty() { "Choose a project" } else { chosen }.to_string()))
+                .child(div().min_w_0().clipped(if chosen.is_empty() { "Choose a project" } else { chosen }.to_string()))
                 .child(icon("chevron-down", 12., theme::muted()))
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_filter_menu("create-project", window, cx))),
         )
@@ -3296,7 +3301,7 @@ fn queue_picker(shell: &Shell, p: &Project, chosen: Option<&str>, cx: &mut Conte
                     .text_size(px(13.))
                     .text_color(theme::white(0.36))
                     .tooltip(tip(format!("Unavailable: {path}")))
-                    .child(div().min_w_0().truncate().child(label))
+                    .child(div().min_w_0().clipped(label))
                     .child(div().flex_1())
                     .child(div().flex_none().text_size(px(12.)).child("Unavailable"));
             }
@@ -3322,7 +3327,7 @@ fn queue_picker(shell: &Shell, p: &Project, chosen: Option<&str>, cx: &mut Conte
                 .border_color(theme::white(0.14))
                 .bg(theme::inset())
                 .when_some(chosen, |d, path| d.tooltip(tip(path.to_owned())))
-                .child(div().min_w_0().truncate().child(chosen.map_or("Choose a subproject", queue_label).to_string()))
+                .child(div().min_w_0().clipped(chosen.map_or("Choose a subproject", queue_label).to_string()))
                 .child(icon("chevron-down", 12., theme::muted()))
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_filter_menu("create-queue", window, cx))),
         )
@@ -3633,10 +3638,9 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .truncate()
                                         .text_size(px(12.5))
                                         .text_color(theme::text())
-                                        .child(path.rsplit('/').next().unwrap_or(path).to_string()),
+                                        .clipped_as(path.rsplit('/').next().unwrap_or(path).to_string(), path.to_string()),
                                 )
                                 .child(num(size).text_size(px(11.5)).text_color(theme::muted()))
                                 .child(
@@ -3901,7 +3905,7 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
                                 .gap(px(8.))
                                 .text_size(px(11.5))
                                 .text_color(theme::muted())
-                                .child(div().flex_1().min_w_0().truncate().child(name))
+                                .child(div().flex_1().min_w_0().clipped_as(name, path.clone()))
                                 .child(num(size).flex_none()),
                         )
                 }))
@@ -3925,7 +3929,7 @@ pub fn screenshots(
     cx: &mut Context<Shell>,
 ) -> Div {
     let (views, alone) = shot_views(shots);
-    let caption = |text: String| div().mt(px(5.)).truncate().text_size(px(11.5)).text_color(theme::muted()).child(text);
+    let caption = |text: String| div().mt(px(5.)).text_size(px(11.5)).text_color(theme::muted()).clipped(text);
     let picture = |cx: &mut Context<Shell>, id: String, path: &str, set: Rc<Vec<String>>, at: usize| {
         let source = match &feed {
             Some((_, _, shots, near)) => feed_thumb(shell, path, shots, *near),
@@ -3989,11 +3993,10 @@ pub fn screenshots(
                                 d.child(
                                     div()
                                         .min_w_0()
-                                        .truncate()
                                         .text_size(px(12.5))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme::text())
-                                        .child(view.what.replace(['-', '_'], " ")),
+                                        .clipped(view.what.replace(['-', '_'], " ")),
                                 )
                             })
                             .when(view.versions.len() > 1, |d| {
@@ -4051,7 +4054,7 @@ pub fn screenshots(
 /// The host steps of a task that waits for the host, read from the project's state and not from
 /// the words of the agent's reason: a box to build, a network request to answer, and then the
 /// press that lets the task run again.
-fn host_steps(p: &Project, t: &Task, cx: &mut Context<Shell>) -> Div {
+fn host_steps(shell: &Shell, p: &Project, t: &Task, cx: &mut Context<Shell>) -> Div {
     let build = p.box_build.as_ref();
     let pending = p.policy.as_ref().and_then(|pol| pol.pending.as_ref()).map(|pending| pending.reason.clone());
     let line = |text: String| div().flex_1().min_w_0().text_size(px(12.5)).line_height(relative(1.5)).text_color(theme::body()).child(text);
@@ -4059,11 +4062,14 @@ fn host_steps(p: &Project, t: &Task, cx: &mut Context<Shell>) -> Div {
     let mut rows: Vec<Div> = Vec::new();
     if let Some(b) = build {
         let name = p.name.clone();
-        let press = match b.refused {
-            true => idle_button("host-build", "Build the box", "Coop refused the box's files as they are. Fix what the line says first."),
-            false => button("host-build", "Build the box", false)
+        let command = b.command.clone();
+        let press = match shell.box_console(p) {
+            Some(console) => button("host-build", "View build", false)
+                .on_click(cx.listener(move |this, _, _, cx| this.show_console(console.clone(), cx))),
+            None if b.refused => idle_button("host-build", "Build the box", "Fix the refused build files first."),
+            None => button("host-build", "Build the box", false)
                 .tooltip(tip(format!("Runs  {}  in a console.", shell_line(&b.command))))
-                .on_click(cx.listener(move |this, _, _, cx| this.build_box(&name, cx))),
+                .on_click(cx.listener(move |this, _, _, cx| this.build_box(&name, &command, cx))),
         };
         let name = p.name.clone();
         let show = button("host-dockerfile", "Show the Dockerfile", false)
@@ -4129,7 +4135,7 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
                     }),
             )
         })
-        .children(t.more.needs_host.as_ref().map(|_| host_steps(p, t, cx)))
+        .children(t.more.needs_host.as_ref().map(|_| host_steps(shell, p, t, cx)))
         .when_some(run, |d, r| {
             d.child(
                 div()
@@ -4139,7 +4145,7 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
                     .text_size(px(12.5))
                     .child(charts::pulse(theme::success(), 0.2).size(px(14.)))
                     .child(agent_icon(&r.agent, r.kind, 14., theme::text()))
-                    .child(div().min_w_0().truncate().text_color(theme::body()).child(if r.target.is_empty() {
+                    .child(div().min_w_0().text_color(theme::body()).clipped(if r.target.is_empty() {
                         r.name.clone()
                     } else {
                         r.target.clone()
@@ -4161,7 +4167,7 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
                     .on_click(cx.listener(move |this, _, _, cx| this.open_task(&name, &on, cx)))
                     .child(icon("branch", 13., theme::cyan()))
                     .child(div().flex_none().text_color(theme::muted()).child("Waits on"))
-                    .child(div().min_w_0().truncate().text_color(theme::cyan()).child(title)),
+                    .child(div().min_w_0().text_color(theme::cyan()).clipped(title)),
             )
         })
         .when(t.more.cost.is_some() || t.more.tokens.is_some(), |d| {
@@ -4234,7 +4240,7 @@ fn change_row(
                 .flex()
                 .flex_col()
                 .gap(px(1.))
-                .child(div().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(title))
+                .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(title))
                 .child(facts.flex().items_center().gap(px(6.)).min_w_0().text_size(px(11.5)).text_color(theme::muted())),
         )
         .when(added + removed > 0, |d| d.child(super::review::counts(added, removed)))
@@ -4266,7 +4272,7 @@ fn delivery(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<Sh
         let (project, name) = (p.name.clone(), f.name.clone());
         let facts = div()
             .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(color).child(standing))
-            .when(!f.agent.is_empty(), |d| d.child(dot_sep()).child(div().truncate().child(f.agent.clone())))
+            .when(!f.agent.is_empty(), |d| d.child(dot_sep()).child(div().clipped(f.agent.clone())))
             .when(!f.updated.is_empty(), |d| d.child(dot_sep()).child(div().flex_none().child(f.updated.clone())));
         rows.push(
             change_row("change-fork".into(), "branch", color, format!("Fork {}", f.name), facts, f.added, f.removed)
@@ -4276,7 +4282,7 @@ fn delivery(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<Sh
     for (i, c) in commits.iter().enumerate() {
         let (project, sha) = (p.name.clone(), c.sha.clone());
         let facts = div()
-            .child(mono(c.sha.chars().take(7).collect::<String>()).flex_none().text_size(px(11.5)))
+            .child(short_id(&c.sha, 7).flex_none().text_size(px(11.5)))
             .child(dot_sep())
             .child(div().flex_none().child(if c.files == 1 { "1 file".to_string() } else { format!("{} files", c.files) }))
             .child(dot_sep())
@@ -4410,10 +4416,49 @@ fn pickers_label(text: &'static str, says: &'static str) -> gpui::Stateful<Div> 
     div().id(text).flex_none().text_size(px(12.)).text_color(theme::muted()).tooltip(tip(says)).child(text)
 }
 
+fn speed_picker(codex: bool, chosen: Speed, offered: Option<Speeds>, cx: &mut Context<Shell>) -> Div {
+    let choices = [Speed::Standard, Speed::Fast, Speed::Ultrafast];
+    let mut row = segmented();
+    for (i, speed) in choices.into_iter().take(if codex { 3 } else { 2 }).enumerate() {
+        let id = ("agent-speed", i);
+        if offered.is_some_and(|s| !s.supports(speed)) {
+            row = row.child(
+                div()
+                    .id(id)
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .border_l_1()
+                    .border_color(theme::white(0.10))
+                    .text_size(px(12.))
+                    .text_color(theme::white(0.36))
+                    .tooltip(tip("Unavailable for this model and account"))
+                    .child(speed.name()),
+            );
+        } else {
+            row = row.child(
+                segment(id, speed.name(), chosen == speed, i == 0)
+                    .flex_1()
+                    .justify_center()
+                    .px(px(2.))
+                    .text_size(px(12.))
+                    .tooltip(tip(match speed {
+                        Speed::Standard => "Standard speed and usage",
+                        Speed::Fast => "Faster responses with higher usage",
+                        Speed::Ultrafast => "Fastest responses with the highest usage. Requires an eligible model and account.",
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| this.pick_run("speed", Some(speed.name().into()), cx))),
+            );
+        }
+    }
+    div().flex_none().px(px(4.)).pb(px(4.)).child(row)
+}
+
 /// What a run starts with, as three quiet controls: the agent or preset, its model, and a menu
-/// for the account and the effort. Each opens a menu above it.
+/// for the account, speed and effort. Each opens a menu above it.
 /// `at` says which row this is, so a menu opens in the row that was pressed: 0 a task's,
-/// 1 the drawer's, 2 a fork's, 3 a selection's.
+/// 1 the drawer's, 2 a fork's, 3 a selection's, 4 an automatic review's.
 pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Context<Shell>) -> Div {
     let on = |menu: &'static str| shell.run_menu == Some(menu) && shell.picker_at.get() == at;
     // The agents a run can start with: the ones that have an account signed in here.
@@ -4426,13 +4471,15 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
         agents = vec!["claude".into(), "codex".into()];
     }
     // This row's own picks: another row's are not shown here.
-    let (target, (run_account, run_model, run_effort)) = shell.pick_of(at, &dir);
-    let preset = shell.run_presets.contains(&target);
+    let (target, (run_account, run_model, run_effort, run_speed)) = shell.pick_of(at, &dir);
+    let preset = shell.is_preset(&dir, &target);
     let accounts: Vec<&Account> =
         w.providers.iter().filter(|pr| pr.name.to_lowercase() == target).flat_map(|pr| pr.accounts.iter()).collect();
     let models = shell.models.get(&target).cloned().unwrap_or_default();
     let chevron = || icon("chevron-down", 12., theme::muted());
-    let changed = run_account.is_some() || run_effort.is_some();
+    // Automatic review and the drawer both use the project's live ACP session.
+    let speed = !preset && matches!(at, 1 | 4) && matches!(target.as_str(), "codex" | "claude");
+    let changed = run_account.is_some() || run_effort.is_some() || (speed && run_speed != Speed::Standard);
 
     let agent = div()
         .relative()
@@ -4534,7 +4581,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
             picker("pick-model", on("model"))
                 .flex_shrink(1.)
                 .min_w_0()
-                .child(div().min_w_0().truncate().child(run_model.clone().unwrap_or_else(|| "Default".into())))
+                .child(div().min_w_0().clipped(run_model.clone().unwrap_or_else(|| "Default".into())))
                 .child(chevron())
                 .on_click({
                     let dir = dir.clone();
@@ -4567,7 +4614,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
             picker("pick-options", on("options"))
                 .px(px(7.))
                 .child(icon("sliders", 14., if changed { theme::amber() } else { theme::body() }))
-                .tooltip(tip("Account and effort"))
+                .tooltip(tip(if speed { "Account, speed and effort" } else { "Account and effort" }))
                 .on_click({
                     let dir = dir.clone();
                     cx.listener(move |this, _, _, cx| this.toggle_picker(at, "options", &dir, cx))
@@ -4577,6 +4624,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
             d.child(
                 gpui::deferred(
                     menu("menu-options", 230., cx)
+                        .when(speed, |d| d.max_h(px(412.)))
                         .child(menu_head("Account"))
                         .child(
                             menu_row(
@@ -4605,6 +4653,17 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                             })
                         }))
                         .child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
+                        .when(speed, |d| {
+                            let spec = run_spec(&target, run_model.as_deref(), run_effort.as_deref(), run_account.as_deref());
+                            let offered = shell
+                                .project_threads
+                                .values()
+                                .find(|t| t.spec.dir == dir && t.current_spec().argv.last() == Some(&spec))
+                                .and_then(|t| t.speeds());
+                            d.child(menu_head("Speed"))
+                                .child(speed_picker(target == "codex", run_speed, offered, cx))
+                                .child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
+                        })
                         .child(menu_head("Effort"))
                         .child(menu_row("effort-default", None, "Default".into(), None, run_effort.is_none()).on_click({
                             let value: Option<String> = None;
@@ -4681,9 +4740,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                             .line_height(px(19.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme::text())
-                            .line_clamp(2)
-                            .text_ellipsis()
-                            .child(t.title.clone()),
+                            .clamped(2, t.title.clone()),
                     )
                     .child(
                         div()
@@ -4694,7 +4751,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                             .text_color(theme::muted())
                             .child(div().flex_none().child(if t.more.backlog { "Backlog" } else { t.state.label() }))
                             .child(dot_sep())
-                            .child(div().min_w_0().truncate().child(p.name.clone()))
+                            .child(div().min_w_0().clipped(p.name.clone()))
                             .when(t.total > 0, |d| {
                                 d.child(div().flex_1())
                                     .child(meter(t.done as f32 / t.total as f32, color).w(px(72.)).flex_none())
@@ -5077,22 +5134,23 @@ fn picked_actions(shell: &Shell, tasks: &[(&Project, &Task)], why_not: Option<&'
 
 /// Where a message to the task's agent is typed, with the agent that will answer.
 fn composer(shell: &Shell, thread: Option<&std::sync::Arc<crate::acp::Thread>>, cx: &mut Context<Shell>) -> Div {
-    let typed = !shell.thread_input.read(cx).text().trim().is_empty() || shell.has_answers(thread, cx);
     // Where the message area starts: a file dropped under that line is named in the message.
     let top = shell.composer_top.clone();
     div()
         .relative()
         .child(gpui::canvas(move |bounds, _, _| top.set(f32::from(bounds.top()) - 60.0), |_, _, _, _| {}).absolute().size(px(1.)))
-        .child(composer_box(shell, thread, typed, cx))
+        .child(composer_box(shell, thread, cx))
 }
 
-fn composer_box(shell: &Shell, thread: Option<&std::sync::Arc<crate::acp::Thread>>, typed: bool, cx: &mut Context<Shell>) -> Div {
-    let line = shell.task.clone().and_then(|(project, id)| queued(shell, crate::queue::To::Task(project, id), cx));
+fn composer_box(shell: &Shell, thread: Option<&std::sync::Arc<crate::acp::Thread>>, cx: &mut Context<Shell>) -> Div {
+    let to = shell.task.clone().map(|(project, id)| crate::queue::To::Task(project, id));
+    let editing = to.as_ref().and_then(|to| shell.queues.editing(to)).is_some();
+    let line = to.and_then(|to| queued(shell, to, cx));
     let card = message_box(
         shell.thread_input.clone(),
-        None,
+        editing,
         thread.is_some_and(|t| t.busy()),
-        typed,
+        !shell.thread_input.read(cx).text().trim().is_empty() || (!editing && shell.has_answers(thread, cx)),
         "Type a message first.",
         cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.send_thread(cx)),
         cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.stop_thread(cx)),
@@ -5101,74 +5159,82 @@ fn composer_box(shell: &Shell, thread: Option<&std::sync::Arc<crate::acp::Thread
 }
 
 /// The messages queued in a conversation, oldest first, over its message box. A press on one
-/// rewrites it where it stands; × removes it. A paused line says why, with a way to go on.
+/// loads it into the composer. Only saving replaces the queued copy.
 pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> Option<Div> {
     let line = shell.queues.line(&to)?;
-    let editing = shell.queues.editing.as_ref().filter(|(at, _)| *at == to).map(|(_, i)| *i);
     let small = |id: (&'static str, usize)| {
         remover(id).size(px(20.)).flex_none().flex().items_center().justify_center().rounded(px(5.)).hover(|s| s.bg(theme::white(0.10)))
     };
-    let rows = line.items.iter().enumerate().map(|(i, message)| {
+    let sending = shell.queue_sending(&to);
+    let mut visible = line.items.iter().filter(|m| Some(m.id) != sending).peekable();
+    visible.peek()?;
+    let rows = visible.enumerate().map(|(i, message)| {
         let (id, key) = (message.id, message.id as usize);
-        let open = editing == Some(id);
+        let open = line.editing == Some(id);
         let (edit, drop, press) = (to.clone(), to.clone(), to.clone());
-        action_if(("queued-row", key), !open)
-            .when(!open, |d| {
-                d.cursor_text()
-                    .hover(|s| s.bg(theme::white(0.03)))
-                    .on_click(cx.listener(move |this, _, window, cx| this.edit_queued(press.clone(), id, window, cx)))
-            })
-            .when(open, |d| d.bg(theme::white(0.05)).on_mouse_down_out(cx.listener(|this, _, _, cx| this.end_queue_edit(true, cx))))
+        let row = action_if(("queued-row", key), !open)
             .px(px(10.))
             .py(px(6.))
             .flex()
             .items_start()
             .gap(px(9.))
-            .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
+            .when(i > 0, |d| d.border_t_1().border_color(theme::rule()));
+        let text = div().flex_1().min_w_0().text_size(px(13.)).line_height(px(19.)).text_color(theme::body());
+        if open {
+            return row
+                .child(div().mt(px(3.)).flex_none().child(icon("pencil", 13., theme::amber())))
+                .child(text.child("Editing queued message"))
+                .child(
+                    action(("queued-cancel", key))
+                        .text_size(px(12.))
+                        .text_color(theme::muted())
+                        .hover(|s| s.text_color(theme::text()))
+                        .tooltip(tip("Discard changes  Esc"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.cancel_queue_edit(&edit, cx)))
+                        .child("Cancel"),
+                );
+        }
+        row.cursor_text()
+            .hover(|s| s.bg(theme::white(0.03)))
+            .on_click(cx.listener(move |this, _, window, cx| this.edit_queued(press.clone(), id, window, cx)))
             .child(div().mt(px(3.)).flex_none().child(icon("clock", 13., theme::muted())))
-            .child(if open {
-                div().flex_1().min_w_0().child(shell.queue_edit.clone())
-            } else {
-                let text = div().flex_1().min_w_0().text_size(px(13.)).line_height(px(19.)).text_color(theme::body());
-                text.line_clamp(3).child(message.text.clone())
-            })
-            .when(!open, |d| {
-                d.child(
-                    small(("queued-edit", key))
-                        .tooltip(tip("Edit this message"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.edit_queued(edit.clone(), id, window, cx)
-                        }))
-                        .child(icon("pencil", 11., theme::muted())),
-                )
-            })
+            .child(text.clamped(3, message.text.clone()))
+            .child(
+                small(("queued-edit", key))
+                    .tooltip(tip("Edit this message"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.edit_queued(edit.clone(), id, window, cx)
+                    }))
+                    .child(icon("pencil", 11., theme::muted())),
+            )
             .child(
                 small(("queued-drop", key))
                     .tooltip(tip("Remove from the queue"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.remove_queued(drop.clone(), id, cx)
+                        this.remove_queued(&drop, id, cx)
                     }))
                     .child(icon("x", 11., theme::muted())),
             )
     });
     let paused = line.paused.clone().map(|why| {
         let resume = to.clone();
-        notice(Tone::Warn, "Queued messages are paused", why).items_center().child(
-            button("queued-resume", "Send next", false).on_click(cx.listener(move |this, _, _, cx| this.resume_queue(resume.clone(), cx))),
+        let project = matches!(&to, crate::queue::To::Agent(_));
+        notice(Tone::Warn, if project { "Message waiting to send" } else { "Queued messages are paused" }, why).items_center().when(
+            line.editing.is_none(),
+            |d| {
+                d.child(
+                    button("queued-resume", if project { "Retry send" } else { "Send next" }, false)
+                        .on_click(cx.listener(move |this, _, _, cx| this.resume_queue(resume.clone(), cx))),
+                )
+            },
         )
     });
     Some(
-        div()
-            .mb(px(8.))
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .children(paused)
-            .child(
-                div().rounded(px(10.)).border_1().border_color(theme::white(0.10)).bg(theme::white(0.02)).flex().flex_col().children(rows),
-            ),
+        div().mb(px(8.)).flex().flex_col().gap(px(6.)).children(paused).child(
+            div().rounded(px(10.)).border_1().border_color(theme::white(0.10)).bg(theme::white(0.02)).flex().flex_col().children(rows),
+        ),
     )
 }
 
@@ -5177,45 +5243,41 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
 /// works the button queues the message for after its answer, and a second button stops it.
 pub fn message_box(
     input: gpui::Entity<crate::input::TextInput>,
-    tools: Option<Div>,
+    editing: bool,
     busy: bool,
     ready: bool,
     why: &'static str,
     send: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     stop: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> Div {
-    let round = |id: &'static str| compose_action(id, busy || ready);
-    let act = if busy {
-        // While the agent works, a message waits in the queue for its answer; Stop stays apart.
-        let queue = if ready {
-            compose_action("message-queue", true)
-                .bg(theme::amber())
-                .hover(|s| s.bg(theme::amber_hover()))
-                .child(icon("clock", 15., theme::on_accent()))
-                .tooltip(tip("Queue, sent after this answer  ⏎"))
-                .on_click(send)
-        } else {
-            compose_action("message-queue", false).bg(theme::white(0.06)).child(icon("clock", 15., theme::muted())).tooltip(tip(why))
-        };
-        let stop = round("message-stop")
-            .bg(theme::white(0.10))
-            .hover(|s| s.bg(theme::white(0.16)))
-            .child(div().size(px(9.)).rounded(px(2.)).bg(theme::text()))
-            .tooltip(tip("Stop the agent"))
-            .on_click(stop);
-        div().flex().gap(px(6.)).child(queue).child(stop).into_any_element()
-    } else if ready {
-        round("message-send")
+    let (id, glyph, hint) = if editing {
+        ("message-save", "check", "Save changes to the queued message  ⏎")
+    } else if busy {
+        ("message-queue", "clock", "Queue, sent after this answer  ⏎")
+    } else {
+        ("message-send", "up", "Send  ⏎")
+    };
+    let submit = if ready {
+        compose_action(id, true)
             .bg(theme::amber())
             .hover(|s| s.bg(theme::amber_hover()))
-            .child(icon("up", 15., theme::on_accent()))
-            .tooltip(tip("Send  ⏎"))
+            .child(icon(glyph, 15., theme::on_accent()))
+            .tooltip(tip(hint))
             .on_click(send)
-            .into_any_element()
     } else {
-        round("message-send").bg(theme::white(0.06)).child(icon("up", 15., theme::muted())).tooltip(tip(why)).into_any_element()
+        compose_action(id, false).bg(theme::white(0.06)).child(icon(glyph, 15., theme::muted())).tooltip(tip(why))
     };
-    compose_card(input, tools, act, 12.)
+    let actions = div().flex().gap(px(6.)).child(submit).when(busy, |d| {
+        d.child(
+            compose_action("message-stop", true)
+                .bg(theme::white(0.10))
+                .hover(|s| s.bg(theme::white(0.16)))
+                .child(div().size(px(9.)).rounded(px(2.)).bg(theme::text()))
+                .tooltip(tip("Stop the agent"))
+                .on_click(stop),
+        )
+    });
+    compose_card(input, None, actions, 12.)
 }
 
 fn compose_action(id: &'static str, enabled: bool) -> gpui::Stateful<Div> {
@@ -5551,11 +5613,10 @@ pub fn rich_view(
                                 .child(
                                     div()
                                         .min_w_0()
-                                        .truncate()
                                         .font_family(MONO)
                                         .text_size(px(12.))
                                         .text_color(theme::body())
-                                        .child(file.to_string()),
+                                        .clipped(file.to_string()),
                                 )
                                 .child(div().flex_1())
                                 .child(icon(if row.is_some() { "diff" } else { "arrow" }, 12., theme::muted()))
@@ -5563,8 +5624,9 @@ pub fn rich_view(
                         )
                         .when(!code.is_empty(), |d| {
                             d.child(div().flex().flex_col().font_family(MONO).text_size(px(12.)).line_height(px(20.)).children(
-                                code.iter().map(|(n, text, added)| {
+                                code.iter().enumerate().map(|(line, (n, text, added))| {
                                     div()
+                                        .id(SharedString::from(format!("review-code-{uid}-{li}-{line}")))
                                         .flex()
                                         .when(*added, |d| d.bg(alpha(theme::success(), 0.10)))
                                         .child(
@@ -5584,10 +5646,9 @@ pub fn rich_view(
                                         .child(
                                             div()
                                                 .min_w_0()
-                                                .truncate()
                                                 .whitespace_nowrap()
                                                 .text_color(theme::text())
-                                                .child(text.replace('\t', "    ")),
+                                                .clipped(text.replace('\t', "    ")),
                                         )
                                 }),
                             ))
@@ -5713,7 +5774,7 @@ pub fn rich_view(
                                 .font_family(MONO)
                                 .text_size(px(12.))
                                 .text_color(theme::muted())
-                                .child(l.commit.chars().take(7).collect::<String>()),
+                                .clipped_as(l.commit.chars().take(7).collect::<String>(), l.commit.clone()),
                         )
                     })
             })),
@@ -5745,14 +5806,7 @@ pub fn rich_view(
                                     .child(gpui::img(std::path::PathBuf::from(file)).size_full().object_fit(gpui::ObjectFit::Contain)),
                             )
                             .when(!caption.is_empty(), |d| {
-                                d.child(
-                                    div()
-                                        .truncate()
-                                        .text_size(px(12.))
-                                        .line_height(px(16.))
-                                        .text_color(theme::muted())
-                                        .child(caption.clone()),
-                                )
+                                d.child(div().text_size(px(12.)).line_height(px(16.)).text_color(theme::muted()).clipped(caption.clone()))
                             }),
                     );
                 }
@@ -5885,7 +5939,7 @@ pub fn rich_view(
                                 .child(icon(glyph, 12., theme::amber()))
                         })
                         .when(live, |d| d.on_click(cx.listener(move |this, _, _, cx| this.take_offer(offer_key, &dir, &kind, &about, cx))))
-                        .child(div().min_w_0().when(wraps, |d| d.line_height(px(18.))).when(!wraps, |d| d.truncate()).child(label));
+                        .child(div().min_w_0().when(wraps, |d| d.line_height(px(18.))).clipped_when(!wraps, label));
                     // The thing it is about is at work: the button is its state, and opens or stops it.
                     let button = match look.now.clone() {
                         Some((words, press, tells)) => {
@@ -5914,7 +5968,7 @@ pub fn rich_view(
                                         .bg(if pressed { theme::success() } else { theme::muted() })
                                         .into_any_element()
                                 })
-                                .child(div().min_w_0().truncate().child(words))
+                                .child(div().min_w_0().clipped(words))
                                 .when(pressed, |d| {
                                     d.hover(|s| s.bg(theme::white(0.05)))
                                         .tooltip(tip(tells))
@@ -6452,11 +6506,10 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                 .child(
                                     div()
                                         .min_w_0()
-                                        .when(!opened && !shown, |d| d.truncate())
                                         .font_family(MONO)
                                         .text_size(px(12.))
                                         .text_color(if shown { theme::body() } else { theme::muted() })
-                                        .child(title.clone()),
+                                        .clipped_when(!opened && !shown, title.clone()),
                                 )
                                 .when(more, |d| {
                                     d.hover(|s| s.text_color(theme::body()))
@@ -6554,10 +6607,12 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
     shell.talk_drawn.set(drawn);
     // What the agent is doing now, as one quiet line where its next message will be: a pulse,
     // the words breathing slowly, and how long it has been at it.
+    let startup = thread.spec.project_agent && matches!(&state, State::Starting | State::Preparing);
     let doing = |color: gpui::Hsla, text: String, mono: bool| {
-        let secs = thread.busy_for();
+        let (secs, total) = if startup { thread.startup_times() } else { (thread.busy_for(), 0.0) };
         let breath = 0.62 + 0.30 * ((secs * 2.2).sin() as f32 * 0.5 + 0.5);
-        let took = if secs < 60.0 { format!("{}s", secs as u64) } else { format!("{}m {:02}s", secs as u64 / 60, secs as u64 % 60) };
+        let took =
+            if startup { format!("{} this step · {} total", fmt_dur(secs as u64), fmt_dur(total as u64)) } else { fmt_dur(secs as u64) };
         div()
             .h(px(24.))
             .flex()
@@ -6567,11 +6622,10 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
             .child(
                 div()
                     .min_w_0()
-                    .truncate()
                     .text_size(px(13.))
                     .text_color(alpha(theme::text(), breath))
                     .when(mono, |d| d.font_family(MONO).text_size(px(12.)))
-                    .child(text),
+                    .clipped(text),
             )
             .child(num(took).flex_none().text_size(px(12.)).text_color(alpha(theme::muted(), 0.7)))
     };
@@ -6612,8 +6666,41 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
         }
         out = out.child(steps);
     }
+    if thread.spec.project_agent
+        && thread.can_retry_startup()
+        && !thread.delivery_uncertain()
+        && shell.agent_open.as_ref().is_some_and(|p| !shell.queues.waits(&crate::queue::To::Agent(p.clone())))
+    {
+        let agent = thread.clone();
+        out = out.child(div().flex().child(button("retry-agent-startup", "Retry startup", false).on_click(cx.listener(
+            move |_, _, _, cx| {
+                agent.retry_startup();
+                cx.notify();
+            },
+        ))));
+    }
+    if thread.spec.project_agent && thread.delivery_uncertain() && !busy {
+        out = out.child(notice(Tone::Warn, "Delivery is unconfirmed", "Check the conversation before sending this message again."));
+    }
     match state {
-        State::Starting => out.child(doing(theme::cyan(), "Starting the agent".into(), false)),
+        State::Preparing | State::Starting => {
+            let slow = thread.spec.project_agent && thread.startup_times().0 >= 20.0;
+            let agent = thread.clone();
+            out.child(doing(if slow { theme::amber() } else { theme::cyan() }, thread.startup_label().into(), false)).when(slow, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().text_size(px(12.)).text_color(theme::muted()).child("Still waiting for this step."))
+                        .child(button("cancel-stalled-start", "Cancel startup", false).on_click(cx.listener(move |_, _, _, cx| {
+                            agent.cancel_startup();
+                            cx.notify();
+                        }))),
+                )
+            })
+        }
+        State::Working if thread.switching() => out.child(doing(theme::cyan(), "Switching agent settings".into(), false)),
         State::Working => match items.last() {
             Some(Item::Tool(title)) => out.child(doing(theme::success(), title.clone(), true)),
             Some(Item::Agent(_)) => out.child(doing(theme::success(), "Writing".into(), false)),

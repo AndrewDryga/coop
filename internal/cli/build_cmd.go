@@ -25,7 +25,15 @@ import (
 // ordinary interactive box is never touched: killing one would lose work, and it picks up the new
 // image the next time it starts.
 
+const approvedOnly = "--approved-only"
+
 func (a *app) cmdBuild(args []string) (int, error) {
+	// This form can never reach an explicit build, even if the checkout
+	// changed between the status read and the desktop opening the tab.
+	rebuild := slices.Equal(args, []string{approvedOnly})
+	if rebuild {
+		args = nil
+	}
 	mode, err := parseBuildMode(args)
 	if err != nil {
 		return 2, err
@@ -53,6 +61,30 @@ func (a *app) cmdBuild(args []string) (int, error) {
 	}
 	if err := a.ensureRuntime(); err != nil {
 		return -1, err
+	}
+	release, err := a.desktopBudget().build(context.Background(), rebuild)
+	if err != nil {
+		return 1, err
+	}
+	defer release()
+	if rebuild {
+		spec := box.RunSpec{Repo: repo, Ctx: context.Background()}
+		err := box.ProjectBuildStatus(a.cfg.Clone(), a.rt, spec, a.network.admission())
+		if err == nil {
+			ui.OK("No project rebuild needed")
+			return 0, nil
+		}
+		var required *box.ProjectBuildRequired
+		if !errors.As(err, &required) || !required.Approved || required.Refused {
+			return 1, err
+		}
+		// Use the launch path. It revalidates the snapshot and leaves
+		// sessions already using an earlier image alone.
+		if err := box.RebuildApprovedProject(a.cfg, a.rt, spec, required.Dockerfile); err != nil {
+			return 1, err
+		}
+		ui.OK("Project box ready")
+		return 0, nil
 	}
 	if mode == nil {
 		access, err := box.ProjectNetworkAccess(context.Background(), a.cfg, repo)

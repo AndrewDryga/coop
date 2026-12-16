@@ -495,12 +495,14 @@ fn line() -> Div {
     div().flex().items_center().gap(px(16.)).px(px(18.)).w_full()
 }
 
+#[track_caller]
 fn label(text: String) -> Div {
-    div().truncate().text_color(theme::text()).font_weight(FontWeight::MEDIUM).child(text)
+    div().text_color(theme::text()).font_weight(FontWeight::MEDIUM).clipped(text)
 }
 
+#[track_caller]
 fn caption(text: String) -> Div {
-    div().truncate().text_size(px(12.)).text_color(theme::muted()).child(text)
+    div().text_size(px(12.)).text_color(theme::muted()).clipped(text)
 }
 
 /// Who tried: the projects by name, with the agents' icons; or coop's own check.
@@ -588,7 +590,7 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
         item.child(when(e.at))
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(label(e.host.clone()).font_family(MONO).text_size(px(12.5))).child(caption(port)))
             .child(div().w(px(220.)).flex_none().min_w_0().child(tried_by(&projects, &agents, run.setup)))
-            .child(div().w(px(240.)).flex_none().min_w_0().child(div().truncate().text_color(theme::body()).child(row.reason.clone())))
+            .child(div().w(px(240.)).flex_none().min_w_0().child(div().text_color(theme::body()).clipped(row.reason.clone())))
     }
 }
 
@@ -598,7 +600,8 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     let rows = a.results(shell, w, cx);
     let count = rows.attempts.len();
     let hosts = rows.hosts.len();
-    let chip = |id: gpui::ElementId, text: String, hint: String| {
+    let chip = |id: gpui::ElementId, text: String, hint: String, run: Option<&str>| {
+        let full = run.map_or_else(|| text.clone(), |id| format!("Run {id}"));
         action(id)
             .tooltip(tip(hint))
             .h(px(28.))
@@ -612,13 +615,13 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             .bg(alpha(theme::cyan(), 0.09))
             .text_color(theme::cyan())
             .hover(|s| s.bg(alpha(theme::cyan(), 0.16)))
-            .child(div().truncate().child(text))
+            .child(div().clipped_as(text, full))
             .child(icon("x", 12., theme::cyan()))
     };
     // Opened from one run: that run is a filter like the others, and removing it shows all history.
     let pinned = shell.record.as_ref().filter(|_| !view.history).map(|(_, id)| {
-        chip("activity-run".into(), format!("Run {}", id.chars().take(7).collect::<String>()), "Show all history".into()).on_click(
-            cx.listener(|this, _, _, cx| {
+        chip("activity-run".into(), format!("Run {}", id.chars().take(7).collect::<String>()), "Show all history".into(), Some(id))
+            .on_click(cx.listener(|this, _, _, cx| {
                 this.activity.view.history = true;
                 this.activity.top();
                 this.read_activity(false, cx);
@@ -642,7 +645,8 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     if hi - lo <= 3600 { from } else { format!("{from} – {to}") }
                 }
             };
-            chip(("clear-filter", i).into(), text, "Remove this filter".into()).on_click(cx.listener(move |this, _, _, cx| {
+            let run = if let Filter::Run(id) = f { Some(id.as_str()) } else { None };
+            chip(("clear-filter", i).into(), text, "Remove this filter".into(), run).on_click(cx.listener(move |this, _, _, cx| {
                 if i < this.activity.filters.len() {
                     this.activity.filters.remove(i);
                 }

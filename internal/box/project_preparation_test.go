@@ -190,6 +190,11 @@ func TestCheckProjectBuildRefusesOnlyFilesNobodyApproved(t *testing.T) {
 	if err := check(fork, &filtered); err != nil {
 		t.Fatalf("check of approved build files = %v, want none: the launch rebuilds them", err)
 	}
+	var required *ProjectBuildRequired
+	err = ProjectBuildStatus(cfg, runtime.Runtime{Name: script}, RunSpec{Repo: fork}, NetworkAdmission{InvocationMode: &filtered})
+	if !errors.As(err, &required) || !required.Approved || required.Refused {
+		t.Fatalf("desktop readiness = %v, want a rebuild of approved files", err)
+	}
 	if got := BuildCommand(fork, fork); got != "coop build --egress filtered" {
 		t.Errorf("BuildCommand(the same checkout) = %q, want plain coop build", got)
 	}
@@ -233,7 +238,7 @@ func TestReviewedProjectBuildExecutesOnlyItsPrivateSnapshot(t *testing.T) {
 	if _, err := buildPreparedFilteredProject(t.Context(), frozenProjectRuntime(t, script), &config.Config{}, d, f.store, prepared, candidate, io.Discard); err != nil {
 		t.Fatalf("reviewed snapshot was not the build source: %v", err)
 	}
-	_, _, err = filteredProjectImage(t.Context(), &config.Config{}, d, f.store, RunSpec{Repo: repo, Quiet: true}, candidate)
+	_, _, err = filteredProjectImage(t.Context(), &config.Config{}, d, f.store, RunSpec{Repo: repo, Quiet: true}, candidate, nil)
 	if err == nil || !strings.Contains(err.Error(), "coop build --egress filtered") {
 		t.Fatalf("later unreviewed edits acquired launch authority: %v", err)
 	}
@@ -241,14 +246,23 @@ func TestReviewedProjectBuildExecutesOnlyItsPrivateSnapshot(t *testing.T) {
 	write(".agent/Dockerfile", reusableDockerfile)
 	var image string
 	output := captureStderr(t, func() {
-		image, _, err = filteredProjectImage(t.Context(), &config.Config{}, d, f.store, RunSpec{Repo: repo}, candidate)
-		newLaunchSections(RunSpec{Agent: "claude"}).secrets(53, 0)
+		spec := RunSpec{Repo: repo, Agent: "claude"}
+		sections := newLaunchSections(spec)
+		image, _, err = filteredProjectImage(t.Context(), &config.Config{}, d, f.store, spec, candidate, sections)
+		sections.secrets(53, 0)
 	})
-	if !strings.Contains(output, "Unchanged since it was built\n\nProtecting secrets\n") {
+	if !strings.HasPrefix(output, "Project box\n") || !strings.Contains(output, "Unchanged since it was built\n\nProtecting secrets\n") {
 		t.Fatalf("project summary runs into secret protection: %q", output)
 	}
 	if err != nil || image != fixtureBuiltImage {
 		t.Fatalf("actual reviewed inputs cannot reuse approved output: %q / %v", image, err)
+	}
+	output = captureStderr(t, func() {
+		spec := RunSpec{Repo: repo, CapturedEgress: &CapturedEgress{reportedBuild: fixtureBuiltImage}}
+		image, _, err = filteredProjectImage(t.Context(), &config.Config{}, d, f.store, spec, candidate, newLaunchSections(spec))
+	})
+	if err != nil || image != fixtureBuiltImage || output != "" {
+		t.Fatalf("just-built image should pass verification silently: %q, %v, %q", image, err, output)
 	}
 	dir := prepared.dir
 	if err := prepared.Close(); err != nil {
@@ -1122,7 +1136,7 @@ func TestANetworkRuleEditAsksForNoProjectBuild(t *testing.T) {
 			if err := x.readiness(); err != nil {
 				t.Fatalf("the edit asked for a build: %v", err)
 			}
-			image, _, err := filteredProjectImage(t.Context(), x.cfg, x.d, x.f.store, RunSpec{Repo: x.repo, Quiet: true}, x.candidate)
+			image, _, err := filteredProjectImage(t.Context(), x.cfg, x.d, x.f.store, RunSpec{Repo: x.repo, Quiet: true}, x.candidate, nil)
 			if err != nil || image != fixtureBuiltImage {
 				t.Fatalf("the next box runs %q (%v), want the build the person approved, %q", image, err, fixtureBuiltImage)
 			}
@@ -1434,19 +1448,22 @@ func TestAdmissionRebuildsOnlyApprovedFilesAndOnlyWhenAllowed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			admits, rebuilds := 0, 0
-			_, err := admitRebuildingApproved(test.options, func() (*CapturedEgress, error) {
+			capture, err := admitRebuildingApproved(test.options, func() (*CapturedEgress, error) {
 				admits++
 				if admits == 1 {
 					return nil, test.first
 				}
-				return nil, nil
-			}, func(dfRel string) error {
+				return &CapturedEgress{}, nil
+			}, func(dfRel string) (string, error) {
 				rebuilds++
 				if dfRel != ".agent/Dockerfile" {
 					t.Errorf("rebuild of %q", dfRel)
 				}
-				return test.rebuild
+				return fixtureBuiltImage, test.rebuild
 			})
+			if test.admits == 2 && (capture == nil || capture.reportedBuild != fixtureBuiltImage) {
+				t.Fatal("second admission forgot the image just announced")
+			}
 			if !errors.Is(err, test.want) || admits != test.admits || rebuilds != test.rebuilds {
 				t.Fatalf("err %v, %d admits, %d rebuilds; want %v, %d, %d", err, admits, rebuilds, test.want, test.admits, test.rebuilds)
 			}

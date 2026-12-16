@@ -6,6 +6,34 @@ reaches on the network, the containers co:op runs, and how much of each account'
 
 The desktop app has its own Rust build and checks. The Go release builds the CLI separately.
 
+When Coop restores a project at launch, it starts that project's Super Agent in the
+background. If you left **All projects** selected, Coop skips this step. Opening the
+drawer reuses the session or starts one on demand. If the box idles out while the
+drawer is open, typing starts it again. Drafts stay local until you send them.
+Click **Startup** in the drawer to see the time for each step. After 20 seconds on one
+step you can cancel the start. Coop keeps an unsent message with its attachments for editing
+or retry. If delivery was possible but unconfirmed, read the conversation before sending again.
+
+After the first prompt goes out, Coop can warm one other signed-in provider in the
+background. It favors a provider you have used recently. The desktop allows two parked
+boxes across projects and releases spares under memory pressure or after ten idle minutes.
+Use `COOP_ACP_WARM=0` to turn warming off. The active Super Agent stops after 30 idle minutes.
+The desktop limits launches to two at once and serializes project builds. Interactive starts
+have priority over spare agents and queued automatic builds.
+
+Changing provider, model or effort can reuse the open session's supervisor. A provider
+switch waits for the new session to report its settings before the prompt goes out.
+Account changes, presets, resets and unsupported controls can require a fresh session.
+
+Super Agent shares one background helper across Docker projects to check for
+interrupted runs. It starts on demand and exits with the app. Each project keeps
+its own ACP worker, conversation, permissions and services.
+
+In Super Agent or automatic review, open the sliders beside the model to choose **Speed**.
+Codex supports Standard, Fast and Ultrafast on eligible models and accounts. Claude offers
+Fast where available. Faster responses can use more credits. Each picker remembers its own
+choice for the project. Changing the model or account resets speed to Standard.
+
 ## Run it
 
 ```sh
@@ -191,6 +219,11 @@ newest first, each with the task count its label's tooltip on the timeline gives
 with the search and the labels in every view, and the label chips then count its tasks. A click on
 a release label on the timeline picks that release. Without a release tag there is no Release chip.
 
+On the Tasks timeline, gray marks time in the queue, green marks time in progress
+and amber marks time blocked. Hover a segment for its dates and duration. The
+in-progress total adds separate claims and excludes waits. Older tasks may only
+have recorded loop work or no timing information.
+
 Search covers the whole task archive, including cards beyond the first page. When two
 queues use the same task ID, the cards show their queue and actions use that queue.
 If a selection would still be ambiguous, run the queues separately.
@@ -328,7 +361,8 @@ The Review page follows work from a fork to the remote:
    `coop sign` if a commit is unsigned and `git push`. **Sign** only signs. The button beside the
    "Not pushed" heading does the same for every branch listed, one project after another, and
    stops at the first one that fails.
-5. **Shipped.** Commits that closed a task, each with its diff. Overview counts distinct
+5. **Shipped.** Select a project to see the destination branch in the heading, such as
+   **Shipped to main**, when the commits share a known upstream. Overview counts distinct
    commits carrying a `Coop-Task` trailer for today and the preceding 13 local dates.
    If two selected checkouts share a commit, it contributes once.
    An opened commit shows its message body under the subject, folded after four lines, and its
@@ -336,6 +370,18 @@ The Review page follows work from a fork to the remote:
    `Merge pull request #N from …`, links pull request N when the project's origin is on GitHub.
    A commit a repository and one of its worktrees share is listed under the repository, and a
    commit only a worktree has carries the repository's name.
+
+With one project selected, open **Review → Local changes**. If a merge stops for
+tracked edits, **Review changes** opens the same view. Filter the files, click a
+path to read staged and working changes, and check the files to act on. **Commit**
+uses their full working copies and leaves other staged files alone. **Discard**
+asks for confirmation before restoring tracked files to HEAD and removing selected
+new files. **Undo discard** restores their previous contents and staging, even after a
+restart. It checks the branch, commit and selected paths first and leaves other staging
+alone. Coop saves discarded files and their staged patch outside the checkout for seven
+days. Expired snapshots are removed when Local changes next opens. Interrupted operations
+keep their recovery files. Wait for any running loop to finish before changing files.
+After cleanup, return to Checks and choose **Merge again**.
 
 The search above the list narrows all four sections. It finds a fork by its name, project or
 branch, a worktree by its name, branch or repository, an unpushed branch by its name or project,
@@ -461,18 +507,35 @@ does not name it back is not read, nor is one whose object or ref store links el
   because those commands ask questions. The command is written to a `.command` file in
   `~/.cache/coop-gui/run`, which macOS opens in the terminal app set for such files. An item in
   Needs you shows no command; its button says what it does when the pointer rests on it.
-- **Stop services**, on a project's line on the Boxes page, runs `coop down` there. It stops the
-  project's Compose containers and keeps their volumes. A dev server or command in a separate
-  session stays on the same project row with its own Stop control. **Start services** is also
-  available for a project with automatic local dependencies and no Compose file. It starts those
-  dependencies. Run `coop up --serve` to launch the project's own dev server too. The panel opens beside
-  the page with the review `coop up --json` prints: the volumes from outside the project,
-  the secret files and the exact images. It asks coop's questions, "Allow these volumes?"
-  and "Allow services to read these files?", then starts with `coop up --digest <digest> --yes`,
-  which refuses a review that changed after it was shown. A start that asks nothing begins at once.
-  While the start runs, the panel shows coop's output as it prints it, with the latest line below:
-  a dependency it starts and that dependency's latest log lines, then Compose's output. When it
-  ends, the panel shows the services that are ready and their URLs, or coop's error.
+- On **Boxes**, **Start dev server** runs `coop up --serve` in the selected project when it
+  declares `serve.command`. It starts or reuses automatic dependencies before launching the app.
+  Projects without a dev server can use **Start services** to run `coop up` for Compose or
+  automatic dependencies. The bottom terminal updates build progress in place and keeps
+  the final steps, startup output and prompts in scrollback. Collapse the
+  terminal to keep the dev server running. Closing its tab stops the foreground command.
+  Quitting the desktop app also stops dev servers and Compose services it started,
+  including automatic dependencies. Coop keeps volumes, services it reused and servers
+  still needed by another running Coop box or an approved consumer's Compose stack.
+  A `coop up` launched from your own terminal keeps its usual lifetime.
+- Each dev server shows its own published ports. Click an HTTP address to open it or a WebSocket
+  address to copy it. Boxes names each server after its project and marks dependencies.
+  Click the terminal icon beside a server or its **Dev server** entry in the sidebar to follow
+  the main container's logs in the bottom terminal. Use **Stop** on a dev server to stop that run.
+  **Stop services** runs `coop down` for persistent services and keeps their volumes.
+- **Boxes** shows which projects depend on a server and when an idle Super Agent is due
+  to stop. **Ready** means a passing runtime health check or, for a dev server without one,
+  that all its verified local TCP ports accepted connections. Hover the status to tell which.
+  With no reliable readiness signal the row says **Running**.
+- **Boxes → Diagnostics** keeps the latest 160 local events across projects, including
+  startup steps, memory pressure changes and command exit codes. It records project names
+  and fixed operation labels. Prompts, arguments, command output and credentials stay out
+  of the history. You can also reopen a quiet terminal or review a paused queue there.
+- **Needs you** groups related blockers by project. Expand a group to see the affected
+  tasks and individual actions. It lists required box builds and opens approvals on **Network**.
+  Opening a project starts a missing Docker image rebuild in the background when
+  the exact inputs are already approved. New or changed build inputs need a click
+  on **Build box** because builds use ordinary networking. **View build** and the
+  **Box build** tab both show progress in the bottom terminal.
 - **Stop**, on a running fork, runs `coop fork stop <name>`. The fork's work and its task stay.
 - **Open in editor**, on a fork, runs `coop fork open <name>`. **Open**, on a file in a diff,
   starts your editor on that file at its first changed line. The editor is chosen the way coop
@@ -521,10 +584,15 @@ Left or Right to move by word, and Command with Left or Right to reach a line bo
 In message fields, Return sends and Shift-Return inserts a line. While an agent answers, Return
 or the clock button queues the message above the message box, and the square button stops the
 agent. Each queued message goes to its own conversation after the answer before it, one at a time,
-whatever page is open. Press one to edit it or × to remove it. After Stop, a failed answer, an
+whatever page is open. Press a queued message to load its text and files into the message box.
+You can paste a screenshot or drop a file. Return or the checkmark saves the message in place.
+Escape or **Cancel** keeps the original. Either way your earlier draft comes back. Press × to
+remove a queued message. After Stop, a failed answer, an
 agent that ended or a file that is gone, the queue waits until you press **Send next**, and Return
-adds behind it. Queued messages are saved with the drafts and wait for **Send next** after a
-restart; they go when their task, fork or project does. A file named in a sent message is a tag
+adds behind it. The regular window restores queued messages paused. After an interruption,
+Coop checks delivery records and refreshes the running container list. An already
+dispatched message stays out of the retry queue. Windows launched with explicit flags
+use separate project transcripts and leave the regular window's drafts alone. A file named in a sent message is a tag
 with a picture or page sign. Rest the pointer on it to see its type and folder, with a thumbnail
 for a picture in a project or fork folder; click it to open a picture in the viewer, a page in the
 browser and any other project file in the editor. A tag whose file is gone is struck through and

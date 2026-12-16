@@ -35,6 +35,8 @@ type WarmPool struct {
 	inflight map[string]bool // a spawn is in flight for this provider (don't double-spawn)
 	quick    map[string]int  // this provider's parked boxes that exited soon after parking, in a row
 	drained  uint64          // advanced by Drain; a fill it overtook spawns again
+	focused  bool
+	focus    string
 	enabled  bool
 	fills    sync.WaitGroup // in-flight Refills and evictions, so Reap drains them instead of racing them
 	reap     sync.Once      // teardown runs once, however many exit paths reach it
@@ -42,6 +44,14 @@ type WarmPool struct {
 
 func NewWarmPool(enabled bool, spawn func(provider string) (*acpproxy.Child, error)) *WarmPool {
 	return &WarmPool{spawn: spawn, boxes: map[string]*acpproxy.Child{}, inflight: map[string]bool{}, quick: map[string]int{}, enabled: enabled}
+}
+
+// HasCandidate avoids proving an image and policy when there is no box to
+// reuse. Checkout still validates the actual box under the lock.
+func (p *WarmPool) HasCandidate(provider string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.boxes[provider] != nil
 }
 
 // Checkout pops and returns the warm box for provider when it runs on account (any account when
@@ -107,7 +117,7 @@ func (p *WarmPool) Refill(provider string) {
 	}
 	p.mu.Lock()
 	dead := p.boxes[provider]
-	if !p.enabled || p.inflight[provider] || dead != nil && !dead.Exited() {
+	if !p.enabled || p.focused && p.focus != provider || p.inflight[provider] || dead != nil && !dead.Exited() {
 		p.mu.Unlock()
 		return
 	}
@@ -135,7 +145,7 @@ func (p *WarmPool) Refill(provider string) {
 			child.SetActive(false) // park it — a foreign callback, so never under the lock
 		}
 		p.mu.Lock()
-		overtaken := err == nil && child != nil && p.enabled && p.drained != drained
+		overtaken := err == nil && child != nil && p.enabled && (!p.focused || p.focus == provider) && p.drained != drained
 		if !overtaken {
 			break // with the lock held
 		}
@@ -147,7 +157,7 @@ func (p *WarmPool) Refill(provider string) {
 	}
 	delete(p.inflight, provider)
 	parked := ""
-	if err == nil && child != nil && p.enabled {
+	if err == nil && child != nil && p.enabled && (!p.focused || p.focus == provider) {
 		p.boxes[provider] = child
 		p.watch(provider, child)
 		parked = child.Provider + "@" + child.Account
@@ -224,6 +234,34 @@ func (p *WarmPool) Drain() {
 		stops.Go(func() { p.stop(c) })
 	}
 	stops.Wait()
+}
+
+// FocusSpare is the desktop's single preferred alternative. Disable
+// refills for displaced providers before stopping their parked boxes, so
+// neither an exit watcher nor an in-flight refill can resurrect one.
+func (p *WarmPool) FocusSpare(provider string) {
+	p.mu.Lock()
+	if !p.enabled {
+		p.mu.Unlock()
+		return
+	}
+	p.focused, p.focus = true, provider
+	var old []*acpproxy.Child
+	for key, child := range p.boxes {
+		if key != provider {
+			old = append(old, child)
+			delete(p.boxes, key)
+		}
+	}
+	p.fills.Add(1)
+	p.mu.Unlock()
+	defer p.fills.Done()
+	for _, child := range old {
+		p.stop(child)
+	}
+	if provider != "" {
+		p.Refill(provider)
+	}
 }
 
 // Rebalance keeps the pool at one box for each provider the session is not using: it stops a parked

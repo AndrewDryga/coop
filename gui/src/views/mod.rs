@@ -1,6 +1,7 @@
 pub mod accounts;
 pub mod activity;
 pub mod boxes;
+pub mod checkout;
 pub mod lightbox;
 pub mod needs;
 pub mod network;

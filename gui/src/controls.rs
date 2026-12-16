@@ -5,6 +5,64 @@ use gpui::{Div, ElementId, FontWeight, SharedString, Stateful, div, prelude::*, 
 use crate::theme::{self, alpha};
 use crate::ui::{icon, num, tip};
 
+/// Keep the full value with any label that can lose text. GPUI's layout contains
+/// the actual ellipsis after shaping, including on a clamped final line.
+pub trait ClippedLabel: ParentElement + Styled {
+    #[track_caller]
+    fn clipped(self, text: impl Into<SharedString>) -> Self {
+        let text = text.into();
+        self.clipped_as(text.clone(), text)
+    }
+
+    #[track_caller]
+    fn clipped_when(self, clip: bool, text: impl Into<SharedString>) -> Self {
+        if clip { self.clipped(text) } else { self.child(text.into()) }
+    }
+
+    #[track_caller]
+    fn clipped_as(self, shown: impl Into<SharedString>, full: impl Into<SharedString>) -> Self {
+        self.truncate().child(label_text(gpui::StyledText::new(shown), full.into()))
+    }
+
+    #[track_caller]
+    fn clipped_path(self, path: impl Into<SharedString>) -> Self {
+        let path = path.into();
+        self.overflow_hidden().whitespace_nowrap().text_ellipsis_start().child(label_text(gpui::StyledText::new(path.clone()), path))
+    }
+
+    #[track_caller]
+    fn clamped(self, lines: usize, text: impl Into<SharedString>) -> Self {
+        let text = text.into();
+        self.clamped_styled(lines, gpui::StyledText::new(text.clone()), text)
+    }
+
+    #[track_caller]
+    fn clamped_styled(self, lines: usize, text: gpui::StyledText, full: SharedString) -> Self {
+        self.line_clamp(lines).text_ellipsis().child(label_text(text, full))
+    }
+}
+
+impl<T: ParentElement + Styled> ClippedLabel for T {}
+
+/// The parent row scopes the ID. Include the field and value so a recycled
+/// row cannot keep another label's tooltip. Leave clicks to the enclosing action.
+#[track_caller]
+fn label_text(text: gpui::StyledText, full: SharedString) -> gpui::InteractiveText {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut key = DefaultHasher::new();
+    let at = std::panic::Location::caller();
+    (at.file(), at.line(), at.column(), &*full).hash(&mut key);
+    let layout = text.layout().clone();
+    gpui::InteractiveText::new(ElementId::NamedInteger("label".into(), key.finish()), text)
+        .tooltip(move |_, window, cx| (layout.text() != &*full).then(|| tip(full.clone())(window, cx)))
+}
+
+#[track_caller]
+pub fn short_id(full: &str, length: usize) -> Div {
+    let short: String = full.chars().take(length).collect();
+    div().font_family(theme::MONO).text_size(px(12.)).child(label_text(gpui::StyledText::new(short), full.to_owned().into()))
+}
+
 pub fn action(id: impl Into<ElementId>) -> Stateful<Div> {
     action_if(id, true)
 }
@@ -230,7 +288,7 @@ pub fn menu_row(
         .when(on, |d| d.bg(theme::white(0.07)))
         .hover(|s| s.bg(theme::white(0.09)))
         .children(mark)
-        .child(div().min_w_0().truncate().child(label))
+        .child(div().min_w_0().clipped(label))
         .when_some(note, |d, note| d.child(div().flex_none().text_size(px(12.)).text_color(theme::muted()).child(note)))
         .child(div().flex_1())
         .when(on, |d| d.child(icon("check", 14., theme::amber())))
@@ -240,6 +298,37 @@ pub fn menu_row(
 mod tests {
     use super::*;
     use gpui::{Context, MouseButton, Render, Window, point};
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn clipped_project_shows_its_full_name_and_keeps_the_row_click() {
+        struct Row(usize);
+        impl Render for Row {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                action("commit")
+                    .w(px(280.))
+                    .flex()
+                    .flex_col()
+                    .text_size(px(14.))
+                    .line_height(px(24.))
+                    .child(div().w(px(64.)).clipped("immersive-server"))
+                    .child(div().w(px(240.)).clipped("coop"))
+                    .on_click(cx.listener(|this, _, _, _| this.0 += 1))
+            }
+        }
+
+        let mut app = gpui::TestAppContext::single();
+        let (view, cx) = app.add_window_view(|_, _| Row(0));
+        for (y, selector, visible) in [(36., "tip-coop", false), (12., "tip-immersive-server", true)] {
+            cx.simulate_mouse_move(point(px(6.), px(y)), None, Default::default());
+            cx.dispatcher.advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(cx.debug_bounds(selector).is_some(), visible);
+        }
+        cx.simulate_click(point(px(6.), px(12.)), Default::default());
+        assert_eq!(view.read_with(cx, |row, _| row.0), 1);
+    }
 
     #[derive(Default)]
     struct LayerTest {

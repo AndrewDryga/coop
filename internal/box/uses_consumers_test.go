@@ -28,6 +28,25 @@ func localURL(repo string, port int) string {
 	return "http://localhost:" + strconv.Itoa(project.HostPort(repo, port))
 }
 
+func TestShutdownReadsLiteralConsumerDirectory(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "state[1]")
+	t.Setenv("XDG_STATE_HOME", root)
+	if err := saveUsesState(usesState{Path: "/web", Approved: &[]UseGrant{{Name: "api", Location: "/api"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readUsesConsumers("/api", true); err != nil || len(got) != 1 || got[0].path != "/web" {
+		t.Fatalf("consumer missing: %+v, %v", got, err)
+	}
+	bad := filepath.Join(root, "file")
+	if err := os.WriteFile(bad, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_STATE_HOME", bad)
+	if _, err := readUsesConsumers("/api", true); err == nil {
+		t.Fatal("a failed directory read must prevent shutdown")
+	}
+}
+
 // A producer's boxes get the URLs of the checkouts whose approved uses: resolve to it, and of no
 // other: not one whose uses: name it but nobody approved, nor one approved for another checkout.
 // Two checkouts with one folder name that serve one port give one variable to the path that sorts

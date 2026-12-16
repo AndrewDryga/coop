@@ -2434,7 +2434,7 @@ func TestACPParsesTheNetworkFlagsAndAdmitsInTheSupervisor(t *testing.T) {
 	// This fixture's runtime is not Docker, so admission refuses at the runtime
 	// preflight — which is the point: the flag reached admission instead of being
 	// rejected as an argument, and no child was spawned.
-	if err == nil || !strings.Contains(err.Error(), "filtered networking needs docker") {
+	if err == nil || !strings.Contains(err.Error(), "filtered networking needs Docker or Apple Container") {
 		t.Fatalf("acp --egress filtered = (%d, %v), want a network admission refusal", code, err)
 	}
 	if supervised {

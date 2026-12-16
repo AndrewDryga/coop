@@ -1054,7 +1054,13 @@ func workerNotes(log string, n int) string {
 	if title, rest, _ := strings.Cut(body, "\n"); strings.HasPrefix(title, "# ") {
 		body = strings.TrimSpace(rest)
 	}
-	return lastLines(body, n)
+	// Timeline events must not take up the limited space for the worker's notes.
+	lines := slices.DeleteFunc(strings.Split(body, "\n"), func(line string) bool {
+		text, bullet := strings.CutPrefix(line, "- ")
+		_, transition := parseStateNote(text)
+		return bullet && transition
+	})
+	return lastLines(strings.TrimSpace(strings.Join(lines, "\n")), n)
 }
 
 // TaskTreeCounts tallies a task tree into the shared TaskCounts and returns the "active"

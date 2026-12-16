@@ -962,7 +962,7 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                         .flex()
                         .overflow_hidden()
                         .whitespace_nowrap()
-                        .child(div().flex_shrink(1.).min_w_0().overflow_hidden().text_ellipsis().text_color(theme::muted()).child(dir))
+                        .child(div().flex_shrink(1.).min_w_0().text_color(theme::muted()).clipped_as(dir, c.path.clone()))
                         .child(div().flex_none().text_color(theme::text()).child(name)),
                 )
                 .child(

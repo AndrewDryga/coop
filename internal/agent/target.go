@@ -29,11 +29,12 @@ import (
 // ACCOUNTS (and only accounts, at every level — a list of peers is repeated flags, never a comma
 // list).
 type Target struct {
-	Provider string   // a registered agent; required
-	Model    string   // "" = the agent CLI's own default model
-	Effort   string   // "" = the agent CLI's own default; else a reasoning-effort level passed to the agent
-	Fast     bool     // the provider's fast mode (`+fast`), for an agent with FastMode
-	Accounts []string // nil/empty = every signed-in account (the widest ladder); else the explicit subset, in order
+	Provider     string   // a registered agent; required
+	Model        string   // "" = the agent CLI's own default model
+	Effort       string   // "" = the agent CLI's own default; else a reasoning-effort level passed to the agent
+	Fast         bool     // the provider's fast mode (`+fast`), for an agent with FastMode
+	ACPUltrafast bool     `json:"-"` // negotiated in a live ACP session only
+	Accounts     []string // nil/empty = every signed-in account (the widest ladder); else the explicit subset, in order
 }
 
 // LooksLikeTarget reports whether s is written as a target rather than a preset name: a registered

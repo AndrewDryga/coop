@@ -103,7 +103,7 @@ func attachProjectSSH(cfg *config.Config, rt runtime.Runtime, spec RunSpec, p *p
 	}
 	if spec.SSHAgentProbe != nil {
 		if !rt.SupportsRunLimits() && !rt.AppleReady() {
-			return nil, fmt.Errorf("SSH access needs Docker; %s cannot run Coop's SSH agent helper", filepath.Base(rt.Name))
+			return nil, fmt.Errorf("the %s runtime isn't ready for SSH access", filepath.Base(rt.Name))
 		}
 		if rt.AppleReady() {
 			return &sshAccess{apple: true, server: spec.SSHAgentProbe, probe: spec.SSHAgentProbe}, nil
@@ -140,9 +140,9 @@ func attachProjectSSH(cfg *config.Config, rt runtime.Runtime, spec RunSpec, p *p
 	}
 	if !rt.SupportsRunLimits() && !rt.AppleReady() {
 		if len(spec.OneRunSSH) != 0 {
-			return nil, fmt.Errorf("--ssh needs Docker; %s cannot run Coop's SSH agent helper. Set COOP_RUNTIME=docker, or leave out --ssh", filepath.Base(rt.Name))
+			return nil, fmt.Errorf("the %s runtime isn't ready for --ssh. Run coop doctor to check the runtime, or leave out --ssh", filepath.Base(rt.Name))
 		}
-		return &sshAccess{notes: []string{fmt.Sprintf("SSH: box.ssh needs Docker, so this %s run has no SSH agent. Set COOP_RUNTIME=docker to use it.", filepath.Base(rt.Name))}}, nil
+		return &sshAccess{notes: []string{fmt.Sprintf("SSH: The %s runtime isn't ready for box.ssh. This run has no SSH agent. Check the runtime with coop doctor.", filepath.Base(rt.Name))}}, nil
 	}
 	grants, err := approvedRunSSH(cfg, spec, requested, policyRepo)
 	if err != nil {

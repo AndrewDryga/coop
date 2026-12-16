@@ -232,6 +232,8 @@ pub enum Item {
 pub enum State {
     /// No agent runs. What was said stays, and the next message starts the agent again.
     Off,
+    /// The user is writing. No prompt has been submitted yet.
+    Preparing,
     Starting,
     Working,
     /// The agent answered and waits for the next message.
@@ -253,9 +255,13 @@ fn brief_mark(spec: &Spec) -> u64 {
 }
 
 fn agent_of(spec: &Spec) -> String {
+    agent_command(&spec.argv)
+}
+
+fn agent_command(argv: &[String]) -> String {
     let mut out: Vec<&str> = Vec::new();
     let mut skip = false;
-    for a in &spec.argv {
+    for a in argv {
         if skip {
             skip = false
         } else if a == "--label" {
@@ -276,26 +282,158 @@ pub struct Spec {
     /// The project folder coop runs in.
     pub dir: String,
     pub argv: Vec<String>,
+    pub project_agent: bool,
     /// Told to the agent once, ahead of the first message of a new session.
     pub brief: String,
     /// Where what was said is kept between starts of the window. Empty keeps nothing.
     pub file: String,
 }
 
+/// Speed is a session setting. Changing it must not hand the conversation
+/// to another agent or reset the model's reasoning effort.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Speed {
+    #[default]
+    Standard,
+    Fast,
+    Ultrafast,
+}
+
+impl Speed {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::Fast => "Fast",
+            Self::Ultrafast => "Ultrafast",
+        }
+    }
+
+    pub fn saved(value: Option<&str>) -> Self {
+        match value {
+            Some("Fast") => Self::Fast,
+            Some("Ultrafast") => Self::Ultrafast,
+            _ => Self::Standard,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Speeds {
+    fast: Option<&'static str>,
+    ultra: bool,
+    current: Speed,
+}
+
+impl Speeds {
+    // The pinned codex-acp offers separate switches for each supported tier.
+    // Enabling one replaces the other. Standard turns off the active switch.
+    fn read(options: &Value) -> Option<Self> {
+        let mut choices = Self::default();
+        for option in options.as_array()? {
+            let speed = match option["id"].as_str() {
+                Some("fast") => {
+                    choices.fast = Some("fast");
+                    Speed::Fast
+                }
+                Some("fast-mode") => {
+                    choices.fast = Some("fast-mode");
+                    Speed::Fast
+                }
+                Some("ultrafast-mode") => {
+                    choices.ultra = true;
+                    Speed::Ultrafast
+                }
+                _ => continue,
+            };
+            if option["currentValue"] == "on" {
+                choices.current = speed;
+            }
+        }
+        Some(choices)
+    }
+
+    pub fn supports(self, speed: Speed) -> bool {
+        match speed {
+            Speed::Standard => true,
+            Speed::Fast => self.fast.is_some(),
+            Speed::Ultrafast => self.ultra,
+        }
+    }
+
+    fn change(self, desired: Speed) -> Option<(&'static str, &'static str)> {
+        if self.current == desired {
+            return None;
+        }
+        let toggle = if desired == Speed::Standard { self.current } else { desired };
+        let key = if toggle == Speed::Ultrafast { "ultrafast-mode" } else { self.fast.unwrap_or("fast-mode") };
+        Some((key, if desired == Speed::Standard { "off" } else { "on" }))
+    }
+}
+
+mod switch;
+
 struct Wire {
+    options: Value,
+    switch: Option<switch::Switch>,
+    previous_targets: std::collections::HashMap<String, String>,
+    speeds: Option<Speeds>,
+    changing_speed: Option<SpeedChange>,
     stdin: std::process::ChildStdin,
     child: Arc<Mutex<std::process::Child>>,
+}
+
+struct SpeedChange {
+    id: i64,
+    speed: Speed,
+    key: &'static str,
+    text: String,
+    requested: std::time::Instant,
+}
+
+impl SpeedChange {
+    fn confirmed(&self, options: Option<&Value>) -> bool {
+        let Some(options) = options else { return false };
+        let expected = if self.speed == Speed::Standard { "off" } else { "on" };
+        options.as_array().is_some_and(|rows| rows.iter().any(|row| row["id"] == self.key && row["currentValue"] == expected))
+            && Speeds::read(options).is_some_and(|s| s.current == self.speed)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Startup {
+    label: &'static str,
+    started: std::time::Instant,
+    changed: std::time::Instant,
+    active: bool,
+    retry: bool,
+}
+
+impl Startup {
+    fn new(label: &'static str) -> Self {
+        let now = std::time::Instant::now();
+        Self { label, started: now, changed: now, active: true, retry: false }
+    }
+}
+
+struct Pending {
+    text: String,
+    brief: Option<std::thread::JoinHandle<()>>,
 }
 
 /// A conversation with an agent over `coop acp`: many messages, one session. The agent's
 /// box runs only while the conversation is in use; the session is reopened by its id.
 pub struct Thread {
+    command: Mutex<Vec<String>>,
+    changing_target: AtomicBool,
     pub spec: Spec,
     // Shared so the window can take a copy every frame for the price of a count; a change
     // while a copy is out copies the list once (`Arc::make_mut`).
     items: Mutex<Arc<Vec<Item>>>,
     /// Steps before this place belong to answers that are finished: they no longer change.
     settled: std::sync::atomic::AtomicUsize,
+    // The new user row is visible while the box boots. Until the prompt is
+    // written, an interrupted launch must not turn it into conversation history.
+    unsent: AtomicBool,
     /// Names this conversation in the window's caches for as long as the app runs, unlike its
     /// address, which a later conversation can reuse.
     key: usize,
@@ -304,6 +442,7 @@ pub struct Thread {
     state: Mutex<State>,
     session: Mutex<String>,
     wire: Mutex<Option<Wire>>,
+    speed: Mutex<Option<Speed>>,
     closing: AtomicBool,
     /// Handed to another thread, which owns the file from then on.
     retired: AtomicBool,
@@ -312,8 +451,15 @@ pub struct Thread {
     /// Saves started on a thread of their own that have not finished.
     saves: std::sync::atomic::AtomicUsize,
     /// The message that waits for the session to open.
-    pending: Mutex<Option<String>>,
-    /// Work that finishes before the next message reaches the agent, on that message's thread.
+    pending: Mutex<Option<Pending>>,
+    startup: Mutex<Startup>,
+    timings: Mutex<Vec<(&'static str, f64)>>,
+    /// Queue entry retained until the first possible prompt write.
+    sending: AtomicU64,
+    /// Last queued prompt for which the write may have started.
+    dispatched: AtomicU64,
+    unconfirmed: AtomicBool,
+    /// Work that must finish before the next message reaches the agent.
     ready: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The id of the prompt the agent is answering.
     turn: Mutex<Option<i64>>,
@@ -573,21 +719,30 @@ impl Thread {
         let usage = if session.is_empty() { Default::default() } else { usage };
         let items = items.unwrap_or_default();
         Arc::new(Thread {
+            command: Mutex::new(spec.argv.clone()),
+            changing_target: AtomicBool::new(false),
             details: Mutex::new(details),
             handed: Mutex::new(handed),
             spec,
             settled: std::sync::atomic::AtomicUsize::new(items.len()),
+            unsent: AtomicBool::new(false),
             items: Mutex::new(Arc::new(items)),
             key: KEYS.fetch_add(1, Ordering::Relaxed),
             decision: Mutex::default(),
             state: Mutex::new(State::Off),
             session: Mutex::new(session),
             wire: Mutex::new(None),
+            speed: Mutex::new(None),
             closing: AtomicBool::new(false),
             retired: AtomicBool::new(false),
             saving: Mutex::new(()),
             saves: std::sync::atomic::AtomicUsize::new(0),
             pending: Mutex::new(None),
+            startup: Mutex::new(Startup::new("Starting the box")),
+            timings: Mutex::default(),
+            sending: AtomicU64::new(0),
+            dispatched: AtomicU64::new(kept["dispatched"].as_u64().unwrap_or(0)),
+            unconfirmed: AtomicBool::new(kept["unconfirmed"].as_bool().unwrap_or(false)),
             ready: Mutex::new(None),
             turn: Mutex::new(None),
             cut: Mutex::new(None),
@@ -737,6 +892,90 @@ impl Thread {
         locked(&self.asked).elapsed().as_secs_f64()
     }
 
+    pub fn startup_label(&self) -> &'static str {
+        locked(&self.startup).label
+    }
+
+    pub fn startup_times(&self) -> (f64, f64) {
+        let step = locked(&self.startup);
+        (step.changed.elapsed().as_secs_f64(), step.started.elapsed().as_secs_f64())
+    }
+
+    pub fn startup_breakdown(&self) -> Vec<(&'static str, f64)> {
+        let step = locked(&self.startup);
+        let mut list = locked(&self.timings).clone();
+        if step.active && matches!(self.state(), State::Preparing | State::Starting) {
+            list.push((step.label, step.changed.elapsed().as_secs_f64()));
+        }
+        list
+    }
+
+    fn startup_step(&self, label: &'static str, transport: bool) {
+        let mut step = locked(&self.startup);
+        if !step.active
+            || step.label == label
+            || transport
+                && !matches!(
+                    step.label,
+                    "Checking the project"
+                        | "Waiting for a startup slot"
+                        | "Checking for abandoned boxes"
+                        | "Checking the box image"
+                        | "Preparing the box"
+                        | "Starting box helpers"
+                        | "Preparing project files"
+                        | "Creating the agent container"
+                )
+        {
+            return;
+        }
+        let previous = *step;
+        locked(&self.timings).push((previous.label, previous.changed.elapsed().as_secs_f64()));
+        step.label = label;
+        step.changed = std::time::Instant::now();
+        drop(step);
+        if self.spec.project_agent {
+            crate::diagnostics::note(&self.spec.dir, previous.label, previous.changed.elapsed().as_secs_f64(), "Step finished");
+        }
+        self.touch();
+    }
+
+    fn finish_startup(&self, detail: &'static str) {
+        let mut step = locked(&self.startup);
+        if !step.active {
+            return;
+        }
+        step.active = false;
+        step.retry = detail != "Ready";
+        let finished = *step;
+        locked(&self.timings).push((finished.label, finished.changed.elapsed().as_secs_f64()));
+        drop(step);
+        if self.spec.project_agent {
+            crate::diagnostics::note(&self.spec.dir, finished.label, finished.changed.elapsed().as_secs_f64(), detail);
+            crate::diagnostics::note(&self.spec.dir, "Agent startup", finished.started.elapsed().as_secs_f64(), detail);
+        }
+    }
+
+    pub fn can_retry_startup(&self) -> bool {
+        !self.busy() && matches!(self.state(), State::Off | State::Failed(_)) && locked(&self.startup).retry
+    }
+
+    pub fn retry_startup(self: &Arc<Self>) {
+        if self.can_retry_startup() && !self.retired.load(Ordering::Acquire) {
+            self.start(State::Preparing);
+        }
+    }
+
+    pub fn sending(&self) -> u64 {
+        self.sending.load(Ordering::Acquire)
+    }
+    pub fn dispatched(&self) -> u64 {
+        self.dispatched.load(Ordering::Acquire)
+    }
+    pub fn delivery_uncertain(&self) -> bool {
+        self.unconfirmed.load(Ordering::Acquire)
+    }
+
     /// Seconds since anything was said, for ending an agent nobody talks to.
     pub fn quiet_for(&self) -> f64 {
         locked(&self.last).elapsed().as_secs_f64()
@@ -744,6 +983,7 @@ impl Thread {
 
     fn touch(&self) {
         *locked(&self.last) = std::time::Instant::now();
+        crate::changes::wake();
         self.rev.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -758,6 +998,10 @@ impl Thread {
         old.retired.store(true, Ordering::Release);
         old.close();
         let fresh = Thread::open(spec);
+        if fresh.spec.file == old.spec.file && fresh.spec.dir == old.spec.dir {
+            fresh.dispatched.fetch_max(old.dispatched(), Ordering::AcqRel);
+            fresh.unconfirmed.store(old.delivery_uncertain(), Ordering::Release);
+        }
         let said = old.items();
         fresh.settled.store(said.len(), Ordering::Relaxed);
         *locked(&fresh.items) = said;
@@ -798,6 +1042,23 @@ impl Thread {
         lines.join("\n\n")
     }
 
+    fn mark_unsent(&self) {
+        if self.unsent.swap(false, Ordering::AcqRel) {
+            let mut items = locked(&self.items);
+            let at = self.settled.load(Ordering::Relaxed);
+            // The queue already owns a retryable copy with its attachment tags.
+            if self.sending() != 0 && at + 1 == items.len() && matches!(items.last(), Some(Item::You(_))) {
+                Arc::make_mut(&mut items).pop();
+                return;
+            }
+            if let Some(item) = Arc::make_mut(&mut items).get_mut(at)
+                && let Item::You(text) = item
+            {
+                *item = Item::Note(format!("Not sent\n\n{text}"));
+            }
+        }
+    }
+
     pub fn push(&self, item: Item) {
         if self.spec.argv.is_empty() && matches!(item, Item::Agent(_)) {
             self.set(State::Waiting);
@@ -830,9 +1091,14 @@ impl Thread {
     /// Writes the conversation to `spec.file`, as it is when the write starts. Saves run one at a
     /// time, so the last to run writes the newest.
     fn keep(&self) {
+        self.checkpoint(None);
+    }
+
+    /// Persist the transcript and the receipt together, before writing any ACP bytes.
+    fn checkpoint(&self, dispatch: Option<u64>) -> bool {
         let _one_at_a_time = locked(&self.saving);
         if self.retired.load(Ordering::Acquire) || self.spec.file.is_empty() {
-            return;
+            return false;
         }
         let items = locked(&self.items).clone();
         let details = {
@@ -849,10 +1115,14 @@ impl Thread {
             }
             kept
         };
+        let unsent = (dispatch.is_none() && self.unsent.load(Ordering::Acquire)).then(|| self.settled.load(Ordering::Relaxed));
+        let queued_tail = self.sending() != 0 && unsent.is_some_and(|at| at + 1 == items.len());
         let items: Vec<Value> = items
             .iter()
             .enumerate()
+            .filter(|(at, _)| !queued_tail || Some(*at) != unsent)
             .map(|(at, i)| match i {
+                Item::You(t) if unsent == Some(at) => json!({"kind": "note", "text": format!("Not sent\n\n{t}")}),
                 Item::You(t) => json!({"kind": "you", "text": t}),
                 Item::Agent(t) => json!({"kind": "agent", "text": t}),
                 Item::Tool(t) => match details.get(&at) {
@@ -871,7 +1141,24 @@ impl Thread {
             let u = locked(&self.usage);
             json!([u.0, u.1, u.2, u.3.clone()])
         };
-        let _ = crate::files::replace(path, &json!({"session": *locked(&self.session), "agent": agent_of(&self.spec), "brief": self.told.load(Ordering::Relaxed), "usage": usage, "items": items}).to_string());
+        // A crash midway through a selector exchange must not resume the changed
+        // session under the old launch command.
+        let session = if self.changing_target.load(Ordering::Acquire) { String::new() } else { locked(&self.session).clone() };
+        let saved = crate::files::replace(
+            path,
+            &json!({"session": session, "agent": agent_command(&locked(&self.command)),
+                "brief": self.told.load(Ordering::Relaxed), "usage": usage, "items": items,
+                "dispatched": dispatch.unwrap_or_else(|| self.dispatched()), "unconfirmed": dispatch.is_some() || self.delivery_uncertain()
+            })
+            .to_string(),
+        )
+        .is_ok();
+        if saved && let Some(id) = dispatch {
+            self.unsent.store(false, Ordering::Release);
+            self.unconfirmed.store(true, Ordering::Release);
+            self.dispatched.store(id, Ordering::Release);
+        }
+        saved
     }
 
     fn write(&self, v: Value) -> bool {
@@ -886,12 +1173,47 @@ impl Thread {
         self.send_as(text.clone(), Item::You(text))
     }
 
+    pub fn send_queued(self: &Arc<Self>, target: &Spec, id: u64, text: String) -> bool {
+        id != 0 && self.admit(text.clone(), Item::You(text), id, Some(target))
+    }
+
+    pub fn send_review(self: &Arc<Self>, target: &Spec, text: String, shown: Item) -> bool {
+        self.admit(text, shown, 0, Some(target))
+    }
+
+    /// Opening the transport sends no prompt. Send can join this launch at any
+    /// point, including before the child has published its input pipe.
+    pub fn prepare(self: &Arc<Self>) {
+        if self.state() != State::Off || self.busy() || self.retired.load(Ordering::Acquire) {
+            return;
+        }
+        *locked(&self.asked) = std::time::Instant::now();
+        self.start(State::Preparing);
+    }
+
     /// Sends `text` to the agent and puts `shown` in the conversation in its place: for a message
     /// the app writes, where the person only pressed a button.
     pub fn send_as(self: &Arc<Self>, text: String, shown: Item) {
-        if self.busy() || self.retired.load(Ordering::Acquire) {
-            return;
+        self.admit(text, shown, 0, None);
+    }
+
+    fn admit(self: &Arc<Self>, text: String, shown: Item, delivery: u64, target: Option<&Spec>) -> bool {
+        // Child teardown clears both the pending message and its receipt ID.
+        // Publish the two together so a replacement never sends an unrecorded retry.
+        let wire = locked(&self.wire);
+        if self.busy() || self.retired.load(Ordering::Acquire) || (delivery != 0 && delivery <= self.dispatched()) {
+            return false;
         }
+        // The child selected for a switch can disappear between picking an
+        // agent and submitting. Never fall back to its previous provider.
+        if let Some(target) = target {
+            let matches =
+                wire.as_ref().and_then(|w| w.switch.as_ref()).map_or_else(|| self.matches_command(target), |s| s.argv == target.argv);
+            if !matches || self.spec.dir != target.dir {
+                return false;
+            }
+        }
+        self.sending.store(delivery, Ordering::Release);
         self.away.store(false, Ordering::Relaxed);
         if let Some(who) = locked(&self.handed).take() {
             self.push(Item::Coop(format!("{who} answers from here.")));
@@ -899,31 +1221,62 @@ impl Thread {
         *locked(&self.decision) = None;
         *locked(&self.cut) = None;
         self.settled.store(locked(&self.items).len(), Ordering::Relaxed);
+        self.unsent.store(true, Ordering::Release);
         self.push(shown);
         *locked(&self.asked) = std::time::Instant::now();
         self.save();
-        {
-            let wire = locked(&self.wire);
-            if let Some(wire) = wire.as_ref().filter(|_| self.state() == State::Waiting) {
-                let child = wire.child.clone();
-                let this = self.clone();
-                self.set(State::Working);
-                std::thread::spawn(move || {
-                    this.get_ready();
-                    this.prompt(text, &child)
-                });
-                return;
-            }
+        if let Some(wire) = wire.as_ref().filter(|_| self.state() == State::Waiting) {
+            let child = wire.child.clone();
+            let this = self.clone();
+            self.set(State::Working);
+            std::thread::spawn(move || {
+                this.get_ready();
+                this.prompt(text, &child)
+            });
+            return true;
         }
-        *locked(&self.pending) = Some(text);
-        self.set(State::Starting);
+        let brief = locked(&self.ready).take().map(std::thread::spawn);
+        *locked(&self.pending) = Some(Pending { text, brief });
+        if self.state() == State::Preparing {
+            self.set(State::Starting);
+        } else {
+            self.start(State::Starting);
+        }
+        true
+    }
+
+    fn start(self: &Arc<Self>, state: State) {
+        locked(&self.timings).clear();
+        *locked(&self.startup) = Startup::new(if self.spec.project_agent { "Checking the project" } else { "Starting the box" });
+        if self.spec.project_agent {
+            crate::diagnostics::note(&self.spec.dir, "Agent startup", 0.0, "Started");
+        }
+        locked(&self.errs).clear();
+        self.set(state);
         let this = self.clone();
         std::thread::spawn(move || {
-            this.get_ready();
             let end = this.run();
+            this.finish_startup(if end.is_err() { "Startup failed" } else { "Stopped" });
+            if end.is_err() && this.spec.project_agent {
+                crate::diagnostics::note(&this.spec.dir, "ACP connection", this.busy_for(), "Connection failed");
+            }
             let mut wire = locked(&this.wire);
+            if wire.as_ref().is_some_and(|w| w.switch.is_some()) {
+                locked(&this.session).clear();
+            }
+            this.changing_target.store(false, Ordering::Release);
             *wire = None;
             *locked(&this.turn) = None;
+            // Keep this turn busy until its brief is finished, without holding
+            // the wire while the writer waits on the window's project list.
+            let pending = locked(&this.pending).take();
+            this.mark_unsent();
+            this.sending.store(0, Ordering::Release);
+            if let Some(job) = pending.and_then(|p| p.brief) {
+                drop(wire);
+                let _ = job.join();
+                wire = locked(&this.wire);
+            }
             // Saved before it reads as ended, so a window that lets it go reads this back.
             this.keep();
             match end {
@@ -959,7 +1312,43 @@ impl Thread {
         locked(&self.plan).clone()
     }
 
-    fn prompt(&self, text: String, child: &Arc<Mutex<std::process::Child>>) {
+    pub fn set_speed(&self, speed: Option<Speed>) {
+        *locked(&self.speed) = speed;
+    }
+
+    pub fn speeds(&self) -> Option<Speeds> {
+        locked(&self.wire).as_ref()?.speeds
+    }
+
+    fn prompt(self: &Arc<Self>, text: String, child: &Arc<Mutex<std::process::Child>>) {
+        let Some(text) = self.begin_switch(text, child) else { return };
+        // Wait for the adapter's reply before sending a prompt at a different
+        // price. Neither a failed change nor a cancel should consume the brief.
+        if let Some(speed) = *locked(&self.speed) {
+            let mut wire = locked(&self.wire);
+            let Some(w) = wire.as_mut().filter(|w| Arc::ptr_eq(&w.child, child)) else { return };
+            let mut choices = w.speeds.unwrap_or_default();
+            // The first option list can still describe the adapter's default
+            // model. Ask the adapter about the requested model before giving up.
+            if choices.fast.is_none() && locked(&self.command).last().is_some_and(|a| a.starts_with("claude")) {
+                choices.fast = Some("fast");
+            }
+            if let Some((key, value)) = choices.change(speed) {
+                let id = self.ids.fetch_add(1, Ordering::Relaxed);
+                let session = locked(&self.session).clone();
+                let request = json!({"jsonrpc":"2.0","id":id,"method":"session/set_config_option",
+                    "params":{"sessionId":session,"configId":key,"value":value}});
+                w.changing_speed = Some(SpeedChange { id, speed, key, text, requested: std::time::Instant::now() });
+                if writeln!(w.stdin, "{request}").and_then(|_| w.stdin.flush()).is_err() {
+                    let _ = locked(child).kill();
+                }
+                return;
+            }
+        }
+        self.send_prompt(text, child);
+    }
+
+    fn send_prompt(self: &Arc<Self>, text: String, child: &Arc<Mutex<std::process::Child>>) {
         // A cancel or restart can finish while Git is reading the checkout. Only
         // the original session may receive this message.
         let before = checkout(&self.spec.dir);
@@ -999,9 +1388,21 @@ impl Thread {
         *locked(&self.turn) = Some(id);
         let session = locked(&self.session).clone();
         let request = json!({"jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": {"sessionId": session, "prompt": [{"type": "text", "text": said}]}});
+        let delivery = self.sending();
+        if delivery != 0 && !self.checkpoint(Some(delivery)) {
+            *locked(&self.cut) = Some("The message is still queued because Coop could not save its delivery record.".into());
+            *locked(&self.turn) = None;
+            let _ = locked(child).kill();
+            return;
+        }
+        // A failing flush can still deliver a complete request.
+        self.unsent.store(false, Ordering::Release);
         if writeln!(w.stdin, "{request}").and_then(|_| w.stdin.flush()).is_err() {
             *locked(&self.turn) = None;
             let _ = locked(child).kill();
+        } else {
+            self.unsent.store(false, Ordering::Release);
+            self.save();
         }
     }
 
@@ -1051,11 +1452,24 @@ impl Thread {
             // Simulated conversations have no child process to signal its exit.
             return self.set(State::Off);
         }
+        self.close_wire(&mut locked(&self.wire));
+    }
+
+    pub fn cancel_startup(&self) {
         let mut wire = locked(&self.wire);
-        if wire.is_some() || self.state() == State::Starting {
+        if matches!(self.state(), State::Preparing | State::Starting) && locked(&self.startup).active {
+            self.close_wire(&mut wire);
+        }
+    }
+
+    fn close_wire(&self, wire: &mut Option<Wire>) {
+        if wire.is_some() || matches!(self.state(), State::Preparing | State::Starting) {
             self.closing.store(true, Ordering::Release);
         }
-        if let Some(Wire { stdin, child }) = wire.take() {
+        if let Some(Wire { stdin, child, switch, .. }) = wire.take() {
+            if switch.is_some() {
+                locked(&self.session).clear();
+            }
             drop(stdin);
             // The process may already have exited and its PID may have been reused.
             std::thread::spawn(move || {
@@ -1069,9 +1483,19 @@ impl Thread {
     }
 
     fn run(self: &Arc<Self>) -> Result<(), String> {
-        let argv = &self.spec.argv;
+        let argv = locked(&self.command).clone();
         let program = argv.first().ok_or("This conversation has no agent command")?;
-        let mut child = Command::new(live::find(program))
+        let mut command = Command::new(live::find(program));
+        command.env("COOP_DESKTOP_STARTUP", "1");
+        // Let the supervisor defer warming until the first message is sent.
+        // Leave the user's COOP_ACP_WARM setting intact.
+        let recovery = if self.spec.project_agent {
+            command.env("COOP_DESKTOP_ACP", "1");
+            crate::acp_host::attach(&mut command).ok()
+        } else {
+            None
+        };
+        let mut child = command
             .args(&argv[1..])
             .current_dir(&self.spec.dir)
             .env("PATH", live::child_path())
@@ -1081,6 +1505,7 @@ impl Thread {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("Could not run coop: {e}"))?;
+        drop(recovery);
         let stdin = child.stdin.take().ok_or("coop gave no input")?;
         let stdout = child.stdout.take().ok_or("coop gave no output")?;
         let said = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -1089,6 +1514,23 @@ impl Thread {
             let me = self.clone();
             std::thread::spawn(move || {
                 for line in BufReader::new(err).lines().map_while(Result::ok) {
+                    if me.spec.project_agent
+                        && let Some(step) = line.strip_prefix("coop-desktop-start ")
+                    {
+                        let label = match step {
+                            "slot" => "Waiting for a startup slot",
+                            "cleanup" => "Checking for abandoned boxes",
+                            "image" => "Checking the box image",
+                            "box" => "Preparing the box",
+                            "helpers" => "Starting box helpers",
+                            "mounts" => "Preparing project files",
+                            "container" => "Creating the agent container",
+                            "agent" => "Starting the agent",
+                            _ => continue,
+                        };
+                        me.startup_step(label, true);
+                        continue;
+                    }
                     {
                         let mut errs = locked(&me.errs);
                         errs.push(line.clone());
@@ -1114,9 +1556,29 @@ impl Thread {
                 let _ = child.wait();
                 return Ok(());
             }
-            *wire = Some(Wire { stdin, child: child.clone() });
+            *wire = Some(Wire {
+                options: Value::Null,
+                switch: None,
+                previous_targets: Default::default(),
+                stdin,
+                child: child.clone(),
+                speeds: None,
+                changing_speed: None,
+            });
         }
-        self.write(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}}}));
+        // A broken setup pipe cannot produce the response the reader awaits.
+        let setup = |request| -> Result<(), String> {
+            if self.write(request) || self.closing.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            let mut process = locked(&child);
+            let _ = process.kill();
+            let _ = process.wait();
+            Err(format!("{}. The connection to coop closed during startup.", self.startup_label()))
+        };
+        setup(
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}}}),
+        )?;
         let new = json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": self.spec.dir, "mcpServers": []}});
         // While an earlier session loads, the agent repeats what was said in it. That is
         // already here.
@@ -1130,6 +1592,35 @@ impl Thread {
                 .get("error")
                 .filter(|_| method.is_none())
                 .map(|e| e.get("message").and_then(Value::as_str).unwrap_or("The agent refused").to_string());
+            let options = match method {
+                Some("session/update") => v.pointer("/params/update/configOptions"),
+                None => v.pointer("/result/configOptions"),
+                _ => None,
+            };
+            if let Some(text) = self.switch_response(&v, options) {
+                self.prompt(text, &child);
+                continue;
+            }
+            if let (None, Some(id)) = (method, id) {
+                let changing = locked(&self.wire).as_mut().and_then(|w| w.changing_speed.take_if(|change| change.id == id));
+                if let Some(change) = changing {
+                    if error.is_none() && change.confirmed(options) {
+                        self.send_prompt(change.text, &child);
+                    } else {
+                        let why = error.unwrap_or_else(|| "The model or account does not offer that speed.".into());
+                        let note = format!("Could not switch to {}. {why} Choose another speed and try again.", change.speed.name());
+                        // Keep the text visible without replaying an unsent
+                        // instruction in the history of a later prompt.
+                        self.mark_unsent();
+                        self.sending.store(0, Ordering::Release);
+                        *locked(&self.cut) = Some(note.clone());
+                        self.push(Item::Note(note));
+                        self.set(State::Waiting);
+                        self.keep();
+                    }
+                    continue;
+                }
+            }
             match (method, id) {
                 (None, Some(1)) => {
                     if let Some(why) = error {
@@ -1142,16 +1633,21 @@ impl Thread {
                     let can_load = v.pointer("/result/agentCapabilities/loadSession").and_then(Value::as_bool).unwrap_or(false);
                     if !earlier.is_empty() && can_load {
                         loading = true;
-                        self.write(json!({"jsonrpc": "2.0", "id": 3, "method": "session/load", "params": {"sessionId": earlier, "cwd": self.spec.dir, "mcpServers": []}}));
+                        self.startup_step("Reopening the conversation", false);
+                        setup(
+                            json!({"jsonrpc": "2.0", "id": 3, "method": "session/load", "params": {"sessionId": earlier, "cwd": self.spec.dir, "mcpServers": []}}),
+                        )?;
                     } else {
-                        self.write(new.clone());
+                        self.startup_step("Opening the conversation", false);
+                        setup(new.clone())?;
                     }
                 }
                 // The earlier session is open again, or is gone and a new one starts.
                 (None, Some(3)) => {
                     loading = false;
                     if error.is_some() {
-                        self.write(new.clone());
+                        self.startup_step("Opening a new session", false);
+                        setup(new.clone())?;
                     } else {
                         // It keeps what was said. It has the instructions only if it was given
                         // these ones: a session opened before it was ever written to has none,
@@ -1178,9 +1674,13 @@ impl Thread {
                 }
                 (None, Some(id)) if *locked(&self.turn) == Some(id) => {
                     *locked(&self.turn) = None;
+                    self.unconfirmed.store(false, Ordering::Release);
                     let cancelled = v.pointer("/result/stopReason").and_then(Value::as_str) == Some("cancelled");
                     *locked(&self.cut) = error.clone().or_else(|| cancelled.then(|| "The agent was stopped".to_string()));
                     if let Some(why) = error {
+                        if self.spec.project_agent {
+                            crate::diagnostics::note(&self.spec.dir, "Agent response", self.busy_for(), "ACP returned an error");
+                        }
                         self.push(Item::Note(why));
                     }
                     let (before, after) = (locked(&self.before).take(), checkout(&self.spec.dir));
@@ -1198,6 +1698,7 @@ impl Thread {
                         }
                     }
                     tools.clear();
+                    self.sending.store(0, Ordering::Release);
                     self.set(State::Waiting);
                     self.keep();
                 }
@@ -1357,19 +1858,145 @@ impl Thread {
     /// The session is open: the message that waited for it goes out.
     fn opened(self: &Arc<Self>, child: &Arc<Mutex<std::process::Child>>) {
         self.keep();
-        match locked(&self.pending).take() {
-            Some(text) => {
-                self.set(State::Working);
-                self.prompt(text, child);
+        let pending = {
+            let wire = locked(&self.wire);
+            if !wire.as_ref().is_some_and(|w| Arc::ptr_eq(&w.child, child)) {
+                return;
             }
-            None => self.set(State::Waiting),
+            let Some(pending) = locked(&self.pending).take() else {
+                self.finish_startup("Ready");
+                return self.set(State::Waiting);
+            };
+            pending
+        };
+        if let Some(job) = pending.brief {
+            self.startup_step("Preparing project context", false);
+            let _ = job.join();
         }
+        self.finish_startup("Ready");
+        self.set(State::Working);
+        self.prompt(pending.text, child);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_step_time_resets_and_transport_cannot_overwrite_handshake() {
+        let t = Thread::shown(Vec::new(), State::Starting);
+        let now = std::time::Instant::now();
+        *locked(&t.startup) = Startup {
+            label: "Starting the agent",
+            started: now - std::time::Duration::from_secs(33),
+            changed: now - std::time::Duration::from_secs(25),
+            active: true,
+            retry: false,
+        };
+        t.startup_step("Opening the conversation", false);
+        let (step, total) = t.startup_times();
+        assert!(step < 2.0 && total >= 33.0);
+        t.startup_step("Preparing the box", true);
+        assert_eq!(t.startup_label(), "Opening the conversation");
+        t.finish_startup("Ready");
+        assert!(!locked(&t.startup).active);
+    }
+
+    #[test]
+    fn restored_dispatch_receipt_blocks_retry_even_without_an_acp_response() {
+        let dir = std::env::temp_dir().join(format!("coop-gui-dispatch-{}", std::process::id()));
+        let spec = Spec { file: dir.join("thread.json").to_string_lossy().into_owned(), ..Default::default() };
+        let t = Thread::open(spec.clone());
+        t.sending.store(42, Ordering::Release);
+        t.unsent.store(true, Ordering::Release);
+        t.push(Item::You("Inspect [@photo](photo.png)".into()));
+        t.keep();
+        let before = Thread::open(spec.clone());
+        assert_eq!(before.dispatched(), 0);
+        assert!(!before.has_you());
+        assert!(t.checkpoint(Some(42)));
+        let after = Thread::open(spec);
+        assert!(after.delivery_uncertain() && after.has_you());
+        assert_eq!(after.dispatched(), 42);
+        assert!(!after.send_queued(&after.spec, 42, "repeat".into()));
+        let mut changed = after.current_spec();
+        changed.argv.push("other-provider".into());
+        assert!(!after.send_queued(&changed, 43, "wrong provider".into()));
+        assert_eq!(after.sending(), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn failed_checkpoint_leaves_the_message_retryable() {
+        let t = Thread::shown(Vec::new(), State::Preparing);
+        assert!(!t.checkpoint(Some(42)));
+        assert_eq!(t.dispatched(), 0);
+        assert!(!t.delivery_uncertain());
+    }
+
+    #[test]
+    fn interrupted_start_does_not_replay_the_unsent_question() {
+        let t = Thread::shown(vec![Item::You("earlier".into())], State::Preparing);
+        t.send("hi".into());
+        t.mark_unsent();
+        assert!(matches!(&t.items()[1], Item::Note(s) if s == "Not sent\n\nhi"));
+        t.push(Item::You("hi".into()));
+        assert_eq!(t.earlier(), "Person: earlier");
+    }
+
+    #[test]
+    fn send_joins_a_box_that_is_still_starting_without_launching_a_second_one() {
+        let t = Thread::shown(Vec::new(), State::Preparing);
+        assert!(!t.busy());
+        assert!(locked(&t.pending).is_none());
+        let prepared = Arc::new(AtomicBool::new(false));
+        let ran = prepared.clone();
+        t.before_next(move || ran.store(true, Ordering::Release));
+        t.send("first".into());
+        assert!(t.busy() && t.state() == State::Starting);
+        t.send("second".into());
+        let pending = locked(&t.pending).take().unwrap();
+        assert_eq!(pending.text, "first");
+        pending.brief.unwrap().join().unwrap();
+        assert!(prepared.load(Ordering::Acquire));
+        assert_eq!(t.items().len(), 1);
+    }
+
+    #[test]
+    fn a_speed_change_needs_its_own_explicit_confirmation() {
+        let change = SpeedChange {
+            id: 17,
+            speed: Speed::Standard,
+            key: "ultrafast-mode",
+            text: "hello".into(),
+            requested: std::time::Instant::now(),
+        };
+        assert!(!change.confirmed(None));
+        assert!(!change.confirmed(Some(&json!([]))));
+        assert!(!change.confirmed(Some(&json!([{"id":"fast-mode","currentValue":"off"}]))));
+        assert!(change.confirmed(Some(&json!([{"id":"ultrafast-mode","currentValue":"off"}]))));
+    }
+
+    #[test]
+    fn speed_uses_the_session_switches_and_only_changes_the_active_tier() {
+        assert_eq!(Speed::saved(None), Speed::Standard);
+        assert_eq!(Speed::saved(Some("Ultrafast")), Speed::Ultrafast);
+        let fast = Speeds::read(&json!([{"id":"fast-mode","currentValue":"off"}])).unwrap();
+        assert!(fast.supports(Speed::Fast));
+        assert!(!fast.supports(Speed::Ultrafast));
+        assert_eq!(fast.change(Speed::Fast), Some(("fast-mode", "on")));
+        let ultra = Speeds::read(&json!([
+            {"id":"fast-mode","currentValue":"off"},
+            {"id":"ultrafast-mode","currentValue":"on"}
+        ]))
+        .unwrap();
+        assert_eq!(ultra.change(Speed::Ultrafast), None);
+        assert_eq!(ultra.change(Speed::Fast), Some(("fast-mode", "on")));
+        assert_eq!(ultra.change(Speed::Standard), Some(("ultrafast-mode", "off")));
+        let claude = Speeds::read(&json!([{"id":"fast","currentValue":"on"}])).unwrap();
+        assert_eq!(claude.change(Speed::Standard), Some(("fast", "off")));
+    }
 
     #[test]
     fn a_job_before_the_message_that_panics_still_lets_it_go() {

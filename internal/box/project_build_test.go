@@ -65,7 +65,7 @@ func TestFilteredProjectImageRequiresExplicitBuild(t *testing.T) {
 	// filteredProjectImage holds only the filtered Docker binding, which cannot build: a launch
 	// never runs repository build instructions, it asks for an explicit build.
 	_, _, err = filteredProjectImage(context.Background(), &config.Config{}, d, f.store,
-		RunSpec{Repo: repo, Quiet: true}, fixtureCandidate())
+		RunSpec{Repo: repo, Quiet: true}, fixtureCandidate(), nil)
 	if err == nil || !strings.Contains(err.Error(), "coop build --egress filtered") {
 		t.Fatalf("missing explicit build recovery: %v", err)
 	}
@@ -503,7 +503,7 @@ func TestFilteredProjectImageReusesAnUnchangedBuild(t *testing.T) {
 		if !withStore {
 			store = nil
 		}
-		image, _, err := filteredProjectImage(ctx, reuseCfg, d, store, RunSpec{Repo: repo, Quiet: true}, fixtureCandidate())
+		image, _, err := filteredProjectImage(ctx, reuseCfg, d, store, RunSpec{Repo: repo, Quiet: true}, fixtureCandidate(), nil)
 		return image, err
 	}
 	expect := func(step string, withStore bool, image string, wantBuilds int) {

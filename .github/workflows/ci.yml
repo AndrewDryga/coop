@@ -88,9 +88,8 @@ jobs:
           echo 'All free checks and runtime jobs passed.'
 
   # Exercise the real container boundary per runtime, so a change that breaks isolation,
-  # process reaping, signal forwarding, or a runtime's run-args fails CI. Docker is the one
-  # supported runtime CI can drive and is blocking. Apple's `container` needs macOS 26+ runners, so
-  # it isn't covered here yet — the matrix is where it lands when they exist.
+  # process reaping, signal forwarding or run arguments fails CI. Docker blocks release.
+  # apple-container.yml checks the Mac integration and can qualify a dedicated VM host.
   doctor:
     runs-on: ubuntu-latest
     timeout-minutes: 30

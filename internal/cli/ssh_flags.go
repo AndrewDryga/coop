@@ -86,8 +86,8 @@ func (a *app) refuseSSHRuntime() error {
 		return nil
 	}
 	return &ui.UsageError{
-		Headline: fmt.Sprintf("--ssh needs Docker; %s cannot run Coop's SSH agent helper", filepath.Base(a.rt.Name)),
-		Cause:    "Set COOP_RUNTIME=docker, or leave out --ssh.",
+		Headline: fmt.Sprintf("The %s runtime isn't ready for --ssh", filepath.Base(a.rt.Name)),
+		Cause:    "Run coop doctor to check the runtime, or leave out --ssh.",
 	}
 }
 

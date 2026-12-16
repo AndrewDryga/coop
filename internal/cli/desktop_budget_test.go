@@ -1,0 +1,105 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/AndrewDryga/coop/internal/acpproxy"
+	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/config"
+)
+
+func TestDesktopStartupLeases(t *testing.T) {
+	t.Setenv("COOP_DESKTOP_ACP", "")
+	t.Setenv("COOP_DESKTOP_STARTUP", "")
+	a := &app{cfg: &config.Config{ConfigDir: t.TempDir()}}
+	if a.desktopBudget() != nil {
+		t.Fatal("ordinary CLI got desktop scheduling")
+	}
+	t.Setenv("COOP_DESKTOP_STARTUP", "1")
+	b := a.desktopBudget()
+	b.pressure = func() bool { return false }
+	second := a.desktopBudget()
+	second.pressure = b.pressure
+	lease := b.spare()
+	if lease == nil {
+		t.Fatal("idle host refused first spare")
+	}
+	defer lease.release()
+	if second.spare() != nil {
+		t.Fatal("overlapping spare launches")
+	}
+	// The second slot is held by that warmup. The first still serves live work.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	launched := false
+	spec := box.RunSpec{Ctx: ctx, OnRuntimeLaunch: func() { launched = true }}
+	release, err := a.desktopLaunch(&spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	short, stop := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer stop()
+	if _, err := second.start(short); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("third launch: %v", err)
+	}
+	lease.started()
+	if second.spare() != nil {
+		t.Fatal("foreground start lost priority")
+	}
+	spec.OnRuntimeLaunch()
+	if !launched || second.busy() {
+		t.Fatal("runtime callback or early release lost")
+	}
+	spare := second.spare()
+	if spare == nil {
+		t.Fatal("second spare blocked after launch")
+	}
+	defer spare.release()
+	child := &acpproxy.Child{}
+	spare.track(child)
+	if b.spare() != nil {
+		t.Fatal("more than two parked across projects")
+	}
+	child.SetActive(true)
+	third := b.spare()
+	if third == nil {
+		t.Fatal("checkout kept a parked slot")
+	}
+	third.release()
+	child.Stop()
+	build, err := b.build(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer build()
+	if second.spare() != nil {
+		t.Fatal("spare raced a build")
+	}
+	short, stop2 := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer stop2()
+	if _, err := second.build(short, true); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("overlapping builds: %v", err)
+	}
+	build()
+	b.pressure = func() bool { return true }
+	if b.spare() != nil {
+		t.Fatal("spare launched under pressure")
+	}
+}
+
+func TestDesktopSparePrefersRecentProvider(t *testing.T) {
+	b := desktopBudget{dir: t.TempDir()}
+	b.remember("codex")
+	choices := []string{"claude", "codex"}
+	now := time.Now()
+	if got := b.preferred(choices, now); got != "codex" {
+		t.Fatalf("recently used provider lost: %q", got)
+	}
+	if got := b.preferred(choices, now.Add(8*24*time.Hour)); got != "claude" {
+		t.Fatalf("expired preference retained: %q", got)
+	}
+}

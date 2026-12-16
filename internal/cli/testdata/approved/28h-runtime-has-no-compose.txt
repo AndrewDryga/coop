@@ -1,5 +1,5 @@
 ✗ Could not start services
 
-      Apple container does not support Compose.
+      Apple container isn't ready to run project services.
 
-  Use Docker for this project's services.
+  Run coop doctor to check the runtime.

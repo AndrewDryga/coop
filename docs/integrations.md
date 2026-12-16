@@ -34,8 +34,8 @@ the box. We call this an editor session.
 ### Set up Zed
 
 1. Install co:op. The [install script](install.md) puts `coop` in `~/.local/bin`. If it finds
-   Docker, it also builds the box image, which includes the ACP adapters. Check that your shell can
-   find `coop`:
+   Docker or Apple Container, it also builds the box image with the ACP adapters. Check that your
+   shell can find `coop`:
 
 ```bash
 command -v coop      # for example /Users/you/.local/bin/coop
@@ -196,7 +196,7 @@ and sends your prompt when the limit resets.
 
 ### Restarts
 
-A box can stop during `coop build` or `coop update`, when it runs out of memory, or when Docker
+A box can stop during `coop build` or `coop update`, when it runs out of memory, or when the runtime
 restarts. co:op keeps the editor connected and starts another box, even for a thread that hasn't
 received a message yet.
 
@@ -355,7 +355,7 @@ now has open networking or none, so the thread asks you to reconnect. A message 
 delivered, so send it again after you reconnect.
 
 A waiting session runs on a box that only keeps the editor connected. If that box can't start
-either, as happens when Docker has stopped, the session stops, and the agent log has the reason. A
+either, as happens when the runtime has stopped, the session stops, and the agent log has the reason. A
 session started with `--egress offline` doesn't wait on a broken `.agent/project.yaml`, because
 that box would have a network. The editor's log says what's wrong.
 

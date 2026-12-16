@@ -108,9 +108,18 @@ fn rows_in_view(top: f32, seen: f32, count: usize) -> (usize, usize) {
     (first, (((top + seen) / ROW).ceil() as usize + 4).clamp(first, count))
 }
 
-/// A day's filing time is not recorded, only its date: a task is drawn from that morning.
+/// Older tasks only have the date in their id. Keep that estimate out of measured durations.
 fn filed_of(t: &Task) -> Option<f64> {
-    day_of(t.date()).map(|d| d as f64 + 0.375)
+    let first = t.more.state_periods.first();
+    if let Some(p) = first.filter(|p| p.filed) {
+        return Some(day_frac(p.since));
+    }
+    let date = day_of(t.date()).map(|d| d as f64 + 0.375);
+    match (date, first) {
+        (Some(at), Some(p)) => Some(at.min(day_frac(p.since))),
+        (None, Some(p)) => Some(day_frac(p.since)),
+        _ => date,
+    }
 }
 
 /// The days before now the chart shows.
@@ -244,7 +253,7 @@ fn waited_for_you(t: &Task, start: f64, now: f64) -> f64 {
 }
 
 fn open_item<'a>(p: &'a Project, t: &'a Task, now: f64) -> Item<'a> {
-    let filed = filed_of(t).unwrap_or(now).min(now - 0.01);
+    let filed = filed_of(t).unwrap_or(now).min(now);
     Item { p, t, filed, begin: filed, end: now, due: None, kind: if t.state == TaskState::Blocked { Kind::Blocked } else { Kind::Open } }
 }
 
@@ -277,7 +286,7 @@ impl Render for DragRowView {
             .font_family(theme::SANS)
             .text_size(px(12.5))
             .text_color(theme::text())
-            .child(div().truncate().child(self.0.clone()))
+            .child(div().clipped(self.0.clone()))
     }
 }
 
@@ -434,6 +443,11 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     for (q, t) in shown.iter().filter(|(_, t)| !t.more.backlog) {
         visible_in.entry(q.name.as_str()).or_default().insert(t.id.as_str());
     }
+    // Use the same commits for the completion date of older tasks and the marks on their rows.
+    let mut by_task: HashMap<(&str, &str), Vec<&Shipped>> = HashMap::new();
+    for c in w.shipped.iter().chain(&w.unlanded) {
+        by_task.entry((c.project.as_str(), c.task.as_str())).or_default().push(c);
+    }
     let mut lines: Vec<Line> = Vec::new();
     // Each project's header row, and how many rows it has under it.
     let mut spans: Vec<(&Project, usize, usize)> = Vec::new();
@@ -500,11 +514,11 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .copied()
             .filter(|t| t.state == TaskState::Done)
             .filter_map(|t| {
-                // A project may have years of archived cards: its closing commit comes from the world's index.
-                let closed = w.task_commit(&p.name, &t.id).map(|c| c.at).or(t.more.changed).map(day_frac)?;
+                let commits = by_task.get(&(p.name.as_str(), t.id.as_str())).map_or(&[][..], Vec::as_slice);
+                let closed = closed_at(t, commits).map(day_frac)?;
                 // The id gives only the day a task was filed, and the chart puts that at mid-morning.
                 // A task closed earlier that day was filed before it closed, never after.
-                let filed = filed_of(t)?.min(closed - 0.02);
+                let filed = filed_of(t)?.min(closed);
                 Some(Item { p, t, filed, begin: filed, end: closed, due: None, kind: Kind::Done })
             })
             .collect();
@@ -515,10 +529,10 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         let kept = done.iter().position(|i| open(i)).map(|ix| done.remove(ix));
         // The newest of them are listed; the group counts them all and a row after it lists the rest.
         done.retain(|i| i.end >= start && i.begin <= start + total && shown(i));
-        done.sort_by(|a, b| b.end.total_cmp(&a.end).then(a.t.id.cmp(&b.t.id)));
+        done.sort_by(newest_done_first);
         let more = keep_newest(&mut done, shell.timeline_all_done.contains(&p.name));
         if let Some(item) = kept {
-            let at = done.iter().position(|i| i.end < item.end).unwrap_or(done.len());
+            let at = done.partition_point(|i| newest_done_first(i, &item).is_lt());
             done.insert(at, item);
         }
         // What waits for the person, the longest wait first.
@@ -808,10 +822,6 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     // The commits that carry each task's trailer, by row: the middle of the filled mark when it
     // reached main, of the ring when it was written apart from that mark or off main, and whether
     // it waits in a fork. A fork's commit that has not landed is among them, though not among what shipped.
-    let mut by_task: HashMap<(&str, &str), Vec<&Shipped>> = HashMap::new();
-    for c in w.shipped.iter().chain(&w.unlanded) {
-        by_task.entry((c.project.as_str(), c.task.as_str())).or_default().push(c);
-    }
     let at = |d: f64| x(d).clamp(-12., width + 12.);
     let commits: Vec<Vec<(Option<f32>, Option<f32>, bool, &Shipped)>> = lines
         .iter()
@@ -921,13 +931,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         .gap(px(7.))
                         .child(agent_icon(&r.agent, r.kind, 13., theme::text()))
                         .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme::text())
-                                .child(name),
+                            div().min_w_0().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(name),
                         )
                         .child(num(count.to_string()).text_size(px(11.5)).text_color(theme::muted()))
                         .child(div().flex_1())
@@ -992,6 +996,10 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             let stages = shell.histories.get(&p.name).and_then(|h| h.by_task.get(&t.id));
             let spent = t.more.cost.or_else(|| stages.map(|s| s.iter().map(|x| x.cost).sum::<f32>()).filter(|c| *c > 0.0));
             let used = t.more.tokens.or_else(|| stages.map(|s| s.iter().map(|x| x.tokens).sum::<u64>()).filter(|n| *n > 0));
+            let periods = intervals(t, now);
+            let progress = duration_in(&periods, TaskState::InProgress)
+                .map(|time| if complete_history(t) { format!("{time} in progress") } else { format!("{time} recorded") })
+                .or_else(|| recorded_work(stages?).map(|time| format!("{time} work")));
             // What the bar says about itself, to its right.
             let says: Div = {
                 let line = div().flex().items_center().gap(px(5.)).text_size(px(11.5)).whitespace_nowrap();
@@ -1012,9 +1020,9 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                             .map(|b| b.title.clone());
                         let days = (now - it.filed).floor() as i64;
                         line.text_color(theme::muted()).map(|d| match (after, t.waits.clone()) {
-                            (Some(title), _) => d
-                                .child(icon("clock", 12., theme::muted()))
-                                .child(div().max_w(px(220.)).truncate().child(format!("After {title}"))),
+                            (Some(title), _) => {
+                                d.child(icon("clock", 12., theme::muted())).child(div().max_w(px(220.)).clipped(format!("After {title}")))
+                            }
                             (None, Some(what)) => d.child(icon("clock", 12., theme::muted())).child(format!("Waits {what}")),
                             (None, None) if led && order == 0 => d.text_color(theme::body()).child("Next"),
                             (None, None) => d.child(if days < 1 { "Queued today".to_string() } else { format!("Queued {days}d") }),
@@ -1027,6 +1035,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                     Kind::Done => {
                         let c = proof(w, &p.name, t);
                         line.text_color(theme::muted())
+                            .when_some(progress, |d, time| d.child(num(time)))
                             .when_some(c, |d, c| {
                                 d.child(icon("commit", 12., theme::success()))
                                     .child(div().text_color(theme::success()).child(format!("+{}", c.added)))
@@ -1071,7 +1080,10 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             // When it waited for the person before, and since when it waits now.
             let (ended, asked) = waits(t, now);
             // The part of the bar an agent is on right now.
-            let live = run.filter(|_| it.kind == Kind::Open).and_then(|r| r.started).map(|at| (x(day_frac(at)).clamp(left, right), right));
+            let live = run
+                .filter(|_| it.kind == Kind::Open)
+                .and_then(|r| current_since(t).or(r.started))
+                .map(|at| (x(day_frac(at)).clamp(left, right), right));
             // What the bar says when the pointer rests on it. The stages and waits drawn over it say their own.
             let span_says = span_lines(&it, now, stuck.clone(), run, stages.map(Vec::as_slice));
             let bar = div()
@@ -1082,7 +1094,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 .left(px(left))
                 .w(px((right - left).max(5.)))
                 .rounded(px(5.))
-                .tooltip(lines_tip(span_says, shell.span_card.clone()));
+                .tooltip(lines_tip(span_says.clone(), shell.span_card.clone()));
             action(("timeline-row", i))
                 .h(px(ROW))
                 .flex_none()
@@ -1129,10 +1141,9 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .truncate()
                                 .text_size(px(13.))
                                 .text_color(if done { theme::muted() } else { theme::text() })
-                                .child(t.title.clone()),
+                                .clipped(t.title.clone()),
                         )
                         .when(t.total > 0 && !done, |d| {
                             d.child(num(format!("{}/{}", t.done, t.total)).flex_none().text_size(px(11.)).text_color(theme::muted()))
@@ -1172,7 +1183,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                         ),
                                 ),
                             // With its stages recorded the bar is the time it existed, drawn faint under them.
-                            _ if recorded || asked.is_some() || !ended.is_empty() => {
+                            _ if !periods.is_empty() || recorded || asked.is_some() || !ended.is_empty() => {
                                 d.child(bar.when(cut, |d| d.rounded_l(px(0.))).bg(alpha(color, 0.10)))
                             }
                             _ => d.child(bar.when(cut, |d| d.rounded_l(px(0.))).bg(linear_gradient(
@@ -1181,6 +1192,28 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                 linear_color_stop(alpha(color, if done { 0.30 } else { 0.42 }), 1.),
                             ))),
                         })
+                        // Show the actual queue states independently of execution stages and forecasts.
+                        .children(periods.iter().enumerate().filter(|(_, (_, a, b))| *b >= start && *a <= end).map(
+                            |(k, &(state, a, b))| {
+                                let (from, to) = (x(a).clamp(-12., width + 12.), x(b).clamp(-12., width + 12.));
+                                let mut lines = vec![
+                                    format!("{} · {}", state.label(), duration(b - a)),
+                                    format!("{} – {}", clock(a, now), if b == now { "now".into() } else { clock(b, now) }),
+                                ];
+                                let label = lines[0].clone();
+                                lines.extend(span_says.iter().skip(2).filter(|s| **s != label).cloned());
+                                div()
+                                    .id(("task-period", i * 65536 + k))
+                                    .absolute()
+                                    .top(px(11.))
+                                    .h(px(14.))
+                                    .left(px(from))
+                                    .w(px((to - from).max(2.)))
+                                    .rounded(px(2.))
+                                    .bg(alpha(state_color(state), if state == TaskState::Todo { 0.25 } else { 0.68 }))
+                                    .tooltip(lines_tip(lines, shell.span_card.clone()))
+                            },
+                        ))
                         // Each wait for the person, from when a question was asked: those that ended,
                         // then the one under way.
                         .children(ended.into_iter().map(|w| (w, false)).chain(asked.map(|w| (w, true))).enumerate().map(
@@ -1198,7 +1231,10 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                     .w(px((b - a).max(4.)))
                                     .rounded(px(4.))
                                     .bg(alpha(theme::amber(), 0.55))
-                                    .tooltip(tip(says))
+                                    .tooltip(lines_tip(
+                                        std::iter::once(says).chain(span_says.iter().skip(2).cloned()).collect(),
+                                        shell.span_card.clone(),
+                                    ))
                             },
                         ))
                         // Each stage: work green, a failed attempt red, a review blue.
@@ -1214,13 +1250,18 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                             div()
                                 .id(("stage", i * 4096 + k))
                                 .absolute()
-                                .top(px(11.))
-                                .h(px(14.))
+                                .top(px(if periods.is_empty() { 11. } else { 21. }))
+                                .h(px(if periods.is_empty() { 14. } else { 4. }))
                                 .left(px(a))
                                 .w(px((b - a).max(3.)))
                                 .rounded(px(3.))
                                 .bg(alpha(tint, if done { 0.62 } else { 0.85 }))
-                                .tooltip(tip(format!("{} · {took} · {}{cost}", s.name(), s.agent)))
+                                .tooltip(lines_tip(
+                                    std::iter::once(format!("{} · {took} · {}{cost}", s.name(), s.agent))
+                                        .chain(span_says.iter().skip(2).filter(|s| !s.starts_with("Agent ")).cloned())
+                                        .collect(),
+                                    shell.span_card.clone(),
+                                ))
                                 // A review that sent the work back ends in a mark of its own.
                                 .when(s.sent_back, |d| d.child(div().absolute().top(px(-3.)).right(px(-4.)).size(px(8.)).rounded(px(2.)).bg(theme::amber()).border_1().border_color(theme::rail())))
                         }))
@@ -1367,18 +1408,73 @@ fn stacks(commits: &[(Option<f32>, Option<f32>, bool, &Shipped)]) -> Vec<(f32, f
     runs
 }
 
+fn current_since(t: &Task) -> Option<SystemTime> {
+    t.more.state_periods.last().filter(|p| p.until.is_none() && p.state == t.state).map(|p| p.since)
+}
+
+fn closed_at(t: &Task, commits: &[&Shipped]) -> Option<SystemTime> {
+    current_since(t)
+        .or_else(|| commits.iter().filter_map(|c| c.landed_at()).max())
+        .or_else(|| commits.iter().map(|c| c.at).max())
+        .or(t.more.changed)
+}
+
+fn newest_done_first(a: &Item<'_>, b: &Item<'_>) -> std::cmp::Ordering {
+    b.end.total_cmp(&a.end).then_with(|| b.t.more.changed.cmp(&a.t.more.changed)).then_with(|| b.t.id.cmp(&a.t.id))
+}
+
+fn complete_history(t: &Task) -> bool {
+    t.more.state_periods.first().is_some_and(|p| p.filed)
+        && current_since(t).is_some()
+        && t.more.state_periods.windows(2).all(|w| w[0].until == Some(w[1].since))
+}
+
+type Interval = (TaskState, f64, f64);
+
+fn intervals(t: &Task, now: f64) -> Vec<Interval> {
+    t.more
+        .state_periods
+        .iter()
+        .filter_map(|p| {
+            let (a, b) = (day_frac(p.since), p.until.map(day_frac).unwrap_or(now).min(now));
+            (b > a && (p.state != TaskState::Done || p.until.is_some())).then_some((p.state, a, b))
+        })
+        .collect()
+}
+
+fn duration(days: f64) -> String {
+    fmt_dur((days * 86400.).round() as u64)
+}
+
+fn duration_in(periods: &[Interval], state: TaskState) -> Option<String> {
+    let days: f64 = periods.iter().filter(|p| p.0 == state).map(|p| p.2 - p.1).sum();
+    (days > 0.).then(|| duration(days))
+}
+
+/// Older logs only have execution stages. Count overlapping attempts once and
+/// label that measurement separately from the task's time in progress.
+fn recorded_work(stages: &[crate::history::Seg]) -> Option<String> {
+    let mut spans: Vec<_> = stages.iter().filter(|s| s.phase == crate::history::Phase::Work && s.end > s.begin).collect();
+    spans.sort_by(|a, b| a.begin.total_cmp(&b.begin));
+    let (mut last, mut total) = (f64::NEG_INFINITY, 0.);
+    for s in spans {
+        total += (s.end - s.begin.max(last)).max(0.);
+        last = last.max(s.end);
+    }
+    (total > 0.).then(|| duration(total))
+}
+
 /// What a task's bar says in its tooltip: its state, when it was filed and when it closed, started
 /// or is expected to finish, and the agent on it, or the agent of its last recorded stage.
 fn span_lines(it: &Item, now: f64, stuck: Option<String>, run: Option<&Run>, stages: Option<&[crate::history::Seg]>) -> Vec<String> {
     let t = it.t;
-    // Only the day a task was filed is recorded.
     let filed = format!("Filed {}", fmt_daynum(it.filed.floor() as i64).0);
     let mut lines = match it.kind {
         _ if t.more.needs_host.is_some() => vec!["Needs a host session".to_string(), filed],
         Kind::Done => vec!["Done".to_string(), format!("{filed} · closed {}", clock(it.end, now))],
         Kind::Open => {
-            let started = run.and_then(|r| r.started);
-            let started = started.map(|at| format!(" · started {}, {} ago", clock(day_frac(at), now), fmt_dur(elapsed(at))));
+            let started = current_since(t);
+            let started = started.map(|at| format!(" · started {}", clock(day_frac(at), now)));
             vec![stuck.unwrap_or_else(|| "In progress".to_string()), format!("{filed}{}", started.unwrap_or_default())]
         }
         Kind::Blocked => {
@@ -1388,12 +1484,26 @@ fn span_lines(it: &Item, now: f64, stuck: Option<String>, run: Option<&Run>, sta
         }
         Kind::Plan { held: true, .. } => vec!["Queued, waiting on a dependency".to_string(), filed],
         Kind::Plan { order, .. } => {
-            let queued = fmt_dur(((now - it.filed).max(0.0) * 86_400.0) as u64);
-            let mut lines = vec![format!("Queued, number {} in line", order + 1), format!("{filed} · waiting {queued}")];
+            let mut lines = vec![format!("Queued, number {} in line", order + 1), filed];
             lines.extend(it.due.map(|due| format!("Expected done about {}", clock(due, now))));
             lines
         }
     };
+    let periods = intervals(t, now);
+    let full = complete_history(t);
+    if let Some(time) = duration_in(&periods, TaskState::InProgress) {
+        lines.push(format!("In progress · {time}{}", if full { "" } else { " recorded" }));
+    } else if let Some(time) = stages.and_then(recorded_work) {
+        lines.push(format!("Recorded work · {time}"));
+    } else if !full && !matches!(it.kind, Kind::Plan { .. }) {
+        lines.push("In progress · not recorded".into());
+    }
+    if let Some(time) = duration_in(&periods, TaskState::Todo) {
+        lines.push(format!("Queued · {time}"));
+    }
+    if let Some(time) = duration_in(&periods, TaskState::Blocked) {
+        lines.push(format!("Blocked · {time}"));
+    }
     let agent = run
         .map(|r| r.agent.clone())
         .filter(|a| !a.is_empty())
@@ -1533,10 +1643,9 @@ fn every_blocked_period_is_a_wait_and_counts_toward_the_share() {
     assert_eq!(hours(task("never-blocked"), "2026-12-09T00:00:00Z"), 0.0);
 }
 
-#[test]
-fn commit_marks_too_close_to_point_at_one_share_one_target_listing_each_commit() {
-    let at = SystemTime::now();
-    let c = |sha: &str| Shipped {
+#[cfg(test)]
+fn timeline_commit(sha: &str, at: SystemTime) -> Shipped {
+    Shipped {
         sha: sha.into(),
         project: "p".into(),
         at,
@@ -1552,7 +1661,39 @@ fn commit_marks_too_close_to_point_at_one_share_one_target_listing_each_commit()
         release: None,
         landed: None,
         fork: None,
-    };
+    }
+}
+
+#[test]
+fn done_uses_the_latest_landing_until_the_queue_records_completion() {
+    let (tasks, _) = crate::live::tasks_from(&serde_json::json!({"tasks":[
+        {"id":"2026-12-01-older","state":"done"},
+        {"id":"2026-12-02-newer","state":"done","state_periods":[{"state":"done","since":"2026-12-03T10:00:00Z"}]}
+    ]}));
+    let p = Project { tasks: tasks.into(), ..Default::default() };
+    let written = parse_time("2026-12-01T12:00:00Z").unwrap();
+    let landed = parse_time("2026-12-03T11:00:00Z").unwrap();
+    let a = Shipped { landed: Some(Landed::Main(landed)), ..timeline_commit("a", written) };
+    let b = timeline_commit("b", parse_time("2026-12-02T12:00:00Z").unwrap());
+    let mut rows: Vec<_> = p
+        .tasks
+        .iter()
+        .map(|t| {
+            let filed = filed_of(t).unwrap();
+            let end = day_frac(closed_at(t, &[&b, &a]).unwrap());
+            Item { p: &p, t, filed, begin: filed, end, due: None, kind: Kind::Done }
+        })
+        .collect();
+    rows.sort_by(newest_done_first);
+    assert_eq!(rows[0].t.id, "2026-12-01-older");
+    assert_eq!(rows[0].end, day_frac(landed));
+    assert_eq!(rows[1].end, day_frac(parse_time("2026-12-03T10:00:00Z").unwrap()));
+}
+
+#[test]
+fn commit_marks_too_close_to_point_at_one_share_one_target_listing_each_commit() {
+    let at = SystemTime::now();
+    let c = |sha: &str| timeline_commit(sha, at);
     let (a, b, d, e) = (c("a"), c("b"), c("d"), c("e"));
     // a's mark and b's ring overlap, and b's mark is 9 points from that: one run of a and b. d's
     // mark alone, 10 points on, and e's ring and mark far apart: a run each.
@@ -1591,10 +1732,30 @@ fn every_bar_says_its_state_its_dates_and_its_agent() {
         task: None,
     };
     let says = span_lines(&done, now, None, None, Some(&[stage]));
-    assert_eq!(says, ["Done", "Filed Dec 1 · closed Dec 2 06:00", "Agent claude:fable"]);
+    assert_eq!(says, ["Done", "Filed Dec 1 · closed Dec 2 06:00", "In progress · not recorded", "Agent claude:fable"]);
     let blocked = item("2026-12-02-asks", Kind::Blocked, now, None);
     assert_eq!(span_lines(&blocked, now, None, None, None)[..1], ["Blocked"]);
     let next = item("2026-12-03-next", Kind::Plan { order: 1, held: false, led: true }, now + 0.1, Some(now + 0.25));
     let says = span_lines(&next, now, None, None, None);
-    assert_eq!(says, ["Queued, number 2 in line", "Filed Dec 3 · waiting 1d 3h", "Expected done about 18:00"]);
+    assert_eq!(says, ["Queued, number 2 in line", "Filed Dec 3", "Expected done about 18:00"]);
+}
+
+#[test]
+fn status_durations_sum_repeated_claims_and_exclude_waits() {
+    let (tasks, _) = crate::live::tasks_from(&serde_json::json!({"tasks":[
+        {"id":"2026-12-01-work", "state":"done", "state_periods":[
+            {"state":"todo","filed":true,"since":"2026-12-01T08:00:00Z","until":"2026-12-01T09:00:00Z"},
+            {"state":"in_progress","since":"2026-12-01T09:00:00Z","until":"2026-12-01T09:15:00Z"},
+            {"state":"blocked","since":"2026-12-01T09:15:00Z","until":"2026-12-01T11:15:00Z"},
+            {"state":"in_progress","since":"2026-12-01T11:15:00Z","until":"2026-12-01T11:25:00Z"},
+            {"state":"done","since":"2026-12-01T11:25:00Z"}
+        ]}
+    ]}));
+    let t = &tasks[0];
+    let now = day_frac(parse_time("2026-12-03T00:00:00Z").unwrap());
+    let periods = intervals(t, now);
+    assert_eq!(periods.len(), 4);
+    assert_eq!(duration_in(&periods, TaskState::InProgress).as_deref(), Some("25m 00s"));
+    assert_eq!(duration_in(&periods, TaskState::Blocked).as_deref(), Some("2h 00m"));
+    assert_eq!(current_since(t), parse_time("2026-12-01T11:25:00Z"));
 }

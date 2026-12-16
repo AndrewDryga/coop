@@ -179,7 +179,7 @@ func TestStartUsesStartsAnAutoProducerAndWaitsForItsPorts(t *testing.T) {
 	}
 }
 
-// Without a terminal, as in the desktop app's Start services, the producer's output still shows
+// Without a terminal, the producer's output still shows
 // while coop up waits: each new latest line of its log is a line of coop up's output, once.
 func TestStartUsesPrintsTheProducersProgressWithoutATerminal(t *testing.T) {
 	consumer, _, hostPorts := tcpPair(t)
@@ -766,7 +766,7 @@ func TestUpComposeReviewAlsoBindsTheProducers(t *testing.T) {
 	refused()
 	// A producer can take minutes to start. The final Compose lock must
 	// also refuse when its environment now comes from a different grant.
-	if _, _, lock, code, _ := a.lockServicesStart(consumer, mustLoad(t, consumer), doc.UsesSHA256); code != 1 || lock != nil {
+	if _, _, lock, code, _ := a.lockServicesStart(t.Context(), consumer, mustLoad(t, consumer), doc.UsesSHA256); code != 1 || lock != nil {
 		if lock != nil {
 			lock.Release()
 		}

@@ -58,6 +58,40 @@ func TestAuthorizeLaunchChecksWithoutRecording(t *testing.T) {
 	}
 }
 
+func TestSharedRunInventoryOnlyReusesIdenticalFinishedRecords(t *testing.T) {
+	s, run := executionFixture(t)
+	done := finishedRun(t, s, run)
+	other := sealedWithCleanupOwed(t, s, anotherRun(t, s, done))
+	var cache CompletedRuns
+	read := func() ExecutionPage {
+		t.Helper()
+		e, err := cache.OpenEvidence(s.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer e.Close()
+		page, err := e.ExecutionInventory()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	for range 2 {
+		page := read()
+		if page.Incomplete || len(page.Executions) != 2 || len(cache.runs) != 1 || cache.runs[done.ID].summary.ID != done.ID {
+			t.Fatalf("inventory = %+v, cached %d", page, len(cache.runs))
+		}
+	}
+	// A replaced record with the same name must never mask outstanding cleanup.
+	if err := s.publish("execution-"+done.ID+".json", []byte("{}"), true); err != nil {
+		t.Fatal(err)
+	}
+	page := read()
+	if !page.Incomplete || page.Unreadable != 1 || len(page.Executions) != 1 || page.Executions[0].ID != other.ID || len(cache.runs) != 0 {
+		t.Fatalf("changed inventory = %+v, cached %d", page, len(cache.runs))
+	}
+}
+
 func TestExecutionConcurrentCASHasOnlyOneWinner(t *testing.T) {
 	s, record := executionFixture(t)
 	record = prepareFixtureLaunch(t, s, record)

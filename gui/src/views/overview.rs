@@ -92,7 +92,7 @@ pub fn facts(ix: usize, r: &Run) -> Div {
                 section(("model", ix), false, None)
                     .min_w_0()
                     .tooltip(tip(format!("{}  ·  agent:model/effort@account", r.target)))
-                    .child(div().min_w_0().truncate().font_family(MONO).text_size(px(11.5)).text_color(theme::body()).child(model)),
+                    .child(div().min_w_0().font_family(MONO).text_size(px(11.5)).text_color(theme::body()).clipped(model)),
             )
         })
 }
@@ -137,7 +137,12 @@ pub fn run_row(ix: usize, r: &Run) -> Div {
                 .flex_col()
                 .gap(px(1.))
                 .child(
-                    div().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).truncate().child(r.title.clone()),
+                    div()
+                        .id(("run-title", ix))
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme::text())
+                        .clipped(r.title.clone()),
                 )
                 .child(
                     div()
@@ -149,7 +154,9 @@ pub fn run_row(ix: usize, r: &Run) -> Div {
                         .child(facts(ix, r)),
                 )
                 .when(!r.last.is_empty(), |d| {
-                    d.child(div().font_family(MONO).text_size(px(12.)).text_color(theme::muted()).truncate().child(r.last.clone()))
+                    d.child(
+                        div().id(("run-last", ix)).font_family(MONO).text_size(px(12.)).text_color(theme::muted()).clipped(r.last.clone()),
+                    )
                 })
                 .when(r.last.is_empty() && r.loading, |d| d.child(scramble(40, ix).text_size(px(12.)))),
         )
@@ -272,15 +279,14 @@ pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, hei
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .truncate()
                                     .font_family(MONO)
                                     .text_size(px(12.5))
                                     .text_color(theme::text())
-                                    .child(e.host.clone()),
+                                    .clipped(e.host.clone()),
                             )
                             .when(*n > 1, |d| d.child(num(format!("{n}×")).flex_none().text_size(px(12.)).text_color(theme::muted()))),
                     )
-                    .child(div().text_size(px(12.)).text_color(theme::muted()).truncate().child(if e.note.is_empty() {
+                    .child(div().text_size(px(12.)).text_color(theme::muted()).clipped(if e.note.is_empty() {
                         e.source.clone()
                     } else {
                         format!("{} · {}", e.source, e.note)
@@ -473,7 +479,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .children(if needs.is_empty() {
             vec![empty_state("check-circle", "Nothing waits for you", "").into_any_element()]
         } else {
-            needs.iter().take(5).enumerate().map(|(i, n)| need_row(i, n, true, cx).into_any_element()).collect()
+            needs.iter().take(5).enumerate().map(|(i, n)| need_row(shell, w, i, n, true, cx).into_any_element()).collect()
         });
 
     let running = panel()
@@ -580,8 +586,8 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
         .on_click(cx.listener(|this, _, _, cx| this.go(Page::Accounts, cx)))
         .tooltip(tip(hint))
         .child(agent_icon(provider, RunKind::Run, 14., theme::text()))
-        .child(div().flex_none().max_w(px(230.)).truncate().font_family(MONO).text_size(px(12.5)).text_color(theme::text()).child(name))
-        .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(theme::muted()).child(about))
+        .child(div().flex_none().max_w(px(230.)).font_family(MONO).text_size(px(12.5)).text_color(theme::text()).clipped(name))
+        .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(theme::muted()).clipped(about))
         .when(!a.ok, |d| d.child(status("Sign in again", theme::warning())))
         .when_some(tight.filter(|_| a.ok), |d, l| {
             let used = l.used.unwrap_or(0.0);
@@ -599,7 +605,11 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
 }
 
 pub fn notes(w: &World, cx: &mut Context<Shell>) -> Option<Div> {
-    if w.notes.is_empty() && !w.runtime_down {
+    read_notices(w, &w.notes, cx)
+}
+
+pub(super) fn read_notices(w: &World, notes: &[String], cx: &mut Context<Shell>) -> Option<Div> {
+    if notes.is_empty() && !w.runtime_down {
         return None;
     }
     // The runtime being down has its own line, with the way to start it.
@@ -623,9 +633,9 @@ pub fn notes(w: &World, cx: &mut Context<Shell>) -> Option<Div> {
         })
     });
     // One box for what else could not be read just now, a line each.
-    let rest = (!w.notes.is_empty()).then(|| {
-        let (first, rest) = (w.notes[0].clone(), w.notes[1..].join("\n"));
-        match w.notes.len() {
+    let rest = (!notes.is_empty()).then(|| {
+        let (first, rest) = (notes[0].clone(), notes[1..].join("\n"));
+        match notes.len() {
             1 => notice(Tone::Warn, first, String::new()),
             n => notice(Tone::Warn, format!("{n} things could not be read just now"), format!("{first}\n{rest}")),
         }

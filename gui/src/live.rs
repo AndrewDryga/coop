@@ -349,6 +349,7 @@ struct Record {
 #[derive(Default)]
 struct Parts {
     runtime_cli: String,
+    boxes_loaded: bool,
     /// Which box each network record belongs to: the record's id to the id `coop status` gives
     /// the box, both read from the labels coop puts on the box's container.
     net_box: HashMap<String, String>,
@@ -396,11 +397,10 @@ impl Parts {
     }
 }
 
-/// Whether the container runtime is down, and the notes to show. With the runtime down, the
-/// reads that need it say nothing of their own: one line with a way to start it replaces them.
+/// A stopped runtime has its own notice with a way to start it.
 fn plain_notes(notes: &[(&'static str, String)]) -> (bool, Vec<String>) {
     let down = notes.iter().any(|(source, _)| *source == "docker");
-    (down, notes.iter().filter(|(source, _)| !(down && matches!(*source, "docker" | "stats"))).map(|n| n.1.clone()).collect())
+    (down, notes.iter().filter(|(source, _)| *source != "docker").map(|n| n.1.clone()).collect())
 }
 
 /// One of coop's status problems as a sentence. coop names the part it could not read and
@@ -664,36 +664,37 @@ fn project_needs(parts: &Parts) -> Vec<Need> {
             });
         }
         needs.extend(p.project.forks.iter().filter_map(|fork| fork.review_need(&p.project.name)));
-        // The panel opens on the MCP servers and dependencies before the offer of service rules,
-        // so their row stands for both.
-        let offer_first = p.project.unapproved.is_empty();
-        if let Some(policy) =
-            p.project.policy.as_ref().filter(|pol| !pol.attention.is_empty()).filter(|pol| pol.pending.is_some() || offer_first)
-        {
+        if let Some(build) = &p.project.box_build {
             needs.push(Need {
-                kind: NeedKind::Approval,
-                title: policy.attention.split(". ").next().unwrap_or("New runs need your approval").to_string(),
+                kind: NeedKind::Build,
+                title: if build.refused { "Box build needs a fix" } else { "Project box needs a build" }.into(),
                 project: p.project.name.clone(),
-                detail: policy
-                    .attention
-                    .split_once(". ")
-                    .map(|x| x.1.to_string())
-                    .unwrap_or_else(|| "Access settings are not approved yet".into()),
+                detail: build.reason.clone(),
                 since: None,
-                action: if policy.services_need_rules { "Add rules" } else { "Review" },
-                argv: words("coop approve"),
+                action: if build.refused { "Show folder" } else { "Build box" },
+                argv: if build.refused { Vec::new() } else { build.command.clone() },
                 task: None,
                 fork: None,
             });
-        } else if let Some((title, detail)) = p.project.unapproved_words() {
-            // The panel shows these with the access review when one waits too, so that row covers them.
+        }
+        if let Some((ask, network)) = p.project.network_ask() {
+            let attention = p.project.policy.as_ref().filter(|_| network).map(|pol| pol.attention.as_str()).unwrap_or_default();
+            let (title, detail) = if !attention.is_empty() {
+                attention.split_once(". ").unwrap_or((attention, &ask.reason))
+            } else {
+                (&*ask.headline, ask.reason.strip_prefix(&format!("{}. ", ask.headline)).unwrap_or(&ask.reason))
+            };
             needs.push(Need {
                 kind: NeedKind::Approval,
-                title,
+                title: title.to_string(),
                 project: p.project.name.clone(),
-                detail,
+                detail: detail.to_string(),
                 since: None,
-                action: "Review",
+                action: if network && p.project.policy.as_ref().is_some_and(|pol| pol.pending.is_none() && pol.services_need_rules) {
+                    "Add rules"
+                } else {
+                    "Review"
+                },
                 argv: words("coop approve"),
                 task: None,
                 fork: None,
@@ -737,6 +738,32 @@ impl Running {
     }
 }
 
+/// A filtered server's controller publishes its ports. Show them on the server that owns them.
+fn assign_server_ports(boxes: &mut [BoxStat], projects: &[Project]) {
+    for index in 0..boxes.len() {
+        let server = &boxes[index];
+        if !server.is_dev_server() {
+            continue;
+        }
+        let Some(exec) = server.exec.clone() else { continue };
+        let Some(project) = projects.iter().find(|p| p.name == server.group) else { continue };
+        let mut published = std::mem::take(&mut boxes[index].ports);
+        for helper in boxes.iter_mut().filter(|b| b.internal && b.exec.as_ref() == Some(&exec)) {
+            helper.ports.retain(|address| {
+                if !project.serve_ports.iter().any(|p| p.address == *address) {
+                    return true;
+                }
+                if !published.contains(address) {
+                    published.push(address.clone());
+                }
+                false
+            });
+        }
+        published.sort_by_key(|address| project.serve_ports.iter().position(|p| p.address == *address).unwrap_or(usize::MAX));
+        boxes[index].ports = published;
+    }
+}
+
 fn publish(parts: &mut Parts, w: &mut World) {
     let now = SystemTime::now();
     // A passed not_before reaches the window only through docker_loop's publish, every two seconds.
@@ -755,6 +782,7 @@ fn publish(parts: &mut Parts, w: &mut World) {
     w.usage_loaded = parts.usage_loaded;
     w.boxes = parts.boxes.clone();
     w.runtime_cli.clone_from(&parts.runtime_cli);
+    w.boxes_loaded = parts.boxes_loaded;
     // A container that is or serves an agent's box goes under that box's project, and the box
     // itself is named for who works in it.
     for b in w.boxes.iter_mut() {
@@ -803,6 +831,7 @@ fn publish(parts: &mut Parts, w: &mut World) {
             }
         }
     }
+    assign_server_ports(&mut w.boxes, &w.projects);
     w.boxes.sort_by(|a, b| {
         (a.group == "This Mac")
             .cmp(&(b.group == "This Mac"))
@@ -873,13 +902,13 @@ fn publish(parts: &mut Parts, w: &mut World) {
         // A fork's record is filed under the fork's folder. The box that the record names says
         // which project and which fork it is, and the rule goes in that fork's own file.
         let owner = parts.projects.iter().find_map(|p| {
-            let named = p.running.iter().find(|b| parts.net_box.get(&r.id) == Some(&b.id) && !b.fork.is_empty())?;
-            Some((p.project.name.clone(), named.fork.clone()))
+            let named = p.running.iter().find(|b| parts.net_box.get(&r.id) == Some(&b.id))?;
+            Some((p, named))
         });
-        let (project, fork) = match owner {
-            Some((project, fork)) => (project, Some(fork)),
-            None => (r.project.clone(), None),
-        };
+        let project = owner.map_or_else(|| r.project.clone(), |(p, _)| p.project.name.clone());
+        let fork = owner.and_then(|(_, b)| (!b.fork.is_empty()).then(|| b.fork.clone()));
+        // Only the execution explicitly named on the network record identifies a task.
+        let task = owner.and_then(|(p, b)| p.project.find_task(&b.task)).map(|t| t.id.clone());
         for (host, count, at) in hosts {
             needs.push(Need {
                 kind: NeedKind::Blocked,
@@ -896,7 +925,7 @@ fn publish(parts: &mut Parts, w: &mut World) {
                 since: at,
                 action: "See how to allow",
                 argv: vec!["coop".into(), "net".into(), "blocked".into(), host.to_string()],
-                task: None,
+                task: task.clone(),
                 fork: fork.clone(),
             });
         }
@@ -934,7 +963,7 @@ fn publish(parts: &mut Parts, w: &mut World) {
                 "acp" | "fork-acp" => (RunKind::Editor, if b.label.is_empty() { "editor".to_string() } else { b.label.clone() }),
                 "fork-interactive" => (RunKind::Run, format!("fork {}", b.fork)),
                 "review" | "gate" => (RunKind::Task, "checks".to_string()),
-                _ => (RunKind::Run, "box".to_string()),
+                _ => (RunKind::Run, b.box_label().to_string()),
             };
             // A project has one loop. While its box for one attempt ends and the next starts, coop
             // lists both: the newer one is the loop.
@@ -1379,14 +1408,15 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
     }
     let mut open = Vec::new();
     let mut done = Vec::new();
+    let task_state = |v: &Value| match text(v, "state").as_str() {
+        "todo" => Some(TaskState::Todo),
+        "in_progress" => Some(TaskState::InProgress),
+        "blocked" => Some(TaskState::Blocked),
+        "done" => Some(TaskState::Done),
+        _ => None,
+    };
     for t in list(v, "tasks") {
-        let state = match text(t, "state").as_str() {
-            "todo" => TaskState::Todo,
-            "in_progress" => TaskState::InProgress,
-            "blocked" => TaskState::Blocked,
-            "done" => TaskState::Done,
-            _ => continue,
-        };
+        let Some(state) = task_state(t) else { continue };
         // A task a fork works on names that fork and the phase of its work.
         let fork = t.get("fork").map(|f| text(f, "name")).filter(|name| !name.is_empty());
         let subtasks: Vec<(bool, String)> =
@@ -1442,6 +1472,14 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
             }
             task.more.standing = Some(standing);
         }
+        task.more.state_periods = list(t, "state_periods")
+            .iter()
+            .filter_map(|p| {
+                let period =
+                    StatePeriod { state: task_state(p)?, since: time_of(p, "since")?, until: time_of(p, "until"), filed: flag(p, "filed") };
+                period.until.map_or(period.state == state, |end| end >= period.since).then_some(period)
+            })
+            .collect();
         task.more.blocked_periods = list(t, "blocked_periods")
             .iter()
             .filter_map(|b| Some(BlockedPeriod { since: time_of(b, "since")?, until: time_of(b, "until") }))
@@ -2666,6 +2704,11 @@ fn watch(live: Arc<Live>, id: String, project: String, path: String) {
                 let Some(mut record) = parse_record(&v, &project) else { continue };
                 live.update_net(|parts| {
                     measure(&mut record, parts.records.get(&id));
+                    if !record.live
+                        && let Some(run) = parts.runs.iter_mut().find(|r| r.id == id)
+                    {
+                        run.live = false;
+                    }
                     parts.records.insert(id.clone(), record);
                 });
                 if !live.shared.is_active() {
@@ -2711,7 +2754,7 @@ fn ended_records(parts: &Parts, focus: &[String]) -> Vec<String> {
 }
 
 fn network_loop(live: Arc<Live>) {
-    let records_dir = coop_state_dir().join("network");
+    let index = coop_state_dir().join("network/run-index.json");
     let mut seen_mtime = u128::MAX;
     let mut listed_at: Option<Instant> = None;
     loop {
@@ -2719,14 +2762,14 @@ fn network_loop(live: Arc<Live>) {
             std::thread::sleep(Duration::from_millis(300));
             continue;
         }
-        // A new or finished run adds or renames a file here, so the folder's
-        // modification time says when the slow listing is worth running.
-        let m = mtime(&records_dir);
+        // A live gateway replaces its snapshot every second. Watching the directory
+        // would reread every retained run on each tick. The index changes on new
+        // runs, watch() follows live ones, and the periodic read covers missed updates.
+        let m = mtime(&index);
         let any_live = live.parts.lock().unwrap_or_else(|e| e.into_inner()).runs.iter().any(|r| r.live);
         let due = listed_at.is_none_or(|t| t.elapsed() > Duration::from_secs(if any_live { 10 } else { 45 }));
         if m != seen_mtime || due {
             seen_mtime = m;
-            listed_at = Some(Instant::now());
             if let Some(v) =
                 live.coop(&["net", "runs", "--all-projects", "--json"], None).and_then(|out| serde_json::from_str::<Value>(&out).ok())
             {
@@ -2765,6 +2808,7 @@ fn network_loop(live: Arc<Live>) {
                     parts.note("coop", Some(damaged().unwrap_or_else(|| "coop did not answer. Is it installed and on your PATH?".into())))
                 });
             }
+            listed_at = Some(Instant::now());
         }
 
         // Follow every live run. With none, read the newest record that has something in it.
@@ -3149,6 +3193,8 @@ fn short_name(name: &str) -> String {
 
 struct Seen {
     label: String,
+    health: ServiceState,
+    tcp: Vec<(u16, u16)>,
     exec: Option<String>,
     net: Option<String>,
     /// The filesystem this container mounts or serves, which an agent's box and its file helper share.
@@ -3176,6 +3222,104 @@ fn host_ports(column: &str) -> Vec<String> {
     ports
 }
 
+fn runtime_health(v: &Value) -> ServiceState {
+    let status = text(v, "Status");
+    let health = text(v, "HealthStatus");
+    match text(v, "State").as_str() {
+        "exited" | "dead" => ServiceState::Stopped,
+        "paused" | "restarting" | "removing" => ServiceState::Unhealthy,
+        "created" => ServiceState::Starting,
+        _ if status.ends_with("(unhealthy)") || health == "unhealthy" => ServiceState::Unhealthy,
+        _ if status.ends_with("(health: starting)") || health == "starting" => ServiceState::Starting,
+        _ if status.ends_with("(healthy)") || health == "healthy" => ServiceState::Healthy,
+        _ => ServiceState::Running,
+    }
+}
+
+// Only single TCP ports explicitly published on IPv4 loopback. No DNS, UDP,
+// wildcard, remote host or range from a container label can become a probe.
+fn loopback_tcp(ports: &str) -> Vec<(u16, u16)> {
+    ports
+        .split(',')
+        .filter_map(|s| {
+            let (host, guest) = s.trim().split_once("->")?;
+            let guest = guest.strip_suffix("/tcp")?.parse::<u16>().ok().filter(|p| *p > 0)?;
+            let host = host.strip_prefix("127.0.0.1:")?.parse::<u16>().ok().filter(|p| *p > 0)?;
+            Some((host, guest))
+        })
+        .collect()
+}
+
+fn listening(port: u16) -> bool {
+    use std::net::{Ipv4Addr, TcpStream};
+    let Ok(stream) = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), Duration::from_millis(80)) else { return false };
+    // A port forward can accept and immediately reset a connection while its
+    // target is down. Send no data, and give the forwarder time to reject it.
+    if stream.set_read_timeout(Some(Duration::from_millis(50))).is_err() {
+        return false;
+    }
+    match stream.peek(&mut [0u8; 1]) {
+        Ok(n) => n > 0,
+        Err(err) => matches!(err.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock),
+    }
+}
+
+fn port_state(started: SystemTime, ports: &[u16], mut probe: impl FnMut(u16) -> Option<bool>) -> ServiceState {
+    if ports.is_empty() {
+        return ServiceState::Running;
+    }
+    for &port in ports {
+        match probe(port) {
+            Some(true) => {}
+            None => return ServiceState::Running,
+            Some(false) if elapsed(started) < 30 => return ServiceState::Starting,
+            Some(false) => return ServiceState::Unreachable,
+        }
+    }
+    ServiceState::Reachable
+}
+
+// Snapshot public ports under the status lock. Never hold that lock across
+// socket I/O or probe a port whose publisher belongs to another execution.
+fn service_checks(live: &Live, known: &HashMap<String, Seen>) -> Vec<(String, SystemTime, Vec<u16>)> {
+    let mut checks = Vec::new();
+    {
+        let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
+        for p in &parts.projects {
+            for run in p.running.iter().filter(|r| r.kind == "interactive" && r.box_label() == "Dev server" && !r.id.is_empty()) {
+                let owns = |s: &Seen| s.exec.as_ref() == Some(&run.id);
+                let Some((name, _)) = known.iter().find(|(_, s)| owns(s) && s.role == "box" && s.health == ServiceState::Running) else {
+                    continue;
+                };
+                let ports: Option<Vec<u16>> = p
+                    .project
+                    .serve_ports
+                    .iter()
+                    .map(|port| {
+                        let host = port.address.strip_prefix("localhost:")?.parse().ok()?;
+                        known.values().any(|s| owns(s) && s.tcp.contains(&(host, port.port))).then_some(host)
+                    })
+                    .collect();
+                if let Some(ports) = ports.filter(|ps| !ps.is_empty()) {
+                    checks.push((name.clone(), run.started, ports));
+                }
+            }
+        }
+    }
+    checks
+}
+
+fn service_states(checks: Vec<(String, SystemTime, Vec<u16>)>) -> HashMap<String, ServiceState> {
+    let until = Instant::now() + Duration::from_millis(500);
+    checks
+        .into_iter()
+        .map(|(name, started, ports)| {
+            let state = port_state(started, &ports, |port| (Instant::now() < until).then(|| listening(port)));
+            (name, state)
+        })
+        .collect()
+}
+
 /// Takes which box each network record belongs to from the containers running now. A record keeps
 /// its box after the container is gone, for as long as the record itself is kept.
 fn keep_boxes(parts: &mut Parts, running: HashMap<String, String>) {
@@ -3191,10 +3335,19 @@ fn apple_rows(cli: &Path, stats: bool) -> Option<Vec<Value>> {
     serde_json::from_str(&run(cli, args, None)?).ok()
 }
 
-fn docker_rows(cli: &Path, stats: bool) -> Option<Vec<Value>> {
-    let args: &[&str] =
-        if stats { &["stats", "--no-stream", "--format", "{{json .}}"] } else { &["ps", "--no-trunc", "--format", "{{json .}}"] };
-    Some(run(cli, args, None)?.lines().filter_map(|s| serde_json::from_str(s).ok()).collect())
+fn docker_rows(cli: &Path, stats: Option<&HashMap<String, Seen>>) -> Option<Vec<Value>> {
+    let args = if let Some(known) = stats {
+        // Unqualified stats makes Docker collect metrics for every container on the Mac.
+        if known.is_empty() {
+            return Some(Vec::new());
+        }
+        let mut args = vec!["stats", "--no-stream", "--format", "{{json .}}", "--"];
+        args.extend(known.keys().map(String::as_str));
+        args
+    } else {
+        vec!["ps", "--no-trunc", "--format", "{{json .}}"]
+    };
+    Some(run(cli, &args, None)?.lines().filter_map(|s| serde_json::from_str(s).ok()).collect())
 }
 
 fn box_identity(v: &Value, apple: bool) -> (String, String, HashMap<String, String>) {
@@ -3247,11 +3400,11 @@ fn apple_ports(v: &Value, labels: &HashMap<String, String>) -> Vec<String> {
     ports
 }
 
-fn engine_rows(cli: &str, stats: bool) -> Option<Vec<Value>> {
+fn engine_rows(cli: &str, stats: Option<&HashMap<String, Seen>>) -> Option<Vec<Value>> {
     if cli.is_empty() {
         return None;
     }
-    if is_apple(cli) { apple_rows(Path::new(cli), stats) } else { docker_rows(Path::new(cli), stats) }
+    if is_apple(cli) { apple_rows(Path::new(cli), stats.is_some()) } else { docker_rows(Path::new(cli), stats) }
 }
 
 pub fn selected_runtime() -> Option<String> {
@@ -3262,6 +3415,7 @@ fn container_loop(live: Arc<Live>) {
     let mut cli = String::new();
     let mut known: HashMap<String, Seen> = HashMap::new();
     let mut listed_at: Option<Instant> = None;
+    let mut stats_incomplete = false;
     let mut last: HashMap<String, (Instant, f64, f64)> = HashMap::new();
     let mut hist: HashMap<String, (Series, Series, Series)> = HashMap::new();
     loop {
@@ -3274,17 +3428,19 @@ fn container_loop(live: Arc<Live>) {
             let selected = selected_runtime().unwrap_or_default();
             if selected != cli {
                 cli = selected;
+                stats_incomplete = false;
                 hist.clear();
                 last.clear();
                 known.clear();
                 live.update_net(|parts| {
                     parts.runtime_cli.clone_from(&cli);
+                    parts.boxes_loaded = false;
                     parts.boxes.clear();
                     parts.net_box.clear();
                 });
             }
             let apple = is_apple(&cli);
-            match engine_rows(&cli, false) {
+            match engine_rows(&cli, None) {
                 Some(out) => {
                     known.clear();
                     let mut net_box: HashMap<String, String> = HashMap::new();
@@ -3358,6 +3514,8 @@ fn container_loop(live: Arc<Live>) {
                             name,
                             Seen {
                                 label: label_text,
+                                health: runtime_health(&v),
+                                tcp: loopback_tcp(&text(&v, "Ports")),
                                 exec: label("coop.execution").or_else(|| label("coop.serves")),
                                 net: network.or(mounted),
                                 fs: label("coop.filesystem.parent"),
@@ -3396,7 +3554,6 @@ fn container_loop(live: Arc<Live>) {
                     }
                     live.update_net(|parts| {
                         keep_boxes(parts, net_box);
-                        parts.note("docker", None)
                     });
                 }
                 None => {
@@ -3411,16 +3568,24 @@ fn container_loop(live: Arc<Live>) {
         }
         let started = Instant::now();
         let apple = is_apple(&cli);
-        let stats = if known.is_empty() { None } else { engine_rows(&cli, true) };
-        if !apple && !known.is_empty() && stats.as_ref().is_none_or(Vec::is_empty) {
-            let why = "Container statistics unavailable. Showing the last successful read.";
-            live.update_net(|parts| parts.note("stats", Some(why.into())));
-            listed_at = None;
-            live.shared.pause(Duration::from_secs(2));
-            continue;
-        }
+        let (stats, service_states) = std::thread::scope(|scope| {
+            let checks = if known.is_empty() || apple { Vec::new() } else { service_checks(&live, &known) };
+            let checks = (!checks.is_empty()).then(|| scope.spawn(move || service_states(checks)));
+            let stats = if known.is_empty() { None } else { engine_rows(&cli, Some(&known)) };
+            (stats, checks.and_then(|job| job.join().ok()).unwrap_or_default())
+        });
         let mut samples: HashMap<_, _> =
             stats.unwrap_or_default().into_iter().map(|v| (text(&v, if apple { "id" } else { "Name" }), v)).collect();
+        // One helper exiting between ps and stats can fail the whole Docker batch.
+        // Retry with fresh names once per gap. Persistent gaps belong on the affected
+        // rows in Boxes, even when a different project is open in Needs you.
+        let incomplete = known.keys().any(|name| !samples.contains_key(name));
+        let retry = incomplete && !stats_incomplete;
+        stats_incomplete = incomplete;
+        if retry {
+            listed_at = None;
+            continue;
+        }
         let t = now();
         let mut boxes = Vec::new();
         let mut cpu_total = 0.0f32;
@@ -3449,6 +3614,7 @@ fn container_loop(live: Arc<Live>) {
             boxes.push(BoxStat {
                 runtime_cli: cli.clone(),
                 stats_missing: v.is_null(),
+                service_state: service_states.get(&name).copied().unwrap_or(seen.health),
                 session: None,
                 session_label: String::new(),
                 session_fork: String::new(),
@@ -3481,12 +3647,13 @@ fn container_loop(live: Arc<Live>) {
 
         {
             let mut parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
-            parts.note("stats", boxes.iter().any(|b| b.stats_missing).then(|| "Some container statistics are unavailable.".into()));
             parts.boxes = boxes;
+            parts.boxes_loaded = true;
+            parts.note("docker", None);
             let parts = &mut *parts;
             live.shared.update(|w| {
                 publish(parts, w);
-                if !parts.boxes.iter().any(|b| b.stats_missing) {
+                if !incomplete {
                     w.cpu_hist.push(t, cpu_total);
                 }
                 w.running_hist.push(t, w.runs.len() as f32);
@@ -3998,7 +4165,7 @@ fn policy_from(v: &Value) -> Policy {
 fn box_build_from(v: &Value) -> Option<BoxBuild> {
     let b = v.get("box_build").filter(|b| b.is_object())?;
     let command = list(b, "command").iter().filter_map(|w| w.as_str().map(String::from)).collect();
-    Some(BoxBuild { reason: text(b, "reason"), command, refused: b["refused"].as_bool().unwrap_or(false) })
+    Some(BoxBuild { reason: text(b, "reason"), command, refused: flag(b, "refused"), approved: flag(b, "approved") })
 }
 
 pub fn missing_file_needs(project: &str, policy: &Policy) -> Vec<Need> {
@@ -4121,7 +4288,18 @@ fn document(path: &str, line: &str, v: Value) -> Option<Document> {
     });
     let checks = v.get("checks").map(Check::list).unwrap_or_default();
     let compose = has_services(path);
+    let dev_server = flag(&v, "dev_server");
+    let serve_ports = list(&v, "serve_ports")
+        .iter()
+        .map(|entry| ServePort {
+            address: format!("localhost:{}", number(entry, "host")),
+            port: number(entry, "port") as u16,
+            name: text(entry, "name"),
+            scheme: text(entry, "scheme"),
+        })
+        .collect();
     let auto_services = flag(&v, "auto_services");
+    let auto_service_projects = list(&v, "auto_service_projects").iter().filter_map(|path| path.as_str().map(str::to_owned)).collect();
     let [forks_failed, network_failed, approvals_failed, checks_failed, running_failed, loop_failed] = failed_parts;
     let destination = destinations(path, queues);
     let (looping, loop_ran) = (flag(&v["loop"], "running"), !text(&v["loop"], "started_at").is_empty());
@@ -4152,14 +4330,17 @@ fn document(path: &str, line: &str, v: Value) -> Option<Document> {
             p.project.policy = policy;
         }
         p.project.box_build = box_build;
+        p.project.dev_server = dev_server;
+        p.project.serve_ports = serve_ports;
         if !approvals_failed {
             p.project.unapproved = unapproved;
+            p.project.auto_services = auto_services;
+            p.project.auto_service_projects = auto_service_projects;
         }
         if !checks_failed {
             p.project.checks = checks;
         }
         p.project.compose = compose;
-        p.project.auto_services = auto_services;
         if !running_failed {
             p.running = running;
         }
@@ -4198,6 +4379,11 @@ fn apply_documents(live: &Live, docs: Vec<Document>, persist: bool) -> HashSet<S
         for doc in taken {
             if let Some(&i) = at.get(&doc.path) {
                 (doc.apply)(&mut parts.projects[i]);
+                // The cache paints the window before the first live status. It cannot start a build.
+                let build = &mut parts.projects[i].project.box_build;
+                if !persist && build.as_ref().is_some_and(BoxBuild::automatic) {
+                    *build = None;
+                }
             }
         }
     });
@@ -4795,10 +4981,15 @@ fn backlog_from(v: &Value) -> Vec<Task> {
 const PARTIAL_KEPT: usize = 16 * 1024;
 /// What starts a line the console cut.
 const CUT_MARK: &str = "… ";
+const TERMINAL_ROWS: usize = 40;
+const TERMINAL_COLS: usize = 120;
+type ConsoleStyle = (std::ops::Range<usize>, u16);
 
 /// What a command in the window's console has printed, and how it ended.
 #[derive(Default)]
 pub struct ConsoleText {
+    pub last_output: Option<std::time::Instant>,
+    pub quiet_reported: bool,
     pub completed: usize,
     pub revision: usize,
     pub lines: Vec<String>,
@@ -4807,71 +4998,232 @@ pub struct ConsoleText {
     /// The exit status, once the command ended.
     pub exit: Option<i32>,
     /// How each line is set: colour, bold and dim, as the command asked for them.
-    pub styles: Vec<Vec<(std::ops::Range<usize>, u16)>>,
-    pub partial_styles: Vec<(std::ops::Range<usize>, u16)>,
-    /// The style the command last set, for what it prints next.
+    styles: Vec<Vec<ConsoleStyle>>,
+    partial_styles: Vec<ConsoleStyle>,
+    /// Moving up parks rows here, nearest last. Only the PTY's screen can be repainted.
+    below: Vec<(String, Vec<ConsoleStyle>)>,
+    /// Display column after a cursor move. Ordinary output appends at the end.
+    column: Option<usize>,
     pen: u16,
-    /// The numbers of the sequence being read.
     params: String,
     escape: u8,
-    returned: bool,
 }
 
 impl ConsoleText {
-    /// Takes what a terminal program wrote. Colour, bold and dim are kept as styles; cursor
-    /// sequences are left out, a carriage return starts the line again, and a backspace takes
-    /// one character back.
-    pub fn feed(&mut self, text: &str) {
+    /// An erased tail below the cursor is unused screen space. Blank lines in the
+    /// transcript, including intentional paragraph breaks, still count.
+    pub fn rows(&self, limit: usize) -> impl Iterator<Item = (&str, &[ConsoleStyle])> {
+        let first = self.below.iter().position(|(line, _)| !line.trim().is_empty()).unwrap_or(self.below.len());
+        let below = &self.below[first..];
+        let current = !self.partial.is_empty() || !below.is_empty();
+        let skip = (self.lines.len() + usize::from(current) + below.len()).saturating_sub(limit);
+        let history =
+            self.lines.iter().enumerate().map(move |(i, line)| (line.as_str(), self.styles.get(i).map_or(&[][..], Vec::as_slice)));
+        history
+            .chain(current.then_some((self.partial.as_str(), self.partial_styles.as_slice())))
+            .chain(below.iter().rev().map(|(line, styles)| (line.as_str(), styles.as_slice())))
+            .skip(skip)
+    }
+
+    /// Keep escape state between PTY reads. Write printable runs together so a
+    /// progress frame replaces each styled span in one pass.
+    pub fn feed(&mut self, mut text: &str) {
+        self.last_output = Some(std::time::Instant::now());
+        self.quiet_reported = false;
+        crate::changes::wake();
         self.revision = self.revision.wrapping_add(1);
-        for c in text.chars() {
+        while !text.is_empty() {
+            if self.escape == 0 {
+                let end = text.find(char::is_control).unwrap_or(text.len());
+                if end != 0 {
+                    self.put(&text[..end]);
+                    text = &text[end..];
+                    continue;
+                }
+            }
+            let c = text.chars().next().unwrap();
+            text = &text[c.len_utf8()..];
             match (self.escape, c) {
-                (0, '\u{1b}') => self.escape = 1,
+                (_, '\x1b') => self.escape = 1,
                 (1, '[') => {
                     self.escape = 2;
                     self.params.clear();
                 }
                 (1, ']') => self.escape = 3,
                 (1, _) => self.escape = 0,
-                (2, 'm') => {
+                (2, '@'..='~') => {
                     self.escape = 0;
-                    self.set_pen();
+                    self.control(c);
                 }
-                (2, c) if ('@'..='~').contains(&c) => self.escape = 0,
-                (2, c) => self.params.push(c),
-                (3, '\u{7}') => self.escape = 0,
-                (3, '\u{1b}') => self.escape = 1,
-                (3, _) => {}
-                (_, '\n') => {
-                    self.completed += 1;
-                    self.lines.push(std::mem::take(&mut self.partial));
-                    self.styles.push(std::mem::take(&mut self.partial_styles));
-                    self.returned = false;
-                    let over = self.lines.len().saturating_sub(2000);
-                    self.lines.drain(..over);
-                    self.styles.drain(..over);
+                (2 | 4, '\n') => {
+                    self.escape = 0;
+                    self.next_line();
                 }
-                (_, '\r') => self.returned = true,
-                (_, '\u{8}') => {
-                    self.partial.pop();
-                    let len = self.partial.len();
-                    self.partial_styles.retain_mut(|(r, _)| {
-                        r.end = r.end.min(len);
-                        r.start < r.end
-                    });
-                }
+                (2, _) if self.params.len() < 128 => self.params.push(c),
+                (2, _) => self.escape = 4,
+                (4, '@'..='~') | (3, '\x07') => self.escape = 0,
+                (3 | 4, _) => {}
+                (_, '\n') => self.next_line(),
+                (_, '\r') => self.column = Some(0),
+                (_, '\x08') => self.column = Some(self.column().saturating_sub(1)),
                 (_, '\t') => self.put("  "),
-                (_, c) if c.is_control() => {}
-                (_, c) => self.put(c.encode_utf8(&mut [0; 4])),
+                _ => {}
             }
         }
     }
 
-    /// Adds printed text to the line being written, in the style set now.
-    fn put(&mut self, text: &str) {
-        if std::mem::take(&mut self.returned) {
+    fn column(&self) -> usize {
+        self.column.unwrap_or_else(|| cells(&self.partial))
+    }
+
+    fn control(&mut self, c: char) {
+        if c == 'm' {
+            self.set_pen();
+            return;
+        }
+        let mut params = self.params.split(';').map(|s| if s.is_empty() { Some(0) } else { s.parse::<usize>().ok() });
+        let Some(Some(n)) = params.next() else { return };
+        let count = n.max(1);
+        let row = self.screen_row();
+        match c {
+            'A' | 'F' => self.move_to(row.saturating_sub(count), if c == 'F' { 0 } else { self.column() }),
+            'B' | 'E' => self.move_to(row.saturating_add(count), if c == 'E' { 0 } else { self.column() }),
+            'C' => self.column = Some(self.column().saturating_add(count).min(TERMINAL_COLS - 1)),
+            'D' => self.column = Some(self.column().saturating_sub(count)),
+            'G' => self.column = Some((count - 1).min(TERMINAL_COLS - 1)),
+            'H' | 'f' => {
+                let col = params.next().flatten().unwrap_or(1);
+                self.move_to(count - 1, col.saturating_sub(1));
+            }
+            'K' | 'J' if n <= 2 => self.erase(n, c == 'J'),
+            _ => {}
+        }
+    }
+
+    fn move_to(&mut self, row: usize, column: usize) {
+        let current = self.screen_row();
+        let row = row.min(TERMINAL_ROWS - 1);
+        for _ in row..current {
+            let line = std::mem::replace(&mut self.partial, self.lines.pop().unwrap());
+            let styles = std::mem::replace(&mut self.partial_styles, self.styles.pop().unwrap_or_default());
+            self.below.push((line, styles));
+            // Some progress displays erase a row by filling it with spaces
+            // before moving up. Don't carry that padding into the next write.
+            if self.partial.len() == TERMINAL_COLS && self.partial.bytes().all(|b| b == b' ') {
+                self.partial.clear();
+                self.partial_styles.clear();
+            }
+        }
+        for _ in current..row {
+            self.next_line();
+        }
+        self.column = Some(column.min(TERMINAL_COLS - 1));
+    }
+
+    fn erase(&mut self, mode: usize, screen: bool) {
+        let col = self.column();
+        if mode == 0 {
+            let (at, _) = cell_offset(&self.partial, col);
+            self.partial.truncate(at);
+            self.partial_styles.retain_mut(|(r, _)| {
+                r.end = r.end.min(at);
+                r.start < r.end
+            });
+        } else if mode == 1 {
+            self.column = Some(0);
+            self.overwrite(&" ".repeat(col + 1), 0);
+        } else {
             self.partial.clear();
             self.partial_styles.clear();
         }
+        self.column = Some(col);
+        if screen && mode != 1 {
+            for (line, styles) in &mut self.below {
+                line.clear();
+                styles.clear();
+            }
+        }
+        if screen && mode != 0 {
+            let top = self.lines.len() - self.screen_row();
+            for line in &mut self.lines[top..] {
+                line.clear();
+            }
+            for styles in self.styles.iter_mut().skip(top) {
+                styles.clear();
+            }
+        }
+    }
+
+    fn screen_row(&self) -> usize {
+        self.lines.len().min(TERMINAL_ROWS - 1 - self.below.len())
+    }
+
+    fn next_line(&mut self) {
+        self.lines.push(std::mem::take(&mut self.partial));
+        self.styles.push(std::mem::take(&mut self.partial_styles));
+        if let Some((line, styles)) = self.below.pop() {
+            self.partial = line;
+            self.partial_styles = styles;
+            self.column = Some(0);
+        } else {
+            self.completed += 1;
+            self.column = None;
+            let over = self.lines.len().saturating_sub(2000);
+            self.lines.drain(..over);
+            self.styles.drain(..over);
+        }
+    }
+
+    fn put(&mut self, text: &str) {
+        if self.column.is_some() {
+            self.overwrite(text, self.pen);
+        } else {
+            self.append(text);
+        }
+        // Cut a quarter past the limit, so the cost of moving the text is spread over what arrived.
+        if self.partial.len() > PARTIAL_KEPT + PARTIAL_KEPT / 4 {
+            self.cut_partial();
+        }
+    }
+
+    /// A cursor addresses terminal cells, but the text view colours UTF-8 byte ranges.
+    /// Preserve both halves of a style run when a write replaces only its middle.
+    fn overwrite(&mut self, text: &str, pen: u16) {
+        let col = self.column.take().unwrap_or(0);
+        let (start, gap) = cell_offset(&self.partial, col);
+        let next = col + cells(text);
+        let (mut end, offset) = cell_offset(&self.partial, next);
+        let mut pad = 0;
+        if offset > 0
+            && let Some(ch) = self.partial[end..].chars().next()
+        {
+            end += ch.len_utf8();
+            pad = cell_width(ch) - offset;
+        }
+        let mut suffix = Vec::new();
+        let after = start + gap + text.len() + pad;
+        self.partial_styles.retain_mut(|(r, how)| {
+            if r.end > end {
+                suffix.push((after + r.start.saturating_sub(end)..after + (r.end - end), *how));
+            }
+            r.end = r.end.min(start);
+            r.start < r.end
+        });
+        if pen != 0 {
+            self.partial_styles.push((start + gap..start + gap + text.len(), pen));
+        }
+        self.partial_styles.extend(suffix);
+        if gap == 0 && pad == 0 {
+            self.partial.replace_range(start..end, text);
+        } else {
+            self.partial.replace_range(start..end, &format!("{}{text}{}", " ".repeat(gap), " ".repeat(pad)));
+        }
+        if self.partial.len() > start + gap + text.len() {
+            self.column = Some(next);
+        }
+    }
+
+    fn append(&mut self, text: &str) {
         let from = self.partial.len();
         self.partial.push_str(text);
         if self.pen != 0 {
@@ -4879,10 +5231,6 @@ impl ConsoleText {
                 Some((r, how)) if r.end == from && *how == self.pen => r.end = self.partial.len(),
                 _ => self.partial_styles.push((from..self.partial.len(), self.pen)),
             }
-        }
-        // Cut a quarter past the limit, so the cost of moving the text is spread over what arrived.
-        if self.partial.len() > PARTIAL_KEPT + PARTIAL_KEPT / 4 {
-            self.cut_partial();
         }
     }
 
@@ -4949,6 +5297,27 @@ impl ConsoleText {
     }
 }
 
+fn cell_width(c: char) -> usize {
+    unicode_width::UnicodeWidthChar::width(c).unwrap_or(0)
+}
+
+fn cells(line: &str) -> usize {
+    line.chars().map(cell_width).sum()
+}
+
+/// Byte offset at or just before a column, and the remaining cells to it.
+fn cell_offset(line: &str, column: usize) -> (usize, usize) {
+    let mut left = column;
+    for (i, ch) in line.char_indices() {
+        let width = cell_width(ch);
+        if width > left {
+            return (i, left);
+        }
+        left -= width;
+    }
+    (line.len(), left)
+}
+
 /// How a line of coop's plain output is set, by the mark it starts with: a done step's tick in
 /// green, a failure in red, a tool step dim, the agent's own words marked, a heading bold.
 pub fn log_styles(line: &str) -> Vec<(std::ops::Range<usize>, u16)> {
@@ -5006,30 +5375,60 @@ pub fn output_for(dir: &str, argv: &[String]) -> std::io::Result<std::process::O
     run.command.env("PATH", child_path()).env("NO_COLOR", "1").stdin(Stdio::null()).output()
 }
 
+// Only this process holds the writer. All service launches see EOF together on quit,
+// including launches whose command already finished and whose tab was closed.
+fn desktop_lifetime() -> std::io::Result<std::os::fd::RawFd> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixStream;
+    static LIFETIME: std::sync::OnceLock<(UnixStream, UnixStream)> = std::sync::OnceLock::new();
+    if LIFETIME.get().is_none() {
+        let _ = LIFETIME.set(UnixStream::pair()?);
+    }
+    Ok(LIFETIME.get().unwrap().0.as_raw_fd())
+}
+
 /// Starts a command with a terminal of its own that no window shows, so it asks its questions
 /// as it does at a terminal. Returns the process and the terminal's other end: what the command
 /// prints is read from it, and what is written to it is typed at the command. The `Run` is kept
 /// until the process has ended.
 pub fn spawn_in_terminal(dir: &str, argv: &[String]) -> std::io::Result<(std::process::Child, std::fs::File, crate::git::Run)> {
-    use std::os::fd::FromRawFd;
+    use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::process::CommandExt;
     let (mut ours, mut theirs) = (0, 0);
-    let mut size = libc::winsize { ws_row: 40, ws_col: 120, ws_xpixel: 0, ws_ypixel: 0 };
+    let mut size = libc::winsize { ws_row: TERMINAL_ROWS as u16, ws_col: TERMINAL_COLS as u16, ws_xpixel: 0, ws_ypixel: 0 };
     // SAFETY: openpty writes two descriptors into the integers it is given.
     if unsafe { libc::openpty(&mut ours, &mut theirs, std::ptr::null_mut(), std::ptr::null_mut(), &mut size) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
     // SAFETY: both descriptors were just opened and are owned by nothing else.
     let (ours, theirs) = unsafe { (std::fs::File::from_raw_fd(ours), std::fs::File::from_raw_fd(theirs)) };
-    // SAFETY: the descriptor is open; the flag keeps our end out of the command.
-    unsafe { libc::fcntl(std::os::fd::AsRawFd::as_raw_fd(&ours), libc::F_SETFD, libc::FD_CLOEXEC) };
+    // Only the three stdio copies may keep the slave alive. A stray inherited
+    // slave in the cleanup helper would prevent the reader from ever seeing EOF.
+    for fd in [ours.as_raw_fd(), theirs.as_raw_fd()] {
+        // SAFETY: both files are still open here.
+        if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
     let mut run = command_for(dir, argv)?;
     let command = &mut run.command;
-    // A plain terminal: programs print lines and ask questions, and draw no screens. coop still
-    // colours what it prints there, since only NO_COLOR turns its colour off.
+    if argv.first().is_some_and(|program| program == "coop") {
+        command.env("COOP_DESKTOP_STARTUP", "1");
+    }
+    // Keep a copy of the terminal with the cleanup helper. Otherwise the kernel
+    // hangs up even a shared server before Coop can check its other consumers.
+    let service_fds = if argv == ["coop", "up"] || argv == ["coop", "up", "--serve"] {
+        let (life, terminal) = (desktop_lifetime()?, ours.as_raw_fd());
+        command.env("COOP_DESKTOP_UP", format!("{life},{terminal}"));
+        Some([life, terminal])
+    } else {
+        None
+    };
+    // Advertise ANSI cursor movement for live progress. Full-screen programs
+    // still open in the person's external terminal.
     command
         .env("PATH", child_path())
-        .env("TERM", "dumb")
+        .env("TERM", "ansi")
         .env_remove("NO_COLOR")
         .stdin(theirs.try_clone()?)
         .stdout(theirs.try_clone()?)
@@ -5037,7 +5436,14 @@ pub fn spawn_in_terminal(dir: &str, argv: &[String]) -> std::io::Result<(std::pr
     // SAFETY: between fork and exec only async-signal-safe calls run: the command gets a
     // session of its own with this terminal as its controlling terminal.
     unsafe {
-        command.pre_exec(|| {
+        command.pre_exec(move || {
+            if let Some(fds) = service_fds {
+                for fd in fds {
+                    if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                }
+            }
             if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
                 return Err(std::io::Error::last_os_error());
             }
@@ -5045,6 +5451,8 @@ pub fn spawn_in_terminal(dir: &str, argv: &[String]) -> std::io::Result<(std::pr
         });
     }
     let child = command.spawn()?;
+    // Run keeps the Git view alive. Release Command's copies of the slave so the reader sees EOF when the child exits.
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     Ok((child, ours, run))
 }
 
@@ -5071,6 +5479,7 @@ pub fn read_terminal(mut child: std::process::Child, mut from: std::fs::File, te
     }
     let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
     text.lock().unwrap_or_else(|e| e.into_inner()).exit = Some(code);
+    crate::changes::wake();
     if let Some(live) = LIVE.get() {
         live.shared.poke.store(true, Ordering::Relaxed);
     }
@@ -5153,6 +5562,17 @@ mod tests {
         let build = serde_json::json!({"box_build": {"reason": "The box Dockerfile changed.", "command": command}});
         let build = super::box_build_from(&build).unwrap();
         assert_eq!((build.reason.as_str(), build.command.len(), build.refused), ("The box Dockerfile changed.", 4, false));
+        assert!(build.explicit() && !build.automatic());
+        let mut rebuild = super::box_build_from(&serde_json::json!({"box_build":{
+            "reason":"Missing image", "approved":true, "command":["coop","build","--approved-only"]
+        }}))
+        .unwrap();
+        assert!(rebuild.automatic() && !rebuild.explicit());
+        rebuild.refused = true;
+        assert!(!rebuild.automatic());
+        rebuild.refused = false;
+        rebuild.command = build.command;
+        assert!(!rebuild.automatic() && !rebuild.explicit());
     }
 
     use super::*;
@@ -5286,6 +5706,70 @@ mod tests {
         text.feed("\n");
         assert_eq!((text.lines.len(), text.partial.as_str()), (1, ""));
         assert!(text.lines[0].len() <= limit);
+    }
+
+    #[test]
+    fn terminal_repaints_build_frames_in_place_across_reads() {
+        let mut text = ConsoleText::default();
+        text.feed("Dev server\r\n\r\nProject box\r\n  Rebuilding\r\n");
+        text.feed(&"\r\n\x1b[1A\x1b[2K".repeat(150));
+        // BuildKit moves up, compensates on its first paint, and resets to the first column.
+        text.feed("\x1b[1A\x1b[1B\x1b[0G\x1b[?25l[+] Building\r\n\x1b[31mold step\x1b[0m\r\n\x1b[?25h");
+        for _ in 0..150 {
+            text.feed("\x1b[1A\x1b[1");
+            text.feed("A\x1b[0G\x1b[?25l[+] Building\r\n\x1b[32mnew step\x1b[0m\r\n\x1b[?25h");
+        }
+        assert_eq!(text.completed, 6);
+        assert_eq!(text.lines, ["Dev server", "", "Project box", "  Rebuilding", "[+] Building", "new step"]);
+        assert_eq!(text.styles[5], [(0..8, 2 << crate::markdown::INK_SHIFT)]);
+        // The shorter final frame blanks the obsolete row and parks the cursor above it.
+        text.feed("\x1b[2A\x1b[0G[+] FINISHED\r\n");
+        text.feed(&" ".repeat(120));
+        text.feed("\r\n\x1b[1A\x1b[0G");
+        assert_eq!(text.rows(2).map(|(line, _)| line).collect::<Vec<_>>(), ["  Rebuilding", "[+] FINISHED"]);
+        text.feed("  ✓ Project box built\r\n\r\nProtecting secrets\r\n");
+        assert_eq!(
+            text.rows(4).map(|(line, _)| line).collect::<Vec<_>>(),
+            ["[+] FINISHED", "  ✓ Project box built", "", "Protecting secrets"]
+        );
+    }
+
+    #[test]
+    fn terminal_clears_a_live_region_without_losing_history_or_the_prompt() {
+        let mut text = ConsoleText::default();
+        text.feed("history\r\n\r\n\x1b[Kstep 1\r\n\x1b[Kstep 2\r");
+        for _ in 0..150 {
+            text.feed("\x1b[1A\r\x1b[J\x1b[Kstep 1\r\n\x1b[Kstep 2\r");
+        }
+        text.feed("\x1b[A\r\x1b[J\x1b[1mContinue?\x1b[0m ");
+        assert_eq!(text.rows(800).map(|(line, _)| line).collect::<Vec<_>>(), ["history", "", "Continue? "]);
+        assert_eq!(text.completed, 3);
+        text.feed("yes\r\nready\r\n");
+        assert_eq!(text.lines, ["history", "", "Continue? yes", "ready"]);
+    }
+
+    #[test]
+    fn terminal_edits_cells_and_keeps_unaffected_text_and_colours() {
+        let mut text = ConsoleText::default();
+        text.feed("\x1b[31m界abc\x1b[0m\r\nsecond\r\n\x1b[A\x1b[A\x1b[4GZ");
+        assert_eq!(text.rows(2).map(|(line, _)| line).collect::<Vec<_>>(), ["界aZc", "second"]);
+        assert_eq!(text.partial_styles, [(0..4, 1 << crate::markdown::INK_SHIFT), (5..6, 1 << crate::markdown::INK_SHIFT)]);
+        text.feed("\x1b[B\rOK\x1b[K\r\n");
+        assert_eq!(text.lines, ["界aZc", "OK"]);
+        text.feed("\x1b[H\x1b[2Jdone");
+        assert_eq!(text.rows(800).map(|(line, _)| line).collect::<Vec<_>>(), ["done"]);
+    }
+
+    #[test]
+    fn terminal_cursor_commands_are_bounded_to_the_pty() {
+        let mut text = ConsoleText::default();
+        text.feed(&"kept\n".repeat(2002));
+        text.feed("\x1b[999999999A\x1b[999999999A\x1b[999999999Cx");
+        assert_eq!(text.lines.len(), 2000 - (TERMINAL_ROWS - 1));
+        assert_eq!(text.partial.len(), TERMINAL_COLS);
+        text.feed("\x1b[999999999B\rprompt");
+        assert_eq!(text.partial, "prompt");
+        assert_eq!((text.lines.len(), text.completed), (2000, 2002));
     }
 
     #[test]
@@ -6091,6 +6575,50 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_names_the_run_and_opens_only_its_main_container() {
+        let project = ProjectPart {
+            project: Project { name: "web".into(), ..Default::default() },
+            running: running_from(&serde_json::json!({"runs": [
+                {"id":"server","kind":"interactive","label":"Dev server"},
+                {"id":"other","kind":"interactive"}
+            ]})),
+            unsigned: false,
+            commits: vec![],
+            unlanded: vec![],
+            history_stale: false,
+            log: vec![],
+            log_head: String::new(),
+            log_more: false,
+        };
+        let main = BoxStat {
+            exec: Some("server".into()),
+            role: "box".into(),
+            container: "web-process".into(),
+            runtime_cli: "/custom/docker".into(),
+            ..Default::default()
+        };
+        let mut parts = Parts {
+            projects: vec![project],
+            boxes: vec![
+                BoxStat { internal: true, role: "network controller".into(), container: "controller".into(), ..main.clone() },
+                BoxStat { role: "service: db".into(), container: "db".into(), ..main.clone() },
+                BoxStat { exec: Some("other".into()), container: "other-command".into(), ..main.clone() },
+                main,
+            ],
+            ..Default::default()
+        };
+        let mut w = World::default();
+        publish(&mut parts, &mut w);
+        let server = w.runs.iter().find(|r| r.id == "server").unwrap();
+        assert_eq!(server.name, "Dev server");
+        assert_eq!(w.runs.iter().find(|r| r.id == "other").unwrap().name, "Command");
+        let b = w.main_container(server).unwrap();
+        assert_eq!((b.display_label(), b.container.as_str(), b.runtime_cli.as_str()), ("web", "web-process", "/custom/docker"));
+        w.boxes.retain(|b| b.container != "web-process");
+        assert!(w.main_container(server).is_none());
+    }
+
+    #[test]
     fn publish_builds_the_projects_only_when_one_changes() {
         let now = SystemTime::now();
         let task = |i: usize| Task {
@@ -6319,6 +6847,46 @@ mod tests {
     }
 
     #[test]
+    fn readiness_needs_positive_evidence_from_every_published_port() {
+        assert_eq!(runtime_health(&serde_json::json!({"Status":"Up 2 minutes (unhealthy)"})), ServiceState::Unhealthy);
+        assert_eq!(runtime_health(&serde_json::json!({"Status":"Up 2 minutes (healthy)"})), ServiceState::Healthy);
+        assert_eq!(runtime_health(&serde_json::json!({"Status":"Up 2 minutes (health: starting)"})), ServiceState::Starting);
+        assert_eq!(runtime_health(&serde_json::json!({"Status":"Up 2 minutes"})), ServiceState::Running);
+        assert_eq!(loopback_tcp("127.0.0.1:4000->80/tcp, 0.0.0.0:5000->90/tcp, example.org:3->4/tcp, 127.0.0.1:60->60/udp"), [(4000, 80)]);
+        let old = SystemTime::UNIX_EPOCH;
+        assert_eq!(port_state(old, &[], |_| panic!()), ServiceState::Running);
+        assert_eq!(port_state(old, &[1, 2], |_| None), ServiceState::Running);
+        assert_eq!(port_state(old, &[1, 2], |_| Some(true)), ServiceState::Reachable);
+        assert_eq!(port_state(old, &[1, 2], |p| Some(p == 1)), ServiceState::Unreachable);
+        assert_eq!(port_state(SystemTime::now(), &[1], |_| Some(false)), ServiceState::Starting);
+    }
+
+    #[test]
+    fn dev_server_shows_only_its_own_published_ports_in_project_order() {
+        let port = |host: u16| ServePort { address: format!("localhost:{host}"), name: String::new(), port: host, scheme: "http".into() };
+        let project = Project { name: "api".into(), serve_ports: vec![port(31000), port(31001), port(31002)], ..Default::default() };
+        let server = BoxStat {
+            group: "api".into(),
+            label: "Dev server".into(),
+            role: "session".into(),
+            exec: Some("a".into()),
+            ..Default::default()
+        };
+        let controller = BoxStat {
+            internal: true,
+            exec: Some("a".into()),
+            ports: vec![port(31001).address, port(31000).address, port(32000).address],
+            ..Default::default()
+        };
+        let other = BoxStat { internal: true, exec: Some("b".into()), ports: vec![port(31002).address], ..Default::default() };
+        let mut boxes = [server, controller, other];
+        assign_server_ports(&mut boxes, &[project]);
+        assert_eq!(boxes[0].ports, ["localhost:31000", "localhost:31001"]);
+        assert_eq!(boxes[1].ports, ["localhost:32000"]);
+        assert_eq!(boxes[2].ports, ["localhost:31002"]);
+    }
+
+    #[test]
     fn apple_reports_keep_execution_and_resource_identity() {
         let ports = serde_json::json!({"configuration":{"publishedPorts":[
             {"hostAddress":"127.0.0.1","count":1,"hostPort":1234},
@@ -6339,11 +6907,18 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_runtime_is_said_once() {
-        let notes = vec![("usage", "Usage unavailable.".to_string()), ("docker", "x".into()), ("stats", "y".into())];
-        assert_eq!(plain_notes(&notes), (true, vec!["Usage unavailable.".to_string()]));
-        assert_eq!(plain_notes(&notes[..1]), (false, vec!["Usage unavailable.".to_string()]));
-        assert_eq!(plain_notes(&[("stats", "y".to_string())]), (false, vec!["y".to_string()]));
+    fn missing_stats_stay_on_boxes_and_a_stopped_runtime_is_said_once() {
+        let mut parts = Parts { boxes: vec![BoxStat { stats_missing: true, ..Default::default() }], ..Default::default() };
+        let mut w = World::default();
+        parts.note("usage", Some("Usage unavailable.".into()));
+        publish(&mut parts, &mut w);
+        assert!(w.boxes[0].stats_missing);
+        assert!(!w.runtime_down);
+        assert_eq!(w.notes, ["Usage unavailable."]);
+        parts.note("docker", Some("Runtime unavailable.".into()));
+        publish(&mut parts, &mut w);
+        assert!(w.runtime_down);
+        assert_eq!(w.notes, ["Usage unavailable."]);
     }
 
     #[test]

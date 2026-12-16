@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -53,6 +54,8 @@ func resolveVersion() string {
 }
 
 type app struct {
+	desktopRecovery     net.Conn
+	desktop             *os.File  // registrations for this desktop service launch, nil for ordinary commands
 	started             time.Time // when this command started, for the Starting line's setup time
 	cfg                 *config.Config
 	rt                  runtime.Runtime
@@ -152,6 +155,29 @@ func retiredRepoSetting(argv []string) error {
 // Main is the process entry point. It returns the exit code to pass to os.Exit.
 func Main(argv []string) int {
 	started := time.Now() // an interactive launch's Starting line counts from here
+	if len(argv) == 1 && argv[0] == "__desktop-acp-host" {
+		return desktopACPHost(os.Stdin, os.Stdout)
+	}
+	var recovery net.Conn
+	if len(argv) > 0 && argv[0] == "acp" && os.Getenv("COOP_DESKTOP_ACP") == "1" {
+		recovery = desktopACPChannel()
+		if recovery != nil {
+			defer recovery.Close()
+		}
+	}
+	if len(argv) == 1 && argv[0] == desktopCleanupCommand {
+		return watchDesktopServices()
+	}
+	var desktop *os.File
+	if raw := os.Getenv(desktopUpEnv); raw != "" && len(argv) > 0 && argv[0] == "up" {
+		_ = os.Unsetenv(desktopUpEnv)
+		var err error
+		desktop, err = desktopServicePipe(raw)
+		if err != nil {
+			return reportExit(1, fmt.Errorf("track desktop services: %w", err))
+		}
+		defer desktop.Close()
+	}
 	if len(argv) > 0 && argv[0] == box.ApplePublishCommand {
 		return box.RunApplePublisher(argv[1:])
 	}
@@ -229,7 +255,7 @@ func Main(argv []string) int {
 	// families work with no container runtime installed. See dispatch and resolveLaunchImage. The
 	// daily temp sweep waits for a box launch too, which keeps the process alive to finish it (see
 	// startTempReap); a detached worker reaches one only after it has proved its reservation.
-	a := &app{cfg: cfg, argv: argv, tempReapPending: true, started: started}
+	a := &app{cfg: cfg, argv: argv, tempReapPending: true, started: started, desktop: desktop, desktopRecovery: recovery}
 	return reportExit(a.dispatch(argv))
 }
 

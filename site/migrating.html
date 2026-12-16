@@ -106,6 +106,9 @@
       <details class="docs-side" open>
         <summary>On this page</summary><script>if(!matchMedia("(min-width:1280px)").matches)document.currentScript.parentElement.open=false</script>
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
+<li><a href="#unreleased">Unreleased</a></li>
+<li class="reference-subsection"><a href="#name-the-recommended-option-when-blocking-a-task">Name the recommended option when blocking a task</a></li>
+<li class="reference-subsection"><a href="#handle-two-more-refusals-with-exit-code-3">Handle two more refusals with exit code 3</a></li>
 <li><a href="#v1700-checks-and-a-blocked-tasks-questions-are-lists-in-coop-fork-review---json-and-coop-status---json">v17.0.0: checks and a blocked task&#39;s questions are lists in coop fork review --json and coop status --json</a></li>
 <li><a href="#v1700-antigravity-cli-replaces-gemini-cli">v17.0.0: Antigravity CLI replaces Gemini CLI</a></li>
 <li><a href="#v1600-coop-check-secrets-is-coop-secrets-find">v16.0.0: coop check-secrets is coop secrets find</a></li>
@@ -125,6 +128,20 @@
         <section class="doc-section reference-section" id="overview"><h2 class="sr-only">Overview</h2>
 <p>Older upgrade notes are in
 <a href="https://github.com/AndrewDryga/coop/blob/v16.2.2/MIGRATING.md" target="_blank" rel="nofollow noopener">the v16.2.2 copy of this file</a>.</p>
+</section><section class="doc-section reference-section" id="unreleased"><h2>Unreleased</h2>
+<h3 id="name-the-recommended-option-when-blocking-a-task">Name the recommended option when blocking a task</h3>
+<p>Update scripts that call <code>coop tasks block</code> and clients of the <code>tasks_block</code> tool.
+Coop labels options in order starting with A. Begin each recommendation with the
+chosen letter, for example <code>--recommendation &#34;B. It works across machines.&#34;</code> for the
+second option. A free-text recommendation without a choice now leaves the task in
+place and returns an error. Existing open decisions need no edits.</p>
+<h3 id="handle-two-more-refusals-with-exit-code-3">Handle two more refusals with exit code 3</h3>
+<ul>
+<li><code>coop fork merge</code> exits 3 before starting a merge if tracked files in the checkout
+have uncommitted changes. Review those changes before retrying.</li>
+<li><code>coop tasks reopen</code> exits 3 when multiple commits carry the task&#39;s trailer.
+File a follow-up task for the fix.</li>
+</ul>
 </section><section class="doc-section reference-section" id="v1700-checks-and-a-blocked-tasks-questions-are-lists-in-coop-fork-review---json-and-coop-status---json"><h2>v17.0.0: checks and a blocked task&#39;s questions are lists in <code>coop fork review --json</code> and <code>coop status --json</code></h2>
 <p><code>coop fork review --json</code> and <code>coop status --json</code> now have <code>&#34;version&#34;: 2</code>, because <code>gate:</code> can
 name several checks and a blocked task can ask several questions. <code>checks.list</code> holds one entry

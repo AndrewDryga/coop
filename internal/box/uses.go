@@ -676,6 +676,34 @@ func StartedServes(producer string) ([]StartedServe, error) {
 	return out, nil
 }
 
+// ForgetStoppedServe retires only this desktop launch. A later manual or
+// automatic start in the same checkout may have replaced its record.
+func ForgetStoppedServe(stopped StartedProducer) error {
+	serves, err := StartedServes(stopped.Path)
+	if err != nil {
+		return err
+	}
+	for _, serve := range serves {
+		if serve.PID != stopped.PID || serve.Start != stopped.Start {
+			continue
+		}
+		state, err := loadUsesState(serve.Consumer)
+		if err != nil {
+			return err
+		}
+		n := len(state.Started)
+		state.Started = slices.DeleteFunc(state.Started, func(s StartedProducer) bool {
+			return s.Path == stopped.Path && s.PID == stopped.PID && s.Start == stopped.Start
+		})
+		if len(state.Started) != n {
+			if err := saveUsesState(state); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // ForgetStartedProducer drops the record once coop down stopped it, in the consumer with
 // --with-deps or in the producer.
 func ForgetStartedProducer(consumer, path string) error {

@@ -180,7 +180,7 @@ func TestApprovedDoctorReports(t *testing.T) {
 		{"18c-doctor-limits-not-applied", func() doctorEvidence {
 			e := allPassed()
 			e.runtime, e.hardened = "container", false
-			e.filesystem = box.FilesystemReport{Backend: "mounts", Reason: "Kernel protection needs Docker; this box runs on another runtime"}
+			e.filesystem = box.FilesystemReport{Backend: "mounts", Reason: "Kernel protection needs Docker or a ready Apple Container runtime"}
 			return e
 		}},
 		{"18d-doctor-process-limit-disabled", func() doctorEvidence {

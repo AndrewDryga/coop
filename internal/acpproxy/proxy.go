@@ -105,6 +105,9 @@ type Factory func(ctx context.Context) (*Child, error)
 // generic proxy knowing anything coop-specific. A nil *Hooks (or nil field) is pure pass-through, so
 // existing callers and tests are unaffected. All funcs must be safe for concurrent use.
 type Hooks struct {
+	// DesktopOptions makes a replay toolbar a readiness signal. The desktop
+	// chooses the next model and speed from it before submitting a message.
+	DesktopOptions bool
 	// ToEditor rewrites a line going agent→editor (e.g. strip/add/retarget configOptions on a
 	// session/new|load|resume result or a ConfigOptionUpdate). Returns the line to forward (nil to
 	// drop it) and restart=true to tear down + respawn the box afterward — a coop-driven switch (e.g.
@@ -159,6 +162,9 @@ type Hooks struct {
 	// reload admission and entered pending bookkeeping. synthetic distinguishes a replay resume from
 	// a real editor prompt. It is the safe point for request correlation and assistant-turn ownership.
 	PromptForwarded func(line []byte, synthetic bool)
+	// PromptWritten runs after a prompt reaches the adapter's input pipe. It must return
+	// immediately, as the editor may be waiting to send a cancellation.
+	PromptWritten func()
 	// PromptHeld may publish status for a newly accepted prompt waiting for replacement.
 	// It runs outside mu, under controlMu, without admitting or claiming the prompt.
 	PromptHeld func(sessionID string) []byte
@@ -643,6 +649,7 @@ type forceChain struct {
 	// settled is the last successful result, so a refused optional setting at the end of the chain
 	// still shows the editor what the session runs.
 	settled json.RawMessage
+	replay  []byte
 }
 
 type clientOrigin uint8
@@ -1423,6 +1430,9 @@ func (p *proxy) forwardClientControlled(line []byte, origin clientOrigin, contro
 		_, err := writeChild.In.Write(fwd)
 		wrote = err == nil
 	}
+	if wrote && h.Method == "session/prompt" && !writeChild.HoldPrompts && p.hooks != nil && p.hooks.PromptWritten != nil {
+		p.hooks.PromptWritten()
+	}
 	if wrote && h.Method == "session/prompt" && origin == originSynthetic && p.hooks != nil && p.hooks.PromptForwarded != nil {
 		// ResumePrompt is a retryable peek. Consume it only after the line reached the still-current
 		// child. Holding p.mu makes this atomic with triggerRestart: a later switch re-arms the active
@@ -1458,6 +1468,19 @@ func (p *proxy) pumpChild(child *Child, br *bufio.Reader) {
 		traceLine("box→editor", line)
 		if p.noHostAccess && refuseEditorHostAccess(child, line, p.noLinks) {
 			return nil
+		}
+		// A provider can stream intermediate defaults while the saved model,
+		// effort and speed are still being restored. Use its native session ID.
+		if p.hooks != nil && p.hooks.DesktopOptions && bytes.Contains(line, []byte("config_option_update")) {
+			h := parse(line)
+			if h.Method == "session/update" && bytes.Contains(h.Params, []byte(`"configOptions"`)) {
+				p.mu.Lock()
+				pending := p.forceBySess[sessionID(h.Params)] != nil
+				p.mu.Unlock()
+				if pending {
+					return nil
+				}
+			}
 		}
 		// Translate the box's session id back to the one the editor knows, so coop's hooks and the
 		// editor always see the editor's id (a no-op unless a session was re-created under a new one).
@@ -1970,7 +1993,8 @@ func (p *proxy) failPendingPromptsForLifecycle(ids []string, action string) {
 // or rejects it after a setting failure. Held prompts have not entered normal bookkeeping yet.
 func (p *proxy) gatePrompt(line []byte, origin clientOrigin) bool {
 	h := parse(line)
-	if h.Method != "session/prompt" || len(h.ID) == 0 {
+	desktopSetting := p.hooks != nil && p.hooks.DesktopOptions && h.Method == "session/set_config_option"
+	if (h.Method != "session/prompt" && !desktopSetting) || len(h.ID) == 0 {
 		return false
 	}
 	editorID := sessionID(h.Params)
@@ -2120,6 +2144,10 @@ func (p *proxy) handleInjectedResponseControlled(line []byte, child *Child, gene
 			delete(p.forceBySess, chain.session)
 			held = append(held, chain.held...)
 			settled = settledConfigLine(chain.session, chain.settled)
+			if len(settled) == 0 && parse(request).Method == "session/set_model" {
+				// session/set_model returns {} rather than an option list.
+				settled = chain.replay
+			}
 		}
 	}
 	p.mu.Unlock()
@@ -2159,6 +2187,7 @@ func (p *proxy) writeSettledConfig(line []byte) {
 	if p.hooks != nil && p.hooks.ToEditor != nil {
 		line, _ = p.hooks.ToEditor(line) // a config notification is never a rate limit, so never a restart
 	}
+	line = stripReplayConfigMetadata(line)
 	if len(line) > 0 {
 		traceLine("box→editor(target-config)", line)
 		_, _ = p.out.Write(p.forEditor(line))
@@ -2868,6 +2897,19 @@ func (p *proxy) replayAt(c *Child, br *bufio.Reader, epoch uint64) error {
 		if !p.replayChildActive(c, epoch) {
 			p.controlMu.Unlock()
 			return errReplaySuperseded
+		}
+		if p.hooks != nil && p.hooks.DesktopOptions {
+			sid := accepted[cu.editorID].adapterID
+			p.mu.Lock()
+			chain, failed := p.forceBySess[sid], p.forceFailed[sid] != ""
+			if chain != nil {
+				chain.replay = configOptionUpdateLine(sid, cu.options, cu.models)
+			}
+			p.mu.Unlock()
+			if chain != nil || failed {
+				p.controlMu.Unlock()
+				continue
+			}
 		}
 		line := configOptionUpdateLine(cu.editorID, cu.options, cu.models)
 		if p.hooks != nil && p.hooks.ToEditor != nil {

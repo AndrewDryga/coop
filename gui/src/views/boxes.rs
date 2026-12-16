@@ -66,6 +66,78 @@ enum Place {
     SubPart,
 }
 
+fn state_badge(key: &str, state: ServiceState) -> gpui::Stateful<Div> {
+    use ServiceState::*;
+    let (name, color, hint) = match state {
+        Healthy => ("Ready", theme::success(), "The container's health check passed."),
+        Reachable => {
+            ("Ready", theme::success(), "All configured TCP ports accepted a connection on this Mac. Application health is unknown.")
+        }
+        Starting => ("Starting", theme::cyan(), "Waiting for the service to finish starting."),
+        Unhealthy => ("Unhealthy", theme::danger(), "The container failed its health check or is paused or restarting."),
+        Unreachable => ("Unhealthy", theme::danger(), "A published TCP port is unavailable on this Mac."),
+        Running => ("Running", theme::body(), "The container is running. No readiness result is available."),
+        Stopped => ("Stopped", theme::muted(), "The service is not running."),
+        Unknown => ("Unknown", theme::muted(), "Waiting for a current container listing."),
+    };
+    chip(name, color).id(SharedString::from(format!("health-{key}"))).tooltip(tip(hint))
+}
+
+fn consumers(w: &World, owner: &str) -> Vec<String> {
+    let Some(p) = w.project(owner).filter(|p| !p.path.is_empty()) else { return Vec::new() };
+    let mut names: Vec<_> =
+        w.projects.iter().filter(|c| c.name != owner && c.auto_service_projects.contains(&p.path)).map(|c| c.name.clone()).collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+fn session_idle(shell: &Shell, w: &World, b: &BoxStat) -> Option<String> {
+    let session = b.session.as_ref()?;
+    if !matches!(b.session_label.as_str(), "Super agent" | "Project agent")
+        || !b.session_fork.is_empty()
+        || w.boxes.iter().any(|other| {
+            other.group == b.group && other.session != b.session && matches!(other.session_label.as_str(), "Super agent" | "Project agent")
+        })
+    {
+        return None;
+    }
+    let thread = shell.project_threads.get(&b.group)?;
+    if session.is_empty() || session.starts_with("editor:") || thread.state() != crate::acp::State::Waiting {
+        return None;
+    }
+    let minutes = ((PROJECT_IDLE_MINUTES * 60.0 - thread.quiet_for()) / 60.0).ceil().max(0.) as u64;
+    Some(if minutes == 0 { "Idle · stopping soon".into() } else { format!("Idle · stops in {minutes}m") })
+}
+
+fn ownership(shell: &Shell, w: &World, b: &BoxStat, place: Place) -> Option<String> {
+    let top = matches!(place, Place::Total(_) | Place::Alone);
+    if top && b.is_dev_server() {
+        let projects = consumers(w, &b.group);
+        return Some(if projects.is_empty() { "Project dev server".into() } else { format!("Dependency of {}", projects.join(", ")) });
+    }
+    if top && b.is_service() {
+        return Some(if b.dir.is_empty() { "Session service".into() } else { "Persistent project service".into() });
+    }
+    if top && b.session.is_some() {
+        if let Some(expiry) = session_idle(shell, w, b) {
+            return Some(expiry);
+        }
+        let parked = w.boxes.iter().filter(|other| other.group == b.group && other.session == b.session && other.role == "standby").count();
+        return Some(if parked > 0 { format!("Editor session · {parked} on standby") } else { "Editor session".into() });
+    }
+    if b.role == "standby" {
+        return Some("Warmed for provider switching".into());
+    }
+    if top
+        && let Some(run) = w.runs.iter().find(|r| b.run.as_ref() == Some(&r.id) && r.project == b.group)
+        && let Some(task) = w.project(&b.group).and_then(|p| p.find_task(&run.task))
+    {
+        return Some(format!("Task · {}", task.title));
+    }
+    None
+}
+
 /// One container. A click opens the end of its log, which changes nothing. A session's row
 /// carries the sum of its containers, and a click shows them.
 fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &mut Context<Shell>) -> AnyElement {
@@ -82,14 +154,29 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
     };
     let on = !matches!(place, Place::Total(_) | Place::SubTotal(_))
         && (shell.tail.as_ref().is_some_and(|t| t.container == b.container) || shell.shows_log_of(&b.container));
-    let (container, role, cli) = (b.container.clone(), b.role.clone(), b.runtime_cli.clone());
+    let role = if b.role.is_empty() || b.is_dev_server() { b.group.clone() } else { b.role.clone() };
+    let (container, cli) = (b.container.clone(), b.runtime_cli.clone());
     let total = matches!(place, Place::Total(_) | Place::SubTotal(_));
     let nested = matches!(place, Place::Part | Place::SubTotal(_) | Place::SubPart);
     let part = matches!(place, Place::Part | Place::SubPart);
+    let server = b.is_dev_server() && !part;
+    let why = ownership(shell, w, b, place);
+    let service = (server || b.is_service()) && !part;
+    let state = if w.runtime_down { ServiceState::Unknown } else { b.service_state };
+    let dot = if service {
+        match state {
+            ServiceState::Unhealthy | ServiceState::Unreachable => theme::danger(),
+            ServiceState::Starting => theme::cyan(),
+            ServiceState::Stopped | ServiceState::Unknown | ServiceState::Running => theme::muted(),
+            ServiceState::Healthy | ServiceState::Reachable => theme::success(),
+        }
+    } else {
+        hue
+    };
     // A refresh can reorder rows between a press and its release. Keep focus and
     // the pending click with their container, distinguishing its total from its log.
     action(SharedString::from(format!("box-{total}-{container}")))
-        .h(px(44.))
+        .h(px(if why.is_some() { 56. } else { 44. }))
         .flex_none()
         .px(px(16.))
         .flex()
@@ -126,35 +213,37 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                     |d, open| d.child(icon(if open { "chevron-down" } else { "right" }, 13., theme::muted())),
                 )
                 .when(place == Place::Part, |d| d.child(div().w(px(23.)).flex_none()))
-                .child(div().size(px(6.)).flex_none().rounded(px(3.)).bg(hue))
+                .child(div().size(px(6.)).flex_none().rounded(px(3.)).bg(dot))
                 .when(!b.agent.is_empty() && !part, |d| d.child(agent_icon(&b.agent, RunKind::Run, 14., theme::text())))
                 .child(
                     div()
                         .min_w_0()
-                        .max_w(px(260.))
-                        .truncate()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if part { theme::body() } else { theme::text() })
-                        .child(b.label.clone()),
+                        .max_w(px(340.))
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(if part { theme::body() } else { theme::text() })
+                                .clipped(b.display_label().to_string()),
+                        )
+                        .when_some(why, |d, why| d.child(div().text_size(px(11.5)).text_color(theme::muted()).clipped(why))),
                 )
-                // A container coop did not start is called by its own name, said once.
-                .when(b.label != b.container && cols.graph >= 100., |d| {
-                    d.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .font_family(MONO)
-                            .text_size(px(11.5))
-                            .text_color(theme::white(0.3))
-                            .child(b.name.clone()),
-                    )
+                .when(service, |d| d.child(state_badge(&b.container, state)))
+                .when(server && !b.runtime_cli.is_empty(), |d| d.child(shell.main_log_button("boxes", b, cx)))
+                // The project header already counts the server's containers.
+                .when(!server && b.label != b.container && cols.graph >= 100., |d| {
+                    d.child(div().min_w_0().font_family(MONO).text_size(px(11.5)).text_color(theme::white(0.3)).clipped(b.name.clone()))
                 }),
         )
         .child({
             // A service's name is already in front, so its role is one word. After it, where
             // the container answers on this Mac.
-            let role = if part && b.role == b.label {
+            let role = if b.is_dev_server() {
+                String::new()
+            } else if part && b.role == b.label {
                 String::new()
             } else if b.role.strip_prefix("service: ") == Some(b.label.as_str()) {
                 "service".to_string()
@@ -169,37 +258,46 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                 .gap(px(8.))
                 .text_size(px(12.5))
                 .text_color(theme::body())
-                .child(div().flex_none().child(role))
+                .when(!role.is_empty(), |d| d.child(div().flex_none().child(role)))
                 .when_some(b.ports.first(), |d, first| {
-                    // Each address opens in the browser. The click stays here: it does not open the log.
-                    let first_url = port_url(first);
+                    let project = w.project(&b.group).filter(|_| b.is_dev_server());
+                    let first = PortLink::new(first, project);
                     let link = action(SharedString::from(format!("port-{}-0", b.container)))
                         .min_w_0()
-                        .truncate()
                         .font_family(MONO)
                         .text_size(px(11.5))
                         .text_color(theme::cyan())
                         .hover(|s| s.underline())
-                        .on_click(move |_, _, cx| {
+                        .tooltip(tip(first.hint()))
+                        .clipped(first.label.clone())
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            cx.open_url(&first_url)
-                        })
-                        .child(first.clone());
+                            first.open(this, cx)
+                        }));
                     // The column holds one address. A "+N" opens a menu of all of them.
                     let more = (b.ports.len() > 1).then(|| {
                         let open = shell.run_menu == Some("ports") && shell.ports_of.as_deref() == Some(b.container.as_str());
                         let key = b.container.clone();
-                        let rows = |cx: &mut Context<Shell>| b.ports.iter().enumerate().map(|(i, port)| {
-                            let url = port_url(port);
-                            menu_row(SharedString::from(format!("ports-{}-{i}", b.container)), None, port.clone(), None, false)
-                                .font_family(MONO)
-                                .text_color(theme::cyan())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.shut_run_menu(cx);
-                                    cx.open_url(&url)
-                                }))
-                        }).collect::<Vec<_>>();
+                        let rows = |cx: &mut Context<Shell>| {
+                            b.ports
+                                .iter()
+                                .enumerate()
+                                .map(|(i, port)| {
+                                    let link = PortLink::new(port, project);
+                                    let name = link.name.clone().unwrap_or_else(|| port.clone());
+                                    let url = link.name.as_ref().map(|_| link.url.clone());
+                                    menu_row(SharedString::from(format!("ports-{}-{i}", b.container)), None, name, url, false)
+                                        .font_family(MONO)
+                                        .text_color(theme::cyan())
+                                        .tooltip(tip(link.hint()))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.shut_run_menu(cx);
+                                            link.open(this, cx)
+                                        }))
+                                })
+                                .collect::<Vec<_>>()
+                        };
                         div().relative().flex_none().child(
                             action(SharedString::from(format!("ports-{}", b.container)))
                                 .px(px(6.))
@@ -216,7 +314,10 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                                     this.toggle_run_menu("ports", "", cx)
                                 }))
                                 .when(open, |d| {
-                                    let menu = super::tasks::menu_card("menu-ports", 220., cx).top(relative(1.)).right_0().mt(px(4.));
+                                    let menu = super::tasks::menu_card("menu-ports", if project.is_some() { 320. } else { 220. }, cx)
+                                        .top(relative(1.))
+                                        .right_0()
+                                        .mt(px(4.));
                                     d.child(gpui::deferred(menu.children(rows(cx))))
                                 }),
                         )
@@ -224,7 +325,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                     d.child(div().min_w_0().flex().items_center().gap(px(6.)).child(link).children(more))
                 })
         })
-        .child(div().w(px(cols.uptime)).flex_none().text_size(px(12.5)).text_color(theme::muted()).truncate().child(b.uptime.clone()))
+        .child(div().w(px(cols.uptime)).flex_none().text_size(px(12.5)).text_color(theme::muted()).clipped(b.uptime.clone()))
         .child(
             div()
                 .w(px(cols.cpu()))
@@ -357,6 +458,39 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
         .into_any_element()
 }
 
+struct PortLink {
+    label: String,
+    name: Option<String>,
+    url: String,
+    websocket: bool,
+}
+
+impl PortLink {
+    fn new(address: &str, project: Option<&Project>) -> Self {
+        let Some(port) = project.and_then(|p| p.serve_ports.iter().find(|p| p.address == address)) else {
+            return Self { label: address.into(), name: None, url: port_url(address), websocket: false };
+        };
+        let name = if port.name.is_empty() { format!("Port {}", port.port) } else { port.name.clone() };
+        let label = format!("{name} · {}", address.trim_start_matches("localhost:"));
+        let url = format!("{}://{address}", port.scheme);
+        let websocket = matches!(port.scheme.as_str(), "ws" | "wss");
+        Self { label, name: Some(name), url, websocket }
+    }
+
+    fn hint(&self) -> String {
+        let action = if self.websocket { "Copy" } else { "Open" };
+        format!("{action} {}", self.url)
+    }
+
+    fn open(&self, shell: &mut Shell, cx: &mut Context<Shell>) {
+        if self.websocket {
+            shell.copy(&self.url, cx);
+        } else {
+            cx.open_url(&self.url);
+        }
+    }
+}
+
 /// Where a published port opens in the browser: on this Mac, and the first port of a range
 /// ("0.0.0.0:8000-8010" opens port 8000).
 fn port_url(port: &str) -> String {
@@ -372,17 +506,26 @@ fn port_url(port: &str) -> String {
 // session keeps running. Include consumers with no local containers at all.
 fn project_groups<'a>(w: &'a World, scope: &Scope, boxes: &[&'a BoxStat]) -> Vec<&'a str> {
     let mut groups = Vec::new();
-    for name in boxes
-        .iter()
-        .filter(|b| !b.internal)
-        .map(|b| b.group.as_str())
-        .chain(w.projects.iter().filter(|p| scope.has_project(&p.name) && (p.compose || p.auto_services)).map(|p| p.name.as_str()))
-    {
+    for name in boxes.iter().filter(|b| !b.internal).map(|b| b.group.as_str()).chain(
+        w.projects.iter().filter(|p| scope.has_project(&p.name) && (p.dev_server || p.compose || p.auto_services)).map(|p| p.name.as_str()),
+    ) {
         if !groups.contains(&name) {
             groups.push(name);
         }
     }
+    if let Some(selected) = scope.project.as_deref()
+        && let Some(i) = groups.iter().position(|name| *name == selected)
+    {
+        groups[..=i].rotate_right(1);
+    }
     groups
+}
+
+fn start_action(p: &Project, server_running: bool, compose_running: bool) -> Option<ServiceAction> {
+    if p.dev_server {
+        return (!server_running).then_some(ServiceAction::Serve);
+    }
+    (!compose_running && (p.compose || p.auto_services)).then_some(ServiceAction::Start)
 }
 
 fn group_row() -> Div {
@@ -431,9 +574,7 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                         .flex()
                         .flex_col()
                         .gap(px(2.))
-                        .child(
-                            div().truncate().font_family(MONO).text_size(px(13.)).text_color(theme::text()).child(tail.container.clone()),
-                        )
+                        .child(div().font_family(MONO).text_size(px(13.)).text_color(theme::text()).clipped(tail.container.clone()))
                         .child(div().text_size(px(12.5)).text_color(theme::muted()).child(format!(
                             "{} · the last {} lines of its log",
                             tail.role,
@@ -490,7 +631,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
     } else {
         Columns { role: 176., uptime: 92., graph: 100., meter: 60., gap: 14. }
     };
-    let boxes: Vec<&BoxStat> = w.boxes_in(&shell.scope).collect();
+    let boxes: Vec<&BoxStat> = w.service_boxes_in(&shell.scope).collect();
     // The ports menu's box is gone or has one port left: the menu has no chip to hang from.
     let held = |b: &&BoxStat| shell.ports_of.as_deref() == Some(b.container.as_str()) && b.ports.len() > 1;
     if shell.run_menu == Some("ports") && !boxes.iter().any(held) {
@@ -566,13 +707,17 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .child(div().w(px(26.)).flex_none());
 
     let groups = project_groups(w, &shell.scope, &boxes);
+    // With a single consumer in view, its dependency rows can sit directly underneath it.
+    let single_consumer = groups.iter().filter(|g| shell.scope.has_project(g)).count() == 1;
     let mut rows: Vec<AnyElement> = Vec::new();
     for (gi, g) in groups.iter().enumerate() {
         let members: Vec<&BoxStat> = boxes.iter().filter(|b| !b.internal && b.group == *g).copied().collect();
         // A private service goes away with its box. Only a persistent service
         // supplies the checkout for coop down.
         let stop = members.iter().find(|b| b.is_service() && !b.dir.is_empty()).map(|b| b.dir.clone());
-        let start = w.project(g).filter(|p| stop.is_none() && (p.compose || p.auto_services));
+        let related = !shell.scope.has_project(g);
+        let project = w.project(g).filter(|_| !related);
+        let server_running = w.dev_server_runs(g).next().is_some() || members.iter().any(|b| b.is_dev_server());
         let with: Vec<&BoxStat> = attached.iter().filter(|h| members.iter().any(|b| b.exec == h.exec)).copied().collect();
         let group = members.iter().chain(with.iter());
         let memory = if group.clone().any(|b| b.stats_missing) {
@@ -583,30 +728,69 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         let count = members.len() + with.len();
         let name = g.to_string();
         let mut header =
-            group_row().child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(name.clone()));
+            group_row().child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(name.clone()));
         if count != 0 {
             let summary = format!("{count} {} · {}", if count == 1 { "container" } else { "containers" }, memory);
-            header = header.child(num(summary).text_size(px(12.5)).text_color(theme::muted()));
-        }
-        if let Some(p) = start {
-            let note = if p.compose { "Services stopped" } else { "Services from other projects" };
-            header = header.child(div().text_size(px(12.5)).text_color(theme::muted()).child(note));
-        }
-        let action = stop.map(|dir| (dir, false)).or_else(|| start.map(|p| (p.path.clone(), true)));
-        if let Some((dir, up)) = action {
-            let (id, label, hint) = if up {
-                ("up", "Start services", "Starts this project's services and its automatic dependencies.")
+            let helper_memory = if with.iter().any(|h| h.stats_missing) {
+                "memory unknown".to_string()
             } else {
-                ("down", "Stop services", "Stops this project's services, and its dev server when another project started it. Sessions you started and saved data stay in place.")
+                fmt_bytes(with.iter().map(|h| h.mem).sum::<u64>() as f64)
             };
-            header = header.child(div().flex_1()).child(
-                button(SharedString::from(format!("{id}-{gi}")), label, false)
+            let ownership = format!("{} project containers · {} Coop helpers using {helper_memory}", members.len(), with.len());
+            header = header.child(num(summary).text_size(px(12.5)).text_color(theme::muted()).id(("usage", gi)).tooltip(tip(ownership)));
+        }
+        header = header.child(div().flex_1());
+        if let Some(p) = project {
+            let active = shell.active_console(&format!("Services · {name}"), &p.path);
+            // A terminal may be preparing the launch before the runtime has its first row.
+            let missing = (p.dev_server && !server_running) || (!p.dev_server && p.compose && stop.is_none());
+            if missing {
+                let state = if active.is_some() {
+                    ServiceState::Starting
+                } else if w.runtime_down
+                    || (!w.demo && !w.boxes_loaded)
+                    || p.status_problems.iter().any(|s| s.starts_with("containers:"))
+                    || shell.scope.run.is_some()
+                    || w.runs.iter().any(|r| r.project == name && r.name == "Dev server")
+                {
+                    ServiceState::Unknown
+                } else {
+                    ServiceState::Stopped
+                };
+                header = header.child(state_badge(&format!("project-{gi}"), state));
+            }
+            if let Some(console) = active {
+                header = header.child(
+                    button(SharedString::from(format!("services-terminal-{gi}")), "View terminal", false)
+                        .h(px(26.))
+                        .on_click(cx.listener(move |this, _, _, cx| this.show_console(console.clone(), cx))),
+                );
+            } else if let Some(action) = start_action(p, server_running, stop.is_some()) {
+                let (label, hint) = if action == ServiceAction::Serve {
+                    ("Start dev server", "Starts this project's dev server and its dependencies in the terminal.")
+                } else {
+                    ("Start services", "Starts this project's services and its automatic dependencies.")
+                };
+                let (project, dir) = (name.clone(), p.path.clone());
+                header = header.child(
+                    button(SharedString::from(format!("up-{gi}")), label, false)
+                        .h(px(26.))
+                        .tooltip(tip(hint))
+                        .on_click(cx.listener(move |this, _, _, cx| this.services(&project, &dir, action, cx))),
+                );
+            }
+        }
+        if let Some(dir) = stop.filter(|_| !related) {
+            header = header.child(
+                button(SharedString::from(format!("down-{gi}")), "Stop services", false)
                     .h(px(26.))
-                    .tooltip(tip(hint))
-                    .on_click(cx.listener(move |this, _, _, cx| this.services(&name, &dir, up, cx))),
+                    .tooltip(tip("Stops persistent services and any dev server another project started here. Keeps saved data."))
+                    .on_click(cx.listener(move |this, _, _, cx| this.services(&name, &dir, ServiceAction::Stop, cx))),
             );
         }
-        rows.push(header.into_any_element());
+        if !related || !single_consumer {
+            rows.push(header.into_any_element());
+        }
         // One box with the containers coop runs for it (its network guard and controller, and
         // the one that serves its files), which are counted with it. `sub` puts it under an
         // editor session's row.
@@ -622,6 +806,10 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             rows.push(row(cols, shell, w, &sum, if sub { Place::SubTotal(open) } else { Place::Total(open) }, cx));
             if open {
                 let mut own = b.clone();
+                if b.is_dev_server() {
+                    // The aggregate row keeps the links while the individual containers are visible.
+                    own.ports.clear();
+                }
                 if !b.is_service() {
                     own.label = if b.agent.is_empty() && b.role == "session" { "command" } else { "agent" }.into();
                     own.role = String::new();
@@ -707,6 +895,15 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         }
     }
 
+    let mut notes = Vec::new();
+    for p in w.projects.iter().filter(|p| shell.scope.has_project(&p.name)) {
+        notes.extend(
+            p.status_problems
+                .iter()
+                .filter(|problem| problem.starts_with("uses:") || (!w.runtime_down && problem.starts_with("containers:")))
+                .map(|problem| crate::live::plain_problem(&p.name, problem)),
+        );
+    }
     let table = div()
         .id("boxes")
         .flex_1()
@@ -719,22 +916,49 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .flex_col()
         .gap(px(16.))
         .child(tiles)
-        .child(
-            div().id("box-columns").flex_none().overflow_x_scroll().child(
-                panel()
-                    .min_w(px(850.))
-                    .flex()
-                    .flex_col()
-                    .child(header)
-                    .children(rows)
-                    .when(boxes.is_empty() && groups.is_empty(), |d| d
-                        .child(empty_state("boxes", "No box is running", "A box starts when an agent or a loop runs."))),
-            ),
-        )
-        .children(super::overview::notes(w, cx))
+        .child(div().id("box-columns").flex_none().overflow_x_scroll().child(
+            panel().min_w(px(850.)).flex().flex_col().child(header).children(rows).when(boxes.is_empty() && groups.is_empty(), |d| {
+                d.child(empty_state("boxes", "No box is running", "A box starts when an agent or a loop runs."))
+            }),
+        ))
+        .children(super::overview::read_notices(w, &notes, cx))
         .scrolled(&shell.scroll("boxes"));
 
-    div().flex_1().min_h_0().flex().flex_col().child(table).when_some(shell.tail.clone(), |d, tail| d.child(log_panel(shell, &tail, cx)))
+    let usage = |internal: bool| {
+        let selected = || boxes.iter().filter(move |b| b.internal == internal);
+        if selected().any(|b| b.stats_missing) {
+            return "usage unavailable".into();
+        }
+        let bytes = selected().map(|b| b.mem).sum::<u64>();
+        let cpu = selected().map(|b| b.cpu).sum::<f32>() + 0.0;
+        format!("{cpu:.0}% CPU · {}", fmt_bytes(bytes as f64))
+    };
+    let toolbar = div()
+        .flex()
+        .flex_none()
+        .px(px(28.))
+        .pb(px(12.))
+        .items_center()
+        .gap(px(10.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(12.))
+                .text_color(theme::muted())
+                .when(!boxes.is_empty(), |d| d.clipped(format!("Workloads  {}    ·    Coop helpers  {}", usage(false), usage(true)))),
+        )
+        .child(
+            button("boxes-diagnostics", "Diagnostics", false).h(px(26.)).on_click(cx.listener(|this, _, _, cx| this.show_diagnostics(cx))),
+        );
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(toolbar)
+        .child(table)
+        .when_some(shell.tail.clone(), |d, tail| d.child(log_panel(shell, &tail, cx)))
 }
 
 #[cfg(test)]
@@ -755,6 +979,44 @@ mod tests {
         let web = Scope { project: Some("web".into()), ..Default::default() };
         assert_eq!(project_groups(&w, &web, &[]), ["web"]);
         assert!(project_groups(&w, &Scope { project: Some("worker".into()), ..Default::default() }, &[]).is_empty());
+    }
+
+    #[test]
+    fn consumer_sees_only_its_producers_dev_server_and_helpers() {
+        let mut w = World::default();
+        w.projects = vec![
+            Project {
+                name: "web".into(),
+                dev_server: true,
+                auto_services: true,
+                auto_service_projects: vec!["/api".into()],
+                ..Default::default()
+            },
+            Project { name: "api".into(), path: "/api".into(), ..Default::default() },
+        ];
+        let server = BoxStat {
+            group: "api".into(),
+            label: "Dev server".into(),
+            role: "session".into(),
+            exec: Some("dev".into()),
+            ..Default::default()
+        };
+        let helper = BoxStat { internal: true, role: "network filter".into(), ..server.clone() };
+        let other = BoxStat { label: "Command".into(), exec: Some("cmd".into()), ..server.clone() };
+        w.boxes = vec![server, helper, other];
+        let scope = Scope { project: Some("web".into()), ..Default::default() };
+        let shown: Vec<_> = w.service_boxes_in(&scope).collect();
+        assert_eq!(shown.iter().map(|b| b.role.as_str()).collect::<Vec<_>>(), ["session", "network filter"]);
+        assert_eq!(project_groups(&w, &scope, &shown), ["web", "api"]);
+        assert_eq!(w.service_boxes_in(&Scope::default()).count(), 3);
+        assert_eq!(w.boxes_in(&scope).count(), 0);
+        assert_eq!(consumers(&w, "api"), ["web"]);
+        assert!(consumers(&w, "web").is_empty());
+        let web = w.project("web").unwrap();
+        assert_eq!(start_action(web, w.dev_server_runs("web").next().is_some(), false), Some(ServiceAction::Serve));
+        assert_eq!(start_action(web, false, true), Some(ServiceAction::Serve));
+        assert_eq!(start_action(web, true, false), None);
+        assert_eq!(start_action(&Project { compose: true, ..Default::default() }, false, false), Some(ServiceAction::Start));
     }
 
     #[test]

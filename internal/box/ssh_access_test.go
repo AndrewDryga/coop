@@ -130,12 +130,12 @@ func TestAttachProjectSSHRefusesOrExplainsWhatItCannotGive(t *testing.T) {
 		"apple runtime": {func(t *testing.T, l *sshLaunch) {
 			l.approve(t, l.grant(t, l.project.Box.SSH[0]))
 			l.rt = runtime.Runtime{Name: "/usr/local/bin/container"}
-		}, RunSpec{}, "", "SSH: box.ssh needs Docker, so this container run has no SSH agent. Set COOP_RUNTIME=docker to use it."},
+		}, RunSpec{}, "", "SSH: The container runtime isn't ready for box.ssh. This run has no SSH agent. Check the runtime with coop doctor."},
 		"apple runtime --ssh": {func(t *testing.T, l *sshLaunch) {
 			l.project.Box.SSH = nil
 			l.rt = runtime.Runtime{Name: "/usr/local/bin/container"}
 		}, RunSpec{OneRunSSH: []networkstate.SSHGrant{{Host: "github.com", Port: 22, UseKey: sshKeyA.Fingerprint, HostKeys: []string{"x"}}}},
-			"--ssh needs Docker; container cannot run Coop's SSH agent helper", ""},
+			"the container runtime isn't ready for --ssh", ""},
 		"remote session": {func(t *testing.T, l *sshLaunch) {
 			writeCopyFixture(t, filepath.Join(l.repo, ".agent", "project.yaml"), sshProjectYAML)
 		}, RunSpec{ControllerJob: true}, "", sshRemoteNote},

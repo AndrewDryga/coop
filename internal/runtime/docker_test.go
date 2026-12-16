@@ -218,6 +218,10 @@ func TestDockerFixtureProcess(t *testing.T) {
 	}
 	switch args[0] {
 	case "run":
+		if bound && slices.Equal(args, []string{"run", "--pull=never", "--channel-binding-test"}) {
+			fmt.Println("bound helper")
+			os.Exit(0)
+		}
 		if !bound || len(args) != 2 || args[1] != "--ordinary-binding-test" {
 			os.Exit(106)
 		}
@@ -530,6 +534,33 @@ func TestDockerStopPreservesGraceAndConfirmsTerminalState(t *testing.T) {
 				t.Fatal("stop returned without a confirmed terminal state", value, present, err)
 			}
 		})
+	}
+}
+
+func TestHelperUsesQualifiedDaemonAndNeverPulls(t *testing.T) {
+	rt, _ := fixtureDocker(t, dockerFixture{})
+	d, err := BindDocker(t.Context(), rt, fixtureSock(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	runner, err := d.HelperRuntime(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DOCKER_CONTEXT", "changed")
+	h, err := runner.StartHelper(io.Discard, "run", "--channel-binding-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Stdout.Close()
+	defer h.Close()
+	if line, err := io.ReadAll(h.Stdout); err != nil || string(line) != "bound helper\n" {
+		t.Fatalf("helper output %q, err %v", line, err)
+	}
+	d.launchAllowed = false
+	if _, err := d.HelperRuntime(t.Context()); err == nil {
+		t.Fatal("recovery binding authorized a helper")
 	}
 }
 
@@ -1112,6 +1143,33 @@ func TestDockerClientFailureWithoutStartIsNotProviderExit(t *testing.T) {
 	code, err := d.StartAttached(context.Background(), dockerFixtureRef(), nil, io.Discard, io.Discard, func() error { started = true; return nil })
 	if code != -1 || err == nil || started {
 		t.Fatal("failed client invented startup/provider exit", code, err)
+	}
+}
+
+func TestDockerVolumeAbsenceNeedsACompleteAnswerFromTheSameDaemon(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		fixture dockerFixture
+		wantErr bool
+	}{
+		{"absent", dockerFixture{}, false},
+		{"unavailable", dockerFixture{Mode: "volume-error"}, true},
+		{"replaced", dockerFixture{AfterVolumeID: "replacement-during-inventory"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt, _ := fixtureDocker(t, tc.fixture)
+			d, err := BindDocker(t.Context(), rt, fixtureSock(), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			ref := dockerFixtureRef()
+			ref.ID = ""
+			_, present, err := d.InspectVolume(t.Context(), ref)
+			if present || (err != nil) != tc.wantErr {
+				t.Fatalf("volume present = %v, error = %v", present, err)
+			}
+		})
 	}
 }
 

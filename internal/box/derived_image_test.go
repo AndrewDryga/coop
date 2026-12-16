@@ -351,7 +351,7 @@ func TestFilteredProjectImageSkipsAProjectWithoutADockerfile(t *testing.T) {
 	_, d := filteredFixture(t)
 	repo := t.TempDir()
 	image, _, err := filteredProjectImage(context.Background(), nil, d, nil,
-		RunSpec{Repo: repo}, fixtureCandidate())
+		RunSpec{Repo: repo}, fixtureCandidate(), nil)
 	if image != "" || err != nil {
 		t.Fatal("a project without a Dockerfile built an image", image, err)
 	}
@@ -362,12 +362,12 @@ func TestFilteredProjectImageSkipsAProjectWithoutADockerfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	image, _, err = filteredProjectImage(context.Background(), nil, d, nil,
-		RunSpec{Repo: repo, Login: true}, fixtureCandidate())
+		RunSpec{Repo: repo, Login: true}, fixtureCandidate(), nil)
 	if image != "" || err != nil {
 		t.Fatal("login tried to inspect or build the project's Dockerfile", image, err)
 	}
 	image, _, err = filteredProjectImage(context.Background(), nil, d, nil,
-		RunSpec{Repo: repo}, fixtureCandidate())
+		RunSpec{Repo: repo}, fixtureCandidate(), nil)
 	if image != "" || err == nil || !strings.Contains(err.Error(), "disappeared while the box was starting") {
 		t.Fatal("a missing client image was built on anyway", image, err)
 	}

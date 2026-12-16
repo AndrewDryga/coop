@@ -25,7 +25,7 @@ rejects any other value.
 | Variable | Default | What it does |
 |---|---|---|
 | `COOP_HOME` | `$XDG_CONFIG_HOME/coop`, or `~/.config/coop` | Environment only. Absolute path of co:op's settings folder, which holds accounts and `coop.conf`. Use it to keep them out of a sync service, and set it for your editor too. co:op doesn't move existing files. |
-| `COOP_RUNTIME` | auto (Docker preferred) | The container runtime: `docker` or `container`. |
+| `COOP_RUNTIME` | auto (prefers a running Docker daemon) | The container runtime: `docker` or `container`. |
 | `COOP_IMAGE` | auto | Runs boxes from this image, skipping `.agent/Dockerfile` detection. co:op never builds or replaces it, so pull or build it yourself. With it set, `coop build` and every automatic build refuse, and no filtered box starts. |
 | `COOP_BASE_IMAGE` | `coop-box` | The shared base image. `coop-box` selects co:op's own image, tagged `coop-box:<definition>` for each box definition. |
 | `COOP_WORKDIR` | the repo's real path | Where the repo mounts in the box, as an absolute path. |
@@ -64,8 +64,8 @@ A run takes its network mode from the first of these that is set:
 A `box.egress` changed after the saved decision waits for `coop approve`, with or without
 `COOP_EGRESS`.
 
-The resource and privilege limits are Docker options. co:op skips them all with Apple's `container`
-CLI.
+On Apple Container, co:op enforces process, memory and CPU limits inside each VM.
+On Docker, co:op passes the following options to the runtime.
 
 | Docker option | Set by |
 |---|---|
@@ -75,7 +75,7 @@ CLI.
 | `--security-opt no-new-privileges` | `COOP_NO_NEW_PRIVILEGES`, on by default |
 | `--cap-drop ALL` | always set |
 
-With every Linux capability dropped, even a box whose `.agent/Dockerfile` sets `USER root` runs
+On Docker, even a box whose `.agent/Dockerfile` sets `USER root` runs
 processes that hold no capabilities such as `CAP_DAC_OVERRIDE`, `CAP_NET_RAW` or `CAP_MKNOD`.
 
 ### Agents and config
@@ -402,7 +402,7 @@ Commands use these exit codes so CI and scripts can check the result without par
 | `0` | Success. |
 | `1` | A failure, or findings, such as a secret `coop secrets find` found. Answering no to a confirmation also exits `1`, and nothing changes. `coop net blocked` exits `1` when no recorded block matches, as `grep` does. |
 | `2` | A usage error: an unknown command or flag, bad arguments, or a deletion with no terminal to confirm it in and no `--yes`. |
-| `3` | `coop loop` stopped with a task blocked on a human decision. `coop net check` found that the rules block the connection, or that new runs need approval first. `coop sessions check` found data this build would convert. `coop sessions quiescence` found queued or running work. `coop fork merge` refused before any step because your checkout has uncommitted changes to tracked files. |
+| `3` | `coop loop` stopped with a task blocked on a human decision. `coop net check` found that the rules block the connection, or that new runs need approval first. `coop sessions check` found data this build would convert. `coop sessions quiescence` found queued or running work. `coop fork merge` refused before any step because your checkout has uncommitted changes to tracked files. `coop tasks reopen` refused because several commits carry the task’s trailer. |
 | `4` | `coop sessions check` only: this build can't use the session data. |
 | `130` | Ctrl-C stopped the command: `coop loop` before its final verdict, a launch such as `coop run` before its box started or while its input was redirected, or `coop login` at any point. A closed terminal stops `coop login` with `129`. |
 
@@ -595,10 +595,11 @@ answer. When the runtime cannot be read, both are null and `problems` says why.
 have, newest first, each with `id`, `subject`, `signed` and `committed_at`. A commit counts as
 signed when it carries a signature, as `coop sign` decides.
 
-`box_build` is set while a box with restricted network access cannot start because the project's
-box Dockerfile is not built for the files as they are now: `reason` is the sentence a launch
-refuses with, and `command` is the command that builds it, as a list of arguments to run in the
-project's folder (`["coop", "build", "--egress", "filtered"]`). `refused` is true when Coop refused
+`box_build` is set when a filtered project needs its image built. `reason` gives the cause.
+When `approved` is true, the desktop can run `["coop", "build", "--approved-only"]` in
+the project folder. That command rechecks approval against the staged build inputs and
+can never grant approval. Otherwise `command` names the explicit build a person can run
+(`["coop", "build", "--egress", "filtered"]`). `refused` is true when Coop refused
 these exact files, and `reason` then says what to fix first. The field is left out when the image
 is built, when the project has no box Dockerfile or its boxes do not use restricted networking,
 and when Coop could not look, for example because the container runtime is stopped. Coop only

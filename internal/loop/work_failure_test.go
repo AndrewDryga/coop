@@ -184,11 +184,23 @@ func TestFailedTaskAttemptsNameTheirCause(t *testing.T) {
 			if err != nil || !ok || current.State != stateInProgress {
 				t.Fatalf("the stop lost the actionable task: %+v, %v, %v", current, ok, err)
 			}
-			log, err := os.ReadFile(filepath.Join(current.Dir, "log.md"))
-			if want := fmt.Sprintf("\n- loop stopped after %d failed attempts; last attempt: %s\n", maxLoopFailures, tc.cause); err != nil || string(log) != want {
-				t.Errorf("log.md = %q, %v; want %q", log, err, want)
-			}
+			checkStopLog(t, current.Dir, fmt.Sprintf("loop stopped after %d failed attempts; last attempt: %s", maxLoopFailures, tc.cause))
 		})
+	}
+}
+
+// One claim and one stop, even when several attempts failed.
+func checkStopLog(t *testing.T, dir, cause string) {
+	t.Helper()
+	log, err := os.ReadFile(filepath.Join(dir, "log.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp, ok := strings.CutPrefix(string(log), "\n- Task entered in_progress from todo at ")
+	stamp, tail, found := strings.Cut(stamp, "\n")
+	_, parseErr := time.Parse(time.RFC3339Nano, stamp)
+	if !ok || !found || parseErr != nil || tail != "\n- "+cause+"\n" {
+		t.Errorf("log.md = %q, want one claim and %q", log, cause)
 	}
 }
 
@@ -409,10 +421,7 @@ func TestALaunchRefusalStopsTheRunAtItsFirstAttempt(t *testing.T) {
 	if err != nil || !ok || current.State != stateInProgress {
 		t.Fatalf("the stop lost the actionable task: %+v, %v, %v", current, ok, err)
 	}
-	log, err := os.ReadFile(filepath.Join(current.Dir, "log.md"))
-	if want := "\n- loop stopped before the agent started: writer mount cannot be resolved\n"; err != nil || string(log) != want {
-		t.Errorf("log.md = %q, %v; want %q", log, err, want)
-	}
+	checkStopLog(t, current.Dir, "loop stopped before the agent started: writer mount cannot be resolved")
 	if index, err := tasks.ReadCompletionWindowIndex(root); err != nil || len(index.Windows) != 0 {
 		t.Errorf("the refused launch left completion windows %v (%v)", index.Windows, err)
 	}

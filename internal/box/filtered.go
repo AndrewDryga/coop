@@ -47,6 +47,8 @@ type CapturedEgress struct {
 	// setting, rule or approval — so the built-in default did, and the launch says so. It is
 	// presentation only and grants nothing; a child proving a reference never carries it.
 	Default bool
+	// For narration only. This launch already announced building this image.
+	reportedBuild string
 	// Pending says an editor session was admitted while its project asks for access nobody approved
 	// (NetworkAdmission.HoldPending). This capture has none of what the project's file asks for, and
 	// serves only children that hold prompts. A child proving a reference never carries it.
@@ -518,7 +520,7 @@ func reachableFrom(launch networkgateway.LaunchConfig) bool {
 func (f *filteredExecution) selectImage(ctx context.Context, rt runtime.Runtime, cfg *config.Config, spec RunSpec, candidate networkstate.CandidateSpec, projectImage bool) error {
 	f.image = candidate.ClientImage
 	if projectImage && !spec.HandshakeOnly {
-		derived, tag, err := filteredProjectImage(ctx, cfg, f.docker, f.store, spec, candidate)
+		derived, tag, err := filteredProjectImage(ctx, cfg, f.docker, f.store, spec, candidate, f.sections)
 		if err != nil {
 			return err
 		}

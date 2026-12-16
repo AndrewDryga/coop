@@ -322,7 +322,7 @@ func WaitForTask(hosts []string, task QueuedTask, on, reason string) error {
 	if err != nil {
 		moved := task.Item
 		moved.State, moved.Dir = StateTodo, dir
-		return errors.Join(err, restoreTaskMetadata(dir, metadata), MoveTaskDir(task.Root, moved, StateInProgress))
+		return errors.Join(err, restoreTaskMetadata(dir, metadata), renameTaskDir(task.Root, moved, StateInProgress))
 	}
 	return nil
 }
@@ -461,7 +461,7 @@ func parkBrokenWait(task QueuedTask, why string) error {
 	if err != nil {
 		moved := task.Item
 		moved.State, moved.Dir = StateBlocked, dir
-		return errors.Join(err, restoreTaskMetadata(dir, metadata), MoveTaskDir(task.Root, moved, StateTodo))
+		return errors.Join(err, restoreTaskMetadata(dir, metadata), renameTaskDir(task.Root, moved, StateTodo))
 	}
 	return nil
 }

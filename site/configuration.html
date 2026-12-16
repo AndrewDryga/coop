@@ -154,7 +154,7 @@ rejects any other value.</p>
 </tr>
 <tr>
 <td><code>COOP_<wbr/>RUNTIME</code></td>
-<td>auto (Docker preferred)</td>
+<td>auto (prefers a running Docker daemon)</td>
 <td>The container runtime: <code>docker</code> or <code>container</code>.</td>
 </tr>
 <tr>
@@ -259,8 +259,8 @@ secrets or credentials over the network, and installs and model API calls fail t
 </ol>
 <p>A <code>box.egress</code> changed after the saved decision waits for <code>coop approve</code>, with or without
 <code>COOP_EGRESS</code>.</p>
-<p>The resource and privilege limits are Docker options. co:op skips them all with Apple&#39;s <code>container</code>
-CLI.</p>
+<p>On Apple Container, co:op enforces process, memory and CPU limits inside each VM.
+On Docker, co:op passes the following options to the runtime.</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Box and runtime table"><table class="ref">
 <thead>
 <tr>
@@ -291,7 +291,7 @@ CLI.</p>
 </tr>
 </tbody>
 </table></div></div>
-<p>With every Linux capability dropped, even a box whose <code>.agent/Dockerfile</code> sets <code>USER root</code> runs
+<p>On Docker, even a box whose <code>.agent/Dockerfile</code> sets <code>USER root</code> runs
 processes that hold no capabilities such as <code>CAP_DAC_OVERRIDE</code>, <code>CAP_NET_RAW</code> or <code>CAP_MKNOD</code>.</p>
 <h3 id="agents-and-config">Agents and config</h3>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Agents and config table"><table class="ref ref-wide">
@@ -865,7 +865,7 @@ against paths in its own tree.</p>
 </tr>
 <tr>
 <td><code>3</code></td>
-<td><code>coop loop</code> stopped with a task blocked on a human decision. <code>coop net check</code> found that the rules block the connection, or that new runs need approval first. <code>coop sessions check</code> found data this build would convert. <code>coop sessions quiescence</code> found queued or running work. <code>coop fork merge</code> refused before any step because your checkout has uncommitted changes to tracked files.</td>
+<td><code>coop loop</code> stopped with a task blocked on a human decision. <code>coop net check</code> found that the rules block the connection, or that new runs need approval first. <code>coop sessions check</code> found data this build would convert. <code>coop sessions quiescence</code> found queued or running work. <code>coop fork merge</code> refused before any step because your checkout has uncommitted changes to tracked files. <code>coop tasks reopen</code> refused because several commits carry the task’s trailer.</td>
 </tr>
 <tr>
 <td><code>4</code></td>
@@ -1191,10 +1191,11 @@ answer. When the runtime cannot be read, both are null and <code>problems</code>
 <p><code>branch</code> is the checked-out branch, its <code>upstream</code>, and <code>ahead</code>: the commits the upstream does not
 have, newest first, each with <code>id</code>, <code>subject</code>, <code>signed</code> and <code>committed_at</code>. A commit counts as
 signed when it carries a signature, as <code>coop sign</code> decides.</p>
-<p><code>box_build</code> is set while a box with restricted network access cannot start because the project&#39;s
-box Dockerfile is not built for the files as they are now: <code>reason</code> is the sentence a launch
-refuses with, and <code>command</code> is the command that builds it, as a list of arguments to run in the
-project&#39;s folder (<code>[&#34;coop&#34;, &#34;build&#34;, &#34;--egress&#34;, &#34;filtered&#34;]</code>). <code>refused</code> is true when Coop refused
+<p><code>box_build</code> is set when a filtered project needs its image built. <code>reason</code> gives the cause.
+When <code>approved</code> is true, the desktop can run <code>[&#34;coop&#34;, &#34;build&#34;, &#34;--approved-only&#34;]</code> in
+the project folder. That command rechecks approval against the staged build inputs and
+can never grant approval. Otherwise <code>command</code> names the explicit build a person can run
+(<code>[&#34;coop&#34;, &#34;build&#34;, &#34;--egress&#34;, &#34;filtered&#34;]</code>). <code>refused</code> is true when Coop refused
 these exact files, and <code>reason</code> then says what to fix first. The field is left out when the image
 is built, when the project has no box Dockerfile or its boxes do not use restricted networking,
 and when Coop could not look, for example because the container runtime is stopped. Coop only

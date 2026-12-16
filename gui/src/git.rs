@@ -25,6 +25,8 @@
 //! Views live beside coop's own, under `$COOP_GITVIEW_ROOT` or `<state>/coop/gitviews`, in `app/`:
 //! coop keeps that folder out of every box.
 
+pub mod checkout;
+
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -881,6 +883,15 @@ pub fn op<S: AsRef<str>>(dir: &str, args: &[S]) -> std::io::Result<Run> {
         Some("fetch" | "pull" | "push") => {}
         _ => return Err(other(format!("the app does not run git {}", args.get(at).unwrap_or(&"")))),
     }
+    let view = op_view(dir)?;
+    let command = match args.get(at) {
+        Some(&"push") if uses_lfs(&view.repo) => lfs_then_push(&view, &args, rest)?,
+        _ => view.command(&args),
+    };
+    Ok(Run { command, view: Some(view) })
+}
+
+fn op_view(dir: &str) -> std::io::Result<OpView> {
     let repo = locate(Path::new(dir), true)?;
     check_alternates(&repo)?;
     static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -896,12 +907,7 @@ pub fn op<S: AsRef<str>>(dir: &str, args: &[S]) -> std::io::Result<Run> {
         let (git_dir, shallow) = (stamp(&repo.git_dir), stamp(&repo.common.join("shallow")));
         Ok(OpView { dir: view_dir.clone(), repo, cwd: PathBuf::from(dir), dropped, head, git_dir, shallow })
     })();
-    let view = made.inspect_err(|_| _ = std::fs::remove_dir_all(&view_dir))?;
-    let command = match args.get(at) {
-        Some(&"push") if uses_lfs(&view.repo) => lfs_then_push(&view, &args, rest)?,
-        _ => view.command(&args),
-    };
-    Ok(Run { command, view: Some(view) })
+    made.inspect_err(|_| _ = std::fs::remove_dir_all(&view_dir))
 }
 
 /// Refuses a repository that borrows objects from another (`objects/info/alternates`, or

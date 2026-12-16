@@ -2,7 +2,7 @@
 name: uses
 description: how uses: resolves another project's dev server on the host, where its per-machine state lives, what coop approve records for it, how a project's other boxes reach its own serve box, and how a producer learns its consumers' URLs
 subsystem: box/services
-sources: [internal/box/own_serve.go, internal/cli/acp_serve.go, internal/box/gone_checkouts.go, internal/box/filtered_cleanup.go, internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/up_review_json.go, internal/cli/status.go, gui/src/views/boxes.rs, gui/src/start.rs, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go, internal/box/uses_network.go, internal/networkgateway/uses_routes.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/filesystem_execution.go, internal/box/project_mcp.go, internal/box/fork_approvals.go, internal/box/uses_consumers.go]
+sources: [internal/cli/desktop_services.go, internal/box/desktop_services.go, internal/runtime/service_observation.go, gui/src/live.rs, internal/box/own_serve.go, internal/cli/acp_serve.go, internal/box/gone_checkouts.go, internal/box/filtered_cleanup.go, internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/up_review_json.go, internal/cli/status.go, gui/src/views/boxes.rs, gui/src/start.rs, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go, internal/box/uses_network.go, internal/networkgateway/uses_routes.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/filesystem_execution.go, internal/box/project_mcp.go, internal/box/fork_approvals.go, internal/box/uses_consumers.go]
 updated: 2026-12-15
 ---
 `uses:` (consumer) and named `serve.ports` / `provides:` (producer) are parsed in
@@ -55,10 +55,9 @@ to create that file, so box setup and the producer's own services never count. P
 wait continues while the log file grows and ends after `usesQuietPeriod` (1m) without growth; the upper
 bound is `usesReadyLimit` (15m) past the timeout, from `cmd.Start`, and applies before the launch too.
 At a terminal (and no live sink) the latest log line (`lastLogLine`, last 4 KiB, last `\r` segment)
-shows in a one-line `ui.Region`. Without a terminal (the desktop's Start services pipes) each new latest
-line prints once as `  uses.<name>: <line>`, deduplicated per poll; under a live sink nothing shows.
-The desktop panel (`gui/src/start.rs`) streams both pipes line by line and keeps those indented
-`uses.` lines out of the start's result.
+shows in a one-line `ui.Region`, including in the desktop terminal. Without a terminal or with
+`TERM=dumb`, each new latest line prints once as `  uses.<name>: <line>`, deduplicated per poll.
+Under a live sink nothing shows.
 
 Restart offer (`offerRestart`): `UsesReview.Approve` stamps `usesState.PortsApproved[name]` when a
 dependency's grant is new or its `Ports`/`ServePorts` changed (other grant changes keep the stamp).
@@ -189,16 +188,25 @@ so (decision recorded in the task's decision.md). `coop fork ls --json` puts the
 under `uses` on every workspace (forkctl `usesValues`), only when `services` is asked for, since it
 runs git on each producer.
 
-Desktop Boxes learns which projects can start automatic dependencies from `auto_services`
-in `coop status --json`. The status read uses resolved local checkouts without probing their
-ports. When resolution fails the declaration keeps recovery available. The services panel uses
-the same `coop up --json` review with and without a local Compose file. The digest covers the
-approved grants before any producer can launch. A consumer can start its producers without
-running its own dev server.
+Desktop Boxes reads `dev_server`, `serve_ports`, `auto_services` and `auto_service_projects`
+from `coop status --json`. The status read resolves local checkouts without probing their ports.
+The bottom terminal runs `coop up --serve` for a configured dev server and `coop up` for
+services alone. A dependency can already be ready while the consumer's own server is stopped.
+Boxes matches published addresses on a filtered controller to the owning server's configured
+ports by execution ID and host address. Unpublished ports stay hidden.
+
+Desktop service launches pass a lifetime socket and a spare terminal master to
+`__desktop-services`. The app holds the only writer for its lifetime. The helper
+receives process identities through a separate pipe inherited only by newly started
+producers. Compose starts report new instances from inside the start lock. On EOF
+from the app, cleanup checks consumers before stopping each launch, consumer first.
+The spare master lets a shared foreground server outlive the window without a hangup.
+The explicit `down --with-deps` command has broader scope and is never used for quit.
 
 ## Changelog
 
-- 2026-12-15 — `coop up` without a terminal prints the producer's latest log lines; the desktop panel streams them.
+- 2026-12-15 — desktop quit releases unshared service launches by process and container identity.
+- 2026-12-15 — desktop starts the selected dev server in the terminal and groups ports with their owner.
 - 2026-12-15 — `coop down` in a producer stops the `coop up --serve` a consumer's `coop up` started.
 - 2026-12-15 — desktop service discovery and reviewed starts for consumers without Compose.
 - 2026-12-14 — editor-session boxes wait on the own-serve networks on standby; the session names the

@@ -40,7 +40,7 @@ func admissionFixture(t *testing.T) (*config.Config, string, string) {
 // filteredReachedRuntimePreflight is how these tests prove a filtered resolution SUCCEEDED without
 // a Docker host: the fixture runtime cannot serve the gateway, so admission stops at the runtime
 // preflight — after the mode was resolved, before any authority state exists.
-const filteredReachedRuntimePreflight = "filtered networking needs docker"
+const filteredReachedRuntimePreflight = "filtered networking needs Docker or Apple Container"
 
 func admitFixture(t *testing.T, cfg *config.Config, repo string, options NetworkAdmission) (*CapturedEgress, error) {
 	t.Helper()
@@ -505,7 +505,7 @@ func TestAdmitNetworkRefusesARuntimeThatCannotServeFiltered(t *testing.T) {
 			if err == nil {
 				t.Fatalf("a runtime without the gateway was admitted, as %q", cfg.Egress)
 			}
-			for _, want := range []string{"needs docker", "container", "--egress open or --egress offline", "COOP_EGRESS", "COOP_RUNTIME=docker"} {
+			for _, want := range []string{"needs Docker or Apple Container", "container cannot enforce", "--egress open", "--egress offline", "COOP_EGRESS", "COOP_RUNTIME=docker", "COOP_RUNTIME=container"} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("refusal %q does not name %q", err, want)
 				}

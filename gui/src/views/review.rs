@@ -80,7 +80,7 @@ pub fn show_row(shell: &mut Shell, row: usize) {
 }
 
 fn has_diff(shell: &Shell, w: &World) -> bool {
-    if shell.page != Page::Review {
+    if shell.page != Page::Review || shell.checkout.is_some() {
         return false;
     }
     (match &shell.landing {
@@ -202,13 +202,10 @@ fn file_row(
         .child(
             div()
                 .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis_start()
                 .font_family(MONO)
                 .text_size(px(12.5))
                 .text_color(if viewed { theme::muted() } else { theme::text() })
-                .child(row.text.clone()),
+                .clipped_path(row.text.clone()),
         )
         .when_some(editor, |d, editor| {
             d.child(
@@ -493,13 +490,8 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
     // The fork's agent has the review and is at work on it.
     let working =
         matches!(&shell.landing, Some(Landing::Fork { project, name }) if shell.fork_thread(project, name).is_some_and(|t| t.busy()));
-    let fixed_in = c
-        .replies
-        .iter()
-        .rev()
-        .find(|r| !r.mine && r.kind == ReplyKind::Fixed)
-        .map(|r| r.commit.chars().take(7).collect::<String>())
-        .filter(|c| !c.is_empty());
+    let fixed_in =
+        c.replies.iter().rev().find(|r| !r.mine && r.kind == ReplyKind::Fixed).map(|r| r.commit.as_str()).filter(|c| !c.is_empty());
     // A comment on a landed commit became a task in the queue. Its thread says where that task is.
     let filed = c.sent.as_deref().zip(shell.landing.as_ref()).and_then(|(sent, landing)| {
         let project = landing.project().to_string();
@@ -515,7 +507,10 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
         ThreadState::Draft => ("Not sent yet".to_string(), theme::amber()),
         ThreadState::Waiting if working => ("The agent is working on it".to_string(), theme::success()),
         ThreadState::Waiting => ("Sent, not answered yet".to_string(), theme::muted()),
-        ThreadState::Fixed => (fixed_in.map(|c| format!("Fixed in {c}")).unwrap_or_else(|| "Fixed".to_string()), theme::success()),
+        ThreadState::Fixed => (
+            fixed_in.map(|sha| format!("Fixed in {}", sha.chars().take(7).collect::<String>())).unwrap_or_else(|| "Fixed".to_string()),
+            theme::success(),
+        ),
         ThreadState::Disagrees => ("The agent disagrees".to_string(), theme::warning()),
         ThreadState::Asks if c.noted && c.replies.is_empty() => ("A note from the agent".to_string(), theme::cyan()),
         ThreadState::Asks => ("Needs your answer".to_string(), theme::cyan()),
@@ -626,7 +621,13 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
                                     .child(format!("#{}", c.id)),
                             )
                         })
-                        .child(status(word, tint))
+                        .child(
+                            status(word, tint)
+                                .id(("review-comment-state", ix))
+                                .when_some(fixed_in.filter(|sha| state == ThreadState::Fixed && sha.len() > 7), |d, sha| {
+                                    d.tooltip(tip(sha.to_string()))
+                                }),
+                        )
                         .when(!c.above.is_empty(), |d| {
                             d.child(
                                 div()
@@ -644,8 +645,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
                         .text_size(px(13.))
                         .line_height(px(20.))
                         .text_color(if closed { theme::muted() } else { theme::text() })
-                        .when(closed, |d| d.truncate())
-                        .child(c.text.clone()),
+                        .clipped_when(closed, c.text.clone()),
                 )
                 // What was said since, oldest first. A closed thread shows only its first line.
                 .when(!closed, |d| {
@@ -679,7 +679,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
                                             div()
                                                 .font_family(MONO)
                                                 .text_color(theme::muted())
-                                                .child(r.commit.chars().take(7).collect::<String>()),
+                                                .clipped_as(r.commit.chars().take(7).collect::<String>(), r.commit.clone()),
                                         )
                                     })
                                     .when(r.mine && !r.sent, |d| {
@@ -1187,7 +1187,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .when(shell.round.is_none() && pending == 0 && went.is_none(), |d| {
                     d.child(div().w(px(48.)).min_w_0().child(meter(viewed as f32 / files.len() as f32, theme::success())))
                 })
-                .child(num(format!("{viewed} / {} viewed", files.len())).text_size(px(12.)).text_color(theme::muted()).truncate())
+                .child(div().font_features(theme::tnum()).text_size(px(12.)).text_color(theme::muted()).clipped(format!("{viewed} / {} viewed", files.len())))
                 .child(icon("chevron-down", 13., theme::muted()))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.toggle_run_menu("files", "", cx);
@@ -1366,7 +1366,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                                         .items_center()
                                         .gap(px(8.))
                                         // What goes out, which gives way to the buttons when the card is narrow.
-                                        .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).font_features(theme::tnum()).text_color(theme::muted()).child(holds))
+                                        .child(div().flex_1().min_w_0().text_size(px(12.)).font_features(theme::tnum()).text_color(theme::muted()).clipped(holds))
                                         .when(draft.is_some(), |d| d.child(button("review-discard", "Discard", false).tooltip(tip("Drops this comment and every comment on a line that was not sent.")).on_click(cx.listener(|this, _, _, cx| this.discard_review(cx)))))
                                         .when(draft.is_some(), |d| d.child(button("review-copy", "Copy", false).on_click(cx.listener(|this, _, _, cx| this.copy_review(cx)))))
                                         // A commit that closed a task: its comments reopen that task, or make a new one.
@@ -1575,10 +1575,9 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if finished { theme::body() } else { theme::text() })
-                    .child(t.title.clone()),
+                    .clipped(t.title.clone()),
             )
             .when(!t.subtasks.is_empty(), |d| {
                 d.child(num(format!("{ticked} of {}", t.subtasks.len())).flex_none().text_size(px(12.)).text_color(theme::muted()))
@@ -1685,7 +1684,7 @@ fn files_block(r: &ForkReview, shown: usize, cx: &mut Context<Shell>) -> Div {
                     .items_center()
                     .font_family(MONO)
                     .text_size(px(12.))
-                    .child(div().min_w_0().truncate().text_color(theme::muted()).child(folder))
+                    .child(div().min_w_0().text_color(theme::muted()).clipped_as(folder, stat.path.clone()))
                     .child(div().flex_none().text_color(theme::text()).child(name)),
             )
             .when_some(stat.counts, |d, (added, removed)| d.child(counts(added, removed)))
@@ -1820,7 +1819,7 @@ fn fork_unread(project: &Project, f: &Fork, why: &str, cx: &mut Context<Shell>) 
             .border_t_1()
             .border_color(theme::rule())
             .child(div().w(px(150.)).flex_none().text_color(theme::muted()).child(label.to_string()))
-            .child(value.flex_1().min_w_0().truncate().text_color(theme::text()))
+            .child(value.flex_1().min_w_0().text_color(theme::text()))
     };
     div().flex_1().min_h_0().p(px(20.)).flex().flex_col().gap(px(14.)).child(
         panel()
@@ -1858,8 +1857,8 @@ fn fork_unread(project: &Project, f: &Fork, why: &str, cx: &mut Context<Shell>) 
                 },
             ))
             .child(fact("Uncommitted work", div().child(if f.uncommitted { "Yes" } else { "No" })))
-            .when(!f.updated.is_empty(), |d| d.child(fact("Last change", div().child(f.updated.clone()))))
-            .child(fact("Folder", div().font_family(MONO).text_size(px(12.)).child(f.path.clone())))
+            .when(!f.updated.is_empty(), |d| d.child(fact("Last change", div().clipped(f.updated.clone()))))
+            .child(fact("Folder", div().font_family(MONO).text_size(px(12.)).clipped_path(f.path.clone())))
             .child(
                 div().px(px(14.)).py(px(10.)).flex().border_t_1().border_color(theme::rule()).child(look_buttons("unread", project, f, cx)),
             ),
@@ -1891,7 +1890,44 @@ fn checks_tab(
     let stale = (run.is_none() || exit.is_some()) && checks_changed(f, head, run.as_deref());
     // A merge coop refused for the checkout: nothing ran, and these files are why.
     let refused = run.as_ref().is_some_and(|op| refused_for_checkout(op, exit));
-    let uncommitted: &[String] = guard.as_ref().map(|state| state.checkout.as_slice()).unwrap_or_default();
+    if refused {
+        let count = guard.as_ref().map_or(0, |s| s.checkout.len());
+        let clean = count == 0 && guard.as_ref().is_some_and(|s| s.checkout_reviewed);
+        let name = project.name.clone();
+        let title = match count {
+            0 => "Uncommitted changes".to_string(),
+            1 => "1 tracked file changed".to_string(),
+            n => format!("{n} tracked files changed"),
+        };
+        let row = if clean {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(icon("check-circle", 14., theme::success()))
+                .child("No tracked changes in the project root.")
+        } else {
+            notice(Tone::Warn, title, if looping { "Loop running · read only" } else { "" }).items_center()
+        };
+        let row = row.child(
+            button("merge-checkout", "Review changes", false).on_click(cx.listener(move |this, _, _, cx| this.open_checkout(&name, cx))),
+        );
+        return div().mx(px(20.)).flex_1().min_h_0().flex().flex_col().gap(px(10.)).child(row).when(
+            !clean && count == 0 && !lines.is_empty(),
+            |d| {
+                d.child(
+                    div()
+                        .id("checkout-detail")
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .font_family(MONO)
+                        .text_size(px(12.))
+                        .text_color(theme::muted())
+                        .children(lines.iter().rev().take(8).rev().map(|line| div().child(line.clone()))),
+                )
+            },
+        );
+    }
 
     // The project's checks, one row each: as this window's run read them, else as the fork's last
     // review or merge left them, else as coop lists them for a merge. A check the run has not
@@ -1934,11 +1970,9 @@ fn checks_tab(
     // A last run that reached the checks had rebased cleanly.
     let rebase = match last {
         Some(_) => StepState::Passed,
-        None if refused => StepState::NotRun,
         None => read.rebase,
     };
     let rebase_says = match rebase {
-        StepState::NotRun if refused => "Did not run, because your checkout has uncommitted changes.".to_string(),
         StepState::Passed if last.is_some() => format!("The fork's commits applied on {into} with no conflict when the checks last ran."),
         StepState::NotRun => format!("Not run yet. Run checks rebases a temporary copy of the fork onto {into}."),
         StepState::Running => "Rebasing a temporary copy".to_string(),
@@ -2016,27 +2050,25 @@ fn checks_tab(
                                 d.child(
                                     div()
                                         .min_w_0()
-                                        .truncate()
                                         .px(px(6.))
                                         .rounded(px(5.))
                                         .bg(theme::white(0.06))
                                         .font_family(MONO)
                                         .text_size(px(11.5))
                                         .text_color(theme::body())
-                                        .child(c),
+                                        .clipped(c),
                                 )
                             }),
                     )
                     .child(
                         div()
-                            .truncate()
                             .text_size(px(12.5))
                             .text_color(if matches!(state, StepState::Failed | StepState::Attention) {
                                 step_color(state)
                             } else {
                                 theme::muted()
                             })
-                            .child(says),
+                            .clipped(says),
                     ),
             )
             .when(!right.is_empty(), |d| d.child(num(right).flex_none().text_size(px(12.)).text_color(theme::muted())))
@@ -2074,6 +2106,18 @@ fn checks_tab(
         String::new(),
         ran,
     ));
+    if exit.is_none()
+        && let Some(op) = run.as_ref()
+    {
+        let quiet = at.last().map_or_else(|| elapsed(op.started), |at| (now() - at).max(0.) as u64);
+        if quiet >= 90 {
+            steps = steps.child(notice(
+                Tone::Warn,
+                format!("No output for {}", fmt_dur(quiet)),
+                "Open the running step to inspect its output. Coop will keep waiting.",
+            ));
+        }
+    }
     if unset {
         steps = steps.child(
             row(
@@ -2123,7 +2167,7 @@ fn checks_tab(
             )))
             .when(!l.commit.is_empty(), |d| {
                 d.child(div().flex_none().text_color(theme::muted()).child("on"))
-                    .child(mono(l.commit.chars().take(8).collect::<String>()).flex_none().text_color(theme::body()))
+                    .child(short_id(&l.commit, 8).flex_none().text_color(theme::body()))
             }),
         (None, None) => div(),
         (Some(op), _) => div()
@@ -2138,7 +2182,7 @@ fn checks_tab(
             )))
             .when(!op.basis.is_empty(), |d| {
                 d.child(div().flex_none().text_color(theme::muted()).child("on"))
-                    .child(mono(op.basis.chars().take(8).collect::<String>()).flex_none().text_color(theme::body()))
+                    .child(short_id(&op.basis, 8).flex_none().text_color(theme::body()))
             }),
     }
     .flex_wrap()
@@ -2181,7 +2225,7 @@ fn checks_tab(
                     .border_b_1()
                     .border_color(theme::rule())
                     .child(div().size(px(16.)).flex_none().child(step_mark(state, 0.0)))
-                    .child(div().min_w_0().truncate().font_family(MONO).text_size(px(12.)).text_color(theme::text()).child(name))
+                    .child(div().min_w_0().font_family(MONO).text_size(px(12.)).text_color(theme::text()).clipped(name))
                     .child(status(word, step_color(state)))
                     .when(check.is_some_and(|c| c.truncated && c.lines.is_empty()), |d| {
                         d.child(div().text_size(px(12.)).text_color(theme::muted()).child("the end of its output"))
@@ -2198,52 +2242,12 @@ fn checks_tab(
                 console(shell, cx, "check-log", &scroll, shown.into_iter(), count, source(&picked)).into_any_element()
             })
     };
-    // Why a refused merge stopped, in the person's checkout, and what is uncommitted there.
-    const LISTED: usize = 8;
-    let checkout = refused.then(|| {
-        let more = uncommitted.len().saturating_sub(LISTED);
-        div()
-            .id("merge-checkout")
-            .flex_none()
-            .mx(px(20.))
-            .mb(px(12.))
-            .p(px(12.))
-            .flex()
-            .gap(px(10.))
-            .rounded(px(10.))
-            .bg(alpha(theme::amber(), 0.08))
-            .border_1()
-            .border_color(alpha(theme::amber(), 0.4))
-            .child(div().mt(px(2.)).flex_none().child(icon("alert", 14., theme::warning())))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Your checkout has uncommitted changes"))
-                    .child(div().text_size(px(12.5)).text_color(theme::body()).child(format!(
-                        "coop merges only into a clean checkout, so nothing ran. Commit or stash the changes in {}, then merge again.",
-                        project.name
-                    )))
-                    .children(uncommitted.iter().take(LISTED).map(|path| mono(path.clone()).text_size(px(12.)).text_color(theme::body())))
-                    .when(more > 0, |d| d.child(div().text_size(px(12.)).text_color(theme::muted()).child(format!("and {more} more"))))
-                    .when(looping, |d| {
-                        d.child(div().text_size(px(12.5)).text_color(theme::warning()).child(concat!(
-                            "A loop is running in this checkout, so these changes can be its work in progress. ",
-                            "Let it finish before you commit or stash them."
-                        )))
-                    }),
-            )
-    });
     div()
         .flex_1()
         .min_h_0()
         .flex()
         .flex_col()
         .child(div().flex_none().px(px(20.)).pb(px(10.)).text_size(px(12.5)).child(lead))
-        .children(checkout)
         .child(steps)
         .child(output)
 }
@@ -2304,7 +2308,9 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, _asked: 
     };
     // Under it, the place to write to the agent. Comments not yet sent go with the message.
     let pending = shell.open_comments().iter().filter(|c| c.unsent()).count();
-    let typed = !shell.fork_input.read(cx).text().trim().is_empty() || shell.has_answers(thread.as_ref(), cx);
+    let to = crate::queue::To::Fork(project.name.clone(), f.name.clone());
+    let editing = shell.queues.editing(&to).is_some();
+    let typed = !shell.fork_input.read(cx).text().trim().is_empty() || (!editing && shell.has_answers(thread.as_ref(), cx));
     let composer = div()
         .id("fork-composer")
         .flex_none()
@@ -2358,7 +2364,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, _asked: 
                     cx,
                 ))
         })
-        .when(pending > 0, |d| {
+        .when(pending > 0 && !editing, |d| {
             d.child(
                 div()
                     .flex()
@@ -2374,12 +2380,12 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, _asked: 
                     }),
             )
         })
-        .children(super::tasks::queued(shell, crate::queue::To::Fork(project.name.clone(), f.name.clone()), cx))
+        .children(super::tasks::queued(shell, to, cx))
         .child(super::tasks::message_box(
             shell.fork_input.clone(),
-            None,
+            editing,
             thread.as_ref().is_some_and(|t| t.busy()),
-            (typed || pending > 0) && !shell.fork_loop_runs(&project.name, f),
+            if editing { typed } else { (typed || pending > 0) && !shell.fork_loop_runs(&project.name, f) },
             if shell.fork_loop_runs(&project.name, f) {
                 "This fork's loop is running. Its agent takes a message once it stops."
             } else {
@@ -2408,7 +2414,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, _asked: 
                         .child(icon(glyph, 15., color))
                         .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(title))
                         .when(!detail.is_empty(), |d| {
-                            d.child(div().min_w_0().truncate().text_size(px(12.5)).text_color(theme::muted()).child(detail))
+                            d.child(div().min_w_0().text_size(px(12.5)).text_color(theme::muted()).clipped(detail))
                         })
                         .child(div().flex_1())
                         .child(num(fmt_ago(at)).flex_none().text_size(px(12.)).text_color(theme::muted()))
@@ -2646,7 +2652,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
             d.child(match held("merge") {
                 Some(why) => idle_button("fork-merge", merge_label, why).into_any_element(),
                 None if checked || refused => button("fork-merge", merge_label, true)
-                    .when(refused, |d| d.tooltip(tip("Asks once more, then merges. Commit or stash the changes in your checkout first.")))
+                    .when(refused, |d| d.tooltip(tip("Retry the merge after reviewing local changes.")))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.confirm_discard = false;
                         this.confirm_merge = true;
@@ -2723,9 +2729,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                         .flex()
                         .items_center()
                         .gap(px(10.))
-                        .child(div().id("review-fork-name").min_w_0().truncate().font_family(DISPLAY).text_size(px(18.)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(f.name.clone()).when(!f.branch.is_empty(), |d| d.tooltip(tip(format!("Branch {}", f.branch)))))
+                        .child(div().id("review-fork-name").min_w_0().font_family(DISPLAY).text_size(px(18.)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(f.name.clone()).when(!f.branch.is_empty(), |d| d.tooltip(tip(format!("Branch {}", f.branch)))))
                         .child(icon("arrow", 14., theme::muted()))
-                        .child(div().min_w_0().truncate().font_family(MONO).text_size(px(13.)).text_color(theme::body()).child(into.clone()))
+                        .child(div().min_w_0().font_family(MONO).text_size(px(13.)).text_color(theme::body()).clipped(into.clone()))
                         .when(f.isolated, |d| d.child(tag("isolated"))), actions))
         .child(
             // What the tabs below do not already say: where, who, how big, how far.
@@ -2881,7 +2887,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     );
     let _ = mine;
     // A loop in the project's own checkout, whose uncommitted work can be what stops a merge.
-    let looping = w.runs.iter().any(|r| r.project == project.name && r.kind == RunKind::Loop);
+    let looping = project.background_loop == Some(true) || w.runs.iter().any(|r| r.project == project.name && r.kind == RunKind::Loop);
 
     // A file of an ordinary fork opens from the fork's folder. An isolated
     // fork's editor gets a private copy from coop, so only the whole fork opens.
@@ -2982,8 +2988,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                                 .flex()
                                 .items_center()
                                 .gap(px(12.))
-                                .child(mono(sha.chars().take(8).collect::<String>()).flex_none().text_color(theme::muted()))
-                                .child(div().min_w_0().truncate().text_color(theme::text()).child(subject.clone()))
+                                .child(short_id(&sha, 8).flex_none().text_color(theme::muted()))
+                                .child(div().min_w_0().text_color(theme::text()).clipped(subject.clone()))
                         })),
                     ))
                 })
@@ -3206,12 +3212,12 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
                             .flex()
                             .items_center()
                             .gap(px(10.))
-                            .child(div().min_w_0().max_w(px(280.)).truncate().font_family(DISPLAY).text_size(px(18.)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(project.name.clone()))
-                            .child(div().min_w_0().truncate().font_family(MONO).text_size(px(13.)).text_color(theme::body()).child(b.name.clone()))
+                            .child(div().min_w_0().max_w(px(280.)).font_family(DISPLAY).text_size(px(18.)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(project.name.clone()))
+                            .child(div().min_w_0().font_family(MONO).text_size(px(13.)).text_color(theme::body()).clipped(b.name.clone()))
                             .when(unsigned > 0, |d| d.child(status(format!("{unsigned} unsigned"), theme::warning())))
                             .when(unsigned == 0 && !b.ahead.is_empty(), |d| d.child(status("Signed, ready to push", theme::success()))),
                     )
-                    .child(div().text_size(px(12.5)).text_color(theme::muted()).truncate().child(sub)), actions))
+                    .child(div().text_size(px(12.5)).text_color(theme::muted()).clipped(sub)), actions))
         .when(worktree && shell.confirm_discard, |d| {
             // The second press. It says, fact by fact, what exists only in this folder.
             let Some(state) = project.worktree.as_ref().filter(|w| !w.unknown) else {
@@ -3343,8 +3349,8 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
                                 status("Unsigned", theme::warning())
                             }))
                         })
-                        .child(mono(c.sha.chars().take(8).collect::<String>()).flex_none().text_color(theme::muted()))
-                        .child(div().flex_1().min_w_0().truncate().text_color(theme::text()).child(c.subject.clone()))
+                        .child(short_id(&c.sha, 8).flex_none().text_color(theme::muted()))
+                        .child(div().flex_1().min_w_0().text_color(theme::text()).clipped(c.subject.clone()))
                         .when(!plain, |d| d.child(num(fmt_ago(c.at)).flex_none().text_size(px(12.)).text_color(theme::muted())))
                 })))
                 .scrolled(&shell.scroll("branch-commits")),
@@ -3408,8 +3414,14 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                     .line_height(px(19.))
                     .text_color(theme::body())
                     // GPUI clamps a paragraph's wrapped rows, not the lines after a line break.
-                    .when(long && !open, |d| d.line_clamp(BODY_LINES))
-                    .child(if long && !open { body_text.lines().take(BODY_LINES).collect::<Vec<_>>().join("\n") } else { body_text }),
+                    .map(|d| {
+                        if long && !open {
+                            let preview = body_text.lines().take(BODY_LINES).collect::<Vec<_>>().join("\n");
+                            d.clamped_styled(BODY_LINES, gpui::StyledText::new(preview), body_text.into())
+                        } else {
+                            d.child(body_text)
+                        }
+                    }),
             )
             .when(long, |d| {
                 d.child(
@@ -3474,9 +3486,9 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                         .text_size(px(12.5))
                         .text_color(theme::muted())
                         .flex_wrap()
-                        .child(div().min_w_0().truncate().text_color(theme::body()).child(repo_name(w, project)))
+                        .child(div().min_w_0().text_color(theme::body()).clipped(repo_name(w, project)))
                         .child(dot_sep())
-                        .when_some(who, |d, who| d.child(div().min_w_0().truncate().child(who)).child(dot_sep()))
+                        .when_some(who, |d, who| d.child(div().min_w_0().clipped(who)).child(dot_sep()))
                         .child({
                             let full = sha.to_string();
                             action("commit-hash")
@@ -3524,8 +3536,8 @@ fn section(title: &str, count: impl ToString) -> Div {
         .text_size(px(12.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::muted())
-        .child(title.to_string())
-        .child(num(count.to_string()).font_weight(FontWeight::MEDIUM))
+        .child(div().min_w_0().clipped(title.to_string()))
+        .child(num(count.to_string()).flex_none().font_weight(FontWeight::MEDIUM))
 }
 
 fn item(id: SharedString, on: bool) -> Stateful<Div> {
@@ -3541,6 +3553,23 @@ fn item(id: SharedString, on: bool) -> Stateful<Div> {
         .border_color(if on { alpha(theme::amber(), 0.5) } else { gpui::transparent_black() })
         .when(on, |d| d.bg(theme::raised()))
         .when(!on, |d| d.hover(|s| s.bg(theme::white(0.035))))
+}
+
+/// A focused project may include worktrees tracking different destinations.
+/// At the status command's 200-commit limit we cannot rule out further local commits.
+fn shipped_title(w: &World, scope: &Scope, commits: &[&Shipped]) -> String {
+    let Some(project) = scope.project.as_deref() else { return "Shipped".into() };
+    let upstream = |name: &str| {
+        w.project(name)
+            .and_then(|p| p.branch.as_ref())
+            .filter(|b| !b.upstream.is_empty() && b.ahead.len() < 200)
+            .map(|b| b.upstream.as_str())
+    };
+    let Some(destination) = upstream(project) else { return "Shipped".into() };
+    if scope.also.iter().any(|name| upstream(name) != Some(destination) && commits.iter().any(|c| &c.project == name)) {
+        return "Shipped".into();
+    }
+    format!("Shipped to {}", destination.strip_prefix("origin/").unwrap_or(destination))
 }
 
 /// The newest commit Shipped lists, which Review opens on when nothing waits for a person.
@@ -3692,6 +3721,9 @@ pub fn has_list(w: &World, scope: &Scope) -> bool {
 }
 
 pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoElement {
+    if let Some(review) = &shell.checkout {
+        return super::checkout::render(shell, review, w, cx).into_any_element();
+    }
     let projects: Vec<&Project> = w.projects.iter().filter(|p| shell.scope.has_project(&p.name)).collect();
     let (mut commits, older) = shipped_list(w, &shell.scope);
     // The search narrows every section by name, subject, project and sha.
@@ -3774,22 +3806,13 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                                 .child(
                                     div()
                                         .min_w_0()
-                                        .truncate()
                                         .text_size(px(13.5))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme::text())
-                                        .child(f.name.clone()),
+                                        .clipped(f.name.clone()),
                                 )
                                 .when_some(shown_label(w, &shell.scope, p.name.clone()), |d, name| {
-                                    d.child(
-                                        div()
-                                            .flex_none()
-                                            .max_w(px(110.))
-                                            .truncate()
-                                            .text_size(px(12.))
-                                            .text_color(theme::muted())
-                                            .child(name),
-                                    )
+                                    d.child(div().flex_none().max_w(px(110.)).text_size(px(12.)).text_color(theme::muted()).clipped(name))
                                 }),
                         )
                         .child(
@@ -3814,9 +3837,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                                     status(standing, standing_color(standing))
                                 })
                                 .when(!f.updated.is_empty(), |d| {
-                                    d.child(
-                                        div().min_w_0().truncate().text_size(px(12.)).text_color(theme::muted()).child(f.updated.clone()),
-                                    )
+                                    d.child(div().min_w_0().text_size(px(12.)).text_color(theme::muted()).clipped(f.updated.clone()))
                                 }),
                         ),
                 )
@@ -3877,27 +3898,16 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                                 .child(
                                     div()
                                         .min_w_0()
-                                        .truncate()
                                         .text_size(px(13.5))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme::text())
-                                        .child(shown),
+                                        .clipped_as(shown, p.name.clone()),
                                 )
-                                .child(
-                                    div().flex_none().max_w(px(110.)).truncate().text_size(px(12.)).text_color(theme::muted()).child(main),
-                                ),
+                                .child(div().flex_none().max_w(px(110.)).text_size(px(12.)).text_color(theme::muted()).clipped(main)),
                         )
-                        .child(
-                            div().flex().items_center().gap(px(8.)).child(worktree_standing(p, b)).child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_family(MONO)
-                                    .text_size(px(11.5))
-                                    .text_color(theme::muted())
-                                    .child(b.name.clone()),
-                            ),
-                        ),
+                        .child(div().flex().items_center().gap(px(8.)).child(worktree_standing(p, b)).child(
+                            div().min_w_0().font_family(MONO).text_size(px(11.5)).text_color(theme::muted()).clipped(b.name.clone()),
+                        )),
                 )
                 .into_any_element(),
         );
@@ -3998,21 +4008,19 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                                 .child(
                                     div()
                                         .min_w_0()
-                                        .truncate()
                                         .text_size(px(13.5))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme::text())
-                                        .child(p.name.clone()),
+                                        .clipped(p.name.clone()),
                                 )
                                 .child(
                                     div()
                                         .flex_none()
                                         .max_w(px(110.))
-                                        .truncate()
                                         .font_family(MONO)
                                         .text_size(px(12.))
                                         .text_color(theme::muted())
-                                        .child(b.name.clone()),
+                                        .clipped(b.name.clone()),
                                 ),
                         )
                         .child(div().flex().items_center().gap(px(8.)).child(if unsigned > 0 {
@@ -4059,10 +4067,9 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
                             .text_size(px(12.5))
                             .text_color(if lit { theme::text() } else { theme::body() })
-                            .child(c.subject.clone()),
+                            .clipped(c.subject.clone()),
                     )
                     .child(num(fmt_ago(c.at)).flex_none().text_size(px(11.5)).text_color(theme::muted()))
                     .into_any_element(),
@@ -4118,7 +4125,9 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                 .on_click(cx.listener(|this, _, _, cx| this.fetch_and_rebase(cx)))
         };
         let count = if older.is_empty() { commits.len().to_string() } else { format!("{}+", commits.len()) };
-        list.push(section("Shipped", count).child(div().flex_1()).child(sync).into_any_element());
+        list.push(
+            section(&shipped_title(w, &shell.scope, &commits), count).child(div().flex_1()).child(sync.flex_none()).into_any_element(),
+        );
     }
     let shown = shell.rows_shown("landing", 60, commits.len());
     // A list the wide diff hides keeps its last place, which may be its end.
@@ -4161,8 +4170,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                                 .line_height(px(19.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme::text())
-                                .line_clamp(2)
-                                .child(c.subject.clone()),
+                                .clamped(2, c.subject.clone()),
                         )
                         .child(
                             div()
@@ -4174,10 +4182,10 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                                 .child(mark)
                                 // The name gives way first, so the sha, age and counts stay whole.
                                 .when_some(shown_label(w, &shell.scope, repo_name(w, &c.project)), |d, name| {
-                                    let name = div().min_w_0().max_w(px(110.)).truncate().text_color(theme::body()).child(name);
+                                    let name = div().min_w_0().max_w(px(110.)).text_color(theme::body()).clipped(name);
                                     d.child(name).child(dot_sep())
                                 })
-                                .child(mono(c.sha.chars().take(7).collect::<String>()))
+                                .child(short_id(&c.sha, 7))
                                 .child(dot_sep())
                                 .child(num(commit_age(c.at)))
                                 .child(div().flex_1())
@@ -4444,6 +4452,26 @@ mod shipped_tests {
         assert!(row_squares(1234, 567));
         assert!(!row_squares(25814, 6815));
         assert!(!row_squares(12345678, 0));
+    }
+
+    #[test]
+    fn shipped_names_only_a_known_shared_destination_in_a_focused_project() {
+        let project = |name: &str, upstream: &str| Project {
+            name: name.into(),
+            branch: Some(Branch { name: "local".into(), upstream: upstream.into(), ..Default::default() }),
+            ..Default::default()
+        };
+        let w = World {
+            projects: vec![project("api", "origin/release/v2"), project("fix", "origin/fix"), project("local", "")],
+            ..Default::default()
+        };
+        let scope = Scope { project: Some("api".into()), also: vec!["fix".into()], ..Default::default() };
+        let api = commit("api", "a", 1, "");
+        let fix = commit("fix", "b", 2, "");
+        assert_eq!(shipped_title(&w, &scope, &[&api]), "Shipped to release/v2");
+        assert_eq!(shipped_title(&w, &scope, &[&api, &fix]), "Shipped");
+        assert_eq!(shipped_title(&w, &Scope::default(), &[&api]), "Shipped");
+        assert_eq!(shipped_title(&w, &Scope { project: Some("local".into()), ..Default::default() }, &[]), "Shipped");
     }
 
     /// Plain commits are listed with task commits, newest first, and a project with older

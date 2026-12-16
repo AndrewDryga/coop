@@ -334,11 +334,19 @@ func TestForkReviewShowsEveryTasksNotesWithoutTheTemplate(t *testing.T) {
 		t.Helper()
 		id := filepath.Base(dir)
 		writeTaskFile(t, filepath.Join(dir, "log.md"), logs[id])
-		if err := os.Chtimes(filepath.Join(dir, "log.md"), written[id], written[id]); err != nil {
+	}
+	repo, ws, _, identity, c := prepareForkTaskCandidateMode(t, "isolated-notes-many", true, true, fill, "task-a", "task-b", "task-c")
+	// Completing a task appends its timeline event. Set log times after that write.
+	reviewed, err := tasks.ForkReviewedTasks(repo, identity.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range reviewed {
+		at := written[task.Item.ID]
+		if err := os.Chtimes(filepath.Join(task.Item.Dir, "log.md"), at, at); err != nil {
 			t.Fatal(err)
 		}
 	}
-	repo, ws, _, identity, c := prepareForkTaskCandidateMode(t, "isolated-notes-many", true, true, fill, "task-a", "task-b", "task-c")
 	out := captureStdout(t, func() {
 		code, err := c.forkReviewIsolated(repo, ws, identity.Name, identity, true, false, false, false, false)
 		if err != nil || code != 0 {

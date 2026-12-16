@@ -1,0 +1,80 @@
+name: Apple Container
+
+on:
+  push:
+    branches: [main]
+    paths: &runtime-paths
+      - 'internal/**'
+      - 'gui/blocked/**'
+      - 'tools/livequal/**'
+      - 'Makefile'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/apple-container.yml'
+  pull_request:
+    paths: *runtime-paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check Apple runtime selection, service plans and desktop integration
+        run: |
+          test "$(uname -m)" = arm64
+          go test -count=1 -run 'Apple|DesktopRuntime|RejectChangedKernel' -skip '^TestAppleBootAssets$' ./internal/runtime ./internal/applevm ./internal/box ./internal/cli ./gui/blocked
+      - name: Compile the live tests without starting VMs
+        run: go test -run '^$' -tags boxruntimee2e,networkruntimee2e,filesystemruntimee2e,reviewwritee2e ./internal/box
+
+  # The runner group must allow only this workflow on main. Never register a developer Mac.
+  live:
+    needs: macos
+    if: >-
+      github.repository == 'AndrewDryga/coop' &&
+      github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/main' &&
+      vars.COOP_APPLE_VM_CI == 'true'
+    runs-on:
+      group: coop-apple
+      labels: [self-hosted, macOS, ARM64]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Qualify an isolated Mac with real Apple VMs
+        env:
+          COOP_RUNTIME: container
+          XDG_CONFIG_HOME: ${{ runner.temp }}/config
+          XDG_STATE_HOME: ${{ runner.temp }}/state
+        shell: bash
+        run: |
+          umask 077
+          container list --format json --all | jq -e 'type == "array" and length == 0'
+          go build -o "$RUNNER_TEMP/coop" .
+          "$RUNNER_TEMP/coop" net setup
+          "$RUNNER_TEMP/coop" doctor
+          COOP_TEST_APPLE_BOOT="$XDG_STATE_HOME/coop" go test -count=1 -run '^TestAppleBootAssets$' ./internal/applevm
+          make live-qualification VERSION="$GITHUB_SHA" OUT="$RUNNER_TEMP/apple-qualification"
+      - name: Report qualification results
+        if: always()
+        run: |
+          report="$RUNNER_TEMP/apple-qualification/summary.md"
+          if test -f "$report"; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi

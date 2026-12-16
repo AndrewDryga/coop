@@ -110,3 +110,15 @@ func TestACPSingleSynthesizedModelSurvivesHiddenAcknowledgement(t *testing.T) {
 		t.Fatalf("hidden singleton no longer restores the model: target=%+v next=%+v ok=%v", c.target, next, ok)
 	}
 }
+
+func TestDesktopKeepsSingleChoicesForSwitchConfirmation(t *testing.T) {
+	raw := json.RawMessage(`[{"id":"model","type":"select","currentValue":"only","options":[{"value":"only"}]}]`)
+	c := newTestControl(t)
+	if !bytes.Equal(c.editorOptions(raw), []byte("[]")) {
+		t.Fatal("editor saw an inert selector")
+	}
+	c.DesktopOptions = true
+	if !bytes.Equal(c.editorOptions(raw), raw) {
+		t.Fatal("desktop cannot confirm its sole model")
+	}
+}

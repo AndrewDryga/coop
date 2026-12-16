@@ -120,16 +120,15 @@ func (d *Docker) InspectVolume(ctx context.Context, ref DockerRef) (DockerVolume
 	if err := d.Verify(ctx); err != nil {
 		return DockerVolume{}, false, err
 	}
-	data, err := d.output(ctx, 64<<10, "volume", "inspect", "--format", `{"Name":{{json .Name}},"Driver":{{json .Driver}},"Scope":{{json .Scope}},"CreatedAt":{{json .CreatedAt}},"Labels":{{json .Labels}},"Options":{{json .Options}}}`, ref.Name)
-	if err != nil {
-		absent, checkErr := d.volumeAbsent(ctx, ref.Name)
-		if checkErr == nil && absent {
-			return DockerVolume{}, false, nil
-		}
-		return DockerVolume{}, false, errors.Join(err, checkErr)
-	}
 	var value DockerVolume
-	if json.Unmarshal(data, &value) != nil || value.Driver != "local" || value.Scope != "local" || len(value.Options) != 0 || value.CreatedAt == "" {
+	present, err := d.readVolume(ctx, ref.Name, &value)
+	if err != nil {
+		return DockerVolume{}, false, err
+	}
+	if err := d.Verify(ctx); err != nil || !present {
+		return DockerVolume{}, false, err
+	}
+	if value.Driver != "local" || value.Scope != "local" || len(value.Options) != 0 || value.CreatedAt == "" {
 		return DockerVolume{}, false, errors.New("Docker volume driver conflict")
 	}
 	if !ref.matches(value.Name, value.Name, value.Labels) {

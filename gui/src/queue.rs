@@ -15,6 +15,14 @@ pub enum To {
 }
 
 impl To {
+    pub fn slot(&self) -> u8 {
+        match self {
+            To::Task(..) => 0,
+            To::Agent(_) => 1,
+            To::Fork(..) => 2,
+        }
+    }
+
     /// The name the drafts file keeps the line by, as it keeps a message box's draft.
     pub fn key(&self) -> String {
         match self {
@@ -22,6 +30,10 @@ impl To {
             To::Agent(project) => format!("agent\t{project}"),
             To::Fork(project, fork) => format!("fork\t{project}\t{fork}"),
         }
+    }
+
+    pub fn edit_key(&self) -> String {
+        format!("editing\t{}", self.key())
     }
 
     pub fn from_key(key: &str) -> Option<To> {
@@ -59,17 +71,18 @@ pub enum Seen {
 #[derive(Default, Debug)]
 pub struct Line {
     pub items: Vec<Queued>,
+    /// This message occupies the conversation's composer until saved or cancelled.
+    pub editing: Option<u64>,
     /// Why nothing goes out on its own until the person says so.
     pub paused: Option<String>,
     /// Since when the line's task, fork or project has not been listed.
     missing: Option<f64>,
+    recovered: bool,
 }
 
 #[derive(Default)]
 pub struct Queues {
     lines: HashMap<To, Line>,
-    /// The message open for rewriting, by its id. Its line holds while it is open.
-    pub editing: Option<(To, u64)>,
     ids: u64,
 }
 
@@ -88,10 +101,28 @@ impl Queues {
     }
 
     /// Adds a message at the end of its line; its `id` is given here.
-    pub fn add(&mut self, to: To, mut message: Queued) {
+    pub fn add(&mut self, to: To, mut message: Queued) -> u64 {
         self.ids += 1;
         message.id = self.ids;
         self.lines.entry(to).or_default().items.push(message);
+        self.ids
+    }
+
+    /// IDs in the project transcript are durable dispatch receipts. Restored
+    /// queue entries keep their IDs, and new entries follow the latest receipt.
+    pub fn after(&mut self, id: u64) {
+        self.ids = self.ids.max(id);
+    }
+
+    pub fn restore(&mut self, to: To, message: Queued) -> u64 {
+        self.lines.entry(to.clone()).or_default().recovered = true;
+        let id = message.id;
+        if id == 0 {
+            return self.add(to, message);
+        }
+        self.after(id);
+        self.lines.entry(to).or_default().items.push(message);
+        id
     }
 
     /// Messages wait here, paused or not: a new message goes behind them, so the order stays.
@@ -103,21 +134,38 @@ impl Queues {
         self.lines.get(to)?.items.iter().find(|m| m.id == id)
     }
 
-    /// Rewrites one message where it stands. Empty text leaves it as it was.
-    pub fn edit(&mut self, to: &To, id: u64, text: &str) {
-        let text = text.trim();
-        let item = self.lines.get_mut(to).and_then(|l| l.items.iter_mut().find(|m| m.id == id));
-        if let Some(item) = item.filter(|_| !text.is_empty()) {
-            item.text = text.to_string();
-            item.files.retain(|(name, _)| text.contains(&format!("[@{name}]")));
+    pub fn editing(&self, to: &To) -> Option<u64> {
+        self.line(to)?.editing
+    }
+
+    /// Keep the ordinary draft intact when navigating away with an edit open.
+    pub fn draft_key(&self, to: &To) -> String {
+        if self.editing(to).is_some() { to.edit_key() } else { to.key() }
+    }
+
+    pub fn begin_edit(&mut self, to: &To, id: u64) {
+        if let Some(line) = self.lines.get_mut(to).filter(|l| l.items.iter().any(|m| m.id == id)) {
+            line.editing = Some(id);
+        }
+    }
+
+    /// Replace both text and attachments in place. Cancelling leaves the original intact.
+    pub fn finish_edit(&mut self, to: &To, replacement: Option<Queued>) {
+        let Some(line) = self.lines.get_mut(to) else { return };
+        let Some(id) = line.editing.take() else { return };
+        if let Some(mut message) = replacement
+            && let Some(item) = line.items.iter_mut().find(|m| m.id == id)
+        {
+            message.id = id;
+            *item = message;
         }
     }
 
     pub fn remove(&mut self, to: &To, id: u64) {
         let Some(line) = self.lines.get_mut(to) else { return };
         line.items.retain(|m| m.id != id);
-        if self.editing.as_ref().is_some_and(|(t, e)| t == to && *e == id) {
-            self.editing = None;
+        if line.editing == Some(id) {
+            line.editing = None;
         }
         if line.items.is_empty() {
             self.lines.remove(to);
@@ -134,18 +182,24 @@ impl Queues {
     pub fn resume(&mut self, to: &To) {
         if let Some(line) = self.lines.get_mut(to) {
             line.paused = None;
+            line.recovered = false;
         }
     }
 
     /// Drops the lines whose task, fork or project has not been listed for a minute.
-    pub fn sweep(&mut self, listed: impl Fn(&To) -> bool, now: f64) {
+    pub fn sweep(&mut self, listed: impl Fn(&To) -> bool, now: f64) -> Vec<To> {
+        let mut closed = Vec::new();
         for (to, line) in self.lines.iter_mut() {
-            line.missing = if listed(to) { None } else { Some(line.missing.unwrap_or(now)) };
+            line.missing = if line.recovered || listed(to) { None } else { Some(line.missing.unwrap_or(now)) };
         }
-        self.lines.retain(|_, l| l.missing.is_none_or(|since| now - since < GONE_AFTER));
-        if self.editing.as_ref().is_some_and(|(to, _)| !self.lines.contains_key(to)) {
-            self.editing = None;
-        }
+        self.lines.retain(|to, l| {
+            let keep = l.missing.is_none_or(|since| now - since < GONE_AFTER);
+            if !keep && l.editing.is_some() {
+                closed.push(to.clone());
+            }
+            keep
+        });
+        closed
     }
 
     /// The conversations with messages that may go out on their own.
@@ -157,10 +211,7 @@ impl Queues {
     /// pauses the line, so a message never starts it again by itself. The message stays in the
     /// line until `sent`.
     pub fn due(&mut self, to: &To, seen: Seen) -> Option<Queued> {
-        if self.editing.as_ref().is_some_and(|(t, _)| t == to) {
-            return None;
-        }
-        let line = self.lines.get_mut(to).filter(|l| l.paused.is_none())?;
+        let line = self.lines.get_mut(to).filter(|l| l.paused.is_none() && l.editing.is_none())?;
         match seen {
             Seen::Busy => None,
             Seen::Ended(why) => {
@@ -199,6 +250,30 @@ mod tests {
 
     fn ids(q: &Queues, to: &To) -> Vec<u64> {
         q.line(to).map(|l| l.items.iter().map(|m| m.id).collect()).unwrap_or_default()
+    }
+
+    #[test]
+    fn restored_attachment_can_be_edited_in_place_and_retried_first() {
+        let mut q = Queues::default();
+        let to = To::Agent("project".into());
+        let mut first = msg("Look at [@photo]");
+        first.id = 12;
+        first.dir = "/project".into();
+        first.files.push(("photo".into(), "/project/photo.jpg".into()));
+        let id = q.restore(to.clone(), first.clone());
+        q.sweep(|_| false, 1.);
+        q.sweep(|_| false, 180.);
+        assert_eq!(ids(&q, &to), [id]);
+        q.after(20);
+        let later = q.add(to.clone(), msg("later"));
+        assert!(later > 20);
+        q.pause(&to, "Window closed before sending");
+        q.begin_edit(&to, id);
+        first.text = "Review [@photo]".into();
+        q.finish_edit(&to, Some(first.clone()));
+        q.resume(&to);
+        assert_eq!(q.due(&to, Seen::Answered), Some(first));
+        assert_eq!(ids(&q, &to), [id, later]);
     }
 
     #[test]
@@ -280,24 +355,23 @@ mod tests {
         q.add(to.clone(), msg("three"));
         let [first, second, third] = ids(&q, &to)[..] else { panic!("three messages") };
         // While a message is open for rewriting, its line holds.
-        q.editing = Some((to.clone(), first));
+        q.begin_edit(&to, first);
         assert_eq!(q.due(&to, Seen::Answered), None);
-        q.edit(&to, first, "see [@a.png] only");
-        q.editing = None;
-        assert_eq!(q.get(&to, first).map(|m| m.files.clone()), Some(vec![("a.png".to_string(), "/p/a.png".to_string())]));
-        // Empty text keeps the message as it was.
-        q.edit(&to, first, "  ");
-        assert_eq!(q.get(&to, first).map(|m| m.text.as_str()), Some("see [@a.png] only"));
+        assert_ne!(q.draft_key(&to), to.key());
+        let files = vec![("screen.png".into(), "/p/screen.png".into())];
+        q.finish_edit(&to, Some(Queued { files: files.clone(), dir: "/p".into(), ..msg("see [@screen.png]") }));
+        assert_eq!(q.get(&to, first).map(|m| m.files.clone()), Some(files));
+        assert_eq!(q.draft_key(&to), to.key());
         // The open editor keeps its message when one before it goes, and a stale id does nothing.
-        q.editing = Some((to.clone(), third));
+        q.begin_edit(&to, third);
         q.remove(&to, second);
         q.remove(&to, second);
-        assert_eq!(q.editing, Some((to.clone(), third)));
+        assert_eq!(q.editing(&to), Some(third));
         assert_eq!(ids(&q, &to), [first, third]);
-        q.editing = None;
+        q.finish_edit(&to, None);
         let mut out = Vec::new();
         while deliver(&mut q, &to, Seen::Answered, &mut out) {}
-        assert_eq!(out, ["see [@a.png] only", "three"]);
+        assert_eq!(out, ["see [@screen.png]", "three"]);
     }
 
     #[test]
@@ -310,7 +384,9 @@ mod tests {
         q.sweep(listed, 100.0);
         q.sweep(listed, 159.0);
         assert!(q.line(&gone).is_some());
-        q.sweep(listed, 160.0);
+        let id = ids(&q, &gone)[0];
+        q.begin_edit(&gone, id);
+        assert_eq!(q.sweep(listed, 160.0), vec![gone.clone()]);
         assert!(q.line(&gone).is_none() && q.line(&kept).is_some());
         // Listed again before the minute is up: the line stays.
         q.sweep(|_| false, 200.0);

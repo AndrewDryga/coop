@@ -2501,6 +2501,7 @@ coop build: build the Coop box image
 
 Usage:
   coop build [--egress <mode>]
+  coop build --approved-only
 
   Builds the shared image, or this project's image when it has a box
   Dockerfile (.agent/Dockerfile, or box.dockerfile in .agent/project.yaml)
@@ -2513,8 +2514,11 @@ OPTIONS
   --egress <mode>  prepare the image for filtered, open or offline networking
                    default: this project's network mode
 
-  Running this approves the build files for filtered launches. If only Coop's
-  image changed, those same files rebuild without asking. If you change them,
+  --approved-only  rebuild a missing or outdated filtered image only from
+                   previously approved inputs. This grants no new approval.
+
+  An explicit build approves the build files for filtered launches. If only
+  Coop's image changed, the same files rebuild without asking. If you edit them,
   build again. The build itself uses ordinary networking in every mode: review
   the Dockerfile and the files it copies first. New runs use the rebuilt image,
   and editor sessions on the replaced image restart.

@@ -547,6 +547,10 @@ func TestStatusBoxBuild(t *testing.T) {
 			!slices.Equal(got.BoxBuild.Command, []string{"coop", "build", "--egress", "filtered"}) || got.BoxBuild.Refused {
 			t.Fatalf("box_build = %+v\n%s", got.BoxBuild, out)
 		}
+		// A stale desktop launch cannot turn into an explicit approval.
+		if code, err := a.cmdBuild([]string{approvedOnly}); code == 0 || err == nil || !strings.Contains(err.Error(), "no explicit project build") {
+			t.Fatalf("unapproved background build = (%d, %v)", code, err)
+		}
 		// A watch reads the project again when the Dockerfile changes.
 		later := time.Now().Add(time.Hour)
 		if err := os.Chtimes(filepath.Join(repo, ".agent", "Dockerfile"), later, later); err != nil {

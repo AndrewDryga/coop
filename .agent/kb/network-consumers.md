@@ -2,7 +2,7 @@
 name: network-consumers
 description: how the loop, direct/ACP runs and remote sessions consume one frozen network capture per box, and which surface reads which evidence
 subsystem: networking
-sources: [internal/networkstate/execution.go, internal/networkstate/execution_index.go, internal/networkstate/diagnostic.go, internal/egress/snapshot.go, internal/networkreport/report.go, internal/box/run.go, internal/box/launch_sections.go, internal/box/network_summary.go, internal/box/network_admission.go, internal/cli/launch_box.go, internal/loop/network.go, internal/loop/host.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/acpctl/warm.go, internal/cli/fork_cmd.go, internal/cli/fork_acp.go, internal/cli/boxsweep.go, internal/forkctl/meta.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/forkctl/ls.go, internal/cli/net_cmd.go, internal/cli/net_diagnostic.go, internal/cli/net_ssh.go, internal/sshagent/record.go, internal/box/network_session.go, internal/box/network_recover.go, internal/sessionsvc/network.go, internal/sessionsvc/service.go, internal/sessionsvc/acp.go, internal/sessionsvc/http.go, internal/networkstate/admission.go, internal/networkstate/job.go, internal/networkstate/execution_retention.go, internal/networkstate/session_retention.go, internal/sessionsvc/network_retention.go, internal/networkstate/snapshot_retention.go, internal/networkstate/unretained.go, internal/networkstate/qualification.go, internal/box/network_setup.go, internal/session/schema.go, internal/workerproto/protocol.go, internal/cli/acp_refresh.go, internal/networkgateway/resolver.go, internal/networkgateway/collector.go, internal/networkstate/inspection.go, internal/box/project_preparation.go, internal/box/derived_image.go, internal/box/credential_broker.go, internal/box/network_bundles.go, internal/box/staleness.go, internal/ui/section.go, internal/box/repo.go, internal/box/apple_execution.go, internal/box/apple.go]
+sources: [internal/networkstate/execution.go, internal/networkstate/execution_index.go, internal/networkstate/diagnostic.go, internal/egress/snapshot.go, internal/networkreport/report.go, internal/box/run.go, internal/box/launch_sections.go, internal/box/network_summary.go, internal/box/network_admission.go, internal/cli/launch_box.go, internal/loop/network.go, internal/loop/host.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/acpctl/warm.go, internal/cli/fork_cmd.go, internal/cli/fork_acp.go, internal/cli/boxsweep.go, internal/forkctl/meta.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/forkctl/ls.go, internal/cli/net_cmd.go, internal/cli/net_diagnostic.go, internal/cli/net_ssh.go, internal/sshagent/record.go, internal/box/network_session.go, internal/box/network_recover.go, internal/sessionsvc/network.go, internal/sessionsvc/service.go, internal/sessionsvc/acp.go, internal/sessionsvc/http.go, internal/networkstate/admission.go, internal/networkstate/job.go, internal/networkstate/execution_retention.go, internal/networkstate/session_retention.go, internal/sessionsvc/network_retention.go, internal/networkstate/snapshot_retention.go, internal/networkstate/unretained.go, internal/networkstate/qualification.go, internal/box/network_setup.go, internal/session/schema.go, internal/workerproto/protocol.go, internal/cli/acp_refresh.go, internal/networkgateway/resolver.go, internal/networkgateway/collector.go, internal/networkstate/inspection.go, internal/box/project_preparation.go, internal/box/derived_image.go, internal/box/credential_broker.go, internal/box/network_bundles.go, internal/box/staleness.go, internal/ui/section.go, internal/box/repo.go, internal/box/apple_execution.go, internal/box/apple.go, gui/src/acp_host.rs, internal/cli/desktop_acp.go]
 updated: 2026-12-15
 ---
 
@@ -61,6 +61,21 @@ context, and the supervisor's stop (`stopACPChild`) sends SIGTERM and waits up t
 parked, together — tear its own gateway down. Until 2026-09-19 it sent SIGKILL at once: every closed
 filtered editor session stranded each box's guard, controller and volumes until the next filtered
 launch settled them.
+
+For a filtered Super Agent, `prepareACPBoxes` overlaps one host-wide recovery pass
+with the checkout's orphan sweep. Both finish before the image check and first
+spawn. The supervisor passes its ID in `COOP_ACP_SWEPT_SUPERVISOR` to the active
+child and spares. A match skips only the repeated global scan in `runBox`. Every
+child keeps its own filesystem recovery, network proof, receipt and teardown.
+Failed cleanup can be retried by the next supervisor, a direct launch or
+`coop net recover`. Standalone probes and controller jobs keep their own pass.
+
+For Docker the desktop starts one `__desktop-acp-host` on the first recovery
+request. The app owns its private stream and EOF ends the helper. Only requests
+waiting before a successful scan began can share it. Partial scans count for
+their caller alone. A lost helper leaves the worker the remainder of the same
+ten-second budget for local recovery. The private worker descriptor is closed
+on exec. Project workers still own task claims, reloads, services and approvals.
 
 **The loop** admits once, right after the review ladders are built, and every box it launches —
 pre-flight, work, review, verify, debug shell — attaches that same capture through one `runBox` seam
@@ -127,8 +142,10 @@ did), REPAIR (what coop normally does itself). Its verbs differ in what they rea
 | `recover [<run>]` | settles a run whose supervisor died — exact-owned removal, then a final `supervisor_lost` receipt (`RecoverNetworkRuns` in `box/network_recover.go`). The same pass runs from the orphan sweep at loop/fork start AND from `coop net inspect` before it reports a cleanup as incomplete (`cli/net_cmd.go`, `netSettleCleanup`). The unscoped pass also removes finished records past `networkstate.ExecutionRetention` (90 days) whose cleanup is complete and that belong to no session or to an editor session (a controller session's runs feed its evidence and sealed receipt; its session service removes them, see below), re-read under the run's lock; a record still owed cleanup, unreadable or a link is never removed, so the listing stays small without a scan cap. A record it cannot read is skipped and counted (`UnreadableNetworkRuns`, returned beside the recoveries): the other runs still settle, and `coop net recover` names each unreadable record's file and exits 1. A file no run is named after counts once, on the first page of the listing. An unnamed `coop net recover` lists only runs it cleaned or could not; a `Live` result (its own supervisor, here or elsewhere) is that process's job and is printed only when the run was named |
 
 The execution census validates records with at most four concurrent readers, retains only
-summaries/errors, and joins every reader before reducing results in cursor order. It caches no
-record or authority: recovery still rereads pending runs, and retention rereads under its lock.
+summaries/errors, and joins every reader before reducing results in cursor order.
+The desktop helper keeps up to 2,048 settled summaries in memory. Every pass lists
+and reads each file and reuses a summary only for the same run ID and SHA-256 of
+the current bytes. Recovery still rereads pending runs, and retention rereads under its lock.
 
 **The run index** (`run-index.json`, `networkstate/execution_index.go`) is what `coop net runs`
 (and `--all`, `--all-projects`) lists from instead of the census: each run's id, project and start
@@ -281,6 +298,8 @@ Test with a real lookup. Address-family discovery can fail before DNS when
 the guest has no non-loopback interface.
 
 ## Changelog
+- 2026-12-15 — share completed run summaries across desktop projects during startup.
+- 2026-12-15 — traced desktop startup in coop-playground and shared filtered recovery across the session's children.
 - 2026-12-15 — `coop net runs` lists from the run index and reads only the runs it shows (`ExecutionIndex`, `ExecutionSummaries`; task 2026-12-14-filter-coop-net-runs-all-projects-by-project-bef, owner decision A).
 - 2026-12-14 — `coop doctor` counts the store's files no retention rule removes (`UnretainedFiles`; task 2026-12-14-report-network-store-files-no-retention-rule-cov).
 - 2026-12-14 — an ended `coop acp` editor session's runs expire together by the ordinary rule (`ExecutionPage.Expired`; task 2026-12-14-expire-network-records-of-coop-acp-editor-runs).

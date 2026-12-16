@@ -72,8 +72,8 @@ func TestSSHFlagWithTheLaunchOptions(t *testing.T) {
 		t.Fatalf("command starts at %d", got)
 	}
 	apple := &app{rt: runtime.Runtime{Name: "/usr/local/bin/container"}, ssh: []project.SSHHost{{Host: "github.com", Port: 22}}}
-	if err := apple.refuseSSHRuntime(); err == nil || !strings.Contains(err.Error(), "--ssh needs Docker; container cannot run Coop's SSH agent helper") ||
-		!strings.Contains(err.Error(), "Set COOP_RUNTIME=docker, or leave out --ssh.") {
+	if err := apple.refuseSSHRuntime(); err == nil || !strings.Contains(err.Error(), "The container runtime isn't ready for --ssh") ||
+		!strings.Contains(err.Error(), "Run coop doctor to check the runtime, or leave out --ssh.") {
 		t.Fatalf("apple runtime: %v", err)
 	}
 	apple.ssh = nil

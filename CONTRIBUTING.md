@@ -80,10 +80,11 @@ the race detector. CI runs these jobs on every push to main, pull request and re
 |---|---|---|
 | one per owner in the Makefile's `CI_OWNERS`, including `check-unit` | `make <owner>` on its own runner | downloaded modules and compiled Go objects. Only pushes to main save to it. |
 | doctor | `make doctor` and `make box-runtime-e2e` | setup-go's own cache |
+| network-runtime | `make live-qualification QUALIFY_SUITES=network-runtime-e2e OUT=<folder>` | setup-go's own cache |
 | review-writes | `make review-writes-e2e` | setup-go's own cache |
 | image-vuln | `make install-trivy` and `make image-vuln` | setup-go's own cache |
 
-The doctor, review-writes and image-vuln jobs stay out of `make check` because they need Docker.
+The doctor, network-runtime, review-writes and image-vuln jobs stay out of `make check` because they need Docker.
 The required `check` status waits for every job, and a failed, cancelled, skipped or missing job
 can't pass it. Behavioral tests always rerun. The release publisher starts fresh, without that
 cache or imported artifacts.
@@ -182,7 +183,7 @@ qualification. Updating pins still follows the provider-client qualification pro
 | Local iteration | `make check-local SCOPE=<owner>` | the docs or rules checks, or an owner's checks and its reverse consumers |
 | Blocking | `make check` | formatting, vet and Staticcheck (both with and without the test build tags), ShellCheck, `go build ./...`, govulncheck, the npm lockfile audit, unit tests under `-race` (CI also runs them plain, with only the required host programs on PATH), deterministic provider process E2E, tagged process-control races, generated docs, rules cards, maintenance tools, and comment alignment. Needs no runtime or credentials |
 | Focused deterministic | `make provider-scripted-e2e` · `make acp-scripted-e2e` · `make live-process-control` | provider CLI, loop and fork policy, ACP switching and recovery, and live-harness contracts, all with fixtures |
-| Runtime boundary | `make doctor` · `COOP_RUNTIME=docker make box-runtime-e2e` · `make review-writes-e2e` · `make network-runtime-e2e` · `make task-channel-e2e` · `make private-folders-e2e` · `make ssh-channel-e2e` · `make filesystem-runtime-e2e` | real box isolation, process reaping and signal forwarding, report-only review mounts, filtered networking, the in-box task channel (in the image `coop build` makes, and CI runs it daily), box.private volumes under both secret protections (in the image `coop build` makes, and CI does not run it), the SSH agent channel (builds the gateway image, and CI does not run it), and the filesystem guard (needs an APFS Docker runtime and `COOP_FILESYSTEM_CLIENT_IMAGE` set to a locally built client image, and CI doesn't run it). Requires Docker (or Apple `container` for doctor) |
+| Runtime boundary | `make doctor` · `COOP_RUNTIME=docker make box-runtime-e2e` · `make review-writes-e2e` · `make network-runtime-e2e` · `make task-channel-e2e` · `make private-folders-e2e` · `make ssh-channel-e2e` · `make filesystem-runtime-e2e` | real box isolation, process reaping and signal forwarding, report-only review mounts, filtered networking, the in-box task channel (in the image `coop build` makes, and CI runs it daily), box.private volumes under both secret protections (in the image `coop build` makes, and CI does not run it), the SSH agent channel (builds the gateway image, and CI does not run it), and the filesystem guard (needs an APFS Docker runtime and `COOP_FILESYSTEM_CLIENT_IMAGE` set to a locally built client image, and CI doesn't run it). For the Apple Container suite, see below |
 | Pinned clients, offline | `make native-roles-e2e` · `make skills-e2e` · `make mcp-e2e` | each pinned client's own role, skill and MCP handling, with no network, in the locked image `coop net setup` builds. No credentials or model calls |
 | Upstream compatibility | provider live targets [below](#live-provider-suites) · `make acp-e2e` | installed CLIs plus isolated credentials. Opt-in, and they consume quota |
 
@@ -206,7 +207,7 @@ then runs real filtered boxes to test allowed and refused traffic and the receip
 lost guard, every transport the rule grammar accepts, and the cleanup of a run whose supervisor was
 killed.
 
-`make check` never runs it, and CI doesn't run it yet. It keeps its records in a new folder that
+Docker CI runs this suite separately from `make check`. It keeps its records in a new folder that
 only you can read and prints that folder's path. To choose the folder, set
 `COOP_NETWORK_TRIAL_STATE` to an absolute path of a new folder, or of one only you can read. Never
 point it at co:op's own network state. Its fixture container has a fixed name, so run one copy per
@@ -218,6 +219,29 @@ fails when a test skips that `tools/livequal/allow-<GOOS>.txt` doesn't name, whe
 when no test runs. It writes `qualification.log` and `summary.md` into `OUT` (by default
 `.agent/qualification`) for a task artifact to keep as they are. `QUALIFY_SUITES=network-runtime-e2e`
 runs one suite.
+
+### Apple Container checks
+
+On an Apple silicon Mac with macOS 26 or later, install [Apple Container](docs/install.md#container-runtimes)
+and start its service. Use a clean test machine. From the repository root, run
+
+```sh
+export COOP_RUNTIME=container
+go build -o ./coop .
+./coop net setup
+./coop doctor
+make live-qualification OUT="$(mktemp -d)"
+```
+
+This builds the kernel and images, then checks real VMs, project services, file access, SSH
+and the bundled clients. The tests download images and check HTTPS. They need no provider account.
+
+The [Apple Container workflow](.github/workflows/apple-container.yml) runs macOS tests and
+compiles the live suites on relevant pushes and pull requests. The hosted job starts no VMs.
+The live job runs only on main after the hosted checks pass. To enable it, restrict the
+`coop-apple` runner group to this workflow on main and set the repository variable
+`COOP_APPLE_VM_CI=true`. Use a disposable Apple silicon runner with `jq`, a running Apple
+Container service, no containers and no credentials. Discard it after each job.
 
 ## Live provider suites
 

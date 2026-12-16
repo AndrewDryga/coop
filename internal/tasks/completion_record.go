@@ -94,6 +94,9 @@ func coopLogNote(text string) bool {
 	if slices.Contains(coopLogNoteLines, text) {
 		return true
 	}
+	if _, ok := parseStateNote(text); ok {
+		return true
+	}
 	if _, ok := parseBlockedNote(text); ok {
 		return true
 	}
@@ -134,7 +137,8 @@ func LogHasEntry(log string) bool {
 		case slices.Contains(coopLogHeadings, line):
 			quoting = true
 		case strings.HasPrefix(line, "- ") && coopLogNote(line[2:]):
-			note = true
+			// A transition is exactly one line. The next line may be worker prose.
+			note = !strings.HasPrefix(line, "- "+stateNotePrefix)
 		case note && !strings.HasPrefix(line, "- ") && !strings.HasPrefix(line, "#"):
 			// the rest of a note Coop wrote over several lines
 		default:

@@ -2,8 +2,8 @@
 name: acp-target-commit
 description: ACP model and effort choices become controller truth only from the effective provider response
 subsystem: acp
-sources: [internal/acpctl/control.go, internal/acpctl/control_test.go, internal/cli/fork_acp.go, internal/cli/fork_acp_test.go, internal/agent/grok.go, internal/acpproxy/proxy.go, internal/acpproxy/scripted_matrix_e2e_test.go]
-updated: 2026-11-17
+sources: [gui/src/acp/switch.rs, internal/acpctl/visible_selects.go, internal/acpctl/control.go, internal/acpctl/control_test.go, internal/cli/fork_acp.go, internal/cli/fork_acp_test.go, internal/agent/grok.go, internal/acpproxy/proxy.go, internal/acpproxy/scripted_matrix_e2e_test.go]
+updated: 2026-12-15
 ---
 
 Native and synthesized target requests carry a monotonic provider/field sequence. A provider success
@@ -49,12 +49,29 @@ values, and the target would lag the choice that produced them. A fork's native 
 unchanged, so a fork's editor learns the effort from the update alone.
 `TestACPControlSessionAnswerShowsTheTargetEffort` covers it.
 
+Codex exposes `fast-mode` and `ultrafast-mode` as two switches for one speed. They share a
+sequence in `nativeTargetKey` so a late response cannot restore an older tier. The accepted
+Ultrafast choice lives in the plain provider preference and is reapplied by `sessionSettings`
+after the model and effort on session recreation.
+
 Live conformance changes a model only when the installed adapter advertises a distinct option. Grok
 0.2.101 can truthfully expose only its current agent model. Coop must not merge the illustrative
 `Agent.Models()` list into native ACP choices: scripted E2E owns the cross-agent migration contract,
 while live E2E still requires a nonempty current model, reload, and a second successful prompt.
 
+The desktop supervisor retains single-choice selectors so the app can verify the
+actual provider and settings. Provider selection first acknowledges intent. Wait for
+the session's replayed toolbar before applying the model, effort and speed in order.
+For the desktop, the proxy withholds that toolbar and intermediate adapter updates
+until the last injected setting settles. A speed change requires the matching
+response to confirm the requested switch. An unrelated notification cannot do so.
+A rejection, timeout or interruption must leave the queued prompt unsent. Forget a
+partially switched binding on disconnect. Other editors still omit inert selectors.
+
 ## Changelog
+- 2026-12-15 — separated desktop replay readiness from the editor's early toolbar.
+- 2026-12-15 — documented desktop target confirmation and replay.
+- 2026-12-15 — tracked the two Codex speed switches together across session recreation.
 - 2026-11-17 — a fork made from a preset runs the preset's full control in its editor session and refuses switching away from it.
 - 2026-11-06 — a plain session's session/new answer now shows the target's effort too
   (`retargetSettings`), so an editor that ignores the settled update does not show the adapter's

@@ -273,6 +273,9 @@ type RunSpec struct {
 	// deadline can only cancel work Ctx can actually reach. It must return promptly: the launch
 	// waits on it. A nil hook is the ordinary run, signaling nothing.
 	OnRuntimeLaunch func()
+	// OnSetupStep lets the desktop distinguish helper startup from the
+	// workload itself. It carries fixed progress labels only.
+	OnSetupStep func(string) `json:"-"`
 	// OnServiceLaunchWait, when set, hears that this box started waiting for the other boxes in its
 	// project to let it start its services (true), and that the wait ended (false). A supervisor with
 	// no terminal tells its threads; everyone else reads the launch's own narration.
@@ -1235,8 +1238,73 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		admission, admissionErr = selectFilesystemAdmission(nativeCtx, rt, cfg, filesystemSpec, mounts, filesystemBinding, sections.filesystemProgress)
 		return admissionErr
 	}
+	beginActivity := func() error {
+		if !filepath.IsAbs(spec.ActivityRepo) || filepath.Clean(spec.ActivityRepo) != spec.ActivityRepo {
+			return errors.New("sandbox activity requires a clean absolute canonical project repo")
+		}
+		activity := forkspace.ExecutionSpec{
+			Kind: spec.ActivityKind, Role: spec.ActivityRole, Workspace: spec.Repo,
+			Task: spec.ActivityTask, SourceID: spec.ActivitySource,
+			ReservationOwner:   spec.ActivityReservationOwner,
+			ReservationStoreID: spec.SessionStoreID,
+		}
+		if spec.ForkName != "" {
+			activity.Fork = &forkspace.Identity{Name: spec.ForkName, Generation: forkspace.Generation(spec.ForkGeneration)}
+		}
+		var err error
+		execution, err = forkspace.BeginExecution(spec.ActivityRepo, activity)
+		if err != nil {
+			return fmt.Errorf("publish sandbox activity: %w", err)
+		}
+		spec.activityID = execution.ID
+		return nil
+	}
+	var tmpFiles []string
+	var tmpDirs []string
+	defer func() {
+		for _, f := range tmpFiles {
+			_ = os.Remove(f)
+		}
+		for _, d := range tmpDirs {
+			_ = os.RemoveAll(d)
+		}
+	}()
+	startTasks := func(ctx context.Context, runner runtime.Runtime, server TaskToolServer) error {
+		script, err := writeTaskChannelScript(artifacts)
+		if err != nil {
+			return err
+		}
+		tmpFiles = append(tmpFiles, script)
+		owner := supervisorLabelValue(supervisorScope(spec), os.Getpid())
+		channel, err = startTaskChannel(ctx, runner, spec.Image, spec.taskVolume, spec.RunID, spec.activityID, owner, server, script)
+		return err
+	}
+	var earlyTasks *preparingTasks
 	if filtered != nil {
-		err = together(nativeCtx, prepareFilesystem, func() error { return filtered.prepareRuntime(nativeCtx) })
+		if spec.OnSetupStep != nil {
+			spec.OnSetupStep("helpers")
+		}
+		steps := []func() error{prepareFilesystem, func() error { return filtered.prepareRuntime(nativeCtx) }}
+		// Only the qualified stock image can start the isolated task socket
+		// alongside the other trusted helpers. No task is served until the
+		// normal channel start point, after admission and volume setup.
+		if filesystemBinding != nil && canPrepareTaskChannel(spec, filtered.record.ClientImage) {
+			if err := beginActivity(); err != nil {
+				return -1, err
+			}
+			earlyTasks = &preparingTasks{server: spec.TaskTools}
+			steps = append(steps, func() error {
+				runner, err := filesystemBinding.HelperRuntime(nativeCtx)
+				if err != nil {
+					return err
+				}
+				return startTasks(nativeCtx, runner, earlyTasks)
+			})
+		}
+		err = together(nativeCtx, steps...)
+		if err == nil && spec.OnSetupStep != nil {
+			spec.OnSetupStep("mounts")
+		}
 	} else {
 		err = prepareFilesystem()
 	}
@@ -1312,16 +1380,6 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		ui.Note("Hidden secret paths: %d", secretCount)
 	}
 	sections.caseExposed(caseExposed, spec.Quiet)
-	var tmpFiles []string
-	var tmpDirs []string
-	defer func() {
-		for _, f := range tmpFiles {
-			_ = os.Remove(f)
-		}
-		for _, d := range tmpDirs {
-			_ = os.RemoveAll(d)
-		}
-	}()
 	policySnapshots, err := snapshotPolicyMounts(spec.Repo, mounts, artifacts)
 	if err != nil {
 		return -1, err
@@ -1943,24 +2001,11 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		return code, runErr
 	}
 	if spec.ActivityKind != "" {
-		if !filepath.IsAbs(spec.ActivityRepo) || filepath.Clean(spec.ActivityRepo) != spec.ActivityRepo {
-			return finish(-1, errors.New("sandbox activity requires a clean absolute canonical project repo"))
+		if execution.ID == "" {
+			if err := beginActivity(); err != nil {
+				return finish(-1, err)
+			}
 		}
-		activity := forkspace.ExecutionSpec{
-			Kind: spec.ActivityKind, Role: spec.ActivityRole, Workspace: spec.Repo,
-			Task: spec.ActivityTask, SourceID: spec.ActivitySource,
-			ReservationOwner:   spec.ActivityReservationOwner,
-			ReservationStoreID: spec.SessionStoreID,
-		}
-		if spec.ForkName != "" {
-			activity.Fork = &forkspace.Identity{Name: spec.ForkName, Generation: forkspace.Generation(spec.ForkGeneration)}
-		}
-		var err error
-		execution, err = forkspace.BeginExecution(spec.ActivityRepo, activity)
-		if err != nil {
-			return finish(-1, fmt.Errorf("publish sandbox activity: %w", err))
-		}
-		spec.activityID = execution.ID
 		if spec.Agent != "" || spec.ActivityLabel != "" {
 			// Who works in the box, for coop status. It describes and decides nothing, so a box
 			// whose facts could not be written still runs.
@@ -1986,21 +2031,14 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if spec.Cache && !rt.IsApple() {
 		ensureCacheVolume(stepCtx, rt, spec.cacheVolume, spec.cacheOwner)
 	}
-	// The task channel starts once the box's execution is recorded, so its helper can name the box
-	// it serves, and before the box, which must find the socket already listening.
-	if spec.TaskTools != nil && !rt.IsApple() {
-		script, err := writeTaskChannelScript(artifacts)
-		if err != nil {
+	// The socket must be listening before the workload starts. Every channel
+	// helper is labeled with the already published execution it serves.
+	if earlyTasks != nil {
+		if err := earlyTasks.admit(channel); err != nil {
 			return finish(-1, err)
 		}
-		tmpFiles = append(tmpFiles, script)
-		channelCtx := spec.Ctx
-		if channelCtx == nil {
-			channelCtx = context.Background()
-		}
-		owner := supervisorLabelValue(supervisorScope(spec), os.Getpid())
-		channel, err = startTaskChannel(channelCtx, rt, spec.Image, spec.taskVolume, spec.RunID, spec.activityID, owner, spec.TaskTools, script)
-		if err != nil {
+	} else if spec.TaskTools != nil && !rt.IsApple() {
+		if err := startTasks(stepCtx, rt, spec.TaskTools); err != nil {
 			return finish(-1, err)
 		}
 	}
@@ -2045,6 +2083,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				ui.Note("Starting project services (%s)", filepath.Base(composeFile))
 			}
 		}
+		sections.announceServePlan(filtered.servePlan, p.Serve)
 		sections.starting()
 		code, launchErr := filtered.launch(spec.Ctx, spec, options, stdin, stdout, stderr)
 		if started = filtered.started(); started {
@@ -2398,7 +2437,6 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				defer stop()
 				go publisher.serve(life)
 			}
-			announceServePlan(spec.servePlan)
 			spec.Serve = false // Apple owns the loopback listeners.
 		}
 		if rt.AppleReady() && spec.ssh.active() {
@@ -2520,7 +2558,6 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		spec.nativeNamespace = owner.ref.ID
 		// The broker owns the box's network, so the ports were published on it, not by appendPublish,
 		// and it joins the uses: networks.
-		announceServePlan(spec.servePlan)
 		uses.join(nativeCtx, owner.docker, owner.ref)
 		if spec.filesystem != nil && (spec.filesystem.docker.Endpoint() != owner.docker.Endpoint() || spec.filesystem.docker.Info().ID != owner.docker.Info().ID) {
 			return finish(-1, errors.New("docker daemon changed after filesystem admission"))
@@ -2628,6 +2665,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if spec.OnRuntimeLaunch != nil {
 		spec.OnRuntimeLaunch()
 	}
+	sections.announceServePlan(spec.servePlan, p.Serve)
 	sections.starting()
 	if spec.filesystem != nil {
 		if spec.native == nil { // a native box shares its owner's namespace, which joined above
@@ -4020,36 +4058,52 @@ func appendPublish(args []string, cfg *config.Config, spec RunSpec, free func(in
 			args = append(args, "-p", fmt.Sprintf("127.0.0.1:%d:%d", s.bound(), s.Port))
 		}
 	}
-	announceServePlan(plan)
 	return args
 }
 
 // announceServePlan tells the person what each serve port got, on stderr: a warning per port this
-// box could not publish, then one section of host links. Every path that publishes calls it, so an
-// open, native or filtered box reads the same.
-func announceServePlan(plan []servePublication) {
+// box could not publish, then one section of host links just before the command starts.
+func (sections *launchSections) announceServePlan(plan []servePublication, serve project.Serve) {
+	if len(plan) == 0 {
+		return
+	}
+	ports := make(map[int]project.ServePort, len(serve.Ports))
+	for _, port := range serve.Entries() {
+		ports[port.Port] = port
+	}
 	var published []servePublication
+	width := 0
 	for _, s := range plan {
+		if s.Published {
+			published = append(published, s)
+			width = max(width, len(ports[s.Port].Name))
+			continue
+		}
+		if sections.interactive {
+			if sections.opened {
+				ui.Note("")
+			}
+			sections.opened = true
+		}
 		if s.Unassigned {
 			ui.Warning(fmt.Sprintf("Could not publish box port %d", s.Port),
 				"It was added to serve.ports after this editor session started.",
 				"Restart the editor session to publish it.")
 			continue
 		}
-		if !s.Published {
-			// The host port and the box port can differ, so both are named: one is the URL to open,
-			// the other is what the dev server inside the box listens on.
-			ui.Warning(fmt.Sprintf("Could not publish box port %d", s.Port),
-				fmt.Sprintf("Host port %d is already in use.", s.bound()),
-				"Free that port, then start the box again.")
-			continue
-		}
-		published = append(published, s)
+		ui.Warning(fmt.Sprintf("Could not publish box port %d", s.Port),
+			fmt.Sprintf("Host port %d is already in use.", s.bound()),
+			"Free that port, then start the box again.")
 	}
 	if len(published) > 0 {
-		ui.Section("Available on this host")
+		sections.setupHeading("Available on this host")
 		for _, s := range published {
-			ui.Note("  http://localhost:%d → box port %d", s.Host, s.Port)
+			port := ports[s.Port]
+			label := ""
+			if width > 0 {
+				label = fmt.Sprintf("%-*s  ", width, port.Name)
+			}
+			ui.Note("  %s%s://localhost:%d → box port %d", label, port.URLScheme(), s.Host, s.Port)
 		}
 	}
 }

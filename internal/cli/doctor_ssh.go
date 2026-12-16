@@ -105,12 +105,11 @@ func (r doctorSSHRun) record(s *doctorSection) {
 	}
 }
 
-// doctorCheckSSH proves the SSH agent channel from inside a box where it can: only Docker runs the
-// helper, and the Alpine stand-in has no ssh.
-func doctorCheckSSH(s *doctorSection, docker, usingReal bool, runtimeName string, probe func() doctorSSHRun) {
+// The SSH check needs a ready channel and a client image that includes ssh.
+func doctorCheckSSH(s *doctorSection, channelReady, usingReal bool, runtimeName string, probe func() doctorSSHRun) {
 	switch {
-	case !docker:
-		s.skip("SSH access not checked", fmt.Sprintf("SSH access needs Docker; %s cannot run Coop's SSH agent helper.", runtimeTitle(runtimeName)), doctorSSHChecks)
+	case !channelReady:
+		s.skip("SSH access not checked", fmt.Sprintf("%s isn't ready for SSH access.", runtimeTitle(runtimeName)), doctorSSHChecks)
 	case !usingReal:
 		s.skip("SSH access not checked", "", doctorSSHChecks)
 	default:

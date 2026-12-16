@@ -3,11 +3,14 @@
 //! its drafts and navigation state locally.
 
 mod acp;
+mod acp_host;
 mod approve;
 mod brief;
+mod changes;
 mod charts;
 mod controls;
 mod demo;
+mod diagnostics;
 mod files;
 mod git;
 mod history;
@@ -482,7 +485,7 @@ fn main() {
             probe.get(3).map(String::as_str).unwrap_or("n"),
         ));
     }
-    // `--start-probe <dir> <y,n,...>` checks Start services' session against a real coop up, with no window.
+    // `--start-probe <dir> <y,n,...>` checks the structured service review against a real coop up, with no window.
     if probe.get(1).map(String::as_str) == Some("--start-probe") {
         std::process::exit(start::probe(probe.get(2).map(String::as_str).unwrap_or("."), probe.get(3).map(String::as_str).unwrap_or("")));
     }
@@ -521,6 +524,7 @@ fn main() {
                 argv: vec!["coop".into(), "acp".into()],
                 brief: std::env::var("COOP_GUI_PROBE_BRIEF").unwrap_or_else(|_| "Answer in one short sentence.".into()),
                 file: file.clone(),
+                project_agent: false,
             });
             // COOP_GUI_PROBE_REOPEN names another agent too, but as a restart of the window finds
             // it: the saved conversation is opened with the new agent already named.
@@ -1280,6 +1284,7 @@ fn main() {
                                         reason: "The box Dockerfile changed since the box was built.".into(),
                                         command: ["coop", "build", "--egress", "filtered"].map(String::from).to_vec(),
                                         refused: false,
+                                        approved: false,
                                     });
                                     let policy = p.policy.get_or_insert_with(Default::default);
                                     policy.pending = (step != "continue").then(model::Pending::default);
@@ -1481,17 +1486,17 @@ fn main() {
                                 shell.approve = Some(session);
                             }
                             // "services=<project>": Start services on a project whose services are
-                            // stopped, its panel open on coop up's questions; "services-files" after a
+                            // stopped, its console open on coop up's questions; "services-files" after a
                             // yes to the volumes, "services-started" after both.
                             (hook @ ("services" | "services-files" | "services-started"), project) => {
                                 shell.demo.update(|w| demo::services(w, project, false));
                                 shell.set_scope(Some(project.to_string()), None, cx);
-                                shell.services(project, "", true, cx);
+                                shell.services(project, "", ui::ServiceAction::Start, cx);
                                 if hook != "services" {
-                                    shell.answer_services(true, cx);
+                                    shell.answer_demo_services(true, cx);
                                 }
                                 if hook == "services-started" {
-                                    shell.answer_services(true, cx);
+                                    shell.answer_demo_services(true, cx);
                                 }
                             }
                             // "services-in=<project>:<folder>": Start services with the coop on the PATH,
@@ -1499,7 +1504,9 @@ fn main() {
                             ("services-in", at) => {
                                 let (project, dir) = at.split_once(':').unwrap_or((at, ""));
                                 shell.set_scope(Some(project.to_string()), None, cx);
-                                shell.start_review = Some(start::Session::start(project, dir));
+                                if let Some(console) = shell.start_console(&format!("Services · {project}"), dir, &model::words("coop up"), false, cx) {
+                                    shell.show_console(console, cx);
+                                }
                             }
                             // A review coop answers only at a terminal.
                             ("approval-terminal", project) => {
@@ -2963,7 +2970,10 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     };
     check("coop's own helper containers start folded away", boxes(cx).0 > 0 && !boxes(cx).2);
     let before_stop = boxes(cx).4;
-    click(cx, 1383.0, 306.0);
+    // The project header and first container sit below the diagnostics strip and cards.
+    let services_y = 302.0;
+    let container_y = 350.0;
+    click(cx, 1383.0, container_y);
     let armed = window.update(cx, |shell, _, _| shell.delete_armed.is_some()).unwrap_or(false);
     key(cx, "tab");
     key(cx, "escape");
@@ -2972,7 +2982,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         "Escape cancels a focused Stop choice even if Return follows",
         armed && boxes(cx).4 == before_stop && window.update(cx, |shell, _, _| shell.delete_armed.is_none()).unwrap_or(false),
     );
-    click(cx, 500.0, 306.0);
+    click(cx, 500.0, container_y);
     snap(cx, "boxes-log");
     check("a click on a container opens the end of its log", boxes(cx).3.is_some_and(|lines| lines > 0));
     send(
@@ -3035,36 +3045,40 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         shell.close_log();
         cx.notify();
     });
-    click(cx, 1341.0, 264.0);
+    click(cx, 1341.0, services_y);
     check(
         "Stop services stops a project's services",
         boxes(cx).1 == 0
             && window.update(cx, |shell, _, _| shell.toast.as_ref().is_some_and(|t| t.text.contains("Stopped"))).unwrap_or(false),
     );
-    let _ = window.update(cx, |shell, _, cx| shell.services("atlas-api", "", true, cx));
+    let _ = window.update(cx, |shell, _, cx| shell.services("atlas-api", "", ui::ServiceAction::Start, cx));
     send(cx, vec![]);
-    let asked = |cx: &mut gpui::AsyncApp| {
+    let transcript = |cx: &mut gpui::AsyncApp| {
         window
-            .update(cx, |shell, _, _| shell.start_review.as_ref().map(|s| s.review()).map(|r| (r.question.unwrap_or_default(), r.parts.len())))
+            .update(cx, |shell, _, _| {
+                shell.console.as_ref().map(|c| {
+                    let text = c.text.lock().unwrap();
+                    (text.partial.clone(), text.lines.join("\n"))
+                })
+            })
             .ok()
             .flatten()
             .unwrap_or_default()
     };
-    let first = asked(cx);
+    let first = transcript(cx);
     check(
-        "Start services asks coop up's volume question in its panel, not the console",
-        first.0 == start::VOLUMES_QUESTION && first.1 >= 2 && boxes(cx).1 == 0
-            && window.update(cx, |shell, _, _| shell.console.is_none()).unwrap_or(false),
+        "Start services shows the volume and its question in the bottom terminal",
+        first.0.contains(start::VOLUMES_QUESTION) && first.1.contains("atlas-api-shared-pgdata") && boxes(cx).1 == 0,
     );
-    let _ = window.update(cx, |shell, _, cx| shell.answer_services(true, cx));
-    let second = asked(cx);
-    let _ = window.update(cx, |shell, _, cx| shell.answer_services(false, cx));
+    let _ = window.update(cx, |shell, _, cx| shell.answer_demo_services(true, cx));
+    let second = transcript(cx);
+    let _ = window.update(cx, |shell, _, cx| shell.answer_demo_services(false, cx));
     send(cx, vec![]);
-    let said = window.update(cx, |shell, _, _| shell.toast.as_ref().is_some_and(|t| t.text.starts_with("Services ready"))).unwrap_or(false);
     check(
-        "answering the volumes and the secret files in the panel starts the services",
-        second.0 == "Allow services to read these files?" && boxes(cx).1 > 0 && said,
+        "answering the volume and secret-file questions in the terminal starts the services",
+        second.0.contains(start::FILES_QUESTION) && boxes(cx).1 > 0 && transcript(cx).1.contains("Services ready"),
     );
+    let _ = window.update(cx, |shell, _, cx| shell.close_consoles(cx));
     key(cx, "cmd-4");
     let review = window
         .update(cx, |shell, _, _| {
@@ -4165,7 +4179,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     // Return while the agent works queues the message; each goes out after an answer, in order,
     // to its own conversation even when the drawer shows another project.
     let queued = window
-        .update(cx, |shell, _, cx| {
+        .update(cx, |shell, window, cx| {
             let busy = acp::Thread::shown(vec![acp::Item::You("Start".into())], acp::State::Working);
             shell.project_threads.insert("atlas-api".into(), busy.clone());
             shell.show_agent("atlas-api", cx);
@@ -4176,6 +4190,26 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             let to = crate::queue::To::Agent("atlas-api".into());
             let held = shell.queues.line(&to).map(|l| l.items.len());
             let cleared = shell.agent_input.read(cx).text().is_empty();
+            // The real composer accepts a new screenshot and restores the draft it displaced.
+            let id = shell.queues.line(&to).and_then(|l| l.items.first()).map(|m| m.id).unwrap_or_default();
+            shell.agent_input.update(cx, |i, cx| i.set_text("Another thought", cx));
+            shell.edit_queued(to.clone(), id, window, cx);
+            let loaded = shell.agent_input.read(cx).text() == "First follow-up";
+            shell.attach_files(vec!["/tmp/queued-screen.png".into()], 1, cx);
+            shell.send_agent(cx);
+            let edited = loaded
+                && shell.agent_input.read(cx).text() == "Another thought"
+                && shell.agent_files.is_empty()
+                && shell.queues.get(&to, id).is_some_and(|m| m.text.contains("[@queued-screen.png]") && m.files.len() == 1);
+            shell.edit_queued(to.clone(), id, window, cx);
+            shell.agent_input.update(cx, |i, cx| i.set_text("Discard this", cx));
+            shell.cancel_queue_edit(&to, cx);
+            let cancelled =
+                shell.agent_input.read(cx).text() == "Another thought" && shell.queues.get(&to, id).is_some_and(|m| m.files.len() == 1);
+            shell.edit_queued(to.clone(), id, window, cx);
+            shell.agent_input.update(cx, |i, cx| i.set_text("First follow-up", cx));
+            shell.send_agent(cx);
+            shell.agent_input.update(cx, |i, cx| i.set_text("", cx));
             // Kept with the drafts: after a restart the line waits for a press.
             let saved = serde_json::from_str::<serde_json::Value>(&shell.drafts_text(cx)).unwrap_or_default();
             // Only the queued lines: the other drafts read back would change later checks.
@@ -4193,7 +4227,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
                 shell.show_agent(&other, cx);
             }
             busy.push(acp::Item::Agent("Done.".into()));
-            (busy, held == Some(2) && cleared && back)
+            (busy, held == Some(2) && cleared && back && edited && cancelled)
         })
         .ok();
     // The frame timer does not run here: deliver as each frame would, once per answer.

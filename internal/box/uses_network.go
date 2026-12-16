@@ -612,26 +612,56 @@ type usesConsumer struct {
 // usesConsumersOf reads every consumer's approval on this computer for the ones that resolve to
 // producer. They live outside every repository, so no box can add itself here.
 func usesConsumersOf(producer string) ([]usesConsumer, error) {
+	return readUsesConsumers(producer, false)
+}
+
+// A network join needs explicit ports. A shutdown check also needs consumers
+// without a port mapping, and cannot treat an incomplete inventory as idle.
+func readUsesConsumers(producer string, shutdown bool) ([]usesConsumer, error) {
 	state, err := config.StateHome()
 	if err != nil {
 		return nil, err
 	}
-	files, err := filepath.Glob(filepath.Join(state, "coop", "uses", "*.json"))
-	if err != nil || len(files) == 0 {
+	// Glob would treat part of the state path as a pattern and silently
+	// ignore read errors, either of which can hide a live consumer.
+	dir := filepath.Join(state, "coop", "uses")
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
+	var files []string
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".json") {
+			files = append(files, filepath.Join(dir, entry.Name()))
+		}
+	}
 	var out []usesConsumer
+	if shutdown && len(files) > 1000 {
+		return nil, errors.New("incomplete dependency inventory")
+	}
 	for _, file := range files[:min(len(files), 1000)] {
 		body, err := os.ReadFile(file)
 		if err != nil {
+			if shutdown {
+				return nil, err
+			}
 			continue
 		}
 		var record usesState
-		if json.Unmarshal(body, &record) != nil || record.Approved == nil || record.Path == "" {
+		if json.Unmarshal(body, &record) != nil || record.Path == "" {
+			if shutdown {
+				return nil, errors.New("unreadable dependency record")
+			}
+			continue
+		}
+		if record.Approved == nil {
 			continue
 		}
 		for _, grant := range *record.Approved {
-			if grant.Location == producer && len(grant.Ports) > 0 {
+			if grant.Location == producer && (shutdown || len(grant.Ports) > 0) {
 				out = append(out, usesConsumer{path: record.Path, hostPorts: grant.Ports, servePorts: grant.ServePorts})
 			}
 		}

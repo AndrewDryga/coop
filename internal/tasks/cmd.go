@@ -887,6 +887,7 @@ func createTaskFolderIn(queue *os.Root, state, id, title string, values map[stri
 		return err
 	}
 	files["task.md"] = header.apply(files["task.md"])
+	files["log.md"] += taskLogNote(transitionNote("new", state))
 	// An id is a stable, unique handle, so reject a collision in ANY state — the four lifecycle dirs
 	// AND xx_backlog — else a re-add (or a promote) would make two folders share an id, and
 	// FindTask/findBacklogTask would silently shadow one.
@@ -2499,7 +2500,7 @@ func moveBlockedAuditUnblock(root string, t Item, transition *blockedAuditUnbloc
 		}
 		ownerChanged = true
 	}
-	if err := MoveTaskDir(root, t, StateTodo); err != nil {
+	if err := renameTaskDir(root, t, StateTodo); err != nil {
 		return &unblockStageError{
 			stage: "task folder move", state: StateBlocked,
 			err: transition.finish(errors.Join(err, rollbackOwner(), ownerLock.Close(), transition.restorePrevious())),
@@ -2509,7 +2510,7 @@ func moveBlockedAuditUnblock(root string, t Item, transition *blockedAuditUnbloc
 	moved.State = StateTodo
 	moved.Dir = filepath.Join(root, StateTodo, t.ID)
 	if err := transition.persist(); err != nil {
-		rollbackErr := MoveTaskDir(root, moved, StateBlocked)
+		rollbackErr := renameTaskDir(root, moved, StateBlocked)
 		var recordRollbackErr error
 		if rollbackErr == nil {
 			recordRollbackErr = errors.Join(rollbackOwner(), transition.restorePrevious())
@@ -2523,6 +2524,7 @@ func moveBlockedAuditUnblock(root string, t Item, transition *blockedAuditUnbloc
 			err: transition.finish(errors.Join(err, rollbackErr, recordRollbackErr, ownerLock.Close())),
 		}
 	}
+	noteTaskMove(root, t, StateTodo)
 	// This unblock answered the note. One left behind only lets a later unblock check the same commit
 	// again, so failing to remove it keeps the unblock.
 	if transition.committedBlock != "" {
@@ -2545,8 +2547,17 @@ func moveBlockedAuditUnblock(root string, t Item, transition *blockedAuditUnbloc
 // task. (ReadTaskTree dedups such a duplicate on the READ side; this guards the WRITE side.) The
 // queue is opened once and both state folders from it, each a real folder, and the rename goes
 // through their handles: a box that swaps a state folder for a link cannot send the task elsewhere.
-// A move into or out of 50_blocked/ is noted with its time in the task's log.md (noteBlockedMove).
 func MoveTaskDir(root string, t Item, newState string) error {
+	if err := renameTaskDir(root, t, newState); err != nil {
+		return err
+	}
+	noteTaskMove(root, t, newState)
+	return nil
+}
+
+// A transaction can rename first and record the move only once it commits.
+// Rolling a rename back must not add a transition to the restored log.
+func renameTaskDir(root string, t Item, newState string) error {
 	fromState := filepath.Base(filepath.Dir(t.Dir))
 	if filepath.Clean(t.Dir) != filepath.Join(root, fromState, t.ID) {
 		return fmt.Errorf("can't move %s: its folder %q is not in the task queue %q", t.ID, t.Dir, root)
@@ -2572,13 +2583,20 @@ func MoveTaskDir(root string, t Item, newState string) error {
 	} else if err != nil || fromState == newState {
 		return err
 	}
-	if err := moveProjectedTask(queue, fromState, newState, t.ID); err != nil {
-		return err
+	return moveProjectedTask(queue, fromState, newState, t.ID)
+}
+
+func noteTaskMove(root string, t Item, newState string) {
+	fromState := filepath.Base(filepath.Dir(t.Dir))
+	if fromState == newState {
+		return
 	}
+	dest := filepath.Join(root, newState, t.ID)
+	// Recording a transition is best effort, like the timed block notes.
+	_ = AppendTaskLogStrict(dest, transitionNote(fromState, newState))
 	if fromState == StateBlocked || newState == StateBlocked {
 		noteBlockedMove(dest, newState == StateBlocked)
 	}
-	return nil
 }
 
 // openRealRoot opens path, which must be a real folder and not a link, as an os.Root.

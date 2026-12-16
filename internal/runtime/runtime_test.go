@@ -717,6 +717,7 @@ func TestServiceContainerFormatReadsAContainerWithNoHealthcheck(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.config["Labels"] = map[string]any{}
 			tc.state["Status"], tc.state["ExitCode"], tc.state["Running"], tc.state["Paused"] = "running", 0, true, false
+			tc.state["StartedAt"] = "2026-12-15T12:00:00Z"
 			var out strings.Builder
 			err := tmpl.Execute(&out, map[string]any{"Id": "x", "Config": tc.config, "State": tc.state,
 				"NetworkSettings": map[string]any{"Ports": map[string]any{}, "Networks": map[string]any{}}})

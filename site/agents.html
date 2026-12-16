@@ -29,8 +29,8 @@
   <script src="assets/js/analytics.js?v=562e81c244" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 <meta property="article:published_time" content="2026-10-21">
-<meta property="article:modified_time" content="2026-12-06">
-<script type="application/ld+json">{"@context":"https://schema.org","@id":"https://coop.dryga.com/agents.html#article","@type":"TechArticle","author":{"@type":"Organization","name":"co:op","url":"https://coop.dryga.com/"},"dateModified":"2026-12-06","datePublished":"2026-10-21","description":"Choose the agent, account and model for a co:op session. Save a lead agent and its helper roles as a preset you start with one command.","headline":"Agents, accounts and presets","inLanguage":"en","mainEntityOfPage":"https://coop.dryga.com/agents.html","publisher":{"@type":"Organization","name":"co:op","url":"https://coop.dryga.com/"}}</script>
+<meta property="article:modified_time" content="2026-12-15">
+<script type="application/ld+json">{"@context":"https://schema.org","@id":"https://coop.dryga.com/agents.html#article","@type":"TechArticle","author":{"@type":"Organization","name":"co:op","url":"https://coop.dryga.com/"},"dateModified":"2026-12-15","datePublished":"2026-10-21","description":"Choose the agent, account and model for a co:op session. Save a lead agent and its helper roles as a preset you start with one command.","headline":"Agents, accounts and presets","inLanguage":"en","mainEntityOfPage":"https://coop.dryga.com/agents.html","publisher":{"@type":"Organization","name":"co:op","url":"https://coop.dryga.com/"}}</script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -412,8 +412,8 @@ and deletes the provider&#39;s key lines from the env file. Add a key line again
 <p>Subscription and OAuth accounts use the same broker as API keys, in loops, peers, presets, editor
 sessions and remote sessions. You can switch between API-key and subscription accounts across
 runs, and neither account&#39;s credentials enter the box.</p>
-<p>The broker needs a private Docker network namespace. A run that reaches a provider therefore
-can&#39;t use host networking, join another container&#39;s network or use Apple&#39;s <code>container</code> runtime.
+<p>On Apple Container, the broker runs on your Mac. On Docker, it uses a private network namespace.
+A provider session can&#39;t use host networking or join another container&#39;s network.
 co:op also refuses custom provider base URLs and credential types it doesn&#39;t support. See
 <a href="networking.html#provider-credentials-stay-outside-the-box">provider networking</a>.</p>
 <h3 id="the-env-file">The env file</h3>

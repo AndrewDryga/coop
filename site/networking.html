@@ -29,8 +29,8 @@
   <script src="assets/js/analytics.js?v=562e81c244" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 <meta property="article:published_time" content="2026-10-21">
-<meta property="article:modified_time" content="2026-12-06">
-<script type="application/ld+json">{"@context":"https://schema.org","@id":"https://coop.dryga.com/networking.html#article","@type":"TechArticle","author":{"@type":"Organization","name":"co:op","url":"https://coop.dryga.com/"},"dateModified":"2026-12-06","datePublished":"2026-10-21","description":"Choose which sites your coding agent can reach. Check a network rule before starting a session and see which connections co:op blocked.","headline":"Filtered networking: what is supported","inLanguage":"en","mainEntityOfPage":"https://coop.dryga.com/networking.html","publisher":{"@type":"Organization","name":"co:op","url":"https://coop.dryga.com/"}}</script>
+<meta property="article:modified_time" content="2026-12-15">
+<script type="application/ld+json">{"@context":"https://schema.org","@id":"https://coop.dryga.com/networking.html#article","@type":"TechArticle","author":{"@type":"Organization","name":"co:op","url":"https://coop.dryga.com/"},"dateModified":"2026-12-15","datePublished":"2026-10-21","description":"Choose which sites your coding agent can reach. Check a network rule before starting a session and see which connections co:op blocked.","headline":"Filtered networking: what is supported","inLanguage":"en","mainEntityOfPage":"https://coop.dryga.com/networking.html","publisher":{"@type":"Organization","name":"co:op","url":"https://coop.dryga.com/"}}</script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -155,8 +155,9 @@
         <section class="doc-section reference-section" id="overview"><h2 class="sr-only">Overview</h2>
 <p>By default, a box uses filtered networking: it can reach its agent&#39;s AI provider and the
 destinations you approved, and other connections are blocked. A box with no agent, started with
-<code>coop run</code> or <code>coop shell</code>, reaches only the approved destinations. A gateway that co:op starts for
-each run enforces this.</p>
+<code>coop run</code> or <code>coop shell</code>, reaches only the approved destinations. On Docker, a gateway enforces
+these rules. On <a href="#apple-container">Apple Container</a>, a packet filter in the VM works with a
+proxy on your Mac.</p>
 <p>Filtering works on the network itself, so changing proxy settings can&#39;t bypass the rules. The same
 rules apply to every tool in the box: the provider CLI, <code>curl</code>, an SDK or a subprocess. The
 <a href="#provider-credentials-stay-outside-the-box">provider broker</a> for API-key and subscription
@@ -395,7 +396,7 @@ Docker CLI 27.5.1 with Buildx 0.20.1 is a supported pairing for a DinD daemon ru
 <tr>
 <td><code>serve: {ports: [3000]}</code> in <code>.agent/project.yaml</code></td>
 <td>the host browser, and the project&#39;s other filtered boxes, reach the box&#39;s dev server</td>
-<td>Docker publishes the port on the gateway, and the box shares the gateway&#39;s network namespace; the other boxes connect over <a href="#the-projects-own-dev-server">a private network</a></td>
+<td>co:op publishes the port for your browser and lets <a href="#the-projects-own-dev-server">other boxes in the project</a> reach the server</td>
 </tr>
 </tbody>
 </table></div></div>
@@ -491,9 +492,9 @@ not in the box, so co:op doesn&#39;t set it. A box can&#39;t save it either: the
 <a href="#provider-credentials-stay-outside-the-box">provider broker</a> passes only the requests Grok needs
 to run, and co:op records the refused one. Set the choice in Grok outside co:op.</p>
 </section><section class="doc-section reference-section" id="provider-credentials-stay-outside-the-box"><h2>Provider credentials stay outside the box</h2>
-<p>For each Docker run, with open or filtered networking, a provider broker outside the box adds your
-account&#39;s credentials to the client&#39;s requests. This applies to API keys and to OAuth or
-subscription accounts. The broker accepts requests only for the selected providers and accounts,
+<p>In open and filtered runs, a broker outside the box adds your credentials to provider requests.
+Both runtimes support API keys, OAuth and subscription accounts.
+The broker accepts requests only for the selected providers and accounts,
 and the provider folders mounted into the box never contain reusable credentials.</p>
 <p>co:op accepts some credentials and refuses others:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Provider credentials stay outside the box table"><table class="ref">
@@ -542,7 +543,7 @@ before forwarding the request. Requests to undeclared routes on those origins ar
 origins follow the run&#39;s open or filtered network rules.</p>
 <p>Only that run receives the broker&#39;s certificate authority, and co:op never installs it on the host
 or in a global trust store. The broker still verifies the provider&#39;s TLS certificate.</p>
-<p>A separate container with no Linux capabilities holds the short-lived credential snapshot. The box
+<p>On Docker, a separate container with no Linux capabilities holds the short-lived credential snapshot. The box
 joins that container&#39;s network namespace after co:op inspects the container, but can&#39;t read the
 private snapshot or the CA signing key. When the run stops, co:op removes that container, so
 nothing can reach the broker. If the host stops renewing or publishing snapshots, they expire and
@@ -653,9 +654,9 @@ The launch reports: &#34;MCP servers that need internet are left out: …&#34;. 
 available, and the token variables stay outside the box, as in a filtered run. An offline remote
 session&#39;s editor adapter also receives only the local servers.</p>
 <h3 id="open-runs">Open runs</h3>
-<p>With open networking, the box connects directly to the internet, so co:op uses a separate helper
-container to keep supported MCP credentials outside the box.</p>
-<p>If the MCP configuration includes a remote server with a secret, co:op starts a helper from the
+<p>With open networking, the box connects directly to the internet. On Apple Container, your Mac
+adds supported MCP credentials when it forwards a request to the configured server.</p>
+<p>On Docker, if a remote MCP server needs a secret, co:op starts a helper from the
 gateway image (<code>coop-net broker</code>), which it builds on first use. The helper joins the box&#39;s network,
 and co:op adds a hosts entry so the box can find it. The helper:</p>
 <ul>

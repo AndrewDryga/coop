@@ -1416,7 +1416,7 @@ func MoveTrustedTasksFromDoneWith(moves []TrustedTaskMove) (retErr error) {
 	for i := range states {
 		state := &states[i]
 		if state.current.State != state.move.NewState {
-			if err := MoveTaskDir(state.move.Root, state.current, state.move.NewState); err != nil {
+			if err := renameTaskDir(state.move.Root, state.current, state.move.NewState); err != nil {
 				return rollback(err)
 			}
 			state.moved = true
@@ -1427,6 +1427,12 @@ func MoveTrustedTasksFromDoneWith(moves []TrustedTaskMove) (retErr error) {
 			if err := state.move.AfterMove(dir); err != nil {
 				return rollback(err)
 			}
+		}
+	}
+	for i := range states {
+		state := &states[i]
+		if state.moved {
+			noteTaskMove(state.move.Root, state.current, state.move.NewState)
 		}
 	}
 	return errors.Join(unlockAll(), closeWindow(true))
@@ -1450,7 +1456,7 @@ func rollbackTrustedTaskMoves(states []trustedTaskMoveState) error {
 			moved := state.current
 			moved.State = state.move.NewState
 			moved.Dir = dir
-			moveErr = MoveTaskDir(state.move.Root, moved, state.current.State)
+			moveErr = renameTaskDir(state.move.Root, moved, state.current.State)
 		}
 		restored[i] = metadataErr == nil && moveErr == nil
 		if err := errors.Join(metadataErr, moveErr); err != nil {
@@ -4824,7 +4830,7 @@ func ParkStaleAuditReopen(task QueuedTask, baseline string) error {
 		current := task.Item
 		current.State = StateBlocked
 		current.Dir = blockedDir
-		moveErr := MoveTaskDir(task.Root, current, StateInProgress)
+		moveErr := renameTaskDir(task.Root, current, StateInProgress)
 		return errors.Join(cause, metadataErr, moveErr)
 	}
 	if err := writeStaleAuditReopenDecision(blockedDir, id, task.Item.Title, baseline, metadata["decision.md"]); err != nil {

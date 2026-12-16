@@ -9,8 +9,10 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/taskchannel"
@@ -20,6 +22,40 @@ import (
 // internal/taskmcp's Server, built by the caller that owns the queue — box only carries it.
 type TaskToolServer interface {
 	Serve(ctx context.Context, rw io.ReadWriter) error
+}
+
+func canPrepareTaskChannel(spec RunSpec, clientImage string) bool {
+	return spec.ActivityKind == forkspace.ExecutionACP && spec.TaskTools != nil && !spec.HandshakeOnly &&
+		!spec.ssh.active() && clientImage != "" && spec.Image == clientImage
+}
+
+// A socket can be ready before the host has finished admitting this box.
+// Reject any premature connection rather than queuing a request for later.
+type preparingTasks struct {
+	server   TaskToolServer
+	admitted atomic.Bool
+}
+
+func (s *preparingTasks) Serve(ctx context.Context, rw io.ReadWriter) error {
+	if !s.admitted.Load() {
+		return errors.New("task channel is still starting")
+	}
+	return s.server.Serve(ctx, rw)
+}
+
+// The socket may have disappeared while another helper was starting. Leave
+// the serving result for close, which also owns the final helper diagnostics.
+func (s *preparingTasks) admit(c *helperChannel) error {
+	select {
+	case <-c.helper.Exited():
+		return errors.New("task channel: helper exited during box setup")
+	case err := <-c.serving:
+		c.serving <- err
+		return errors.Join(errors.New("task channel: socket closed during box setup"), err)
+	default:
+		s.admitted.Store(true)
+		return nil
+	}
 }
 
 // LabelTaskChannel is the LabelKey value on the task channel's helper container and volume, so
@@ -158,7 +194,10 @@ func channelVolumeLabels(kind, runID, owner string) []string {
 // and serves the helper's stdio with serve until close. It returns once serve calls ready, when the
 // helper's socket listens.
 func startHelperChannel(ctx context.Context, rt runtime.Runtime, what, volume string, labels, run []string, serve func(context.Context, *runtime.Helper, func()) error) (*helperChannel, error) {
-	if !rt.Silent(append(append([]string{"volume", "create"}, labels...), volume)...) {
+	if !rt.SilentContext(ctx, append(append([]string{"volume", "create"}, labels...), volume)...) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		return nil, fmt.Errorf("%s: could not create volume %s", what, volume)
 	}
 	c := &helperChannel{what: what, rt: rt, volume: volume, stderr: &tailBuffer{max: 8 << 10}, serving: make(chan error, 1)}

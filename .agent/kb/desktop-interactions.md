@@ -2,7 +2,7 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/acp.rs, gui/src/git.rs, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs, gui/src/setup.rs, internal/cli/init_plan.go]
+sources: [gui/src/changes.rs, gui/src/diagnostics.rs, gui/src/acp/switch.rs, gui/src/git/checkout/undo.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/acp.rs, gui/src/git.rs, gui/src/git/checkout.rs, gui/src/views/checkout.rs, internal/tasks/state_periods.go, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs, gui/src/setup.rs, internal/cli/init_plan.go]
 updated: 2026-12-15
 ---
 
@@ -52,6 +52,11 @@ stages by full network run ID within the checkout. A launch agent identifies
 the box, which may also have run other tools. Keep the archive separate
 from the map and its bounded traffic series.
 
+The console PTY advertises ANSI progress. `ConsoleText` parks rows below the cursor
+during a redraw and restores them as the cursor moves down. `rows` joins the visible
+text and styles for selection. Count new rows only when output extends the screen.
+Full-screen applications still use an external terminal.
+
 Log readers freeze the displayed text while paused. Count complete lines at
 ingestion because the terminal and fork readers evict old lines. A task add
 returns a path ending in `task.md`. Reopen the card by that folder, since two
@@ -99,7 +104,11 @@ review. Activity alone cannot establish that a fork answered a change request.
 A `changed` fork carries `drift` and `drift_line`: Review again (`Fork::reviews_again`) is offered
 only for the drifts whose line names `coop fork <name> --loop`; the others show coop's line. A merge
 that exits 3 (`MERGE_CHECKOUT_CHANGED`) was refused for the person's checkout before any step, so
-Review reads it as no checks failure: the op lists the checkout's files and Merge says Merge again.
+Review shows a count of changed tracked files and offers Merge again. Local changes
+includes untracked files too. Its own diff has no fork comment targets. The Git
+writer rechecks loop status, branch, index and selection, and builds a commit from
+HEAD in a private index. A discard moves files aside before restoring them and
+reports the recovery directory if it stops partway through.
 
 The demo and live reader share `Fork::review_need` and `World::shipped_in`.
 Keep a reviewed assignment open in the parent until Merge. Only commits that
@@ -131,7 +140,9 @@ drive each entry point.
 trailers, into `Shell::commit_body`); the paged log never reads bodies. `Project::github` comes
 from origin's URL once per watcher, and a subject's trailing `(#N)` or GitHub's "Merge pull
 request #N from …" links its pull request only then. Shipped lists a commit a repository and its worktree share under the repository, and
-`repo_name` labels a worktree-only commit with the repository's name. GPUI's `line_clamp`
+`repo_name` labels a worktree-only commit with the repository's name. In a focused project
+`shipped_title` names the upstream only when contributing worktrees agree and the list of
+commits ahead of it does not reach the status command's limit. GPUI's `line_clamp`
 clamps wrapped rows, not lines after a break, so the folded body also keeps its first lines.
 Shot hook: `--land commit:<project>/<text>` opens the newest commit whose subject holds the text.
 The search above Review's list (`Shell::review_search`) filters each section in render with `holds`,
@@ -212,12 +223,17 @@ The Super agent drawer's side column lists `DRAWER_NEEDS` of the project's needs
 `needs=<n>` copies atlas-api's first need until it has n; each `wheel=<x>x<y>x<dy>` turns the wheel
 once at that point and draws a frame, so a `click=` after it hits what scrolled into view.
 
+`ClippedLabel` in `controls.rs` compares GPUI's final layout text with the full
+value on hover. This catches ellipses at either end and on a clamped last line.
+The text owns the tooltip and its enclosing row owns the click. Scope repeated
+labels with a row ID so their hover state stays separate.
+
 A commit mark on the timeline shows `Shipped::card` in its tooltip. The marks themselves take
 no pointer: `stacks` groups a row's marks whose middles are under 10 points apart, and each group
 gets one target (`commit-spot`) whose tooltip is `commit_tip` for one commit or `commits_tip`
-listing each (the self-test reads `stack_card`); a press opens the newest. Every task bar has a
-`span_lines` tooltip (state, filed and closed or started, agent; `span_card`), under the stage and
-wait segments, which keep their own. GPUI lays a tooltip out at min-content size, where text
+listing each (the self-test reads `stack_card`); a press opens the newest. The task bar's `span_lines` tooltip totals `state_periods` from
+the timed log notes made at task creation and on folder moves. A stage measures
+execution only. Older cards can have stages without any lifecycle history. GPUI lays a tooltip out at min-content size, where text
 measures as one unwrapped line, then paints it wrapped at the card's `max_w`: `wraps` shapes the
 text and gives the card its full width when it would wrap. Shot hook: `stacked=<n>`. The history reader
 in `watch_project` reads HEAD with `git rev-parse HEAD --tags --remotes --symbolic-full-name
@@ -327,9 +343,49 @@ strings. It lists the old attachments first and then reads each saved file once,
 names no file read so far holds, so it never holds more than one file's text. When any of those
 exists but cannot be read, it removes no attachment. A fork's folder is left to its checkout.
 
-The Super agent's brief (`brief.rs`) is written by `Shell::write_brief` through
-`Thread::before_next`: the thread runs it on the message's own thread before the message reaches
-the agent, so the window's thread does no file work and the brief never lags the message. It
+After a normal launch restores a project, `warm_restored_agent` waits for account data,
+resolves a possible saved preset and reads the transcript off the UI thread. Only the
+restored project gets this one attempt. Skip it in All projects. Recheck the scope, folder, queue
+and open threads before starting ACP so a drawer opened during the read wins.
+Opening Super Agent reuses the session or prepares it on demand. `BeganWriting` does the same after
+an idle shutdown. A paused queue stays paused. `State::Preparing` accepts one submission.
+`send_as` and `opened` use the wire lock so that submission either
+joins startup or goes straight to the waiting session. The desktop marks project sessions
+with `COOP_DESKTOP_ACP=1` so the supervisor waits for the first successful prompt write
+before warming one alternative. The drawer uses the supervisor's confirmed selectors for
+compatible switches. The main session still expires after 30 idle minutes. Open Startup
+for per-step elapsed time. See `acp-warm-pool-identity` and `acp-target-commit`.
+
+For Super Agent a queued message owns its attachment tags until the transcript records
+its delivery ID. Save the queue before startup and the receipt before writing ACP bytes.
+An uncertain write stays out of automatic retries. Each regular desktop session holds
+an exclusive file lock. After an interruption, wait for a successful container inventory
+and check queued IDs against the corresponding checkout's transcript. Explicit launches
+use separate project transcripts. A recovered queue survives a missing listing.
+
+Worker events in `changes.rs` wake the idle window. Active charts and progress use the
+animation clock. Housekeeping has a separate deadline. Keep diagnostics label-only and
+bounded, with file writes off the GPUI thread. Runtime health checks take precedence
+over the fallback TCP probe. A TCP probe requires an exact execution and configured
+loopback publication. A successful connection says nothing about application responses.
+
+Discard stores the selected bytes, a staged binary patch and a receipt under a private
+Git view root. Build the expected files against a private index before displacement.
+Install with non-replacing links relative to checked directories. Undo verifies the
+checkout, branch, HEAD, current contents and saved bytes under the index lock.
+Prune completed snapshots after seven days. Retain partial recovery folders.
+
+Super Agent and automatic review store Speed separately in each project's `picks.json` entry.
+Keep speed out of the shared defaults in `run.txt` and out of the launch arguments. Changing
+speed alone keeps the same session. `Thread::prompt` waits for
+the adapter to confirm the requested speed before sending the message. The live session's
+config options tell `speed_picker` which switches the model and account support.
+
+The focused, idle Super Agent prepares its brief in the background. The per-project
+cache serializes that work with the final refresh. Directory stamps guard conversation
+reuse and unchanged status and manifest files keep their dates. `Shell::write_brief` uses
+`Thread::before_next`. On a cold send it runs alongside startup. The prompt waits for this
+writer before reaching the agent, keeping file work off the window's thread. It
 takes the world lock twice, for the fork list and for `brief::status`, and reads the fork refs
 between them (`brief::copies`, the project's `packed-refs` once). A conversation's snapshot in
 `conversations/` is dated as its saved file and is not read again while the dates match and the
@@ -347,12 +403,12 @@ false pauses the line; only **Send next** (`resume_queue`) sends again, so a que
 restarts a stopped agent. A paused line still `waits`, so Return queues behind it. A message the
 window sends puts back the alert and the follow flags it found, and the pause reason takes the
 alert's text. Messages carry ids (`Queued::id`) so a press acts on the row it saw. A line holds
-while one of its messages is open in `queue_edit`; `deliver_queued` closes, keeping its text, an
-edit whose conversation is no longer on screen (`queue_shown`). A queued message keeps its own
+while `Line::editing` names a message in the normal composer. `Queues::draft_key` keeps the edit
+separate from the parked draft across navigation and restarts. Return saves the text and tags
+in place, Escape cancels, and either restores the draft. A queued message keeps its own
 text, tagged files and checkout; a tagged file in a task folder that moved is found again with
 `files::moved_task_file` at delivery. Lines are saved in `drafts.json` under `queued` (keyed like
-the drafts, `To::key`) and come back paused; `sweep_queues` drops a line whose conversation has not
-been listed for a minute. Review comments and question answers stay for the next press of Send.
+the drafts, `To::key`) and come back paused. Only live lines age out after a minute of confirmed absence. Review comments and question answers stay for the next press of Send.
 The selftest drives delivery with `deliver_queued` directly, because the frame timer does not run
 there.
 
@@ -380,7 +436,9 @@ use it only for a change to records, containers, focus or notes: a project chang
 it stays invisible until the next `update`. A task whose `not_before` passed is cleared in
 `Parts` itself, so its shared `TaskList` is copied once and not at every publish.
 
-Every box that starts adds a network record, and a loop runs for days. `network_loop` drops the
+Every live observation rewrites a network record. Watch the run index for new runs and
+keep the periodic fallback so each observation does not trigger a full archive read.
+Docker stats samples only the containers the desktop tracks. `network_loop` drops the
 oldest ended records past `RECORDS_KEPT` on every pass, live or not; the live, focused and opened
 ones stay. `net_box` keeps only the records still held plus the running containers, and the
 window's eased values go when no frame drew them for half a minute.
@@ -563,7 +621,18 @@ uses `image.network_ready` from `coop init --check --json`. An Apple image
 tag alone cannot attest the private store's stock build and network smoke.
 
 ## Changelog
+- 2026-12-15 — documented event-driven updates, startup timing, service readiness, recovery and local diagnostics.
+- 2026-12-15 — prepare the restored project's Super Agent once in the background.
+- 2026-12-15 — Focused projects can start an approved rebuild from fresh
+  status. The CLI rechecks the staged build. The terminal opens only on request.
+- 2026-12-15 — Selected checkout changes and task timeline state durations.
+- 2026-12-15 — moved Super Agent preparation to drawer open, kept unsent prompts out of retries,
+  and limited background network history reads and Docker sampling during startup.
+- 2026-12-15 — documented the focused Shipped heading and full composer for queued edits.
+- 2026-12-15 — documented per-project speed selection and the session acknowledgement.
 
+- 2026-12-15 — shortened labels share a full-text hover target across the desktop.
+- 2026-12-15 — the console handles cursor motion and erase sequences for in-place progress.
 - 2026-12-15 — timeline: one target per stack of close commit marks, tooltips on every bar, wrapped tooltip text.
 - 2026-12-15 — the history reader counts task commits newest first, keeps counts by sha, and shares patch ids.
 - 2026-12-15 — Shipped rows keep their counts inside the list column; the header's short sha copies the full one.

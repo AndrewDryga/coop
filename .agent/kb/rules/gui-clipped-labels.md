@@ -1,0 +1,24 @@
+---
+name: gui-clipped-labels
+description: show the full text on hover when a desktop label is shortened
+scope: architecture
+sources: [gui/src/controls.rs, gui/src/ui.rs, gui/src/views/review.rs, gui/src/views/tasks.rs]
+check: none
+updated: 2026-12-15
+---
+
+# Reveal shortened labels on hover
+
+When a desktop label loses text, hovering that label must show its full value.
+Use the shared `ClippedLabel` methods for ellipses, paths and line limits. Pass
+both the display value and the full value for deliberate abbreviations such as
+short commit IDs. Keep redactions in both values.
+
+Let labels that fit keep their usual hover behavior. Keep row actions clickable
+and give repeated rows distinct IDs. A tooltip that already includes the full
+value and an action hint can serve both purposes.
+
+## Changelog
+
+- 2026-12-15 — The project name in Shipped was unreadable when clipped. Swept
+  the desktop for truncation and line limits and moved them into shared controls.

@@ -18,7 +18,7 @@ fn limit_row(l: &Limit) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(div().flex_1().min_w_0().truncate().text_color(theme::body()).child(l.label.clone()))
+                .child(div().flex_1().min_w_0().text_color(theme::body()).clipped(l.label.clone()))
                 .child(
                     num(match used {
                         Some(u) => format!("{u:.0}% used"),
@@ -78,9 +78,10 @@ fn plan_name(provider: &str, plan: &str) -> String {
 
 /// One account: who it is and its plan, then its limits, then when they were read and what its
 /// requests would cost.
-fn account(provider: &str, a: &Account, ix: usize, cx: &mut Context<Shell>) -> Div {
+fn account(provider: &str, a: &Account, ix: usize, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     let command = a.command.clone();
     panel()
+        .id(SharedString::from(format!("account-{provider}-{ix}")))
         .w(px(372.))
         .flex_none()
         .flex()
@@ -96,7 +97,7 @@ fn account(provider: &str, a: &Account, ix: usize, cx: &mut Context<Shell>) -> D
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(div().min_w_0().truncate().font_family(MONO).text_size(px(13.)).text_color(theme::text()).child(format!(
+                        .child(div().min_w_0().font_family(MONO).text_size(px(13.)).text_color(theme::text()).clipped(format!(
                             "{}@{}",
                             provider.to_lowercase(),
                             a.name
@@ -118,7 +119,7 @@ fn account(provider: &str, a: &Account, ix: usize, cx: &mut Context<Shell>) -> D
                 .flex()
                 .flex_col()
                 .gap(px(14.))
-                .children(a.limits.iter().map(limit_row))
+                .children(a.limits.iter().enumerate().map(|(i, l)| limit_row(l).id(("limit", i))))
                 .when(!a.facts.is_empty(), |d| {
                     d.child(div().flex().flex_col().gap(px(4.)).children(a.facts.iter().map(|(k, v)| {
                         div()
@@ -146,7 +147,7 @@ fn account(provider: &str, a: &Account, ix: usize, cx: &mut Context<Shell>) -> D
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(theme::muted()).child(a.status.clone()))
+                .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(theme::muted()).clipped(a.status.clone()))
                 .when_some(a.estimate.clone(), |d, e| {
                     d.child(num(fmt_money(&e).trim_end_matches("/30d").to_string()).text_size(px(12.5)).text_color(theme::body()))
                 })

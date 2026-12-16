@@ -171,8 +171,8 @@ Subscription and OAuth accounts use the same broker as API keys, in loops, peers
 sessions and remote sessions. You can switch between API-key and subscription accounts across
 runs, and neither account's credentials enter the box.
 
-The broker needs a private Docker network namespace. A run that reaches a provider therefore
-can't use host networking, join another container's network or use Apple's `container` runtime.
+On Apple Container, the broker runs on your Mac. On Docker, it uses a private network namespace.
+A provider session can't use host networking or join another container's network.
 co:op also refuses custom provider base URLs and credential types it doesn't support. See
 [provider networking](networking.md#provider-credentials-stay-outside-the-box).
 

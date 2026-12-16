@@ -973,8 +973,6 @@ func filteredPublish(cfg *config.Config, spec RunSpec, free func(int) bool) (opt
 			options = append(options, "-p", fmt.Sprintf("127.0.0.1:%d:%d", s.bound(), port))
 		}
 	}
-	// A filtered box is the same box to the person opening the link, so it reads the same.
-	announceServePlan(plan)
 	return options, plan, env
 }
 

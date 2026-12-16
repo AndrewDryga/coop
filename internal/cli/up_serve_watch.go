@@ -98,6 +98,7 @@ func (a *app) upServeWatch(repo string, p *project.Project, argv []string, open 
 		watched = append(watched, ui.SafeInline(glob))
 	}
 	ui.Note("Watching %s", strings.Join(watched, ", "))
+	ui.Note("")
 	return w.run()
 }
 
@@ -108,6 +109,7 @@ func (w *serveWatch) run() (int, error) {
 	restartFor := func(change serveChange) {
 		ui.Note("")
 		ui.Note("%s; restarting the dev server.", change.what)
+		ui.Note("")
 		services = services || w.open && change.services
 		build = build || change.build
 		backoff = 0
@@ -146,10 +148,10 @@ func (w *serveWatch) run() (int, error) {
 				}
 				continue
 			}
+			ui.Note("")
 		}
 		build = false
-		ui.Note("Starting the dev server: %s", ui.SafeInline(w.p.Serve.Command))
-		ui.Note("")
+		devServerHeading(w.p.Serve.Command)
 		child, err := w.start(append([]string{"run", "--"}, w.argv...)...)
 		if err != nil {
 			return 1, err
@@ -188,6 +190,8 @@ func (w *serveWatch) run() (int, error) {
 		}
 		if ev.change.any() {
 			restartFor(ev.change)
+		} else {
+			ui.Note("")
 		}
 	}
 }

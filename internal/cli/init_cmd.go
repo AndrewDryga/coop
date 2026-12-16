@@ -533,9 +533,7 @@ func instructionsRefused(p scaffold.InstructionsProposal) error {
 
 // reportUnfilteredRuntime says up front when this machine's runtime cannot run the project's
 // filtered networking: the first coop claude would otherwise be refused (checkFilteredRuntime).
-// The committed policy stays filtered, because teammates on Docker rely on it; the person here
-// starts Docker for online agents. No runtime at all is left to the
-// install steps and coop doctor.
+// Keep the project's policy intact. Leave a missing runtime to the install steps and coop doctor.
 func (a *app) reportUnfilteredRuntime(repo string) {
 	pj, err := project.Load(repo)
 	if err != nil || pj.Box.Egress != "filtered" {
@@ -553,9 +551,9 @@ func (a *app) reportUnfilteredRuntime(repo string) {
 		return
 	}
 	ui.Note("")
-	warnBlock(runtimeTitle(rt.Name)+" can't filter network access",
-		"This project filters network access, which needs Docker.",
-		"Start or install Docker. Online agents need Docker even with open networking.")
+	warnBlock(runtimeTitle(rt.Name)+" isn't ready for filtered networking",
+		"This project filters network access.",
+		"Start Docker or run container system start on a supported Mac. Then run coop doctor.")
 }
 
 // setupFailure reports a scaffold that stopped partway. The writes it already made are real files

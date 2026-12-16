@@ -161,7 +161,7 @@ fn stat(label: &str, value: String, color: gpui::Hsla) -> Div {
         .flex()
         .flex_col()
         .justify_center()
-        .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).truncate().child(label.to_string()))
+        .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).clipped(label.to_string()))
         .child(
             div()
                 .font_family(DISPLAY)
@@ -221,7 +221,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
     let mut dest_nodes = Vec::new();
     let mut links = Vec::new();
     let now_t = now();
-    for r in drawn {
+    for (i, r) in drawn.into_iter().enumerate() {
         let d = &r.dest;
         if d.group != group {
             group = d.group;
@@ -300,11 +300,11 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                     div()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
                         .font_family(MONO)
                         .text_size(px(12.))
                         .text_color(if r.unused { theme::body() } else { theme::text() })
-                        .child(host(d)),
+                        .id(("network-host", i))
+                        .clipped(host(d)),
                 )
                 .child(right),
         );
@@ -326,7 +326,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
     if !hidden.is_empty() {
         // The hosts that did not fit, in a menu: each with what the diagram would say beside it.
         let open = shell.run_menu == Some("net-hosts");
-        let rows = hidden.iter().map(|r| {
+        let rows = hidden.iter().enumerate().map(|(i, r)| {
             let color = match r.dest.verdict {
                 _ if r.pending => theme::warning(),
                 Verdict::Allowed => theme::success(),
@@ -334,9 +334,10 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                 Verdict::Unknown => theme::muted(),
             };
             let dot = div().size(px(6.)).flex_none().rounded(px(3.));
-            let name = div().flex_1().min_w_0().truncate().font_family(MONO).text_size(px(12.)).text_color(theme::text());
+            let name = div().flex_1().min_w_0().font_family(MONO).text_size(px(12.)).text_color(theme::text());
             let said = div().flex_none().text_size(px(12.)).text_color(if r.pending { theme::warning() } else { theme::muted() });
             div()
+                .id(("hidden-host", i))
                 .h(px(28.))
                 .px(px(8.))
                 .flex()
@@ -344,7 +345,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                 .items_center()
                 .gap(px(8.))
                 .child(if r.unused { dot.border_1().border_color(color) } else { dot.bg(color) })
-                .child(name.child(host(&r.dest)))
+                .child(name.clipped(host(&r.dest)))
                 .child(said.child(note(r)))
         });
         dest_nodes.push(
@@ -401,15 +402,8 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(
-                            div()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme::text())
-                                .line_height(px(17.))
-                                .truncate()
-                                .child(s.name.clone()),
-                        )
-                        .child(div().text_size(px(12.)).line_height(px(16.)).text_color(theme::muted()).truncate().child(s.detail.clone())),
+                        .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::text()).line_height(px(17.)).clipped(s.name.clone()))
+                        .child(div().text_size(px(12.)).line_height(px(16.)).text_color(theme::muted()).clipped(s.detail.clone())),
                 )
                 .when(rate > 50.0, |d| d.child(num(fmt_rate(rate as f64)).flex_none().text_size(px(12.)).text_color(theme::body()))),
         )
@@ -510,6 +504,7 @@ fn log(shell: &Shell, w: &World, height: f32, any_live: bool, cx: &mut Context<S
             Verdict::Unknown => ("Seen", theme::muted()),
         };
         div()
+            .id(("network-event", i))
             .h(px(ROW))
             .flex_none()
             .px(px(16.))
@@ -526,16 +521,7 @@ fn log(shell: &Shell, w: &World, height: f32, any_live: bool, cx: &mut Context<S
                     .items_center()
                     .gap(px(10.))
                     .child(div().w(px(54.)).flex_none().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(word))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_family(MONO)
-                            .text_size(px(12.))
-                            .text_color(theme::text())
-                            .child(e.host.clone()),
-                    )
+                    .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(12.)).text_color(theme::text()).clipped(e.host.clone()))
                     .when_some(e.bytes, |d, b| {
                         // The size, in front of a faint graph of the traffic that led up to it.
                         d.child(
@@ -562,9 +548,9 @@ fn log(shell: &Shell, w: &World, height: f32, any_live: bool, cx: &mut Context<S
                     .text_size(px(12.))
                     .text_color(theme::muted())
                     .child(num(clock(e.at)).w(px(54.)).flex_none())
-                    .child(div().flex_none().max_w(px(150.)).truncate().child(e.source.clone()))
+                    .child(div().flex_none().max_w(px(150.)).clipped(e.source.clone()))
                     .when(!e.proto.is_empty(), |d| d.child(dot_sep()).child(div().flex_none().child(e.proto.to_uppercase())))
-                    .when(!e.note.is_empty(), |d| d.child(dot_sep()).child(div().min_w_0().truncate().child(e.note.clone()))),
+                    .when(!e.note.is_empty(), |d| d.child(dot_sep()).child(div().min_w_0().clipped(e.note.clone()))),
             )
     });
     panel()
@@ -605,10 +591,14 @@ fn log(shell: &Shell, w: &World, height: f32, any_live: bool, cx: &mut Context<S
                         .border_color(theme::rule())
                         .hover(|s| s.bg(theme::white(0.04)))
                         .on_click(cx.listener(move |this, _, _, cx| this.open_record(&project, &record, cx)))
-                        .child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(theme::body()).child(format!(
-                            "{} older connections: open the run's record",
-                            fmt_count((total - listed) as u64)
-                        )))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(12.5))
+                                .text_color(theme::body())
+                                .clipped(format!("{} older connections: open the run's record", fmt_count((total - listed) as u64))),
+                        )
                         .child(icon("right", 12., theme::muted()))
                 }))
                 .when(events.is_empty(), |d| d.child(empty_state("network", "No connections recorded", "")))
@@ -653,8 +643,8 @@ fn runs(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             } else {
                 div().size(px(6.)).rounded(px(3.)).bg(theme::white(0.22)).into_any_element()
             }))
-            .child(div().flex_1().min_w_0().truncate().text_color(theme::text()).child(r.project.clone()))
-            .child(mono(r.id.chars().take(8).collect::<String>()).text_color(theme::muted()))
+            .child(div().flex_1().min_w_0().text_color(theme::text()).clipped(r.project.clone()))
+            .child(short_id(&r.id, 8).text_color(theme::muted()))
             .child(
                 div()
                     .w(px(42.))
@@ -708,7 +698,7 @@ fn runs(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                         .border_color(theme::rule())
                         .text_size(px(12.5))
                         .text_color(theme::muted())
-                        .child(div().min_w_0().truncate().child(said))
+                        .child(div().min_w_0().clipped(said))
                 }))
                 .scrolled(&shell.scroll("net-runs")),
         )
@@ -778,12 +768,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .child(panel_head(
             "What each session reaches",
             // A waiting request, or services with no rules, is not here: the panel under the counters names it.
-            div()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.5))
-                .text_color(if attention { theme::warning() } else { theme::muted() })
-                .child(about),
+            div().min_w_0().text_size(px(12.5)).text_color(if attention { theme::warning() } else { theme::muted() }).clipped(about),
         ))
         .child(div().px(px(4.)).pb(px(8.)).child(map))
         .child(legend);
@@ -870,6 +855,7 @@ fn waiting_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
     let rows = asks.into_iter().enumerate().map(|(i, (name, pending, _))| {
         let project = name.to_string();
         div()
+            .id(("pending-project", i))
             .h(px(46.))
             .px(px(16.))
             .flex()
@@ -880,20 +866,18 @@ fn waiting_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
                 div()
                     .w(px(170.))
                     .flex_none()
-                    .truncate()
                     .text_size(px(13.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text())
-                    .child(project.clone()),
+                    .clipped(project.clone()),
             )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
                     .text_size(px(12.5))
                     .text_color(if pending.refused { theme::danger() } else { theme::muted() })
-                    .child(pending.reason.trim_end_matches('.').to_string()),
+                    .clipped(pending.reason.trim_end_matches('.').to_string()),
             )
             .child(
                 button(SharedString::from(format!("review-approval-{project}")), "Review", true)
@@ -1063,39 +1047,6 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         _ => ("Needs approval", theme::warning()),
     };
 
-    Some(review_panel(shell, w, cx, false, name, headline, (label, color), review))
-}
-
-/// `coop up`'s questions beside the Boxes page, opened by Start services: the same panel as an
-/// access request's, which starts the services once its questions are answered.
-pub fn services_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
-    let session = shell.start_review.as_ref()?;
-    let name = session.project.clone();
-    let review = session.review();
-    let (label, color) = match review.done {
-        Some(true) => ("Started", theme::success()),
-        Some(false) => ("Not started", theme::danger()),
-        None if review.question.is_some() || review.needs_terminal.is_some() => ("Needs approval", theme::warning()),
-        None if review.working == Some(crate::start::READING) => ("Reading", theme::muted()),
-        None => ("Starting", theme::muted()),
-    };
-    let headline = format!("Start {name}'s services");
-    Some(review_panel(shell, w, cx, true, name, headline, (label, color), review))
-}
-
-/// The panel both draw: coop's review, then its question and answers, or what coop said after. `up`
-/// is a services start, whose buttons answer `coop up` instead of `coop approve`.
-#[allow(clippy::too_many_arguments)]
-fn review_panel(
-    shell: &Shell,
-    w: &World,
-    cx: &mut Context<Shell>,
-    up: bool,
-    name: String,
-    headline: String,
-    (label, color): (&'static str, gpui::Hsla),
-    review: crate::approve::Review,
-) -> Div {
     let body = div()
         .id("approval-body")
         .flex_1()
@@ -1127,7 +1078,7 @@ fn review_panel(
                     panel().mt(px(8.)).p(px(6.)).bg(theme::bg()).flex().flex_col().gap(px(2.)).children(part.rows.iter().map(review_row)),
                 )
         }))
-        .scrolled(&shell.scroll(if up { "services-body" } else { "approval-body" }));
+        .scrolled(&shell.scroll("approval-body"));
 
     let foot =
         div().flex_none().min_h(px(60.)).px(px(20.)).py(px(14.)).flex().flex_col().gap(px(12.)).border_t_1().border_color(theme::rule());
@@ -1176,15 +1127,8 @@ fn review_panel(
                     button("approval-console", "Answer in the console", true)
                         .h(px(32.))
                         .px(px(16.))
-                        .tooltip(tip(if up {
-                            "Runs coop up in the console below, where it asks its questions."
-                        } else {
-                            "Runs coop approve in the console below, where it asks its questions."
-                        }))
-                        .on_click(cx.listener(move |this, _, _, cx| match up {
-                            true => this.services_in_console(&project, cx),
-                            false => this.approve_in_console(&project, cx),
-                        })),
+                        .tooltip(tip("Runs coop approve in the console below, where it asks its questions."))
+                        .on_click(cx.listener(move |this, _, _, cx| this.approve_in_console(&project, cx))),
                 ),
             )
         }
@@ -1202,23 +1146,16 @@ fn review_panel(
                         button("approval-no", if first { "Decline" } else { "No" }, false)
                             .h(px(32.))
                             .px(px(16.))
-                            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| this.answer_review_click(up, e, false, cx))),
+                            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| this.answer_review_click(e, false, cx))),
                     )
                     .child(
                         button("approval-yes", if first { review.yes } else { "Yes" }, true)
                             .h(px(32.))
                             .px(px(16.))
-                            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| this.answer_review_click(up, e, true, cx))),
+                            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| this.answer_review_click(e, true, cx))),
                     ),
             )
         }
-        // A start says each thing it did, its URLs too; an approval, the last line.
-        (None, Some(true)) if up => foot
-            .child(div().flex().items_center().gap(px(8.)).child(icon("check", 15., theme::success())).child(said(
-                review.after.first().cloned().unwrap_or_else(|| "Services started".into()),
-                theme::success(),
-            )))
-            .children(review.after.iter().skip(1).map(|l| said(l.clone(), theme::body()))),
         (None, Some(true)) => foot.child(div().flex().items_center().gap(px(8.)).child(icon("check", 15., theme::success())).child(said(
             review.after.last().map(|l| l.trim_start_matches('✓').trim().to_string()).unwrap_or_else(|| "Approved".into()),
             theme::success(),
@@ -1228,7 +1165,7 @@ fn review_panel(
         (None, Some(false)) => foot
             .child(
                 div()
-                    .id(SharedString::from(format!("{}-refused-{name}-{headline}", if up { "services" } else { "approval" })))
+                    .id(SharedString::from(format!("approval-refused-{name}-{headline}")))
                     .max_h(px(6. * 19. + 5. * 12.))
                     .overflow_y_scroll()
                     .flex()
@@ -1263,8 +1200,8 @@ fn review_panel(
                             .rounded(px(8.))
                             .text_color(theme::muted())
                             .hover(|s| s.text_color(theme::body()))
-                            .on_click(cx.listener(move |this, _, _, cx| this.copy(if up { "coop up" } else { "coop approve" }, cx)))
-                            .child(div().font_family(MONO).text_size(px(12.5)).child(if up { "coop up" } else { "coop approve" }))
+                            .on_click(cx.listener(move |this, _, _, cx| this.copy("coop approve", cx)))
+                            .child(div().font_family(MONO).text_size(px(12.5)).child("coop approve"))
                             .child(icon("copy", 13., theme::muted())),
                     )
                     .child(div().flex_1())
@@ -1272,10 +1209,7 @@ fn review_panel(
                         button("approval-again", "Review again", false)
                             .h(px(32.))
                             .px(px(16.))
-                            .on_click(cx.listener(move |this, _, _, cx| match up {
-                                true => this.review_services(cx),
-                                false => this.review_approval(cx),
-                            })),
+                            .on_click(cx.listener(|this, _, _, cx| this.review_approval(cx))),
                     ),
             ),
         (None, None) => foot
@@ -1290,59 +1224,57 @@ fn review_panel(
             .children(review.after.iter().map(|l| said(l.clone(), theme::body()))),
     };
 
-    div()
-        .w(px(PANEL_WIDTH))
-        .h_full()
-        .flex()
-        .flex_col()
-        .bg(theme::rail())
-        .border_l_1()
-        .border_color(theme::rule())
-        .occlude()
-        .child(
-            div()
-                .flex_none()
-                .px(px(20.))
-                .pt(px(18.))
-                .pb(px(16.))
-                .border_b_1()
-                .border_color(theme::rule())
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(status(label, color))
-                        .child(dot_sep())
-                        .child(div().text_size(px(12.5)).text_color(theme::muted()).child(name.clone()))
-                        // A worktree's request is its own, apart from its repository's.
-                        .when_some(main_of(w, &name).filter(|_| !up), |d, m| {
-                            let of = div().min_w_0().truncate().text_size(px(12.5)).text_color(theme::muted());
-                            d.child(dot_sep()).child(of.child(format!("worktree of {}", m.name)))
-                        })
-                        .child(div().flex_1())
-                        .child(
-                            icon_button("close-approval", "x", if up { "Close" } else { "Close approval" }).on_click(cx.listener(
-                                move |this, _, _, cx| match up {
-                                    true => this.close_services(cx),
-                                    false => this.close_approval(cx),
-                                },
-                            )),
-                        ),
-                )
-                .child(
-                    div()
-                        .mt(px(10.))
-                        .font_family(DISPLAY)
-                        .text_size(px(19.))
-                        .line_height(px(25.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::text())
-                        .child(headline),
-                ),
-        )
-        .child(body)
-        .child(foot)
+    Some(
+        div()
+            .w(px(PANEL_WIDTH))
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(theme::rail())
+            .border_l_1()
+            .border_color(theme::rule())
+            .occlude()
+            .child(
+                div()
+                    .flex_none()
+                    .px(px(20.))
+                    .pt(px(18.))
+                    .pb(px(16.))
+                    .border_b_1()
+                    .border_color(theme::rule())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(status(label, color))
+                            .child(dot_sep())
+                            .child(div().text_size(px(12.5)).text_color(theme::muted()).child(name.clone()))
+                            // A worktree's request is its own, apart from its repository's.
+                            .when_some(main_of(w, &name), |d, m| {
+                                let of = div().min_w_0().text_size(px(12.5)).text_color(theme::muted());
+                                d.child(dot_sep()).child(of.clipped(format!("worktree of {}", m.name)))
+                            })
+                            .child(div().flex_1())
+                            .child(
+                                icon_button("close-approval", "x", "Close approval")
+                                    .on_click(cx.listener(|this, _, _, cx| this.close_approval(cx))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .mt(px(10.))
+                            .font_family(DISPLAY)
+                            .text_size(px(19.))
+                            .line_height(px(25.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::text())
+                            .child(headline),
+                    ),
+            )
+            .child(body)
+            .child(foot),
+    )
 }
 
 /// Why a box was refused a host, beside the page, and the rule to add to allow it. Adding the
@@ -1612,9 +1544,14 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
     let bytes: u64 = hosts.iter().map(|r| r.bytes).sum();
     let live = run.is_some_and(|r| r.live);
     let figure = |label: &str, value: String, color: gpui::Hsla, seed: usize| {
-        let d = div().flex_1().min_w_0().px(px(18.)).flex().flex_col().justify_center().child(
-            div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).truncate().child(label.to_string()),
-        );
+        let d = div()
+            .flex_1()
+            .min_w_0()
+            .px(px(18.))
+            .flex()
+            .flex_col()
+            .justify_center()
+            .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).clipped(label.to_string()));
         if failed {
             d.child("—")
         } else if loaded {
@@ -1661,6 +1598,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
     let host_rows = hosts.iter().enumerate().take(hosts_to).skip(hosts_from).map(|(i, r)| {
         let blocked = r.dest.verdict == Verdict::Blocked;
         div()
+            .id(("record-host", i))
             .h(px(34.))
             .px(px(12.))
             .flex()
@@ -1668,16 +1606,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
             .gap(px(10.))
             .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
             .child(div().size(px(6.)).flex_none().rounded(px(3.)).bg(if blocked { theme::danger() } else { theme::success() }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_family(MONO)
-                    .text_size(px(12.))
-                    .text_color(theme::text())
-                    .child(r.dest.host.clone()),
-            )
+            .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(12.)).text_color(theme::text()).clipped(r.dest.host.clone()))
             .child(if blocked {
                 num(format!("{}× blocked", r.conns)).text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(theme::danger())
             } else {
@@ -1691,6 +1620,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
             Verdict::Unknown => ("Seen", theme::muted()),
         };
         div()
+            .id(("record-event", i))
             .h(px(34.))
             .px(px(12.))
             .flex()
@@ -1699,7 +1629,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
             .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
             .child(num(clock(e.at)).w(px(58.)).flex_none().text_size(px(12.)).text_color(theme::muted()))
             .child(div().w(px(52.)).flex_none().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(word))
-            .child(div().flex_1().min_w_0().truncate().font_family(MONO).text_size(px(12.)).text_color(theme::text()).child(e.host.clone()))
+            .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(12.)).text_color(theme::text()).clipped(e.host.clone()))
             .when_some(e.bytes, |d, b| d.child(num(fmt_bytes(b as f64)).text_size(px(12.)).text_color(theme::body())))
     });
     let head = div()
@@ -1728,14 +1658,13 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                         .gap(px(8.))
                         .child(
                             div()
-                                .truncate()
                                 .font_family(DISPLAY)
                                 .text_size(px(16.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::text())
-                                .child(project.clone()),
+                                .clipped(project.clone()),
                         )
-                        .child(mono(id.chars().take(8).collect::<String>()).text_color(theme::muted())),
+                        .child(short_id(&id, 8).text_color(theme::muted())),
                 )
                 .child(
                     div()

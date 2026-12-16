@@ -60,7 +60,9 @@ func TestAdoptSessionClaimsMovesAGonePredecessorsClaims(t *testing.T) {
 	ids := []string{"block", "keep", "release"}
 	sessionClaims(t, root, old, ids...)
 	before := map[string]TaskOwnerRecord{}
+	logs := map[string]string{}
 	for _, id := range ids {
+		logs[id] = taskLogOf(t, root, id)
 		before[id], _ = taskOwned(t, root, id)
 	}
 	stop()
@@ -87,7 +89,7 @@ func TestAdoptSessionClaimsMovesAGonePredecessorsClaims(t *testing.T) {
 		}
 		// The change of hands is on record: the board names only the new process.
 		note := fmt.Sprintf("\n- The editor session restarted, so the claim by codex moved from its old process (PID %d) to its new one (PID %d)\n", old.PID, me.PID)
-		if log := taskLogOf(t, root, id); log != note || LogHasEntry(log) {
+		if log := taskLogOf(t, root, id); log != logs[id]+note || LogHasEntry(log) {
 			t.Fatalf("%s: log.md after the adoption = %q\nwant only Coop's note %q", id, log, note)
 		}
 	}
@@ -136,7 +138,11 @@ func TestAdoptSessionClaimsKeepsAClaimWhoseNoteCannotBeWritten(t *testing.T) {
 	sessionClaims(t, root, old, "unwritable")
 	outside := filepath.Join(t.TempDir(), "log.md")
 	writeTaskFile(t, outside, "theirs\n")
-	if err := os.Symlink(outside, filepath.Join(mustTask(t, root, "unwritable").Dir, "log.md")); err != nil {
+	path := filepath.Join(mustTask(t, root, "unwritable").Dir, "log.md")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, path); err != nil {
 		t.Fatal(err)
 	}
 	stop()
@@ -262,6 +268,7 @@ func TestAdoptSessionClaimsRefusesAQueueReachedThroughALink(t *testing.T) {
 	old, stop := sleeperActor(t, "codex")
 	sessionClaims(t, inside, old, "ours")
 	sessionClaims(t, filepath.Join(elsewhere, "tasks"), old, "theirs")
+	beforeLog := taskLogOf(t, filepath.Join(elsewhere, "tasks"), "theirs")
 	if err := os.Symlink(elsewhere, filepath.Join(top, ".agent")); err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +287,7 @@ func TestAdoptSessionClaimsRefusesAQueueReachedThroughALink(t *testing.T) {
 	if now, owned := taskOwned(t, linked, "theirs"); !owned || !reflect.DeepEqual(now, before) {
 		t.Fatalf("a claim reached through a link changed: %+v, %t\nwas: %+v", now, owned, before)
 	}
-	if log := taskLogOf(t, filepath.Join(elsewhere, "tasks"), "theirs"); log != "" {
+	if log := taskLogOf(t, filepath.Join(elsewhere, "tasks"), "theirs"); log != beforeLog {
 		t.Fatalf("the adoption wrote into the linked project:\n%s", log)
 	}
 }

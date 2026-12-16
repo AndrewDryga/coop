@@ -5,8 +5,10 @@
 //! was said in this project's other conversations, and the end of the loop's output. git
 //! ignores that folder.
 
-use crate::model::{NeedKind, RunKind, Task, TaskState, World};
+use crate::model::{NeedKind, RunKind, Shared, Task, TaskState, World};
 use std::fmt::Write as _;
+use std::sync::Mutex;
+use std::time::{Instant, SystemTime};
 
 /// The folder, from the project's own.
 pub const FOLDER: &str = ".agent/tmp/app";
@@ -18,6 +20,7 @@ fn need_word(kind: NeedKind) -> &'static str {
         NeedKind::Review => "review",
         NeedKind::SignIn => "sign-in",
         NeedKind::Blocked => "blocked host",
+        NeedKind::Build => "box build",
         NeedKind::Approval => "approval",
         NeedKind::Unsigned => "unsigned commits",
         NeedKind::Files => "missing file",
@@ -268,6 +271,84 @@ fn tail(text: &str, bytes: usize) -> String {
 /// How long before a brief a conversation must have been saved for its snapshot to be trusted.
 const SETTLED: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// Serialize a project's background snapshot with its final pre-send refresh.
+/// The window saves conversations by atomic rename, which changes the parent
+/// directory stamp. A missing or coarse stamp always gets a fresh scan.
+#[derive(Default)]
+pub struct Cache {
+    ready: Mutex<Option<(String, SystemTime, SystemTime)>>,
+    pub reading_log: Mutex<()>,
+}
+
+fn changed(path: &std::path::Path) -> Option<SystemTime> {
+    path.symlink_metadata().ok()?.modified().ok()
+}
+
+impl Cache {
+    pub fn prepare(&self, shared: &Shared, project: &str, dir: &str, background: bool) -> Vec<String> {
+        let mut saved_state = if background {
+            let Ok(guard) = self.ready.try_lock() else { return Vec::new() };
+            guard
+        } else {
+            self.ready.lock().unwrap_or_else(|e| e.into_inner())
+        };
+        let start = Instant::now();
+        let world = || shared.world.lock().unwrap_or_else(|e| e.into_inner());
+        let forks: Vec<_> = {
+            let w = world();
+            let Some(p) = w.project(project).filter(|p| p.path == dir) else { return Vec::new() };
+            p.forks.iter().map(|f| (f.name.clone(), f.path.clone())).collect()
+        };
+        let copies = copies(dir, &forks);
+        let status = {
+            let w = world();
+            if !w.project(project).is_some_and(|p| p.path == dir) {
+                return Vec::new();
+            }
+            status(&w, project, &copies)
+        };
+        let hash = dir.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+        let home = std::env::var("HOME").unwrap_or_default();
+        let saved = format!("{home}/.local/state/coop-gui/threads");
+        let folder = std::path::Path::new(dir).join(FOLDER);
+        let stamp = changed(std::path::Path::new(&saved));
+        let manifest = folder.join("conversations.json");
+        let unchanged = saved_state.as_ref().is_some_and(|(path, source, output)| {
+            path == dir
+                && Some(*source) == stamp
+                && Some(*output) == changed(&manifest)
+                && source.elapsed().is_ok_and(|age| age > SETTLED)
+                && folder.join("conversations").symlink_metadata().is_ok_and(|m| m.is_dir())
+        });
+        if unchanged {
+            if crate::files::folder(dir, &folder).is_ok() {
+                replace_changed(&folder.join("status.md"), &status);
+            }
+        } else {
+            write(dir, &status, &saved, &format!("{hash:016x}-"));
+            *saved_state = stamp.zip(changed(&manifest)).map(|(src, dst)| (dir.to_string(), src, dst));
+        }
+        if !background {
+            crate::diagnostics::note(
+                dir,
+                "Project context",
+                start.elapsed().as_secs_f64(),
+                if unchanged { "Reused conversations" } else { "Updated conversations" },
+            );
+        }
+        copies.into_iter().filter(|(_, state)| *state != "current").map(|(name, _)| name).collect()
+    }
+}
+
+fn replace_changed(path: &std::path::Path, text: &str) {
+    if path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == text.len() as u64)
+        && std::fs::read(path).is_ok_and(|v| v == text.as_bytes())
+    {
+        return;
+    }
+    let _ = crate::files::replace(path, text);
+}
+
 /// Writes the state and the conversations. `saved` is where the window keeps its
 /// conversations, and `prefix` what this project's files there start with. A snapshot is dated
 /// as its conversation's file, so one whose conversation has not changed for `SETTLED` is not
@@ -275,7 +356,7 @@ const SETTLED: std::time::Duration = std::time::Duration::from_secs(2);
 pub fn write(dir: &str, status: &str, saved: &str, prefix: &str) {
     let folder = std::path::Path::new(dir).join(FOLDER);
     let Ok(talks) = crate::files::folder(dir, &folder.join("conversations")) else { return };
-    let _ = crate::files::replace(&folder.join("status.md"), status);
+    replace_changed(&folder.join("status.md"), status);
     let manifest = folder.join("conversations.json");
     let mut written = Vec::new();
     let modified = |path: &std::path::Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
@@ -314,8 +395,9 @@ pub fn write(dir: &str, status: &str, saved: &str, prefix: &str) {
                 let _ = std::fs::remove_file(talks.join(name));
             }
         }
+        written.sort();
         if let Ok(list) = serde_json::to_string(&written) {
-            let _ = crate::files::replace(&manifest, &list);
+            replace_changed(&manifest, &list);
         }
     }
 }
@@ -335,7 +417,7 @@ pub fn loop_log(dir: &str, path: Option<&str>) {
     });
     match end {
         Some(text) if !text.trim().is_empty() => {
-            let _ = crate::files::replace(&log, &text);
+            replace_changed(&log, &text);
         }
         _ => {
             let _ = std::fs::remove_file(log);
@@ -416,6 +498,10 @@ mod tests {
         let (d, s) = (dir.to_string_lossy().to_string(), saved.to_string_lossy().to_string());
         write(&d, "state", &s, "abc-");
         let md = dir.join(FOLDER).join("conversations/t1.md");
+        let status = dir.join(FOLDER).join("status.md");
+        date(&status, old);
+        write(&d, "state", &s, "abc-");
+        assert_eq!(changed(&status), Some(old));
         assert!(std::fs::read_to_string(&md).unwrap().contains("first"));
         // A snapshot whose conversation kept an old date is left as it is.
         std::fs::write(&md, "kept").unwrap();

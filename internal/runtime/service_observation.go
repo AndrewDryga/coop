@@ -21,6 +21,7 @@ type ServicePortBinding struct {
 // container environment, command, mounts and healthcheck logs.
 type ServiceContainerObservation struct {
 	ID          string
+	StartedAt   string // Docker can restart a different run under the same container ID
 	Status      string
 	Completed   bool // it exited with status 0: how a one-shot step ends, and also how a service shut down cleanly ends
 	Running     bool
@@ -32,7 +33,7 @@ type ServiceContainerObservation struct {
 }
 
 const serviceContainerFormat = `{"ID":{{json .Id}},"Labels":{{json .Config.Labels}},` +
-	`"Status":{{json .State.Status}},"ExitCode":{{json .State.ExitCode}},"Running":{{json .State.Running}},"Paused":{{json .State.Paused}},` +
+	`"Status":{{json .State.Status}},"StartedAt":{{json .State.StartedAt}},"ExitCode":{{json .State.ExitCode}},"Running":{{json .State.Running}},"Paused":{{json .State.Paused}},` +
 	`"Healthcheck":{{with index .Config "Healthcheck"}}{{with index . "Test"}}{{if eq (index . 0) "NONE"}}false{{else}}true{{end}}{{else}}false{{end}}{{else}}false{{end}},` +
 	`"Health":{{with index .State "Health"}}{{json .Status}}{{else}}""{{end}},` +
 	`"Ports":{{json .NetworkSettings.Ports}},"Networks":{{json .NetworkSettings.Networks}}}`
@@ -96,6 +97,7 @@ func (r Runtime) ObserveServiceContainer(ctx context.Context, labels map[string]
 	}
 	var wire struct {
 		ID          *string                          `json:"ID"`
+		StartedAt   string                           `json:"StartedAt"`
 		Labels      map[string]string                `json:"Labels"`
 		Status      *string                          `json:"Status"`
 		ExitCode    *int                             `json:"ExitCode"`
@@ -129,7 +131,7 @@ func (r Runtime) ObserveServiceContainer(ctx context.Context, labels map[string]
 		networks[name] = true
 	}
 	observed := ServiceContainerObservation{
-		ID: *wire.ID, Status: *wire.Status, Running: *wire.Running,
+		ID: *wire.ID, StartedAt: wire.StartedAt, Status: *wire.Status, Running: *wire.Running,
 		Completed: *wire.Status == "exited" && wire.ExitCode != nil && *wire.ExitCode == 0,
 		Paused:    *wire.Paused, Healthcheck: *wire.Healthcheck, Health: *wire.Health,
 		Ports: *wire.Ports, Networks: networks,
@@ -138,6 +140,30 @@ func (r Runtime) ObserveServiceContainer(ctx context.Context, labels map[string]
 		return ServiceContainerObservation{}, false, err
 	}
 	return observed, true, nil
+}
+
+// StopObservedService stops only the launch that was observed. Keep the
+// container, its networks and all volumes for the next start.
+func (r Runtime) StopObservedService(ctx context.Context, labels map[string]string, id, startedAt string) error {
+	if !dockerHexID(id) || r.composeDaemon == "" {
+		return errors.New("missing service instance or runtime identity")
+	}
+	current, found, err := r.ObserveServiceContainer(ctx, labels)
+	if err != nil || !found || !current.Running || current.ID != id || current.StartedAt != startedAt {
+		return err
+	}
+	if r.AppleReady() {
+		row, err := r.appleInstance(ctx, labels, id)
+		if err != nil {
+			return err
+		}
+		return contextCommand(ctx, r.Name, "stop", row.ID).Run()
+	}
+	if r.composeEndpoint == "" || startedAt == "" {
+		return errors.New("missing Docker service start identity")
+	}
+	_, err = r.serviceNetworkOutput(ctx, "stop", id)
+	return err
 }
 
 // FailedService is one Compose service container that ended a start badly: it exited with a

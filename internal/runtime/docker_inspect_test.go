@@ -77,11 +77,7 @@ func fixtureDockerAPI(file string) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/volumes/") && fixture.Mode == "shared-volume" {
-			if fixture.SharedVolume == nil || strings.TrimPrefix(r.URL.Path, "/volumes/") != fixture.SharedVolume.Name {
-				http.NotFound(w, r)
-				return
-			}
+		if name, ok := strings.CutPrefix(r.URL.Path, "/volumes/"); ok {
 			if fixture.AfterVolumeID != "" {
 				fixture.ID = fixture.AfterVolumeID
 				data, _ := json.Marshal(fixture)
@@ -90,7 +86,16 @@ func fixtureDockerAPI(file string) http.Handler {
 					return
 				}
 			}
-			_ = json.NewEncoder(w).Encode(fixture.SharedVolume)
+			switch {
+			case fixture.Mode == "volume-error":
+				http.Error(w, "unavailable", http.StatusInternalServerError)
+			case fixture.Mode == "shared-volume" && fixture.SharedVolume != nil && fixture.SharedVolume.Name == name:
+				_ = json.NewEncoder(w).Encode(fixture.SharedVolume)
+			case fixture.Volume != nil && fixture.Volume.Name == name:
+				_ = json.NewEncoder(w).Encode(fixture.Volume)
+			default:
+				http.NotFound(w, r)
+			}
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/images/") && strings.HasSuffix(r.URL.Path, "/json") {

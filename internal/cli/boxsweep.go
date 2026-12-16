@@ -41,8 +41,8 @@ func (a *app) sweepOrphanBoxes(repo string) {
 // because a dead stack can break that box's own services: one with a writable bind into the
 // repository gets them refused, and one holding a fixed host port makes them fail to start.
 //
-// So every launch waits for it, and it pays for two listings and nothing else. The first box's launch
-// retires the filesystem helpers and settles a filtered run (runBox), and the session's own sweeps take
+// Every launch waits for these two listings. runBox retires filesystem helpers and settles filtered
+// runs unless the desktop supervisor already did the latter alongside this sweep. Session sweeps take
 // dead task channels. The pass over every project's unused networks stays with the commands that have
 // time for it; a killed session's own network goes with its services.
 func (a *app) sweepBeforeFirstBox(repo string) {
@@ -122,6 +122,11 @@ func sweepStep(reap func(context.Context) (int, error)) int {
 // A launch through here also starts the daily temp sweep when it is due: the box keeps the process
 // alive long enough for it to finish.
 func (a *app) runBox(spec box.RunSpec) (int, error) {
+	release, err := a.desktopLaunch(&spec)
+	if err != nil {
+		return 1, err
+	}
+	defer release()
 	a.startTempReap()
 	ctx, cancel := context.WithTimeout(context.Background(), orphanSweepTimeout)
 	_, _ = box.RecoverFilesystemAdmissions(ctx, a.rt, spec.Repo)

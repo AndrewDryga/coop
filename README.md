@@ -238,8 +238,8 @@ task queues, install the co:op skill:
 npx skills add AndrewDryga/coop --skill coop
 ```
 
-This installs only the [skill](skills/coop/SKILL.md). The `coop` CLI and Docker are installed
-separately.
+This installs only the [skill](skills/coop/SKILL.md). Install the `coop` CLI and a
+[container runtime](https://coop.dryga.com/install.html#container-runtimes) separately.
 
 ## Limitations
 
@@ -253,7 +253,7 @@ separately.
 - A compromised agent can keep using the account it runs on, which costs you subscription limits
   or API charges. A hook it adds to its own settings runs again in later boxes for the same
   repository.
-- Filtered networking needs Docker and reaches IPv4 addresses only.
+- Filtered networking reaches IPv4 addresses only.
 - A secret file you add while a box is running can stay readable until that box restarts.
   [eBPF protection](https://coop.dryga.com/secrets.html#how-hiding-works) hides a new file at once
   when it matches the built-in list, such as `.env` or `*.pem`.

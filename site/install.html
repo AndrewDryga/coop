@@ -7,13 +7,13 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0e1014">
   <title>Install · co:op</title>
-  <meta name="description" content="Install co:op on macOS or Linux, check your Docker setup, and verify the release before you run a coding agent.">
+  <meta name="description" content="Install co:op on macOS or Linux, choose Docker or Apple Container, and verify the release before you run a coding agent.">
   <link rel="canonical" href="https://coop.dryga.com/install.html">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="co:op">
   <meta property="og:url" content="https://coop.dryga.com/install.html">
   <meta property="og:title" content="Install">
-  <meta property="og:description" content="Install co:op on macOS or Linux, check your Docker setup, and verify the release before you run a coding agent.">
+  <meta property="og:description" content="Install co:op on macOS or Linux, choose Docker or Apple Container, and verify the release before you run a coding agent.">
   <meta property="og:image" content="https://coop.dryga.com/assets/img/og-image.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -29,8 +29,8 @@
   <script src="assets/js/analytics.js?v=562e81c244" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 <meta property="article:published_time" content="2026-11-04">
-<meta property="article:modified_time" content="2026-12-02">
-<script type="application/ld+json">{"@context":"https://schema.org","@id":"https://coop.dryga.com/install.html#article","@type":"TechArticle","author":{"@type":"Organization","name":"co:op","url":"https://coop.dryga.com/"},"dateModified":"2026-12-02","datePublished":"2026-11-04","description":"Install co:op on macOS or Linux, check your Docker setup, and verify the release before you run a coding agent.","headline":"Install","inLanguage":"en","mainEntityOfPage":"https://coop.dryga.com/install.html","publisher":{"@type":"Organization","name":"co:op","url":"https://coop.dryga.com/"}}</script>
+<meta property="article:modified_time" content="2026-12-15">
+<script type="application/ld+json">{"@context":"https://schema.org","@id":"https://coop.dryga.com/install.html#article","@type":"TechArticle","author":{"@type":"Organization","name":"co:op","url":"https://coop.dryga.com/"},"dateModified":"2026-12-15","datePublished":"2026-11-04","description":"Install co:op on macOS or Linux, choose Docker or Apple Container, and verify the release before you run a coding agent.","headline":"Install","inLanguage":"en","mainEntityOfPage":"https://coop.dryga.com/install.html","publisher":{"@type":"Organization","name":"co:op","url":"https://coop.dryga.com/"}}</script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -102,7 +102,7 @@
       <div class="guide-intro">
         <p class="guide-eyebrow"><a href="docs.html">Documentation</a> / Get started</p>
         <h1>Install</h1>
-        <p class="guide-lead">Install co:op on macOS or Linux, check your Docker setup, and verify the release before you run a coding agent.</p>
+        <p class="guide-lead">Install co:op on macOS or Linux, choose Docker or Apple Container, and verify the release before you run a coding agent.</p>
       </div>
     </header>
     <div class="docs guide-body">
@@ -183,6 +183,8 @@ See <a href="networking.html#apple-container">Apple networking</a> for the suppo
 <p>Docker works on both macOS and Linux. If both engines are present, Coop prefers a running
 Docker daemon. Set <code>COOP_RUNTIME=container</code> to select Apple explicitly. Coop reads the project&#39;s
 Compose file directly on Apple Container. Run <code>coop up</code> to start the project&#39;s services.</p>
+<p>If you open the desktop app from Finder, put <code>COOP_RUNTIME=container</code> in
+<code>~/.config/coop/coop.conf</code> to choose Apple Container. Use <code>COOP_RUNTIME=docker</code> to select Docker.</p>
 <p>On a Linux host with SELinux, such as Fedora or RHEL, co:op starts its containers with SELinux
 labels turned off (<code>label=disable</code>), so a box can read your project without relabeling your files.
 Capabilities, seccomp, the box&#39;s user, mounts and filesystem protection still confine it, but
@@ -310,7 +312,7 @@ coop down      # stop its services, if any
 </code></pre></div>
 <p>Add <code>--delete-volumes</code> to <code>coop down</code> to also delete their data, such as a database.</p>
 <p>Fork folders are in <code>&lt;project&gt;-forks/</code>, in the same parent folder as the project.</p>
-<p>Remove co:op&#39;s containers, images and volumes from Docker. The volumes hold caches and any service
+<p>If you used Docker, remove co:op&#39;s containers, images and volumes. The volumes hold caches and service
 data <code>coop down</code> kept, in volumes named <code>coop-&lt;project&gt;-&lt;id&gt;_&lt;name&gt;</code>. Each <code>ls</code> shows what the next
 command removes, so check it first:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Uninstall code example" tabindex="0"><code class="language-bash">docker ps -a --filter label=coop
@@ -324,7 +326,9 @@ docker volume ls --filter name=^coop-
 docker volume rm $(docker volume ls -q --filter name=^coop-)
 </code></pre></div>
 <p>Removing an image by its tag keeps the image if another tag still uses it.</p>
-<p>Remove the binary and this machine&#39;s records: run history, network approvals and editor sessions.
+<p>If you used Apple Container, back up any files you need from <code>apple-cache</code> first.
+The next step deletes that folder along with run history, network approvals and editor sessions.</p>
+<p>Remove the binary and this machine&#39;s records.
 Use your <code>COOP_BIN_DIR</code> if you installed elsewhere, or <code>command -v coop</code> to find the binary. With
 Homebrew, run <code>brew uninstall coop</code> or <code>brew uninstall --cask coop-app</code> in place of the first line.</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Uninstall code example" tabindex="0"><code class="language-bash">rm -f ~/.local/bin/coop

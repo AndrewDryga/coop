@@ -73,6 +73,9 @@ func normalizeACPSelection(sel Selection) Selection {
 // handles their changes by restarting the box on the selected identity. The conversation survives
 // because the transcript sits on a shared, credential-independent store.
 type Control struct {
+	// The desktop already owns its pickers and must verify the actual settings,
+	// including a provider or model with only one permitted choice.
+	DesktopOptions  bool
 	cfg             *config.Config              // for expanding a selected preset's model ladder into rotation targets
 	onInitialized   func()                      // deferred work to start once the editor has its initialize answer
 	onTurnEnd       func()                      // work to start whenever the last running turn ends
@@ -179,9 +182,10 @@ type nativeOptionCache struct {
 }
 
 type targetPreference struct {
-	Model  string `json:"model,omitempty"`
-	Effort string `json:"effort,omitempty"`
-	Fast   bool   `json:"fast,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Effort    string `json:"effort,omitempty"`
+	Fast      bool   `json:"fast,omitempty"`
+	Ultrafast bool   `json:"ultrafast,omitempty"`
 }
 
 // configPreference is a provider's plain target before the editor picks anything: the launch
@@ -240,6 +244,7 @@ func New(cfg *config.Config, lead, model, effort, repo string, sel Selection, pr
 // hooks wires the controller into the acpproxy.
 func (c *Control) Hooks() *acpproxy.Hooks {
 	return &acpproxy.Hooks{
+		DesktopOptions:        c.DesktopOptions,
 		ToEditor:              c.toEditor,
 		ReplayFailure:         c.maybeRecoverAuthentication,
 		SessionReady:          c.sessionReady,
@@ -769,7 +774,13 @@ type nativeTargetResult struct {
 	restart  bool
 }
 
-func nativeTargetKey(provider, field string) string { return provider + "\x00" + field }
+func nativeTargetKey(provider, field string) string {
+	// The adapter exposes two switches for one mutually exclusive choice.
+	if field == "ultrafast" {
+		field = "fast"
+	}
+	return provider + "\x00" + field
+}
 
 // armPromptResendsLocked keeps already-admitted turns alive across an intentional child replacement.
 // Called with c.mu held.
@@ -840,6 +851,8 @@ func (c *Control) trackNativeOption(id json.RawMessage, configID, value, session
 		field = "effort"
 	case "fast", "fast-mode": // Claude's and Codex's fast mode, "on" or "off"
 		field = "fast"
+	case "ultrafast-mode":
+		field = "ultrafast"
 	}
 	if field != "" {
 		c.registerNativeTarget(string(id), field, value, session, false)
@@ -886,6 +899,14 @@ func (c *Control) commitNativeTarget(line []byte) nativeTargetResult {
 				pref.Effort = change.value
 			case "fast":
 				pref.Fast = change.value == "on"
+				if pref.Fast {
+					pref.Ultrafast = false
+				}
+			case "ultrafast":
+				pref.Ultrafast = change.value == "on"
+				if pref.Ultrafast {
+					pref.Fast = false
+				}
 			}
 			c.plainTargets[change.provider] = pref
 		}
@@ -897,7 +918,7 @@ func (c *Control) commitNativeTarget(line []byte) nativeTargetResult {
 				c.target.Model = pref.Model
 			case "effort":
 				c.target.Effort = pref.Effort
-			case "fast":
+			case "fast", "ultrafast":
 				c.target.Fast = pref.Fast
 			}
 		}
@@ -1009,7 +1030,7 @@ func (c *Control) rewriteToEditor(line []byte) []byte {
 				// and the target they would be pointed at can lag the change that produced them.
 				options = c.retargetSettings(options)
 			}
-			inner["configOptions"] = visibleConfigOptions(options)
+			inner["configOptions"] = c.editorOptions(options)
 			changed = true
 		} else if key == "result" && sid != "" {
 			// A session/new|load|resume result with no configOptions. Coop still owns the toolbar, so
@@ -1017,7 +1038,7 @@ func (c *Control) rewriteToEditor(line []byte) []byte {
 			// (rewriteConfigOptions prepends coop's selectors, plus a model select when the result carries a
 			// `models` field); without this the credential/preset switcher never appears for those agents
 			// (the original missing-toolbar failure).
-			inner["configOptions"] = visibleConfigOptions(c.rewriteConfigOptions(json.RawMessage("[]"), inner["models"], sid, false))
+			inner["configOptions"] = c.editorOptions(c.rewriteConfigOptions(json.RawMessage("[]"), inner["models"], sid, false))
 			changed = true
 		} else if rewrote := c.rewriteUpdateConfigOptions(inner["update"], sid); rewrote != nil {
 			inner["update"] = rewrote
@@ -1063,7 +1084,7 @@ func (c *Control) rewriteUpdateConfigOptions(update json.RawMessage, sid string)
 	models := u["models"]
 	delete(u, "coopReplay") // proxy-private replay metadata must not cross the editor boundary
 	delete(u, "models")
-	u["configOptions"] = visibleConfigOptions(c.rewriteConfigOptions(u["configOptions"], models, sid, replay))
+	u["configOptions"] = c.editorOptions(c.rewriteConfigOptions(u["configOptions"], models, sid, replay))
 	nb, err := json.Marshal(u)
 	if err != nil {
 		return nil
@@ -1241,7 +1262,7 @@ func (c *Control) configOptionUpdate(session string) []byte {
 			"sessionId": session,
 			"update": map[string]any{
 				"sessionUpdate": "config_option_update",
-				"configOptions": visibleConfigOptions(c.refreshSetup(session)),
+				"configOptions": c.editorOptions(c.refreshSetup(session)),
 			},
 		},
 	}
@@ -2634,16 +2655,12 @@ func (c *Control) retargetModels(models json.RawMessage) json.RawMessage {
 // lists it: each model owns its effort levels, so one the adapter lists for another model keeps what
 // the adapter sent until that update arrives. The model option is left to rewriteConfigOptions.
 func (c *Control) retargetSettings(options json.RawMessage) json.RawMessage {
-	c.mu.Lock()
-	target := c.target
-	c.mu.Unlock()
-	a, ok := agents.Get(target.Provider)
 	var list []json.RawMessage
-	if !ok || json.Unmarshal(options, &list) != nil {
+	if json.Unmarshal(options, &list) != nil {
 		return options
 	}
 	changed := false
-	for _, setting := range a.ACPSessionSettings(target) {
+	for _, setting := range c.sessionSettings() {
 		if setting.Method != agents.ACPSetConfigOption || setting.ConfigID == "model" {
 			continue
 		}
@@ -2714,18 +2731,8 @@ func withField(obj json.RawMessage, key, value string) json.RawMessage {
 // sessionReady returns the provider-owned ordered settings for the complete active target. They are
 // re-applied after every new/load/recreate because adapters reset session state at those boundaries.
 func (c *Control) sessionReady(sid string) [][]byte {
-	c.mu.Lock()
-	target := c.target
-	c.mu.Unlock()
-	if target.Provider == "" {
-		return nil
-	}
-	a, ok := agents.Get(target.Provider)
-	if !ok {
-		return nil
-	}
 	var msgs [][]byte
-	for _, setting := range a.ACPSessionSettings(target) {
+	for _, setting := range c.sessionSettings() {
 		switch setting.Method {
 		case agents.ACPSetConfigOption:
 			msgs = append(msgs, c.setConfig(sid, setting.ConfigID, setting.Value))
@@ -2734,6 +2741,18 @@ func (c *Control) sessionReady(sid string) [][]byte {
 		}
 	}
 	return msgs
+}
+
+func (c *Control) sessionSettings() []agents.ACPSessionSetting {
+	c.mu.Lock()
+	target := c.target
+	target.ACPUltrafast = c.sel.Preset == "" && c.plainTargets[target.Provider].Ultrafast
+	c.mu.Unlock()
+	a, ok := agents.Get(target.Provider)
+	if !ok {
+		return nil
+	}
+	return a.ACPSessionSettings(target)
 }
 
 // autoReply is coop's yolo mechanism: it approves every session/request_permission by selecting the
@@ -3106,7 +3125,7 @@ func (c *Control) switchSetting(line []byte) []byte {
 	// The rebuilt toolbar shows the model coop keeps; retargetSettings does the same for effort.
 	result := map[string]json.RawMessage{}
 	if options := c.retargetSettings(c.refreshSetup(h.Params.SessionID)); len(options) > 0 {
-		result["configOptions"] = visibleConfigOptions(options)
+		result["configOptions"] = c.editorOptions(options)
 	}
 	encoded, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": h.ID, "result": result})
 	return append(encoded, '\n')
@@ -3179,7 +3198,7 @@ func rpcErrorResponse(id json.RawMessage, code int, message string) []byte {
 // refreshed option set (fresh coop dropdowns, natives per the current selection), re-cached so
 // the next refresh starts from what the editor now shows.
 func (c *Control) ackOptions(id json.RawMessage, sid string) []byte {
-	refreshed := visibleConfigOptions(c.refreshSetup(sid))
+	refreshed := c.editorOptions(c.refreshSetup(sid))
 	result := map[string]json.RawMessage{}
 	if len(refreshed) > 0 {
 		result["configOptions"] = refreshed
@@ -3228,7 +3247,7 @@ func (c *Control) translatedModelResponse(line []byte, target nativeTargetResult
 	if target.success {
 		result := map[string]json.RawMessage{}
 		if refreshed := c.refreshModelAck(target.change.session, target.accepted); len(refreshed) > 0 {
-			result["configOptions"] = visibleConfigOptions(refreshed)
+			result["configOptions"] = c.editorOptions(refreshed)
 		}
 		encoded, _ := json.Marshal(result)
 		response["result"] = encoded

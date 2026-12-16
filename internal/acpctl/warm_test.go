@@ -25,10 +25,13 @@ func TestWarmPool(t *testing.T) {
 	}
 
 	p := NewWarmPool(true, mk)
+	if p.HasCandidate("codex") {
+		t.Fatal("cold start has no warm candidate")
+	}
 	// refill warms once; a second refill while one is held is a no-op (not a double-spawn).
 	p.Refill("codex")
 	p.Refill("codex")
-	if spawns["codex"] != 1 {
+	if spawns["codex"] != 1 || !p.HasCandidate("codex") {
 		t.Errorf("refill should spawn exactly once while a box is held, got %d", spawns["codex"])
 	}
 	// checkout hands the box to the caller and empties the slot.
@@ -39,7 +42,7 @@ func TestWarmPool(t *testing.T) {
 	if c := p.Checkout("codex", "default", "img", ""); c == nil {
 		t.Error("checkout should return the warmed box")
 	}
-	if c := p.Checkout("codex", "", "img", ""); c != nil {
+	if c := p.Checkout("codex", "", "img", ""); c != nil || p.HasCandidate("codex") {
 		t.Error("checkout should empty the slot")
 	}
 	// After checkout, refill re-populates.
@@ -655,4 +658,24 @@ func TestWarmPoolStopsEveryBoxOnceWhenParkedBoxesExitMidTeardown(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestFocusSpareDropsAnOvertakenFill(t *testing.T) {
+	started, finish, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var stopped atomic.Int32
+	pool := NewWarmPool(true, func(provider string) (*acpproxy.Child, error) {
+		close(started)
+		<-finish
+		return &acpproxy.Child{Provider: provider, Stop: func() { stopped.Add(1) }}, nil
+	})
+	go func() { defer close(done); pool.FocusSpare("codex") }()
+	<-started
+	pool.FocusSpare("")
+	close(finish)
+	<-done
+	pool.Refill("codex")
+	if stopped.Load() != 1 || pool.HasCandidate("codex") {
+		t.Fatal("disabled spare was resurrected")
+	}
+	pool.Reap()
 }

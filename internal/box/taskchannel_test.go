@@ -2,6 +2,7 @@ package box
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,9 +17,39 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/taskchannel"
 )
+
+func TestPreparingTaskChannelRequiresStockACPAndDefersDispatch(t *testing.T) {
+	spec := RunSpec{ActivityKind: forkspace.ExecutionACP, Image: "client", TaskTools: echoServer{}}
+	if !canPrepareTaskChannel(spec, "client") || canPrepareTaskChannel(spec, "another") {
+		t.Fatal("only a qualified client image may start the task socket early")
+	}
+	spec.ActivityKind = forkspace.ExecutionForkACP
+	if canPrepareTaskChannel(spec, "client") {
+		t.Fatal("fork must retain its normal registration order")
+	}
+	tools := &preparingTasks{server: spec.TaskTools}
+	if err := tools.Serve(t.Context(), nil); err == nil {
+		t.Fatal("task connection accepted before admission")
+	}
+	channel := &helperChannel{helper: &runtime.Helper{}, serving: make(chan error, 1)}
+	channel.serving <- io.ErrUnexpectedEOF
+	if err := tools.admit(channel); !errors.Is(err, io.ErrUnexpectedEOF) || tools.admitted.Load() {
+		t.Fatal("dead socket accepted during setup")
+	}
+	if len(channel.serving) != 1 || <-channel.serving != io.ErrUnexpectedEOF {
+		t.Fatal("lost the serving error before cleanup")
+	}
+	if err := tools.admit(channel); err != nil {
+		t.Fatal(err)
+	}
+	if err := tools.Serve(t.Context(), new(bytes.Buffer)); err != nil {
+		t.Fatalf("admitted task connection: %v", err)
+	}
+}
 
 // echoServer stands in for taskmcp's server (box cannot import it: tasks imports box): it answers
 // each line with {"echo":<line>} until the client hangs up, which is all the channel's lifecycle

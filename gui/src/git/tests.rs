@@ -812,3 +812,101 @@ fn only_data_settings_reach_the_view() {
     assert_eq!(entry("remote.Up \"x\".url", Some("a\\b\"c")).unwrap(), "[remote \"Up \\\"x\\\"\"]\n\turl = \"a\\\\b\\\"c\"\n");
     assert_eq!(entry("core.bare", None).unwrap(), "[core]\n\tbare\n");
 }
+
+#[test]
+fn discard_cannot_remove_an_unselected_staged_child() {
+    let s = Scratch::new("checkout-replaced");
+    let repo = s.dir.join("work");
+    std::fs::create_dir(&repo).unwrap();
+    let dir = repo.to_str().unwrap();
+    s.ok(&repo, &["init", "-q"]);
+    std::fs::write(repo.join("a"), "base\n").unwrap();
+    s.ok(&repo, &["add", "a"]);
+    s.ok(&repo, &["-c", "user.name=Pat", "-c", "user.email=pat@example.invalid", "commit", "-m", "base"]);
+    s.ok(&repo, &["rm", "a"]);
+    std::fs::create_dir(repo.join("a")).unwrap();
+    std::fs::write(repo.join("a/b"), "only in index\n").unwrap();
+    s.ok(&repo, &["add", "a/b"]);
+    std::fs::remove_dir_all(repo.join("a")).unwrap();
+    let data = checkout::inspect(dir).unwrap();
+    let i = data.files.iter().position(|f| f.path == "a").unwrap();
+    assert!(checkout::apply_selection(dir, &data, &[i], None).is_err());
+    assert_eq!(s.ok(&repo, &["show", ":a/b"]), "only in index");
+    assert!(!repo.join("a").exists());
+}
+
+#[test]
+fn local_changes_are_literal_selected_and_checked_again_before_writing() {
+    let s = Scratch::new("local-changes");
+    let repo = s.dir.join("work");
+    std::fs::create_dir(&repo).unwrap();
+    let dir = repo.to_str().unwrap();
+    s.ok(&repo, &["init", "-q"]);
+    s.ok(&repo, &["config", "user.name", "Pat"]);
+    s.ok(&repo, &["config", "user.email", "pat@example.invalid"]);
+    for path in ["keep", "edit", "delete", "trash"] {
+        std::fs::write(repo.join(path), "base\n").unwrap();
+    }
+    s.ok(&repo, &["add", "."]);
+    s.ok(&repo, &["commit", "-m", "base"]);
+    std::fs::write(repo.join("keep"), "unrelated\n").unwrap();
+    std::fs::write(repo.join("edit"), "stage\n").unwrap();
+    s.ok(&repo, &["add", "keep", "edit"]);
+    s.ok(&repo, &["rm", "delete"]);
+    std::fs::write(repo.join("edit"), "working\n").unwrap();
+    std::fs::write(repo.join(":(glob)*"), "literal\n").unwrap();
+    std::fs::write(repo.join("trash"), "temporary\n").unwrap();
+    let index = |data: &checkout::Snapshot, name: &str| data.files.iter().position(|f| f.path == name).unwrap();
+    let data = checkout::inspect(dir).unwrap();
+    let edit = index(&data, "edit");
+    let patch = checkout::preview(dir, &data.files[edit]).unwrap();
+    assert!(patch.contains("+stage") && patch.contains("+working"));
+    checkout::apply_selection(dir, &data, &[edit, index(&data, "delete")], Some("chosen")).unwrap();
+    assert_eq!(s.ok(&repo, &["show", "HEAD:edit"]), "working");
+    assert_eq!(s.ok(&repo, &["show", "HEAD:keep"]), "base");
+    assert_eq!(s.ok(&repo, &["show", ":keep"]), "unrelated");
+    assert_eq!(s.ok(&repo, &["diff", "--name-only", "HEAD^", "HEAD"]), "delete\nedit");
+    let data = checkout::inspect(dir).unwrap();
+    let trash = index(&data, "trash");
+    let selection = [trash, index(&data, ":(glob)*")];
+    std::fs::write(repo.join("trash"), "later\n").unwrap();
+    assert!(checkout::apply_selection(dir, &data, &selection, None).is_err());
+    assert_eq!(std::fs::read_to_string(repo.join("trash")).unwrap(), "later\n");
+    assert!(repo.join(":(glob)*").exists());
+    let fresh = checkout::inspect(dir).unwrap();
+    checkout::apply_selection(dir, &fresh, &selection, None).unwrap();
+    assert_eq!(std::fs::read_to_string(repo.join("trash")).unwrap(), "base\n");
+    assert!(!repo.join(":(glob)*").exists());
+    assert_eq!(s.ok(&repo, &["diff", "--cached", "--name-only"]), "keep");
+    let saved = checkout::undo::latest(dir).unwrap();
+    std::fs::write(repo.join("trash"), "new work").unwrap();
+    assert!(checkout::undo::restore_selection(dir, &saved).is_err());
+    assert_eq!(std::fs::read_to_string(repo.join("trash")).unwrap(), "new work");
+    std::fs::write(repo.join("trash"), "base\n").unwrap();
+    checkout::undo::restore_selection(dir, &saved).unwrap();
+    assert_eq!(std::fs::read_to_string(repo.join(":(glob)*")).unwrap(), "literal\n");
+    // The fresh review included the later edit, after the stale review was refused.
+    assert_eq!(std::fs::read_to_string(repo.join("trash")).unwrap(), "later\n");
+    assert!(checkout::undo::restore_selection(dir, &saved).is_err());
+    std::fs::write(repo.join("trash"), "stage\n").unwrap();
+    s.ok(&repo, &["add", "trash"]);
+    std::fs::write(repo.join("trash"), "working\n").unwrap();
+    let fresh = checkout::inspect(dir).unwrap();
+    checkout::apply_selection(dir, &fresh, &[index(&fresh, "trash")], None).unwrap();
+    checkout::undo::restore_selection(dir, &checkout::undo::latest(dir).unwrap()).unwrap();
+    assert_eq!(s.ok(&repo, &["show", ":trash"]), "stage");
+    assert_eq!(s.ok(&repo, &["show", ":keep"]), "unrelated");
+    assert_eq!(std::fs::read_to_string(repo.join("trash")).unwrap(), "working\n");
+    std::fs::create_dir(repo.join("nested")).unwrap();
+    std::fs::write(repo.join("nested/file"), "before\n").unwrap();
+    s.ok(&repo, &["add", "nested/file"]);
+    s.ok(&repo, &["commit", "-m", "nested", "--", "nested/file"]);
+    s.ok(&repo, &["rm", "nested/file"]);
+    let data = checkout::inspect(dir).unwrap();
+    checkout::apply_selection(dir, &data, &[index(&data, "nested/file")], None).unwrap();
+    assert_eq!(std::fs::read_to_string(repo.join("nested/file")).unwrap(), "before\n");
+    checkout::undo::restore_selection(dir, &checkout::undo::latest(dir).unwrap()).unwrap();
+    assert!(!repo.join("nested/file").exists());
+    let restored = checkout::inspect(dir).unwrap();
+    assert_eq!(restored.files[index(&restored, "nested/file")].status, "D ");
+}

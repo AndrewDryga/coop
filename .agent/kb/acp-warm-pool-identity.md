@@ -2,13 +2,28 @@
 name: acp-warm-pool-identity
 description: coop acp parks one box per signed-in provider the session is not using, replaces a parked box that exits, and lends one to a switch only on an identical identity — plain target at the default model/effort, same account, box image and network policy; prove a hit from the trace, never from timing
 subsystem: acp
-sources: [internal/acpctl/warm.go, internal/box/apple.go, internal/box/filtered_launch.go, internal/cli/acp_refresh.go, internal/cli/fork_cmd.go, internal/acpctl/resume.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/runtime/runtime.go, internal/box/derived_image.go, tools/lifecyclebench/acp.go, internal/box/image.go, internal/acpctl/network.go, internal/cli/acp_box_wait.go, internal/acpproxy/scripted_e2e_test.go]
-updated: 2026-12-14
+sources: [internal/cli/desktop_budget.go, internal/cli/desktop_warm.go, internal/cli/desktop_pressure_darwin.go, internal/cli/desktop_pressure_linux.go, internal/acpctl/warm.go, internal/box/apple.go, internal/box/filtered_launch.go, internal/cli/acp_refresh.go, internal/cli/fork_cmd.go, internal/acpctl/resume.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/runtime/runtime.go, internal/box/derived_image.go, tools/lifecyclebench/acp.go, internal/box/image.go, internal/acpctl/network.go, internal/cli/acp_box_wait.go, internal/acpproxy/scripted_e2e_test.go]
+updated: 2026-12-15
 ---
-`coop acp` keeps a parked box (`acpctl.WarmPool`) for each signed-in provider the session is not
-using. After every factory spawn — the first one included, which is what fans the pool out —
+Ordinary editor sessions under `coop acp` keep a parked box (`acpctl.WarmPool`) for each signed-in provider the session is not
+using. Once warming starts, after each factory spawn
 `WarmPool.Rebalance` warms the others (the provider just left among them) and stops any spare of the
 provider now active, so the idle set stays one box per other provider.
+
+The factory checks `WarmPool.HasCandidate` before paying for checkout proofs. An empty slot
+goes directly to cold launch, with its own proofs. A hit still requires the full checkout
+validation. Warm fills check the image in the background and skip an unknown image.
+
+Super Agent (`COOP_DESKTOP_ACP=1`) starts the pool asynchronously on the first
+`Hooks.PromptWritten`. A held prompt, failed write, initialization or grace timer cannot
+start it. The user's `COOP_ACP_WARM=0` still disables the pool. Desktop sessions
+use `FocusSpare` to keep one alternative per supervisor, favoring the most recently
+used eligible provider in the last week. Check memory pressure and idle time off
+the prompt path. Drop spares after ten minutes. Host file locks bound parked boxes
+to two and speculative launches to one, leaving a launch slot for interactive work.
+Release launch leases at the runtime callback or early exit. Release a parked lease
+on checkout or stop. These leases confer no authority to share a provider across
+projects.
 
 On Apple Container each named volume is a disk. A second VM attaching it fails
 with an invalid storage device, even when the first box works. Keep shared caches
@@ -45,7 +60,7 @@ a new cold launch still performs the full layer/client proofs.
 
 A warm spawn never waits: on an account still waiting out a rate limit (`Control.Cooling`) it is refused
 and the slot stays empty, because `Reap` — editor close, SIGHUP reload — waits for every spawn in flight
-and for any eviction's stop. The pool warms the others once the editor's initialize has been ANSWERED — not
+and for any eviction's stop. For external editors the pool warms the others once initialize has been ANSWERED — not
 while the lead's own box is starting — and again after every later spawn; it is off when the image's
 id cannot be read: no box could be proved current, so none would be lent. Parked boxes resolve their account like the selector's Auto
 (`ResolveNetworkTarget`) in open and filtered sessions alike. Filling used to start beside the lead, and that cost the editor ~0.23 s (~40%) on its
@@ -109,6 +124,8 @@ editor session's (`COOP_ACP_INNER`, no session run ID): a session daemon's child
 and still reports the stop.
 
 ## Changelog
+- 2026-12-15 — added desktop startup leases, pressure handling and recent-provider preference.
+- 2026-12-15 — skip checkout proofs for empty slots and defer desktop warming until prompt delivery.
 
 - 2026-12-14 — Checked Apple image identity and concurrent warm sessions on 1.7.1.
 - 2026-12-12 — the pool refills once a respawned box serves, and a fill takes a slot whose box

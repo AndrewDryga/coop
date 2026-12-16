@@ -73,10 +73,10 @@ func TestAppendPublish(t *testing.T) {
 // a warning naming the port this box binds for a skipped port, and the host link for a published one.
 func TestAnnounceServePlanNamesEachOutcome(t *testing.T) {
 	out := captureStderr(t, func() {
-		announceServePlan([]servePublication{
+		newLaunchSections(RunSpec{}).announceServePlan([]servePublication{
 			{Port: 3000, Host: 42076, Published: true},
 			{Port: 5173, Host: 56119, Bind: 41234},
-		})
+		}, project.Serve{})
 	})
 	for _, want := range []string{"Available on this host", "http://localhost:42076 → box port 3000", "Could not publish box port 5173", "Host port 41234 is already in use."} {
 		if !strings.Contains(out, want) {
@@ -85,6 +85,33 @@ func TestAnnounceServePlanNamesEachOutcome(t *testing.T) {
 	}
 	if strings.Contains(out, "5173 → ") || strings.Contains(out, "42076 is already") {
 		t.Errorf("announcement mixed up the two ports:\n%s", out)
+	}
+	if !strings.Contains(out, "start the box again.\n\nAvailable on this host\n") {
+		t.Errorf("warning runs into the published links: %q", out)
+	}
+}
+
+func TestDevServerLaunchSeparatesSetupLinksAndAppOutput(t *testing.T) {
+	pinLaunchClock(t)
+	serve := project.Serve{
+		Ports: []int{3000, 8083},
+		Named: []project.ServePort{{Port: 3000, Name: "web"}, {Port: 8083, Name: "mqtt", Scheme: "ws"}},
+	}
+	out := captureStderr(t, func() {
+		s := newLaunchSections(RunSpec{ActivityLabel: "Dev server", Cmd: []string{"sh", ".agent/web-dev.sh"}})
+		s.secrets(2, 0)
+		s.announceServePlan([]servePublication{
+			{Port: 3000, Host: 51304, Published: true},
+			{Port: 8083, Host: 26917, Published: true},
+		}, serve)
+		s.starting()
+	})
+	want := "Protecting secrets\n  ✓ 2 secret paths hidden from the box\n\n" +
+		"Available on this host\n  web   http://localhost:51304 → box port 3000\n" +
+		"  mqtt  ws://localhost:26917 → box port 8083\n\n" +
+		"Starting dev server · setup took 0s\n\n"
+	if out != want {
+		t.Fatalf("dev server setup = %q, want %q", out, want)
 	}
 }
 

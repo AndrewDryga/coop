@@ -401,6 +401,7 @@ func (a *app) cmdACP(args []string) (int, error) {
 			serve = a.acpServe.Ports()
 		}
 		ctrl := acpctl.New(a.cfg, tool, ctrlModel, ctrlEffort, repo, sel, presets, serve, acpHost())
+		ctrl.DesktopOptions = os.Getenv("COOP_DESKTOP_ACP") == "1"
 		a.acpServe.reportTo(ctrl)
 		if a.acpCapture != nil {
 			ctrl.LimitNetworkTargets(scope)
@@ -511,6 +512,9 @@ func (a *app) cmdACP(args []string) (int, error) {
 		if err := validateACPAccountBindings(a.cfg, spec, a.acpAccountBindings); err != nil {
 			return 1, err
 		}
+		if !spec.ControllerJob {
+			a.inheritACPSweep(spec.SupervisorID)
+		}
 		// A filtered child owns a gateway, two volumes and a receipt. The
 		// supervisor stops it with a signal, so that signal has to arrive as a
 		// cancellation this run can clean up after — including while the scope
@@ -527,6 +531,19 @@ func (a *app) cmdACP(args []string) (int, error) {
 		spec.CapturedEgress = capture
 	}
 	acpReportLaunch(&spec)
+	if os.Getenv("COOP_DESKTOP_ACP") == "1" && spec.ActivityRole == forkspace.ExecutionRoleActive {
+		// Keep progress off the ACP wire. Warm children share stderr with the
+		// selected agent and must never overwrite its startup status.
+		spec.OnSetupStep = desktopACPStep
+		spec.OnSetupStep("box")
+		report := spec.OnRuntimeLaunch
+		spec.OnRuntimeLaunch = func() {
+			if report != nil {
+				report()
+			}
+			spec.OnSetupStep("agent")
+		}
+	}
 	code, err := a.runBox(spec)
 	return stoppedQuietly(spec.Ctx, code, err)
 }
@@ -541,6 +558,30 @@ func stoppedQuietly(ctx context.Context, code int, err error) (int, error) {
 		return code, ui.Reported(err)
 	}
 	return code, err
+}
+
+func desktopACPStep(step string) {
+	fmt.Fprintln(os.Stderr, "coop-desktop-start", step)
+}
+
+// A desktop session can start several children at once. Read the host's retained
+// runs once alongside the repo sweep, before any child can need an old port.
+// Check readiness last so a slow sweep cannot age the answer out before spawn.
+func (a *app) prepareACPBoxes(repo string) error {
+	if a.acpCapture != nil && os.Getenv("COOP_DESKTOP_ACP") == "1" && a.ensureRuntime() == nil {
+		desktopACPStep("cleanup")
+		var recovery sync.WaitGroup
+		recovery.Go(a.recoverDesktopACP)
+		a.sweepBeforeFirstBox(repo)
+		recovery.Wait()
+		desktopACPStep("image")
+		return a.ensureACPImage()
+	}
+	if err := a.ensureACPImage(); err != nil {
+		return err
+	}
+	a.sweepBeforeFirstBox(repo)
+	return nil
 }
 
 // ensureACPImage builds the box image when it is missing, so a pruned or never-built image is a
@@ -584,6 +625,11 @@ func (a *app) ensureACPImage() error {
 	if a.cfg.Egress == "" || a.cfg.Egress == "open" {
 		ui.Note("  Building it now…")
 	}
+	release, err := a.desktopBudget().build(context.Background(), false)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if err := box.BuildWith(a.rt, a.cfg, repo, false, resolveVersion(), strings.NewReader(""), os.Stderr); err != nil {
 		return ui.CommandFailed("Could not prepare the Coop box", err.Error(),
 			[2]string{"", "Fix what the build reported above, then reconnect your editor."})
@@ -597,11 +643,8 @@ func (a *app) ensureACPImage() error {
 // feel: a provider switch is a human decision, many seconds away, and the fills take about a second.
 const leadAnswerGrace = 3 * time.Second
 
-// acpFanOut decides when the warm pool first fills. Before the editor has its initialize answer,
-// warming waits. A spawn that happens in that window is the LEAD's own, and re-centring the pool on it
-// would start the very fan-out being deferred, so the gate, not the call site, decides. Every later
-// spawn is a switch, where the editor is not blocked on anything and re-centring immediately is what
-// keeps the next switch warm.
+// acpFanOut keeps the lead's own spawn from starting warm boxes. Editors open the
+// gate at initialization or after a grace period. Super Agent waits for a prompt.
 type acpFanOut struct {
 	lead    func() string                             // the provider the session runs now
 	waiting func() bool                               // the session's own box is not up yet (acpBoxWait.waitingNow)
@@ -716,10 +759,9 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 	// spawn fails on a missing image and the proxy burns its rapid-fail cap on a condition that can
 	// never succeed by retrying, leaving the editor with "agent exited 5 times" and the real cause
 	// buried in its agent log. One supervisor spawns every child, so this is the single-flight point.
-	if err := a.ensureACPImage(); err != nil {
+	if err := a.prepareACPBoxes(boxRepo); err != nil {
 		return 1, err
 	}
-	a.sweepBeforeFirstBox(boxRepo)
 
 	// Keep a box warm per OTHER signed-in provider so a provider switch swaps to a hot adapter
 	// (proxy replay only) instead of cold-booting one (measured 2026-09-19: ~0.8 s unrestricted, ~5.8 s
@@ -728,9 +770,9 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 	warm := a.cfg.ACPWarm
 	// The image a box starts from now. A warm box records it and is reused only while it still is — a
 	// `coop build` mid-session must not leave a switch on the old one.
-	currentImage := func() string {
+	currentImage := func(ctx context.Context) string {
 		if a.acpCapture != nil {
-			image, _ := box.FilteredImageIdentity(context.Background(), a.rt, a.currentACPCapture())
+			image, _ := box.FilteredImageIdentity(ctx, a.rt, a.currentACPCapture())
 			return image
 		}
 		repo, err := box.ResolveRepo(a.cfg.RepoOverride)
@@ -739,35 +781,58 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 		}
 		return a.rt.ImageID(box.ImageForRepo(repo, a.cfg.BaseImage, a.cfg.ImageOverride))
 	}
-	if warm && !a.acpBoxWait.blockedNow() && currentImage() == "" {
-		// Without the image's identity no parked box can be proved current, so none would ever be
-		// lent: keep nothing idle (Apple container, whose ids the runtime does not read, lands here).
-		warm = false
-		acpproxy.Trace("warm pool off: the box image's id cannot be read")
-	}
 	// Stopping cancels warm fills still in flight: one that has not launched launches nothing, so the
 	// pool's reap does not wait for a box nobody will use.
 	warmFills, cancelWarmFills := context.WithCancel(context.Background())
-	pool := acpctl.NewWarmPool(warm, func(provider string) (*acpproxy.Child, error) {
+	var desktop *desktopWarmer
+	if budget := a.desktopBudget(); warm && budget != nil && os.Getenv("COOP_DESKTOP_ACP") == "1" {
+		desktop = &desktopWarmer{budget: budget, changed: make(chan struct{}, 1)}
+	}
+	pool := acpctl.NewWarmPool(warm, func(provider string) (parked *acpproxy.Child, err error) {
+		if err := warmFills.Err(); err != nil {
+			return nil, err
+		}
 		if a.acpBoxWait.waitingNow() {
 			return nil, errACPBoxWaiting
 		}
-		image := currentImage()
+		if desktop != nil {
+			lease := desktop.budget.spare()
+			if lease == nil {
+				desktop.retry.Store(true)
+				return nil, nil
+			}
+			defer func() { lease.track(parked) }()
+		}
+		// Prove the image in the background. Without its identity no parked box
+		// can be lent, so skip this fill and try again on the next rebalance.
+		image := currentImage(warmFills)
+		if image == "" {
+			acpproxy.Trace("warm pool: skipping %s, cannot read the box image's id", provider)
+			return nil, nil
+		}
 		// On the account the selector's Auto would pick, so the switch it serves can match it.
 		target := ctrl.ResolveNetworkTarget(agents.Target{Provider: provider})
-		child, err := a.spawnBox(warmFills, self, inner, superID, ctrl, target, "", true, os.Stderr, forkspace.ExecutionRoleWarm)
+		launch := warmFills
+		if desktop != nil {
+			launch = context.WithValue(launch, desktopSpareSlot{}, true)
+		}
+		child, err := a.spawnBox(launch, self, inner, superID, ctrl, target, "", true, os.Stderr, forkspace.ExecutionRoleWarm)
 		if child != nil {
 			child.Image = image
 		}
 		return child, err
 	})
-	// After any spawn — Run's first one included — the pool re-centres on the provider now in use:
-	// warm the others, the one just left included, and drop a spare of the active one.
-	//
-	// The fan-out waits until the editor has been answered: containers started beside the lead's own
-	// would slow its adapter's boot, and a switch is a human decision away, many seconds later.
+	// Once open, the pool follows provider switches and drops any spare of the active one.
 	fanOut := &acpFanOut{lead: ctrl.LeadProvider, waiting: a.acpBoxWait.waitingNow, fill: func(active string) {
-		go func() { pool.Rebalance(active, ctrl.SpawnableProviders(active)) }()
+		if desktop != nil {
+			desktop.notify()
+			return
+		}
+		go func() {
+			if warmFills.Err() == nil {
+				pool.Rebalance(active, ctrl.SpawnableProviders(active))
+			}
+		}()
 	}}
 	rebalance := fanOut.rebalance
 	// The box moved onto publishes the ports a fixed file names, so they are read before it starts.
@@ -799,9 +864,22 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 		}
 		return child, err
 	})
-	// Armed only now: a warm fill reads the refresh (currentACPCapture) built just above.
-	ctrl.OnInitialized(fanOut.start)
-	defer fanOut.arm(acpProjectHasServices(boxRepo), leadAnswerGrace)()
+	// Super Agent initializes while the user types. Neither that handshake nor
+	// the editor grace timer should let spare boxes race the first message.
+	hooks := ctrl.Hooks()
+	if desktop != nil {
+		go desktop.run(warmFills, pool, ctrl, a.acpBoxWait.waitingNow)
+		hooks.PromptWritten = func() {
+			desktop.prompted.Store(time.Now().UnixNano())
+			go fanOut.start()
+			desktop.notify()
+		}
+	} else if warm && os.Getenv("COOP_DESKTOP_ACP") == "1" {
+		hooks.PromptWritten = sync.OnceFunc(func() { go fanOut.start() })
+	} else if warm {
+		ctrl.OnInitialized(fanOut.start)
+		defer fanOut.arm(acpProjectHasServices(boxRepo), leadAnswerGrace)()
+	}
 	factory := func(ctx context.Context) (*acpproxy.Child, error) {
 		t, psName, ok := ctrl.SpawnTarget()
 		if err := ctrl.ValidateNetworkTarget(t, psName); err != nil {
@@ -824,8 +902,10 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 			return child
 		}
 		child = fits(child)
-		if child == nil && acpctl.WarmSwitch(t, psName, ok, a.cfg.ModelFor(t.Provider), a.cfg.EffortFor(t.Provider)) && a.warmCheckoutProven(ctx, ctrl, t, psName) {
-			child, kind = fits(pool.Checkout(t.Provider, t.Account(), currentImage(), acpPolicy(a.currentACPCapture()))), "warm"
+		if child == nil && pool.HasCandidate(t.Provider) &&
+			acpctl.WarmSwitch(t, psName, ok, a.cfg.ModelFor(t.Provider), a.cfg.EffortFor(t.Provider)) &&
+			a.warmCheckoutProven(ctx, ctrl, t, psName) {
+			child, kind = fits(pool.Checkout(t.Provider, t.Account(), currentImage(ctx), acpPolicy(a.currentACPCapture()))), "warm"
 		}
 		if child == nil {
 			// A cold start spends real work, and one that cannot pass its proofs burns the proxy's
@@ -882,7 +962,6 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 	// The parked boxes — and a replacement still waiting — are independent of the active one, so they
 	// stop while it does; the calls after Run then wait for that same teardown to finish.
 	stopping := func() { go reapPool(); go closeRefresh(); go a.acpBoxWait.close() }
-	hooks := ctrl.Hooks()
 	hooks.HeldCommand = a.acpBoxWait.heldCommand
 	err = acpproxy.RunWith(ctx, os.Stdin, os.Stdout, factory, hooks, acpproxy.RunOpts{NoEditorHostAccess: true, RestrictedNetwork: a.acpRestrictedNetwork(), Resume: resume, Reload: reload, Bindings: bindings, Stopping: stopping, Restarter: restarter, ChildFailed: a.acpBoxWait.childFailedHook()})
 	// Run stopped the active box. Wait here for the parked boxes and a waiting replacement too: no
@@ -1262,6 +1341,25 @@ func (a *app) acpFilteredSpawnScope(lead agents.Target, presetName string) ([]ag
 	return targets, bindings, nil
 }
 
+// This only covers best-effort orphan cleanup. Every child still proves its
+// own network capture, filesystem admission and launch identity.
+const acpSweptEnv = "COOP_ACP_SWEPT_SUPERVISOR"
+
+func (a *app) inheritACPSweep(superID string) {
+	if superID != "" && os.Getenv(acpSweptEnv) == superID {
+		a.settledNetworkRuns = true
+	}
+}
+
+func (a *app) acpChildEnv(superID string, role forkspace.ExecutionRole, taskVolume string) []string {
+	env := append(cleanACPChildEnv(os.Environ()), "COOP_ACP_INNER=1", "COOP_ACP_SUPERVISOR="+superID,
+		"COOP_ACP_ACTIVITY_ROLE="+string(role), acpTaskChannelEnv+"="+taskVolume)
+	if a.settledNetworkRuns && a.acpCapture != nil && role != forkspace.ExecutionRoleProbe {
+		env = append(env, acpSweptEnv+"="+superID)
+	}
+	return env
+}
+
 func cleanACPChildEnv(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, item := range env {
@@ -1270,7 +1368,7 @@ func cleanACPChildEnv(env []string) []string {
 		// The network capture is minted per child by this supervisor. An inherited
 		// one names a snapshot this session never admitted, so it never rides in.
 		case "COOP_EGRESS", "COOP_ACP_INNER", "COOP_ACP_SUPERVISOR", acpServeBindsEnv, "COOP_ACP_TARGET", "COOP_ACP_PRESET", "COOP_ACP_CIDFILE", "COOP_ACP_RESUME_STATE", "COOP_ACP_ACTIVITY_ROLE", "COOP_ACP_MCP_ID", acpTaskChannelEnv, acpHandshakeEnv, acpLaunchedEnv, acpLaunchWaitEnv, box.SessionMCPHandoffEnv, acpAccountBindingsEnv,
-			box.SessionNetworkCaptureEnv:
+			box.SessionNetworkCaptureEnv, acpSweptEnv, desktopRecoveryFD, desktopSlotEnv:
 			continue
 		}
 		out = append(out, item)
@@ -1376,8 +1474,10 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 		activityRole = activityRoles[0]
 	}
 	taskVolume := box.NewTaskChannelVolume()
-	env := append(cleanACPChildEnv(os.Environ()), "COOP_ACP_INNER=1", "COOP_ACP_SUPERVISOR="+superID,
-		"COOP_ACP_ACTIVITY_ROLE="+string(activityRole), acpTaskChannelEnv+"="+taskVolume)
+	env := a.acpChildEnv(superID, activityRole, taskVolume)
+	if ctx.Value(desktopSpareSlot{}) == true {
+		env = append(env, desktopSlotEnv+"=1")
+	}
 	// Admission marks the resolved mode explicit; an unadmitted caller must not invent open.
 	if a.cfg.Explicit("COOP_EGRESS") {
 		env = append(env, "COOP_EGRESS="+egress.Mode(a.cfg.Egress).Word()) // the child parses the person's word

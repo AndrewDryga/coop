@@ -57,7 +57,7 @@
         <div class="guide-prerequisites">
           <h2>Before you start</h2>
           <ul>
-            <li>macOS or Linux, with Git installed and Docker running</li>
+            <li>Git on macOS or Linux, with Docker or <a href="install.html#container-runtimes">Apple Container</a> running</li>
             <li>A Claude Code or Codex account</li>
             <li>A project you can build and test, with at least one Git commit</li>
           </ul>
@@ -77,7 +77,7 @@
       <article class="docs-main" aria-label="Step-by-step instructions">
         <section class="doc-section guide-section" id="setup">
             <h2><span class="guide-step" aria-hidden="true">01</span>Install co:op and sign in</h2>
-<p>co:op runs your coding agent in a disposable container on your computer. You will use Docker and a terminal for this walkthrough. The agent edits the project you start it from, so choose a checkout where you can review its changes.</p>
+<p>co:op runs your coding agent in a disposable container on your computer. Open a terminal and start your container runtime. The agent edits the project you start it from, so choose a checkout where you can review its changes.</p>
 <p class="guide-location">Host terminal</p>
 <ul class="cmds" role="list">
               <li data-copy-kind="install"><code data-copy-source>curl -fsSL https://coop.dryga.com/<wbr>install.sh | sh</code></li>
@@ -91,7 +91,7 @@
 <details class="guide-detail"><summary>Using Codex instead?</summary><div><p>Sign in with this command, then use <code>coop codex</code> in step 5. The project, file and network checks are the same.</p><ul class="cmds" role="list">
               <li><code data-copy-source>coop login codex</code></li>
             </ul></div></details>
-<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>Check that <code>coop version</code> prints a version, Docker is running and you are signed in to your provider.</p></div>
+<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>Check that <code>coop version</code> prints a version, your container runtime is running and you are signed in to your provider.</p></div>
           </section><section class="doc-section guide-section" id="project">
             <h2><span class="guide-step" aria-hidden="true">02</span>Initialize the checkout you will use</h2>
 <p>In your terminal, change into the root of your Git project. Check for existing work, then initialize co:op there.</p>
@@ -140,7 +140,7 @@ customer-export.csv</pre></div>
 <div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>Review the network access and the isolation report, and fix any failure or setup problem they show.</p></div>
           </section><section class="doc-section guide-section" id="run">
             <h2><span class="guide-step" aria-hidden="true">05</span>Start with a task you can inspect</h2>
-<p>Launch the provider you signed in to. On the first filtered run, co:op prepares its own images and checks that Docker can enforce the network rules. It starts the agent only if those checks pass.</p>
+<p>Launch the provider you signed in to. On the first filtered run, co:op prepares its own images and checks that the runtime can enforce the network rules. It starts the agent only if those checks pass.</p>
 <p class="guide-location">Host terminal · the same project root</p>
 <ul class="cmds" role="list">
               <li><code data-copy-source>coop_review_base=$(git rev-parse HEAD)</code></li>
@@ -165,7 +165,7 @@ customer-export.csv</pre></div>
 <p>Want instructions for your agent? Choose <a href="claude-code-sandbox.html">Claude Code</a>, <a href="codex-sandbox.html">Codex CLI</a>, <a href="antigravity-cli-sandbox.html">Antigravity CLI</a> or <a href="grok-cli-sandbox.html">Grok CLI</a>.</p>
 <p><a href="coding-agent-sandboxes.html">See what Claude, Codex and Grok can read</a> with their own sandbox settings, and what changes when the whole agent runs in co:op.</p>
 <p>Keep the next task small until the project builds and tests reliably inside the container. For a queue that can continue without your supervision, use the overnight walkthrough.</p>
-<details class="guide-detail"><summary>Other runtimes and editor sessions</summary><div><p>Use Docker for the provider sessions in this guide. It supports the helper that keeps your provider credentials outside the container. Apple container can run commands with open networking and no credentials, but cannot replace Docker for this setup.</p><p>An agent connected through ACP can ask your editor to read files or run commands on your computer. The editor controls that access. Read the <a href="docs.html#editors">editor documentation</a> before using it.</p></div></details>
+<details class="guide-detail"><summary>Other runtimes and editor sessions</summary><div><p>Docker and <a href="install.html#container-runtimes">Apple Container</a> both keep your provider credentials outside the sandbox. If Docker is running, co:op prefers it. Set <code>COOP_RUNTIME=container</code> to choose Apple Container.</p><p>An agent connected through ACP can ask your editor to read files or run commands on your computer. The editor controls that access. Read the <a href="docs.html#editors">editor documentation</a> before using it.</p></div></details>
           </section>
       {{pager}}
       </article>

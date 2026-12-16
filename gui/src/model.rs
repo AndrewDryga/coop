@@ -186,6 +186,7 @@ pub struct TaskMore {
     /// Each time it waited in blocked for a person, oldest first. Empty for a task last
     /// blocked before coop recorded these.
     pub blocked_periods: Vec<BlockedPeriod>,
+    pub state_periods: Vec<StatePeriod>,
     /// The pictures in its screenshots/ folder, as `coop status --json` lists them, in name order.
     pub shots: Vec<Shot>,
 }
@@ -195,6 +196,15 @@ pub struct TaskMore {
 pub struct Shot {
     pub path: String,
     pub key: Option<String>,
+}
+
+/// One recorded stay in a task folder. The final stay can still be open.
+#[derive(Clone)]
+pub struct StatePeriod {
+    pub state: TaskState,
+    pub since: SystemTime,
+    pub until: Option<SystemTime>,
+    pub filed: bool,
 }
 
 /// One of a task's `blocked_periods` in `coop status --json`.
@@ -478,6 +488,18 @@ pub struct BoxBuild {
     pub command: Vec<String>,
     /// coop refused these files: the reason says what to fix before building again.
     pub refused: bool,
+    /// True only for a missing image of already reviewed inputs.
+    pub approved: bool,
+}
+
+impl BoxBuild {
+    pub fn automatic(&self) -> bool {
+        self.approved && !self.refused && self.command == ["coop", "build", "--approved-only"]
+    }
+
+    pub fn explicit(&self) -> bool {
+        !self.approved && !self.refused && self.command == ["coop", "build", "--egress", "filtered"]
+    }
 }
 
 /// What a project file asks for that you have not approved: coop's own words, and the change.
@@ -636,6 +658,7 @@ impl Op {
     pub fn say(&self, line: impl Into<String>) {
         if let Ok(mut state) = self.state.lock() {
             state.say(line.into(), now());
+            crate::changes::wake();
         }
     }
 
@@ -643,6 +666,7 @@ impl Op {
         if let Ok(mut state) = self.state.lock() {
             state.ended = Some(now());
             state.exit = Some(exit);
+            crate::changes::wake();
         }
     }
 }
@@ -680,6 +704,7 @@ pub struct OpState {
     /// For a merge coop refused because the person's checkout has uncommitted changes
     /// (`MERGE_CHECKOUT_CHANGED`): those files, as git listed them when it ended.
     pub checkout: Vec<String>,
+    pub checkout_reviewed: bool,
 }
 
 /// The exit code of a `coop fork merge` that refused to start because the person's checkout has
@@ -853,6 +878,14 @@ impl std::ops::DerefMut for TaskList {
     }
 }
 
+#[derive(Clone)]
+pub struct ServePort {
+    pub address: String,
+    pub name: String,
+    pub port: u16,
+    pub scheme: String,
+}
+
 #[derive(Clone, Default)]
 pub struct Project {
     pub name: String,
@@ -891,8 +924,13 @@ pub struct Project {
     pub box_build: Option<BoxBuild>,
     /// The project defines services in a Compose file.
     pub compose: bool,
+    /// The CLI found a serve.command. Ports alone do not supply a launch command.
+    pub dev_server: bool,
+    pub serve_ports: Vec<ServePort>,
     /// The project starts another checkout's dev server through uses:.
     pub auto_services: bool,
+    /// Resolved local checkout paths, as reported by coop status.
+    pub auto_service_projects: Vec<String>,
     /// The checks coop runs before a fork merges, in order (`checks.list` in `coop status
     /// --json`), none run yet. Empty when none are set.
     pub checks: Vec<Check>,
@@ -970,6 +1008,7 @@ pub enum NeedKind {
     Review,
     SignIn,
     Blocked,
+    Build,
     Approval,
     Unsigned,
     /// A file a service needs does not exist on this Mac.
@@ -1181,8 +1220,23 @@ pub struct Net {
     pub lag: f64,
 }
 
+/// Container presence alone says nothing about whether a service is ready.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ServiceState {
+    #[default]
+    Running,
+    Starting,
+    Healthy,
+    Reachable,
+    Unhealthy,
+    Unreachable,
+    Stopped,
+    Unknown,
+}
+
 #[derive(Clone, Default)]
 pub struct BoxStat {
+    pub service_state: ServiceState,
     /// The executable that supplied this row, even if settings subsequently change.
     pub runtime_cli: String,
     pub stats_missing: bool,
@@ -1222,11 +1276,20 @@ pub struct BoxStat {
 }
 
 impl BoxStat {
+    pub fn is_dev_server(&self) -> bool {
+        self.role == "session" && self.label == "Dev server"
+    }
+
+    pub fn display_label(&self) -> &str {
+        if self.is_dev_server() { &self.group } else { &self.label }
+    }
+
     /// A copy without the three histories, which hold up to 720 samples each.
     pub fn without_history(&self) -> BoxStat {
         BoxStat {
             runtime_cli: self.runtime_cli.clone(),
             stats_missing: self.stats_missing,
+            service_state: self.service_state,
             ports: self.ports.clone(),
             label: self.label.clone(),
             agent: self.agent.clone(),
@@ -2286,6 +2349,7 @@ pub struct World {
     /// The container runtime does not answer. The window says so once, in place of each read
     /// that failed for it.
     pub runtime_down: bool,
+    pub boxes_loaded: bool,
     pub runtime_cli: String,
     pub projects_interrupted: bool,
     /// coop lists no project on this Mac and none was added here: a first launch.
@@ -2470,6 +2534,19 @@ impl World {
         self.runs.iter().filter(move |r| scope.has_run(&r.project, &r.id))
     }
 
+    /// Helpers and private services can carry the same run ID as the command.
+    pub fn main_container(&self, run: &Run) -> Option<&BoxStat> {
+        self.boxes.iter().find(|b| {
+            b.group == run.project
+                && b.run.as_deref() == Some(run.id.as_str())
+                && !b.internal
+                && !b.is_service()
+                && b.role != "standby"
+                && !b.container.is_empty()
+                && !b.runtime_cli.is_empty()
+        })
+    }
+
     /// Items about the whole machine, such as a sign-in, belong to no project
     /// and show only when nothing is narrowed.
     pub fn needs_in<'a>(&'a self, scope: &'a Scope) -> impl Iterator<Item = &'a Need> {
@@ -2494,6 +2571,24 @@ impl World {
             scope.has_project(&b.group)
                 && (scope.run.is_none() || b.run.is_none() || b.run == scope.run || b.run.as_ref().is_some_and(|run| runs.contains(&run)))
         })
+    }
+
+    /// On Boxes, a checkout also shows the dev servers its automatic dependencies run and their helpers.
+    pub fn service_boxes_in<'a>(&'a self, scope: &'a Scope) -> impl Iterator<Item = &'a BoxStat> {
+        let producer_runs: Vec<_> = self
+            .projects
+            .iter()
+            .filter(|p| scope.project.is_some() && scope.run.is_none() && scope.has_project(&p.name))
+            .flat_map(|p| &p.auto_service_projects)
+            .filter_map(|path| self.projects.iter().find(|owner| owner.path == *path && !scope.has_project(&owner.name)))
+            .flat_map(|owner| self.dev_server_runs(&owner.name))
+            .collect();
+        let related = self.boxes.iter().filter(move |b| b.exec.as_deref().is_some_and(|id| producer_runs.contains(&id)));
+        self.boxes_in(scope).chain(related)
+    }
+
+    pub fn dev_server_runs<'a>(&'a self, project: &'a str) -> impl Iterator<Item = &'a str> {
+        self.boxes.iter().filter(move |b| b.group == project && b.is_dev_server()).filter_map(|b| b.exec.as_deref())
     }
 
     /// Indexes of the boxes whose traffic the scope includes.
@@ -2588,6 +2683,10 @@ impl Shared {
         if let Ok(mut world) = self.world.lock() {
             f(&mut world);
             world.revision = world.revision.wrapping_add(1);
+            drop(world);
+            if self.is_active() {
+                crate::changes::wake();
+            }
         }
     }
 

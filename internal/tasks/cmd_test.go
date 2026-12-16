@@ -1215,6 +1215,7 @@ func TestNormalizeTaskStateNoteDoesNotFollowALinkedLog(t *testing.T) {
 // "completion was rejected as unowned". One with its four fields out of order kept everything and
 // could not be read: the next update of it was refused.
 func TestRejectedUnownedCompletionKeepsAProseStateRecord(t *testing.T) {
+	clockAt(t, time.Now())
 	const entry = "# Log — rogue\n\n- Tagged v1.4.0 and pushed it.\n"
 	for _, tc := range []struct {
 		name, state string
@@ -1267,7 +1268,9 @@ func TestRejectedUnownedCompletionKeepsAProseStateRecord(t *testing.T) {
 			if fields, err := ReadTaskState(current.Dir); err != nil || fields != tc.want {
 				t.Fatalf("state.md = %+v, %v\nwant %+v", fields, err, tc.want)
 			}
-			wantLog := entry + "\n- completion rejected: this task was moved to done while a loop ran, without its lease and without `coop tasks done`, so it is back in progress. An agent completes only the task it was assigned; a person closes a finished task with `coop tasks done`\n" +
+			wantLog := entry + taskLogNote(transitionNote(StateInProgress, StateDone)) +
+				taskLogNote(transitionNote(StateDone, StateInProgress)) +
+				"\n- completion rejected: this task was moved to done while a loop ran, without its lease and without `coop tasks done`, so it is back in progress. An agent completes only the task it was assigned; a person closes a finished task with `coop tasks done`\n" +
 				stateRewriteLogNote(tc.quoted...)
 			if log := readFileString(filepath.Join(current.Dir, "log.md")); log != wantLog {
 				t.Fatalf("log.md:\n%s\nwant:\n%s", log, wantLog)

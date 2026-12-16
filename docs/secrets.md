@@ -176,7 +176,7 @@ Rules and limits:
   `dig -x <ip>` prints.
 - If your SSH agent holds more than one key, set `key:` to the one to use.
 - If a server's host key changes, set `host_key:` to the new fingerprint and run `coop approve`.
-- Offline runs, remote sessions and Apple's `container` runtime get no SSH agent.
+- Offline runs and remote sessions get no SSH agent.
 
 What an approval still allows:
 

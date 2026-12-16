@@ -60,3 +60,10 @@ func singleOptionValue(options []json.RawMessage) (string, bool) {
 	}
 	return *value, true
 }
+
+func (c *Control) editorOptions(raw json.RawMessage) json.RawMessage {
+	if c.DesktopOptions {
+		return raw
+	}
+	return visibleConfigOptions(raw)
+}

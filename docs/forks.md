@@ -710,7 +710,7 @@ with `--force` if you accept it. co:op flags:
 - a task added to or changed in your task queue
 
 A secret your branch already has doesn't block a fork that edits the same file. Your checkout can't
-have uncommitted changes to tracked files when you merge: an ordinary fork's merge then exits `3`
+have uncommitted changes to tracked files when you merge: the merge of an ordinary or isolated fork then exits `3`
 and changes nothing. An untracked file stops the merge only
 when the fork adds a file at the same path.
 

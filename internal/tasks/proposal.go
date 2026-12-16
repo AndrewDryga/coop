@@ -496,6 +496,7 @@ func materializeForkProposal(record ForkProposalRecord) (ForkProposalRecord, boo
 	if record.Proposal.Kind == ForkProposalBacklog {
 		destinationState = StateBacklog
 	}
+	files["log.md"] += taskLogNote(transitionAt("new", destinationState, record.CreatedAt))
 	if err := publishProposalTask(record.CanonicalRoot, destinationState, record.ProposalID, record.Task.Ref.ID, files); err != nil {
 		if _, imported, inspectErr := exactImportedProposal(record); inspectErr != nil || !imported {
 			return record, false, errors.Join(err, inspectErr)

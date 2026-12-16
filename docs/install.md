@@ -68,6 +68,9 @@ Docker works on both macOS and Linux. If both engines are present, Coop prefers 
 Docker daemon. Set `COOP_RUNTIME=container` to select Apple explicitly. Coop reads the project's
 Compose file directly on Apple Container. Run `coop up` to start the project's services.
 
+If you open the desktop app from Finder, put `COOP_RUNTIME=container` in
+`~/.config/coop/coop.conf` to choose Apple Container. Use `COOP_RUNTIME=docker` to select Docker.
+
 On a Linux host with SELinux, such as Fedora or RHEL, co:op starts its containers with SELinux
 labels turned off (`label=disable`), so a box can read your project without relabeling your files.
 Capabilities, seccomp, the box's user, mounts and filesystem protection still confine it, but
@@ -219,7 +222,7 @@ Add `--delete-volumes` to `coop down` to also delete their data, such as a datab
 
 Fork folders are in `<project>-forks/`, in the same parent folder as the project.
 
-Remove co:op's containers, images and volumes from Docker. The volumes hold caches and any service
+If you used Docker, remove co:op's containers, images and volumes. The volumes hold caches and service
 data `coop down` kept, in volumes named `coop-<project>-<id>_<name>`. Each `ls` shows what the next
 command removes, so check it first:
 
@@ -237,7 +240,10 @@ docker volume rm $(docker volume ls -q --filter name=^coop-)
 
 Removing an image by its tag keeps the image if another tag still uses it.
 
-Remove the binary and this machine's records: run history, network approvals and editor sessions.
+If you used Apple Container, back up any files you need from `apple-cache` first.
+The next step deletes that folder along with run history, network approvals and editor sessions.
+
+Remove the binary and this machine's records.
 Use your `COOP_BIN_DIR` if you installed elsewhere, or `command -v coop` to find the binary. With
 Homebrew, run `brew uninstall coop` or `brew uninstall --cask coop-app` in place of the first line.
 

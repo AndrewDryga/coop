@@ -501,6 +501,18 @@ func editorServiceFilesReadiness(spec RunSpec, file string, grants []egress.Gran
 // *ProjectBuildRequired the launch would refuse with, naming the command that builds them. Like
 // CheckNetworkApproval it builds nothing, sets the host up for nothing and grants nothing.
 func CheckProjectBuild(cfg *config.Config, rt runtime.Runtime, spec RunSpec, options NetworkAdmission) error {
+	err := ProjectBuildStatus(cfg, rt, spec, options)
+	var required *ProjectBuildRequired
+	if errors.As(err, &required) && required.Approved {
+		return nil
+	}
+	return err
+}
+
+// ProjectBuildStatus also reports a missing image whose exact inputs a person
+// approved. A launch handles that case itself. The desktop can prepare it ahead
+// of time, with the same check of the staged files under the build lock.
+func ProjectBuildStatus(cfg *config.Config, rt runtime.Runtime, spec RunSpec, options NetworkAdmission) error {
 	dfRel := projectDockerfileForRun(spec)
 	if dfRel == "" {
 		return nil
@@ -531,10 +543,6 @@ func CheckProjectBuild(cfg *config.Config, rt runtime.Runtime, spec RunSpec, opt
 	}
 	defer docker.Close()
 	err = checkFilteredProjectReadiness(ctx, docker, store, spec, networkRuntimeBinding(docker.Info(), docker.Endpoint()))
-	var required *ProjectBuildRequired
-	if errors.As(err, &required) && required.Approved {
-		return nil
-	}
 	return withBuildCommand(cfg, spec, err)
 }
 
@@ -647,25 +655,30 @@ func EditorBoxStamp(rt runtime.Runtime, capture *CapturedEgress, spec RunSpec) s
 // *ProjectBuildRequired. Builds run in their own process group, so a launch that is interrupted has to
 // cancel its build explicitly.
 func RebuildApprovedProject(cfg *config.Config, rt runtime.Runtime, spec RunSpec, dfRel string) error {
+	_, err := rebuildForLaunch(cfg, rt, spec, dfRel)
+	return err
+}
+
+// rebuildForLaunch returns the image whose build we announced, if any. Another
+// launch may have finished the build while we waited for the project lock.
+func rebuildForLaunch(cfg *config.Config, rt runtime.Runtime, spec RunSpec, dfRel string) (string, error) {
 	ctx, stop := signal.NotifyContext(networkAdmissionContext(spec), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	var starting func()
 	if !spec.Quiet {
 		starting = func() {
-			ui.Section("Project box")
+			ui.Heading("Project box")
 			ui.Note("  Rebuilding %s from the files you approved: Coop's image changed or the last one is gone.", ui.SafeInline(dfRel))
 		}
 	}
 	stderr := networkLaunchStderr(spec)
 	change, err := rebuildApprovedProject(ctx, rt, cfg, projectPolicyRepo(spec), starting, stderr, stderr)
-	if err != nil {
-		return err
+	if err != nil || spec.Quiet || change.After == "" {
+		return "", err
 	}
-	if !spec.Quiet && change.After != "" {
-		ui.Pass("Project box built")
-		ui.Note("")
-	}
-	return nil
+	ui.Pass("Project box built")
+	ui.Note("")
+	return change.After, nil
 }
 
 // UpdateApprovedProject is what `coop update` does for a filtered project. An update is not a review:

@@ -108,6 +108,7 @@ func TestSyncProjectionTreeRefusesASymbolicLinkWithTheWayOn(t *testing.T) {
 // changed in coop tasks decisions -i after the unblock. The fork's hand-back copied the fork's log
 // over the project's and dropped the note.
 func TestForkHandBackKeepsANoteOnlyTheProjectsLogHas(t *testing.T) {
+	clockAt(t, time.Now())
 	const first, second = "Retry after verifying the marker.", "Retry twice, then stop."
 	repo, root, assignment := acceptedForkDecision(t, "log-note", false)
 	if code, err := tasksFolderUnblock(repo, root, []string{"assigned", first}); code != 0 || err != nil {
@@ -132,6 +133,8 @@ func TestForkHandBackKeepsANoteOnlyTheProjectsLogHas(t *testing.T) {
 	if log := readFileString(filepath.Join(canonical.Dir, "log.md")); strings.Count(log, changed) != 1 {
 		t.Fatalf("project log before the hand-back:\n%s\nwant one %q line", log, changed)
 	}
+	unblock := taskLogNote(transitionNote(StateBlocked, StateTodo))
+	clockAt(t, clock().Add(time.Minute))
 	resumed := selectResumedForkDecisionAfterUnblock(t, repo, root, assignment)
 	if err := PrepareForkProjectionForRun(repo, root, "assigned", resumed.Owner); err != nil {
 		t.Fatal(err)
@@ -144,13 +147,14 @@ func TestForkHandBackKeepsANoteOnlyTheProjectsLogHas(t *testing.T) {
 	if strings.Contains(forkLog, changed) {
 		t.Fatalf("the fork's log already holds the project's note:\n%s", forkLog)
 	}
+	want := forkLog + unblock + "\n" + unblocked + "\n" + changed + taskLogNote(transitionNote(StateTodo, StateInProgress))
 	// Twice: a fork hands its task back after every pass, and the note stays, once.
 	for range 2 {
 		if _, err := AcceptForkProjection(repo, root, "assigned", resumed.Owner); err != nil {
 			t.Fatal(err)
 		}
 		canonical, _ = mustCurrentTask(t, root, "assigned")
-		if want := forkLog + "\n" + unblocked + "\n" + changed; readFileString(filepath.Join(canonical.Dir, "log.md")) != want {
+		if readFileString(filepath.Join(canonical.Dir, "log.md")) != want {
 			t.Fatalf("project log after the hand-back:\n%s\nwant the fork's log, then the project's own notes:\n%s", readFileString(filepath.Join(canonical.Dir, "log.md")), want)
 		}
 		// The fork's copy noted the block, the project the unblock: one period, ended.
@@ -163,6 +167,7 @@ func TestForkHandBackKeepsANoteOnlyTheProjectsLogHas(t *testing.T) {
 // Landing copies the fork's log.md once more, over a project log that may have gained a note while
 // the reviewed work waited for its merge.
 func TestForkLandingKeepsANoteOnlyTheProjectsLogHas(t *testing.T) {
+	clockAt(t, time.Now())
 	const note = "Answer changed: Keep the marker."
 	root := filepath.Join(t.TempDir(), "tasks")
 	taskWithCompletedChecklist(t, root, StateTodo, "land-me")
@@ -204,8 +209,10 @@ func TestForkLandingKeepsANoteOnlyTheProjectsLogHas(t *testing.T) {
 	if !ok || landed.State != StateDone {
 		t.Fatalf("landed task = %+v, ok=%v", landed, ok)
 	}
-	if log := readFileString(filepath.Join(landed.Dir, "log.md")); log != forkLog+"\n- "+note+"\n" {
-		t.Fatalf("landed log:\n%s\nwant the fork's log, then the project's own note:\n%s", log, forkLog+"\n- "+note+"\n")
+	done := taskLogNote(transitionNote(StateInProgress, StateDone))
+	want := forkLog + done + taskLogNote(note) + done
+	if log := readFileString(filepath.Join(landed.Dir, "log.md")); log != want {
+		t.Fatalf("landed log:\n%s\nwant both completions and the project's own note:\n%s", log, want)
 	}
 }
 
@@ -219,6 +226,7 @@ func TestForkLandingKeepsANoteOnlyTheProjectsLogHas(t *testing.T) {
 // the fork, where its state.md is rewritten. Both notes open with the same sentence, and landing
 // keeps the project's by the lines it quotes.
 func TestForkLandingQuotesARewrittenStateRecordOnce(t *testing.T) {
+	clockAt(t, time.Now())
 	const answer = "Answer changed: Keep the marker."
 	for name, tc := range map[string]struct {
 		interrupted string   // the state.md of a completion that was interrupted in the fork, if any
@@ -267,7 +275,8 @@ func TestForkLandingQuotesARewrittenStateRecordOnce(t *testing.T) {
 				t.Fatal(err)
 			}
 			forkLog := readFileString(filepath.Join(projected.Dir, "log.md"))
-			want := forkLog + stateRewriteLogNote(tc.quoted...)
+			done := taskLogNote(transitionNote(StateInProgress, StateDone))
+			want := forkLog + done + stateRewriteLogNote(tc.quoted...)
 			if err := MoveTaskDir(assignment.Owner.Projection, projected, StateDone); err != nil {
 				t.Fatal(err)
 			}
@@ -287,7 +296,7 @@ func TestForkLandingQuotesARewrittenStateRecordOnce(t *testing.T) {
 			if err := AppendTaskLogStrict(canonical.Dir, answer); err != nil {
 				t.Fatal(err)
 			}
-			want += "\n- " + answer + "\n"
+			want += taskLogNote(answer) + done
 			if err := FinalizeForkCandidateTask(repo, candidate, candidate.Assignments[0]); err != nil {
 				t.Fatal(err)
 			}

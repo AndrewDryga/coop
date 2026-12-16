@@ -42,6 +42,7 @@ type launchSections struct {
 	agent         bool
 	subject       string
 	notice        string
+	devServer     bool
 	opened        bool // a section heading has been printed, so a failure nests under it
 	nested        bool // a nested loop setup section has been printed
 	current       string
@@ -57,10 +58,14 @@ func newLaunchSections(spec RunSpec) *launchSections {
 	if begun.IsZero() {
 		begun = launchNow()
 	}
+	devServer := spec.Agent == "" && spec.ActivityLabel == "Dev server"
+	if devServer {
+		spec.Subject = "dev server"
+	}
 	return &launchSections{
 		begun: begun, on: interactive || spec.LoopPresentation, interactive: interactive,
 		loop: spec.LoopPresentation, agent: spec.AgentCommand,
-		subject: launchSubject(spec), notice: spec.StartingNotice,
+		subject: launchSubject(spec), notice: spec.StartingNotice, devServer: devServer,
 	}
 }
 
@@ -87,6 +92,15 @@ func (s *launchSections) section(title string) {
 	}
 	ui.Heading(title)
 	s.opened = true
+}
+
+// The image and port summaries also appear in logs outside an interactive launch.
+func (s *launchSections) setupHeading(title string) {
+	if s != nil && s.interactive {
+		s.section(title)
+		return
+	}
+	ui.Section(title)
 }
 
 func launchSubject(spec RunSpec) string {
@@ -552,6 +566,9 @@ func (s *launchSections) starting() {
 	}
 	if s.notice != "" {
 		ui.Note("%s", s.notice)
+	}
+	if s.devServer {
+		ui.Note("")
 	}
 }
 

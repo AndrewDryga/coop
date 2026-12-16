@@ -2,6 +2,7 @@ package networkstate
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -139,7 +140,30 @@ type ExecutionSpec struct {
 // exact-owned cleanup do not depend on the source project still existing.
 // Besides a run's own artifacts it deletes only what retention lets go: finished
 // runs' records and unused admitted policy snapshots.
-type Evidence struct{ files *Store }
+type Evidence struct {
+	files     *Store
+	completed *CompletedRuns
+}
+
+// CompletedRuns belongs to one serial desktop recovery loop. Keep only summaries
+// of settled records from the last pass. Every pass still lists and reads the
+// private files, so replacement, corruption and deletion are visible immediately.
+type CompletedRuns struct {
+	runs map[string]completedRun
+}
+
+type completedRun struct {
+	digest  [sha256.Size]byte
+	summary ExecutionSummary
+}
+
+func (c *CompletedRuns) OpenEvidence(path string) (*Evidence, error) {
+	e, err := OpenEvidence(path, nil)
+	if err == nil {
+		e.completed = c
+	}
+	return e, err
+}
 
 // Path is the store's folder, where the records a page names live.
 func (e *Evidence) Path() string { return e.files.path }
@@ -301,16 +325,25 @@ func (s *Store) createExecution(ctx context.Context, spec ExecutionSpec, smoke *
 }
 
 func (s *Store) execution(id string) (Execution, error) {
-	if !lowerHex(id, 32) {
-		return Execution{}, ErrEvidenceUnavailable
-	}
-	data, err := s.read("execution-" + id + ".json")
-	if errors.Is(err, os.ErrNotExist) {
-		return Execution{}, ErrEvidenceUnavailable
-	}
+	data, err := s.executionBytes(id)
 	if err != nil {
 		return Execution{}, err
 	}
+	return decodeExecution(id, data)
+}
+
+func (s *Store) executionBytes(id string) ([]byte, error) {
+	if !lowerHex(id, 32) {
+		return nil, ErrEvidenceUnavailable
+	}
+	data, err := s.read("execution-" + id + ".json")
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrEvidenceUnavailable
+	}
+	return data, err
+}
+
+func decodeExecution(id string, data []byte) (Execution, error) {
 	var record Execution
 	if err := json.Unmarshal(data, &record); err != nil {
 		return Execution{}, err
@@ -703,7 +736,7 @@ func (e *Evidence) executions(after string, limit int) (ExecutionPage, error) {
 	if limit > 0 && len(ids) > limit {
 		ids, page.Next = ids[:limit], ids[limit-1]
 	}
-	read := e.files.summaries(ids)
+	read := e.files.summaries(ids, e.completed)
 	page.Executions = read.Executions
 	page.Incomplete = page.Incomplete || read.Incomplete
 	page.Unreadable += read.Unreadable
@@ -713,17 +746,30 @@ func (e *Evidence) executions(after string, limit int) (ExecutionPage, error) {
 
 // summaries reads and validates the named records. Recovery reads every retained record, so the
 // reads are bounded in number, retain no full snapshot, and keep the order given.
-func (s *Store) summaries(ids []string) ExecutionPage {
+func (s *Store) summaries(ids []string, cache *CompletedRuns) ExecutionPage {
 	results := make([]struct {
-		summary ExecutionSummary
-		err     error
+		completedRun
+		err error
 	}, len(ids))
 	workers := min(4, len(ids))
 	var reads sync.WaitGroup
 	for worker := range workers {
 		reads.Go(func() {
 			for i := worker; i < len(ids); i += workers {
-				record, err := s.execution(ids[i])
+				id := ids[i]
+				data, err := s.executionBytes(id)
+				if err != nil {
+					results[i].err = err
+					continue
+				}
+				if cache != nil {
+					results[i].digest = sha256.Sum256(data)
+					if prev, ok := cache.runs[id]; ok && prev.digest == results[i].digest {
+						results[i].summary = prev.summary
+						continue
+					}
+				}
+				record, err := decodeExecution(id, data)
 				results[i].err = err
 				if err == nil {
 					results[i].summary = summarize(record)
@@ -732,6 +778,10 @@ func (s *Store) summaries(ids []string) ExecutionPage {
 		})
 	}
 	reads.Wait()
+	const maxCompleted = 2048
+	if cache != nil {
+		cache.runs = make(map[string]completedRun, min(maxCompleted, len(ids)))
+	}
 	var page ExecutionPage
 	for i, result := range results {
 		if errors.Is(result.err, ErrEvidenceUnavailable) {
@@ -745,6 +795,9 @@ func (s *Store) summaries(ids []string) ExecutionPage {
 			continue
 		}
 		page.Executions = append(page.Executions, result.summary)
+		if cache != nil && result.summary.Final && !result.summary.CleanupPending && len(cache.runs) < maxCompleted {
+			cache.runs[ids[i]] = result.completedRun
+		}
 	}
 	return page
 }

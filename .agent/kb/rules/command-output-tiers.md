@@ -4,13 +4,16 @@ description: "Unprefixed human output, truthful progress, useful results, and re
 scope: cli-output
 sources: [internal/ui/ui.go, internal/ui/usage.go, internal/ui/section.go, internal/box/launch_sections.go, internal/box/run.go, internal/cli/launch_box.go, internal/cli/commands.go, internal/cli/session_cmd.go, internal/cli/models.go, internal/cli/eval_cmd.go, internal/forkctl/merge.go, internal/forkctl/rm.go]
 check: "go test ./internal -run TestRefusalsUseTheSharedBlock"
-updated: 2026-12-11
+updated: 2026-12-15
 ---
 
 # Command output: no prefixes, useful results, truthful progress
 
 - Do not prefix human content with `coop:`, including after provider/build output. The command
   and concrete headings identify the speaker. Do not rewrite provider bytes or machine schemas.
+- The desktop terminal handles cursor movement and erasure for live progress. Preserve
+  intentional blank lines and let the command redraw. Announce a rebuilt image once,
+  even when launch verifies it again.
 - Active setup/launch work uses sentence-case sections with indented results. Reserve ✓ for
   a proved success, ⚠ for an actual caution, and ✗ for failure. `Starting Codex` has no success
   icon: the provider session has not yet completed.
@@ -33,6 +36,9 @@ updated: 2026-12-11
   Show a nondefault image/fallback when it materially affects the operation or its evidence.
 - Use blank lines between sections, two-space nesting, and six-space error causes. Standalone
   footer actions start at column zero. Indentation must mean actual nesting, not decoration.
+- In an interactive launch, use the same section formatter for the project image, protection
+  checks and published links. Leave one blank line between blocks and before the dev server's
+  own output. A skipped step contributes no whitespace.
   Independent service warnings are separate paragraphs too: a network summary, hidden-file
   notice and service-start failure each need a blank line between them. Keep loop warnings
   nested in their existing service section, without changing provider or protocol bytes.
@@ -84,6 +90,13 @@ every value. A line break stays one, so a cause quoting text a box chose goes th
 See also [[help-output-style]] and [[no-color-in-width-fields]].
 
 ## Changelog
+- 2026-12-15 — the desktop console recorded every BuildKit redraw. The owner wanted
+  native progress. Checked project and base builds, dependency startup and loop status.
+  Background builds that already request plain logs keep them.
+- 2026-12-15 — the owner's dev server transcript had two gaps before the ports and none
+  before secret protection. Checked normal and watched starts, dependency and Compose
+  output, image reuse and rebuilds, and filtered, open, native and Apple publishing.
+  The launch now groups named links together immediately before startup.
 - 2026-12-11 — a launch that stopped on a `ui.CommandFailed` drew it twice: squeezed onto the
   section's "Could not start" line, then as the CLI's block, which `reportExit` draws for every
   usage error. `launchSections.failed` now leaves a `ui.UsageError` that is the whole failure to

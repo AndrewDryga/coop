@@ -262,7 +262,29 @@ func TestBlockedPeriodsReadOnlyTheExactNotes(t *testing.T) {
 	writeTaskFile(t, filepath.Join(dir, "decision.md"), decisionSectionText("Keep it?", "Yes."))
 	writeTaskFile(t, filepath.Join(dir, "log.md"), log)
 	item, _ := mustCurrentTask(t, root, "lost")
-	if got := taskBlockedPeriods(item); !slices.Equal(got, want[:1]) {
+	if _, got := taskPeriods(item); !slices.Equal(got, want[:1]) {
 		t.Errorf("a todo task's periods = %+v, want the closed one only", got)
+	}
+}
+
+func TestStatePeriodsFollowRepeatedClaimsAndLeaveGaps(t *testing.T) {
+	var log string
+	for i, pair := range [][2]string{{"new", StateTodo}, {StateTodo, StateInProgress}, {StateInProgress, StateBlocked}, {StateBlocked, StateTodo}, {StateTodo, StateInProgress}, {StateInProgress, StateDone}} {
+		clockAt(t, time.Date(2026, 12, 15, i, 0, 0, 0, time.UTC))
+		log += taskLogNote(transitionNote(pair[0], pair[1]))
+	}
+	got := statePeriods(log+log, StateDone)
+	if len(got) != 6 || !got[0].Filed || got[1].State != "in_progress" || got[4].Until.Sub(got[4].Since) != time.Hour || !got[5].Until.IsZero() || LogHasEntry(log) {
+		t.Fatalf("periods = %+v", got)
+	}
+	retry := strings.Replace(log, "Task entered blocked", "missing", 1)
+	retry = strings.Replace(retry, "Task entered todo from blocked", "Task entered in_progress from blocked", 1)
+	retry = strings.Replace(retry, "Task entered in_progress from todo at 2026-12-15T04", "missing", 1)
+	if got := statePeriods(retry, StateDone); len(got) != 3 || got[1].Since.Hour() != 3 {
+		t.Fatalf("repeated claim after missing move = %+v", got)
+	}
+	gap := strings.Replace(log, "Task entered blocked", "missing", 1)
+	if got := statePeriods(gap, StateTodo); len(got) != 3 || got[1].Since.Hour() != 3 || got[2].Until.Hour() != 5 {
+		t.Fatalf("missing move or wrong folder = %+v", got)
 	}
 }

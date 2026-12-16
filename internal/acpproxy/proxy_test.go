@@ -507,6 +507,32 @@ func TestProxyTargetSettingTimeoutBlocksPrompt(t *testing.T) {
 	_ = h.shutdown()
 }
 
+func TestPromptWrittenRequiresSuccessfulDelivery(t *testing.T) {
+	input := &recordingWriteCloser{}
+	calls := 0
+	p := &proxy{
+		out:      &bytes.Buffer{},
+		child:    &Child{In: failingWriteCloser{err: errors.New("closed input")}},
+		sessions: map[string]*sess{"S": {adapterID: "native"}},
+		pending:  map[string]bool{},
+		hooks: &Hooks{PromptWritten: func() {
+			calls++
+			if sessionID(parse(input.Bytes()).Params) != "native" {
+				t.Fatal("started background work before writing the prompt")
+			}
+		}},
+	}
+	p.fromClient([]byte(`{"jsonrpc":"2.0","id":1,"method":"session/prompt","params":{"sessionId":"S","prompt":[]}}` + "\n"))
+	if calls != 0 {
+		t.Fatal("failed write triggered background work")
+	}
+	p.child = &Child{In: input}
+	p.fromClient([]byte(`{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"S","prompt":[]}}` + "\n"))
+	if calls != 1 {
+		t.Fatalf("successful delivery triggered %d callbacks, want one", calls)
+	}
+}
+
 func TestProxyTargetSettingWriteFailureBlocksPrompt(t *testing.T) {
 	var out bytes.Buffer
 	id := InjectPrefix + "write"
@@ -1126,12 +1152,18 @@ func TestCoopErrorResponsesUseInternalErrorCodeAndPreserveRequestIDs(t *testing.
 // ResumePrompt is fed through the client path — reaching the new box remapped + tracked — and its
 // response reaches the editor, completing the turn transparently (coop's rate-limit auto-resend).
 func TestProxyResumePromptReinjectsAfterRestart(t *testing.T) {
+	t.Run("editor", func(t *testing.T) { resumeAfterRestart(t, false) })
+	t.Run("desktop", func(t *testing.T) { resumeAfterRestart(t, true) })
+}
+
+func resumeAfterRestart(t *testing.T, desktop bool) {
 	var editorPrompts atomic.Int32
 	var forwardedPrompts atomic.Int32
 	var readyCalls atomic.Int32
 	var resumeCalls atomic.Int32
 	resumeAdmitted := make(chan struct{})
 	hooks := &Hooks{
+		DesktopOptions: desktop,
 		FromEditor: func(line []byte) (bool, []byte, []byte, bool) {
 			if parse(line).Method == "session/prompt" {
 				editorPrompts.Add(1)
@@ -1201,11 +1233,19 @@ func TestProxyResumePromptReinjectsAfterRestart(t *testing.T) {
 	if editorPrompts.Load() != 1 || forwardedPrompts.Load() != 1 {
 		t.Fatalf("before setting ack: FromEditor=%d admitted=%d, want 1/1", editorPrompts.Load(), forwardedPrompts.Load())
 	}
-	// Replay publishes toolbar truth before it starts pumping setting responses from the replacement.
-	if update := readLine(t, clientOut); !strings.Contains(string(update), `"sessionUpdate":"config_option_update"`) {
-		t.Fatalf("frame before setting response = %s, want replay config update", update)
+	if desktop {
+		writeLine(t, c2.outW, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"S1b","update":{"sessionUpdate":"config_option_update","configOptions":[]}}}`)
+		writeLine(t, c2.outW, `{"jsonrpc":"2.0","id":"coop-inject-resume-setting","result":{"configOptions":[{"id":"ultrafast-mode","currentValue":"on"}]}}`)
+		if update := readLine(t, clientOut); !strings.Contains(string(update), "ultrafast-mode") || sessionID(parse(update).Params) != "S1" {
+			t.Fatalf("first desktop toolbar must report the settled speed on the editor session: %s", update)
+		}
+	} else {
+		// Ordinary editors see the toolbar before the replacement starts pumping setting responses.
+		if update := readLine(t, clientOut); !strings.Contains(string(update), `"sessionUpdate":"config_option_update"`) {
+			t.Fatalf("frame before setting response = %s, want replay config update", update)
+		}
+		writeLine(t, c2.outW, `{"jsonrpc":"2.0","id":"coop-inject-resume-setting","result":{}}`)
 	}
-	writeLine(t, c2.outW, `{"jsonrpc":"2.0","id":"coop-inject-resume-setting","result":{}}`)
 
 	// After the swap, ResumePrompt fires: the prompt is re-injected to the new box.
 	fr := parse(readLine(t, childIn2))

@@ -2,8 +2,9 @@
 
 By default, a box uses filtered networking: it can reach its agent's AI provider and the
 destinations you approved, and other connections are blocked. A box with no agent, started with
-`coop run` or `coop shell`, reaches only the approved destinations. A gateway that co:op starts for
-each run enforces this.
+`coop run` or `coop shell`, reaches only the approved destinations. On Docker, a gateway enforces
+these rules. On [Apple Container](#apple-container), a packet filter in the VM works with a
+proxy on your Mac.
 
 Filtering works on the network itself, so changing proxy settings can't bypass the rules. The same
 rules apply to every tool in the box: the provider CLI, `curl`, an SDK or a subprocess. The
@@ -239,7 +240,7 @@ A rule has a destination under `to:`, a `protocol:`, and its `ports:` or, for IC
 | `to: {ip: "10.42.8.12"}` / `to: {cidr: "10.42.9.0/24"}` · `protocol: tcp\|udp` · `ports: [...]` | raw TCP or UDP to those IPv4 addresses on those ports | an nftables rule allows the traffic and keeps its own packet and byte counts |
 | `to: {ip: ...}` / `to: {cidr: ...}` · `protocol: icmp` · `types: [echo-request]` | IPv4 ping to those addresses | an nftables rule allows echo requests, and conntrack allows the replies |
 | `to: {service: "db"}` · `protocol: tcp` · `ports: [5432]` | one of this project's Compose services | co:op reads the service container's exact IP address from the runtime at launch |
-| `serve: {ports: [3000]}` in `.agent/project.yaml` | the host browser, and the project's other filtered boxes, reach the box's dev server | Docker publishes the port on the gateway, and the box shares the gateway's network namespace; the other boxes connect over [a private network](#the-projects-own-dev-server) |
+| `serve: {ports: [3000]}` in `.agent/project.yaml` | the host browser, and the project's other filtered boxes, reach the box's dev server | co:op publishes the port for your browser and lets [other boxes in the project](#the-projects-own-dev-server) reach the server |
 
 In a filtered run, `COOP_RUN_ARGS` and extra runtime arguments accept only:
 
@@ -304,9 +305,9 @@ to run, and co:op records the refused one. Set the choice in Grok outside co:op.
 
 ## Provider credentials stay outside the box
 
-For each Docker run, with open or filtered networking, a provider broker outside the box adds your
-account's credentials to the client's requests. This applies to API keys and to OAuth or
-subscription accounts. The broker accepts requests only for the selected providers and accounts,
+In open and filtered runs, a broker outside the box adds your credentials to provider requests.
+Both runtimes support API keys, OAuth and subscription accounts.
+The broker accepts requests only for the selected providers and accounts,
 and the provider folders mounted into the box never contain reusable credentials.
 
 co:op accepts some credentials and refuses others:
@@ -341,7 +342,7 @@ origins follow the run's open or filtered network rules.
 Only that run receives the broker's certificate authority, and co:op never installs it on the host
 or in a global trust store. The broker still verifies the provider's TLS certificate.
 
-A separate container with no Linux capabilities holds the short-lived credential snapshot. The box
+On Docker, a separate container with no Linux capabilities holds the short-lived credential snapshot. The box
 joins that container's network namespace after co:op inspects the container, but can't read the
 private snapshot or the CA signing key. When the run stops, co:op removes that container, so
 nothing can reach the broker. If the host stops renewing or publishing snapshots, they expire and
@@ -453,10 +454,10 @@ session's editor adapter also receives only the local servers.
 
 ### Open runs
 
-With open networking, the box connects directly to the internet, so co:op uses a separate helper
-container to keep supported MCP credentials outside the box.
+With open networking, the box connects directly to the internet. On Apple Container, your Mac
+adds supported MCP credentials when it forwards a request to the configured server.
 
-If the MCP configuration includes a remote server with a secret, co:op starts a helper from the
+On Docker, if a remote MCP server needs a secret, co:op starts a helper from the
 gateway image (`coop-net broker`), which it builds on first use. The helper joins the box's network,
 and co:op adds a hosts entry so the box can find it. The helper:
 

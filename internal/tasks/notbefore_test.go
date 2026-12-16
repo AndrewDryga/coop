@@ -143,8 +143,11 @@ func TestTheLoopAndForksSkipATaskBeforeItsTime(t *testing.T) {
 		t.Fatalf("assignment at the time = %+v, %v; want alpha-early", due, err)
 	}
 	defer due.Lease.Release()
-	if body := readWaitFile(t, filepath.Join(due.Task.Item.Dir, "task.md")); body != early || pathExists(filepath.Join(due.Task.Item.Dir, "log.md")) {
-		t.Fatalf("starting the task changed its file or wrote a note:\n%s", body)
+	if body := readWaitFile(t, filepath.Join(due.Task.Item.Dir, "task.md")); body != early {
+		t.Fatalf("starting the task changed its file:\n%s", body)
+	}
+	if log := taskLogOf(t, root, "alpha-early"); log != taskLogNote(transitionNote(StateTodo, StateInProgress)) {
+		t.Fatalf("expected only the claim at the due time, got %q", log)
 	}
 }
 

@@ -1,0 +1,384 @@
+//! Only literal, reviewed paths in the project's own checkout. Keep the person's
+//! staging area separate from the tree that will become the commit.
+use super::{OpView, locate, op_view, reader};
+use anyhow::{Context, Result, bail, ensure};
+use rustix::fs::{Mode, OFlags, openat, renameat};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::Read;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+pub mod undo;
+
+const STALE: &str = "The checkout changed. Refresh and review your selection again.";
+const LIMIT: u64 = 16 << 20;
+const PREVIEW: usize = 512 << 10;
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Change {
+    pub path: String,
+    pub status: String,
+    // None for entries we cannot safely read or replace. Deleted files have
+    // an explicit fingerprint so a recreated file invalidates the review.
+    fingerprint: Option<[u8; 32]>,
+}
+
+impl Change {
+    pub fn selectable(&self) -> bool {
+        self.fingerprint.is_some()
+    }
+}
+
+#[derive(Default)]
+pub struct Snapshot {
+    pub branch: String,
+    head: String,
+    staged: Vec<u8>,
+    pub files: Vec<Change>,
+}
+
+pub fn simulated(paths: &[String]) -> Snapshot {
+    Snapshot {
+        branch: "refs/heads/main".into(),
+        files: paths.iter().map(|path| Change { path: path.clone(), status: " M".into(), fingerprint: Some([0; 32]) }).collect(),
+        ..Snapshot::default()
+    }
+}
+
+fn output(mut cmd: Command) -> Result<Vec<u8>> {
+    let out = cmd.stdin(Stdio::null()).output()?;
+    ensure!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr).trim().chars().take(500).collect::<String>());
+    Ok(out.stdout)
+}
+
+// Every parent component is opened relative to the previous directory handle.
+// Neither a symlink nor a directory in place of a leaf is a selectable file.
+fn parent<'a>(root: &File, path: &'a str) -> Result<(File, &'a str)> {
+    let mut parts = path.split('/');
+    let name = parts.next_back().unwrap_or("");
+    let mut dir = root.try_clone()?;
+    for part in parts {
+        dir = openat(&dir, part, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())?.into();
+    }
+    Ok((dir, name))
+}
+
+fn contents(root: &File, path: &str) -> Result<(Vec<u8>, u32)> {
+    let (dir, name) = parent(root, path)?;
+    let file: File = openat(dir, name, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC, Mode::empty())?.into();
+    let meta = file.metadata()?;
+    ensure!(meta.is_file() && meta.len() <= LIMIT, "Only regular files up to 16 MiB can be changed here.");
+    let mut data = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut data)?;
+    ensure!(data.len() as u64 <= LIMIT, "{STALE}");
+    Ok((data, meta.mode()))
+}
+
+fn fingerprint(root: &File, path: &str, status: &str) -> Result<[u8; 32]> {
+    if matches!(status, " D" | "D " | "MD") {
+        // A deleted tracked file can have a missing parent, too.
+        match contents(root, path) {
+            Err(e) if e.downcast_ref::<rustix::io::Errno>() == Some(&rustix::io::Errno::NOENT) => return Ok([0; 32]),
+            _ => bail!("{STALE}"),
+        }
+    }
+    ensure!(matches!(status, " M" | "M " | "MM" | "A " | "AM" | "??"), "Unsupported change");
+    let (data, mode) = contents(root, path)?;
+    Ok(Sha256::new().chain_update(mode.to_le_bytes()).chain_update(data).finalize().into())
+}
+
+fn safe_path(name: &str) -> bool {
+    name.split('/').all(|p| !matches!(p, "" | "." | "..") && !p.eq_ignore_ascii_case(".git")) && !name.chars().any(char::is_control)
+}
+
+fn paths(raw: &[u8], root: &File) -> Result<Vec<Change>> {
+    let mut files: Vec<Change> = Vec::new();
+    let mut seen = HashMap::new();
+    for raw in raw.split(|&b| b == 0).filter(|row| !row.is_empty()) {
+        ensure!(raw.len() > 3 && raw[2] == b' ', "Invalid Git file list.");
+        let status = std::str::from_utf8(&raw[..2])?;
+        let name = String::from_utf8_lossy(&raw[3..]);
+        let safe = matches!(name, std::borrow::Cow::Borrowed(_)) && safe_path(&name);
+        let path = if safe { name.into_owned() } else { name.escape_debug().to_string() };
+        if let Some(other) = seen.insert(path.clone(), files.len()) {
+            // A staged deletion plus an untracked replacement must not become
+            // two independently disposable versions of the same file.
+            files[other].fingerprint = None;
+            seen.insert(path, other);
+            continue;
+        }
+        let fingerprint = if safe { fingerprint(root, &path, status).ok() } else { None };
+        files.push(Change { path, status: status.into(), fingerprint });
+    }
+    Ok(files)
+}
+
+pub fn inspect(dir: &str) -> Result<Snapshot> {
+    let repo = locate(Path::new(dir), true)?;
+    ensure!(repo.work == fs::canonicalize(dir)?, "Open the repository root to review its changes.");
+    let read = |args: &[&str]| -> Result<_> { output(reader(dir, args)?) };
+    let head = String::from_utf8(read(&["rev-parse", "--verify", "HEAD"])?)?.trim().to_string();
+    let branch = String::from_utf8(read(&["symbolic-ref", "--quiet", "HEAD"]).context("Switch to a branch to review local changes.")?)?
+        .trim()
+        .to_string();
+    ensure!(branch.starts_with("refs/heads/"), "Expected a local branch.");
+    let staged = read(&["diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames", &head, "--"])?;
+    let raw = read(&["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"])?;
+    let mut files = paths(&raw, &File::open(&repo.work)?)?;
+    // Even a literal Git pathspec includes a directory's descendants. A file
+    // replaced by a staged subtree (or vice versa) cannot be acted on alone.
+    // With --no-renames the raw diff alternates a header and one path.
+    let staged_paths: HashSet<_> = staged.split(|&b| b == 0).skip(1).step_by(2).collect();
+    let mut staged_dirs = HashSet::new();
+    for path in &staged_paths {
+        for (i, &b) in path.iter().enumerate() {
+            if b == b'/' {
+                staged_dirs.insert(&path[..i]);
+            }
+        }
+    }
+    for file in &mut files {
+        if staged_dirs.contains(file.path.as_bytes())
+            || file.path.match_indices('/').any(|(i, _)| staged_paths.contains(&file.path.as_bytes()[..i]))
+        {
+            file.fingerprint = None;
+        }
+    }
+    Ok(Snapshot { branch, head, staged, files })
+}
+
+pub fn preview(dir: &str, file: &Change) -> Result<String> {
+    let root = File::open(dir)?;
+    ensure!(file.selectable(), "Read only. This file is large, conflicted, or not a regular file.");
+    ensure!(fingerprint(&root, &file.path, &file.status).ok() == file.fingerprint, "{STALE}");
+    if file.status == "??" {
+        let (data, _) = contents(&root, &file.path)?;
+        if data.contains(&0) {
+            return Ok(format!("Binary file · {} bytes", data.len()));
+        }
+        let mut text = String::from("New file\n");
+        for line in String::from_utf8_lossy(&data[..data.len().min(PREVIEW)]).lines() {
+            text.push('+');
+            text.push_str(line);
+            text.push('\n');
+        }
+        if data.len() > PREVIEW {
+            text.push_str("Preview truncated");
+        }
+        return Ok(text);
+    }
+    let mut text = String::new();
+    for (index, title) in ["Staged", "Working tree"].iter().enumerate() {
+        if file.status.as_bytes()[index] == b' ' {
+            continue;
+        }
+        let mut args = vec!["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"];
+        if index == 0 {
+            args.push("--cached");
+        }
+        args.extend(["--", &file.path]);
+        let mut child = reader(dir, &args)?
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut bytes = Vec::new();
+        child.stdout.take().unwrap().take(PREVIEW as u64 + 1).read_to_end(&mut bytes)?;
+        let status = child.wait()?;
+        ensure!(status.success() || bytes.len() > PREVIEW, "Git could not read this diff.");
+        text.push_str(title);
+        text.push('\n');
+        text.push_str(&String::from_utf8_lossy(&bytes[..bytes.len().min(PREVIEW)]));
+        if bytes.len() > PREVIEW {
+            text.push_str("\nPreview truncated\n");
+        }
+    }
+    Ok(text)
+}
+
+fn local(view: &OpView, args: &[&str]) -> Command {
+    let mut cmd = view.command(args);
+    cmd.env("GIT_ALLOW_PROTOCOL", "none").env("GIT_TERMINAL_PROMPT", "0").env("GIT_LITERAL_PATHSPECS", "1");
+    cmd
+}
+
+fn ensure_idle(dir: &str) -> Result<()> {
+    let result = crate::ui::run_coop(&["coop".into(), "status".into(), "--json".into()], dir)?;
+    ensure!(result.status.success(), "Could not check for a running loop.");
+    let v: serde_json::Value = serde_json::from_slice(&result.stdout)?;
+    ensure!(
+        v["project"].as_str().is_some_and(|path| super::same_file(Path::new(path), Path::new(dir)))
+            && v["version"].is_number()
+            && !v["problems"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| p.as_str())
+                .any(|p| p.starts_with("execution registry:") || p.starts_with("loop:")),
+        "Could not check for a running loop."
+    );
+    ensure!(
+        v["loop"]["running"] != true && !v["runs"].as_array().into_iter().flatten().any(|r| r["kind"] == "local-loop"),
+        "Wait for the loop to finish."
+    );
+    Ok(())
+}
+
+fn ensure_no_operation(git: &Path) -> Result<()> {
+    for name in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_LOG"] {
+        ensure!(!git.join(name).try_exists()?, "Finish the current Git operation first.");
+    }
+    Ok(())
+}
+
+pub fn apply(dir: &str, before: &Snapshot, selected: &[usize], message: Option<&str>) -> Result<()> {
+    ensure!(!selected.is_empty() && message.is_none_or(|m| !m.trim().is_empty()), "Select files and enter a commit message.");
+    ensure_idle(dir)?;
+    apply_selection(dir, before, selected, message)
+}
+
+// Kept separate so a scratch repository can exercise the Git operation
+// without starting Coop or relying on a running desktop.
+pub(super) fn apply_selection(dir: &str, before: &Snapshot, selected: &[usize], message: Option<&str>) -> Result<()> {
+    let view = op_view(dir)?;
+    let git = &view.repo.git_dir;
+    ensure_no_operation(git)?;
+    let index = git.join("index");
+    let lock = git.join("index.lock");
+    let mut locked = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&lock).context("The Git index is busy.")?;
+    let mut published = false;
+    let result = (|| -> Result<()> {
+        let mut original = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&index)?;
+        ensure!(original.metadata()?.is_file(), "Expected a regular Git index.");
+        std::io::copy(&mut original, &mut locked)?;
+        drop(locked);
+        let fresh = inspect(dir)?;
+        ensure!(fresh.branch == before.branch && fresh.head == before.head && fresh.staged == before.staged, "{STALE}");
+        let current: HashMap<_, _> = fresh.files.iter().map(|f| (&f.path, f)).collect();
+        let mut files = Vec::new();
+        for &i in selected {
+            let f = before.files.get(i).context(STALE)?;
+            ensure!(f.selectable() && current.get(&f.path) == Some(&f), "{STALE}");
+            files.push(f);
+        }
+        ensure!(fs::read(git.join("HEAD"))? == view.head && view.repo.work == fs::canonicalize(dir)?, "{STALE}");
+        let spec = view.dir.join("selection");
+        let write_spec = |skip: &str| -> Result<bool> {
+            let mut names = Vec::new();
+            for f in files.iter().filter(|f| f.status != skip) {
+                names.extend_from_slice(f.path.as_bytes());
+                names.push(0);
+            }
+            fs::write(&spec, &names)?;
+            Ok(!names.is_empty())
+        };
+        let spec_arg = format!("--pathspec-from-file={}", spec.display());
+        let restore = |source: &str| -> Result<()> {
+            let args = ["restore", "--staged", "--source", source, "--pathspec-file-nul", &spec_arg];
+            let mut cmd = local(&view, &args);
+            cmd.env("GIT_INDEX_FILE", &lock);
+            output(cmd)?;
+            Ok(())
+        };
+        if let Some(message) = message {
+            let private = |args: &[&str]| -> Result<String> {
+                let mut cmd = local(&view, args);
+                cmd.env("GIT_INDEX_FILE", view.dir.join("selected-index"));
+                Ok(String::from_utf8(output(cmd)?)?.trim_end_matches('\n').to_owned())
+            };
+            write_spec("")?;
+            private(&["read-tree", &before.head])?;
+            private(&["add", "-A", "--pathspec-file-nul", &spec_arg])?;
+            let tree = private(&["write-tree"])?;
+            ensure!(tree != private(&["rev-parse", "HEAD^{tree}"])?, "The selected files have no net change.");
+            // An operand must never expand to a directory or match another file.
+            let changed = private(&["diff", "--cached", "--name-only", "--no-renames", "-z", &before.head, "--"])?;
+            let actual: HashSet<_> = changed.split_terminator('\0').collect();
+            ensure!(
+                actual.len() == files.len() && files.iter().all(|f| actual.contains(f.path.as_str())),
+                "Select only files with a net change."
+            );
+
+            let commit = private(&["-c", "user.useConfigOnly=true", "commit-tree", &tree, "-p", &before.head, "-m", message])?;
+            // An already staged deletion exists in neither the new commit nor the index.
+            if write_spec("D ")? {
+                restore(&commit)?;
+            }
+            let root = File::open(dir)?;
+            for f in &files {
+                ensure!(fingerprint(&root, &f.path, &f.status).ok() == f.fingerprint, "{STALE}");
+            }
+            ensure!(fs::read(git.join("HEAD"))? == view.head, "{STALE}");
+            output(local(&view, &["update-ref", &before.branch, &commit, &before.head]))?;
+            fs::rename(&lock, &index).context("Commit created. Git could not update staging.")?;
+        } else {
+            let tracked = write_spec("??")?;
+            let root = File::open(dir)?;
+            // Move the actual files aside before restoring. If an editor saved
+            // during the review, even after the last check, keep its version.
+            let backup = super::root()?.join(format!(
+                "undo-{}-{}",
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos(),
+                std::process::id()
+            ));
+            fs::DirBuilder::new().mode(0o700).create(&backup)?;
+            let info = match undo::prepare(&view, &backup, before, &files) {
+                Ok(info) => info,
+                Err(err) => {
+                    // No file has moved yet.
+                    let _ = fs::remove_dir_all(&backup);
+                    return Err(err);
+                }
+            };
+            let displaced = backup.join("files");
+            fs::create_dir(&displaced)?;
+            let saved = File::open(&displaced)?;
+            let discard = (|| -> Result<()> {
+                for f in &files {
+                    ensure!(fingerprint(&root, &f.path, &f.status).ok() == f.fingerprint, "{STALE}");
+                    if matches!(f.status.as_str(), " D" | "D " | "MD") {
+                        continue;
+                    }
+                    let (dir, name) = parent(&root, &f.path)?;
+                    let dest = displaced.join(&f.path);
+                    fs::create_dir_all(dest.parent().context(STALE)?)?;
+                    renameat(&dir, name, &saved, f.path.as_str())?;
+                    ensure!(fingerprint(&saved, &f.path, &f.status).ok() == f.fingerprint, "{STALE}");
+                }
+                ensure!(
+                    fs::read(git.join("HEAD"))? == view.head
+                        && output(local(&view, &["rev-parse", "HEAD"]))? == format!("{}\n", before.head).as_bytes(),
+                    "{STALE}"
+                );
+                if tracked {
+                    // A save to an already displaced path must survive the restore.
+                    for f in files.iter().filter(|f| f.status != "??") {
+                        fingerprint(&root, &f.path, " D")?;
+                    }
+                    restore(&before.head)?;
+                    undo::publish(&info, &backup, &root)?;
+                    fs::rename(&lock, &index)?;
+                } else {
+                    fs::remove_file(&lock)?;
+                }
+                published = true;
+                for f in &files {
+                    if !matches!(f.status.as_str(), " D" | "D " | "MD") {
+                        ensure!(fingerprint(&saved, &f.path, &f.status).ok() == f.fingerprint, "{STALE}");
+                    }
+                }
+                undo::finish(&info, &backup, &root)
+            })();
+            discard.with_context(|| format!("Discard stopped. Any displaced files are in {}", backup.display()))?;
+        }
+        Ok(())
+    })();
+    if result.is_err() && !published {
+        let _ = fs::remove_file(lock);
+    }
+    result
+}

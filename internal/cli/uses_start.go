@@ -101,29 +101,40 @@ func (a *app) startApprovedUses(ctx context.Context, repo string, p *project.Pro
 			Cause:    "Coop can't start a project before the project that starts it.",
 			Rows:     [][2]string{{"Set start: never on one of them in", project.File}}}
 	}
+	// An already-ready dependency can be silent. Only separate a block we actually printed.
+	printed := false
 	for _, use := range review.Uses {
 		switch {
 		case use.Missing():
 			ui.Note("uses.%s: not on this computer; its variables are unset.", use.Name)
 		case use.URL != "":
+			continue
 		case use.Running():
-			if err := a.offerRestart(ctx, repo, use); err != nil {
+			offered, err := a.offerRestart(ctx, repo, use)
+			if err != nil {
 				return err
+			}
+			if !offered {
+				continue
 			}
 		case use.Start != project.StartAuto:
 			ui.Note("uses.%s is not running. Start it: cd %s && coop up --serve", use.Name, ui.SafeInline(use.Path))
 		default:
-			if err := startProducer(ctx, repo, use); err != nil {
+			if err := a.startProducer(ctx, repo, use); err != nil {
 				return err
 			}
 		}
+		printed = true
+	}
+	if printed {
+		ui.Note("")
 	}
 	return nil
 }
 
 // startProducer starts one producer in its own session, so it outlives this coop up and the
 // terminal, with its output in its log file, and waits for its ports.
-func startProducer(ctx context.Context, consumer string, use box.ResolvedUse) error {
+func (a *app) startProducer(ctx context.Context, consumer string, use box.ResolvedUse) error {
 	logPath, err := box.UsesLog(use.Path)
 	if err != nil {
 		return err
@@ -150,6 +161,11 @@ func startProducer(ctx context.Context, consumer string, use box.ResolvedUse) er
 		return err
 	}
 	cmd.Env = append(cmd.Environ(), usesLaunchedEnv+"="+launched)
+	if a.desktop != nil {
+		// Only a new producer inherits the launch. Reusing a server never adopts it.
+		cmd.ExtraFiles = append(cmd.ExtraFiles, a.desktop)
+		cmd.Env = append(cmd.Env, desktopUpEnv+"=producer")
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = devNull, logFile, logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	ui.Note("Starting uses.%s in %s…", use.Name, ui.SafeInline(use.Path))
@@ -243,9 +259,8 @@ func (w producerWait) over(now time.Time) string {
 }
 
 // producerStatus shows a starting producer's latest log line on one line that a terminal updates in
-// place. Without a terminal, as in the desktop app's Start services, each new latest line is printed
-// on a line of its own, so whoever reads the output sees the start go on. Under a live region it
-// shows nothing. The log file keeps every line.
+// place. Pipes and line-oriented terminals keep the sampled lines in scrollback.
+// Under a live region it shows nothing. The log file keeps every line.
 type producerStatus struct {
 	name   string
 	region *ui.Region
@@ -257,7 +272,7 @@ func newProducerStatus(name string) *producerStatus {
 	if ui.LiveActive() {
 		return &producerStatus{}
 	}
-	if !ui.IsTerminal(os.Stderr) {
+	if !ui.IsTerminal(os.Stderr) || os.Getenv("TERM") == "dumb" {
 		return &producerStatus{name: name, plain: true}
 	}
 	return &producerStatus{name: name, region: ui.NewRegion(os.Stderr, func() int { return ui.TermWidth(os.Stderr) })}
@@ -317,31 +332,31 @@ func lastLogLine(path string) string {
 // approve changed the ports the project uses from it: until it starts again it has no network or
 // route for them, and requests on those ports find nothing. A producer someone else started is not
 // Coop's to restart.
-func (a *app) offerRestart(ctx context.Context, consumer string, use box.ResolvedUse) error {
+func (a *app) offerRestart(ctx context.Context, consumer string, use box.ResolvedUse) (offered bool, err error) {
 	approved, err := box.PortsApprovedAt(consumer, use.Name)
 	if err != nil || approved.IsZero() {
-		return err
+		return false, err
 	}
 	started, err := box.StartedProducers(consumer)
 	if err != nil {
-		return err
+		return false, err
 	}
 	i := slices.IndexFunc(started, func(s box.StartedProducer) bool { return s.Path == use.Path })
 	if i < 0 || !startedByUp(started[i]) || started[i].StartedAt.IsZero() || !started[i].StartedAt.Before(approved) {
-		return nil
+		return false, nil
 	}
 	if !ui.CanAsk() {
 		ui.Note("uses.%s has been running since before coop approve changed its ports. Restart it: coop down --with-deps && coop up", use.Name)
-		return nil
+		return true, nil
 	}
 	ui.Note("uses.%s has been running since before coop approve changed its ports.", use.Name)
 	if !ui.Confirm("Restart uses."+use.Name+"?", false) {
-		return nil
+		return true, nil
 	}
 	if err := a.stopProducer(started[i]); err != nil {
-		return err
+		return true, err
 	}
-	return startProducer(ctx, consumer, use)
+	return true, a.startProducer(ctx, consumer, use)
 }
 
 // portsReady is whether every port is ready: it accepts a connection, and for an HTTP ready path,

@@ -64,8 +64,7 @@ func TestUpServeStartsTheServicesThenTheCommand(t *testing.T) {
 	if !strings.Contains(calls, " up ") {
 		t.Errorf("coop up --serve started no services:\n%s", calls)
 	}
-	ready, starting := strings.Index(out, "✓ Services ready: app"), strings.Index(out, "Starting the dev server: npm run dev -- --host 0.0.0.0 'a b'")
-	if ready < 0 || starting < ready {
+	if !strings.Contains(out, "✓ Services ready: app\n\nDev server\n  npm run dev -- --host 0.0.0.0 'a b'\n\n") {
 		t.Errorf("output does not report the services, then the dev server:\n%s", out)
 	}
 }
@@ -94,6 +93,9 @@ func TestUpServeRunsWithoutServices(t *testing.T) {
 	code, out, calls, launched := upServe(t, repo)
 	if code != 7 || len(launched) == 0 || strings.Contains(calls, "compose") {
 		t.Fatalf("coop up --serve without services = %d, launched %q:\n%s\n%s", code, launched, out, calls)
+	}
+	if !strings.HasPrefix(out, "Dev server\n  npm run dev -- --host 0.0.0.0 'a b'\n\n") {
+		t.Errorf("dev server heading without Compose: %q", out)
 	}
 	a := &app{cfg: &config.Config{RepoOverride: repo}, rt: composeShim{}.build(t), rtSet: true}
 	out = captureTerminal(t, func() { code, _ = a.cmdUp(nil) })

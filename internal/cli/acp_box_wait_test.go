@@ -1751,8 +1751,48 @@ func TestAnUnfilteredSessionWaitsOnlyForTheLock(t *testing.T) {
 }
 
 func TestACPChildEnvNeverInheritsAParentsWord(t *testing.T) {
-	if got := cleanACPChildEnv([]string{acpHandshakeEnv + "=1", acpLaunchedEnv + "=/elsewhere", acpLaunchWaitEnv + "=3", "PATH=/usr/bin"}); !slices.Equal(got, []string{"PATH=/usr/bin"}) {
+	if got := cleanACPChildEnv([]string{acpHandshakeEnv + "=1", acpLaunchedEnv + "=/elsewhere", acpLaunchWaitEnv + "=3", acpSweptEnv + "=other", desktopRecoveryFD + "=4", "PATH=/usr/bin"}); !slices.Equal(got, []string{"PATH=/usr/bin"}) {
 		t.Fatalf("cleaned = %v", got)
+	}
+}
+
+func TestDesktopACPRecoversOnceAcrossChildren(t *testing.T) {
+	t.Setenv("COOP_DESKTOP_ACP", "1")
+	rt, _ := sweepRuntime(t)
+	calls := stubRecoverNetworkRuns(t, nil, nil)
+	h := newBoxWaitHarness(t)
+	a := &app{cfg: &config.Config{Egress: "filtered"}, acpCapture: &box.CapturedEgress{}, acpBoxWait: h.w, rt: rt, rtSet: true}
+	if err := a.prepareACPBoxes(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if *calls != 1 || h.checks != 1 {
+		t.Fatalf("before first spawn: %d recoveries, %d readiness checks", *calls, h.checks)
+	}
+	for i := range 4 {
+		role := forkspace.ExecutionRoleWarm
+		if i == 0 {
+			role = forkspace.ExecutionRoleActive
+		}
+		env := a.acpChildEnv("session", role, "channel")
+		if !slices.Contains(env, acpSweptEnv+"=session") {
+			t.Fatal("child did not inherit the supervisor's recovery")
+		}
+		t.Setenv(acpSweptEnv, "session")
+		child := &app{rt: rt}
+		child.inheritACPSweep("session")
+		child.settleInterruptedFilteredRuns()
+	}
+	if *calls != 1 {
+		t.Fatalf("children repeated the supervisor's recovery %d times", *calls-1)
+	}
+	if slices.Contains(a.acpChildEnv("session", forkspace.ExecutionRoleProbe, "channel"), acpSweptEnv+"=session") {
+		t.Fatal("a standalone probe inherited the desktop session's recovery")
+	}
+	other := &app{rt: rt}
+	other.inheritACPSweep("other")
+	other.settleInterruptedFilteredRuns()
+	if *calls != 2 {
+		t.Fatal("an unrelated session skipped its own recovery")
 	}
 }
 

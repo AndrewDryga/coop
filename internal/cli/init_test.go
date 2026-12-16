@@ -343,13 +343,12 @@ func snapshotInitTree(t *testing.T, root string) map[string]initTreeEntry {
 }
 
 // cannotFilterWarning is the block init prints when its runtime cannot filter network access.
-var cannotFilterWarning = []string{"Apple container can't filter network access",
-	"This project filters network access, which needs Docker.",
-	"Start or install Docker. Online agents need Docker even with open networking."}
+var cannotFilterWarning = []string{"Apple container isn't ready for filtered networking",
+	"This project filters network access.",
+	"Start Docker or run container system start on a supported Mac. Then run coop doctor."}
 
-// On Apple container a filtered project is refused at its first run (checkFilteredRuntime), so
-// init says so up front and directs the user to Docker. The committed policy stays filtered: a
-// teammate on Docker keeps it. On Docker, init says nothing extra.
+// An unqualified Apple runtime needs attention before the first filtered run.
+// The warning must leave the project's network policy intact.
 func TestInitWarnsWhenTheRuntimeCannotFilter(t *testing.T) {
 	for _, tc := range []struct {
 		runtime string

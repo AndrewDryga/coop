@@ -2291,6 +2291,37 @@ func TestACPSpawnTargetPreservesExplicitEffort(t *testing.T) {
 	}
 }
 
+func TestACPCodexSpeedFollowsAcceptedSwitches(t *testing.T) {
+	dir := t.TempDir()
+	c := New(&config.Config{ConfigDir: dir}, "codex", "gpt-6.2-sol", "high", dir, Selection{Provider: "codex"}, nil, nil, testHost())
+	request := func(id int, key, value string) {
+		c.ObserveNativeTargetRequest(fmt.Appendf(nil, `{"id":%d,"method":"session/set_config_option","params":{"sessionId":"S","configId":%q,"value":%q}}`, id, key, value))
+	}
+	check := func(want string) {
+		t.Helper()
+		settings := string(bytes.Join(c.sessionReady("S"), nil))
+		for _, key := range []string{"fast-mode", "ultrafast-mode"} {
+			if strings.Contains(settings, `"configId":"`+key+`"`) != (want == key) {
+				t.Fatalf("wanted only %q enabled after reload, got %s", want, settings)
+			}
+		}
+	}
+	request(1, "fast-mode", "on")
+	request(2, "ultrafast-mode", "on")
+	c.ObserveNativeTargetResponse([]byte(`{"id":2,"result":{}}`))
+	c.ObserveNativeTargetResponse([]byte(`{"id":1,"result":{}}`))
+	check("ultrafast-mode")
+	request(3, "fast-mode", "on")
+	c.ObserveNativeTargetResponse([]byte(`{"id":3,"error":{"message":"unavailable"}}`))
+	check("ultrafast-mode")
+	request(4, "fast-mode", "on")
+	c.ObserveNativeTargetResponse([]byte(`{"id":4,"result":{}}`))
+	check("fast-mode")
+	request(5, "fast-mode", "off")
+	c.ObserveNativeTargetResponse([]byte(`{"id":5,"result":{}}`))
+	check("")
+}
+
 // TestACPLaunchFastModeReachesEveryBox: `coop acp codex+fast` turns fast mode on. Each box's spawn
 // target carries +fast (the inner box writes Codex's service tier from it), the session's answer
 // and settings show and set the adapter's fast-mode, and only the editor turning it off ends it.

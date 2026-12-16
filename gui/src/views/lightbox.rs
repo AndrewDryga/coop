@@ -598,7 +598,14 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         .child(side),
                 )
             })
-            .child(div().min_w_0().truncate().text_size(px(12.)).text_color(theme::muted()).child(name_of(path)))
+            .child(
+                div()
+                    .id(("picture-name", i))
+                    .min_w_0()
+                    .text_size(px(12.))
+                    .text_color(theme::muted())
+                    .clipped_as(name_of(path), path.clone()),
+            )
             .when(many, |d| {
                 d.child(div().flex().flex_none().child(step(("pane-prev", i), "left", -1, cx)).child(step(
                     ("pane-next", i),
@@ -877,7 +884,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         d.child(chip(side, color))
                     })
                     .when(!comparing, |d| {
-                        d.child(div().min_w_0().truncate().text_size(px(13.)).text_color(theme::body()).child(name_of(&left)))
+                        d.child(div().min_w_0().text_size(px(13.)).text_color(theme::body()).clipped_as(name_of(&left), left.clone()))
                     })
                     .when(many && !comparing && !picking, |d| {
                         d.child(
@@ -888,7 +895,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         )
                     })
                     .when_some(verdict, |d, (text, color)| {
-                        d.child(div().min_w_0().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(color).child(text))
+                        d.child(div().min_w_0().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(color).clipped(text))
                     })
                     .child(div().flex_1())
                     .child(
@@ -1094,7 +1101,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                                     }
                                                 }),
                                         )
-                                        .child(div().truncate().text_size(px(12.)).text_color(theme::muted()).child(name_of(shot)))
+                                        .child(div().text_size(px(12.)).text_color(theme::muted()).clipped_as(name_of(shot), shot.clone()))
                                         .on_click(cx.listener(move |this, _, _, cx| this.lightbox_pick(i, cx)))
                                 }))
                             })

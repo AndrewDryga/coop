@@ -200,7 +200,7 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 		}
 	case "build":
 		if len(prev) == 1 {
-			return []string{"--egress"}
+			return []string{"--egress", approvedOnly}
 		}
 		if len(prev) == 2 && prev[1] == "--egress" {
 			return []string{"filtered", "open", "offline"}

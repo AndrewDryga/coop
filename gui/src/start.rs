@@ -1,17 +1,5 @@
-//! `coop up`'s approvals for the side panel of the Boxes page.
-//!
-//! coop prints the questions a start would ask at a terminal as JSON with `coop up --json`, with a
-//! digest of everything a yes saves or the start attaches: the Compose file, the runtime and
-//! volumes, the image IDs and the secret files. `coop up --digest <digest> --yes` then starts with
-//! the person's answers, only while the review still has that digest. So the panel asks coop's own
-//! questions in its words, and a start whose services changed after they were shown is refused. A
-//! start that asks nothing begins at once: pressing Start services asked for it.
-//!
-//! While the start runs, the panel shows what coop prints as it prints it: a dependency's start, its
-//! latest log lines and Compose's output can take minutes.
-//!
-//! A review coop can answer only at a terminal (`needs_terminal`) goes to `coop up` in the
-//! window's console.
+//! Structured service reviews for the simulated console and the headless `--start-probe`.
+//! The live desktop terminal runs interactive `coop up` directly.
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
@@ -31,8 +19,6 @@ pub struct Session {
     dir: String,
     program: PathBuf,
     state: Mutex<State>,
-    /// The window has shown this session's end.
-    pub told: AtomicBool,
     /// The person closed the panel: a start that has not begun never runs.
     cancelled: AtomicBool,
 }
@@ -77,7 +63,6 @@ impl Session {
             dir: dir.to_string(),
             program,
             state: Mutex::new(State::default()),
-            told: AtomicBool::new(false),
             cancelled: AtomicBool::new(false),
         });
         let shared = session.clone();
@@ -114,7 +99,6 @@ impl Session {
             dir: String::new(),
             program: PathBuf::new(),
             state: Mutex::new(State { doc: Some(doc), ..Default::default() }),
-            told: AtomicBool::new(false),
             cancelled: AtomicBool::new(false),
         });
         session.start_when_answered();
@@ -126,11 +110,13 @@ impl Session {
     }
 
     /// Ends the session when the person closes its panel. A start already running finishes.
+    #[cfg(test)]
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);
     }
 
     /// The review is being read or the services are starting.
+    #[cfg(test)]
     pub fn busy(&self) -> bool {
         let state = self.lock();
         state.done.is_none() && (state.doc.is_none() || state.starting)
@@ -248,10 +234,6 @@ impl Session {
         if state.done.is_none() {
             review.question = (!state.starting).then(|| asked.get(state.answers.len()).map(|q| q.to_string())).flatten();
             review.working = review.question.is_none().then_some(STARTING);
-            // The latest line stays in sight below it while the output above scrolls.
-            if state.starting {
-                review.after = state.output.back().cloned().into_iter().collect();
-            }
         }
         review
     }
@@ -625,7 +607,7 @@ mod tests {
     }
 
     /// The owner's immersive-web: coop up started a dependency for minutes, and the panel said only
-    /// "Starting services…". Each line coop prints shows while it runs, the latest below the output.
+    /// "Starting services…". Each line coop prints shows while it runs.
     #[test]
     fn a_running_start_shows_what_coop_prints_as_it_prints_it() {
         let dir = scratch("following");
@@ -641,7 +623,7 @@ mod tests {
         let output = review.parts.iter().filter(|p| p.title == OUTPUT);
         let rows: Vec<&str> = output.flat_map(|p| p.rows.iter().map(|r| r.text.as_str())).collect();
         assert_eq!(rows, ["Starting uses.api in /x/api…", "uses.api: Pulling images"]);
-        assert_eq!(review.after, ["uses.api: Pulling images"], "the latest line, in sight below the output");
+        assert!(review.after.is_empty(), "progress is shown once");
         std::fs::write(dir.join("go"), "").unwrap();
         let review = wait(&session, |r| r.done.is_some());
         assert_eq!(review.done, Some(true));

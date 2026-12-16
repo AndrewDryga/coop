@@ -287,9 +287,11 @@ func sealApproveReview(doc *approveReviewJSON) {
 // approveProjectReviews is coop approve's review of a project's uses: dependencies and mcp: servers:
 // each is nil when nothing in it waits for approval.
 type approveProjectReviews struct {
+	serve project.Serve
 	// The desktop can offer a start even when resolution still needs a checkout.
-	autoServices bool
-	uses         *box.UsesReview
+	autoServices        bool
+	autoServiceProjects []string
+	uses                *box.UsesReview
 	// usesErr is why the dependencies did not resolve. As at a terminal, it holds no other review up.
 	usesErr        error
 	mcp            *box.ProjectMCPReview
@@ -304,6 +306,7 @@ func (a *app) reviewProjectDependencies(ctx context.Context, repo string) (appro
 	if err != nil {
 		return reviews, nil
 	}
+	reviews.serve = p.Serve
 	if len(p.Uses) != 0 {
 		uses, err := box.ReviewUses(ctx, repo, p)
 		if err != nil {
@@ -316,9 +319,14 @@ func (a *app) reviewProjectDependencies(ctx context.Context, repo string) (appro
 				}
 			}
 		} else {
-			reviews.autoServices = slices.ContainsFunc(uses.Uses, func(use box.ResolvedUse) bool {
-				return use.Start == project.StartAuto && use.Path != "" && use.URL == "" && len(use.ReadyPorts()) > 0
-			})
+			for _, use := range uses.Uses {
+				if use.Start == project.StartAuto && use.Path != "" && use.URL == "" && len(use.ReadyPorts()) > 0 {
+					reviews.autoServices = true
+					if !slices.Contains(reviews.autoServiceProjects, use.Path) {
+						reviews.autoServiceProjects = append(reviews.autoServiceProjects, use.Path)
+					}
+				}
+			}
 			if uses.Pending() {
 				reviews.uses = &uses
 			}

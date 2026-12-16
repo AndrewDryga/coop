@@ -100,23 +100,30 @@ func AdmitNetwork(cfg *config.Config, rt runtime.Runtime, spec RunSpec, options 
 			cfg.SetEgress(again.Egress)
 		}
 		return capture, err
-	}, func(dfRel string) error { return RebuildApprovedProject(cfg, rt, spec, dfRel) })
+	}, func(dfRel string) (string, error) {
+		return rebuildForLaunch(cfg, rt, spec, dfRel)
+	})
 	return capture, withBuildCommand(cfg, spec, err)
 }
 
 // admitRebuildingApproved admits, and when the only thing missing is a project image a person already
 // approved, rebuilds it and admits again: once, not a rebuild loop. A change after this point is a new
 // miss, and the final launch proofs remain the last authority before execution.
-func admitRebuildingApproved(options NetworkAdmission, admit func() (*CapturedEgress, error), rebuild func(dfRel string) error) (*CapturedEgress, error) {
+func admitRebuildingApproved(options NetworkAdmission, admit func() (*CapturedEgress, error), rebuild func(dfRel string) (string, error)) (*CapturedEgress, error) {
 	capture, err := admit()
 	var required *ProjectBuildRequired
 	if !errors.As(err, &required) || !required.Approved || options.ExistingQualification || options.ProjectBuild != RebuildApproved {
 		return capture, err
 	}
-	if err := rebuild(required.Dockerfile); err != nil {
+	reported, err := rebuild(required.Dockerfile)
+	if err != nil {
 		return nil, err
 	}
-	return admit()
+	capture, err = admit()
+	if err == nil && capture != nil {
+		capture.reportedBuild = reported
+	}
+	return capture, err
 }
 
 // CheckNetworkApproval checks the same requests as launch without changing the configuration,
@@ -645,11 +652,11 @@ func networkAdmissionInput(cfg *config.Config, p *project.Project, options Netwo
 
 // checkFilteredRuntime refuses a launch whose runtime can never serve a filtered box. Every
 // filtered entry point asks it before it opens the approval store or starts the host
-// qualification, so the refusal names the feature and Docker and leaves no authority state behind
+// qualification, so the refusal names the feature and supported runtimes and leaves no authority state behind
 // — instead of surfacing much later as a gateway bind failure. It is the FIRST filtered gate:
 // unsetting COOP_IMAGE gets a person on another runtime nowhere. Only launches ask it; resolving
 // what a policy means does not. Filtered is the built-in default, so the refusal names every way
-// to choose another mode as well as the runtime that works.
+// to choose another mode as well as the supported runtimes.
 func checkFilteredRuntime(rt runtime.Runtime) error {
 	if rt.SupportsFilteredNetwork() {
 		return nil
@@ -659,7 +666,7 @@ func checkFilteredRuntime(rt runtime.Runtime) error {
 			return err
 		}
 	}
-	return fmt.Errorf("filtered networking needs docker; %s cannot run the network gateway — run this with --egress open or --egress offline, set COOP_EGRESS, or set COOP_RUNTIME=docker", filepath.Base(rt.Name))
+	return fmt.Errorf("filtered networking needs Docker or Apple Container. %s cannot enforce the network rules. Set COOP_RUNTIME=docker or COOP_RUNTIME=container, or choose another mode with --egress open, --egress offline or COOP_EGRESS", filepath.Base(rt.Name))
 }
 
 // checkFilteredSupport refuses a combination this release cannot enforce, before

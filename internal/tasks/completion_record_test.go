@@ -184,6 +184,8 @@ func TestWorkerNotes(t *testing.T) {
 		{"worker entries", template + "\n- Claimed by claude (PID 101)\n- Fixed the fallback.\n", "- Claimed by claude (PID 101)\n- Fixed the fallback.", 12},
 		{"an entry among comments", "<!-- one -->\n# Log — T\n\nNote.\n<!-- two -->\n", "Note.", 12},
 		{"the last lines of a long log", template + long, "line 3\nline 4", 2},
+		{"timeline before and after", template + taskLogNote(transitionNote(StateTodo, StateInProgress)) + long + taskLogNote(transitionNote(StateInProgress, StateDone)), "line 3\nline 4", 2},
+		{"similar worker note", template + "- Task entered review after the fix.\n", "- Task entered review after the fix.", 12},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := workerNotes(tc.log, tc.n); got != tc.want {

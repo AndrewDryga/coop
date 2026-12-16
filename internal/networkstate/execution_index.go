@@ -92,7 +92,7 @@ func (e *Evidence) ExecutionIndex() (ExecutionIndexPage, error) {
 			missing = append(missing, id)
 		}
 	}
-	read := e.files.summaries(missing)
+	read := e.files.summaries(missing, nil)
 	page.Incomplete = page.Incomplete || read.Incomplete
 	page.Unreadable += read.Unreadable
 	page.UnreadableNames = append(page.UnreadableNames, read.UnreadableNames...)
@@ -218,7 +218,7 @@ func (e *Evidence) ConfirmExecutions(runs []IndexedExecution) ExecutionPage {
 	for _, run := range runs {
 		ids = append(ids, run.ID)
 	}
-	read := e.files.summaries(ids)
+	read := e.files.summaries(ids, nil)
 	indexed := make(map[string]IndexedExecution, len(runs))
 	for _, run := range runs {
 		indexed[run.ID] = run

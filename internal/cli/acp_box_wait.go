@@ -171,6 +171,11 @@ func (a *app) newACPBoxWait(ctrl *acpctl.Control, restarter *acpproxy.Restarter,
 		},
 		lockBusy: func() error { return box.EditorServiceLaunchBusy(a.rt, spec) },
 		rebuild: func(ctx context.Context, dfRel string) error {
+			release, err := a.desktopBudget().build(ctx, true)
+			if err != nil {
+				return err
+			}
+			defer release()
 			build := spec
 			build.Ctx, build.Quiet, build.Stderr = ctx, true, os.Stderr // stdout is the editor's wire
 			return box.RebuildApprovedProject(a.cfg, a.rt, build, dfRel)
@@ -184,6 +189,11 @@ func (a *app) newACPBoxWait(ctrl *acpctl.Control, restarter *acpproxy.Restarter,
 			if !ok {
 				return errors.New("the reviewed project build is no longer available")
 			}
+			release, err := a.desktopBudget().build(ctx, false)
+			if err != nil {
+				return err
+			}
+			defer release()
 			rt, err := a.rt.FreezeCompose(ctx)
 			if err != nil {
 				return err

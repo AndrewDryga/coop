@@ -110,7 +110,7 @@ func selectFilesystemAdmission(ctx context.Context, rt runtime.Runtime, cfg *con
 	case !cfg.NoNewPrivileges && spec.CapturedEgress == nil:
 		reason = "Kernel protection needs no-new-privileges, which COOP_NO_NEW_PRIVILEGES turned off"
 	case !rt.IsDocker():
-		reason = "Kernel protection needs Docker; this box runs on another runtime"
+		reason = "Kernel protection needs Docker or a ready Apple Container runtime"
 	case !filesystemProfileCandidate(spec.Repo):
 		reason = "Kernel protection needs the project on APFS (macOS) or ext4 or XFS (Linux)"
 	}

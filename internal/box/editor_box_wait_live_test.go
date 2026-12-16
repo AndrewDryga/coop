@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/acpproxy"
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/runtime"
@@ -782,10 +783,25 @@ func TestRestrictedNetworkEditorProtocol(t *testing.T) {
 	if os.Getenv("COOP_NETWORK_TRIAL_STATE") == "" {
 		t.Skip("requires a qualified host")
 	}
-	t.Setenv("COOP_RUNTIME", editorRuntime(t).Name)
+	rt := editorRuntime(t)
+	t.Setenv("COOP_RUNTIME", rt.Name)
 	for _, mode := range []string{"filtered", "open"} {
 		t.Run(mode, func(t *testing.T) {
 			repo := waitRepo(t, map[string]string{"README.md": "# Editor fixture\n"})
+			// A fresh Docker host has neither image. Keep the cold builds outside
+			// the editor deadline. Open runs use a different image from filtered runs.
+			if rt.IsDocker() {
+				switch mode {
+				case "filtered":
+					waitRun(t, repo, liveCoop(t), "net", "setup")
+				case "open":
+					cfg := &config.Config{BaseImage: ManagedBaseRepository}
+					ResolveBaseImage(cfg)
+					if rt.ImageIDContext(t.Context(), cfg.BaseImage) == "" {
+						waitRun(t, repo, liveCoop(t), "build", "--egress", "open")
+					}
+				}
+			}
 			checkEditorProtocol(t, repo, mode)
 		})
 	}

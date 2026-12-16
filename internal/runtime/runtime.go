@@ -34,9 +34,10 @@ const leaderReapTimeout = time.Second
 type Runtime struct {
 	appleReady, appleStopped       bool
 	Name                           string
-	composeEndpoint, composeDaemon string // frozen local Docker target for one service operation
-	composeVersion                 string // that daemon's engine version, as it reported it
-	approvedBuild                  bool   // ForApprovedBuild: a project build no person started
+	composeEndpoint, composeDaemon string  // frozen local Docker target for one service operation
+	composeVersion                 string  // that daemon's engine version, as it reported it
+	approvedBuild                  bool    // ForApprovedBuild: a project build no person started
+	helperDocker                   *Docker // only for a filtered helper and its private volume
 }
 
 type runtimeKind int
@@ -432,8 +433,16 @@ type Helper struct {
 // StartHelper launches the runtime with args, stderr going to stderr, and returns the running
 // helper with its stdio pipes attached. The caller closes stdout after its reader finishes.
 func (r Runtime) StartHelper(stderr io.Writer, args ...string) (*Helper, error) {
-	args = withSELinuxLabel(r.selinuxFor(args), args)
-	cmd := exec.Command(r.Name, args...)
+	var cmd *exec.Cmd
+	if d := r.helperDocker; d != nil {
+		if d.closed.Load() || !d.launchAllowed || len(args) == 0 || args[0] != "run" {
+			return nil, errors.New("invalid bound Docker helper launch")
+		}
+		args = slices.Insert(slices.Clone(args), 1, "--pull=never")
+		cmd = d.helperCommand(context.Background(), withSELinuxLabel(selinuxDaemon(d.info.SecurityOptions), args)...)
+	} else {
+		cmd = exec.Command(r.Name, withSELinuxLabel(r.selinuxFor(args), args)...)
+	}
 	cmd.Stderr = stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// Wait must not own this reader: it can reap before the caller drains final output.
@@ -580,11 +589,26 @@ func exitCode(name string, err error) (int, error) {
 // Silent reports whether an invocation succeeds, discarding its output. Used for
 // existence probes like `image inspect` and `network inspect`.
 func (r Runtime) Silent(args ...string) bool {
-	return exec.Command(r.Name, args...).Run() == nil
+	return r.SilentContext(context.Background(), args...)
+}
+
+// SilentContext keeps setup commands inside the launch's cancellation boundary.
+func (r Runtime) SilentContext(ctx context.Context, args ...string) bool {
+	if d := r.helperDocker; d != nil {
+		// The channel's private volume outlives the filtered workload binding.
+		// Only its removal is allowed after teardown.
+		if len(args) < 3 || args[0] != "volume" || !(args[1] == "rm" || args[1] == "create" && !d.closed.Load()) {
+			return false
+		}
+		ctx, cancel := context.WithTimeout(ctx, dockerControlTimeout)
+		defer cancel()
+		return d.helperCommand(ctx, args...).Run() == nil
+	}
+	return exec.CommandContext(ctx, r.Name, args...).Run() == nil
 }
 
 // ImageID is the id of the image a reference names now, or "" when it cannot be told — a missing
-// image, a runtime that does not answer, or Apple container, whose ids this does not read.
+// image or a runtime that does not answer.
 func (r Runtime) ImageID(image string) string {
 	return r.ImageIDContext(context.Background(), image)
 }
@@ -610,9 +634,8 @@ func (r Runtime) ImageIDContext(parent context.Context, image string) string {
 	return id
 }
 
-// ImageTags lists every local tag of one repository, as `repository:tag`. Apple container reads as
-// none: coop builds no image there through this path. A query failure is an error, never an empty
-// list — a caller that removes what it does not see must not read a broken runtime as "nothing".
+// ImageTags lists every local tag of one repository, as `repository:tag`. A query
+// failure is an error. Cleanup must not read a broken runtime as an empty list.
 func (r Runtime) ImageTags(ctx context.Context, repository string) ([]string, error) {
 	if repository != "" && r.AppleReady() {
 		return r.appleTags(ctx, repository)

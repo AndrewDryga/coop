@@ -798,7 +798,7 @@ agent settings, a Compose file, a Dockerfile or CI config</li>
 <li>a task added to or changed in your task queue</li>
 </ul>
 <p>A secret your branch already has doesn&#39;t block a fork that edits the same file. Your checkout can&#39;t
-have uncommitted changes to tracked files when you merge: an ordinary fork&#39;s merge then exits <code>3</code>
+have uncommitted changes to tracked files when you merge: the merge of an ordinary or isolated fork then exits <code>3</code>
 and changes nothing. An untracked file stops the merge only
 when the fork adds a file at the same path.</p>
 <p>A merge never deletes a fork that still has uncommitted changes.</p>

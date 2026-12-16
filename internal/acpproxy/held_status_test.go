@@ -27,6 +27,7 @@ func TestProxyHeldPromptStatusDoesNotAdmitPrompt(t *testing.T) {
 				return false, nil, nil, false
 			},
 			PromptForwarded: func([]byte, bool) { t.Fatal("held prompt was forwarded") },
+			PromptWritten:   func() { t.Fatal("held prompt triggered background work") },
 		},
 	}
 	p.fromClient([]byte(`{"jsonrpc":"2.0","id":1,"method":"session/prompt","params":{"sessionId":"S","prompt":[]}}` + "\n"))

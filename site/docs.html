@@ -162,11 +162,11 @@
 
       <section class="doc-section" id="install">
         <h2>Install</h2>
-        <p class="section-lead">co:op runs on macOS and Linux, on amd64 or arm64 machines. You need Git and Docker. The installer downloads a single executable:</p>
+        <p class="section-lead">co:op runs on macOS and Linux, on amd64 or arm64 machines. You need Git and a container runtime. Use Docker on either system or <a href="install.html#container-runtimes">Apple Container</a> on an Apple silicon Mac with macOS 26 or later. The installer downloads a single executable:</p>
         <ul class="cmds" role="list">
           <li data-copy-kind="install"><code data-copy-source><span class="k">curl</span> -fsSL https://coop.dryga.com/<wbr>install.sh | sh</code></li>
         </ul>
-        <p>The script puts <code>coop</code> in <code>~/.local/bin</code>. If it finds Docker, it also builds the sandbox image and runs <code>coop doctor</code> to check it. If you install Docker later, run those two steps yourself:</p>
+        <p>The script puts <code>coop</code> in <code>~/.local/bin</code>. If it finds Docker or Apple Container, it also builds the sandbox image and runs <code>coop doctor</code> to check it. If you install the runtime later, run those two steps yourself:</p>
         <ul class="cmds" role="list">
           <li><code data-copy-source><span class="k">coop</span> build --egress open <span class="o">&amp;&amp;</span> <span class="k">coop</span> doctor</code></li>
         </ul>
@@ -289,7 +289,7 @@ box:
           <li><code data-copy-source><span class="k">coop</span> net blocked &lt;host&gt;</code><span class="cmd-note"># how to allow a blocked host</span></li>
         </ul>
         <p>Besides <code>filtered</code>, a project can be <code>open</code> (everything) or <code>offline</code> (no network).</p>
-        <p>Before the first filtered run, co:op checks that Docker can enforce the rules. It repeats those checks when the saved results are no longer valid. Run <code>coop net setup</code> to check ahead of time.</p>
+        <p>Before the first filtered run, co:op checks that the runtime can enforce the rules. It repeats those checks when the saved results are no longer valid. Run <code>coop net setup</code> to check ahead of time.</p>
         <p class="doc-more"><a href="networking.html">Networking in full<span class="go" aria-hidden="true">→</span></a></p>
       </section>
 
@@ -721,7 +721,7 @@ roles:
             </tr>
             <tr>
               <td><code>COOP_RUNTIME</code></td>
-              <td>Force <code>docker</code> or <code>container</code> instead of detecting one (detection prefers Docker).</td>
+              <td>Choose <code>docker</code> or <code>container</code>. By default, co:op prefers a running Docker daemon.</td>
             </tr>
             <tr>
               <td><code>COOP_MEMORY</code>, <code>COOP_CPUS</code></td>
@@ -768,7 +768,7 @@ roles:
             </tr>
             <tr>
               <td>"no container runtime found"</td>
-              <td>Install Docker, then run <code>coop build --egress open &amp;&amp; coop doctor</code>. Apple <code>container</code> runs only plain commands on an open network, without agent sign-in.</td>
+              <td>Install and start Docker or, on a supported Mac, <a href="install.html#container-runtimes">Apple Container</a>. Then run <code>coop net setup</code> and <code>coop doctor</code>.</td>
             </tr>
             <tr>
               <td>"image … not built"</td>

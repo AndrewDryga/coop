@@ -156,6 +156,22 @@ func (d *Docker) Close() error {
 
 func (d *Docker) Endpoint() string { return d.endpoint }
 func (d *Docker) Binary() string   { return d.binary }
+
+// HelperRuntime pins a channel helper and its volume to the same Docker endpoint
+// and private CLI configuration as the filtered box.
+func (d *Docker) HelperRuntime(ctx context.Context) (Runtime, error) {
+	if err := d.VerifyLaunch(ctx); err != nil {
+		return Runtime{}, err
+	}
+	return Runtime{Name: d.binary, helperDocker: d}, nil
+}
+
+func (d *Docker) helperCommand(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := contextCommand(ctx, d.binary, append([]string{"--config", d.clientConfig, "--host", d.endpoint}, args...)...)
+	cmd.Env = slices.Clone(d.env)
+	return cmd
+}
+
 func (d *Docker) Info() DockerInfo {
 	value := d.info
 	value.SecurityOptions = slices.Clone(value.SecurityOptions)

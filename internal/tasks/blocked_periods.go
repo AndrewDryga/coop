@@ -2,10 +2,12 @@ package tasks
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -121,23 +123,51 @@ func noteBlockedMove(dir string, blocked bool) {
 	_ = appendTaskLogNoteIn(root, fmt.Sprintf("%s%s%s%d", blockedAtNote, at, onQuestion, question))
 }
 
-// taskBlockedPeriods is the periods item spent blocked, from its log.md. Every block leaves a
-// decision.md, which Coop never removes, so a task without one was never blocked and its log is not
-// read. An open last period on a task that is not blocked now lost the note of its end; Coop does
-// not guess one, so that period is left out. A task blocked before Coop kept these notes has none.
-func taskBlockedPeriods(item Item) []BlockedPeriod {
-	if !item.HasDecision {
-		return nil
+// A status watcher revisits every archived task even when only one open
+// task changed. Keep parsed periods, never the body of the log.
+type periodCache struct {
+	stamp       os.FileInfo
+	hasDecision bool
+	states      []StatePeriod
+	blocks      []BlockedPeriod
+}
+
+var archivedPeriods sync.Map // log path → periodCache
+
+// Read the log once for both histories. An open block that disagrees
+// with the folder lost its end note and is omitted.
+func taskPeriods(item Item) ([]StatePeriod, []BlockedPeriod) {
+	path := filepath.Join(item.Dir, "log.md")
+	var stamp os.FileInfo
+	if item.State == StateDone {
+		stamp, _ = os.Lstat(path)
+		if stamp == nil || validateTaskMetadataFile("log.md", stamp) != nil {
+			return nil, nil
+		}
+		if hit, ok := archivedPeriods.Load(path); ok {
+			old := hit.(periodCache)
+			if old.hasDecision == item.HasDecision && os.SameFile(stamp, old.stamp) && stamp.ModTime().Equal(old.stamp.ModTime()) && stamp.Size() == old.stamp.Size() {
+				return slices.Clone(old.states), slices.Clone(old.blocks)
+			}
+		}
 	}
-	log, _, err := readOptionalTaskMetadataPath(filepath.Join(item.Dir, "log.md"))
+	log, _, err := readOptionalTaskMetadataPath(path)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	periods := blockedPeriods(string(log))
-	if stillBlocked(periods) && item.State != StateBlocked {
-		periods = periods[:len(periods)-1]
+	body := string(log)
+	states := statePeriods(body, item.State)
+	var periods []BlockedPeriod
+	if item.HasDecision {
+		periods = blockedPeriods(body)
+		if stillBlocked(periods) && item.State != StateBlocked {
+			periods = periods[:len(periods)-1]
+		}
 	}
-	return periods
+	if stamp != nil {
+		archivedPeriods.Store(path, periodCache{stamp, item.HasDecision, slices.Clone(states), slices.Clone(periods)})
+	}
+	return states, periods
 }
 
 // openBlockedSince is when the period item still waits in began, or zero when none is recorded.

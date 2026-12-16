@@ -98,6 +98,11 @@ func (a *app) cmdUp(args []string) (int, error) {
 	if err != nil {
 		return -1, err
 	}
+	if a.desktop != nil && !asJSON {
+		if err := a.registerDesktopStart(repo); err != nil {
+			return 1, err
+		}
+	}
 	var answers *upAnswers
 	if digest != nil {
 		answers = &upAnswers{digest: *digest, secretFiles: secretFiles}
@@ -156,7 +161,7 @@ func (a *app) reviewUp(repo string, p *project.Project, uses box.UsesReview) (up
 		doc.Digest = upReviewDigest(doc)
 		return doc, 0, nil
 	}
-	file, rel, start, code, err := a.lockServicesStart(repo, p, usesSHA256)
+	file, rel, start, code, err := a.lockServicesStart(context.Background(), repo, p, usesSHA256)
 	if err != nil {
 		return upReviewJSON{}, code, err
 	}
@@ -176,11 +181,20 @@ func (a *app) upServices(repo string, p *project.Project, serving bool, answers 
 	if (serving || (answers == nil && len(p.Uses) > 0)) && box.ComposeFileAt(repo, p.ComposeRel()) == "" {
 		return 0, nil
 	}
+	// Take the host lease before the project service lock, in the same
+	// order as box.Run. Dependencies and the dev server get their own.
+	launch, cancelLaunch := context.WithCancel(context.Background())
+	defer cancelLaunch()
+	release, err := a.desktopBudget().start(launch)
+	if err != nil {
+		return 1, err
+	}
+	defer release()
 	var usesSHA256 string
 	if answers != nil {
 		usesSHA256 = answers.usesSHA256
 	}
-	file, rel, start, code, err := a.lockServicesStart(repo, p, usesSHA256)
+	file, rel, start, code, err := a.lockServicesStart(launch, repo, p, usesSHA256)
 	if err != nil {
 		return code, err
 	}
@@ -231,8 +245,18 @@ func (a *app) upServices(repo string, p *project.Project, serving bool, answers 
 	for _, volume := range review.Volumes {
 		progress.volumes = append(progress.volumes, volume.Name)
 	}
+	// Keep normal interrupt handling at approval prompts. Compose runs in a
+	// separate process group, so forward cancellation only during startup.
+	if a.desktop != nil {
+		interrupt, stop := signal.NotifyContext(launch, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		defer context.AfterFunc(interrupt, cancelLaunch)()
+	}
 	started, err := start.Up(file, review, out, progress, box.ConfigExposureRoots(a.cfg)...)
 	progress.flush()
+	if launch.Err() != nil {
+		return 130, nil
+	}
 	if out.seen || errOut.seen {
 		ui.Note("")
 	}
@@ -246,12 +270,15 @@ func (a *app) upServices(repo string, p *project.Project, serving bool, answers 
 	for _, port := range started.Ports {
 		ui.Note("    %s://localhost:%d → %s port %d", port.Scheme, port.HostPort, ui.SafeInline(port.Service), port.ContainerPort)
 	}
+	if serving {
+		ui.Note("")
+	}
 	return 0, nil
 }
 
 // lockServicesStart checks what a start of the project's services needs and takes the start's lock.
 // The caller releases it.
-func (a *app) lockServicesStart(repo string, p *project.Project, usesSHA256 string) (file, rel string, start *box.ComposeStart, code int, err error) {
+func (a *app) lockServicesStart(ctx context.Context, repo string, p *project.Project, usesSHA256 string) (file, rel string, start *box.ComposeStart, code int, err error) {
 	if err := a.rt.EnsureDaemon(); err != nil {
 		return "", "", nil, 1, reported("Could not start services",
 			runtimeUnavailableReason(a.rt.Name),
@@ -259,8 +286,8 @@ func (a *app) lockServicesStart(repo string, p *project.Project, usesSHA256 stri
 	}
 	if !a.rt.SupportsCompose() {
 		return "", "", nil, 1, reported("Could not start services",
-			fmt.Sprintf("%s does not support Compose.", runtimeTitle(a.rt.Name)),
-			"Use Docker for this project's services.")
+			fmt.Sprintf("%s isn't ready to run project services.", runtimeTitle(a.rt.Name)),
+			"Run coop doctor to check the runtime.")
 	}
 	file = box.ComposeFileAt(repo, p.ComposeRel())
 	if file == "" {
@@ -276,11 +303,14 @@ func (a *app) lockServicesStart(repo string, p *project.Project, usesSHA256 stri
 	}
 	// A start waits only for another start of this checkout's services, except on a host without
 	// kernel filesystem protection, where it still waits for the boxes working here (LockComposeStart).
-	env := box.ResolveUsesEnvironment(context.Background(), repo, p, "")
+	env := box.ResolveUsesEnvironment(ctx, repo, p, "")
 	if usesSHA256 != "" && upUsesDigest(env.Approved) != usesSHA256 {
 		return "", "", nil, 1, reported("Services were not started", "The project dependencies changed since the review.", "Review them again: coop up --json")
 	}
-	usesCtx := box.WithUsesEnvironment(context.Background(), env)
+	usesCtx := box.WithUsesEnvironment(ctx, env)
+	if a.desktop != nil {
+		usesCtx = box.TrackServiceStarts(usesCtx, a.registerDesktopService)
+	}
 	start, err = box.LockComposeStart(usesCtx, a.rt, repo)
 	if err != nil {
 		return "", "", nil, 1, reported("Could not start services", sentence(firstLine(err)), "Run coop up again.")
@@ -766,8 +796,8 @@ func (a *app) downServices(args []string) (int, error) {
 	}
 	if !a.rt.SupportsCompose() {
 		return 1, reported("Could not stop services",
-			fmt.Sprintf("%s does not support Compose.", runtimeTitle(a.rt.Name)),
-			"Use Docker for this project's services.")
+			fmt.Sprintf("%s isn't ready to run project services.", runtimeTitle(a.rt.Name)),
+			"Run coop doctor to check the runtime.")
 	}
 	a.removeKilledRunServices(repo)
 	file := box.ComposeFileAt(repo, p.ComposeRel())
