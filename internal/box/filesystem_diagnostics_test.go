@@ -2,16 +2,21 @@ package box
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/fsfilter"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/testutil/dockersock"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -145,6 +150,58 @@ func TestFilesystemSelectionReportsQuietFallback(t *testing.T) {
 	reports = nil
 	if _, err := selectFilesystemAdmission(t.Context(), runtime.Runtime{Name: "podman"}, &config.Config{}, spec, nil, nil, nil); err != nil || len(reports) != 1 || !strings.Contains(reports[0].Reason, "no-new-privileges") {
 		t.Fatalf("no-new-privileges fallback: %v %+v", err, reports)
+	}
+}
+
+func TestFilesystemFirstLaunchAfterFilteredBuild(t *testing.T) {
+	const hidden = "marker/trust/C2PA-TRUST-LIST.pem"
+	x := newApprovedRebuildFixture(t)
+	x.write(hidden, "inert fixture")
+	x.explicitBuild()
+	spec := RunSpec{Repo: x.repo, Quiet: true, CapturedEgress: &CapturedEgress{}}
+	if err := x.f.selectImage(t.Context(), x.rt, x.cfg, spec, x.candidate, true); err != nil {
+		t.Fatal(err)
+	}
+	spec.Image = x.f.image
+
+	// The build succeeded and the launch proved its ID. Only the first filesystem
+	// inspection misses it. Falling back here would refuse this name on APFS.
+	var inspections atomic.Int32
+	endpoint := dockersock.ServeHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/info":
+			_ = json.NewEncoder(w).Encode(dockersock.Info{ID: "fixture-daemon", OSType: "linux", Architecture: "arm64", ServerVersion: "29.4.0", KernelVersion: "fixture"})
+		case "/images/" + fixtureBuiltImage + "/json":
+			if inspections.Add(1) != 2 {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"Id": fixtureBuiltImage, "Config": map[string]any{"Cmd": []string{"sh"}}})
+		default:
+			t.Errorf("unexpected Docker request %s", r.URL.Path)
+			http.Error(w, "unexpected", http.StatusBadRequest)
+		}
+	}))
+	docker, err := runtime.BindDockerForSetup(t.Context(), x.rt, endpoint, "fixture-daemon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer docker.Close()
+	execution, err := filesystemLaunchImage(t.Context(), docker, spec)
+	if err != nil || execution == nil || execution.ID != fixtureBuiltImage || len(execution.Cmd) != 1 || execution.Cmd[0] != "sh" {
+		t.Fatalf("first launch lost the built image: %+v, %v", execution, err)
+	}
+	snapshot, err := captureFilesystemSnapshot(x.repo, fsfilter.Profile{Fold: true, Normalize: true}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.protected[snapshot.objects[hidden].id]&fsfilter.Secret == 0 {
+		t.Fatal("long PEM name escaped the case-folding policy")
+	}
+	// A genuinely removed image must stop the launch without suggesting case exposure.
+	execution, err = filesystemLaunchImage(t.Context(), docker, spec)
+	if execution != nil || !errors.Is(err, runtime.ErrDockerImageMissing) || !strings.Contains(err.Error(), fixtureBuiltImage) || inspections.Load() != 4 {
+		t.Fatalf("removed image: %+v, %v after %d inspections", execution, err, inspections.Load())
 	}
 }
 

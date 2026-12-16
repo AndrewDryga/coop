@@ -79,6 +79,34 @@ func (r FilesystemReport) fallbackError(err error) error {
 	return &FilesystemFallbackError{Reason: r.Reason, Err: err}
 }
 
+// Only an ordinary launch can let Docker pull a missing tag under mount protection.
+// Filtered launches already proved an immutable ID on this daemon. Inspect its
+// startup settings directly and recheck a contradictory 404 once, by the same ID.
+func filesystemLaunchImage(ctx context.Context, docker *runtime.Docker, spec RunSpec) (*runtime.DockerImageExecution, error) {
+	image := spec.Image
+	if spec.CapturedEgress == nil {
+		var err error
+		image, _, err = docker.Image(ctx, image)
+		if errors.Is(err, runtime.ErrDockerImageMissing) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	execution, err := docker.ImageExecution(ctx, image)
+	if spec.CapturedEgress != nil && errors.Is(err, runtime.ErrDockerImageMissing) {
+		execution, err = docker.ImageExecution(ctx, image)
+		if errors.Is(err, runtime.ErrDockerImageMissing) {
+			return nil, fmt.Errorf("%w: the verified box image %s disappeared during startup — run 'coop build' again", err, image)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &execution, nil
+}
+
 func selectFilesystemAdmission(ctx context.Context, rt runtime.Runtime, cfg *config.Config, spec RunSpec, mounts []Mount, binding *runtime.Docker, progress func(string)) (admission *filesystemAdmission, result error) {
 	// Every mount fallback names its own cause: the doctor line above it already says "mounts".
 	var reason string
@@ -141,21 +169,15 @@ func selectFilesystemAdmission(ctx context.Context, rt runtime.Runtime, cfg *con
 		reason = err.Error()
 		return nil, nil
 	}
-	image, _, err := docker.Image(ctx, spec.Image)
-	if errors.Is(err, runtime.ErrDockerImageMissing) {
-		// Kernel protection inspects the image before Docker would pull it. This launch lets Docker
-		// pull it under mount protection; the next one finds it and uses the kernel.
+	execution, err := filesystemLaunchImage(ctx, docker, spec)
+	if err != nil {
+		return nil, err
+	}
+	if execution == nil {
 		reason = "The box image is not on this Docker yet, so this launch uses mount-based filesystem protection"
 		return nil, nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	execution, err := docker.ImageExecution(ctx, image)
-	if err != nil {
-		return nil, err
-	}
-	if err := filesystemImageSupported(execution); err != nil {
+	if err := filesystemImageSupported(*execution); err != nil {
 		reason = err.Error()
 		return nil, nil
 	}
@@ -174,8 +196,8 @@ func selectFilesystemAdmission(ctx context.Context, rt runtime.Runtime, cfg *con
 	if err != nil {
 		return nil, err
 	}
-	a.workloadImage = image
-	a.workloadExecution = &execution
+	a.workloadImage = execution.ID
+	a.workloadExecution = execution
 	return a, nil
 }
 

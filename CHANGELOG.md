@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Filtered boxes retry a missing image check once so a brief Docker lookup failure no longer prompts you to expose long filenames on case-insensitive disks.
 - Session review skips commits already on the updated default branch so a rebased task can publish without conflicts in unrelated files.
 
 ## 18.0.0

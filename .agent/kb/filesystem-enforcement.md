@@ -3,7 +3,7 @@ name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
 sources: [internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 ## Selection and policy
@@ -57,6 +57,12 @@ lives, and a dead owner denies everything. Since
 in the project showed up in editors and cost a container start. `coop doctor` runs the
 kernel-only checks instead (below). Unsupported runtimes keep spelling mounts and existing case-exposure
 approval. A failed cleanup is never permission to fall back: unresolved custody stops the launch.
+Filtered Docker launches enter filesystem admission with a verified workload ID.
+`filesystemLaunchImage` reads startup settings by that ID and retries a 404 once on the same
+daemon. A second miss stops the launch. Treating it as a pullable tag used to send long secret
+names to mount protection, which cannot cover every spelling on a case-insensitive disk.
+An ordinary launch such as the doctor's first Alpine probe can still pull a missing tag.
+
 Only `coop approve --case-exposure` reviews and remembers mount-fallback exposure. Ordinary
 `coop approve` handles network access without calculating or granting file exposure; it cannot
 predict the images and options of future launches. Qualified BPF admissions ignore this waiver.
@@ -438,6 +444,9 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+
+- 2026-12-15 — Checked filtered image selection and mount fallback against
+  `TestFilesystemFirstLaunchAfterFilteredBuild` and a first-launch 404 on case-insensitive APFS.
 
 - 2026-12-14 — `coop down` releases filesystem custody on its own 60-second budget instead of the
   rest of the 15 seconds it shared with network and volume removal

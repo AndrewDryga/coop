@@ -27,9 +27,15 @@ it. How the box treats common names:
 | dotfiles ending in `secrets` | `.shell-secrets` | hidden |
 | config files called `secrets` | `secrets.env`, `secrets.yml` | hidden |
 | source files and docs | `secrets.go`, `secrets.md` | readable |
-| public certificate bundles | `cacert.pem` | readable |
+| recognized certificate bundle names | `cacert.pem` | readable |
 | templates ending in `.example`, `.sample` or `.template` | `.env.example` | readable |
 | key files, even as templates | `id_rsa.example` | hidden |
+
+The built-in list recognizes certificate bundles by filename, ignoring letter case. The only
+`.pem` exceptions are `cacert.pem`, `cacerts.pem`, `ca-bundle.pem` and `ca-cert.pem`. It also
+recognizes `ca-bundle.crt` and `ca-certificates.crt`. A file called `C2PA-TRUST-LIST.pem` stays
+hidden even if it contains only certificates. A hidden folder or a `.coopignore` rule can
+still hide any of these files.
 
 `.gitignore` doesn't hide files from the agent. A Git-ignored file such as `serviceAccount.json`
 stays readable in the box unless the built-in list or `.coopignore` hides it.

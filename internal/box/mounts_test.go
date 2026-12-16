@@ -538,14 +538,15 @@ func TestPublicCABundlesNotShadowed(t *testing.T) {
 	shadowed := mustDecide(t, t.TempDir())
 	for _, p := range []string{
 		"cacerts.pem", "server/deps/castore/priv/cacerts.pem", "ca-bundle.crt", "ca-certificates.crt", "cacert.pem",
+		"ca-bundle.pem", "certs/CA-CERT.PEM",
 	} {
 		if shadowed(p) {
 			t.Errorf("%s is a public CA bundle and must NOT be shadowed (breaks in-box TLS)", p)
 		}
 	}
-	for _, p := range []string{"deploy.pem", "tls.key", "config/id_rsa", ".env"} {
+	for _, p := range []string{"deploy.pem", "tls.key", "config/id_rsa", ".env", "marker/trust/C2PA-TRUST-LIST.pem", "ca-certificates-extra.pem"} {
 		if !shadowed(p) {
-			t.Errorf("%s is a secret and must still be shadowed", p)
+			t.Errorf("%s must still be shadowed", p)
 		}
 	}
 }

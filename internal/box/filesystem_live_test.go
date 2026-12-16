@@ -368,7 +368,7 @@ func TestFilesystemBoxRunRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, body := range map[string]string{".env": "inert fixture", "public": "public fixture"} {
+	for name, body := range map[string]string{".env": "inert fixture", "C2PA-TRUST-LIST.pem": "inert fixture", "public": "public fixture"} {
 		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0644); err != nil {
 			t.Fatal(err)
 		}
@@ -376,21 +376,25 @@ func TestFilesystemBoxRunRuntime(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	var output bytes.Buffer
+	var report FilesystemReport
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "256m", Pids: "64", CPUs: "1"}
 	// A hidden file Git does not track reads as an empty cover; another spelling is denied, or
 	// absent on a volume that does not fold case. Either way its content never shows.
-	code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: ctx, Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"python3", "-c", `import errno,os
+	code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: ctx, Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", `import errno,os
 assert open('public').read()=='public fixture'
-for p in ['.env','.ENV']:
+for p in ['.env','.ENV','C2PA-TRUST-LIST.pem','c2pa-trust-list.PEM']:
  try: data=open(p).read()
  except OSError as e: assert e.errno in (errno.EACCES,errno.ENOENT),(p,e)
- else: assert data!='inert fixture',p+' readable'
+ else: assert data=='',p+' readable'
 open('edited','w').write('works')
 os.link('public','public-link')
 assert open('public-link').read()=='public fixture'
 print('guarded box works')`}})
 	if code != 0 || err != nil {
 		t.Fatalf("run code %d: %v\n%s", code, err, output.String())
+	}
+	if report.Backend != "bpf" {
+		t.Fatalf("launch used %q protection: %s", report.Backend, report.Reason)
 	}
 	if !bytes.Contains(output.Bytes(), []byte("guarded box works")) {
 		t.Fatalf("no workload proof: %s", output.String())
