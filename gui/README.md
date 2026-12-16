@@ -449,24 +449,33 @@ current checkout and is disabled when it's clean. If a merge stops for tracked
 edits, **Review changes** opens the same view. The list and diff follow edits
 and staging automatically.
 
-Click a file to preview it. Check whole files or use Command-click or Control-click
-to toggle them. Shift-click adds a range of visible files. For a modified text
-file, click a hunk header to include just that block. A dash in a file checkbox
-indicates a hunk selection. You can combine files and hunks in the same commit.
-New, deleted, binary and truncated files need whole-file selection. If staged
-and working edits overlap, select the overlapping hunks together.
+**All files** opens a scrolling diff. Click a file header to fold it or a
+filename in the sidebar to focus on that file. Click **All files** above the
+filter to return. Your selection stays checked across views.
 
-Enter a message or choose **Generate message** with an empty field. Coop sends
-only the selected diff, without surrounding lines, to the selected Super Agent
-provider. For a preset it uses the first signed-in provider. You can edit the
-draft before clicking **Commit**. Offline projects, protected files, suspected
-credentials and diffs over 64 KiB require a manual message or a smaller selection.
+Use **Select file**, a checkbox, Command-click or Control-click to toggle whole
+files. Shift-click adds a range of visible files. In a modified text file, click
+a hunk header to select just that block. The arrows jump between hunks. A dash
+in a file checkbox indicates a hunk selection. You can combine files and hunks
+in the same commit. New, deleted, binary and truncated files need whole-file
+selection. If staged and working edits overlap, select both hunks together.
+
+Enter a message or choose **Generate message** with an empty field. Use the
+model menu beside it to search signed-in providers and their models. Coop
+remembers this choice across projects and restarts. Chat, task and review
+model choices stay separate. If the saved provider signs out, sign in again
+or choose another provider.
+
+Coop sends only the selected diff, without surrounding lines. You can edit
+the draft before clicking **Commit**. Offline projects, protected files,
+suspected credentials and diffs over 64 KiB require a manual message or a
+smaller selection.
 
 **Commit** includes the full working copy of each checked file and just the
 chosen blocks of partially checked files. Other staging stays intact. A changed
 file loses its check. Changing the branch, HEAD or staging clears the selection.
 
-Use **Discard…** for the selection, **Discard hunk…** for one block or
+Use **Discard…** in the composer for the selection, **Discard…** beside a hunk for one block or
 right-click a file to discard its changes. Coop asks for confirmation first.
 Discarding a whole file restores the version in HEAD or removes a new file.
 **Undo discard** restores the previous contents and staging, even after a

@@ -54,15 +54,18 @@ impl Shell {
         let Some(r) = self.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, ticket)) else { return };
         if (toggle || shift) && r.pending.is_none() && r.snapshot.files[i].selectable() {
             let previous = r.checked.len();
+            let range = shift && r.anchor.or(r.current).is_some();
             r.select_file(i, shift, cx);
-            if !shift || previous != r.checked.len() {
+            if !range || previous != r.checked.len() {
                 r.selection_changed(cx)
             }
-        } else {
+        } else if r.pending.is_none() {
             r.anchor = Some(i);
-        }
-        if r.current != Some(i) {
-            self.preview_checkout(i, cx);
+            r.current = Some(i);
+            r.feed.expand(i);
+            self.follow_checkout_filter(false, cx);
+        } else {
+            r.feed.show_file(i);
         }
         cx.notify();
     }
@@ -72,13 +75,20 @@ impl Shell {
             return;
         }
         let Some(r) = self.checkout.as_mut().filter(|r| r.pending.is_none()) else { return };
-        let Some(&first) = targets.keys().next() else { return };
+        let Some((&i, first)) = targets.first_key_value() else { return };
+        let hunk = match first {
+            Pick::Hunks { ids, .. } => ids.first().copied(),
+            Pick::File => None,
+        };
         r.pending = Some(targets);
-
         r.menu = None;
         r.error = None;
-        if r.current != Some(first) {
-            self.preview_checkout(first, cx);
+        self.follow_checkout_filter(false, cx);
+        if let Some(r) = &mut self.checkout {
+            r.feed.show_file(i);
+            if let Some(n) = hunk {
+                r.feed.jump((i, n));
+            }
         }
         cx.notify();
     }
@@ -156,36 +166,92 @@ fn toggle(selection: &mut Selection, i: usize, digest: [u8; 32], n: usize, count
     }
 }
 
-pub(super) fn hunk(shell: &Shell, i: usize, diff: &Arc<Diff>, headers: &[usize], n: usize, cx: &mut Context<Shell>) -> Option<AnyElement> {
-    let r = shell.checkout.as_ref().filter(|r| r.current == Some(i) && Arc::ptr_eq(&r.diff, diff))?;
-    let digest = r.hunk_digest?;
+pub(super) fn hunk(shell: &Shell, i: usize, preview: &Arc<feed::Preview>, n: usize, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let r = shell.checkout.as_ref()?;
+    let digest = preview.digest?;
     let selected = match r.selection().get(&i) {
         Some(Pick::File) => true,
         Some(Pick::Hunks { ids, digest: d }) => *d == digest && ids.contains(&n),
         None => false,
     };
     let enabled = r.pending.is_none() && !shell.checkout_writing;
-    let ticket = diff.clone();
-    let target = ticket.clone();
-    let count = headers.len();
-    let label = diff.rows[headers[n]].text.clone();
+    let ticket = preview.clone();
+    let target = preview.clone();
+    let count = preview.headers.len();
+    let label = preview.diff.rows[preview.headers[n]].text.clone();
+    let jump = |back: bool, cx: &mut Context<Shell>| {
+        let to = r.feed.neighbor(i, n, back);
+        let from = preview.clone();
+        let name = if back { "up" } else { "down" };
+        action_if(name, to.is_some())
+            .size(px(22.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(5.))
+            .child(icon(name, 13., if to.is_some() { theme::body() } else { theme::white(0.2) }))
+            .tooltip(tip(if back { "Previous hunk" } else { "Next hunk" }))
+            .when_some(to, |d, to| {
+                d.hover(|s| s.bg(theme::white(0.08))).on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(r) = this.checkout.as_mut().filter(|r| r.feed.valid(i, &from)) {
+                        r.feed.jump(to);
+                        cx.notify();
+                    }
+                }))
+            })
+    };
+    let controls = div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(1.))
+        .p(px(2.))
+        .rounded(px(7.))
+        .bg(theme::surface())
+        .border_1()
+        .border_color(theme::white(0.09))
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .when(enabled, |d| {
+            d.child(
+                action("discard-hunk")
+                    .flex()
+                    .items_center()
+                    .h(px(22.))
+                    .px(px(7.))
+                    .rounded(px(5.))
+                    .text_color(theme::body())
+                    .hover(|s| s.bg(theme::alpha(theme::danger(), 0.12)).text_color(theme::danger()))
+                    .child("Discard…")
+                    .tooltip(tip("Discard only this hunk"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.checkout.as_ref().is_some_and(|r| r.feed.valid(i, &target)) {
+                            this.confirm_checkout_discard(Selection::from([(i, Pick::Hunks { digest, ids: [n].into() })]), cx);
+                        }
+                    })),
+            )
+            .child(div().w(px(1.)).h(px(13.)).mx(px(2.)).bg(theme::rule()))
+        })
+        .child(jump(false, cx))
+        .child(jump(true, cx));
     Some(
         div()
-            .h(px(super::super::review::ROW))
+            .h(px(34.))
             .w_full()
             .flex()
             .items_center()
             .gap(px(10.))
-            .px(px(14.))
-            .bg(theme::alpha(theme::cyan(), if selected { 0.13 } else { 0.06 }))
+            .pr(px(10.))
+            .bg(theme::alpha(theme::cyan(), if selected { 0.12 } else { 0.05 }))
             .child(
-                action_if(("select-hunk", n), enabled)
+                action_if("select-hunk", enabled)
                     .flex()
                     .flex_1()
                     .min_w_0()
                     .h_full()
                     .items_center()
                     .gap(px(10.))
+                    .pl(px(13.))
                     .child(check(selected, false))
                     .child(
                         div()
@@ -196,12 +262,9 @@ pub(super) fn hunk(shell: &Shell, i: usize, diff: &Arc<Diff>, headers: &[usize],
                             .clipped(label),
                     )
                     .when(enabled, |d| {
-                        d.on_click(cx.listener(move |this, _, _, cx| {
+                        d.hover(|s| s.bg(theme::white(0.035))).on_click(cx.listener(move |this, _, _, cx| {
                             if !this.checkout_writing
-                                && let Some(r) = this
-                                    .checkout
-                                    .as_mut()
-                                    .filter(|r| r.pending.is_none() && r.current == Some(i) && Arc::ptr_eq(&ticket, &r.diff))
+                                && let Some(r) = this.checkout.as_mut().filter(|r| r.pending.is_none() && r.feed.valid(i, &ticket))
                             {
                                 toggle(&mut r.checked, i, digest, n, count);
                                 r.selection_changed(cx);
@@ -210,21 +273,7 @@ pub(super) fn hunk(shell: &Shell, i: usize, diff: &Arc<Diff>, headers: &[usize],
                         }))
                     }),
             )
-            .when(enabled, |d| {
-                d.child(
-                    action(("discard-hunk", n))
-                        .flex_none()
-                        .text_size(px(11.5))
-                        .text_color(theme::muted())
-                        .hover(|s| s.text_color(theme::danger()))
-                        .child("Discard hunk…")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if this.checkout.as_ref().is_some_and(|r| r.current == Some(i) && Arc::ptr_eq(&target, &r.diff)) {
-                                this.confirm_checkout_discard(Selection::from([(i, Pick::Hunks { digest, ids: [n].into() })]), cx);
-                            }
-                        })),
-                )
-            })
+            .child(controls)
             .into_any_element(),
     )
 }

@@ -1,0 +1,422 @@
+//! A single virtual list for the whole checkout or for a focused file.
+//! One placeholder per unread diff keeps opening a large checkout cheap.
+use super::super::review::{self, FILE_GAP, FILE_ROW, ROW};
+use super::*;
+use gpui::{AnyElement, ListAlignment, ListOffset, ListState, list};
+use std::{cell::Cell, collections::HashSet, rc::Rc};
+
+pub(super) struct Preview {
+    pub diff: Diff,
+    pub headers: Vec<usize>,
+    pub digest: Option<[u8; 32]>,
+    failed: bool,
+    bytes: usize,
+}
+
+impl Preview {
+    fn new(file: &Change, result: anyhow::Result<String>) -> Arc<Self> {
+        let failed = result.is_err() && file.selectable();
+        let text = result.unwrap_or_else(|e| format!("{e:#}"));
+        let diff = parse_checkout_diff(text.strip_prefix("Working tree\n").unwrap_or(&text));
+        let digest =
+            if failed || diff.rows.last().is_some_and(|r| r.text == "Preview truncated") { None } else { hunks::digest(file, &text) };
+        let headers = selection::hunk_rows(&diff);
+        Arc::new(Self { diff, headers, digest, failed, bytes: text.len() })
+    }
+}
+
+#[derive(Default)]
+struct Slot {
+    preview: Option<Arc<Preview>>,
+    rows: usize,
+    folded: bool,
+    can_jump: bool,
+}
+
+impl Slot {
+    fn height(&self) -> usize {
+        if self.folded { 0 } else { self.rows.max(1) }
+    }
+}
+
+pub(super) struct Feed {
+    state: ListState,
+    slots: Vec<Slot>,
+    files: Vec<usize>,
+    headers: Arc<Vec<usize>>,
+    loading: HashSet<usize>,
+    jump: Rc<Cell<Option<(usize, usize)>>>,
+    restore: Option<(usize, usize)>,
+}
+
+impl Default for Feed {
+    fn default() -> Self {
+        Self {
+            state: ListState::new(0, ListAlignment::Top, px(480.)),
+            slots: Vec::new(),
+            files: Vec::new(),
+            headers: Arc::default(),
+            loading: HashSet::new(),
+            jump: Rc::default(),
+            restore: None,
+        }
+    }
+}
+
+impl Feed {
+    // Remap by path after an edit. A slot and its hunk offsets belong to the
+    // exact index and working copy from which the preview was read.
+    pub fn refresh(&mut self, before: &Snapshot, after: &Snapshot) {
+        self.restore = self.locate(self.state.logical_scroll_top().item_ix).and_then(|(i, row)| {
+            let path = &before.files.get(i)?.path;
+            after.files.iter().position(|f| &f.path == path).map(|j| (j, row))
+        });
+        let same_base = before.same_base(after);
+        let mut kept: HashMap<_, _> = before.files.iter().zip(std::mem::take(&mut self.slots)).map(|(f, s)| (&f.path, (f, s))).collect();
+        self.slots = after
+            .files
+            .iter()
+            .map(|f| {
+                kept.remove(&f.path).filter(|(old, _)| same_base && *old == f).map(|(_, s)| s).unwrap_or_else(|| Slot {
+                    can_jump: f.selectable() && matches!(f.status.as_str(), " M" | "M " | "MM"),
+                    ..Default::default()
+                })
+            })
+            .collect();
+        self.loading.clear();
+        self.jump.set(None);
+    }
+
+    pub fn retry(&mut self) {
+        for slot in &mut self.slots {
+            if slot.preview.as_ref().is_some_and(|p| p.failed) {
+                slot.preview = None;
+            }
+        }
+    }
+
+    fn offsets(&mut self) -> usize {
+        let mut next = 0;
+        self.headers = Arc::new(
+            self.files
+                .iter()
+                .map(|&i| {
+                    let start = next;
+                    next += self.slots[i].height() + 2; // pinned title and gap
+                    start
+                })
+                .collect(),
+        );
+        next.saturating_sub(1)
+    }
+
+    fn locate(&self, row: usize) -> Option<(usize, usize)> {
+        let p = self.headers.partition_point(|&h| h <= row).checked_sub(1)?;
+        Some((self.files[p], row - self.headers[p]))
+    }
+
+    pub fn display(&mut self, files: Vec<usize>, refresh: bool) {
+        if !refresh && self.files == files {
+            return;
+        }
+        let top = self.state.logical_scroll_top();
+        let old = self.restore.take();
+        self.files = files;
+        self.jump.set(None);
+        let len = self.offsets();
+        self.state.reset(len);
+        if refresh
+            && let Some((i, local)) = old
+            && let Ok(p) = self.files.binary_search(&i)
+        {
+            self.state
+                .scroll_to(ListOffset { item_ix: self.headers[p] + local.min(self.slots[i].height()), offset_in_item: top.offset_in_item });
+        }
+    }
+
+    fn resize(&mut self, i: usize, old: usize) {
+        let Ok(p) = self.files.binary_search(&i) else { return };
+        let start = self.headers[p] + 1;
+        let height = self.slots[i].height();
+        self.offsets();
+        self.state.splice(start..start + old, height);
+    }
+
+    pub fn expand(&mut self, i: usize) {
+        if self.slots[i].folded {
+            self.fold(i);
+        }
+    }
+
+    pub fn show_file(&mut self, i: usize) {
+        self.expand(i);
+        if let Ok(p) = self.files.binary_search(&i) {
+            self.state.scroll_to(ListOffset { item_ix: self.headers[p], offset_in_item: px(0.) });
+        }
+    }
+
+    fn fold(&mut self, i: usize) {
+        let old = self.slots[i].height();
+        self.jump.set(None);
+        self.slots[i].folded = !self.slots[i].folded;
+        self.resize(i, old);
+    }
+
+    pub fn valid(&self, i: usize, preview: &Arc<Preview>) -> bool {
+        self.slots.get(i).and_then(|s| s.preview.as_ref()).is_some_and(|p| Arc::ptr_eq(p, preview))
+    }
+
+    fn ready(&mut self, i: usize, preview: Arc<Preview>) {
+        self.loading.remove(&i);
+        let slot = &mut self.slots[i];
+        let old = slot.height();
+        slot.rows = preview.diff.rows.len();
+        slot.can_jump = preview.digest.is_some() && !preview.headers.is_empty();
+        slot.preview = Some(preview);
+        self.resize(i, old);
+        if let Some((at, n)) = self.jump.get()
+            && at == i
+        {
+            self.jump.set(None);
+            if self.slots[i].can_jump {
+                self.scroll(i, n);
+            } else if let Some((other, k)) = self.adjacent(i, n == usize::MAX) {
+                self.scroll(other, k);
+            }
+        }
+        // Keep measured heights after eviction so scrolling back doesn't
+        // move the visible rows. Bound both code rows and very long lines.
+        let mut bytes = 0;
+        let mut rows = 0;
+        for distance in 0..self.slots.len() {
+            for j in [Some(i + distance), i.checked_sub(distance).filter(|_| distance > 0)].into_iter().flatten() {
+                let Some(s) = self.slots.get_mut(j) else { continue };
+                let Some(p) = &s.preview else { continue };
+                if distance > 8 && (rows >= 100_000 || bytes >= 24 << 20) {
+                    s.preview = None;
+                } else {
+                    rows += s.rows;
+                    bytes += p.bytes;
+                }
+            }
+        }
+    }
+
+    fn scroll(&mut self, i: usize, n: usize) {
+        let Ok(p) = self.files.binary_search(&i) else { return };
+        let mut row = self.headers[p];
+        let mut offset = 0.;
+        if let Some(preview) = &self.slots[i].preview {
+            if let Some(&h) = preview.headers.get(n.min(preview.headers.len().saturating_sub(1))) {
+                row += 1 + h;
+                offset = -FILE_ROW;
+            }
+        } else {
+            self.jump.set(Some((i, n)));
+        }
+        self.state.scroll_to(ListOffset { item_ix: row, offset_in_item: px(offset) });
+    }
+
+    pub fn neighbor(&self, i: usize, n: usize, back: bool) -> Option<(usize, usize)> {
+        let count = self.slots[i].preview.as_ref()?.headers.len();
+        if back && n > 0 {
+            return Some((i, n - 1));
+        }
+        if !back && n + 1 < count {
+            return Some((i, n + 1));
+        }
+        self.adjacent(i, back)
+    }
+
+    fn adjacent(&self, i: usize, back: bool) -> Option<(usize, usize)> {
+        let p = self.files.binary_search(&i).ok()?;
+        let available = |&&j: &&usize| !self.slots[j].folded && self.slots[j].can_jump;
+        if back {
+            self.files[..p].iter().rev().find(available).map(|&j| (j, usize::MAX))
+        } else {
+            self.files[p + 1..].iter().find(available).map(|&j| (j, 0))
+        }
+    }
+
+    pub fn jump(&mut self, to: (usize, usize)) {
+        self.jump.set(None);
+        self.scroll(to.0, to.1);
+    }
+}
+
+impl Shell {
+    fn load_preview(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(r) = self.checkout.as_mut() else { return };
+        if r.feed.loading.len() >= 2 || !r.feed.loading.insert(i) {
+            return;
+        }
+        let snapshot = r.snapshot.clone();
+        let file = snapshot.files[i].clone();
+        let dir = r.dir.clone();
+        let sample = r.demo_hunks.get(&file.path).map(|hunks| format!("Working tree\ndiff --git a/demo b/demo\n{}", hunks.concat()));
+        cx.spawn(async move |this, cx| {
+            let preview = cx
+                .background_executor()
+                .spawn(async move { Preview::new(&file, sample.map_or_else(|| checkout::preview(&dir, &file), Ok)) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(r) = this.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, &snapshot)) {
+                    r.feed.ready(i, preview);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+fn heading(shell: &Shell, p: usize, cx: &mut Context<Shell>) -> AnyElement {
+    let Some(r) = &shell.checkout else { return div().into_any_element() };
+    let Some(&i) = r.feed.files.get(p) else { return div().into_any_element() };
+    let file = &r.snapshot.files[i];
+    let slot = &r.feed.slots[i];
+    let pick = r.selection().get(&i);
+    let enabled = file.selectable() && r.pending.is_none() && !shell.checkout_writing;
+    let stats = r.snapshot.stats.get(&file.path).copied().or_else(|| slot.preview.as_ref().map(|p| (p.diff.added, p.diff.removed)));
+    let ticket = r.snapshot.clone();
+    let fold = ticket.clone();
+    let expanded = !slot.folded;
+    review::file_heading(("checkout-heading", i), slot.folded)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if let Some(r) = this.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, &fold)) {
+                r.feed.fold(i);
+                cx.notify();
+            }
+        }))
+        .child(icon(if expanded { "chevron-down" } else { "right" }, 14., theme::muted()))
+        .child(div().min_w_0().flex_1().font_family(MONO).text_size(px(12.5)).clipped_path(file.path.clone()))
+        .when_some(stats.filter(|s| *s != (0, 0)), |d, (a, b)| d.child(review::counts(a, b)))
+        .when(file.selectable(), |d| {
+            d.child(
+                action_if(("checkout-file-select", i), enabled)
+                    .flex()
+                    .items_center()
+                    .flex_none()
+                    .gap(px(6.))
+                    .h(px(24.))
+                    .px(px(7.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(theme::white(0.12))
+                    .text_size(px(12.))
+                    .text_color(theme::body())
+                    .child(selection::check(pick.is_some(), matches!(pick, Some(Pick::Hunks { .. }))))
+                    .child(match pick {
+                        Some(Pick::File) => "Selected",
+                        Some(Pick::Hunks { .. }) => "Partial",
+                        None => "Select file",
+                    })
+                    .when(enabled, |d| {
+                        d.hover(|s| s.bg(theme::white(0.07))).on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.checkout_click(&ticket, i, true, ev.modifiers().shift, cx);
+                        }))
+                    }),
+            )
+        })
+        .into_any_element()
+}
+
+fn line(shell: &mut Shell, row: usize, cx: &mut Context<Shell>) -> AnyElement {
+    let Some(r) = &shell.checkout else { return div().into_any_element() };
+    let Some((i, local)) = r.feed.locate(row) else { return div().into_any_element() };
+    if local == 0 {
+        return div().h(px(FILE_ROW)).into_any_element();
+    }
+    let slot = &r.feed.slots[i];
+    if local > slot.height() {
+        return div().h(px(FILE_GAP)).into_any_element();
+    }
+    let Some(preview) = slot.preview.as_ref() else {
+        shell.load_preview(i, cx);
+        return div().h(px(ROW)).px(px(14.)).text_color(theme::muted()).child("Reading changes…").into_any_element();
+    };
+    let n = local - 1;
+    if n >= preview.diff.rows.len() {
+        return div().h(px(ROW)).px(px(14.)).text_color(theme::muted()).child("No text changes").into_any_element();
+    }
+    let content = if let Ok(k) = preview.headers.binary_search(&n)
+        && let Some(header) = selection::hunk(shell, i, preview, k, cx)
+    {
+        header
+    } else {
+        review::diff_row(n, &preview.diff.rows, false, false, false, None)
+    };
+    div().id(("checkout-row", row)).child(content).into_any_element()
+}
+
+pub(super) fn pane(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
+    let pane = div().flex_1().min_w_0().h_full().relative().overflow_hidden();
+    if r.feed.files.is_empty() {
+        return pane.flex().items_center().justify_center().child(empty_state("search", "No matching files", ""));
+    }
+    let state = r.feed.state.clone();
+    let wheel = r.feed.jump.clone();
+    state.set_scroll_handler(move |_, _, _| wheel.set(None));
+    let drag = r.feed.jump.clone();
+    let pinned = review::pinned_files(state.clone(), r.feed.headers.clone(), heading, cx);
+    pane.child(list(state.clone(), cx.processor(|this: &mut Shell, row: usize, _, cx| line(this, row, cx))).size_full())
+        .child(pinned)
+        .child(shell.scroll("checkout-diff").list_bar(&state, move || drag.set(None)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn preview(file: &Change) -> Arc<Preview> {
+        Preview::new(file, Ok("Working tree\ndiff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n".to_owned()))
+    }
+
+    #[test]
+    fn checkout_feed_splices_folds_and_navigates_only_selectable_hunks() {
+        let mut files = checkout::simulated(&["a".into(), "b".into(), "c".into(), "d".into()]);
+        files.files[1].status = "??".to_owned();
+        let mut feed = Feed::default();
+        feed.refresh(&Snapshot::default(), &files);
+        feed.display(vec![0, 1, 2, 3], true);
+        assert_eq!(feed.headers.as_slice(), [0, 3, 6, 9]);
+        feed.ready(0, preview(&files.files[0]));
+        feed.ready(3, preview(&files.files[3]));
+        assert_eq!(feed.headers.as_slice(), [0, 5, 8, 11]);
+        assert_eq!(feed.neighbor(0, 0, false), Some((2, 0)));
+        feed.jump((2, 0));
+        feed.ready(2, Preview::new(&files.files[2], Ok("Working tree\nBinary files a and b differ".into())));
+        assert_eq!(feed.neighbor(0, 0, false), Some((3, 0)));
+        assert_eq!(feed.neighbor(3, 0, true), Some((0, usize::MAX)));
+        feed.fold(0);
+        assert_eq!(feed.neighbor(3, 0, true), None);
+        feed.display(vec![3], false);
+        assert_eq!(feed.locate(1), Some((3, 1)));
+        feed.display(vec![0, 1, 2, 3], false);
+        feed.expand(0);
+        assert_eq!(feed.locate(5), Some((1, 0)));
+    }
+
+    #[test]
+    fn checkout_feed_reuses_exact_previews_by_path_and_rejects_old_actions() {
+        let before = checkout::simulated(&["b".into(), "c".into()]);
+        let mut after = checkout::simulated(&["a".into(), "b".into(), "c".into()]);
+        after.files[2].status = " D".into();
+        let mut feed = Feed::default();
+        feed.refresh(&Snapshot::default(), &before);
+        feed.display(vec![0, 1], true);
+        let b = preview(&before.files[0]);
+        let c = preview(&before.files[1]);
+        feed.ready(0, b.clone());
+        feed.ready(1, c.clone());
+        feed.show_file(1);
+        feed.refresh(&before, &after);
+        assert_eq!(feed.restore, Some((2, 0)));
+        feed.display(vec![0, 1, 2], true);
+        assert!(feed.valid(1, &b));
+        assert!(!feed.valid(0, &b));
+        assert!(!feed.valid(2, &c));
+        assert_eq!(feed.state.logical_scroll_top().item_ix, feed.headers[2]);
+    }
+}

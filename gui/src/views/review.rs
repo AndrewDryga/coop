@@ -162,6 +162,23 @@ fn standing_color(standing: &str) -> Hsla {
     }
 }
 
+pub(super) fn file_heading(id: impl Into<gpui::ElementId>, folded: bool) -> Stateful<Div> {
+    action(id)
+        .h(px(FILE_ROW))
+        .w_full()
+        .pl(px(8.))
+        .pr(px(12.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .block_mouse_except_scroll()
+        .bg(theme::surface())
+        .border_t_1()
+        .when(!folded, |d| d.border_b_1())
+        .border_color(theme::rule())
+        .hover(|s| s.bg(theme::raised()))
+}
+
 /// The header of one file of a diff: fold it, open it in the editor, mark
 /// it as viewed.
 fn file_row(
@@ -177,20 +194,7 @@ fn file_row(
     // The first changed line of the file is where the editor opens.
     let line = rows[ix + 1..].iter().take_while(|r| r.kind != RowKind::File).find_map(|r| r.new).unwrap_or(1);
     let (project, path, fold, mark) = (project.to_string(), row.text.clone(), row.text.clone(), row.text.clone());
-    action(("file", ix))
-        .h(px(FILE_ROW))
-        .w_full()
-        .pl(px(8.))
-        .pr(px(12.))
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .block_mouse_except_scroll()
-        .bg(theme::surface())
-        .border_t_1()
-        .when(!folded, |d| d.border_b_1())
-        .border_color(theme::rule())
-        .hover(|s| s.bg(theme::raised()))
+    file_heading(("file", ix), folded)
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&fold, cx)))
         .child(
             div()
@@ -266,8 +270,8 @@ fn file_row(
 }
 
 /// The height of a file's header, and of the space above it.
-const FILE_ROW: f32 = 36.0;
-const FILE_GAP: f32 = 14.0;
+pub(super) const FILE_ROW: f32 = 36.0;
+pub(super) const FILE_GAP: f32 = 14.0;
 
 /// One line of a diff. `marked` is a line a comment is being made on. `wrap` lets a long
 /// line take more rows, each as tall as a short line, so every character can be read.
@@ -805,6 +809,52 @@ fn field_row(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
+// Reserve the header rows in the list and draw their controls once, after
+// GPUI measures the visible items and clamps the scroll offset.
+pub(super) fn pinned_files(
+    header_state: gpui::ListState,
+    headers: Arc<Vec<usize>>,
+    render: impl Fn(&Shell, usize, &mut Context<Shell>) -> AnyElement + 'static,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    gpui::canvas(
+        cx.processor(move |this: &mut Shell, bounds: gpui::Bounds<gpui::Pixels>, window, cx| {
+            let top = header_state.logical_scroll_top().item_ix;
+            let first = headers.partition_point(|ix| *ix <= top).saturating_sub(1);
+            let mut visible = Vec::new();
+            for (i, &ix) in headers.iter().enumerate().skip(first) {
+                let y = if ix <= top {
+                    let next = headers.get(i + 1).and_then(|&next| header_state.bounds_for_item(next));
+                    next.map_or(bounds.top(), |b| bounds.top().min(b.top() - px(FILE_ROW)))
+                } else {
+                    let Some(b) = header_state.bounds_for_item(ix) else { break };
+                    b.top()
+                };
+                if y >= bounds.bottom() {
+                    break;
+                }
+                if y + px(FILE_ROW) <= bounds.top() {
+                    continue;
+                }
+                let mut header = render(this, i, cx);
+                header.prepaint_as_root(
+                    gpui::point(bounds.left(), y),
+                    gpui::size(bounds.size.width.into(), px(FILE_ROW).into()),
+                    window,
+                    cx,
+                );
+                visible.push(header);
+            }
+            visible
+        }),
+        |_, headers, window, cx| {
+            for mut header in headers {
+                header.paint(window, cx);
+            }
+        },
+    ).absolute().inset_0().into_any_element()
+}
+
 /// A diff as a list that draws only what is on screen. A line of code opens
 /// a comment field under it when clicked.
 fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Option<String>, cx: &mut Context<Shell>) -> Div {
@@ -891,49 +941,12 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
     let wheel = shell.diff_anchor.clone();
     state.set_scroll_handler(move |_, _, _| wheel.set(None));
     let drag = shell.diff_anchor.clone();
-    // Reserve each header's space in the virtual list. Lay out the controls
-    // once, after GPUI has measured the comments and clamped its scroll offset.
-    let header_state = state.clone();
-    let header_rows = rows.clone();
     let project = project.to_string();
-    let titles = gpui::canvas(
-        cx.processor(move |this: &mut Shell, bounds: gpui::Bounds<gpui::Pixels>, window, cx| {
-            let top = header_state.logical_scroll_top().item_ix;
-            let first = headers.partition_point(|ix| *ix <= top).saturating_sub(1);
-            let mut visible = Vec::new();
-            for (i, &ix) in headers.iter().enumerate().skip(first) {
-                let y = if ix <= top {
-                    let next = headers.get(i + 1).and_then(|&next| header_state.bounds_for_item(next));
-                    next.map_or(bounds.top(), |b| bounds.top().min(b.top() - px(FILE_ROW)))
-                } else {
-                    let Some(b) = header_state.bounds_for_item(ix) else { break };
-                    b.top()
-                };
-                if y >= bounds.bottom() {
-                    break;
-                }
-                if y + px(FILE_ROW) <= bounds.top() {
-                    continue;
-                }
-                let file = &files[i];
-                let mut header =
-                    file_row(file.row, &header_rows, &project, editor.as_deref(), this.is_folded(file), this.is_viewed(file), cx);
-                header.prepaint_as_root(
-                    gpui::point(bounds.left(), y),
-                    gpui::size(bounds.size.width.into(), px(FILE_ROW).into()),
-                    window,
-                    cx,
-                );
-                visible.push(header);
-            }
-            visible
-        }),
-        |_, headers, window, cx| {
-            for mut header in headers {
-                header.paint(window, cx);
-            }
-        },
-    );
+    let header_rows = rows.clone();
+    let titles = pinned_files(state.clone(), headers, move |this, i, cx| {
+        let file = &files[i];
+        file_row(file.row, &header_rows, &project, editor.as_deref(), this.is_folded(file), this.is_viewed(file), cx)
+    }, cx);
     let focused = div()
         .id("diff")
         // One Tab stop for the whole diff: the arrows move a line, Return comments on it.
@@ -970,7 +983,7 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
             )
             .size_full(),
         )
-        .child(titles.absolute().inset_0())
+        .child(titles)
         .child(shell.scroll("diff").list_bar(&state, move || drag.set(None)));
     div().flex_1().min_h_0().flex().flex_col().child(focused)
 }

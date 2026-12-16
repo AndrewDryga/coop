@@ -12166,6 +12166,20 @@ impl Shell {
         self.pick_forced = true;
     }
 
+    // A commit draft has one preference across projects. Keep it out of
+    // use_picks/pick_run, which also update the active conversation and run defaults.
+    pub fn commit_model(&self) -> Option<(String, Option<String>)> {
+        self.picks.get(COMMIT_MODEL).map(|(provider, choices)| (provider.clone(), choices.1.clone()))
+    }
+
+    pub fn save_commit_model(&mut self, provider: String, model: Option<String>, cx: &mut Context<Self>) {
+        self.picks.insert(COMMIT_MODEL.into(), (provider, (None, model, None, Speed::Standard)));
+        if self.mode == Mode::Live && !self.pick_forced {
+            write_picks(&self.picks);
+        }
+        self.shut_run_menu(cx);
+    }
+
     /// What one place's pickers show: its own picks, in use or not.
     pub fn pick_of(&self, at: u8, dir: &str) -> (String, RunChoices) {
         let key = format!("{at}\t{dir}");
@@ -14876,28 +14890,38 @@ fn read_run_choices() -> (Option<String>, HashMap<String, RunChoices>) {
     (last, agents)
 }
 
+const COMMIT_MODEL: &str = "commit-message";
+
 /// What was picked in each place, by its key: the file beside the window's other state.
 fn read_picks() -> HashMap<String, (String, RunChoices)> {
     let text = std::fs::read_to_string(live::config_dir().join("picks.json")).unwrap_or_default();
-    let Ok(serde_json::Value::Object(kept)) = serde_json::from_str::<serde_json::Value>(&text) else { return HashMap::new() };
+    parse_picks(&text)
+}
+
+fn parse_picks(text: &str) -> HashMap<String, (String, RunChoices)> {
+    let Ok(serde_json::Value::Object(kept)) = serde_json::from_str::<serde_json::Value>(text) else { return HashMap::new() };
     let field = |v: &serde_json::Value| v.as_str().filter(|f| !f.is_empty()).map(String::from);
     kept.into_iter()
         .filter_map(|(key, v)| Some((key, (field(&v[0])?, (field(&v[1]), field(&v[2]), field(&v[3]), Speed::saved(v[4].as_str()))))))
         .collect()
 }
 
-fn write_picks(picks: &HashMap<String, (String, RunChoices)>) {
+fn encode_picks(picks: &HashMap<String, (String, RunChoices)>) -> String {
     let kept: serde_json::Map<String, serde_json::Value> = picks
         .iter()
         .map(|(key, (target, (account, model, effort, speed)))| {
             (key.clone(), serde_json::json!([target, account, model, effort, speed.name()]))
         })
         .collect();
+    serde_json::Value::Object(kept).to_string()
+}
+
+fn write_picks(picks: &HashMap<String, (String, RunChoices)>) {
     let path = live::config_dir().join("picks.json");
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let _ = std::fs::write(path, serde_json::Value::Object(kept).to_string());
+    let _ = std::fs::write(path, encode_picks(picks));
 }
 
 fn write_run_choices(last: &str, agents: &HashMap<String, RunChoices>) {
@@ -15654,7 +15678,18 @@ mod forget_tests {
 
 #[cfg(test)]
 mod pick_tests {
-    use super::usable_agent;
+    use super::{COMMIT_MODEL, Speed, encode_picks, parse_picks, usable_agent};
+
+    #[test]
+    fn checkout_model_round_trips_without_changing_chat_or_task_picks() {
+        let mut choices = parse_picks(r#"{"1\t/app":["codex","work","one","high"],"0\t/app":["grok",null,"two"]}"#);
+        let original = choices.clone();
+        choices.insert(COMMIT_MODEL.into(), ("claude".into(), (None, Some("haiku".into()), None, Speed::Standard)));
+        let mut again = parse_picks(&encode_picks(&choices));
+        assert_eq!(again.remove(COMMIT_MODEL), choices.remove(COMMIT_MODEL));
+        assert_eq!(again, original);
+        assert_eq!(again.len(), 2);
+    }
 
     #[test]
     fn a_pick_without_an_account_becomes_a_signed_in_agent() {

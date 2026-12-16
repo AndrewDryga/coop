@@ -15,6 +15,7 @@ use crate::theme::{self, MONO};
 use crate::ui::*;
 
 mod composer;
+mod feed;
 mod selection;
 
 // Dropping the foreground task also drops the native subscription. There is
@@ -43,14 +44,12 @@ pub struct Review {
     checked: Selection,
     pending: Option<Selection>,
     anchor: Option<usize>,
-    hunk_digest: Option<[u8; 32]>,
     menu: Option<(usize, gpui::Point<gpui::Pixels>)>,
     demo_hunks: HashMap<String, Vec<&'static str>>,
     drafting: bool,
     generated: Option<String>,
     current: Option<usize>,
-    diff: Arc<Diff>,
-    preview_failed: bool,
+    feed: feed::Feed,
     loading: bool,
     read_error: Option<String>,
     error: Option<String>,
@@ -218,7 +217,9 @@ impl Shell {
         }
         cx.notify();
         let Some(r) = self.checkout.as_mut() else { return };
-        if self.run_menu == Some(selection::MENU) && !result.as_ref().is_ok_and(|data| r.snapshot.as_ref() == data) {
+        if (self.run_menu == Some(selection::MENU) && !result.as_ref().is_ok_and(|data| r.snapshot.as_ref() == data))
+            || (self.run_menu == Some(composer::MENU) && !result.as_ref().is_ok_and(|data| !data.files.is_empty()))
+        {
             self.run_menu = None;
         }
         r.loading = false;
@@ -226,11 +227,7 @@ impl Shell {
         let data = match result {
             Ok(data) if *r.snapshot == data => {
                 // A file can change and change back while its diff is being read.
-                if r.preview_failed
-                    && let Some(i) = r.current
-                {
-                    self.preview_checkout(i, cx);
-                }
+                r.feed.retry();
                 return;
             }
             Ok(data) => data,
@@ -247,27 +244,25 @@ impl Shell {
         if previous != r.checked.len() {
             r.selection_changed(cx);
         }
-        let same = current.zip(r.current).is_some_and(|(new, old)| r.snapshot.same_base(&data) && r.snapshot.files[old] == data.files[new]);
+        r.feed.refresh(&r.snapshot, &data);
         r.reset_confirmation();
         r.snapshot = Arc::new(data);
         r.current = current;
-        let refresh = !same || r.preview_failed;
-        self.follow_checkout_filter(refresh, cx);
+        self.follow_checkout_filter(true, cx);
     }
 
     fn follow_checkout_filter(&mut self, changed: bool, cx: &mut Context<Self>) {
         let Some(r) = self.checkout.as_mut() else { return };
         let q = r.filter.read(cx).text().trim().to_lowercase();
-        let next = r.current.filter(|&i| r.matches(i, &q)).or_else(|| (0..r.snapshot.files.len()).find(|&i| r.matches(i, &q)));
-        if changed || next != r.current {
-            if let Some(i) = next {
-                self.preview_checkout(i, cx);
-            } else {
-                r.current = None;
-                r.diff = Arc::default();
-                r.preview_failed = false;
-            }
-        }
+        let files = if r.pending.is_some() {
+            r.visible(&q)
+        } else if let Some(i) = r.current.filter(|&i| r.matches(i, &q)) {
+            vec![i]
+        } else {
+            r.current = None;
+            r.visible(&q)
+        };
+        r.feed.display(files, changed);
         cx.notify();
     }
 
@@ -296,14 +291,12 @@ impl Shell {
             checked: Selection::new(),
             pending: None,
             anchor: None,
-            hunk_digest: None,
             menu: None,
             demo_hunks: HashMap::new(),
             drafting: false,
             generated: None,
             current: None,
-            diff: Arc::default(),
-            preview_failed: false,
+            feed: feed::Feed::default(),
             loading: false,
             read_error: None,
             error: None,
@@ -312,7 +305,7 @@ impl Shell {
     }
 
     pub fn leave_checkout(&mut self, cx: &mut Context<Self>) {
-        if self.run_menu == Some(selection::MENU) {
+        if matches!(self.run_menu, Some(selection::MENU | composer::MENU)) {
             self.shut_run_menu(cx);
         }
         if self.checkout_writing {
@@ -356,63 +349,17 @@ impl Shell {
                 }
                 r.snapshot = Arc::new(snapshot);
             }
-            if !r.snapshot.files.is_empty() {
-                self.preview_checkout(0, cx);
-            }
-            cx.notify();
+            r.feed = feed::Feed::default();
+            r.feed.refresh(&Snapshot::default(), &r.snapshot);
+            self.follow_checkout_filter(true, cx);
             return;
         }
         r.loading = true;
         r.snapshot = Arc::default();
         r.read_error = None;
         r.error = None;
-        r.diff = Arc::default();
+        r.feed = feed::Feed::default();
         self.checkout_watch = None;
-        cx.notify();
-    }
-
-    fn preview_checkout(&mut self, i: usize, cx: &mut Context<Self>) {
-        let Some(r) = self.checkout.as_mut() else { return };
-        let Some(file) = r.snapshot.files.get(i).cloned() else { return };
-        r.current = Some(i);
-        r.hunk_digest = None;
-        r.preview_failed = false;
-        if self.mode == Mode::Demo {
-            let text = format!("Working tree\ndiff --git a/demo b/demo\n{}", r.demo_hunks[&file.path].concat());
-            r.hunk_digest = hunks::digest(&file, &text);
-            r.diff = Arc::new(parse_checkout_diff(&text));
-            cx.notify();
-            return;
-        }
-        r.diff = Arc::default();
-        let ticket = r.diff.clone();
-        let dir = r.dir.clone();
-        cx.spawn(async move |this, cx| {
-            let (lines, failed, digest) = cx
-                .background_executor()
-                .spawn(async move {
-                    let result = checkout::preview(&dir, &file);
-                    let failed = result.is_err() && file.selectable();
-                    let text = result.unwrap_or_else(|e| format!("{e:#}"));
-                    let diff = parse_checkout_diff(&text);
-                    let digest = if failed || diff.rows.last().is_some_and(|r| r.text == "Preview truncated") {
-                        None
-                    } else {
-                        hunks::digest(&file, &text)
-                    };
-                    (diff, failed, digest)
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if let Some(r) = this.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.diff, &ticket)) {
-                    r.preview_failed = failed;
-                    r.hunk_digest = digest;
-                    r.diff = Arc::new(lines);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
         cx.notify();
     }
 
@@ -569,7 +516,31 @@ fn file_list(r: &Review, cx: &mut Context<Shell>) -> Div {
                 .border_color(theme::rule())
                 .text_size(px(13.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(if r.pending.is_some() { "Selected files" } else { "Changed files" })
+                .when(r.pending.is_some(), |d| d.child("Selected files"))
+                .when(r.pending.is_none(), |d| {
+                    d.child(
+                        action("checkout-overview")
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .h(px(28.))
+                            .text_color(if r.current.is_some() { theme::cyan() } else { theme::text() })
+                            .child(icon(
+                                if r.current.is_some() { "left" } else { "layers" },
+                                14.,
+                                if r.current.is_some() { theme::cyan() } else { theme::muted() },
+                            ))
+                            .child("All files")
+                            .tooltip(tip("Show all matching files together"))
+                            .hover(|s| s.text_color(theme::cyan()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(r) = &mut this.checkout {
+                                    r.current = None;
+                                    this.follow_checkout_filter(false, cx);
+                                }
+                            })),
+                    )
+                })
                 .child(num(rows.len().to_string()).text_color(theme::muted()))
                 .child(div().flex_1())
                 .when(r.pending.is_none() && !selectable.is_empty(), |d| {
@@ -632,7 +603,7 @@ fn file_list(r: &Review, cx: &mut Context<Shell>) -> Div {
                         let ticket = r.snapshot.clone();
                         let preview = ticket.clone();
                         let context = ticket.clone();
-                        let active = r.current == Some(i);
+                        let active = r.pending.is_none() && r.current == Some(i);
                         Some(
                             div()
                                 .w_full()
@@ -715,52 +686,6 @@ fn file_list(r: &Review, cx: &mut Context<Shell>) -> Div {
     list
 }
 
-fn diff(r: &Review, cx: &mut Context<Shell>) -> Div {
-    let pane = div().flex_1().min_w_0().h_full().flex().flex_col();
-    let Some(i) = r.current else { return pane };
-    let file = &r.snapshot.files[i];
-    let diff = &r.diff;
-    let pane = pane.child(
-        div()
-            .h(px(44.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .px(px(16.))
-            .border_b_1()
-            .border_color(theme::rule())
-            .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(12.5)).clipped_path(file.path.clone()))
-            .when(diff.added + diff.removed > 0, |d| d.child(super::review::counts(diff.added, diff.removed))),
-    );
-    if diff.rows.is_empty() {
-        return pane.child(div().p(px(16.)).text_color(theme::muted()).child("Reading changes…"));
-    }
-    let diff = diff.clone();
-    let rows = diff.rows.clone();
-    let headers = selection::hunk_rows(&diff);
-    pane.child(
-        uniform_list(
-            ("checkout-diff", i),
-            rows.len(),
-            cx.processor(move |shell: &mut Shell, range: std::ops::Range<usize>, _, cx| {
-                range
-                    .map(|n| {
-                        if let Ok(idx) = headers.binary_search(&n)
-                            && let Some(header) = selection::hunk(shell, i, &diff, &headers, idx, cx)
-                        {
-                            return header;
-                        }
-                        super::review::diff_row(n, &rows, false, false, false, None)
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .flex_1()
-        .min_h_0(),
-    )
-}
-
 fn actions(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> Div {
     let row = div().flex_none().flex().items_center().gap(px(12.));
     if shell.checkout_writing {
@@ -790,7 +715,7 @@ fn actions(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> Div
                 danger_button("checkout-discard", "Discard").on_click(cx.listener(|this, _, _, cx| this.write_checkout(true, cx)))
             });
     }
-    composer::card(shell, r, disabled, cx)
+    composer::card(shell, r, w, disabled, cx)
 }
 
 pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> Div {
@@ -818,7 +743,7 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
             .border_color(theme::rule())
             .overflow_hidden()
             .child(file_list(r, cx))
-            .child(diff(r, cx)),
+            .child(feed::pane(shell, r, cx)),
     )
     .child(actions(shell, r, w, cx))
     .when(shell.run_menu == Some(selection::MENU), |d| d.children(selection::menu(r, cx)))

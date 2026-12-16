@@ -4392,7 +4392,7 @@ pub fn menu_card(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui:
         }))
 }
 
-fn menu_head(text: &'static str) -> Div {
+pub(super) fn menu_head(text: impl Into<SharedString>) -> Div {
     div()
         .h(px(26.))
         .px(px(8.))
@@ -4402,11 +4402,11 @@ fn menu_head(text: &'static str) -> Div {
         .text_size(px(11.5))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::muted())
-        .child(text)
+        .child(text.into())
 }
 
 /// A control that opens a menu: quiet until hovered, lit while its menu is open.
-fn picker(id: &'static str, open: bool) -> gpui::Stateful<Div> {
+pub(super) fn picker(id: &'static str, open: bool) -> gpui::Stateful<Div> {
     action(id)
         .h(px(28.))
         .px(px(8.))

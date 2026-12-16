@@ -49,18 +49,114 @@ fn generate(dir: &str, target: String, snapshot: &Snapshot, selection: &Selectio
     Ok(message)
 }
 
-fn draft_target(shell: &Shell, dir: &str) -> String {
-    let (agent, (account, model, effort, _)) = shell.pick_of(1, dir);
-    if shell.is_preset(dir, &agent) {
-        return String::new();
-    }
-    crate::model::run_spec(&agent, model.as_deref(), effort.as_deref(), account.as_deref())
+pub(super) const MENU: &str = "commit-message-model";
+
+struct Choice {
+    provider: String,
+    model: Option<String>,
+    target: Option<String>,
+}
+
+fn choice(saved: Option<(String, Option<String>)>, providers: &[crate::model::Provider]) -> Choice {
+    let (provider, model) = saved.unwrap_or_else(|| {
+        let first = providers.iter().find(|p| p.accounts.iter().any(|a| a.ok));
+        (first.map(|p| p.name.to_lowercase()).unwrap_or_default(), None)
+    });
+    // A signed-out choice stays visible. Never redirect a patch to another provider.
+    let target = providers
+        .iter()
+        .find(|p| p.name.eq_ignore_ascii_case(&provider))
+        .and_then(|p| p.accounts.iter().filter(|a| a.ok).max_by_key(|a| a.default))
+        .map(|a| crate::model::run_spec(&provider, model.as_deref(), None, (!a.default && !a.name.is_empty()).then_some(a.name.as_str())));
+    Choice { provider, model, target }
+}
+
+fn model_picker(shell: &Shell, w: &World, chosen: &Choice, cx: &mut Context<Shell>) -> Div {
+    use super::super::tasks::{menu_card, menu_head, picker};
+    let open = shell.run_menu == Some(MENU);
+    let provider = &chosen.provider;
+    let label = if provider.is_empty() {
+        "Choose model".to_owned()
+    } else {
+        chosen.model.clone().unwrap_or_else(|| format!("{} default", crate::setup::agent_name(provider)))
+    };
+    let hint = match &chosen.target {
+        Some(t) => format!("Commit messages use {t} across projects. Chat and task models stay unchanged."),
+        None => "Choose a signed-in provider for commit messages.".into(),
+    };
+    div()
+        .relative()
+        .min_w_0()
+        .max_w(px(220.))
+        .child(
+            picker("commit-model", open)
+                .min_w_0()
+                .flex_shrink(1.)
+                .when(!provider.is_empty(), |d| d.child(agent_icon(provider, RunKind::Run, 14., theme::body())))
+                .child(div().min_w_0().clipped(label))
+                .child(icon("chevron-down", 12., theme::muted()))
+                .tooltip(tip(hint))
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_filter_menu(MENU, window, cx))),
+        )
+        .when(open, |d| {
+            let query = shell.menu_filter.read(cx).text().trim().to_lowercase();
+            let mut results = div().id("commit-model-list").min_h_0().overflow_y_scroll().flex().flex_col();
+            let mut n = 0usize;
+            let mut accounts = false;
+            for pr in w.providers.iter().filter(|pr| pr.accounts.iter().any(|a| a.ok)) {
+                accounts = true;
+                let name = pr.name.to_lowercase();
+                let mut heading = false;
+                let models = shell.models.get(&name).into_iter().flatten();
+                for model in std::iter::once(None).chain(models.map(Some)) {
+                    let label = model.cloned().unwrap_or_else(|| "Default".into());
+                    let searchable = format!("{name} {}", label.to_lowercase());
+                    if !query.split_whitespace().all(|q| searchable.contains(q)) {
+                        continue;
+                    }
+                    if !heading {
+                        results = results.child(menu_head(crate::setup::agent_name(&name)));
+                        heading = true;
+                    }
+                    let selected = provider == &name && chosen.model.as_ref() == model;
+                    let value = (name.clone(), model.cloned());
+                    results = results.child(
+                        menu_row(
+                            ("draft-model", n),
+                            Some(agent_icon(&name, RunKind::Run, 14., theme::body()).into_any_element()),
+                            label,
+                            None,
+                            selected,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| this.save_commit_model(value.0.clone(), value.1.clone(), cx))),
+                    );
+                    n += 1;
+                }
+            }
+            if !accounts {
+                results = results.child(menu_row("draft-sign-in", None, "Sign in to an account".into(), None, false).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.shut_run_menu(cx);
+                        this.go(Page::Accounts, cx);
+                    }),
+                ));
+            } else if n == 0 {
+                results = results.child(menu_head("No models match"));
+            }
+            let card = menu_card("draft-model-menu", 294., cx)
+                .bottom(gpui::relative(1.))
+                .left_0()
+                .mb(px(6.))
+                .overflow_hidden()
+                .child(div().flex_none().p(px(5.)).child(search_field("draft-model-clear", &shell.menu_filter, cx)))
+                .child(results);
+            d.child(gpui::deferred(card).with_priority(2))
+        })
 }
 
 impl Shell {
-    fn draft_checkout_message(&mut self, cx: &mut Context<Self>) {
-        let Some(dir) = self.checkout.as_ref().map(|r| &r.dir) else { return };
-        let target = draft_target(self, dir);
+    fn draft_checkout_message(&mut self, target: String, cx: &mut Context<Self>) {
+        let requested = target.clone();
         let Some(r) = &mut self.checkout else { return };
         if r.drafting
             || r.checked.is_empty()
@@ -90,9 +186,14 @@ impl Shell {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                let same_model = {
+                    let w = this.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                    choice(this.commit_model(), &w.providers).target.as_ref() == Some(&requested)
+                };
                 let Some(r) = this.checkout.as_mut().filter(|r| r.message == field) else { return };
                 r.drafting = false;
-                if !this.checkout_writing
+                if same_model
+                    && !this.checkout_writing
                     && r.pending.is_none()
                     && r.checked == chosen
                     && Arc::ptr_eq(&ticket, &r.snapshot)
@@ -114,9 +215,9 @@ impl Shell {
     }
 }
 
-pub(super) fn card(shell: &Shell, r: &Review, disabled: bool, cx: &mut Context<Shell>) -> Div {
+pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mut Context<Shell>) -> Div {
     let empty = r.message.read(cx).text().trim().is_empty();
-    let target = draft_target(shell, &r.dir);
+    let chosen = choice(shell.commit_model(), &w.providers);
     let label = if r.checked.is_empty() { "Select files or hunks".into() } else { format!("{} selected", summary(&r.checked)) };
     let tools = div()
         .flex()
@@ -127,18 +228,19 @@ pub(super) fn card(shell: &Shell, r: &Review, disabled: bool, cx: &mut Context<S
         .child(icon("commit", 15., theme::muted()))
         .child(num(label).text_size(px(12.)).text_color(if disabled { theme::muted() } else { theme::body() }))
         .child(div().w(px(1.)).h(px(14.)).bg(theme::rule()))
+        .child(model_picker(shell, w, &chosen, cx))
         .child(if r.drafting {
             busy_button("drafting", "Drafting")
         } else {
-            let enabled = !disabled && empty;
+            let enabled = !disabled && empty && chosen.target.is_some();
             let hint = if disabled {
                 "Select files or hunks first.".into()
             } else if !empty {
                 "Clear the message to generate a new draft.".into()
             } else {
-                format!(
-                    "Send only the selected changes to {} for an editable draft.",
-                    if target.is_empty() { "the first signed-in provider" } else { &target }
+                chosen.target.as_ref().map_or_else(
+                    || "Choose a signed-in provider first.".into(),
+                    |target| format!("Send only the selected changes to {target} for an editable draft."),
                 )
             };
             action_if("generate-commit", enabled)
@@ -155,7 +257,11 @@ pub(super) fn card(shell: &Shell, r: &Review, disabled: bool, cx: &mut Context<S
                 .child("Generate message")
                 .tooltip(tip(hint))
                 .when(enabled, |d| {
-                    d.hover(|s| s.bg(theme::white(0.06))).on_click(cx.listener(|this, _, _, cx| this.draft_checkout_message(cx)))
+                    d.hover(|s| s.bg(theme::white(0.06))).on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(t) = &chosen.target {
+                            this.draft_checkout_message(t.clone(), cx)
+                        }
+                    }))
                 })
         });
     let actions = div()
@@ -190,4 +296,31 @@ pub(super) fn card(shell: &Shell, r: &Review, disabled: bool, cx: &mut Context<S
                 .on_click(cx.listener(|this, _, _, cx| this.write_checkout(false, cx)))
         });
     super::super::tasks::compose_card(r.message.clone(), Some(tools), actions, 8.).flex_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Account, Provider};
+
+    #[test]
+    fn checkout_model_uses_the_saved_provider_or_stays_unavailable() {
+        let mut providers = vec![
+            Provider {
+                name: "Claude".into(),
+                accounts: vec![Account { ok: true, default: true, ..Default::default() }],
+                ..Default::default()
+            },
+            Provider {
+                name: "Codex".into(),
+                accounts: vec![Account { ok: true, name: "work".into(), ..Default::default() }],
+                ..Default::default()
+            },
+        ];
+        let saved = Some(("codex".to_owned(), Some("chosen".to_owned())));
+        assert_eq!(choice(None, &providers).target.as_deref(), Some("claude"));
+        assert_eq!(choice(saved.clone(), &providers).target.as_deref(), Some("codex:chosen@work"));
+        providers[1].accounts[0].ok = false;
+        assert!(choice(saved, &providers).target.is_none());
+    }
 }
