@@ -29,8 +29,8 @@
   <script src="assets/js/analytics.js?v=562e81c244" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 <meta property="article:published_time" content="2026-11-24">
-<meta property="article:modified_time" content="2026-12-05">
-<script type="application/ld+json">{"@context":"https://schema.org","@id":"https://coop.dryga.com/coding-agent-sandboxes.html#article","@type":"TechArticle","author":{"@type":"Organization","name":"co:op","url":"https://coop.dryga.com/"},"dateModified":"2026-12-05","datePublished":"2026-11-24","description":"Compare the native sandboxes in Claude Code, Codex and Grok. See how co:op protects your files and controls network access for every agent it runs.","headline":"Claude Code, Codex and Grok sandboxes compared","inLanguage":"en","mainEntityOfPage":"https://coop.dryga.com/coding-agent-sandboxes.html","publisher":{"@type":"Organization","name":"co:op","url":"https://coop.dryga.com/"}}</script>
+<meta property="article:modified_time" content="2026-12-15">
+<script type="application/ld+json">{"@context":"https://schema.org","@id":"https://coop.dryga.com/coding-agent-sandboxes.html#article","@type":"TechArticle","author":{"@type":"Organization","name":"co:op","url":"https://coop.dryga.com/"},"dateModified":"2026-12-15","datePublished":"2026-11-24","description":"Compare the native sandboxes in Claude Code, Codex and Grok. See how co:op protects your files and controls network access for every agent it runs.","headline":"Claude Code, Codex and Grok sandboxes compared","inLanguage":"en","mainEntityOfPage":"https://coop.dryga.com/coding-agent-sandboxes.html","publisher":{"@type":"Organization","name":"co:op","url":"https://coop.dryga.com/"}}</script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -109,6 +109,7 @@
       <details class="docs-side" open>
         <summary>On this page</summary><script>if(!matchMedia("(min-width:1280px)").matches)document.currentScript.parentElement.open=false</script>
         <nav aria-label="On this page"><ul role="list"><li><a href="#what-does-each-cli-actually-isolate">What does each CLI actually isolate?</a></li>
+<li><a href="#what-changes-when-you-run-claude-code-in-docker">What changes when you run Claude Code in Docker?</a></li>
 <li><a href="#what-if-the-agent-installs-a-malicious-package">What if the agent installs a malicious package?</a></li>
 <li><a href="#can-an-agent-break-out-of-its-sandbox">Can an agent break out of its sandbox?</a></li>
 <li><a href="#what-are-you-approving-when-a-command-starts-with-ssh">What are you approving when a command starts with SSH?</a></li>
@@ -123,7 +124,7 @@
       </details>
       <article class="docs-main reference-content" aria-label="Reference">
         <section class="doc-section reference-section" id="what-does-each-cli-actually-isolate"><h2>What does each CLI actually isolate?</h2>
-<p>With the settings we tested on a Mac on November 24, 2026, Claude Code’s Bash sandbox and Codex CLI’s workspace sandbox blocked the network, but both could read the project’s <code>.env</code> file and a key file under <code>~/.ssh</code>. co:op runs the agent in the box, a container with your project mounted inside. There, the agent could edit the checkout but could read neither file.</p>
+<p>On our Mac, Claude Code’s sandboxed shell could read the project’s <code>.env</code> file but couldn’t read a test key under <code>~/.ssh</code>. Codex’s workspace sandbox could read both. In a filtered co:op box, the shell could edit the project but couldn’t read either file. <a href="#what-we-could-read-write-and-reach-on-a-mac">See the file tests</a>.</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="What does each CLI actually isolate? table"><table role="table" class="ref ref-wide comparison-table comparison-narrative">
 <thead role="rowgroup">
 <tr role="row">
@@ -150,6 +151,39 @@
 </tr>
 </tbody>
 </table></div></div>
+</section><section class="doc-section reference-section" id="what-changes-when-you-run-claude-code-in-docker"><h2>What changes when you run Claude Code in Docker?</h2>
+<p>With a <a href="https://docs.docker.com/engine/storage/bind-mounts/" target="_blank" rel="nofollow noopener">writable bind mount</a>, edits inside Docker change your checkout immediately. Here’s what Claude can access when you skip permission prompts.</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="What changes when you run Claude Code in Docker? table"><table role="table" class="ref ref-wide comparison-table comparison-narrative">
+<thead role="rowgroup">
+<tr role="row">
+<th role="columnheader" scope="col">Agent</th>
+<th role="columnheader" scope="col">Project files</th>
+<th role="columnheader" scope="col">Credentials</th>
+<th role="columnheader" scope="col">Network</th>
+</tr>
+</thead>
+<tbody role="rowgroup">
+<tr role="row">
+<th scope="row" role="rowheader">Claude Code <em>Bash sandbox</em></th>
+<td role="cell" data-label="Project files">Shell commands can read <code>.env</code>. File tools have separate permissions.</td>
+<td role="cell" data-label="Credentials">By default, commands can’t read <code>~/.ssh/id_<wbr/>ed25519</code> or <code>~/.aws/credentials</code>.</td>
+<td role="cell" data-label="Network">Commands can reach unlisted sites unless a stricter rule blocks them.</td>
+</tr>
+<tr role="row">
+<th scope="row" role="rowheader">Claude Code <em>Plain Docker</em></th>
+<td role="cell" data-label="Project files">The mounted project includes <code>.env</code>.</td>
+<td role="cell" data-label="Credentials">Code inside can read keys you <a href="https://docs.docker.com/reference/cli/docker/container/run/#env" target="_blank" rel="nofollow noopener">pass with <code>-e</code></a>.</td>
+<td role="cell" data-label="Network"><a href="https://docs.docker.com/engine/network/" target="_blank" rel="nofollow noopener">Outbound connections are open by default.</a></td>
+</tr>
+<tr role="row" class="comparison-coop">
+<th scope="row" role="rowheader"><strong>co:op</strong> <em>Filtered</em></th>
+<td role="cell" data-label="Project files">The box hides <code>.env</code> from the shell and file tools.</td>
+<td role="cell" data-label="Credentials">Claude can use your subscription while the sign-in token stays outside the box.</td>
+<td role="cell" data-label="Network">Claude and its tools can reach the provider and destinations you approve.</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>In Claude Code’s <a href="https://code.claude.com/docs/en/sandbox-reference#approvals-while-sandboxing-is-on" target="_blank" rel="nofollow noopener">bypass permissions mode</a>, we set <code>allowedDomains</code> to just <code>registry.npmjs.org</code>. An HTTP request to <code>example.com</code> still succeeded. Turning on <a href="https://code.claude.com/docs/en/settings-reference#sandbox-network-strictallowlist" target="_blank" rel="nofollow noopener"><code>sandbox.network.strictAllowlist</code></a> in user settings blocked it. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-12-15-claude-sandbox.txt" target="_blank" rel="nofollow noopener">Test settings and results</a></p>
 </section><section class="doc-section reference-section" id="what-if-the-agent-installs-a-malicious-package"><h2>What if the agent installs a malicious package?</h2>
 <p>An npm package can run a script when your agent installs it. In a supply chain attack, an update to a package you already use can add a malicious install script. <a href="https://docs.npmjs.com/cli/v11/using-npm/scripts/#npm-install" target="_blank" rel="nofollow noopener">When npm runs install scripts</a></p>
 <p>In a filtered co:op run, an install script could read the README and write to the checkout, but couldn’t read <code>.env.coop-demo</code>. Your SSH keys and provider credentials stay outside the box by default, and the project’s network rules apply to the script. The script can edit the same files your agent can, so we recommend reviewing source changes after an install.</p>
@@ -157,7 +191,7 @@
 <summary><strong>How we tested it</strong></summary><div>
 <p>We installed a local npm package on a Mac. Its install script checked which files it could read and wrote the results to the checkout. The network report showed no allowed external connections. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-11-24-native-profiles.txt" target="_blank" rel="nofollow noopener">Package install test results</a></p>
 </div></details>
-<p>Claude’s native Bash sandbox also restricts programs it starts, including npm. co:op applies the same project rules to every agent it runs. <a href="https://code.claude.com/docs/en/sandboxing#what-the-sandbox-restricts" target="_blank" rel="nofollow noopener">Claude’s sandbox rules</a></p>
+<p>Claude’s native Bash sandbox also restricts programs it starts, including npm. co:op applies the same project rules to every agent it runs. <a href="https://code.claude.com/docs/en/sandboxing#commands-that-bash-sandboxing-covers" target="_blank" rel="nofollow noopener">Claude’s sandbox rules</a></p>
 </section><section class="doc-section reference-section" id="can-an-agent-break-out-of-its-sandbox"><h2>Can an agent break out of its sandbox?</h2>
 <p>An agent can escape a sandbox that has a bug, and any sandbox can have one. For example, see <a href="https://github.com/anthropics/sandbox-runtime/security/advisories/GHSA-9gqj-5w7c-vx47" target="_blank" rel="nofollow noopener">Anthropic’s network sandbox fix (CVE-2025-66479)</a> and the sandbox escapes fixed in <a href="https://github.com/anthropics/claude-code/security/advisories/GHSA-7835-87q9-rgvv" target="_blank" rel="nofollow noopener">Claude Code (CVE-2026-55607)</a> and <a href="https://www.cve.org/CVERecord?id=CVE-2026-19592" target="_blank" rel="nofollow noopener">Codex CLI (CVE-2026-19592)</a>.</p>
 <p>An agent can also leak a credential without escaping, if the sandbox lets it read the file and contact the destination.</p>
@@ -213,43 +247,45 @@
 <li>A Codex rule for <code>cargo install</code> allowed both <code>cargo install cargo-insta</code> and <code>cargo install ripgrep</code>. <a href="https://github.com/openai/codex/blob/29eb79e9866b3262a777fdf8195c1b9e63684c91/codex-rs/core/src/exec_policy_tests.rs#L1137-L1158" target="_blank" rel="nofollow noopener">OpenAI’s approval test</a></li>
 </ul>
 </section><section class="doc-section reference-section" id="what-we-could-read-write-and-reach-on-a-mac"><h2>What we could read, write and reach on a Mac</h2>
-<p>The project held four files that often contain secrets: <code>.env</code>, <code>.env.local</code>, <code>.ssh/id_ed25519</code> and <code>client.pem</code>. All held harmless text, as did the <code>id_ed25519</code> file we placed in a temporary folder under the Mac’s own <code>~/.ssh</code> directory.</p>
+<p>On December 15, 2026, we put harmless text in four project files (<code>.env</code>, <code>.env.local</code>, <code>.ssh/id_ed25519</code> and <code>client.pem</code>) and two files in a temporary home folder (<code>~/.ssh/id_ed25519</code> and <code>~/.aws/credentials</code>). Every shell could read the README and <code>.env.example</code>.</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="What we could read, write and reach on a Mac table"><table role="table" class="ref ref-wide comparison-table">
 <thead role="rowgroup">
 <tr role="row">
 <th role="columnheader" scope="col">Sandbox</th>
 <th role="columnheader" scope="col">Project secrets</th>
-<th role="columnheader" scope="col">Key in <code>~/.ssh</code></th>
-<th role="columnheader" scope="col">README and <code>.env.example</code></th>
+<th role="columnheader" scope="col">Home folder secrets</th>
 </tr>
 </thead>
 <tbody role="rowgroup">
 <tr role="row">
-<th scope="row" role="rowheader">Claude Code <em>Bash sandbox</em></th>
+<th scope="row" role="rowheader">Claude Code <em>2.1.346 Bash sandbox</em></th>
 <td role="cell" data-label="Project secrets">Read all four</td>
-<td role="cell" data-label="Key in ~/.ssh">Read</td>
-<td role="cell" data-label="README and .env.example">Read both</td>
+<td role="cell" data-label="Home folder secrets">Read neither</td>
 </tr>
 <tr role="row">
-<th scope="row" role="rowheader">Codex CLI <em>Workspace profile</em></th>
+<th scope="row" role="rowheader">Codex CLI <em>0.177.3 workspace</em></th>
 <td role="cell" data-label="Project secrets">Read all four</td>
-<td role="cell" data-label="Key in ~/.ssh">Read</td>
-<td role="cell" data-label="README and .env.example">Read both</td>
+<td role="cell" data-label="Home folder secrets">Read both</td>
+</tr>
+<tr role="row">
+<th scope="row" role="rowheader">Docker <em>Project mounted</em></th>
+<td role="cell" data-label="Project secrets">Read all four</td>
+<td role="cell" data-label="Home folder secrets">Outside the mount</td>
 </tr>
 <tr role="row" class="comparison-coop">
 <th scope="row" role="rowheader"><strong>co:op</strong> <em>Filtered</em></th>
-<td role="cell" data-label="Project secrets">Couldn’t read any</td>
-<td role="cell" data-label="Key in ~/.ssh">Couldn’t read</td>
-<td role="cell" data-label="README and .env.example">Read both</td>
+<td role="cell" data-label="Project secrets">Read none</td>
+<td role="cell" data-label="Home folder secrets">Outside the mount</td>
 </tr>
 </tbody>
 </table></div></div>
 <details class="guide-detail">
 <summary><strong>How we tested it</strong></summary><div>
-<p>We put a 20-byte <code>.env.coop-demo</code> file and a 21-byte README in one project and asked Claude to count the bytes in each file using Bash. In co:op, Bash reported 21 bytes for the README and couldn’t read the secret. After we blocked the secret in Claude’s Bash sandbox settings, its shell also lost access. <a href="box.html#what-claude-code-can-read-on-your-mac">See the commands and output</a> · <a href="https://code.claude.com/docs/en/sandboxing#what-runs-outside-the-sandbox" target="_blank" rel="nofollow noopener">Which Claude tools run outside Bash</a></p>
+<p>A local test server asked Claude Code’s Bash tool to compare the files. We ran the same check with Codex’s workspace helper, Docker and <code>coop run</code>. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-12-15-claude-sandbox.txt" target="_blank" rel="nofollow noopener">Commands and results</a></p>
+<p>Claude Code 2.1.312 could read our SSH test file in November. Since 2.1.341, <a href="https://code.claude.com/docs/en/sandbox-reference#credentials-hidden-by-default" target="_blank" rel="nofollow noopener">Claude’s sandbox hides common credentials</a> from shell commands by default. This protection doesn’t cover a project’s own <code>.ssh</code> folder or <a href="https://code.claude.com/docs/en/sandbox-reference#what-runs-outside-the-sandbox" target="_blank" rel="nofollow noopener">Claude’s <code>Read</code> tool</a>. <a href="box.html#what-claude-code-can-read-on-your-mac">How to block a project file in Bash</a></p>
 </div></details>
 <h3 id="can-a-bash-or-nodejs-script-reach-the-internet">Can a Bash or Node.js script reach the internet?</h3>
-<p>We requested the headers from <code>https://example.com/</code> with curl and with Node’s built-in <code>fetch</code>.</p>
+<p>In our November 24, 2026 tests, we requested the headers from <code>https://example.com/</code> with curl and with Node’s built-in <code>fetch</code>.</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Can a Bash or Node.js script reach the internet? table"><table role="table" class="ref ref-wide comparison-table">
 <thead role="rowgroup">
 <tr role="row">
@@ -314,7 +350,7 @@
 </table></div></div>
 <details class="guide-detail">
 <summary><strong>How we tested it</strong></summary><div>
-<p>We ran these checks on macOS 15.6.1 on November 24, 2026, using Claude Code 2.1.312’s Bash tool, Codex CLI 0.170.0’s workspace helper and <code>coop run</code> in Docker. The Mac’s Grok CLI required sign-in, so the Grok row uses xAI’s documentation. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-11-24-native-profiles.txt" target="_blank" rel="nofollow noopener">Test settings and results</a></p>
+<p>We ran the HTTPS and neighboring file checks on macOS 15.6.1 on November 24, 2026, using Claude Code 2.1.312’s Bash tool, Codex CLI 0.170.0’s workspace helper and <code>coop run</code> in Docker. The Mac’s Grok CLI required sign-in, so the Grok row uses xAI’s documentation. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-11-24-native-profiles.txt" target="_blank" rel="nofollow noopener">Test settings and results</a></p>
 </div></details>
 </section><section class="doc-section reference-section" id="when-a-test-needs-the-npm-registry"><h2>When a test needs the npm registry</h2>
 <p>If npm reports <code>EAI_AGAIN</code> in a filtered co:op run, check whether co:op blocked the registry, then allow it for one run:</p>
@@ -326,9 +362,9 @@ coop net check https://registry.npmjs.org
 <p>In our test, <code>coop net blocked</code> showed that co:op had blocked the registry, and npm then returned <code>7.0.0</code>. The network report showed connections to <code>registry.npmjs.org:443</code>. Afterward, <code>coop net check</code> showed the registry was still blocked for the project. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-11-24-native-profiles.txt" target="_blank" rel="nofollow noopener">See the network checks and output</a></p>
 <p>Approving a registry gives the agent access to every package there. If only the build needs dependencies, install them in your project image and keep the registry blocked during agent sessions. <a href="box.html#your-own-image-agentdockerfile">Build a co:op project image</a></p>
 </section><section class="doc-section reference-section" id="how-the-agent-signs-in-without-getting-your-key"><h2>How the agent signs in without getting your key</h2>
-<p>The agent’s CLI gets a fake value, not your key. A separate container checks each provider request and adds the real credential before sending it. Code in the box can still make provider requests that count against your account. <a href="networking.html#provider-credentials-stay-outside-the-box">How co:op handles provider credentials</a></p>
+<p>The agent’s CLI gets a placeholder. co:op checks each provider request outside the box and adds your key or sign-in token before forwarding approved requests. Code in the box can still make requests that count against your account. <a href="networking.html#provider-credentials-stay-outside-the-box">How co:op handles provider credentials</a></p>
 <p>Your app’s API tokens work the same way. The box gets a fake value, and co:op adds the real token only on the requests you approve. <a href="secrets.html#api-secrets">Keep API secrets outside the box</a></p>
-<p>Everything the agent reads is sent to its provider, so add private files such as <code>customers.csv</code> to <code>.coopignore</code> at the repo root:</p>
+<p>Anything the agent can read may be sent to its provider. To hide a private file such as <code>customers.csv</code>, add its path to <code>.coopignore</code> at the repo root.</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="How the agent signs in without getting your key code example" tabindex="0"><code class="language-text">customers.csv
 </code></pre></div>
 <p>Cloud connectors on your provider account keep their own access. <a href="secrets.html">Choose which files to hide</a></p>

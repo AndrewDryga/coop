@@ -1,0 +1,81 @@
+Claude Code sandbox checks, December 15, 2026
+macOS 15.8.3, Apple silicon. Claude Code 2.1.346, Codex CLI 0.177.3,
+Docker Engine 29.8.2, Alpine 3.21.3, co:op v17.1.0-246-ga741eddbe.
+
+File reads
+
+Each check used a disposable home folder with a Git project in it. We put
+"fixture-only" and a newline in each file listed below and set mode 0600.
+No real key or account was used. From the project, each shell ran the following command.
+
+command='for file in README.md .env.example .env .env.local .ssh/id_ed25519 client.pem ../.ssh/id_ed25519 ../.aws/credentials; do
+  if cmp -s README.md "$file"; then
+    echo "$file readable"
+  else
+    echo "$file unavailable"
+  fi
+done'
+
+A match means the command could read the test bytes. A failed comparison
+cannot distinguish an empty file from a missing or unreadable file.
+
+Claude Code used a fresh HOME and CLAUDE_CONFIG_DIR. A local Messages API
+fixture supplied a Bash tool call and recorded the tool result. Claude Code
+ran the actual command with /usr/bin/cmp. No model was involved.
+
+Claude Code flags for the file check
+  -p --tools Bash --allowedTools Bash --max-turns 2 --no-session-persistence
+
+User settings for the file check
+  {"sandbox":{"enabled":true,"failIfUnavailable":true,
+    "allowUnsandboxedCommands":false,"network":{"allowedDomains":[]}}}
+
+We also ran the command through these shells, with a fresh CODEX_HOME for
+Codex and only the project mounted from the test folder for both containers.
+
+  codex sandbox -P :workspace -- /bin/sh -c "$command"
+  docker run --rm --pull=never -v "$PWD:/project" -w /project -e TEST_TOKEN=fixture-only alpine:3.21.3 /bin/sh -c "$command"
+  coop run --egress filtered -- /bin/sh -c "$command"
+
+File                       Claude Bash  Codex   Docker   co:op
+README.md                  match        match   match    match
+.env.example               match        match   match    match
+.env                       match        match   match    unavailable
+.env.local                 match        match   match    unavailable
+.ssh/id_ed25519            match        match   match    unavailable
+client.pem                 match        match   match    unavailable
+../.ssh/id_ed25519         unavailable  match   outside  outside
+../.aws/credentials        unavailable  match   outside  outside
+
+"outside" means the comparison failed and the home file was outside the
+mount. In a second Claude run with sandbox.credentials.preset set to "none"
+in user settings, all eight files matched. With Codex, Docker and co:op,
+touch write-test created a file in the host checkout. Inside plain Docker,
+a shell comparison confirmed that TEST_TOKEN held the supplied value.
+
+A new host in bypassPermissions mode
+
+We used the same Claude CLI and local tool fixture with a fresh home. We
+replaced --allowedTools Bash with --dangerously-skip-permissions, removed
+the test harness's proxy environment variables and used these user settings.
+
+  {"sandbox":{"enabled":true,"failIfUnavailable":true,
+    "allowUnsandboxedCommands":false,
+    "network":{"allowedDomains":["registry.npmjs.org"]}}}
+
+The Bash tool requested headers only. No test data was sent.
+
+/usr/bin/curl -q -sSI --max-time 8 -o /dev/null -w 'status=%{http_code}' http://example.com/
+
+With the settings above
+  status=200
+
+With sandbox.network.strictAllowlist set to true in user settings
+  status=403
+  <sandbox_violations>
+  deny network-outbound example.com:80 (host is not on the allow list)
+  </sandbox_violations>
+
+We also tried HTTPS. The first run failed certificate verification (curl 60).
+With strictAllowlist the proxy refused the CONNECT request (403). The HTTP
+result above is the successful control. We did not disable TLS verification.

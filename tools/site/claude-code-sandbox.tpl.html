@@ -49,7 +49,7 @@
   <div class="wrap docs-shell">
 {{docs_nav}}
   <main id="main" class="docs-page guide" tabindex="-1">
-<header class="guide-hero"><div class="guide-intro">{{eyebrow}}<h1>Run Claude Code in a sandbox.</h1><p class="guide-lead">Run Claude Code on your project with secrets hidden and network access under your control. This walkthrough takes you from setup to a working sandbox, with checks to see how it protects your files and connections.</p></div></header>
+<header class="guide-hero"><div class="guide-intro">{{eyebrow}}<h1>Run Claude Code in a sandbox.</h1><p class="guide-lead">Let Claude Code work without asking before every command. Use a test project to see which files it can read, where it can connect and how it uses your subscription without seeing your sign-in token.</p></div></header>
 <div class="docs guide-body"><details class="docs-side" open><summary>In this walkthrough</summary><nav aria-label="On this page">
 <div class="guide-toc-group"><h2>Get started</h2>
 <ol role="list" start="0">
@@ -95,9 +95,9 @@
   <li>File access is limited to the project and folders you share.</li>
   <li>Secret files appear empty or cannot be read.</li>
   <li>Networking is restricted to the provider and allowed services and websites.</li>
-  <li>Your provider API key or sign-in token is not mounted into the container.</li>
+  <li>Your Anthropic API key or sign-in token stays outside the container.</li>
 </ul>
-<p>Claude Code can still edit the files it can see and send their contents to Anthropic. Its work counts toward your subscription limits.</p>
+<p>Claude can still edit your checkout and send visible file contents to Anthropic.</p>
 </section>
 <section class="doc-section guide-section" id="setup"><h2><span class="guide-step" aria-hidden="true">02</span>Install co:op and sign in</h2>
 <ul class="cmds" role="list"><li><code data-copy-source>curl -fsSL https://coop.dryga.com/install.sh | sh</code></li></ul>
@@ -168,17 +168,18 @@ Protecting secrets
 </div>
 </div>
 </div>
-<p>Start Claude Code:</p>
+<p>co:op starts Claude with <code>--dangerously-skip-permissions</code> inside the container. This skips most approval prompts. Your file and network rules still apply.</p>
+<p>Start Claude in the test project.</p>
 <ul class="cmds" role="list"><li class="command-block"><code data-copy-source data-copy-kind="command" data-copy-label="start the agent">coop_review_base=$(git rev-parse HEAD) &amp;&amp;
 coop claude --egress filtered</code></li></ul>
 <p>The first command saves the starting commit ID so you can review all changes later. On the first filtered launch, co:op also checks that the runtime can enforce its network rules.</p>
 <p>Claude Code’s header may say <code>Claude API</code>. If you signed in with <code>coop login claude</code>, that is only its label, and your work still counts toward your subscription.</p>
 
 <details class="guide-detail guide-help"><summary><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 1.7-2.5 2-2.5 4"/><path d="M12 16.5h.01"/></svg>Can I use another container runtime?</summary><div><p>Yes. On an Apple silicon Mac with macOS 26 or later, <a href="install.html#container-runtimes">Apple Container</a> supports sign-in and filtered networking. Host networking is unsupported.</p></div></details>
-<details class="guide-detail guide-help"><summary><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 1.7-2.5 2-2.5 4"/><path d="M12 16.5h.01"/></svg>Why the agent runs without approval prompts</summary><div><p>co:op starts Claude with <code>--dangerously-skip-permissions</code> inside the container. Claude can work without asking permission for every command, within the file and network access you allow.</p><p>The agent can still edit visible project files and its saved settings. See <a href="box.html#what-claude-code-can-read-on-your-mac">what Claude could read on our Mac</a>.</p></div></details>
+<details class="guide-detail guide-help"><summary><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 1.7-2.5 2-2.5 4"/><path d="M12 16.5h.01"/></svg>Does Claude’s own sandbox block new websites?</summary><div><p>With <code>--dangerously-skip-permissions</code>, a sandboxed command can contact an unlisted site without asking unless a stricter rule blocks it. In our test, listing only the npm registry still let Claude reach <code>example.com</code>. <a href="coding-agent-sandboxes.html#what-changes-when-you-run-claude-code-in-docker">See how to block unlisted sites</a>.</p></div></details>
 </section>
 <section class="doc-section guide-section" id="shadow-secret"><h2><span class="guide-step" aria-hidden="true">05</span>Verify how co:op hides secrets</h2>
-<p>In Claude Code, run this command. The <code>!</code> runs it directly in the sandbox:</p>
+<p>In Claude Code, use <code>!</code> to run the command yourself inside co:op’s container.</p>
 <div class="terminal-example">
 <ul class="cmds" role="list"><li><code data-copy-source>! wc -c README.md .env.coop-demo</code></li></ul>
 <div data-terminal-outputs>
@@ -209,7 +210,7 @@ wc: .env.coop-demo: Permission denied
 </div>
 </section>
 <section class="doc-section guide-section" id="provider-token"><h2><span class="guide-step" aria-hidden="true">06</span>Verify that Claude can’t read your login credentials</h2>
-<p>To keep Claude from reading or leaking your login credentials, co:op gives it placeholders and adds the real credentials outside the sandbox when forwarding requests to Anthropic. Ask Claude to run this script to check what it received:</p>
+<p>Claude gets a placeholder. co:op adds your sign-in token outside the container when it forwards approved requests to Anthropic. Ask Claude to run this script to check what it received.</p>
 <div class="terminal-example">
 <ul class="cmds" role="list"><li><code data-copy-source data-copy-kind="command" data-copy-label="Claude Code credential check">node &lt;&lt;&#x27;JS&#x27;
 const fs = require(&#x27;node:fs&#x27;);
@@ -377,7 +378,11 @@ git diff &quot;$coop_review_base&quot;</code></li></ul>
 <details class="guide-detail"><summary>Claude sign-in expired or the account is wrong</summary><div><p>Exit Claude, run <code>coop login claude</code> and sign in with the right account. Then start a new session. Use co:op’s login command rather than Claude’s login or logout commands inside the container.</p><p>If you use API billing instead, co:op supports <code>ANTHROPIC_API_KEY</code>. Follow the <a href="agents.html#api-keys">API-key setup</a>. <code>ANTHROPIC_AUTH_TOKEN</code> and <code>CLAUDE_CODE_OAUTH_TOKEN</code> are not supported.</p></div></details><details class="guide-detail"><summary>A dependency or documentation request is blocked</summary><div><p>Run <code>coop net blocked &lt;host&gt;</code> in your terminal, replacing <code>&lt;host&gt;</code> with the blocked hostname. Add the access you need to <code>.agent/project.yaml</code>, then run <code>coop approve</code>. Restart the agent to use the new rules.</p>
 <p>The <a href="networking.html">networking guide</a> explains the rules. If a runtime or sandbox check fails, fix the reported problem before trying again with filtered networking.</p>
 </div></details>
-<p>Ready to use your own project? Follow the <a href="sandbox-guide.html">general sandbox walkthrough</a> to protect its secrets, set up its tools and approve its network access. Each project needs its own approval. Review and test the agent’s changes before keeping them.</p>
+<p>Ready to use your own project? <a href="sandbox-guide.html">Set up its tools, secrets and network access</a>, then choose where Claude should work.</p>
+<ul>
+  <li><code>coop claude</code> edits your current checkout. You’ll see changes in your editor as Claude makes them.</li>
+  <li><code>coop fork research claude --isolated</code> starts Claude in a separate copy with its own Git storage. The copy includes committed history. <a href="forks.html#isolated-write-forks">Review the changes before merging</a>.</li>
+</ul>
 <p>For longer jobs, the <a href="overnight-guide.html">overnight walkthrough</a> shows how to run a task queue. You can delete the test project at <code>$coop_demo_dir</code> when you’re finished. This does not sign you out.</p>
 
 <h3>Using another coding agent?</h3><ul class="reference-list" role="list"><li><a href="codex-sandbox.html">Run Codex CLI in a sandbox</a><p>ChatGPT device sign-in, API accounts and Codex settings.</p></li><li><a href="antigravity-cli-sandbox.html">Run Antigravity CLI in a sandbox</a><p>Google sign-in, Gemini API keys and network rules.</p></li><li><a href="grok-cli-sandbox.html">Run Grok CLI in a sandbox</a><p>Grok device sign-in, account access and network rules.</p></li></ul></section>
