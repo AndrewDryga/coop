@@ -3,17 +3,20 @@
 use super::super::review::{self, FILE_GAP, FILE_ROW, ROW};
 use super::*;
 use gpui::{AnyElement, ListAlignment, ListOffset, ListState, list};
+use sha2::{Digest, Sha256};
 use std::{cell::Cell, collections::HashSet, rc::Rc};
 
 pub(super) struct Preview {
     pub diff: Diff,
     pub hunks: Vec<Hunk>,
     pub digest: Option<[u8; 32]>,
+    pub revision: [u8; 32],
     failed: bool,
     bytes: usize,
 }
 
 pub(super) struct Hunk {
+    pub start: usize,
     row: usize,
     pub range: String,
 }
@@ -27,10 +30,10 @@ fn hunk_anchors(diff: &mut Diff) -> Option<Vec<Hunk>> {
     for (i, row) in diff.rows.iter().enumerate() {
         match row.kind {
             RowKind::Hunk if header.is_some() => return None,
-            RowKind::Hunk => header = Some(&row.text),
+            RowKind::Hunk => header = Some((i - hunks.len(), &row.text)),
             RowKind::Add | RowKind::Del => {
-                if let Some(range) = header.take() {
-                    hunks.push(Hunk { row: i - hunks.len() - 1, range: range.clone() });
+                if let Some((start, range)) = header.take() {
+                    hunks.push(Hunk { start, row: i - hunks.len() - 1, range: range.clone() });
                 }
             }
             _ => {}
@@ -51,7 +54,9 @@ impl Preview {
         let digest =
             if failed || diff.rows.last().is_some_and(|r| r.text == "Preview truncated") { None } else { hunks::digest(file, &text) };
         let hunks = digest.and_then(|_| hunk_anchors(&mut diff)).unwrap_or_default();
-        Arc::new(Self { diff, hunks, digest, failed, bytes: text.len() })
+        // New and deleted files also support comments, even without selectable hunks.
+        let revision = digest.unwrap_or_else(|| Sha256::digest(text.as_bytes()).into());
+        Arc::new(Self { diff, hunks, digest, revision, failed, bytes: text.len() })
     }
 
     // Multiple runs of additions and removals may share one Git hunk.
@@ -77,6 +82,7 @@ const CACHE_BYTES: usize = 24 << 20;
 #[derive(Clone)]
 pub(super) struct Slot {
     preview: Option<Arc<Preview>>,
+    revision: [u8; 32],
     rows: usize,
     folded: bool,
     can_jump: bool,
@@ -86,7 +92,7 @@ impl Slot {
     pub fn new(preview: Arc<Preview>) -> Self {
         let rows = preview.diff.rows.len();
         let can_jump = preview.digest.is_some() && !preview.hunks.is_empty();
-        Self { preview: Some(preview), rows, can_jump, folded: false }
+        Self { revision: preview.revision, preview: Some(preview), rows, can_jump, folded: false }
     }
 
     fn height(&self) -> usize {
@@ -303,10 +309,29 @@ impl Feed {
         self.slots.get(i).and_then(|s| s.preview.as_ref()).is_some_and(|p| Arc::ptr_eq(p, preview))
     }
 
+    pub fn revision(&self, i: usize) -> Option<[u8; 32]> {
+        self.slots.get(i).map(|slot| slot.revision)
+    }
+
+    pub fn visible_row(&self, i: usize, n: usize) -> Option<usize> {
+        let p = self.files.binary_search(&i).ok()?;
+        (n < self.slots[i].height()).then(|| self.headers[p] + 1 + n)
+    }
+
+    pub fn reveal_comment(&self, row: usize) {
+        // The list still measures the clicked item as one code line. Leave
+        // space for the editor before the next layout measures its full height.
+        let view = self.state.viewport_bounds();
+        if self.state.bounds_for_item(row).is_none_or(|b| b.top() < view.top() + px(FILE_ROW) || b.bottom() + px(162.) > view.bottom()) {
+            self.state.scroll_to(ListOffset { item_ix: row, offset_in_item: -px(FILE_ROW + ROW) });
+        }
+    }
+
     fn ready(&mut self, i: usize, preview: Arc<Preview>) {
         self.loading.remove(&i);
         let slot = &mut self.slots[i];
         let old = slot.height();
+        slot.revision = preview.revision;
         slot.rows = preview.diff.rows.len();
         slot.can_jump = preview.digest.is_some() && !preview.hunks.is_empty();
         slot.preview = Some(preview);
@@ -477,8 +502,11 @@ fn line(shell: &mut Shell, row: usize, cx: &mut Context<Shell>) -> AnyElement {
     // Pending discard targets are independent of the commit selection.
     let (anchor, staged) = preview.line_state(n, r.checked.get(&i));
     let controls = anchor.and_then(|k| selection::hunk(shell, i, preview, k, staged, cx));
-    let content = review::diff_row(n, &preview.diff.rows, staged, false, false, None, controls);
-    div().id(("checkout-row", row)).child(content).into_any_element()
+    let can_comment = r.pending.is_none() && !shell.checkout_writing && !preview.failed;
+    let line = review::CheckoutLine { staged, can_comment, tools: controls };
+    let marked = r.comments.marked(i, &r.snapshot.files[i].path, preview, n);
+    let content = review::diff_row(n, &preview.diff.rows, marked, false, false, None, Some(line));
+    comments::line(r, i, n, preview, can_comment, content, cx)
 }
 
 pub(super) fn pane(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {

@@ -273,7 +273,13 @@ fn file_row(
 pub(super) const FILE_ROW: f32 = 36.0;
 pub(super) const FILE_GAP: f32 = 14.0;
 
-/// A marked line is staged in the checkout or selected for a comment in Review. `wrap` lets a long
+pub(super) struct CheckoutLine {
+    pub staged: bool,
+    pub can_comment: bool,
+    pub tools: Option<AnyElement>,
+}
+
+/// A marked line is selected for a comment. `wrap` lets a long
 /// line take more rows, each as tall as a short line, so every character can be read.
 pub(super) fn diff_row(
     ix: usize,
@@ -282,11 +288,12 @@ pub(super) fn diff_row(
     cursor: bool,
     wrap: bool,
     cx: Option<&mut Context<Shell>>,
-    tools: Option<AnyElement>,
+    checkout: Option<CheckoutLine>,
 ) -> AnyElement {
     let row = &rows[ix];
-    let local = cx.is_none();
-    let staged = local && marked;
+    let local = checkout.is_some();
+    let staged = checkout.as_ref().is_some_and(|line| line.staged);
+    let can_comment = checkout.as_ref().is_none_or(|line| line.can_comment);
     let line_no = |n: Option<u32>| {
         div()
             .w(px(46.))
@@ -315,7 +322,7 @@ pub(super) fn diff_row(
             base.id(("line", ix))
                 .group("line")
                 .relative()
-                .bg(if marked && !local { alpha(theme::amber(), 0.16) } else { bg })
+                .bg(if marked { alpha(theme::amber(), 0.16) } else { bg })
                 .when(local && matches!(kind, RowKind::Add | RowKind::Del), |d| {
                     let tint = if kind == RowKind::Add { theme::success() } else { theme::danger() };
                     let stripe = if staged { theme::cyan() } else { alpha(tint, 0.65) };
@@ -358,7 +365,10 @@ pub(super) fn diff_row(
                                 }
                             }),
                         )
-                        .when(marked, |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(2.)).bg(theme::amber())))
+                })
+                .when(marked, |d| d.child(div().absolute().left(px(if staged { 3. } else { 0. })).top_0().bottom_0().w(px(2.)).bg(theme::amber())))
+                .when(can_comment, |d| {
+                    d.cursor_pointer()
                         // The keyboard's line: Return comments on it.
                         .when(cursor && !marked, |d| {
                             d.child(
@@ -393,7 +403,7 @@ pub(super) fn diff_row(
                 .child(div().when(wrap || local, |d| d.flex_1().min_w_0()).text_color(color).clipped_when(local, row.text.clone()))
                 // Keep the floating controls inside the tint. The label gets
                 // the remaining width, so clipped code still has its tooltip.
-                .children(tools)
+                .children(checkout.and_then(|line| line.tools))
                 .into_any_element()
         }
     }

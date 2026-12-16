@@ -460,6 +460,13 @@ filename in the sidebar to jump to its changes. This unfolds the file if
 needed and keeps the other matching files in view. Click a file header
 to fold it. Jumping between files leaves your selection intact.
 
+Click a line to comment, or drag or Shift-click to highlight a range in one
+hunk. **Send to Super Agent** sends the comment and quoted lines to the
+project conversation. To collect several, press Return or **Add comment**
+after each one. Click a saved comment to edit it. Sending leaves the
+commit and chat drafts alone. Unsent comments stay in this window for
+that checkout. An **Earlier diff** label means the quoted code changed.
+
 Use **Select file**, a checkbox, Command-click or Control-click to toggle whole
 files. Shift-click adds a range of visible files. In a modified text file, click
 **Stage** on the first changed line of a hunk to include that block in the
@@ -555,7 +562,7 @@ the run is out of date. A fork whose last run failed reads "Checks failed" in th
 
 ## Comments for an agent
 
-Click a line in any diff on the Review page to comment on it. A comment stays under its line,
+Click a line in a fork or commit diff to comment on it. A comment stays under its line,
 and nothing is sent until you press the button above the diff. All the comments on one commit or
 one fork go together.
 

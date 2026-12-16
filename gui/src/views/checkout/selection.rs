@@ -224,6 +224,9 @@ pub(super) fn hunk(
             }))
         });
     let controls = div()
+        // Toolbar gestures must never begin or finish a line comment.
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex_none()
         .flex()
         .h_full()

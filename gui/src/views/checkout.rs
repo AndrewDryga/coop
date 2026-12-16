@@ -14,6 +14,8 @@ use crate::model::{Diff, MERGE_CHECKOUT_CHANGED, OpKind, RunKind, World, parse_c
 use crate::theme::{self, MONO};
 use crate::ui::*;
 
+mod comments;
+pub(crate) use comments::Comments;
 mod composer;
 mod feed;
 mod selection;
@@ -48,6 +50,7 @@ pub struct Review {
     dir: String,
     filter: Entity<TextInput>,
     message: Entity<TextInput>,
+    comments: Comments,
     snapshot: Arc<Snapshot>,
     checked: Selection,
     pending: Option<Selection>,
@@ -261,6 +264,7 @@ impl Shell {
             r.selection_changed(cx);
         }
         r.feed.refresh(&r.snapshot, &data, slots);
+        r.comments.drag = None;
         r.reset_confirmation();
         r.snapshot = data;
         r.anchor = anchor;
@@ -272,6 +276,15 @@ impl Shell {
         let q = r.filter.read(cx).text().trim().to_lowercase();
         r.feed.display(r.visible(&q), changed);
         cx.notify();
+    }
+
+    pub fn stash_checkout_notes(&mut self) {
+        if let Some(mut r) = self.checkout.take()
+            && !r.comments.is_empty()
+        {
+            r.comments.drag = None;
+            self.checkout_notes.insert((r.project, r.dir), r.comments);
+        }
     }
 
     pub fn open_checkout(&mut self, project: &str, cx: &mut Context<Self>) {
@@ -288,6 +301,8 @@ impl Shell {
         self.dismiss_transient_controls();
         let filter = cx.new(|cx| TextInput::new("Filter files", cx).bare());
         let message = cx.new(|cx| TextInput::new("Describe what changed and why", cx).area().bare().low());
+        self.stash_checkout_notes();
+        let comments = self.checkout_notes.remove(&(project.to_string(), dir.clone())).unwrap_or_else(|| Comments::new(cx));
         cx.observe(&filter, |this, _, cx| this.follow_checkout_filter(false, cx)).detach();
         cx.observe(&message, |_, _, cx| cx.notify()).detach();
         self.checkout = Some(Review {
@@ -295,6 +310,7 @@ impl Shell {
             dir,
             filter,
             message,
+            comments,
             snapshot: Arc::default(),
             checked: Selection::new(),
             pending: None,
@@ -323,7 +339,7 @@ impl Shell {
             r.reset_confirmation();
             self.follow_checkout_filter(false, cx);
         } else {
-            self.checkout = None;
+            self.stash_checkout_notes();
         }
         cx.notify();
     }
@@ -731,17 +747,19 @@ fn actions(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> Div
 pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> Div {
     let mut page = div().flex_1().min_h_0().px(px(28.)).pb(px(16.)).flex().flex_col().gap(px(12.));
     if let Some(e) = &r.read_error {
-        return page.child(notice(Tone::Fail, "Could not read changes", SharedString::from(e.clone())));
+        return page.child(notice(Tone::Fail, "Could not read changes", SharedString::from(e.clone()))).children(comments::tray(r, cx));
     }
     if let Some(e) = &r.error {
         page = page.child(notice(Tone::Fail, "Could not finish the request", SharedString::from(e.clone())));
     }
     if r.snapshot.files.is_empty() {
-        return page.child(div().flex_1().flex().items_center().justify_center().child(if r.loading {
-            empty_state("", "Reading changes…", "")
-        } else {
-            empty_state("check-circle", "No uncommitted changes", "New edits will appear here automatically.")
-        }));
+        return page
+            .child(div().flex_1().flex().items_center().justify_center().child(if r.loading {
+                empty_state("", "Reading changes…", "")
+            } else {
+                empty_state("check-circle", "No uncommitted changes", "New edits will appear here automatically.")
+            }))
+            .children(comments::tray(r, cx));
     }
     page.child(
         div()
@@ -753,7 +771,7 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
             .border_color(theme::rule())
             .overflow_hidden()
             .child(file_list(r, cx))
-            .child(feed::pane(shell, r, cx)),
+            .child(div().flex_1().min_w_0().flex().flex_col().child(feed::pane(shell, r, cx)).children(comments::tray(r, cx))),
     )
     .child(actions(shell, r, w, cx))
     .when(shell.run_menu == Some(selection::MENU), |d| d.children(selection::menu(r, cx)))

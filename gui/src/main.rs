@@ -1719,19 +1719,30 @@ fn main() {
             }
             // "click=<x>x<y>" in COOP_GUI_TASKS, any number of times: a click at each point in turn.
             let clicks = std::env::var("COOP_GUI_TASKS").unwrap_or_default();
-            for (button, modifiers, x, y) in clicks.split(',').filter_map(|k| {
-                let (kind, at) = k.split_once('=')?;
+            for step in clicks.split(',') {
+                let Some((kind, at)) = step.split_once('=') else { continue };
+                // Exercise inline editors in the hidden demo between clicks.
+                if mode == Mode::Demo && kind == "type" {
+                    let _ = cx.update_window(any, |_, window, cx| {
+                        for c in at.chars() {
+                            window.dispatch_keystroke(gpui::Keystroke {
+                                modifiers: gpui::Modifiers::default(), key: c.to_lowercase().to_string(), key_char: Some(c.to_string()),
+                            }, cx);
+                        }
+                        window.draw(cx).clear(cx);
+                    });
+                    continue;
+                }
                 let mut modifiers = gpui::Modifiers::default();
                 let button = match kind {
                     "click" => gpui::MouseButton::Left,
                     "right-click" => gpui::MouseButton::Right,
                     "cmd-click" => { modifiers.platform = true; gpui::MouseButton::Left }
                     "shift-click" => { modifiers.shift = true; gpui::MouseButton::Left }
-                    _ => return None,
+                    _ => continue,
                 };
-                let (x, y) = at.split_once('x')?;
-                Some((button, modifiers, x.parse::<f32>().ok()?, y.parse::<f32>().ok()?))
-            }) {
+                let Some((x, y)) = at.split_once('x') else { continue };
+                let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>()) else { continue };
                 let at = gpui::point(gpui::px(x), gpui::px(y));
                 let _ = cx.update_window(any, |_, window, cx| {
                     window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: at, pressed_button: None, modifiers }), cx);

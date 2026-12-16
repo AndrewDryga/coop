@@ -785,6 +785,7 @@ pub struct Shell {
     /// What is open on the Review page, and what was read for it.
     pub landing: Option<Landing>,
     pub checkout: Option<views::checkout::Review>,
+    pub checkout_notes: HashMap<(String, String), views::checkout::Comments>,
     pub checkout_watch: Option<views::checkout::Watch>,
     pub checkout_writing: bool,
     pub review: Option<Arc<ForkReview>>,
@@ -1591,6 +1592,7 @@ impl Shell {
             sending: false,
             review_as_new: false,
             checkout: None,
+            checkout_notes: HashMap::new(),
             checkout_watch: None,
             checkout_writing: false,
             landing: None,
@@ -1916,7 +1918,7 @@ impl Shell {
     }
 
     fn restore(&mut self, place: Place, cx: &mut Context<Self>) {
-        self.checkout = None;
+        self.stash_checkout_notes();
         self.dismiss_transient_controls();
         self.stash_drafts(cx);
         match &place.landing {
@@ -1962,7 +1964,7 @@ impl Shell {
 
     pub fn go(&mut self, page: Page, cx: &mut Context<Self>) {
         self.diagnostics_open = false;
-        self.checkout = None;
+        self.stash_checkout_notes();
         if self.lightbox.is_some() {
             return;
         }
@@ -2174,7 +2176,7 @@ impl Shell {
     }
 
     pub fn set_scope(&mut self, project: Option<String>, run: Option<String>, cx: &mut Context<Self>) {
-        self.checkout = None;
+        self.stash_checkout_notes();
         self.dismiss_transient_controls();
         self.setup = None;
         self.stash_drafts(cx);
@@ -5965,6 +5967,34 @@ impl Shell {
         cx.notify();
     }
 
+    /// A separate editor owns this message. Leave the chat draft, attachments
+    /// and any queue edit alone, including when opening a different project.
+    pub fn send_checkout_comments(&mut self, project: &str, dir: &str, text: String, cx: &mut Context<Self>) -> bool {
+        if self.mode == Mode::Live
+            && (self.project_path(project).as_deref() != Some(dir) || self.project_threads.get(project).is_some_and(|t| t.spec.dir != dir))
+        {
+            self.warn("This checkout is no longer available. Your comments are still here.", cx);
+            return false;
+        }
+        self.show_agent(project, cx);
+        let Some(thread) = self.project_threads.get(project) else { return false };
+        if self.mode == Mode::Live && (thread.spec.dir != dir || !self.agent_available(project, thread)) {
+            self.warn("Super Agent is using a different checkout. Your comments are still here.", cx);
+            return false;
+        }
+        let to = crate::queue::To::Agent(project.to_owned());
+        let waiting = self.queues.waits(&to) || thread.busy();
+        self.queues.after(thread.dispatched());
+        self.queues.add(to.clone(), crate::queue::Queued { id: 0, text, files: Vec::new(), dir: thread.spec.dir.clone() });
+        if !waiting {
+            self.resume_queue(to, cx);
+        } else if self.mode == Mode::Live && !self.keep_drafts(cx) {
+            self.warn("The comments are queued in this window. Their recovery copy could not be saved.", cx);
+        }
+        cx.notify();
+        true
+    }
+
     /// Whether the project conversation can still reach its project.
     fn agent_available(&self, project: &str, thread: &crate::acp::Thread) -> bool {
         let spec = self.agent_spec(project);
@@ -8104,7 +8134,7 @@ impl Shell {
     /// Shows a commit's diff on the Review page.
     fn select_landing(&mut self, want: Landing, cx: &mut Context<Self>) {
         self.pull_request = None;
-        self.checkout = None;
+        self.stash_checkout_notes();
         if self.landing.as_ref() != Some(&want) {
             self.stash_drafts(cx);
             self.folded.clear();
