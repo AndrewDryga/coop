@@ -369,6 +369,14 @@ bounded, with file writes off the GPUI thread. Runtime health checks take preced
 over the fallback TCP probe. A TCP probe requires an exact execution and configured
 loopback publication. A successful connection says nothing about application responses.
 
+Review watches the visible checkout and any external Git directory for a linked
+worktree. Its worker subscribes before reading and coalesces events during a
+read. The button and open file list share the porcelain parser, including the
+case where a staged deletion and an untracked replacement name the same file.
+Only the open page fingerprints files. Follow the preview by path across list
+reordering, and retain checks only for identical changes on the same base and
+index. A merge refusal still counts tracked edits only.
+
 Discard stores the selected bytes, a staged binary patch and a receipt under a private
 Git view root. Build the expected files against a private index before displacement.
 Install with non-replacing links relative to checked directories. Undo verifies the
@@ -665,6 +673,7 @@ is current only once this process has seen its status from the watch. A runtime 
 can hide services, so leave restart to the user for that session.
 
 ## Changelog
+- 2026-12-16 — Documented Review's checkout watcher and selection rules.
 - 2026-12-16 — Recorded how persistent service helpers follow project scope.
 - 2026-12-16 — Added the runtime reader's recovery states and switch behavior.
 - 2026-12-16 — Recorded how Boxes budgets space for nested container names.

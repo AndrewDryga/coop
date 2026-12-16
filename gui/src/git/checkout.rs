@@ -2,6 +2,7 @@
 //! staging area separate from the tree that will become the commit.
 use super::{OpView, locate, op_view, reader};
 use anyhow::{Context, Result, bail, ensure};
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use rustix::fs::{Mode, OFlags, openat, renameat};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -13,7 +14,7 @@ use std::process::{Command, Stdio};
 
 pub mod undo;
 
-const STALE: &str = "The checkout changed. Refresh and review your selection again.";
+const STALE: &str = "The checkout changed. Review your selection again.";
 const LIMIT: u64 = 16 << 20;
 const PREVIEW: usize = 512 << 10;
 
@@ -32,12 +33,22 @@ impl Change {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub struct Snapshot {
     pub branch: String,
     head: String,
     staged: Vec<u8>,
     pub files: Vec<Change>,
+}
+
+impl Snapshot {
+    pub fn listing(files: Vec<Change>) -> Self {
+        Self { files, ..Self::default() }
+    }
+
+    pub fn same_base(&self, other: &Self) -> bool {
+        self.branch == other.branch && self.head == other.head && self.staged == other.staged
+    }
 }
 
 pub fn simulated(paths: &[String]) -> Snapshot {
@@ -94,7 +105,7 @@ fn safe_path(name: &str) -> bool {
     name.split('/').all(|p| !matches!(p, "" | "." | "..") && !p.eq_ignore_ascii_case(".git")) && !name.chars().any(char::is_control)
 }
 
-fn paths(raw: &[u8], root: &File) -> Result<Vec<Change>> {
+fn paths(raw: &[u8], root: Option<&File>) -> Result<Vec<Change>> {
     let mut files: Vec<Change> = Vec::new();
     let mut seen = HashMap::new();
     for raw in raw.split(|&b| b == 0).filter(|row| !row.is_empty()) {
@@ -110,15 +121,71 @@ fn paths(raw: &[u8], root: &File) -> Result<Vec<Change>> {
             seen.insert(path, other);
             continue;
         }
-        let fingerprint = if safe { fingerprint(root, &path, status).ok() } else { None };
+        let fingerprint = root.filter(|_| safe).and_then(|root| fingerprint(root, &path, status).ok());
         files.push(Change { path, status: status.into(), fingerprint });
     }
     Ok(files)
 }
 
-pub fn inspect(dir: &str) -> Result<Snapshot> {
+fn checkout_root(dir: &str) -> Result<super::Repo> {
     let repo = locate(Path::new(dir), true)?;
     ensure!(repo.work == fs::canonicalize(dir)?, "Open the repository root to review its changes.");
+    Ok(repo)
+}
+
+// Linked worktrees keep their index and refs outside the working directory.
+// Ignore Git's object store and transient locks, including those from readers.
+pub fn watch(dir: &str, changes: async_channel::Sender<()>) -> Result<RecommendedWatcher> {
+    let repo = checkout_root(dir)?;
+    let work = repo.work.clone();
+    let common = repo.common.clone();
+    let relevant = move |path: &Path| {
+        if let Ok(p) = path.strip_prefix(&repo.git_dir)
+            && matches!(p.to_str(), Some("" | "HEAD" | "index" | "config.worktree"))
+        {
+            return true;
+        }
+        if let Ok(p) = path.strip_prefix(&repo.common) {
+            return matches!(p.to_str(), Some("" | "config" | "packed-refs" | "info/exclude"))
+                || (p.starts_with("refs") && p.extension().is_none_or(|ext| ext != "lock"));
+        }
+        true
+    };
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        match event {
+            // Close even a full channel so the next pass reinstalls the stream.
+            Ok(e) if e.kind.is_access() => {}
+            Ok(e) if !e.need_rescan() && !e.paths.contains(&repo.work) => {
+                if e.paths.iter().any(|p| relevant(p)) {
+                    let _ = changes.try_send(());
+                }
+            }
+            _ => {
+                changes.close();
+            }
+        }
+    })?;
+    let mut paths = watcher.paths_mut();
+    paths.add(&work, RecursiveMode::Recursive)?;
+    if !common.starts_with(&work) {
+        paths.add(&common, RecursiveMode::Recursive)?;
+    }
+    paths.commit()?;
+    Ok(watcher)
+}
+
+fn status(dir: &str) -> Result<Vec<u8>> {
+    output(reader(dir, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"])?)
+}
+
+// Share the list's path handling, without opening and hashing each changed file for a badge.
+pub fn list(dir: &str) -> Result<Vec<Change>> {
+    checkout_root(dir)?;
+    paths(&status(dir)?, None)
+}
+
+pub fn inspect(dir: &str) -> Result<Snapshot> {
+    let repo = checkout_root(dir)?;
     let read = |args: &[&str]| -> Result<_> { output(reader(dir, args)?) };
     let head = String::from_utf8(read(&["rev-parse", "--verify", "HEAD"])?)?.trim().to_string();
     let branch = String::from_utf8(read(&["symbolic-ref", "--quiet", "HEAD"]).context("Switch to a branch to review local changes.")?)?
@@ -126,8 +193,7 @@ pub fn inspect(dir: &str) -> Result<Snapshot> {
         .to_string();
     ensure!(branch.starts_with("refs/heads/"), "Expected a local branch.");
     let staged = read(&["diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames", &head, "--"])?;
-    let raw = read(&["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"])?;
-    let mut files = paths(&raw, &File::open(&repo.work)?)?;
+    let mut files = paths(&status(dir)?, Some(&File::open(&repo.work)?))?;
     // Even a literal Git pathspec includes a directory's descendants. A file
     // replaced by a staged subtree (or vice versa) cannot be acted on alone.
     // With --no-renames the raw diff alternates a header and one path.
@@ -257,7 +323,7 @@ pub(super) fn apply_selection(dir: &str, before: &Snapshot, selected: &[usize], 
         std::io::copy(&mut original, &mut locked)?;
         drop(locked);
         let fresh = inspect(dir)?;
-        ensure!(fresh.branch == before.branch && fresh.head == before.head && fresh.staged == before.staged, "{STALE}");
+        ensure!(fresh.same_base(before), "{STALE}");
         let current: HashMap<_, _> = fresh.files.iter().map(|f| (&f.path, f)).collect();
         let mut files = Vec::new();
         for &i in selected {

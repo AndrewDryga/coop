@@ -271,7 +271,7 @@ const FILE_GAP: f32 = 14.0;
 
 /// One line of a diff. `marked` is a line a comment is being made on. `wrap` lets a long
 /// line take more rows, each as tall as a short line, so every character can be read.
-fn diff_row(ix: usize, rows: &[DiffRow], marked: bool, cursor: bool, wrap: bool, cx: &mut Context<Shell>) -> AnyElement {
+pub(super) fn diff_row(ix: usize, rows: &[DiffRow], marked: bool, cursor: bool, wrap: bool, cx: Option<&mut Context<Shell>>) -> AnyElement {
     let row = &rows[ix];
     let line_no = |n: Option<u32>| {
         div()
@@ -284,11 +284,8 @@ fn diff_row(ix: usize, rows: &[DiffRow], marked: bool, cursor: bool, wrap: bool,
     };
     // Full width, so a row's tint runs to the edge and not just to the end of its text.
     let base = div().w_full().flex().font_family(MONO).text_size(px(12.)).overflow_hidden();
-    let base = if wrap {
-        base.min_h(px(ROW)).items_start().line_height(px(ROW))
-    } else {
-        base.h(px(ROW)).items_center().whitespace_nowrap()
-    };
+    let base =
+        if wrap { base.min_h(px(ROW)).items_start().line_height(px(ROW)) } else { base.h(px(ROW)).items_center().whitespace_nowrap() };
     match row.kind {
         RowKind::File => div().into_any_element(),
         RowKind::Hunk => {
@@ -301,66 +298,71 @@ fn diff_row(ix: usize, rows: &[DiffRow], marked: bool, cursor: bool, wrap: bool,
                 RowKind::Del => (alpha(theme::danger(), 0.10), "−", theme::text()),
                 _ => (gpui::transparent_black(), "", theme::body()),
             };
+            let local = cx.is_none();
             base.id(("line", ix))
                 .group("line")
                 .relative()
                 .bg(if marked { alpha(theme::amber(), 0.16) } else { bg })
-                .cursor_pointer()
-                // A press starts a comment on this line. Dragging to another
-                // line, or a shift-click on one, makes it a comment on all of them.
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                        match this.composing.filter(|_| event.modifiers.shift) {
-                            Some(last) => {
-                                let from = this.compose_from.unwrap_or(last);
-                                // The end that is farther from the click stays.
-                                let anchor = if ix >= last { from } else { last };
-                                this.comment_span(anchor, ix, window, cx)
+                .when_some(cx, |d, cx| {
+                    d.cursor_pointer()
+                        // A press starts a comment on this line. Dragging to another
+                        // line, or a shift-click on one, makes it a comment on all of them.
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                                match this.composing.filter(|_| event.modifiers.shift) {
+                                    Some(last) => {
+                                        let from = this.compose_from.unwrap_or(last);
+                                        // The end that is farther from the click stays.
+                                        let anchor = if ix >= last { from } else { last };
+                                        this.comment_span(anchor, ix, window, cx)
+                                    }
+                                    None => this.selecting = Some((ix, ix)),
+                                }
+                                cx.notify();
+                            }),
+                        )
+                        .on_mouse_move(cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
+                            let Some((anchor, to)) = this.selecting else { return };
+                            if event.pressed_button != Some(gpui::MouseButton::Left) {
+                                this.selecting = None;
+                                cx.notify();
+                            } else if to != ix {
+                                this.selecting = Some((anchor, ix));
+                                cx.notify();
                             }
-                            None => this.selecting = Some((ix, ix)),
-                        }
-                        cx.notify();
-                    }),
-                )
-                .on_mouse_move(cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
-                    let Some((anchor, to)) = this.selecting else { return };
-                    if event.pressed_button != Some(gpui::MouseButton::Left) {
-                        this.selecting = None;
-                        cx.notify();
-                    } else if to != ix {
-                        this.selecting = Some((anchor, ix));
-                        cx.notify();
-                    }
-                }))
-                .on_mouse_up(
-                    gpui::MouseButton::Left,
-                    cx.listener(move |this, _, window, cx| {
-                        if let Some((anchor, _)) = this.selecting {
-                            this.comment_span(anchor, ix, window, cx);
-                        }
-                    }),
-                )
-                .when(marked, |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(2.)).bg(theme::amber())))
-                // The keyboard's line: Return comments on it.
-                .when(cursor && !marked, |d| {
-                    d.child(div().absolute().left_0().top_0().bottom_0().right_0().border_1().border_color(alpha(theme::cyan(), 0.7)))
+                        }))
+                        .on_mouse_up(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                if let Some((anchor, _)) = this.selecting {
+                                    this.comment_span(anchor, ix, window, cx);
+                                }
+                            }),
+                        )
+                        .when(marked, |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(2.)).bg(theme::amber())))
+                        // The keyboard's line: Return comments on it.
+                        .when(cursor && !marked, |d| {
+                            d.child(
+                                div().absolute().left_0().top_0().bottom_0().right_0().border_1().border_color(alpha(theme::cyan(), 0.7)),
+                            )
+                        })
+                        // Shown while the pointer is on the line: a click comments on it.
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(4.))
+                                .top(px(3.))
+                                .size(px(16.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(4.))
+                                .bg(theme::amber())
+                                .when(!cursor, |d| d.invisible().group_hover("line", |s| s.visible()))
+                                .child(icon("plus", 12., theme::on_accent())),
+                        )
                 })
-                // Shown while the pointer is on the line: a click comments on it.
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(4.))
-                        .top(px(3.))
-                        .size(px(16.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(4.))
-                        .bg(theme::amber())
-                        .when(!cursor, |d| d.invisible().group_hover("line", |s| s.visible()))
-                        .child(icon("plus", 12., theme::on_accent())),
-                )
                 .child(line_no(row.old))
                 .child(line_no(row.new))
                 .child(
@@ -370,7 +372,7 @@ fn diff_row(ix: usize, rows: &[DiffRow], marked: bool, cursor: bool, wrap: bool,
                         .text_color(if kind == RowKind::Add { theme::success() } else { theme::danger() })
                         .child(sign),
                 )
-                .child(div().when(wrap, |d| d.flex_1().min_w_0()).text_color(color).child(row.text.clone()))
+                .child(div().when(wrap || local, |d| d.flex_1().min_w_0()).text_color(color).clipped_when(local, row.text.clone()))
                 .into_any_element()
         }
     }
@@ -958,7 +960,7 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
                     Some(Item::Row(row)) => {
                         let cursor = this.diff_focus.is_focused(window) && this.line_cursor() == Some(*row);
                         let marked = this.marked_rows().is_some_and(|(first, last)| first <= *row && *row <= last);
-                        diff_row(*row, &rows, marked, cursor, this.wrap_diff, cx)
+                        diff_row(*row, &rows, marked, cursor, this.wrap_diff, Some(cx))
                     }
                     Some(Item::Note(c)) => note_row(this, *c, &comments[*c], cx),
                     Some(Item::Field) => field_row(this, cx),
@@ -1909,9 +1911,9 @@ fn checks_tab(
         } else {
             notice(Tone::Warn, title, if looping { "Loop running · read only" } else { "" }).items_center()
         };
-        let row = row.child(
-            button("merge-checkout", "Review changes", false).on_click(cx.listener(move |this, _, _, cx| this.open_checkout(&name, cx))),
-        );
+        let row = row.when(!clean, |d| {
+            d.child(button("merge-checkout", "Review changes", false).on_click(cx.listener(move |this, _, _, cx| this.open_checkout(&name, cx))))
+        });
         return div().mx(px(20.)).flex_1().min_h_0().flex().flex_col().gap(px(10.)).child(row).when(
             !clean && count == 0 && !lines.is_empty(),
             |d| {
@@ -2514,13 +2516,31 @@ fn fork_output(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     div().flex_1().min_h_0().flex().flex_col().child(log)
 }
 
-fn checkout_action(shell: &Shell, project: &str, cx: &mut Context<Shell>) -> Option<Stateful<Div>> {
+fn checkout_action(shell: &Shell, project: &str, cx: &mut Context<Shell>) -> Option<Div> {
+    if shell.mode != Mode::Live {
+        return None;
+    }
+    let watch = shell.checkout_watch.as_ref().filter(|watch| watch.for_project(project));
+    let count = watch.and_then(|watch| watch.count);
     let name = project.to_owned();
-    (shell.mode == Mode::Live).then(|| {
-        button("local-changes", "Uncommitted changes", false)
+    let label = "Uncommitted changes";
+    let id = "local-changes";
+    let changes = match count {
+        None => idle_button(id, label, "Checking for changes…"),
+        Some(Ok(0)) => idle_button(id, label, "No uncommitted changes"),
+        Some(result) => button(id, label, false)
+            .gap(px(8.))
+            .when_some(result.ok(), |d, n| d.child(num(n.to_string()).text_color(theme::muted())))
             .tooltip(tip(format!("Review changes in {name}’s checkout")))
-            .on_click(cx.listener(move |this, _, _, cx| this.open_checkout(&name, cx)))
-    })
+            .on_click(cx.listener(move |this, _, _, cx| this.open_checkout(&name, cx))),
+    };
+    // A discard can clean the last file. Keep its recovery route available
+    // after navigating back without re-enabling the changes button.
+    let undo = count == Some(Ok(0)) && watch.is_some_and(|w| w.undo.is_some());
+    let name = project.to_owned();
+    Some(div().flex().flex_none().items_center().gap(px(8.)).child(changes).when(undo, |d| {
+        d.child(button("open-undo", "Undo discard…", false).on_click(cx.listener(move |this, _, _, cx| this.open_checkout(&name, cx))))
+    }))
 }
 
 // Let the actions take their own row before they cover a project name or status.

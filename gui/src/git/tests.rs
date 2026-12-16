@@ -910,3 +910,64 @@ fn local_changes_are_literal_selected_and_checked_again_before_writing() {
     let restored = checkout::inspect(dir).unwrap();
     assert_eq!(restored.files[index(&restored, "nested/file")].status, "D ");
 }
+
+#[test]
+fn checkout_watch_tracks_edits_and_the_linked_index() {
+    use std::time::{Duration, Instant};
+
+    let s = Scratch::new("checkout-watch");
+    s.ok(&s.dir, &["init", "-q", "primary"]);
+    let primary = s.dir.join("primary");
+    std::fs::write(primary.join("one"), "original\n").unwrap();
+    s.ok(&primary, &["add", "one"]);
+    s.ok(&primary, &["commit", "-qm", "base"]);
+    s.ok(&primary, &["worktree", "add", "-q", "../linked"]);
+    let work = s.dir.join("linked");
+    let dir = work.to_str().unwrap();
+    let (tx, rx) = async_channel::bounded(1);
+    let _watch = checkout::watch(dir, tx).unwrap();
+    let changed = || {
+        let until = Instant::now() + Duration::from_secs(5);
+        while rx.try_recv().is_err() {
+            assert!(Instant::now() < until && !rx.is_closed(), "expected a native checkout notification");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    assert!(checkout::list(dir).unwrap().is_empty());
+    std::fs::write(work.join("one"), "modified\n").unwrap();
+    changed();
+    let before = checkout::inspect(dir).unwrap();
+    assert_eq!(before.files[0].status, " M");
+    assert!(checkout::preview(dir, &before.files[0]).unwrap().contains("+modified"));
+    while rx.try_recv().is_ok() {}
+    s.ok(&work, &["add", "one"]);
+    changed();
+    assert_eq!(checkout::list(dir).unwrap()[0].status, "M ");
+    s.ok(&work, &["restore", "--staged", "--worktree", "one"]);
+    changed();
+    assert!(checkout::list(dir).unwrap().is_empty());
+    assert!(checkout::list(primary.to_str().unwrap()).unwrap().is_empty());
+}
+
+#[test]
+fn checkout_badge_and_file_list_agree_on_replacements_and_untracked_files() {
+    let s = Scratch::new("checkout-count");
+    s.ok(&s.dir, &["init", "-q", "work"]);
+    let work = s.dir.join("work");
+    let dir = work.to_str().unwrap();
+    std::fs::write(work.join("one"), "tracked").unwrap();
+    std::fs::write(work.join(".gitignore"), "hidden\n").unwrap();
+    s.ok(&work, &["add", "."]);
+    s.ok(&work, &["commit", "-qm", "base"]);
+    s.ok(&work, &["rm", "--cached", "one"]);
+    std::fs::create_dir(work.join("new")).unwrap();
+    for name in ["new/two", "new/three", "hidden"] {
+        std::fs::write(work.join(name), "content").unwrap();
+    }
+    let badge = checkout::list(dir).unwrap();
+    let snapshot = checkout::inspect(dir).unwrap();
+    assert_eq!(badge.len(), 3);
+    assert!(badge.iter().map(|f| &f.path).eq(snapshot.files.iter().map(|f| &f.path)));
+    assert!(!snapshot.files.iter().find(|f| f.path == "one").unwrap().selectable());
+    assert!(checkout::list(work.join("new").to_str().unwrap()).is_err());
+}

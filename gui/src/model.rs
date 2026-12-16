@@ -1668,27 +1668,52 @@ pub struct Diff {
 /// Reads the unified diff `git show` prints. Past `max_rows` it stops and says
 /// so, because a generated file can run to a million lines.
 pub fn parse_diff(text: &str, max_rows: usize) -> Diff {
+    parse_patch(text, max_rows, false)
+}
+
+/// Local previews already name the file in the pane header. Retain the
+/// staging boundaries and metadata that might be the only change.
+pub fn parse_checkout_diff(text: &str) -> Diff {
+    parse_patch(text, 12000, true)
+}
+
+fn parse_patch(text: &str, max_rows: usize, local: bool) -> Diff {
     let mut d = Diff::default();
     let mut rows: Vec<DiffRow> = Vec::new();
     let (mut old, mut new) = (0u32, 0u32);
     let mut file_row: Option<usize> = None;
+    let mut in_hunk = false;
     for line in text.lines() {
         if rows.len() >= max_rows {
             rows.push(DiffRow {
                 kind: RowKind::Note,
-                text: "The rest of this diff is not shown. git show prints all of it.".into(),
+                text: if local { "Preview truncated" } else { "The rest of this diff is not shown. git show prints all of it." }.into(),
                 old: None,
                 new: None,
                 counts: (0, 0),
             });
             break;
         }
-        if let Some(rest) = line.strip_prefix("diff --git ") {
+        if local
+            && (matches!(line, "Staged" | "Working tree" | "New file" | "Preview truncated")
+                || line.starts_with("old mode ")
+                || line.starts_with("new mode ")
+                || line.starts_with("\\ No newline")
+                || (file_row.is_none() && !in_hunk && !line.starts_with("diff --git ")))
+        {
+            if line == "New file" {
+                in_hunk = true;
+                new = 1;
+            }
+            rows.push(DiffRow { kind: RowKind::Note, text: line.into(), old: None, new: None, counts: (0, 0) });
+        } else if let Some(rest) = line.strip_prefix("diff --git ") {
+            in_hunk = false;
             let path = rest.rsplit_once(" b/").map(|p| p.1).unwrap_or(rest).to_string();
             d.files += 1;
             file_row = Some(rows.len());
             rows.push(DiffRow { kind: RowKind::File, text: path, old: None, new: None, counts: (0, 0) });
         } else if line.starts_with("@@") {
+            in_hunk = true;
             // @@ -12,7 +12,9 @@ func name
             let mut parts = line.split(' ');
             let from = parts.nth(1).unwrap_or("-0");
@@ -1696,10 +1721,8 @@ pub fn parse_diff(text: &str, max_rows: usize) -> Diff {
             old = from.trim_start_matches('-').split(',').next().and_then(|n| n.parse().ok()).unwrap_or(0);
             new = to.trim_start_matches('+').split(',').next().and_then(|n| n.parse().ok()).unwrap_or(0);
             rows.push(DiffRow { kind: RowKind::Hunk, text: line.to_string(), old: None, new: None, counts: (0, 0) });
-        } else if file_row.is_none()
+        } else if (!in_hunk && (file_row.is_none() || line.starts_with("--- ") || line.starts_with("+++ ")))
             || line.starts_with("index ")
-            || line.starts_with("--- ")
-            || line.starts_with("+++ ")
             || line.starts_with("new file")
             || line.starts_with("deleted file")
             || line.starts_with("similarity ")
@@ -1729,6 +1752,9 @@ pub fn parse_diff(text: &str, max_rows: usize) -> Diff {
             old += 1;
             new += 1;
         }
+    }
+    if local {
+        rows.retain(|r| r.kind != RowKind::File);
     }
     d.rows = Arc::new(rows);
     d

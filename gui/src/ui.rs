@@ -785,6 +785,7 @@ pub struct Shell {
     /// What is open on the Review page, and what was read for it.
     pub landing: Option<Landing>,
     pub checkout: Option<views::checkout::Review>,
+    pub checkout_watch: Option<views::checkout::Watch>,
     pub checkout_writing: bool,
     pub review: Option<Arc<ForkReview>>,
     /// The screenshots the open fork's tasks hold, read from the fork's own task folders.
@@ -1581,6 +1582,7 @@ impl Shell {
             sending: false,
             review_as_new: false,
             checkout: None,
+            checkout_watch: None,
             checkout_writing: false,
             landing: None,
             review: None,
@@ -12817,6 +12819,8 @@ impl Shell {
 
     /// `side` is the width of an open side panel, which lies over the header's right end.
     fn header(&self, side: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        let checkout = self.checkout.as_ref().filter(|_| self.page == Page::Review);
+        let detail = if checkout.is_some() { Some("Uncommitted changes") } else { self.showing_activity().then_some("Blocked activity") };
         // How far the page under the title is scrolled. A line fades in under the title over the
         // first few pixels, so what scrolls up has an edge to go under, and at the top there is none.
         let scrolled = match self.page {
@@ -12868,16 +12872,22 @@ impl Shell {
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_list(cx))),
                         )
                     })
-                    .when(self.showing_activity(), |d| {
+                    .when(detail.is_some(), |d| {
                         d.child(
-                            action("network-root")
+                            action("page-root")
                                 .ml(px(8.))
                                 .text_size(px(17.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme::muted())
                                 .hover(|s| s.text_color(theme::text()))
-                                .child("Network")
-                                .on_click(cx.listener(|this, _, _, cx| this.go(Page::Network, cx))),
+                                .child(self.page.title())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if this.page == Page::Review {
+                                        this.leave_checkout(cx);
+                                    } else {
+                                        this.go(Page::Network, cx);
+                                    }
+                                })),
                         )
                         .child(icon("right", 16., theme::muted()))
                     })
@@ -12889,12 +12899,15 @@ impl Shell {
                             .line_height(px(28.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
-                            .child(if self.showing_activity() { "Blocked activity" } else { self.page.title() }),
+                            .flex_none()
+                            .child(detail.unwrap_or_else(|| self.page.title())),
                     )
+                    .when_some(checkout, |d, review| d.child(review.heading()))
                     .when(self.mode == Mode::Demo, |d| {
                         d.child(div().ml(px(8.)).text_size(px(12.)).text_color(theme::amber()).child("Simulated"))
                     }),
             )
+            .when(checkout.is_some(), |d| d.children(self.checkout_undo_button(cx)))
     }
 }
 
@@ -12962,6 +12975,7 @@ impl Render for Shell {
             .filter_map(|r| w.project(&r.project).map(|p| (p.path.clone(), r.kind == RunKind::Fork, r.name.clone())))
             .collect();
         self.follow_scope(w);
+        self.sync_checkout_watch(w, cx);
         // Keep covered views out of keyboard traversal and deferred popovers.
         if let Some(viewer) = views::lightbox::render(self, window, cx) {
             return div()

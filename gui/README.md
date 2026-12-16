@@ -389,17 +389,21 @@ The Review page follows work from a fork to the remote:
    A commit a repository and one of its worktrees share is listed under the repository, and a
    commit only a worktree has carries the repository's name.
 
-With one project selected, open **Review → Local changes**. If a merge stops for
-tracked edits, **Review changes** opens the same view. Filter the files, click a
-path to read staged and working changes, and check the files to act on. **Commit**
+In **Review**, **Uncommitted changes** shows the changed file count for the
+current checkout and is disabled when it's clean. If a merge stops for tracked
+edits, **Review changes** opens the same view. The list and diff follow edits
+and staging automatically. Filter the files, click a path to read its changes,
+and check the files to act on. A file that changes under review loses its check.
+Changing the branch, HEAD or staging clears the whole selection. **Commit**
 uses their full working copies and leaves other staged files alone. **Discard**
 asks for confirmation before restoring tracked files to HEAD and removing selected
 new files. **Undo discard** restores their previous contents and staging, even after a
 restart. It checks the branch, commit and selected paths first and leaves other staging
 alone. Coop saves discarded files and their staged patch outside the checkout for seven
-days. Expired snapshots are removed when Local changes next opens. Interrupted operations
-keep their recovery files. Wait for any running loop to finish before changing files.
-After cleanup, return to Checks and choose **Merge again**.
+days. When a discard leaves the checkout clean, **Undo discard…** is also
+available beside the disabled button. Interrupted operations keep their recovery
+files. Wait for any running loop to finish before changing files. Use the back
+arrow or **Review** in the header to return to Checks and choose **Merge again**.
 
 The search above the list narrows all four sections. It finds a fork by its name, project or
 branch, a worktree by its name, branch or repository, an unpushed branch by its name or project,

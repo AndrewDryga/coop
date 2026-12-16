@@ -4,7 +4,7 @@ description: reuse existing desktop controls and give detailed investigations a 
 scope: architecture
 sources: [gui/src/views/checkout.rs, gui/src/views/timeline.rs, gui/src/views/accounts.rs, gui/src/views/network.rs, gui/src/views/activity.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/ui.rs]
 check: none
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # Keep each desktop detail in one place
@@ -16,6 +16,10 @@ Check the transition into the next row and click through every pinned control.
 
 Give investigations that need search, sorting and history their own page.
 Start with the selection the reader clicked. Keep a clear route back.
+Use the shared page header for the parent breadcrumb, title and scope.
+Keep back navigation there. For a live file list, watch the visible checkout
+and show the file count on its entry button. Disable the button when clean
+and keep recovery actions reachable.
 
 Edit queued messages in the conversation's full composer so paste, file drops
 and screenshots work as they do for a new message. Preserve the existing draft
@@ -26,6 +30,9 @@ the tools to resolve the issue there. On a timeline distinguish measured state
 durations from the age of an item and the execution time of its agent.
 
 ## Changelog
+- 2026-12-16 — Checked Review's fork, branch, commit and empty views against
+  Network's Blocked activity. Removed the extra back and refresh controls from
+  Uncommitted changes and kept Undo available after the last file goes away.
 - 2026-12-15 — Checked merge refusal, fork diffs, setup commits and timeline
   stage and wait bars. Local changes owns checkout edits. Task bars use recorded moves.
 - 2026-12-15 — The inline queue editor could not accept a screenshot. Checked
