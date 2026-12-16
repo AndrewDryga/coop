@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+
 ## 18.2.0
 
 - **See Mac updates in the sidebar.** Coop checks at launch and every four hours. Settings lets you opt into downloads and restarts when all projects are idle.
