@@ -133,6 +133,7 @@ fn check_bundle() -> i32 {
     let version = version.map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or_default().to_string()).unwrap_or_default();
     println!("coop version: {}", if version.is_empty() { "none" } else { &version });
     missing += usize::from(version.is_empty());
+    println!("app: {}", updater::app_version());
     println!("updater: {}", if updater::Updater::available() { "Sparkle" } else { "none" });
     i32::from(missing > 0)
 }

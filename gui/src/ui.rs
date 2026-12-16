@@ -2736,7 +2736,7 @@ impl Shell {
         };
         let info = format!(
             "co:op app {}\ncoop {version}\ncoop binary {}\nmacOS {} ({})\nprojects {projects}, running {runs}\nstate {}\n",
-            env!("CARGO_PKG_VERSION"),
+            crate::updater::app_version(),
             live::find("coop").display(),
             ran("/usr/bin/sw_vers", &["-productVersion"]),
             ran("/usr/bin/uname", &["-m"]),

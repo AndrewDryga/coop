@@ -76,3 +76,33 @@ impl Updater {
         }
     }
 }
+
+/// The app and its companion CLI are versioned separately. Cargo's version is a placeholder.
+pub fn app_version() -> &'static str {
+    use objc2_foundation::{NSBundle, NSString};
+    static LABEL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    LABEL.get_or_init(|| {
+        let bundle = NSBundle::mainBundle();
+        let read = |key: &str| {
+            let value = bundle.objectForInfoDictionaryKey(&NSString::from_str(key))?;
+            Some(value.downcast_ref::<NSString>()?.to_string())
+        };
+        version_label(read("CFBundleShortVersionString").as_deref(), read("CFBundleVersion").as_deref())
+    })
+}
+
+fn version_label(version: Option<&str>, build: Option<&str>) -> String {
+    let version = version.filter(|s| !s.is_empty()).unwrap_or("Development build");
+    match build.filter(|s| !s.is_empty()) {
+        Some(build) => format!("{version} ({build})"),
+        None => version.to_string(),
+    }
+}
+
+#[test]
+fn version_reports_the_bundle_and_never_the_placeholder_crate_version() {
+    assert_eq!(version_label(Some("18.1.0"), Some("4280")), "18.1.0 (4280)");
+    assert_eq!(version_label(Some("18.1.0"), None), "18.1.0");
+    assert_eq!(version_label(None, None), "Development build");
+    assert_eq!(version_label(Some(""), Some("4")), "Development build (4)");
+}
