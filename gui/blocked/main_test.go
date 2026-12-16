@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -62,9 +63,9 @@ func TestDesktopRuntime(t *testing.T) {
 	}
 	check := func(want string) {
 		t.Helper()
-		got, err := desktopRuntime()
-		if err != nil || got != filepath.Join(dir, want) {
-			t.Fatalf("selected %q, want %q: %v", got, want, err)
+		got := desktopRuntime()
+		if got.Path != filepath.Join(dir, want) {
+			t.Fatalf("selected %+v, want %q", got, want)
 		}
 	}
 	check("docker")
@@ -80,7 +81,31 @@ func TestDesktopRuntime(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "docker")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := desktopRuntime(); err == nil {
-		t.Fatal("explicit selection fell back")
+	if got := desktopRuntime(); got != (runtimeSelection{Issue: "missing_docker"}) {
+		t.Fatalf("explicit Docker selection fell back: %+v", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("COOP_RUNTIME", "container")
+	apple := filepath.Join(dir, "container")
+	if err := os.WriteFile(apple, []byte(`#!/bin/sh
+echo '{"status":"stopped"}'
+exit 1
+`), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if got := desktopRuntime(); runtime.GOOS == "darwin" && got != (runtimeSelection{Path: apple, Issue: "stopped"}) {
+		t.Fatalf("lost the action to start Apple Container: %+v", got)
+	}
+	if err := os.Remove(apple); err != nil {
+		t.Fatal(err)
+	}
+	if got := desktopRuntime(); got != (runtimeSelection{Issue: "missing_container"}) {
+		t.Fatalf("explicit Apple selection fell back: %+v", got)
+	}
+	t.Setenv("COOP_CONF", "relative")
+	if got := desktopRuntime(); got != (runtimeSelection{Issue: "configuration"}) {
+		t.Fatalf("misreported invalid config: %+v", got)
 	}
 }

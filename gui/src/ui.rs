@@ -195,7 +195,7 @@ pub enum ServiceAction {
 }
 
 mod settings;
-pub use settings::{Preferences, Sheet};
+pub use settings::{Preferences, Sheet, runtime_notice};
 
 /// What stops a box on the Boxes page.
 #[derive(Clone, Debug, PartialEq)]
@@ -536,6 +536,8 @@ pub struct Shell {
     pub diagnostics_open: bool,
     pub preferences: Preferences,
     pub sheet: Option<Sheet>,
+    runtime_check: Option<gpui::Task<()>>,
+    runtime_warning: Option<RuntimeIssue>,
     pub(crate) update_status: Option<crate::updater::Status>,
     idle_update: settings::Idle,
     pub diagnostic_steps: bool,
@@ -1659,6 +1661,8 @@ impl Shell {
             diagnostics_open: false,
             preferences: Preferences::startup(),
             sheet: None,
+            runtime_check: None,
+            runtime_warning: None,
             update_status: cx.try_global::<crate::updater::Updater>().map(crate::updater::Updater::status),
             idle_update: settings::Idle::default(),
             diagnostic_steps: false,
@@ -12969,7 +12973,7 @@ impl Render for Shell {
                 .line_height(relative(1.5))
                 .text_color(theme::body())
                 .child(viewer)
-                .when_some(self.sheet, |d, sheet| d.child(self.settings_sheet(sheet, cx)));
+                .when_some(self.sheet, |d, sheet| d.child(self.settings_sheet(sheet, w, cx)));
         }
         // The welcome and a project's setup take the page's place, with no title bar of the
         // usual kind; on a first launch there is no rail either.
@@ -13106,7 +13110,7 @@ impl Render for Shell {
             .when(self.run_menu == Some(views::switcher::MENU) && !onboarding, |d| {
                 d.child(gpui::deferred(views::switcher::render(self, w, window, cx)).with_priority(3))
             })
-            .when_some(self.sheet, |d, sheet| d.child(gpui::deferred(self.settings_sheet(sheet, cx)).with_priority(10)))
+            .when_some(self.sheet, |d, sheet| d.child(gpui::deferred(self.settings_sheet(sheet, w, cx)).with_priority(10)))
             .when_some(self.toast.clone(), |d, toast| {
                 let age = (now() - toast.at) as f32;
                 let fade = if self.toast_held {

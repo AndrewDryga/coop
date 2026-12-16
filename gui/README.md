@@ -126,9 +126,8 @@ still missing:
 On Apple silicon with macOS 26 or later, install Apple Container 1.7.1 or a newer
 1.x release. You can use the desktop app without Docker or Compose. Choose
 **Start Apple Container** if its service is stopped. When both engines answer,
-Coop prefers Docker. Put `COOP_RUNTIME=container` in `~/.config/coop/coop.conf`
-to use Apple Container when launching the app from Finder. Set it to `docker`
-to pin Docker. Boxes and logs follow the same choice.
+Coop prefers Docker. To use Apple Container, choose it in **Settings** and
+select **Restart to apply**. Boxes and logs follow the same choice.
 
 The page asks `coop init --check --json` every few seconds, so installing or starting the runtime
 elsewhere moves it on by itself. Nothing is written before **Write these files**: the app passes
@@ -184,8 +183,11 @@ The app needs macOS 13 or later on Apple silicon. Its version is the release's, 
 number is the commit count, so it grows with every release.
 
 **Settings** (⌘,) sets the Super Agent idle timeout to 10, 30, 60 or 120 minutes.
-The countdown in Boxes follows that choice. Pick Docker or Apple Container to select that
-runtime on the next launch. Default follows your Coop configuration. This preference
+The countdown in Boxes follows that choice. Selecting Docker or Apple Container
+checks the installation before saving it. If the check fails, Coop keeps the
+previous choice. A restart stops services the app started. After restarting,
+open **Boxes** to start Apple Container if needed. To follow your Coop configuration
+again, pick **Default**, quit and reopen the app from Finder. The runtime preference
 applies to the desktop and its commands, leaving commands in your terminal alone.
 
 **Updates.** The released app uses [Sparkle](https://sparkle-project.org) to check on

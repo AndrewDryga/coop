@@ -1238,6 +1238,19 @@ pub enum ServiceState {
     Unknown,
 }
 
+/// Fixed diagnostic codes from the desktop reader. No config contents cross the pipe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeIssue {
+    MissingContainer,
+    MissingDocker,
+    Missing,
+    Configuration,
+    Unsupported,
+    Stopped,
+    Reader,
+}
+
 #[derive(Clone, Default)]
 pub struct BoxStat {
     pub service_state: ServiceState,
@@ -2358,6 +2371,7 @@ pub struct World {
     pub inventory_at: Option<Instant>,
     pub runtime_switched: bool,
     pub runtime_cli: String,
+    pub runtime_issue: Option<RuntimeIssue>,
     pub projects_interrupted: bool,
     /// coop lists no project on this Mac and none was added here: a first launch.
     pub fresh: bool,

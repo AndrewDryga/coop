@@ -349,6 +349,7 @@ struct Record {
 #[derive(Default)]
 struct Parts {
     runtime_cli: String,
+    runtime_issue: Option<RuntimeIssue>,
     boxes_loaded: bool,
     inventory_at: Option<Instant>,
     runtime_switched: bool,
@@ -806,6 +807,7 @@ fn publish(parts: &mut Parts, w: &mut World) {
     w.usage_loaded = parts.usage_loaded;
     w.boxes = parts.boxes.clone();
     w.runtime_cli.clone_from(&parts.runtime_cli);
+    w.runtime_issue = parts.runtime_issue;
     w.boxes_loaded = parts.boxes_loaded;
     w.inventory_at = parts.inventory_at;
     w.runtime_switched = parts.runtime_switched;
@@ -3447,8 +3449,33 @@ fn engine_rows(cli: &str, stats: Option<&HashMap<String, Seen>>) -> Option<Vec<V
     Some(rows)
 }
 
+#[derive(serde::Deserialize)]
+pub struct RuntimeSelection {
+    pub path: String,
+    pub issue: Option<RuntimeIssue>,
+}
+
+/// Preview a preference in a child only. Existing supervisors and readers keep
+/// their original environment until the user restarts the app.
+pub fn runtime_selection(preview: Option<&str>) -> RuntimeSelection {
+    let read = || {
+        let mut cmd = Command::new(desktop_reader()?);
+        cmd.arg("--runtime").stdin(Stdio::null()).env("PATH", child_path());
+        if let Some(name) = preview {
+            cmd.env("COOP_RUNTIME", name);
+        }
+        let out = cmd.output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        serde_json::from_slice(&out.stdout).ok()
+    };
+    read().unwrap_or(RuntimeSelection { path: String::new(), issue: Some(RuntimeIssue::Reader) })
+}
+
 pub fn selected_runtime() -> Option<String> {
-    serde_json::from_str(&run(&desktop_reader()?, &["--runtime"], None)?).ok()
+    let path = runtime_selection(None).path;
+    (!path.is_empty()).then_some(path)
 }
 
 fn container_loop(live: Arc<Live>) {
@@ -3466,9 +3493,9 @@ fn container_loop(live: Arc<Live>) {
         }
         if listed_at.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) {
             listed_at = Some(Instant::now());
-            let selected = selected_runtime().unwrap_or_default();
-            if selected != cli {
-                cli = selected;
+            let selected = runtime_selection(None);
+            if selected.path != cli {
+                cli = selected.path;
                 stats_incomplete = false;
                 hist.clear();
                 last.clear();
@@ -3599,11 +3626,13 @@ fn container_loop(live: Arc<Live>) {
                         }
                     }
                     live.update_net(|parts| {
+                        parts.runtime_issue = selected.issue;
                         keep_boxes(parts, net_box);
                     });
                 }
                 None => {
                     live.update_net(|parts| {
+                        parts.runtime_issue = selected.issue;
                         parts.note("docker", Some("The container runtime did not answer. Container figures may be stale.".into()))
                     });
                     listed_at = None;

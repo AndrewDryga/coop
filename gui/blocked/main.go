@@ -139,26 +139,51 @@ func read() (history, error) {
 	return h, nil
 }
 
-// The desktop reads labels and resource figures directly, but uses the
-// same settings, override precedence and daemon fallback as the CLI.
-func desktopRuntime() (string, error) {
+// Keep a stopped runtime's path so the desktop can start it. Only send
+// fixed reasons to the UI, never configuration values or command errors.
+type runtimeSelection struct {
+	Path  string `json:"path"`
+	Issue string `json:"issue,omitempty"`
+}
+
+func desktopRuntime() runtimeSelection {
 	cfg, err := config.Load()
 	if err != nil {
-		return "", err
+		return runtimeSelection{Issue: "configuration"}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	rt, err := runtime.DetectContext(ctx, cfg.RuntimeName)
 	if err != nil {
-		return "", err
+		switch cfg.RuntimeName {
+		case "container", "docker":
+			if _, lookup := exec.LookPath(cfg.RuntimeName); lookup != nil {
+				return runtimeSelection{Issue: "missing_" + cfg.RuntimeName}
+			}
+		case "":
+			return runtimeSelection{Issue: "missing"}
+		}
+		return runtimeSelection{Issue: "configuration"}
 	}
-	return exec.LookPath(rt.Name)
+	path, err := exec.LookPath(rt.Name)
+	if err != nil {
+		return runtimeSelection{Issue: "missing"}
+	}
+	choice := runtimeSelection{Path: path}
+	if rt.IsApple() && !rt.AppleReady() {
+		// DetectContext already checked Apple's service and version.
+		if rt.EnsureDaemonContext(ctx) != nil {
+			choice.Issue = "stopped"
+		} else {
+			choice.Issue = "unsupported"
+		}
+	}
+	return choice
 }
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "--runtime" {
-		name, err := desktopRuntime()
-		if err != nil || json.NewEncoder(os.Stdout).Encode(name) != nil {
+		if json.NewEncoder(os.Stdout).Encode(desktopRuntime()) != nil {
 			os.Exit(1)
 		}
 		return

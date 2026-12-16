@@ -2,9 +2,9 @@
 name: gui-problems-use-the-notice
 description: in the desktop app a caution or an error is shown with the notice component, never as a bare sentence placed between other elements
 scope: architecture
-sources: [gui/src/ui.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/overview.rs, gui/src/views/accounts.rs, gui/src/views/review.rs]
+sources: [gui/src/ui.rs, gui/src/ui/settings.rs, gui/src/views/setup.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/overview.rs, gui/src/views/accounts.rs, gui/src/views/review.rs]
 check: none
-updated: 2026-12-12
+updated: 2026-12-16
 ---
 
 # Show a problem in the desktop app with the notice, not a loose sentence
@@ -28,7 +28,14 @@ word beside a row (`status(...)`), a tooltip on a disabled button and an empty-s
 notices and stay as they are. Review catches a violation: search a diff for
 `.text_color(theme::warning())` or `theme::danger()` followed by `.child("` with a sentence.
 
+Name an explicitly selected runtime in recovery actions. A missing program
+needs an install action. A stopped service needs a start action. Check the
+selection before saving it and explain when a restart takes effect.
+
 ## Changelog
+- 2026-12-16 — A missing Apple Container produced a generic warning after a
+  switch from Docker. Checked Settings, the shared page notices and project
+  setup, including the setup footer that previously offered OrbStack.
 - 2026-12-12 — written with the component. Swept `gui/src`: moved seven places onto it or onto
   the figure itself: the Network page's totals (now `≥`), a network record that is not complete,
   a project whose tasks could not be read, the notes at the foot of five pages, a signed-out

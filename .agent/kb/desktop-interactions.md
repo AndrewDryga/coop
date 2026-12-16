@@ -620,6 +620,11 @@ to the container name. Keep the metric widths shared with the header.
 
 Finder does not source shell startup files. The desktop reader's `--runtime`
 uses the CLI configuration and detection order with the GUI child PATH.
+The reader reports a path and an optional issue code. An installed but
+stopped Apple service keeps its path for the start action. Settings checks
+explicit choices in a child process before saving them. Existing workers
+keep their engine until restart. GPUI restarts via macOS `open`, which
+inherits the process environment, so returning to Default needs a fresh launch.
 Each container row retains that executable for its log. The sandbox check
 uses `image.network_ready` from `coop init --check --json`. An Apple image
 tag alone cannot attest the private store's stock build and network smoke.
@@ -654,6 +659,7 @@ is current only once this process has seen its status from the watch. A runtime 
 can hide services, so leave restart to the user for that session.
 
 ## Changelog
+- 2026-12-16 — Added the runtime reader's recovery states and switch behavior.
 - 2026-12-16 — Recorded how Boxes budgets space for nested container names.
 - 2026-12-15 — recorded native menu, preferences, updater and idle restart behavior.
 - 2026-12-15 — clarified scheduled counts, runtime refresh and CLI link installation.

@@ -68,8 +68,10 @@ Docker works on both macOS and Linux. If both engines are present, Coop prefers 
 Docker daemon. Set `COOP_RUNTIME=container` to select Apple explicitly. Coop reads the project's
 Compose file directly on Apple Container. Run `coop up` to start the project's services.
 
-If you open the desktop app from Finder, put `COOP_RUNTIME=container` in
-`~/.config/coop/coop.conf` to choose Apple Container. Use `COOP_RUNTIME=docker` to select Docker.
+In the desktop app, choose **Settings → Apple Container → Restart to apply**.
+If Coop cannot find the CLI, choose **Get Apple Container**, install it and select it again.
+If the service is stopped, open **Boxes → Start Apple Container**. **Default** follows
+your Coop configuration, including `COOP_RUNTIME` in `~/.config/coop/coop.conf`.
 
 On a Linux host with SELinux, such as Fedora or RHEL, co:op starts its containers with SELinux
 labels turned off (`label=disable`), so a box can read your project without relabeling your files.

@@ -609,11 +609,22 @@ pub fn notes(w: &World, cx: &mut Context<Shell>) -> Option<Div> {
 }
 
 pub(super) fn read_notices(w: &World, notes: &[String], cx: &mut Context<Shell>) -> Option<Div> {
-    if notes.is_empty() && !w.runtime_down {
+    let issue = w.runtime_issue.filter(|i| w.runtime_down || *i == RuntimeIssue::Unsupported)
+        .or_else(|| (w.runtime_down && w.runtime_cli.is_empty()).then_some(RuntimeIssue::Missing));
+    if notes.is_empty() && !w.runtime_down && issue.is_none() {
         return None;
     }
     // The runtime being down has its own line, with the way to start it.
-    let runtime = w.runtime_down.then(|| {
+    let runtime = (w.runtime_down || issue.is_some()).then(|| {
+        if let Some(issue) = issue {
+            let missing = matches!(issue, RuntimeIssue::Missing | RuntimeIssue::MissingContainer | RuntimeIssue::MissingDocker);
+            return runtime_notice(issue, cx).items_center().when(missing, |d| {
+                d.child(
+                    button("runtime-settings", "Settings", false)
+                        .on_click(cx.listener(|this, _, window, cx| this.open_sheet(Sheet::Settings, window, cx))),
+                )
+            });
+        }
         if crate::live::is_apple(&w.runtime_cli) {
             return notice(Tone::Warn, "Apple Container is unavailable", "This window refreshes when the runtime answers.")
                 .items_center()
@@ -621,9 +632,6 @@ pub(super) fn read_notices(w: &World, notes: &[String], cx: &mut Context<Shell>)
                     button("runtime-start", "Start Apple Container", false)
                         .on_click(cx.listener(|this, _, _, cx| this.setup_start_apple(cx))),
                 );
-        }
-        if w.runtime_cli.is_empty() {
-            return notice(Tone::Warn, "No container runtime available", "Check your Coop settings or install Apple Container or Docker.");
         }
         let app = crate::setup::runtime_app();
         notice(Tone::Warn, "Waiting for Docker", "Coop will refresh when it responds.").items_center().when_some(app, |d, (name, _)| {

@@ -21,6 +21,15 @@ impl Runtime {
             Self::Container => Some("container"),
         }
     }
+
+    fn selection_error(self, choice: &live::RuntimeSelection) -> Option<RuntimeIssue> {
+        if let Some(issue) = choice.issue.filter(|i| *i != RuntimeIssue::Stopped) {
+            return Some(issue);
+        }
+        // Never save a fallback if the helper returned a different engine.
+        let name = self.command()?;
+        (!std::path::Path::new(&choice.path).ends_with(name)).then_some(RuntimeIssue::Reader)
+    }
 }
 
 const TIMEOUTS: [u16; 4] = [10, 30, 60, 120];
@@ -67,6 +76,44 @@ impl Preferences {
 pub enum Sheet {
     About,
     Settings,
+}
+
+pub fn runtime_notice(issue: RuntimeIssue, cx: &mut Context<Shell>) -> Div {
+    use RuntimeIssue::*;
+    match issue {
+        MissingContainer | Unsupported => {
+            let title = if issue == MissingContainer { "Apple Container was not found" } else { "Apple Container needs an update" };
+            notice(
+                Tone::Warn,
+                title,
+                "Install Apple Container 1.7.1 or later in the 1.x series on an Apple silicon Mac with macOS 26 or later.",
+            )
+            .items_center()
+            .child(
+                button("get-apple", "Get Apple Container", false)
+                    .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://github.com/apple/container/releases"))),
+            )
+        }
+        Stopped => notice(Tone::Warn, "Apple Container is stopped", "Coop will refresh when it starts.").items_center().child(
+            button("runtime-start", "Start Apple Container", false).on_click(cx.listener(|this, _, _, cx| {
+                this.sheet = None;
+                this.setup_start_apple(cx)
+            })),
+        ),
+        MissingDocker => {
+            notice(Tone::Warn, "Docker was not found", "Install Docker Desktop or OrbStack, or choose another runtime in Settings.")
+                .items_center()
+                .child(
+                    button("get-docker", "Get Docker Desktop", false)
+                        .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://www.docker.com/products/docker-desktop/"))),
+                )
+        }
+        Missing => notice(Tone::Warn, "No container runtime found", "Choose a runtime in Settings to check its installation."),
+        Configuration => {
+            notice(Tone::Warn, "Check your Coop configuration", "Coop could not resolve the runtime. Check coop.conf and COOP_RUNTIME.")
+        }
+        Reader => notice(Tone::Warn, "Could not check the runtime", "The desktop runtime reader did not respond. Check Diagnostics."),
+    }
 }
 
 fn inventory_idle(w: &World) -> bool {
@@ -173,7 +220,35 @@ impl Shell {
         cx.notify();
     }
 
+    fn choose_runtime(&mut self, runtime: Runtime, cx: &mut Context<Self>) {
+        // Dropping the previous task prevents a late reply from overriding a newer click.
+        self.runtime_check = None;
+        self.runtime_warning = None;
+        let Some(name) = runtime.command().filter(|_| self.mode == Mode::Live) else {
+            return self.set_preferences(Preferences { runtime, ..self.preferences }, cx);
+        };
+        self.runtime_check = Some(cx.spawn(async move |this, cx| {
+            let choice = cx.background_executor().spawn(async move { live::runtime_selection(Some(name)) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.runtime_check = None;
+                if let Some(issue) = runtime.selection_error(&choice) {
+                    this.runtime_warning = Some(issue);
+                    cx.notify();
+                    return;
+                }
+                if runtime != Preferences::startup().runtime {
+                    this.runtime_warning = choice.issue;
+                }
+                this.set_preferences(Preferences { runtime, ..this.preferences }, cx);
+            });
+        }));
+        cx.notify();
+    }
+
     pub fn open_sheet(&mut self, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) {
+        if self.runtime_check.is_none() {
+            self.runtime_warning = None;
+        }
         self.run_menu = None;
         self.auto_review_open = false;
         if self.sheet.is_none() {
@@ -231,7 +306,7 @@ impl Shell {
         )
     }
 
-    pub(super) fn settings_sheet(&self, sheet: Sheet, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn settings_sheet(&self, sheet: Sheet, w: &World, cx: &mut Context<Self>) -> Stateful<Div> {
         let prefs = self.preferences;
         let about = sheet == Sheet::About;
         let heading = |s: &str| div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(s.to_string());
@@ -350,35 +425,61 @@ impl Shell {
         card = card.child(updates);
         if !about {
             let mut runtime = segmented();
-            for (i, (value, name)) in
-                [(Runtime::Default, "Default"), (Runtime::Docker, "Docker"), (Runtime::Container, "Apple Container")].into_iter().enumerate()
+            for (i, (value, name)) in [(Runtime::Default, "Default"), (Runtime::Docker, "Docker"), (Runtime::Container, "Apple Container")]
+                .into_iter()
+                .enumerate()
             {
                 runtime = runtime.child(
                     segment(("runtime", i), name, prefs.runtime == value, i == 0)
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_preferences(Preferences { runtime: value, ..prefs }, cx))),
+                        .on_click(cx.listener(move |this, _, _, cx| this.choose_runtime(value, cx))),
                 );
             }
             let mut minutes = segmented();
             for (i, value) in TIMEOUTS.into_iter().enumerate() {
-                minutes = minutes.child(
-                    segment(("idle-minutes", i), format!("{value} min"), prefs.idle_minutes == value, i == 0)
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_preferences(Preferences { idle_minutes: value, ..prefs }, cx))),
-                );
+                minutes =
+                    minutes.child(segment(("idle-minutes", i), format!("{value} min"), prefs.idle_minutes == value, i == 0).on_click(
+                        cx.listener(move |this, _, _, cx| this.set_preferences(Preferences { idle_minutes: value, ..prefs }, cx)),
+                    ));
             }
-            card = card
-                .child(group().child(heading("Preferred container runtime")).child(row().child(runtime)).child(hint(
-                    if prefs.runtime != Preferences::startup().runtime {
-                        "Quit and reopen co:op to use this runtime."
+            let changed = prefs.runtime != Preferences::startup().runtime;
+            let mut engines = group().child(heading("Preferred container runtime")).child(row().child(runtime));
+            if self.runtime_check.is_some() {
+                engines = engines.child(hint("Checking the selected runtime…"));
+            } else {
+                let issue = self.runtime_warning.or(w.runtime_issue.filter(|_| !changed));
+                if let Some(issue) = issue.filter(|i| !changed || *i != RuntimeIssue::Stopped) {
+                    engines = engines.child(runtime_notice(issue, cx));
+                }
+                // macOS reopens through 'open', which inherits this process's
+                // COOP_RUNTIME. Default needs a fresh launch from Finder.
+                if changed && prefs.runtime != Runtime::Default && self.mode == Mode::Live && live::bundle_dir().is_some() {
+                    let detail = if issue == Some(RuntimeIssue::Stopped) {
+                        "Restarting stops app services. Then start Apple Container in Boxes."
                     } else {
-                        "Default follows your Coop configuration. Changes apply next launch."
-                    },
-                )))
-                .child(
-                    group()
-                        .child(heading("Stop idle Super Agent boxes after"))
-                        .child(row().child(minutes))
-                        .child(hint("Active work continues. Task and fork agents keep their own timeout.")),
-                );
+                        "Restarting stops services started by this app."
+                    };
+                    engines = engines.child(row().child(hint(detail)).child(button("apply-runtime", "Restart to apply", false).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            if this.keep_drafts(cx) {
+                                cx.restart();
+                            } else {
+                                this.sheet = None;
+                                this.warn("Could not save drafts. Restart postponed.", cx);
+                            }
+                        }),
+                    )));
+                } else if changed {
+                    engines = engines.child(hint("Quit and reopen co:op from Finder to use this runtime."));
+                } else if issue.is_none() {
+                    engines = engines.child(hint("Default follows your Coop configuration. Changes apply next launch."));
+                }
+            }
+            card = card.child(engines).child(
+                group()
+                    .child(heading("Stop idle Super Agent boxes after"))
+                    .child(row().child(minutes))
+                    .child(hint("Active work continues. Task and fork agents keep their own timeout.")),
+            );
         }
         div()
             .id("settings-sheet")
@@ -398,6 +499,19 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apple_selection_requires_the_right_cli_but_can_start_a_stopped_service() {
+        use RuntimeIssue::*;
+        let check = |json| Runtime::Container.selection_error(&serde_json::from_str(json).unwrap());
+        assert_eq!(check(r#"{"path":"/usr/local/bin/container"}"#), None);
+        assert_eq!(check(r#"{"path":"/usr/local/bin/container","issue":"stopped"}"#), None);
+        assert_eq!(check(r#"{"path":"/usr/local/bin/container","issue":"unsupported"}"#), Some(Unsupported));
+        assert_eq!(check(r#"{"path":"","issue":"missing_container"}"#), Some(MissingContainer));
+        assert_eq!(check(r#"{"path":"","issue":"configuration"}"#), Some(Configuration));
+        assert_eq!(check(r#"{"path":"/usr/local/bin/docker"}"#), Some(Reader));
+        assert_eq!(check(r#"{"path":""}"#), Some(Reader));
+    }
 
     #[test]
     fn safe_defaults_and_valid_preferences_round_trip() {

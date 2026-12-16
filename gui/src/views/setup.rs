@@ -231,7 +231,7 @@ fn git_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
     )
 }
 
-fn runtime_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
+fn runtime_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
     let Some(check) = &s.check else {
         return match &s.check_error {
             // The page asks again every few seconds, so this line clears itself.
@@ -277,6 +277,12 @@ fn runtime_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
             Mark::Problem,
             "Apple Container needs an update",
             "Use Apple Container 1.7.1 or later in the 1.x series, then run container system start.",
+            Vec::new(),
+        ),
+        Runtime::Missing if w.runtime_issue == Some(RuntimeIssue::MissingContainer) => row(
+            Mark::Problem,
+            "Apple Container was not found",
+            "Install Apple Container to continue with your selected runtime.",
             Vec::new(),
         ),
         Runtime::Missing => row(
@@ -1127,6 +1133,9 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://github.com/apple/container")))
                 .into_any_element()
         }
+        Step::GetRuntime if w.runtime_issue == Some(RuntimeIssue::MissingContainer) => big("setup-next", "Get Apple Container", true)
+            .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://github.com/apple/container/releases")))
+            .into_any_element(),
         Step::GetRuntime => big("setup-next", "Get OrbStack", true)
             .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://orbstack.dev/download")))
             .into_any_element(),
@@ -1291,7 +1300,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .flex_col()
                 .child(git_row(s, cx))
                 .child(divider())
-                .child(runtime_row(s, cx))
+                .child(runtime_row(s, w, cx))
                 .children(image_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .child(divider())
                 .child(account_row(s, w, cx))
