@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
-	"github.com/AndrewDryga/coop/internal/session"
 	"github.com/AndrewDryga/coop/internal/workerproto"
 )
 
@@ -488,7 +487,7 @@ func (s *privateJobSourceStager) stageCopy(ctx context.Context, jobRef string, s
 	}
 	// Older copies may have inherited whole packs from a PR even when their
 	// own checkout was on main. Only mark newly staged default-only copies.
-	if source.Binding.Kind == session.SourceDefault {
+	if source.IsDefault() {
 		if err := os.WriteFile(filepath.Join(temporary, defaultSeedMarker), nil, 0600); err != nil {
 			return err
 		}
@@ -845,7 +844,7 @@ func previousStagedRepository(parent, key string, identity workerproto.Repositor
 		// The first download fetches only default history even for PR jobs.
 		if name != identity.FirstDownloadKey() {
 			marker, err := os.Lstat(filepath.Join(parent, name, defaultSeedMarker))
-			if recorded.Binding.Kind != session.SourceDefault || err != nil || !marker.Mode().IsRegular() {
+			if !recorded.IsDefault() || err != nil || !marker.Mode().IsRegular() {
 				continue
 			}
 		}
