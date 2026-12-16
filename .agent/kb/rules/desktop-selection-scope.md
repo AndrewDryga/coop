@@ -15,6 +15,8 @@ staging. A hunk's Discard removes only that hunk. Collapse it with Undo
 and keep verified neighboring picks. File highlights scope the right-click
 menu. Modifier clicks change highlights only. Stage explicitly and confirm
 file discards in the menu. Leave discard out of the commit composer.
+Use square edges for hovered, current and selected files in the checkout
+sidebar so adjacent highlights meet without gaps.
 Build an AI draft from the same candidate as Commit and isolate the
 provider from the working directory. Show Stop while drafting. Cancel
 the request and drop stale replies.
@@ -24,6 +26,9 @@ preferences. Changing file focus must preserve selected blocks in other files.
 Jump to the file within the continuous diff.
 
 ## Changelog
+- 2026-12-16 — The owner flagged rounded corners between adjacent files.
+  Checked hover, current file and multi-selection. All share one row
+  background. Checkboxes and the surrounding panel keep their own shapes.
 - 2026-12-16 — The owner found the extra composer discard redundant and
   wanted immediate file feedback and draft cancellation. Checked the
   file menu, hunk toolbar, composer, shared chat stop control and CLI.

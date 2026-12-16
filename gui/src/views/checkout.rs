@@ -714,7 +714,6 @@ fn file_list(r: &Review, cx: &mut Context<Shell>) -> Div {
                                 .pl(px(2.))
                                 .pr(px(10.))
                                 .gap(px(4.))
-                                .rounded(px(7.))
                                 .when(active, |d| d.bg(if highlighted { theme::alpha(theme::cyan(), 0.14) } else { theme::white(0.08) }))
                                 .when(enabled, |d| {
                                     d.on_mouse_down(
