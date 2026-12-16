@@ -224,7 +224,7 @@ impl Shell {
 pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mut Context<Shell>) -> Div {
     let empty = r.message.read(cx).text().trim().is_empty();
     let chosen = choice(shell.commit_model(), &w.providers);
-    let label = if r.checked.is_empty() { "Select files or hunks".into() } else { format!("{} selected", summary(&r.checked)) };
+    let label = if r.checked.is_empty() { "Stage files or hunks".into() } else { format!("{} staged", summary(&r.checked)) };
     let picker = model_picker(shell, w, &chosen, cx);
     let generate = if r.drafting {
         div()
@@ -238,7 +238,7 @@ pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mu
             .tooltip(tip("Generating commit message…"))
     } else {
         let hint = if r.checked.is_empty() {
-            "Select files or hunks to generate a commit message.".into()
+            "Stage files or hunks to generate a commit message.".into()
         } else if disabled {
             "Wait for Git to finish.".into()
         } else if !empty {
@@ -277,8 +277,8 @@ pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mu
                 .text_size(px(12.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(if disabled { theme::muted() } else { theme::danger() })
-                .child(if single { "Discard" } else { "Discard…" })
-                .when(single, |d| d.tooltip(tip("Discard the selected hunk immediately. Undo is available in the header.")))
+                .child(if single { "Discard staged hunk" } else { "Discard staged…" })
+                .when(single, |d| d.tooltip(tip("Discard the staged hunk. You can undo it.")))
                 .when(!disabled, |d| {
                     let targets = r.checked.clone();
                     let ticket = r.snapshot.clone();
@@ -290,7 +290,7 @@ pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mu
                 }),
         )
         .child(if disabled || empty {
-            idle_button("checkout-commit", "Commit", "Select files or hunks and enter a message.")
+            idle_button("checkout-commit", "Commit", "Stage files or hunks and enter a message.")
         } else {
             button("checkout-commit", "Commit", true)
                 .tooltip(tip("Commit only the selected files and hunks."))

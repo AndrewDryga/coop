@@ -1038,20 +1038,29 @@ fn checkout_hunk_commit_discard_undo_and_draft_isolate_the_selection() {
     for hidden in ["private context", "unused", "staged", "extra", "other"] {
         assert!(!patch.contains(hidden), "{patch}");
     }
-    checkout::write(dir, &data, &last, None).unwrap();
+    let receipt = checkout::write(dir, &data, &last, None).unwrap().unwrap();
     assert_eq!(std::fs::read_to_string(repo.join("edit")).unwrap(), text("staged\nextra", "unused", "last"));
     assert_eq!(git(&["show", ":edit"]), text("staged\nextra", "second", "last"));
     let undo = checkout::undo::latest(dir).unwrap();
     // Repeated one-click discards unwind one at a time, newest first.
     let next = checkout::inspect(dir).unwrap();
+    assert!(receipt.matches(&data, &next, Some(&undo)));
+    assert!(!receipt.matches(&data, &next, None));
+    put(text("staged\nextra", "edited since discard", "last"));
+    assert!(!receipt.matches(&data, &checkout::inspect(dir).unwrap(), Some(&undo)));
+    put(text("staged\nextra", "unused", "last"));
     checkout::write(dir, &next, &pick(&next, 1), None).unwrap();
+    assert!(!receipt.matches(&data, &next, checkout::undo::latest(dir).as_ref()));
     assert_eq!(std::fs::read_to_string(repo.join("edit")).unwrap(), text("staged\nextra", "second", "last"));
     assert!(checkout::undo::restore_selection(dir, &undo).is_err());
     checkout::undo::restore_selection(dir, &checkout::undo::latest(dir).unwrap()).unwrap();
     assert_eq!(std::fs::read_to_string(repo.join("edit")).unwrap(), text("staged\nextra", "unused", "last"));
     checkout::undo::restore_selection(dir, &undo).unwrap();
     assert_eq!(std::fs::read_to_string(repo.join("edit")).unwrap(), work);
-    checkout::write(dir, &data, &pick(&data, 0), None).unwrap();
+    let staged_discard = checkout::write(dir, &data, &pick(&data, 0), None).unwrap().unwrap();
+    let after = checkout::inspect(dir).unwrap();
+    assert!(!after.same_base(&data));
+    assert!(staged_discard.matches(&data, &after, checkout::undo::latest(dir).as_ref()));
     assert_eq!(git(&["show", ":edit"]), text("first", "second", "last"));
     assert_eq!(std::fs::read_to_string(repo.join("edit")).unwrap(), text("first", "unused", "chosen"));
     checkout::undo::restore_selection(dir, &checkout::undo::latest(dir).unwrap()).unwrap();

@@ -11,6 +11,7 @@ pub(super) struct Preview {
     pub hunks: Vec<Hunk>,
     pub digest: Option<[u8; 32]>,
     pub revision: [u8; 32],
+    signatures: Arc<[[u8; 32]]>,
     failed: bool,
     bytes: usize,
 }
@@ -46,6 +47,26 @@ fn hunk_anchors(diff: &mut Diff) -> Option<Vec<Hunk>> {
     Some(hunks)
 }
 
+// Hash edits in their original layer and order. Discard can shift line
+// numbers or context, but must never silently split or merge staged blocks.
+fn signatures(text: &str) -> Arc<[[u8; 32]]> {
+    let mut hashes = Vec::new();
+    let mut staged = false;
+    let mut active = false;
+    for line in text.split_inclusive('\n') {
+        if line == "Working tree\n" || line == "Staged\n" {
+            staged = line.starts_with("Staged");
+            active = false;
+        } else if line.starts_with("@@ ") {
+            hashes.push(Sha256::new().chain_update([u8::from(staged)]));
+            active = true;
+        } else if active && line.starts_with(['+', '-', '\\']) {
+            hashes.last_mut().unwrap().update(line.as_bytes());
+        }
+    }
+    hashes.into_iter().map(|h| <[u8; 32]>::from(h.finalize())).collect()
+}
+
 impl Preview {
     pub fn new(file: &Change, result: anyhow::Result<String>) -> Arc<Self> {
         let failed = result.is_err() && file.selectable();
@@ -56,7 +77,8 @@ impl Preview {
         let hunks = digest.and_then(|_| hunk_anchors(&mut diff)).unwrap_or_default();
         // New and deleted files also support comments, even without selectable hunks.
         let revision = digest.unwrap_or_else(|| Sha256::digest(text.as_bytes()).into());
-        Arc::new(Self { diff, hunks, digest, revision, failed, bytes: text.len() })
+        let signatures = if hunks.is_empty() { Arc::default() } else { signatures(&text) };
+        Arc::new(Self { diff, hunks, digest, revision, signatures, failed, bytes: text.len() })
     }
 
     // Multiple runs of additions and removals may share one Git hunk.
@@ -86,13 +108,14 @@ pub(super) struct Slot {
     rows: usize,
     folded: bool,
     can_jump: bool,
+    signatures: Arc<[[u8; 32]]>,
 }
 
 impl Slot {
     pub fn new(preview: Arc<Preview>) -> Self {
         let rows = preview.diff.rows.len();
         let can_jump = preview.digest.is_some() && !preview.hunks.is_empty();
-        Self { revision: preview.revision, preview: Some(preview), rows, can_jump, folded: false }
+        Self { revision: preview.revision, signatures: preview.signatures.clone(), preview: Some(preview), rows, can_jump, folded: false }
     }
 
     fn height(&self) -> usize {
@@ -219,6 +242,63 @@ impl Feed {
         self.jump.set(None);
     }
 
+    pub fn fully_staged(&self, i: usize, pick: Option<&Pick>) -> bool {
+        match pick {
+            Some(Pick::File) => true,
+            Some(Pick::Hunks { digest, ids }) => {
+                self.slots.get(i).is_some_and(|s| *digest == s.revision && ids.len() == s.signatures.len())
+            }
+            None => false,
+        }
+    }
+
+    // The receipt already verified the entire working file and index. Require
+    // the same hunk boundaries as well before shifting the remaining ordinals.
+    pub fn survivors(&self, i: usize, fresh: &Slot, digest: &[u8; 32], n: usize, pick: &Pick) -> Option<Pick> {
+        let old = self.slots.get(i)?;
+        if !fresh.can_jump
+            || old.revision != *digest
+            || n >= old.signatures.len()
+            || !old.signatures[..n].iter().chain(&old.signatures[n + 1..]).eq(fresh.signatures.iter())
+        {
+            return None;
+        }
+        match pick {
+            Pick::File => Some(Pick::File),
+            Pick::Hunks { digest: original, ids } if original == digest => {
+                let ids: BTreeSet<_> = ids.iter().copied().filter(|&k| k != n).map(|k| k - usize::from(k > n)).collect();
+                (!ids.is_empty()).then_some(Pick::Hunks { digest: fresh.revision, ids })
+            }
+            _ => None,
+        }
+    }
+
+    pub fn restored(&self, h: &RemovedHunk, restored: &Slot, checked: &Selection) -> Option<Pick> {
+        if !restored.can_jump || restored.revision != h.digest || h.n >= restored.signatures.len() {
+            return None;
+        }
+        let mut ids = BTreeSet::new();
+        if let Some(i) = h.remaining
+            && let Some(pick) = checked.get(&i)
+        {
+            let current = self.slots.get(i)?;
+            if !restored.signatures[..h.n].iter().chain(&restored.signatures[h.n + 1..]).eq(current.signatures.iter()) {
+                return None;
+            }
+            match pick {
+                Pick::File => ids.extend((0..restored.signatures.len()).filter(|&n| n != h.n)),
+                Pick::Hunks { digest, ids: kept } if *digest == current.revision => {
+                    ids.extend(kept.iter().map(|&k| k + usize::from(k >= h.n)))
+                }
+                _ => return None,
+            }
+        }
+        if h.staged {
+            ids.insert(h.n);
+        }
+        (!ids.is_empty()).then_some(Pick::Hunks { digest: h.digest, ids })
+    }
+
     pub fn failed(&self) -> bool {
         self.slots.iter().any(|s| s.preview.as_ref().is_some_and(|p| p.failed))
     }
@@ -332,6 +412,7 @@ impl Feed {
         let slot = &mut self.slots[i];
         let old = slot.height();
         slot.revision = preview.revision;
+        slot.signatures = preview.signatures.clone();
         slot.rows = preview.diff.rows.len();
         slot.can_jump = preview.digest.is_some() && !preview.hunks.is_empty();
         slot.preview = Some(preview);
@@ -434,7 +515,8 @@ fn heading(shell: &Shell, p: usize, cx: &mut Context<Shell>) -> AnyElement {
     let Some(&i) = r.feed.files.get(p) else { return div().into_any_element() };
     let file = &r.snapshot.files[i];
     let slot = &r.feed.slots[i];
-    let pick = r.selection().get(&i);
+    let pick = r.checked.get(&i);
+    let full = r.feed.fully_staged(i, pick);
     let enabled = file.selectable() && r.pending.is_none() && !shell.checkout_writing;
     let stats = r.snapshot.stats.get(&file.path).copied().or_else(|| slot.preview.as_ref().map(|p| (p.diff.added, p.diff.removed)));
     let ticket = r.snapshot.clone();
@@ -464,16 +546,16 @@ fn heading(shell: &Shell, p: usize, cx: &mut Context<Shell>) -> AnyElement {
                     .border_color(theme::white(0.12))
                     .text_size(px(12.))
                     .text_color(theme::body())
-                    .child(selection::check(pick.is_some(), matches!(pick, Some(Pick::Hunks { .. }))))
+                    .child(selection::check(pick.is_some(), pick.is_some() && !full))
                     .child(match pick {
-                        Some(Pick::File) => "Selected",
-                        Some(Pick::Hunks { .. }) => "Partial",
-                        None => "Select file",
+                        Some(_) if full => "Staged",
+                        Some(_) => "Partial",
+                        None => "Stage file",
                     })
                     .when(enabled, |d| {
-                        d.hover(|s| s.bg(theme::white(0.07))).on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                        d.hover(|s| s.bg(theme::white(0.07))).on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.checkout_click(&ticket, i, true, ev.modifiers().shift, cx);
+                            this.stage_file(&ticket, i, cx);
                         }))
                     }),
             )
@@ -506,7 +588,39 @@ fn line(shell: &mut Shell, row: usize, cx: &mut Context<Shell>) -> AnyElement {
     let line = review::CheckoutLine { staged, can_comment, tools: controls };
     let marked = r.comments.marked(i, &r.snapshot.files[i].path, preview, n);
     let content = review::diff_row(n, &preview.diff.rows, marked, false, false, None, Some(line));
-    comments::line(r, i, n, preview, can_comment, content, cx)
+    let content = comments::line(r, i, n, preview, can_comment, content, cx);
+    if let Some(removed) = &r.removed
+        && removed.remaining == Some(i)
+        && r.pending.is_none()
+        && !r.loading
+        && !shell.checkout_writing
+    {
+        let at = preview.hunks.get(removed.n).map_or(preview.diff.rows.len(), |h| h.start);
+        if n == at || (n + 1 == at && at == preview.diff.rows.len()) {
+            let ticket = r.snapshot.clone();
+            let undo = action("undo-hunk")
+                .h(px(26.))
+                .px(px(6.))
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .text_size(px(12.))
+                .text_color(theme::muted())
+                .child("Hunk discarded")
+                .child(div().text_color(theme::cyan()).font_weight(FontWeight::MEDIUM).child("Undo"))
+                .hover(|s| s.text_color(theme::text()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.checkout.as_ref().is_some_and(|r| r.removed.is_some() && Arc::ptr_eq(&ticket, &r.snapshot)) {
+                        this.write_checkout(Edit::Undo, cx);
+                    }
+                }));
+            let rule = || div().flex_1().h(px(1.)).bg(theme::rule());
+            let marker = div().w_full().flex().items_center().gap(px(6.)).bg(theme::white(0.025)).child(rule()).child(undo).child(rule());
+            let stack = div().w_full().flex().flex_col();
+            return if n == at { stack.child(marker).child(content) } else { stack.child(content).child(marker) }.into_any_element();
+        }
+    }
+    content
 }
 
 pub(super) fn pane(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
@@ -570,6 +684,30 @@ mod tests {
 
     fn slots(files: &Snapshot) -> Vec<Slot> {
         files.files.iter().map(|f| Slot::new(preview(f))).collect()
+    }
+
+    #[test]
+    fn discard_rebinds_only_surviving_staged_hunks() {
+        let files = checkout::simulated(&["x".into()]);
+        let slot = |body: &str| Slot::new(Preview::new(&files.files[0], Ok(format!("Working tree\ndiff --git a/x b/x\n{body}"))));
+        let a = "@@ -1 +1 @@\n-a\n+b\n";
+        let b = "@@ -12 +12 @@\n-c\n+d\n";
+        let c = "@@ -27 +27 @@\n-e\n+f\n";
+        let old = slot(&format!("{a}{b}{c}"));
+        let digest = old.revision;
+        let feed = Feed { slots: vec![old], ..Feed::default() };
+        let fresh = slot(&format!("{a}{c}"));
+        let pick = |ids| Pick::Hunks { digest, ids };
+        for ids in [[0, 1, 2].into(), [0, 2].into()] {
+            assert_eq!(feed.survivors(0, &fresh, &digest, 1, &pick(ids)), Some(Pick::Hunks { digest: fresh.revision, ids: [0, 1].into() }));
+        }
+        assert_eq!(feed.survivors(0, &fresh, &digest, 1, &pick([1].into())), None);
+        assert_eq!(feed.survivors(0, &fresh, &digest, 1, &Pick::File), Some(Pick::File));
+        assert_eq!(feed.survivors(0, &fresh, &[0; 32], 1, &Pick::File), None);
+        assert_eq!(feed.survivors(0, &slot(a), &digest, 1, &Pick::File), None);
+        assert_eq!(feed.survivors(0, &slot(&format!("{a}{b}")), &digest, 1, &Pick::File), None);
+        assert!(feed.fully_staged(0, Some(&pick([0, 1, 2].into()))));
+        assert!(!feed.fully_staged(0, Some(&pick([0, 2].into()))));
     }
 
     #[test]

@@ -128,9 +128,9 @@ The open checkout watcher reads patches in batches and publishes every row
 count together. Evicting text keeps its row count. The closed view reads
 only the file list. The filter and discard confirmation determine which
 files appear. A filename click scrolls to its header and replaces any
-pending hunk jump. Keep the clicked filename highlighted until manual
-scrolling resumes, since several files can share the last viewport.
-The Shift selection anchor is independent of the scroll position. Refresh slots by
+pending hunk jump. Track the current scroll position separately from
+the highlighted files and the checked commit selection. Control and
+Command toggle highlights. Shift ranges use the visible file order. Refresh slots by
 path and exact snapshot contents to keep hunk actions bound to their file.
 
 Hunk IDs are relative to an exact preview digest. Compute the digest before
@@ -143,10 +143,13 @@ Staged edits in reverse
 and working edits forward share the index as their base. Check both round trips
 before combining changes. Preserve the unselected edits and reject overlaps.
 For partial discard, Undo checks both the remaining file and its index entry.
-The hunk toolbar and a single checked hunk bypass confirmation. File and
-multi-hunk actions require the pending selection. Direct discards and Undo
-restart the watcher with the current diff mounted. Reconcile its first
-snapshot in place and load the newest remaining Undo receipt.
+The hunk toolbar and a single checked hunk bypass confirmation. The file
+menu confirms its own highlighted paths in place. The composer confirms
+bulk actions against its pending checks. Discards and Undo restart the
+watcher with the current diff mounted. Match the newest Undo receipt,
+private index and expected file fingerprint before carrying picks across
+a hunk discard. Verify the ordered edits and their Git layers before
+renumbering them. Inline Undo can then invert that mapping.
 
 Checkout comments keep the selected excerpt and the hash of the exact
 preview. Hidden hunk starts include leading context. A pending comment
@@ -749,6 +752,8 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-16 — Traced checked hunks through discard, the filesystem refresh
+  and inline Undo. Separated highlighted file paths from commit checks.
 
 - 2026-12-16 — Checked checkout comment ranges, project delivery and independent drafts.
 - 2026-12-16 — Traced sidebar navigation through folded files and delayed hunk previews.

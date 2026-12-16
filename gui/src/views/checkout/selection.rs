@@ -24,48 +24,81 @@ pub(super) fn check(on: bool, partial: bool) -> Div {
         })
 }
 
-impl Review {
-    fn select_file(&mut self, i: usize, shift: bool, cx: &gpui::App) {
-        if !self.snapshot.files[i].selectable() || self.pending.is_some() {
-            return;
+// File navigation and the context menu share a highlight. Only explicit
+// staging actions change the candidate commit.
+#[derive(Default)]
+pub(super) struct Highlights {
+    pub files: BTreeSet<usize>,
+    pub(super) anchor: Option<usize>,
+}
+
+impl Highlights {
+    fn click(&mut self, i: usize, toggle: bool, shift: bool, visible: &[usize]) {
+        if !toggle {
+            self.files.clear();
         }
-        if shift && let Some(start) = self.anchor {
-            let q = self.filter.read(cx).text().trim().to_lowercase();
-            for n in start.min(i)..=start.max(i) {
-                if self.matches(n, &q) && self.snapshot.files[n].selectable() {
-                    self.checked.entry(n).or_insert(Pick::File);
-                }
-            }
-            self.anchor = Some(start);
+        if shift && let Some(a) = self.anchor.filter(|a| visible.binary_search(a).is_ok()) {
+            self.files.extend(visible.iter().copied().filter(|n| (a.min(i)..=a.max(i)).contains(n)));
         } else {
-            if self.checked.get(&i) == Some(&Pick::File) {
-                self.checked.remove(&i);
-            } else {
-                self.checked.insert(i, Pick::File);
+            if !toggle || !self.files.remove(&i) {
+                self.files.insert(i);
             }
             self.anchor = Some(i);
         }
-        self.error = None;
+    }
+
+    fn target(&mut self, i: usize) {
+        if !self.files.contains(&i) {
+            self.click(i, false, false, &[]);
+        }
+    }
+
+    pub fn filter(&mut self, visible: &[usize]) {
+        self.files.retain(|i| visible.binary_search(i).is_ok());
+        self.anchor = self.anchor.filter(|i| visible.binary_search(i).is_ok());
+    }
+}
+
+impl Review {
+    pub(super) fn highlighted_files(&self) -> Selection {
+        self.highlights.files.iter().map(|&i| (i, Pick::File)).collect()
     }
 }
 
 impl Shell {
+    pub(super) fn stage_file(&mut self, ticket: &Arc<Snapshot>, i: usize, cx: &mut Context<Self>) {
+        let Some(r) = self.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, ticket)) else { return };
+        if self.checkout_writing || r.pending.is_some() || !r.snapshot.files[i].selectable() {
+            return;
+        }
+        if r.feed.fully_staged(i, r.checked.get(&i)) {
+            r.checked.remove(&i);
+        } else {
+            r.checked.insert(i, Pick::File);
+        }
+        r.selection_changed(cx);
+        cx.notify();
+    }
+
     pub(super) fn checkout_click(&mut self, ticket: &Arc<Snapshot>, i: usize, toggle: bool, shift: bool, cx: &mut Context<Self>) {
         if self.checkout_writing {
             return;
         }
         let Some(r) = self.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, ticket)) else { return };
-        if (toggle || shift) && r.pending.is_none() && r.snapshot.files[i].selectable() {
-            let previous = r.checked.len();
-            let range = shift && r.anchor.is_some();
-            r.select_file(i, shift, cx);
-            if !range || previous != r.checked.len() {
-                r.selection_changed(cx)
+        if r.pending.is_none() {
+            let visible = if shift {
+                let q = r.filter.read(cx).text().trim().to_lowercase();
+                r.visible(&q).into_iter().filter(|&n| r.snapshot.files[n].selectable()).collect()
+            } else {
+                Vec::new()
+            };
+            if r.snapshot.files[i].selectable() {
+                r.highlights.click(i, toggle, shift, &visible);
+            } else if !toggle && !shift {
+                r.highlights = Highlights::default();
             }
-        } else {
-            if r.pending.is_none() {
-                r.anchor = Some(i);
-            }
+        }
+        if !shift && !toggle {
             r.feed.show_file(i);
         }
         cx.notify();
@@ -111,44 +144,112 @@ impl Shell {
         };
         #[cfg(not(target_os = "macos"))]
         let control = ev.modifiers.control;
+        cx.stop_propagation();
         if control {
             self.checkout_click(ticket, i, true, ev.modifiers.shift, cx);
             return;
         }
         let Some(r) = self.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, ticket) && r.pending.is_none()) else { return };
-        r.menu = Some((i, ev.position));
+        r.highlights.target(i);
+        r.menu = Some((ev.position, false));
         self.run_menu = Some(MENU);
-        cx.stop_propagation();
         cx.notify();
     }
 }
 
-pub(super) fn menu(r: &Review, cx: &mut Context<Shell>) -> Option<AnyElement> {
-    let (i, position) = r.menu?;
+pub(super) fn menu(r: &Review, busy: bool, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let (position, confirm) = r.menu?;
+    let targets = r.highlighted_files();
+    let (&first, _) = targets.first_key_value()?;
+    let count = targets.len();
     let ticket = r.snapshot.clone();
-    let mut card = super::super::tasks::menu_card(MENU, 210., cx).child(
-        menu_row("discard-file", None, "Discard file changes…".into(), None, false).text_color(theme::danger()).on_click(cx.listener(
-            move |this, _, _, cx| {
-                this.shut_run_menu(cx);
-                if this.checkout.as_ref().is_some_and(|r| Arc::ptr_eq(&r.snapshot, &ticket)) {
-                    this.request_checkout_discard(Selection::from([(i, Pick::File)]), cx);
-                }
-            },
-        )),
-    );
-    if r.checked.contains_key(&i) && r.checked.len() > 1 {
-        let ticket = r.snapshot.clone();
-        let selected = r.checked.clone();
+    let mut card = super::super::tasks::menu_card(MENU, if confirm { 272. } else { 230. }, cx);
+    if confirm {
+        let title = if count == 1 { "Discard changes?".into() } else { format!("Discard changes to {count} files?") };
+        let mut body = div()
+            .p(px(10.))
+            .flex()
+            .flex_col()
+            .gap(px(5.))
+            .text_size(px(12.))
+            .text_color(theme::muted())
+            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title));
+        for &i in targets.keys().take(3) {
+            let file = &ticket.files[i];
+            let deleting = matches!(file.status.as_str(), "??" | "A " | "AM");
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .when(deleting, |d| d.child(div().flex_none().text_color(theme::danger()).child("Delete")))
+                    .child(div().min_w_0().clipped_path(file.path.clone())),
+            );
+        }
+        if count > 3 {
+            body = body.child(format!("and {} more", count - 3));
+        }
         card = card.child(
-            menu_row("discard-checked", None, format!("Discard selection ({})…", selected.len()), None, false)
-                .text_color(theme::danger())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.shut_run_menu(cx);
-                    if this.checkout.as_ref().is_some_and(|r| Arc::ptr_eq(&r.snapshot, &ticket) && r.checked == selected) {
-                        this.request_checkout_discard(selected.clone(), cx);
-                    }
-                })),
+            body.child(
+                div()
+                    .mt(px(7.))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(button("cancel-files", "Cancel", false).on_click(cx.listener(|shell, _, _, cx| shell.shut_run_menu(cx))))
+                    .child(if busy {
+                        idle_button("discard-files", "Discard", "Wait for Git to finish.")
+                    } else {
+                        danger_button("discard-files", "Discard").on_click(cx.listener(move |shell, _, _, cx| {
+                            if shell.checkout.as_ref().is_some_and(|r| {
+                                Arc::ptr_eq(&r.snapshot, &ticket) && r.highlighted_files() == targets && r.menu == Some((position, true))
+                            }) {
+                                shell.shut_run_menu(cx);
+                                shell.write_checkout(Edit::DiscardFiles(targets.clone()), cx);
+                            }
+                        }))
+                    }),
+            ),
         );
+    } else {
+        let all = targets.keys().all(|i| r.feed.fully_staged(*i, r.checked.get(i)));
+        let verb = if all { "Unstage" } else { "Stage" };
+        let what = if count == 1 { "File".to_owned() } else { format!("{count} Files") };
+        let discard = if count == 1 && matches!(ticket.files[first].status.as_str(), "??" | "A " | "AM") {
+            "Discard New File…".to_owned()
+        } else if count == 1 {
+            "Discard Changes…".to_owned()
+        } else {
+            format!("Discard Changes to {what}…")
+        };
+        let check = ticket.clone();
+        let selected = targets.clone();
+        card = card
+            .child(menu_row("stage-files", None, format!("{verb} {what}"), None, false).on_click(cx.listener(move |shell, _, _, cx| {
+                shell.shut_run_menu(cx);
+                if let Some(r) = shell.checkout.as_mut().filter(|r| {
+                    !shell.checkout_writing && r.pending.is_none() && Arc::ptr_eq(&r.snapshot, &check) && r.highlighted_files() == selected
+                }) {
+                    if all {
+                        r.checked.retain(|i, _| !selected.contains_key(i));
+                    } else {
+                        r.checked.extend(selected.clone());
+                    }
+                    r.selection_changed(cx);
+                    cx.notify();
+                }
+            })))
+            .child(menu_row("discard-file", None, discard, None, false).text_color(theme::danger()).on_click(cx.listener(
+                move |shell, _, _, cx| {
+                    if let Some(r) =
+                        shell.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, &ticket) && r.highlighted_files() == targets)
+                    {
+                        r.menu = Some((position, true));
+                        cx.notify();
+                    }
+                },
+            )));
     }
     Some(gpui::deferred(gpui::anchored().position(position).snap_to_window().child(card.relative())).with_priority(2).into_any_element())
 }
@@ -252,7 +353,7 @@ pub(super) fn hunk(
                     .px(px(7.))
                     .hover(|s| s.bg(theme::alpha(theme::danger(), 0.12)).text_color(theme::danger()))
                     .child("Discard")
-                    .tooltip(tip("Discard this hunk immediately. Undo is available in the header."))
+                    .tooltip(tip("Discard only this hunk. You can undo it."))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.checkout.as_ref().is_some_and(|r| r.feed.valid(i, &target)) {
                             this.request_checkout_discard(Selection::from([(i, Pick::Hunks { digest, ids: [n].into() })]), cx);
@@ -269,6 +370,27 @@ pub(super) fn hunk(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn highlights_preserve_menu_groups_and_exclude_hidden_rows() {
+        let visible = [1, 2, 4, 5, 8];
+        let mut h = Highlights::default();
+        h.click(5, false, false, &visible);
+        h.click(2, false, true, &visible);
+        assert_eq!(h.files, [2, 4, 5].into());
+        h.click(4, true, false, &visible);
+        assert_eq!(h.files, [2, 5].into());
+        h.click(8, true, true, &visible);
+        assert_eq!(h.files, [2, 4, 5, 8].into());
+        h.filter(&[2, 5]);
+        h.target(2);
+        assert_eq!(h.files, [2, 5].into());
+        assert_eq!(h.anchor, None);
+        h.target(1);
+        assert_eq!(h.files, [1].into());
+        h.click(8, true, false, &visible);
+        assert_eq!(h.files, [1, 8].into());
+    }
+
     #[test]
     fn only_one_hunk_can_skip_confirmation() {
         let mut s = Selection::new();

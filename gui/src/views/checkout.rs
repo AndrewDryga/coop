@@ -40,7 +40,24 @@ impl Watch {
 enum Edit {
     Commit,
     Discard(Selection),
+    DiscardFiles(Selection),
     Undo,
+}
+
+enum Refresh {
+    Discard(Selection, Option<checkout::Discard>),
+    Undo,
+}
+
+// Keep one previous snapshot for the inline Undo. The Git receipt remains
+// authoritative even after leaving Review or restarting the app.
+struct RemovedHunk {
+    before: Arc<Snapshot>,
+    file: usize,
+    remaining: Option<usize>,
+    n: usize,
+    digest: [u8; 32],
+    staged: bool,
 }
 
 type DemoHunks = HashMap<String, Vec<&'static str>>;
@@ -54,8 +71,10 @@ pub struct Review {
     snapshot: Arc<Snapshot>,
     checked: Selection,
     pending: Option<Selection>,
-    anchor: Option<usize>,
-    menu: Option<(usize, gpui::Point<gpui::Pixels>)>,
+    highlights: selection::Highlights,
+    menu: Option<(gpui::Point<gpui::Pixels>, bool)>,
+    refresh: Option<Refresh>,
+    removed: Option<RemovedHunk>,
     demo_hunks: DemoHunks,
     demo_undo: Vec<(Vec<String>, DemoHunks)>,
     drafting: bool,
@@ -95,7 +114,6 @@ impl Review {
     fn reset_confirmation(&mut self) {
         self.pending = None;
         self.menu = None;
-        self.anchor = None;
     }
 
     fn selection(&self) -> &Selection {
@@ -117,11 +135,11 @@ impl Review {
 
 // An edit can reorder the entire list. Keep a checked path only if the
 // exact bytes, staging and base that the person reviewed still match.
-fn reconcile(old: &Snapshot, new: &Snapshot, checked: &mut Selection, anchor: Option<usize>) -> Option<usize> {
+fn reconcile(old: &Snapshot, new: &Snapshot, checked: &mut Selection, highlights: &mut selection::Highlights, verified: bool) {
     let positions: HashMap<_, _> = new.files.iter().enumerate().map(|(i, f)| (f.path.as_str(), i)).collect();
     let position = |f: &Change| positions.get(f.path.as_str()).copied();
     let selected = std::mem::take(checked);
-    if old.same_base(new) {
+    if verified || old.same_base(new) {
         for (i, pick) in selected {
             let file = &old.files[i];
             if let Some(j) = position(file)
@@ -131,7 +149,8 @@ fn reconcile(old: &Snapshot, new: &Snapshot, checked: &mut Selection, anchor: Op
             }
         }
     }
-    anchor.and_then(|i| position(&old.files[i]))
+    highlights.anchor = highlights.anchor.and_then(|i| position(&old.files[i]));
+    highlights.files = highlights.files.iter().filter_map(|&i| position(&old.files[i])).filter(|&j| new.files[j].selectable()).collect();
 }
 
 impl Shell {
@@ -243,10 +262,12 @@ impl Shell {
         r.loading = false;
         r.read_error = None;
         let data = match result {
-            Ok(data) if r.snapshot == data && !r.feed.failed() => return,
+            Ok(data) if r.snapshot == data && !r.feed.failed() && r.refresh.is_none() => return,
             Ok(data) => data,
             Err(e) => {
                 r.reset_confirmation();
+                r.refresh = None;
+                r.removed = None;
                 r.checked.clear();
                 r.selection_changed(cx);
                 r.read_error = Some(format!("{e:#}"));
@@ -259,22 +280,63 @@ impl Shell {
     fn reconcile_checkout(&mut self, data: Arc<Snapshot>, slots: Vec<feed::Slot>, cx: &mut Context<Self>) {
         let Some(r) = &mut self.checkout else { return };
         let previous = r.checked.len();
-        let anchor = reconcile(&r.snapshot, &data, &mut r.checked, r.anchor);
-        if previous != r.checked.len() {
+        let undo = self.checkout_watch.as_ref().and_then(|w| w.undo.as_ref());
+        let recent = r.removed.take().filter(|h| h.before.same_base(&data));
+        let mut keep = None;
+        let mut staged_changed = false;
+        let verified = match r.refresh.take() {
+            Some(Refresh::Discard(targets, receipt))
+                if receipt.as_ref().map_or(self.mode == Mode::Demo, |d| d.matches(&r.snapshot, &data, undo)) =>
+            {
+                if selection::single_hunk(&targets)
+                    && let Some((&i, Pick::Hunks { digest, ids })) = targets.first_key_value()
+                    && let Some(&n) = ids.first()
+                {
+                    let path = &r.snapshot.files[i].path;
+                    let remaining = data.files.iter().position(|f| &f.path == path);
+                    if let Some(pick) = r.checked.get(&i) {
+                        staged_changed = match pick {
+                            Pick::File => true,
+                            Pick::Hunks { ids, .. } => ids.contains(&n),
+                        };
+                        if let Some(j) = remaining {
+                            keep = r.feed.survivors(i, &slots[j], digest, n, pick).map(|p| (j, p));
+                        }
+                    }
+                    r.removed =
+                        Some(RemovedHunk { before: r.snapshot.clone(), file: i, remaining, n, digest: *digest, staged: staged_changed });
+                }
+                true
+            }
+            Some(Refresh::Undo) if recent.is_some() => {
+                if let Some(h) = recent
+                    && let Some(j) = data.files.iter().position(|f| *f == h.before.files[h.file])
+                {
+                    staged_changed = h.staged;
+                    keep = r.feed.restored(&h, &slots[j], &r.checked).map(|p| (j, p));
+                }
+                true
+            }
+            _ => false,
+        };
+        reconcile(&r.snapshot, &data, &mut r.checked, &mut r.highlights, verified);
+        r.checked.extend(keep);
+        if staged_changed || previous != r.checked.len() {
             r.selection_changed(cx);
         }
         r.feed.refresh(&r.snapshot, &data, slots);
         r.comments.drag = None;
         r.reset_confirmation();
         r.snapshot = data;
-        r.anchor = anchor;
         self.follow_checkout_filter(true, cx);
     }
 
     fn follow_checkout_filter(&mut self, changed: bool, cx: &mut Context<Self>) {
         let Some(r) = self.checkout.as_mut() else { return };
         let q = r.filter.read(cx).text().trim().to_lowercase();
-        r.feed.display(r.visible(&q), changed);
+        let files = r.visible(&q);
+        r.highlights.filter(&files);
+        r.feed.display(files, changed);
         cx.notify();
     }
 
@@ -314,7 +376,9 @@ impl Shell {
             snapshot: Arc::default(),
             checked: Selection::new(),
             pending: None,
-            anchor: None,
+            highlights: selection::Highlights::default(),
+            refresh: None,
+            removed: None,
             menu: None,
             demo_hunks: HashMap::new(),
             demo_undo: Vec::new(),
@@ -377,6 +441,9 @@ impl Shell {
         r.selection_changed(cx);
         r.reset_confirmation();
         r.loading = true;
+        r.highlights = selection::Highlights::default();
+        r.refresh = None;
+        r.removed = None;
         r.snapshot = Arc::default();
         r.read_error = None;
         r.error = None;
@@ -391,7 +458,13 @@ impl Shell {
             Mode::Live => self.checkout_watch.as_ref()?.undo.as_ref()?.count,
             Mode::Demo => r.demo_undo.last().map(|_| 1)?,
         };
-        let caption = if count == 1 { "Undo discard" } else { "Undo discards" };
+        let caption = if r.removed.as_ref().is_some_and(|h| h.remaining.is_none()) {
+            "Hunk discarded · Undo"
+        } else if count == 1 {
+            "Undo discard"
+        } else {
+            "Undo discards"
+        };
         (r.pending.is_none() && !self.checkout_writing && !r.loading).then(|| {
             button("undo-discard", caption, false)
                 .tooltip(tip("Restore the last discard. Available for seven days if the files and staging stay unchanged."))
@@ -414,6 +487,14 @@ impl Shell {
         // Larger discards must still match the exact pending confirmation.
         let commit = matches!(edit, Edit::Commit);
         let (selected, success) = match edit {
+            Edit::DiscardFiles(targets)
+                if r.pending.is_none()
+                    && r.menu.is_some_and(|(_, confirm)| confirm)
+                    && !targets.is_empty()
+                    && targets == r.highlighted_files() =>
+            {
+                (Some(targets), "Discarded file changes.")
+            }
             Edit::Discard(targets) => {
                 let allowed = match &r.pending {
                     Some(pending) => !targets.is_empty() && *pending == targets,
@@ -438,7 +519,7 @@ impl Shell {
         }
         let (dir, ticket) = (r.dir.clone(), r.snapshot.clone());
         let undo = self.checkout_watch.as_ref().and_then(|w| w.undo.clone());
-        let in_place = r.pending.is_none() && !commit;
+        let in_place = !commit;
         self.checkout_writing = true;
         if let Some(r) = &mut self.checkout {
             r.loading = in_place;
@@ -451,8 +532,9 @@ impl Shell {
                 .spawn(async move {
                     if let Some(selected) = selected {
                         checkout::apply(&dir, &snapshot, &selected, message.as_deref())
+                            .map(|receipt| receipt.map(|receipt| (selected, Some(receipt))))
                     } else if let Some(undo) = undo {
-                        checkout::undo::restore(&dir, &undo)
+                        checkout::undo::restore(&dir, &undo).map(|_| None)
                     } else {
                         anyhow::bail!("There is no discard to undo.")
                     }
@@ -467,8 +549,13 @@ impl Shell {
                 this.live.poke.store(true, Ordering::Relaxed);
                 let same = this.checkout.as_ref().is_some_and(|r| Arc::ptr_eq(&r.snapshot, &ticket));
                 match result {
-                    Ok(()) if in_place && same => {}
-                    Ok(()) => {
+                    Ok(discard) if in_place && same => {
+                        if let Some(r) = &mut this.checkout {
+                            r.refresh = Some(discard.map_or(Refresh::Undo, |(targets, receipt)| Refresh::Discard(targets, receipt)));
+                            r.reset_confirmation();
+                        }
+                    }
+                    Ok(_) => {
                         this.say(success, cx);
                         if same {
                             if let Some(r) = &this.checkout
@@ -482,6 +569,7 @@ impl Shell {
                     Err(e) => {
                         if let Some(r) = this.checkout.as_mut().filter(|_| same) {
                             r.reset_confirmation();
+                            r.removed = None;
                             r.error = Some(format!("{e:#}"));
                             this.follow_checkout_filter(false, cx);
                         } else {
@@ -506,6 +594,7 @@ impl Shell {
                 r.demo_undo.clear();
                 r.message.update(cx, |field, cx| field.set_text("", cx));
             } else {
+                r.refresh = Some(Refresh::Discard(selected.clone(), None));
                 r.demo_undo.push((state.checkout.clone(), r.demo_hunks.clone()));
             }
             for (i, pick) in selected {
@@ -523,6 +612,7 @@ impl Shell {
             }
             state.checkout.retain(|path| r.demo_hunks.get(path).is_none_or(|h| !h.is_empty()));
         } else if let Some((paths, hunks)) = r.demo_undo.pop() {
+            r.refresh = Some(Refresh::Undo);
             state.checkout = paths;
             r.demo_hunks = hunks;
         }
@@ -536,7 +626,7 @@ fn file_list(r: &Review, cx: &mut Context<Shell>) -> Div {
     let q = r.filter.read(cx).text().trim().to_lowercase();
     let rows = r.visible(&q);
     let selectable: BTreeSet<_> = rows.iter().copied().filter(|&i| r.snapshot.files[i].selectable()).collect();
-    let all = !selectable.is_empty() && selectable.iter().all(|i| r.checked.get(i) == Some(&Pick::File));
+    let all = !selectable.is_empty() && selectable.iter().all(|i| r.feed.fully_staged(*i, r.checked.get(i)));
     let ticket = r.snapshot.clone();
     let mut list = div()
         .w(px(310.))
@@ -569,11 +659,11 @@ fn file_list(r: &Review, cx: &mut Context<Shell>) -> Div {
                             .text_color(theme::muted())
                             .hover(|s| s.text_color(theme::text()))
                             .child(if all {
-                                "Clear selection"
+                                "Unstage all"
                             } else if q.is_empty() {
-                                "Select all"
+                                "Stage all"
                             } else {
-                                "Select matches"
+                                "Stage matches"
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(r) = this.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, &ticket)) {
@@ -604,8 +694,8 @@ fn file_list(r: &Review, cx: &mut Context<Shell>) -> Div {
                     .filter_map(|n| {
                         let i = rows[n];
                         let f = r.snapshot.files.get(i)?;
-                        let checked = r.selection().contains_key(&i);
-                        let partial = matches!(r.selection().get(&i), Some(Pick::Hunks { .. }));
+                        let checked = r.checked.contains_key(&i);
+                        let partial = checked && !r.feed.fully_staged(i, r.checked.get(&i));
                         let stats = matches!(f.status.as_str(), " M" | "M " | "MM")
                             .then(|| r.snapshot.stats.get(&f.path))
                             .flatten()
@@ -622,7 +712,8 @@ fn file_list(r: &Review, cx: &mut Context<Shell>) -> Div {
                         let ticket = r.snapshot.clone();
                         let preview = ticket.clone();
                         let context = ticket.clone();
-                        let active = current == Some(i);
+                        let highlighted = r.highlights.files.contains(&i);
+                        let active = highlighted || current == Some(i);
                         Some(
                             div()
                                 .w_full()
@@ -633,7 +724,7 @@ fn file_list(r: &Review, cx: &mut Context<Shell>) -> Div {
                                 .pr(px(10.))
                                 .gap(px(4.))
                                 .rounded(px(7.))
-                                .when(active, |d| d.bg(theme::white(0.08)))
+                                .when(active, |d| d.bg(if highlighted { theme::alpha(theme::cyan(), 0.14) } else { theme::white(0.08) }))
                                 .when(enabled, |d| {
                                     d.on_mouse_down(
                                         gpui::MouseButton::Right,
@@ -649,8 +740,8 @@ fn file_list(r: &Review, cx: &mut Context<Shell>) -> Div {
                                         .justify_center()
                                         .child(selection::check(checked, partial))
                                         .when(enabled, |d| {
-                                            d.on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
-                                                this.checkout_click(&ticket, i, true, ev.modifiers().shift, cx);
+                                            d.on_click(cx.listener(move |this, _, _, cx| {
+                                                this.stage_file(&ticket, i, cx);
                                             }))
                                         }),
                                 )
@@ -774,7 +865,9 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
             .child(div().flex_1().min_w_0().flex().flex_col().child(feed::pane(shell, r, cx)).children(comments::tray(r, cx))),
     )
     .child(actions(shell, r, w, cx))
-    .when(shell.run_menu == Some(selection::MENU), |d| d.children(selection::menu(r, cx)))
+    .when(shell.run_menu == Some(selection::MENU), |d| {
+        d.children(selection::menu(r, shell.op_running() || shell.pulling.contains(&r.project) || r.loading, cx))
+    })
 }
 
 #[cfg(test)]
@@ -788,11 +881,15 @@ mod tests {
         let mut after = checkout::simulated(&["a".into(), "b".into(), "c".into()]);
         let mut checked = Selection::from([(0, Pick::File), (1, Pick::File)]);
         after.files[2].status = "M ".into();
-        assert_eq!(reconcile(&before, &after, &mut checked, Some(1)), Some(2));
+        let mut highlights = selection::Highlights { files: [0, 1].into(), anchor: Some(1) };
+        reconcile(&before, &after, &mut checked, &mut highlights, false);
+        assert_eq!(highlights.anchor, Some(2));
+        assert_eq!(highlights.files, [1, 2].into());
         assert_eq!(checked, Selection::from([(1, Pick::File)]));
         let mut other = checkout::simulated(&["b".into()]);
         other.branch = "refs/heads/other".into();
-        assert_eq!(reconcile(&after, &other, &mut checked, Some(0)), None);
+        reconcile(&after, &other, &mut checked, &mut highlights, false);
+        assert_eq!(highlights.anchor, None);
         assert!(checked.is_empty());
     }
 

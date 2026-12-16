@@ -10,7 +10,7 @@ const WEEK: u64 = 7 * 86400;
 
 #[derive(Clone)]
 pub struct Undo {
-    folder: PathBuf,
+    pub(super) folder: PathBuf,
     pub count: usize,
 }
 
@@ -23,7 +23,7 @@ pub(super) struct Receipt {
     patch: [u8; 32],
     #[serde(default)]
     partial: HashMap<String, String>,
-    files: Vec<(Change, [u8; 32])>,
+    pub(super) files: Vec<(Change, [u8; 32])>,
 }
 
 fn digest(path: &Path) -> Result<[u8; 32]> {

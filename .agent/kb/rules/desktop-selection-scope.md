@@ -2,7 +2,7 @@
 name: desktop-selection-scope
 description: keep Git actions and commit drafts within the reviewed selection
 scope: architecture
-sources: [gui/src/views/checkout/composer.rs, gui/src/views/checkout/feed.rs, gui/src/ui.rs, gui/src/git/checkout.rs, gui/src/git/checkout/hunks.rs, gui/src/git/checkout/undo.rs, gui/src/views/checkout.rs, gui/src/git/tests.rs, internal/cli/desktop_commit.go]
+sources: [gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, gui/src/views/checkout/feed.rs, gui/src/ui.rs, gui/src/git/checkout.rs, gui/src/git/checkout/hunks.rs, gui/src/git/checkout/undo.rs, gui/src/views/checkout.rs, gui/src/git/tests.rs, internal/cli/desktop_commit.go]
 check: none
 updated: 2026-12-16
 ---
@@ -11,16 +11,21 @@ updated: 2026-12-16
 
 Bind a partial selection to the exact diff the user reviewed. Recheck the
 file and index before writing, reject ambiguous overlaps and preserve other
-staging. Discard one hunk directly and keep Undo in the header. Confirm
-whole files and multiple hunks in a compact row. Keep the discard target
-separate from the composer's selection. Build an AI draft from the same candidate as
+staging. A hunk's Discard removes only that hunk. Collapse it with Undo
+and keep verified neighboring picks. File highlights scope the right-click
+menu. Modifier clicks change highlights only. Stage explicitly and confirm
+file discards in the menu. Keep bulk composer actions scoped to checked edits. Build an AI draft from the same candidate as
 Commit and isolate the provider from the working directory. Drop stale replies.
 
 Keep the commit provider and model independent of chat, task and review
 preferences. Changing file focus must preserve selected blocks in other files.
-Keep a visible route to the complete diff from any single file.
+Jump to the file within the continuous diff.
 
 ## Changelog
+- 2026-12-16 — The owner saw other staged hunks disappear on discard and
+  wanted separate file highlights. Checked the sidebar, file headings,
+  hunk controls, composer, context menu and watcher. Preserve staged
+  siblings only after matching the write receipt and remaining edits.
 - 2026-12-16 — Checked the hunk toolbar, composer and file menu. The owner
   found repeated hunk confirmations disruptive. Only a single hunk skips
   confirmation. Tested consecutive discards and newest-first recovery.

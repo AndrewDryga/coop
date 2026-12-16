@@ -191,6 +191,10 @@ pub fn list(dir: &str) -> Result<Vec<Change>> {
     paths(&status(dir)?, None)
 }
 
+fn staged_args(head: &str) -> [&str; 8] {
+    ["diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames", head, "--"]
+}
+
 pub fn inspect(dir: &str) -> Result<Snapshot> {
     let repo = checkout_root(dir)?;
     let read = |args: &[&str]| -> Result<_> { output(reader(dir, args)?) };
@@ -199,7 +203,7 @@ pub fn inspect(dir: &str) -> Result<Snapshot> {
         .trim()
         .to_string();
     ensure!(branch.starts_with("refs/heads/"), "Expected a local branch.");
-    let staged = read(&["diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames", &head, "--"])?;
+    let staged = read(&staged_args(&head))?;
     let mut files = paths(&status(dir)?, Some(&File::open(&repo.work)?))?;
     // Even a literal Git pathspec includes a directory's descendants. A file
     // replaced by a staged subtree (or vice versa) cannot be acted on alone.
@@ -377,7 +381,27 @@ fn ensure_no_operation(git: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn apply(dir: &str, before: &Snapshot, selected: &Selection, message: Option<&str>) -> Result<()> {
+// Only carry a partial selection across our own write. Both the expected
+// file content and index come from the private copies, before publication.
+pub struct Discard {
+    folder: std::path::PathBuf,
+    staged: Option<Vec<u8>>,
+    partial: Option<(String, [u8; 32])>,
+}
+
+impl Discard {
+    pub fn matches(&self, before: &Snapshot, after: &Snapshot, undo: Option<&undo::Undo>) -> bool {
+        undo.is_some_and(|u| u.folder == self.folder)
+            && before.head == after.head
+            && before.branch == after.branch
+            && self.staged.as_ref().unwrap_or(&before.staged) == &after.staged
+            && self.partial.as_ref().is_none_or(|(path, expected)| {
+                after.files.iter().find(|f| f.path == *path).is_none_or(|f| f.fingerprint == Some(*expected))
+            })
+    }
+}
+
+pub fn apply(dir: &str, before: &Snapshot, selected: &Selection, message: Option<&str>) -> Result<Option<Discard>> {
     ensure!(!selected.is_empty() && message.is_none_or(|m| !m.trim().is_empty()), "Select files and enter a commit message.");
     ensure_idle(dir)?;
     write(dir, before, selected, message)
@@ -387,7 +411,7 @@ pub fn apply(dir: &str, before: &Snapshot, selected: &Selection, message: Option
 // without starting Coop or relying on a running desktop.
 #[cfg(test)]
 pub(super) fn apply_selection(dir: &str, before: &Snapshot, selected: &[usize], message: Option<&str>) -> Result<()> {
-    write(dir, before, &selected.iter().map(|&i| (i, Pick::File)).collect(), message)
+    write(dir, before, &selected.iter().map(|&i| (i, Pick::File)).collect(), message).map(|_| ())
 }
 
 struct Plan<'a> {
@@ -455,7 +479,7 @@ impl<'a> Plan<'a> {
     }
 }
 
-pub(super) fn write(dir: &str, before: &Snapshot, selected: &Selection, message: Option<&str>) -> Result<()> {
+pub(super) fn write(dir: &str, before: &Snapshot, selected: &Selection, message: Option<&str>) -> Result<Option<Discard>> {
     let view = op_view(dir)?;
     let git = &view.repo.git_dir;
     ensure_no_operation(git)?;
@@ -463,7 +487,7 @@ pub(super) fn write(dir: &str, before: &Snapshot, selected: &Selection, message:
     let lock = git.join("index.lock");
     let mut locked = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&lock).context("The Git index is busy.")?;
     let mut published = false;
-    let result = (|| -> Result<()> {
+    let result = (|| -> Result<Option<Discard>> {
         let mut original = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&index)?;
         ensure!(original.metadata()?.is_file(), "Expected a regular Git index.");
         std::io::copy(&mut original, &mut locked)?;
@@ -519,6 +543,7 @@ pub(super) fn write(dir: &str, before: &Snapshot, selected: &Selection, message:
             let displaced = backup.join("files");
             fs::create_dir(&displaced)?;
             let saved = File::open(&displaced)?;
+            let mut staged = None;
             let discard = (|| -> Result<()> {
                 for f in files {
                     ensure!(fingerprint(&root, &f.path, &f.status).ok() == f.fingerprint, "{STALE}");
@@ -542,6 +567,11 @@ pub(super) fn write(dir: &str, before: &Snapshot, selected: &Selection, message:
                         fingerprint(&root, &f.path, " D")?;
                     }
                     restore(&before.head, "??")?;
+                    if files.iter().any(|f| !f.status.starts_with([' ', '?'])) {
+                        let mut cmd = local(&view, &staged_args(&before.head));
+                        cmd.env("GIT_INDEX_FILE", &lock);
+                        staged = output(cmd).ok();
+                    }
                     undo::publish(&info, &backup, &root)?;
                     fs::rename(&lock, &index)?;
                 } else {
@@ -556,8 +586,13 @@ pub(super) fn write(dir: &str, before: &Snapshot, selected: &Selection, message:
                 undo::finish(&info, &backup, &root)
             })();
             discard.with_context(|| format!("Discard stopped. Any displaced files are in {}", backup.display()))?;
+            let partial = match info.files.as_slice() {
+                [(f, hash)] if plan.partial.contains_key(&f.path) => Some((f.path.clone(), *hash)),
+                _ => None,
+            };
+            return Ok(Some(Discard { folder: backup, staged, partial }));
         }
-        Ok(())
+        Ok(None)
     })();
     if result.is_err() && !published {
         let _ = fs::remove_file(lock);

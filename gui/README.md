@@ -467,8 +467,13 @@ after each one. Click a saved comment to edit it. Sending leaves the
 commit and chat drafts alone. Unsent comments stay in this window for
 that checkout. An **Earlier diff** label means the quoted code changed.
 
-Use **Select file**, a checkbox, Command-click or Control-click to toggle whole
-files. Shift-click adds a range of visible files. In a modified text file, click
+Command-click or Control-click filenames to highlight individual files.
+Shift-click highlights a range of visible files. Right-click a highlighted file
+to stage or discard the group. Right-click any other file to act on that file
+alone. Discard asks you to confirm the files in the menu.
+
+Only checked files and hunks go into a commit. Use **Stage file** or its
+checkbox to stage the entire file. In a modified text file, click
 **Stage** on the first changed line of a hunk to include that block in the
 Coop commit. A cyan gutter and line numbers mark the selected edits. Red
 and green still distinguish removals and additions. Click **Staged** to
@@ -493,14 +498,16 @@ smaller selection.
 
 **Commit** includes the full working copy of each checked file and just the
 chosen blocks of partially checked files. Other staging stays intact. A changed
-file loses its check. Changing the branch, HEAD or staging clears the selection.
+file loses its check on an external edit. Changing the branch, HEAD or Git
+staging outside Coop clears the selection.
 
-Click **Discard** beside a hunk to remove just that block immediately. The composer
-also skips confirmation for a single selected hunk. Use **Undo discard** in
-the header to restore the last discard. Each click undoes one action, newest first.
+Click **Discard** beside a hunk to remove just that block immediately.
+Coop keeps the other staged hunks checked when it can verify their edits.
+Click **Undo** where the block collapsed or **Undo discard** in the header.
+Each click undoes one action, newest first.
 
-Coop asks for confirmation when you select **Discard…** for multiple hunks
-or whole files, including when you right-click a file to discard its changes.
+The composer's **Discard staged** acts on checked changes. It skips
+confirmation only for a single hunk.
 Discarding a whole file restores the version in HEAD or removes a new file.
 **Undo discard** restores the previous contents and staging, even after a
 restart. It checks the branch, commit and selected paths first and leaves other staging
