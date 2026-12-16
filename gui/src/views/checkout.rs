@@ -528,7 +528,7 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
             .when(!r.confirm && !shell.checkout_writing, |d| {
                 d.child(button("close-checkout", "Back to review", false).on_click(cx.listener(|this, _, _, cx| this.leave_checkout(cx))))
             })
-            .child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).clipped(format!("Local changes · {}", r.project)))
+            .child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).clipped(format!("Uncommitted changes · {}", r.project)))
             .child(div().min_w_0().text_color(theme::muted()).clipped(branch.to_string()))
             .child(div().flex_1())
             .child(num(data.files.len().to_string()).text_color(theme::muted()))

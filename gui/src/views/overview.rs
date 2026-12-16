@@ -626,19 +626,26 @@ pub(super) fn read_notices(w: &World, notes: &[String], cx: &mut Context<Shell>)
             return notice(Tone::Warn, "No container runtime available", "Check your Coop settings or install Apple Container or Docker.");
         }
         let app = crate::setup::runtime_app();
-        let detail = "Agents run in containers. This window fills in by itself once it is up. Until then it shows the last read.";
-        let title = format!("{} is not running", app.map_or("Docker", |(name, _)| name));
-        notice(Tone::Warn, title, detail).items_center().when(app.is_some(), |d| {
-            d.child(button("runtime-start", "Start it", false).on_click(cx.listener(|this, _, _, cx| this.setup_start_runtime(cx))))
+        notice(Tone::Warn, "Waiting for Docker", "Coop will refresh when it responds.").items_center().when_some(app, |d, (name, _)| {
+            let label = if name == "OrbStack" { "Start OrbStack" } else { "Start Docker Desktop" };
+            d.child(button("runtime-start", label, false).on_click(cx.listener(|this, _, _, cx| this.setup_start_runtime(cx))))
         })
     });
     // One box for what else could not be read just now, a line each.
     let rest = (!notes.is_empty()).then(|| {
-        let (first, rest) = (notes[0].clone(), notes[1..].join("\n"));
-        match notes.len() {
-            1 => notice(Tone::Warn, first, String::new()),
-            n => notice(Tone::Warn, format!("{n} things could not be read just now"), format!("{first}\n{rest}")),
+        if notes.len() == 1 {
+            return notice(Tone::Warn, notes[0].clone(), String::new());
         }
+        let mut summary = notes[..notes.len().min(3)].join("\n");
+        if notes.len() > 3 {
+            summary.push_str(&format!("\n{} more", notes.len() - 3));
+        }
+        notice(Tone::Warn, format!("{} things could not be read just now", notes.len()), summary).when(notes.len() > 3, |d| {
+            d.child(button("read-details", "Copy details", false).on_click({
+                let all = notes.join("\n");
+                cx.listener(move |this, _, _, cx| this.copy(&all, cx))
+            }))
+        })
     });
     Some(div().flex_none().flex().flex_col().gap(px(8.)).children(runtime).children(rest))
 }

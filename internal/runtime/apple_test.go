@@ -47,6 +47,12 @@ exit 1
 	if rt.SupportsFilteredNetwork() || rt.EnsureDaemonContext(t.Context()) == nil {
 		t.Fatal("reported a stopped API as ready")
 	}
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if detectApple(t.Context(), exe).EnsureDaemonContext(t.Context()) == nil {
+		t.Fatal("reported a failed status probe as ready")
+	}
 }
 
 func TestAppleRuntimeLabelsAndImage(t *testing.T) {

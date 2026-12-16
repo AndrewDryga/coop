@@ -618,7 +618,7 @@ func (a *app) ensureACPImage() error {
 	// build the editor should wait through.
 	if err := a.rt.EnsureDaemon(); err != nil {
 		return ui.CommandFailed("Could not prepare the Coop box", runtimeUnavailableReason(a.rt.Name),
-			[2]string{"", "Start Docker, then reconnect your editor."})
+			[2]string{"", "Start " + runtimeTitle(a.rt.Name) + ", then reconnect your editor."})
 	}
 	ui.Heading("Checking the Coop box")
 	ui.Note("  The box image is missing.")
@@ -1354,6 +1354,11 @@ func (a *app) inheritACPSweep(superID string) {
 func (a *app) acpChildEnv(superID string, role forkspace.ExecutionRole, taskVolume string) []string {
 	env := append(cleanACPChildEnv(os.Environ()), "COOP_ACP_INNER=1", "COOP_ACP_SUPERVISOR="+superID,
 		"COOP_ACP_ACTIVITY_ROLE="+string(role), acpTaskChannelEnv+"="+taskVolume)
+	// All children must use the engine the supervisor admitted, even if a
+	// second runtime finishes starting between the probe and the agent.
+	if a.rt.Name != "" {
+		env = append(env, "COOP_RUNTIME="+a.rt.Name)
+	}
 	if a.settledNetworkRuns && a.acpCapture != nil && role != forkspace.ExecutionRoleProbe {
 		env = append(env, acpSweptEnv+"="+superID)
 	}
@@ -1367,7 +1372,7 @@ func cleanACPChildEnv(env []string) []string {
 		switch key {
 		// The network capture is minted per child by this supervisor. An inherited
 		// one names a snapshot this session never admitted, so it never rides in.
-		case "COOP_EGRESS", "COOP_ACP_INNER", "COOP_ACP_SUPERVISOR", acpServeBindsEnv, "COOP_ACP_TARGET", "COOP_ACP_PRESET", "COOP_ACP_CIDFILE", "COOP_ACP_RESUME_STATE", "COOP_ACP_ACTIVITY_ROLE", "COOP_ACP_MCP_ID", acpTaskChannelEnv, acpHandshakeEnv, acpLaunchedEnv, acpLaunchWaitEnv, box.SessionMCPHandoffEnv, acpAccountBindingsEnv,
+		case "COOP_RUNTIME", "COOP_EGRESS", "COOP_ACP_INNER", "COOP_ACP_SUPERVISOR", acpServeBindsEnv, "COOP_ACP_TARGET", "COOP_ACP_PRESET", "COOP_ACP_CIDFILE", "COOP_ACP_RESUME_STATE", "COOP_ACP_ACTIVITY_ROLE", "COOP_ACP_MCP_ID", acpTaskChannelEnv, acpHandshakeEnv, acpLaunchedEnv, acpLaunchWaitEnv, box.SessionMCPHandoffEnv, acpAccountBindingsEnv,
 			box.SessionNetworkCaptureEnv, acpSweptEnv, desktopRecoveryFD, desktopSlotEnv:
 			continue
 		}

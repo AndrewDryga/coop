@@ -114,13 +114,12 @@ func runtimeTitle(name string) string {
 // answering — the one failure whose remedy is "start it", not "fix your command".
 func runtimeUnavailable(err error) bool { return errors.Is(err, runtime.ErrDaemonUnavailable) }
 
-// runtimeUnavailableReason is the reason slot for a runtime that did not answer (only Docker's
-// daemon is probed, so only Docker reaches it). When DOCKER_HOST or
+// runtimeUnavailableReason is the reason slot for a runtime that did not answer. When DOCKER_HOST or
 // DOCKER_CONTEXT is set it names that as the likely cause: a wrong one makes a running Docker look
 // stopped, and "start Docker" alone would send the reader to the wrong fix.
 func runtimeUnavailableReason(name string) string {
 	reason := runtimeTitle(name) + " is unavailable."
-	if selection := runtime.DaemonSelection(); selection != "" {
+	if selection := runtime.DaemonSelection(); filepath.Base(name) == "docker" && selection != "" {
 		reason += " " + selection + " is set; check that it names a running Docker."
 	}
 	return reason

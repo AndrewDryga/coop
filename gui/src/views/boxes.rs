@@ -897,12 +897,11 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
 
     let mut notes = Vec::new();
     for p in w.projects.iter().filter(|p| shell.scope.has_project(&p.name)) {
-        notes.extend(
-            p.status_problems
-                .iter()
-                .filter(|problem| problem.starts_with("uses:") || (!w.runtime_down && problem.starts_with("containers:")))
-                .map(|problem| crate::live::plain_problem(&p.name, problem)),
-        );
+        for problem in &p.status_problems {
+            if problem.starts_with("uses:") || problem.starts_with("containers:") {
+                crate::live::push_status_problem(&mut notes, &p.name, problem, w.runtime_down);
+            }
+        }
     }
     let table = div()
         .id("boxes")

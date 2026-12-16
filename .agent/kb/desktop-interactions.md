@@ -2,7 +2,7 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/changes.rs, gui/src/diagnostics.rs, gui/src/acp/switch.rs, gui/src/git/checkout/undo.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/acp.rs, gui/src/git.rs, gui/src/git/checkout.rs, gui/src/views/checkout.rs, internal/tasks/state_periods.go, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs, gui/src/setup.rs, internal/cli/init_plan.go]
+sources: [gui/src/shelltool.rs, internal/cli/status_containers.go, internal/runtime/runtime.go, gui/src/changes.rs, gui/src/diagnostics.rs, gui/src/acp/switch.rs, gui/src/git/checkout/undo.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/acp.rs, gui/src/git.rs, gui/src/git/checkout.rs, gui/src/views/checkout.rs, internal/tasks/state_periods.go, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs, gui/src/setup.rs, internal/cli/init_plan.go]
 updated: 2026-12-15
 ---
 
@@ -620,7 +620,23 @@ Each container row retains that executable for its log. The sandbox check
 uses `image.network_ready` from `coop init --check --json`. An Apple image
 tag alone cannot attest the private store's stock build and network smoke.
 
+When both engines are installed, automatic detection leaves time for the
+Apple status probe if Docker stalls. Each agent inherits its supervisor's
+engine. The status watch refreshes detection across projects and shares a
+container listing only for the same engine. Collapse listing failures in
+`push_status_problem` before rendering the project list or Boxes.
+
+The menu installer probes the login shell separately from the child PATH.
+Only the standard Applications bundle may request administrator approval for
+the fixed system link. Check the command visible in a fresh shell afterwards.
+
+`Project::counts` includes future work for deletion warnings. Display
+`active_counts()` in the rail and queue. Publishing expires due dates and
+rebuilds the board, so a scheduled card stays visible and starts counting
+without a task edit.
+
 ## Changelog
+- 2026-12-15 — clarified scheduled counts, runtime refresh and CLI link installation.
 - 2026-12-15 — documented event-driven updates, startup timing, service readiness, recovery and local diagnostics.
 - 2026-12-15 — prepare the restored project's Super Agent once in the background.
 - 2026-12-15 — Focused projects can start an approved rebuild from fresh

@@ -2224,3 +2224,14 @@ func TestHoldingChildDetachesOutputWithoutStoppingProcess(t *testing.T) {
 		t.Fatal("holding process survived its final Stop")
 	}
 }
+
+func TestACPChildrenStayOnSelectedEngine(t *testing.T) {
+	t.Setenv("COOP_RUNTIME", "docker")
+	a := &app{rt: runtime.Runtime{Name: "/usr/local/bin/container"}, rtSet: true}
+	for _, role := range []forkspace.ExecutionRole{forkspace.ExecutionRoleActive, forkspace.ExecutionRoleWarm, forkspace.ExecutionRoleProbe} {
+		env := a.acpChildEnv("session", role, "channel")
+		if !slices.Contains(env, "COOP_RUNTIME="+a.rt.Name) || slices.Contains(env, "COOP_RUNTIME=docker") {
+			t.Fatalf("%s child did not keep Apple Container", role)
+		}
+	}
+}

@@ -3189,6 +3189,26 @@ impl Shell {
         Some(console)
     }
 
+    pub fn show_startup_log(&mut self, agent: &Arc<crate::acp::Thread>, project: &str, cx: &mut Context<Self>) {
+        if let Some(tab) = self.consoles.iter().find(|c| Arc::ptr_eq(&c.text, &agent.startup_output)).cloned() {
+            return self.show_console(tab, cx);
+        }
+        let tab = Arc::new(Console {
+            label: format!("Startup · {project}"),
+            title: format!("Super Agent · {project}"),
+            text: agent.startup_output.clone(),
+            follows: true,
+            asks_nothing: Default::default(),
+            demo_start: None,
+            keys: std::sync::Mutex::new(None),
+            pid: 0,
+            dir: agent.spec.dir.clone(),
+            stops: None,
+        });
+        self.consoles.push(tab.clone());
+        self.show_console(tab, cx);
+    }
+
     /// Opens a terminal tab that shows what a Sign or a Push prints, as it runs. Closing the tab
     /// loses the output and stops nothing.
     fn op_console(&mut self, op: &Arc<Op>, dir: &str, cx: &mut Context<Self>) {
@@ -6455,7 +6475,7 @@ impl Shell {
         let p = w.project(project);
         // What is at work: the loop and each fork's loop, with its task, step, model and progress.
         let looping = w.runs.iter().find(|r| r.project == project && r.kind == RunKind::Loop);
-        let [todo, doing, blocked, _] = p.map(|p| p.counts).unwrap_or_default();
+        let [todo, doing, blocked, _] = p.map(Project::active_counts).unwrap_or_default();
         let at_work: Vec<&Run> =
             w.runs.iter().filter(|r| r.project == project && matches!(r.kind, RunKind::Loop | RunKind::Fork)).collect();
         if !at_work.is_empty() {
@@ -10821,7 +10841,6 @@ impl Shell {
         self.open_folders(folders, cx);
     }
 
-    /// Takes a project off the list. Its folder is not touched, and adding it brings it back.
     /// The names of the git worktrees of a project that are on the list.
     fn worktrees_of(&self, project: &str) -> Vec<String> {
         let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
@@ -10867,23 +10886,6 @@ impl Shell {
     /// runs only on the second press, after the window has said what goes.
     pub fn remove_worktree(&mut self, project: &str, force: bool, cx: &mut Context<Self>) {
         self.confirm_discard = false;
-        let gone = project.to_string();
-        let leave = move |this: &mut Self, cx: &mut Context<Self>| {
-            if matches!(&this.landing, Some(Landing::Branch { project }) if *project == gone) {
-                this.landing = None;
-            }
-            if this.scope.project.as_deref() == Some(gone.as_str()) {
-                this.scope = Scope::default();
-            }
-            this.scope.also.retain(|a| *a != gone);
-            cx.notify();
-        };
-        let done = format!("Removed worktree {project}.");
-        if self.mode == Mode::Demo {
-            self.demo.update(|w| w.projects.retain(|p| p.name != project));
-            leave(self, cx);
-            return self.say(done, cx);
-        }
         let (path, main) = {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
             match world.project(project) {
@@ -10891,21 +10893,21 @@ impl Shell {
                 _ => return,
             }
         };
+        let parent = self.worktree_parent(project);
+        let gone = project.to_string();
+        let leave = move |this: &mut Self, cx: &mut Context<Self>| this.leave_project(&gone, parent, cx);
+        let done = format!("Removed worktree {project}.");
+        if self.mode == Mode::Demo {
+            self.demo.update(|w| w.projects.retain(|p| p.name != project));
+            leave(self, cx);
+            return self.say(done, cx);
+        }
         let mut argv: Vec<String> = vec!["git".into(), "worktree".into(), "remove".into()];
         if force {
             argv.push("--force".into());
         }
-        argv.push(path.clone());
-        self.run_then(
-            main,
-            argv,
-            done,
-            move |this, cx| {
-                let _ = &path;
-                leave(this, cx)
-            },
-            cx,
-        );
+        argv.push(path);
+        self.run_then(main, argv, done, leave, cx);
     }
 
     /// A project row was dropped on another: it moves to just before that one, or to the
@@ -10928,16 +10930,33 @@ impl Shell {
         cx.notify();
     }
 
+    fn worktree_parent(&self, name: &str) -> Option<String> {
+        let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+        let main = &world.project(name)?.worktree_of;
+        world.projects.iter().find(|p| !main.is_empty() && p.path == *main).map(|p| p.name.clone())
+    }
+
+    // Capture the parent before removal, but respect a selection made while Git was running.
+    fn leave_project(&mut self, name: &str, parent: Option<String>, cx: &mut Context<Self>) {
+        if self.landing.as_ref().is_some_and(|l| l.project() == name) {
+            self.landing = None;
+        }
+        if self.scope.project.as_deref() == Some(name) {
+            self.set_scope(parent, None, cx);
+        }
+        self.scope.also.retain(|p| p != name);
+        cx.notify();
+    }
+
+    /// Takes a project off the list. Its folder is not touched, and adding it brings it back.
     pub fn remove_project(&mut self, name: &str, cx: &mut Context<Self>) {
         if self.mode == Mode::Demo {
             return self.say("Simulated: the list of projects stays as it is", cx);
         }
         let Some(path) = self.project_path(name) else { return };
+        let parent = self.worktree_parent(name);
         live::hide_project(&path);
-        if self.scope.project.as_deref() == Some(name) {
-            self.scope = Scope::default();
-            live::open_project(None);
-        }
+        self.leave_project(name, parent, cx);
         self.live.poke.store(true, Ordering::Relaxed);
         self.say(format!("Removed {name} from the list"), cx);
     }
@@ -12331,7 +12350,7 @@ impl Shell {
         let queue = w.projects.iter().filter(|p| self.scope.has_project(&p.name)).fold([0u32; 3], |mut c, p| {
             c[0] += p.counts[TaskState::InProgress.index()];
             c[1] += p.counts[TaskState::Blocked.index()];
-            c[2] += p.counts[TaskState::Todo.index()];
+            c[2] += p.active_counts()[TaskState::Todo.index()];
             c
         });
         let open: u32 = queue.iter().sum();
@@ -12477,7 +12496,7 @@ impl Shell {
             let on = self.scope.project.as_deref() == Some(p.name.as_str()) && self.scope.run.is_none();
             let running = w.runs_for(&p.name);
             let needs = w.needs_for(&p.name);
-            let open = p.counts[0] + p.counts[1];
+            let open = p.active_counts()[0] + p.counts[1];
             let (name, gone) = (p.name.clone(), p.name.clone());
             tree.push(
                 interactive(row(on).id(("project", i)))
@@ -12851,15 +12870,6 @@ impl Shell {
                             .text_color(theme::text())
                             .child(if self.showing_activity() { "Blocked activity" } else { self.page.title() }),
                     )
-                    .when(self.page == Page::Review && self.checkout.is_none() && self.mode == Mode::Live, |d| {
-                        d.when_some(self.scope.project.clone(), |d, project| {
-                            d.child(
-                                button("local-changes", "Local changes", false)
-                                    .ml(px(12.))
-                                    .on_click(cx.listener(move |this, _, _, cx| this.open_checkout(&project, cx))),
-                            )
-                        })
-                    })
                     .when(self.mode == Mode::Demo, |d| {
                         d.child(div().ml(px(8.)).text_size(px(12.)).text_color(theme::amber()).child("Simulated"))
                     }),

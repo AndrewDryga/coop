@@ -21,7 +21,7 @@ func detectApple(ctx context.Context, name string) Runtime {
 	data, err := contextCommand(probe, name, "system", "status", "--format", "json").Output()
 	// A stopped service returns valid JSON and exits with status 1.
 	var state struct{ Status string }
-	r.appleStopped = json.Unmarshal(data, &state) == nil && state.Status != "" && state.Status != "running"
+	r.appleStopped = err != nil || json.Unmarshal(data, &state) != nil || state.Status != "running"
 	r.appleReady = err == nil && appleSupported(data)
 	return r
 }

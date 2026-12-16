@@ -403,15 +403,32 @@ fn plain_notes(notes: &[(&'static str, String)]) -> (bool, Vec<String>) {
     (down, notes.iter().filter(|(source, _)| *source != "docker").map(|n| n.1.clone()).collect())
 }
 
+/// A single engine listing serves every project. Never repeat a raw command or
+/// a socket error under each project name, including while the runtime starts.
+pub fn push_status_problem(notes: &mut Vec<String>, project: &str, problem: &str, runtime_down: bool) {
+    if let Some(why) = problem.strip_prefix("containers:") {
+        if runtime_down {
+            return;
+        }
+        let message = if why.contains("permission denied") {
+            "Coop can’t access the container runtime. Check its permissions."
+        } else if why.contains("deadline exceeded") {
+            "The container runtime is slow to respond. Retrying…"
+        } else {
+            "Container status is temporarily unavailable. Retrying…"
+        };
+        if !notes.iter().any(|line| line == message) {
+            notes.push(message.into());
+        }
+    } else {
+        notes.push(plain_problem(project, problem));
+    }
+}
+
 /// One of coop's status problems as a sentence. coop names the part it could not read and
 /// gives the error as it got it, such as `containers: context deadline exceeded`.
 pub fn plain_problem(project: &str, problem: &str) -> String {
     match problem.split_once(": ") {
-        // The runtime answers slowly for a moment after the Mac wakes. The next read clears it.
-        Some(("containers", why)) if why.contains("deadline exceeded") => {
-            format!("{project} · The container runtime took too long to list this project's containers. Coop asks again by itself.")
-        }
-        Some(("containers", why)) => format!("{project} · Coop could not list this project's containers: {why}"),
         // A box names its task, and the queue did not hold that task exactly once. coop reads twice
         // before it says so, so this is not a task caught mid-move. The ID is kept for a diagnosis.
         Some((execution, why)) if execution.starts_with("execution ") => {
@@ -535,6 +552,9 @@ fn build_projects(parts: &mut Parts, w: &mut World, now: SystemTime) -> Built {
         .iter()
         .map(|p| {
             let mut project = p.project.clone();
+            // The queue badges count work available now. Keep future cards on the
+            // board and the source totals intact for the publish at their due time.
+            project.scheduled = project.tasks.iter().filter(|t| t.more.not_before.is_some()).count() as u32;
             // A fork's tasks are the project tasks that name it.
             for fork in &mut project.forks {
                 fork.tasks = project
@@ -845,9 +865,9 @@ fn publish(parts: &mut Parts, w: &mut World) {
     w.fresh = parts.fresh && parts.fixed_paths.is_empty();
     w.listed = parts.listed;
     for p in &parts.projects {
-        // coop's own container listing fails for the same reason, with Docker's words.
-        let said = p.project.status_problems.iter().filter(|problem| !(w.runtime_down && problem.starts_with("containers:")));
-        w.notes.extend(said.map(|problem| plain_problem(&p.project.name, problem)));
+        for problem in &p.project.status_problems {
+            push_status_problem(&mut w.notes, &p.project.name, problem, w.runtime_down);
+        }
         if p.history_stale {
             w.notes.push(format!("{} · Git history unavailable. Showing the last successful read.", p.project.name));
         }
@@ -5578,11 +5598,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_slow_container_listing_is_said_in_a_sentence() {
-        let slow = plain_problem("coop", "containers: context deadline exceeded");
-        assert_eq!(slow, "coop · The container runtime took too long to list this project's containers. Coop asks again by itself.");
-        let other = plain_problem("coop", "containers: permission denied");
-        assert_eq!(other, "coop · Coop could not list this project's containers: permission denied");
+    fn a_shared_listing_failure_is_one_short_message() {
+        let mut notes = Vec::new();
+        for n in 0..27 {
+            push_status_problem(
+                &mut notes,
+                &format!("p{n}"),
+                "containers: run: docker ps --format {{.ID}}: dial unix /private/docker.sock",
+                false,
+            );
+        }
+        assert_eq!(notes, ["Container status is temporarily unavailable. Retrying…"]);
+        push_status_problem(&mut notes, "ignored", "containers: deadline exceeded", true);
+        push_status_problem(&mut notes, "coop", "tasks: unreadable", true);
+        assert_eq!(notes.len(), 2);
+        assert_eq!(notes[1], "coop · tasks: unreadable");
+        push_status_problem(&mut notes, "coop", "containers: permission denied", false);
+        assert!(notes.last().unwrap().contains("permissions"));
+    }
+
+    #[test]
+    fn other_problems_keep_the_project_and_recovery_details() {
         assert_eq!(plain_problem("coop", "tasks: unreadable"), "coop · tasks: unreadable");
         let gone = plain_problem("soak", "execution exec_1: no task in the queue matches 2026-12-13-heartbeat-3");
         let said = "soak · A box is working on task 2026-12-13-heartbeat-3, and the queue does not hold that task.";
@@ -6658,6 +6694,7 @@ mod tests {
             .map(|p| ProjectPart {
                 project: Project {
                     name: format!("p{p}"),
+                    counts: [300, 0, 0, 0],
                     tasks: (0..300).map(task).collect::<Vec<_>>().into(),
                     forks: (0..10).map(|f| Fork { name: format!("fork-{f}"), ..Default::default() }).collect(),
                     ..Default::default()
@@ -6682,6 +6719,9 @@ mod tests {
         // The task whose time came waits no more, in the parts too, so its list is not copied again.
         assert!(parts.projects[0].project.tasks[0].more.not_before.is_none() && w.projects[0].tasks[0].waits.is_none());
         assert_eq!(parts.built.as_ref().and_then(|b| b.until), Some(now + Duration::from_secs(3600)));
+        assert_eq!(w.projects[0].active_counts()[0], 1);
+        assert_eq!(w.projects[0].counts[0], 300);
+        assert_eq!(parts.projects[0].project.counts[0], 300);
         let list = parts.projects[0].project.tasks.as_ptr();
         // A network sample changes no project: nothing is built again.
         w.shipped.clear();
@@ -6704,6 +6744,8 @@ mod tests {
         parts.built.as_mut().unwrap().until = Some(now);
         publish(&mut parts, &mut w);
         assert_eq!(w.shipped.len(), 7999);
+        build_projects(&mut parts, &mut w, now + Duration::from_secs(3601));
+        assert_eq!(w.projects[0].active_counts()[0], 300);
     }
 
     #[test]

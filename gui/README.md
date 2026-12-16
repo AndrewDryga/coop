@@ -196,7 +196,9 @@ release workflow uploads it to the release beside the image.
 1 when one is missing. The packaging script runs it on every build.
 
 **Install Command-Line Tool** in the app menu links `coop` to the app's own coop, in
-`/usr/local/bin` or else `~/.local/bin`, and says when that folder is not on your shell's PATH.
+a folder your login shell already searches. On a standard Mac, move co-op.app to Applications
+first. macOS may ask for permission to create or remove `/usr/local/bin/coop`. If your shell
+already searches `~/.local/bin`, Coop can use it without administrator access.
 It never replaces a `coop` installed another way, and it refuses while the app runs from its disk
 image, where the link would break on eject. **Remove Command-Line Tool** removes only that
 link.

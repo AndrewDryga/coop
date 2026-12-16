@@ -903,6 +903,8 @@ pub struct Project {
     /// Todo, in progress, blocked, done. Kept apart from `tasks` because the
     /// demo and partial snapshots can contain fewer cards than the queue total.
     pub counts: [u32; 4],
+    /// Todo cards waiting for a future date. They still belong to the checkout.
+    pub scheduled: u32,
     /// Relative queue paths, including empty queues. False for unreadable roots.
     pub queues: Vec<(String, bool)>,
     pub task_warning: Option<String>,
@@ -3807,11 +3809,19 @@ impl Project {
             .cloned()
     }
 
+    pub fn active_counts(&self) -> [u32; 4] {
+        let mut counts = self.counts;
+        counts[0] = counts[0].saturating_sub(self.scheduled);
+        counts
+    }
+
     /// Open queues are complete. The archive may contain only its newest tasks.
     pub fn recount(&mut self) {
         let mut counts = [0; 4];
+        self.scheduled = 0;
         for task in self.tasks.iter() {
             counts[task.state.index()] += 1;
+            self.scheduled += u32::from(task.more.not_before.is_some());
         }
         counts[3] = counts[3].max(self.counts[3]);
         self.counts = counts;

@@ -59,6 +59,7 @@ type app struct {
 	started             time.Time // when this command started, for the Starting line's setup time
 	cfg                 *config.Config
 	rt                  runtime.Runtime
+	statusProbe         statusRuntimeProbe
 	rtSet               bool                                         // whether rt has been detected yet (ensureRuntime is lazy — see below)
 	argv                []string                                     // the invocation, so a remedy can name the command to repeat
 	loginProvider       string                                       // presentation context for the shared sign-in flow, including provider-first aliases

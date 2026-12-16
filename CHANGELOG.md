@@ -4,6 +4,9 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Tasks keeps scheduled cards visible and counts them when they become due. Removing a selected worktree returns to its parent project. Review now puts Uncommitted changes with the checkout actions.
+- Super Agent shows inline startup controls and a link to available logs. During runtime startup, the desktop groups repeated container errors and can use Apple Container if Docker stalls.
+- Install Command-Line Tool uses a directory the login shell already searches. macOS may ask for permission to create the link in `/usr/local/bin`.
 - Filtered boxes retry a missing image check once so a brief Docker lookup failure no longer prompts you to expose long filenames on case-insensitive disks.
 - Session review skips commits already on the updated default branch so a rebased task can publish without conflicts in unrelated files.
 

@@ -106,18 +106,35 @@ func DetectContext(ctx context.Context, override string) (Runtime, error) {
 				return Runtime{}, fmt.Errorf("COOP_RUNTIME=%q isn't a usable container runtime (it didn't answer --version) — set docker or container", override)
 			}
 		}
-		return detectApple(ctx, override), nil
+		rt := detectApple(ctx, override)
+		return rt, ctx.Err()
 	}
 	_, dockerErr := exec.LookPath("docker")
 	_, appleErr := exec.LookPath("container")
-	switch {
-	case dockerErr == nil && (appleErr != nil || (Runtime{Name: "docker"}).EnsureDaemonContext(ctx) == nil):
-		return Runtime{Name: "docker"}, nil
-	case appleErr == nil:
+	if dockerErr == nil {
+		docker := Runtime{Name: "docker"}
+		if appleErr != nil {
+			return docker, nil
+		}
+		// A Docker daemon that is still starting must leave time for the
+		// installed Apple runtime, even on a short desktop status read.
+		budget := 2 * time.Second
+		if until, ok := ctx.Deadline(); ok {
+			budget = min(budget, time.Until(until)/2)
+		}
+		probe, cancel := context.WithTimeout(ctx, budget)
+		err := docker.EnsureDaemonContext(probe)
+		cancel()
+		if err == nil {
+			return docker, nil
+		}
+	}
+	if appleErr == nil {
 		if err := ctx.Err(); err != nil {
 			return Runtime{}, err
 		}
-		return detectApple(ctx, "container"), nil
+		rt := detectApple(ctx, "container")
+		return rt, ctx.Err()
 	}
 	if err := ctx.Err(); err != nil {
 		return Runtime{}, err

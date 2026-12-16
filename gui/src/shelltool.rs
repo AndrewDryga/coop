@@ -45,6 +45,78 @@ fn exists(entry: &Path) -> bool {
     std::fs::symlink_metadata(entry).is_ok()
 }
 
+const SYSTEM_LINK: &str = "/usr/local/bin/coop";
+const SYSTEM_TARGET: &str = "/Applications/co-op.app/Contents/MacOS/coop";
+
+// The standard Mac login PATH includes /usr/local/bin, usually owned by root.
+// Only fixed paths go to the authorization prompt. Never replace an existing file.
+fn system_link(install: bool) -> std::io::Result<()> {
+    let command = if install {
+        "set -e; test ! -L /usr/local; test ! -L /usr/local/bin; /bin/mkdir -p /usr/local/bin; \
+         test -x /Applications/co-op.app/Contents/MacOS/coop; test ! -e /usr/local/bin/coop; \
+         /bin/ln -s /Applications/co-op.app/Contents/MacOS/coop /usr/local/bin/coop"
+    } else {
+        "set -e; test ! -L /usr/local; test ! -L /usr/local/bin; \
+         test \"$(/usr/bin/readlink /usr/local/bin/coop)\" = /Applications/co-op.app/Contents/MacOS/coop; /bin/unlink /usr/local/bin/coop"
+    };
+    let out = std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", "on run argv", "-e", "do shell script (item 1 of argv) with administrator privileges", "-e", "end run", command])
+        .output()?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let cancelled = String::from_utf8_lossy(&out.stderr).contains("-128");
+    Err(std::io::Error::other(if cancelled { "Cancelled." } else { "macOS could not change the link in /usr/local/bin." }))
+}
+
+fn shell_command(path: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    std::env::split_paths(path)
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join("coop"))
+        .find(|p| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+}
+
+pub fn install_for_shell(own: &Path, home: &str) -> Installed {
+    install_with_probe(own, home, shell_path)
+}
+
+fn install_with_probe(own: &Path, home: &str, mut probe: impl FnMut() -> Option<String>) -> Installed {
+    let Some(path) = probe() else {
+        return Installed::Failed { at: "coop".into(), why: "Could not read your login shell's PATH.".into() };
+    };
+    let mut dirs = folders(home);
+    dirs.retain(|d| std::env::split_paths(&path).any(|p| p == *d));
+    if let Some(at) = shell_command(&path) {
+        if std::fs::read_link(&at).as_deref().ok() == Some(own) {
+            return Installed::Linked { at, on_path: true };
+        }
+        if !ours(&at) || !dirs.iter().any(|d| d.join("coop") == at) {
+            return Installed::Foreign { at };
+        }
+    }
+    if dirs.is_empty() {
+        return Installed::Failed { at: "coop".into(), why: "Your shell searches neither /usr/local/bin nor ~/.local/bin.".into() };
+    }
+    let result = install(own, &dirs, &path);
+    let at = match result {
+        Installed::Linked { at, .. } => at,
+        Installed::Failed { .. } if dirs.iter().any(|dir| dir.join("coop") == Path::new(SYSTEM_LINK)) => {
+            let at = PathBuf::from(SYSTEM_LINK);
+            if own != Path::new(SYSTEM_TARGET) {
+                return Installed::Failed { at, why: "Move co-op.app to Applications and open it there first.".into() };
+            }
+            if let Err(err) = system_link(true) {
+                return Installed::Failed { at, why: err.to_string() };
+            }
+            at
+        }
+        other => return other,
+    };
+    let on_path = probe().as_deref().and_then(shell_command).is_some_and(|cmd| std::fs::read_link(cmd).as_deref().ok() == Some(own));
+    Installed::Linked { at, on_path }
+}
+
 /// Links `coop` in the first folder that can take it to `own`, the app's coop. `path` is the
 /// shell's PATH, to say whether the shell finds the link.
 pub fn install(own: &Path, folders: &[PathBuf], path: &str) -> Installed {
@@ -59,6 +131,12 @@ pub fn install(own: &Path, folders: &[PathBuf], path: &str) -> Installed {
         let at = dir.join("coop");
         let made = (|| {
             std::fs::create_dir_all(dir)?;
+            if std::fs::read_link(&at).as_deref().ok() == Some(own) {
+                return Ok(());
+            }
+            if !ours(&at) {
+                return std::os::unix::fs::symlink(own, &at);
+            }
             // A new link under another name, renamed over the old one: the name never points
             // nowhere, and a failure leaves the old link.
             let fresh = dir.join(format!(".coop-link-{}", std::process::id()));
@@ -94,7 +172,14 @@ pub fn remove(folders: &[PathBuf]) -> Removed {
             }
             continue;
         }
-        match std::fs::remove_file(&at) {
+        let result = std::fs::remove_file(&at).or_else(|err| {
+            if at == Path::new(SYSTEM_LINK) && std::fs::read_link(&at).as_deref().ok() == Some(Path::new(SYSTEM_TARGET)) {
+                system_link(false)
+            } else {
+                Err(err)
+            }
+        });
+        match result {
             Ok(()) => out = Removed::Unlinked { at },
             Err(err) => return Removed::Failed { at, why: err.to_string() },
         }
@@ -104,16 +189,16 @@ pub fn remove(folders: &[PathBuf]) -> Removed {
 
 /// The PATH a new terminal has, asked of the person's login shell. The app's own PATH is the
 /// bare one macOS gives a program opened from the Dock.
-pub fn shell_path() -> String {
+fn shell_path() -> Option<String> {
     let shell = std::env::var("SHELL").ok().filter(|s| Path::new(s).is_file()).unwrap_or_else(|| "/bin/zsh".into());
     // An interactive login shell reads the same files a new terminal window does, and may
     // print a greeting, so the answer is the line after a marker. fish keeps PATH as a list.
     let script = if shell.ends_with("/fish") { "echo; echo coop-path:(string join : $PATH)" } else { "printf '\\ncoop-path:%s\\n' \"$PATH\"" };
     let out = std::process::Command::new(shell).args(["-l", "-i", "-c", script]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output();
     out.ok()
+        .filter(|o| o.status.success())
         .and_then(|o| String::from_utf8_lossy(&o.stdout).lines().rev().find_map(|l| l.strip_prefix("coop-path:").map(str::to_string)))
         .filter(|p| !p.is_empty())
-        .unwrap_or_else(|| "/usr/local/bin:/usr/bin:/bin".into())
 }
 
 #[cfg(test)]
@@ -156,6 +241,37 @@ mod tests {
         assert!(!exists(&at));
         assert_eq!(remove(&folders), Removed::Absent);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn install_uses_the_login_path_and_verifies_the_command_a_new_shell_sees() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch("path");
+        let own = app(&root, "co-op.app");
+        std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let home = root.to_str().unwrap();
+        let bin = root.join(".local/bin");
+        let at = bin.join("coop");
+        let other = root.join("other");
+        let path = format!("{}:{}", other.display(), bin.display());
+        assert!(matches!(install_with_probe(&own, home, || None), Installed::Failed { .. }));
+        assert!(matches!(install_with_probe(&own, home, || Some(other.display().to_string())), Installed::Failed { .. }));
+        assert!(!exists(&at));
+        std::fs::create_dir_all(&other).unwrap();
+        let foreign = other.join("coop");
+        std::fs::copy(&own, &foreign).unwrap();
+        assert_eq!(install_with_probe(&own, home, || Some(path.clone())), Installed::Foreign { at: foreign.clone() });
+        assert!(!exists(&at));
+        std::fs::remove_file(&foreign).unwrap();
+        std::os::unix::fs::symlink(&own, &foreign).unwrap();
+        assert_eq!(install_with_probe(&own, home, || Some(path.clone())), Installed::Linked { at: foreign.clone(), on_path: true });
+        assert!(!exists(&at));
+        std::fs::remove_file(&foreign).unwrap();
+        let mut probes = [path.clone(), other.display().to_string()].into_iter();
+        assert_eq!(install_with_probe(&own, home, || probes.next()), Installed::Linked { at: at.clone(), on_path: false });
+        assert_eq!(install_with_probe(&own, home, || Some(path.clone())), Installed::Linked { at: at.clone(), on_path: true });
+        assert_eq!(std::fs::read_link(at).unwrap(), own);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

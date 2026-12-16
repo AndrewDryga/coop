@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1264,5 +1265,27 @@ func TestFilteredDockerErrorsNameTheDockerSelection(t *testing.T) {
 	want := `Docker operation failed; outcome unknown (DOCKER_CONTEXT="nope" is set: it may name a Docker that is not running or does not exist)`
 	if got := (dockerFailure{}).Error(); got != want {
 		t.Errorf("failure with a context set = %q, want %q", got, want)
+	}
+}
+
+func TestDetectLeavesTimeForAppleWhileDockerStarts(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	for name, script := range map[string]string{
+		"docker":    "exec /bin/sleep 10",
+		"container": `echo '{"status":"running","client":{"version":"1.7.1"},"server":{"version":"1.7.1"},"host":{"architecture":"arm64"}}'`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	got, err := DetectContext(ctx, "")
+	if err != nil || !got.IsApple() || ctx.Err() != nil || (goruntime.GOOS == "darwin" && !got.SupportsFilteredNetwork()) {
+		t.Fatalf("detection: %v, %v, deadline %v", got, err, ctx.Err())
+	}
+	if rt, err := Detect("docker"); err != nil || !rt.IsDocker() {
+		t.Fatalf("override: %v, %v", rt, err)
 	}
 }

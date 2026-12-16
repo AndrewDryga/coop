@@ -335,7 +335,11 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 			if w != read.watch {
 				continue // it left the list while it was read
 			}
-			w.reading, w.busy, w.gitDir = false, len(read.doc.Runs) > 0, read.gitDir
+			w.reading, w.gitDir = false, read.gitDir
+			// Don't retain a failed listing for the five-minute quiet interval.
+			w.busy = len(read.doc.Runs) > 0 || slices.ContainsFunc(read.doc.Problems, func(s string) bool {
+				return strings.HasPrefix(s, "containers:")
+			})
 			w.stamp, w.readAt = read.stamp, read.readAt
 			// The time it was made changes every time, so it is left out of the comparison.
 			made := read.doc.GeneratedAt
@@ -511,8 +515,10 @@ func (a *app) statusDocument(repo string) statusJSON {
 	problem := func(part string, err error) {
 		doc.Problems = append(doc.Problems, part+": "+err.Error())
 	}
-	// Found before any part starts: the forks' control plane reads a.rt.
+	// Freeze the selection for this document. Other projects may refresh
+	// the watch while its fork and build readers are still running.
 	rt, rtErr := a.statusRuntime()
+	a = &app{cfg: a.cfg, argv: a.argv, rt: rt, rtSet: rtErr == nil}
 	// Resource use is read only while a box of the project runs, which its execution records say
 	// before the task read does.
 	executions, _ := forkspace.Executions(repo)

@@ -2256,7 +2256,7 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
         if counted(a) {
             for (i, l) in t.more.labels.iter().enumerate() {
                 if !t.more.labels[..i].contains(l) {
-                    *used.entry(l.as_str()).or_default() += 1;
+                    *used.entry(l.as_str()).or_default() += usize::from(t.more.not_before.is_none());
                 }
             }
         }
@@ -2765,6 +2765,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
 
     // The columns: a state each, or with another grouping a project or a label each.
     let mut columns: Vec<Column> = Vec::new();
+    let active_count = |tasks: &[At]| tasks.iter().filter(|a| a.of(&projects).1.more.not_before.is_none()).count();
     match shell.task_group {
         TaskGroup::State => {
             // A picked release shows only the columns that hold its tasks.
@@ -2784,8 +2785,9 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                 if release.is_some() && tasks.is_empty() {
                     continue;
                 }
-                let total = projects.iter().map(|p| p.counts[state.index()] as usize).sum::<usize>();
-                let count = if filtering { tasks.len() } else { total.max(tasks.len()) };
+                let total = projects.iter().map(|p| p.active_counts()[state.index()] as usize).sum::<usize>();
+                let active = active_count(tasks);
+                let count = if filtering { active } else { total.max(active) };
                 columns.push(Column {
                     key: format!("s{}", state.index()),
                     title: state.label().into(),
@@ -2808,7 +2810,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     key: format!("p{i}"),
                     title: p.name.clone(),
                     color: theme::amber(),
-                    count: tasks.len(),
+                    count: active_count(tasks),
                     tasks,
                     empty: "No open task",
                     form: false,
@@ -2823,7 +2825,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         key: format!("l{i}"),
                         title: l.clone(),
                         color: theme::cyan(),
-                        count: tasks.len(),
+                        count: active_count(tasks),
                         tasks,
                         empty: "",
                         form: false,
@@ -2835,7 +2837,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                 key: "l-none".into(),
                 title: "No label".into(),
                 color: theme::muted(),
-                count: bare.len(),
+                count: active_count(bare),
                 tasks: bare,
                 empty: "Every open task has a label",
                 form: false,
@@ -2923,7 +2925,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     .child(num(fmt_count(col.count as u64)).text_color(theme::muted()))
                     // The Todo column starts and stops the loop that works it.
                     .when(col.key == format!("s{}", TaskState::Todo.index()), |d| {
-                        let mut names: Vec<&str> = col.tasks.iter().map(|a| a.of(&projects).0.name.as_str()).collect();
+                        let mut names: Vec<&str> = col.tasks.iter().map(|a| a.of(&projects)).filter(|(_, t)| t.more.not_before.is_none()).map(|(p, _)| p.name.as_str()).collect();
                         names.sort();
                         names.dedup();
                         let small = |id: &'static str, glyph: &'static str, color: gpui::Hsla| action(id).size(px(24.)).flex().flex_none().items_center().justify_center().rounded(px(6.)).hover(|s| s.bg(theme::white(0.08))).child(icon(glyph, 13., color));
@@ -2932,7 +2934,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             _ => projects.first().filter(|_| projects.len() == 1).map(|p| p.name.clone()),
                         };
                         let Some(project) = one else {
-                            return d.when(!col.tasks.is_empty(), |d| d.child(div().flex_1()).child(icon_button_if("queue-choose","play","Runs a project's queue: one loop takes its todo tasks one by one. Pick one project in the sidebar first.",false).size(px(24.))));
+                            return d.when(!names.is_empty(), |d| d.child(div().flex_1()).child(icon_button_if("queue-choose","play","Runs a project's queue: one loop takes its todo tasks one by one. Pick one project in the sidebar first.",false).size(px(24.))));
                         };
                         let foreground = w.runs.iter().any(|r| r.project == project && r.kind == RunKind::Loop);
                         let detached = if shell.mode == Mode::Demo { Some(foreground) } else { w.project(&project).and_then(|p| p.background_loop) };
@@ -2942,7 +2944,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         } else if foreground || detached.is_none() {
                             let why = if foreground { "The loop is running in a terminal. Stop it there." } else { "Waiting for the loop status." };
                             d.child(div().flex_1()).child(icon_button_if("queue-busy","pause",why,false))
-                        } else if col.tasks.is_empty() {
+                        } else if names.is_empty() {
                             d
                         } else {
                             d.child(div().flex_1()).child(small("queue-run", "play", theme::body()).tooltip(tip(format!("Run {project}'s queue: one loop takes its todo tasks one by one, with the agent picked in a task's run controls."))).on_click(cx.listener(move |this, _, _, cx| this.run_queue(&name, cx))))
@@ -6266,6 +6268,30 @@ fn talk_rows(
     talk
 }
 
+fn startup_link(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
+    action(id)
+        .relative()
+        .flex_none()
+        .text_size(px(12.))
+        .line_height(px(17.))
+        .text_color(theme::body())
+        .hover(|s| s.text_color(theme::text()))
+        .child(label)
+        .child(
+            gpui::canvas(
+                |_, _, _| (),
+                |bounds, _, window, _| {
+                    for x in (0..f32::from(bounds.size.width) as usize).step_by(3) {
+                        let point = gpui::point(bounds.left() + px(x as f32), bounds.bottom() - px(1.));
+                        window.paint_quad(gpui::fill(gpui::Bounds { origin: point, size: gpui::size(px(1.), px(1.)) }, theme::muted()));
+                    }
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
+}
+
 pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread>, blocked: bool, cx: &mut Context<Shell>) -> Div {
     use crate::acp::{Item, State};
     // Read before the items: a change between the two is then drawn again next frame.
@@ -6684,21 +6710,28 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
     }
     match state {
         State::Preparing | State::Starting => {
-            let slow = thread.spec.project_agent && thread.startup_times().0 >= 20.0;
-            let agent = thread.clone();
-            out.child(doing(if slow { theme::amber() } else { theme::cyan() }, thread.startup_label().into(), false)).when(slow, |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(div().text_size(px(12.)).text_color(theme::muted()).child("Still waiting for this step."))
-                        .child(button("cancel-stalled-start", "Cancel startup", false).on_click(cx.listener(move |_, _, _, cx| {
-                            agent.cancel_startup();
-                            cx.notify();
-                        }))),
-                )
-            })
+            let slow = startup && thread.startup_times().0 >= 20.0;
+            let mut line = doing(if slow { theme::amber() } else { theme::cyan() }, thread.startup_label().into(), false);
+            if slow {
+                let agent = thread.clone();
+                line = line.child(startup_link("cancel-stalled-start", "Cancel").on_click(cx.listener(move |_, _, _, cx| {
+                    agent.cancel_startup();
+                    cx.notify();
+                })));
+            }
+            if startup && let Some(p) = w.projects.iter().find(|p| p.path == thread.spec.dir) {
+                if let Some(tab) = shell.box_console(p) {
+                    line = line.child(startup_link("startup-build-log", "Build log").on_click(cx.listener(move |this, _, _, cx| {
+                        this.show_console(tab.clone(), cx);
+                    })));
+                } else if thread.startup_output.lock().is_ok_and(|log| !log.lines.is_empty()) {
+                    let (agent, project) = (thread.clone(), p.name.clone());
+                    line = line.child(startup_link("startup-logs", "View logs").on_click(cx.listener(move |this, _, _, cx| {
+                        this.show_startup_log(&agent, &project, cx);
+                    })));
+                }
+            }
+            out.child(line)
         }
         State::Working if thread.switching() => out.child(doing(theme::cyan(), "Switching agent settings".into(), false)),
         State::Working => match items.last() {
@@ -7130,6 +7163,20 @@ mod board_tests {
         // A few labels keep their order and need no "+N labels".
         assert_eq!(label_row(&labels[..4], &counts[..4], |_| false, 900.), vec![0, 1, 2, 3]);
         assert_eq!(label_row(&labels, &counts, |_| false, f32::INFINITY).len(), 100);
+    }
+
+    #[test]
+    fn future_work_keeps_its_card_and_label_until_due_without_counting_as_open() {
+        let mut later = task("later", TaskState::Todo, &["later"]);
+        later.more.not_before = Some(std::time::SystemTime::now() + std::time::Duration::from_secs(600));
+        let mut p = Project { tasks: vec![later].into(), ..Default::default() };
+        p.recount();
+        assert_eq!(p.counts[0], 1);
+        assert_eq!(p.active_counts()[0], 0);
+        let made = board(key(&[&p], "", TaskGroup::Label), &[&p]);
+        assert_eq!(made.labels, ["later"]);
+        assert_eq!(made.counts, [0]);
+        assert_eq!(made.columns[0].len(), 1);
     }
 
     #[test]

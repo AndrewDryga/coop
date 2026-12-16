@@ -1810,15 +1810,12 @@ impl Shell {
                 .background_executor()
                 .spawn(async move {
                     let home = std::env::var("HOME").unwrap_or_default();
-                    shelltool::install(&own, &shelltool::folders(&home), &shelltool::shell_path())
+                    shelltool::install_for_shell(&own, &home)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| match done {
                 Installed::Linked { at, on_path: true } => this.say(format!("The coop command is installed at {}. A new terminal window has it.", tilde(&at)), cx),
-                Installed::Linked { at, on_path: false } => {
-                    let dir = at.parent().map(tilde).unwrap_or_default();
-                    this.say(format!("The coop command is installed at {}. Add {dir} to your shell's PATH to use it.", tilde(&at)), cx)
-                }
+                Installed::Linked { at, on_path: false } => this.warn(format!("Linked coop at {}, but a new terminal could not find this app's command.", tilde(&at)), cx),
                 Installed::Foreign { at } => this.warn(format!("Another coop is installed at {}. It was left as it is: remove it first to use this app's coop in a terminal.", tilde(&at)), cx),
                 Installed::Failed { at, why } => this.warn(format!("Could not install the coop command at {}: {why}", tilde(&at)), cx),
             });
@@ -1830,12 +1827,18 @@ impl Shell {
     pub fn remove_command(&mut self, cx: &mut Context<Self>) {
         use crate::shelltool::{self, Removed};
         let home = std::env::var("HOME").unwrap_or_default();
-        match shelltool::remove(&shelltool::folders(&home)) {
-            Removed::Unlinked { at } => self.say(format!("Removed the coop command from {}.", tilde(&at)), cx),
-            Removed::Foreign { at } => self.warn(format!("The coop at {} was not installed by this app, so it was left as it is.", tilde(&at)), cx),
-            Removed::Absent => self.say("This app's coop command is not installed.", cx),
-            Removed::Failed { at, why } => self.warn(format!("Could not remove {}: {why}", tilde(&at)), cx),
-        }
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_executor().spawn(async move { shelltool::remove(&shelltool::folders(&home)) }).await;
+            let _ = this.update(cx, |this, cx| match done {
+                Removed::Unlinked { at } => this.say(format!("Removed the coop command from {}.", tilde(&at)), cx),
+                Removed::Foreign { at } => {
+                    this.warn(format!("The coop at {} was not installed by this app, so it was left as it is.", tilde(&at)), cx)
+                }
+                Removed::Absent => this.say("This app's coop command is not installed.", cx),
+                Removed::Failed { at, why } => this.warn(format!("Could not remove {}: {why}", tilde(&at)), cx),
+            });
+        })
+        .detach();
     }
 }
 

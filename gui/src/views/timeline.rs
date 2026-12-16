@@ -542,7 +542,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         for (name, mut items, more) in [("Queue", queued, 0), ("Blocked", blocked, 0), ("Done", done, more)] {
             items.retain(shown);
             if !items.is_empty() {
-                body.push(Line::Group(name, items.len() + more));
+                let active = items.iter().filter(|i| i.t.more.not_before.is_none()).count();
+                body.push(Line::Group(name, active + more));
                 body.extend(items.into_iter().map(Line::Task));
             }
             if more > 0 {
@@ -552,7 +553,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         if body.is_empty() {
             continue;
         }
-        let open = all.iter().filter(|t| visible.contains(t.id.as_str()) && t.state != TaskState::Done).count();
+        let open =
+            all.iter().filter(|t| visible.contains(t.id.as_str()) && t.state != TaskState::Done && t.more.not_before.is_none()).count();
         let live = all
             .iter()
             .filter(|t| {

@@ -41,23 +41,35 @@ const statusContainerTimeout = 10 * time.Second
 var statusContainerCache struct {
 	sync.Mutex
 	at     time.Time
+	engine string
 	listed []runtime.ListedContainer
 	use    map[string]runtime.ContainerUse
 	err    error
 }
 
-// statusRuntimeMu serializes the runtime's detection: --all-projects reads projects side by side.
+// A watch can outlive a runtime restart. Share a probe (including a failed
+// one) across projects for one refresh, without changing a running command.
+type statusRuntimeProbe struct {
+	at  time.Time
+	rt  runtime.Runtime
+	err error
+}
+
 var statusRuntimeMu sync.Mutex
 
 func (a *app) statusRuntime() (runtime.Runtime, error) {
+	if a.rtSet {
+		return a.rt, nil
+	}
 	statusRuntimeMu.Lock()
 	defer statusRuntimeMu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), statusContainerTimeout)
-	defer cancel()
-	if err := a.ensureRuntimeContext(ctx); err != nil {
-		return runtime.Runtime{}, err
+	if time.Since(a.statusProbe.at) >= 4*time.Second {
+		ctx, cancel := context.WithTimeout(context.Background(), statusContainerTimeout)
+		defer cancel()
+		rt, err := runtime.DetectContext(ctx, a.cfg.RuntimeName)
+		a.statusProbe = statusRuntimeProbe{at: time.Now(), rt: rt, err: err}
 	}
-	return a.rt, nil
+	return a.statusProbe.rt, a.statusProbe.err
 }
 
 // statusContainersRead is one docker ps and one reading of resource use, shared by every reader for
@@ -68,9 +80,9 @@ func statusContainersRead(rt runtime.Runtime, wantUse bool) ([]runtime.ListedCon
 	defer c.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), statusContainerTimeout)
 	defer cancel()
-	if time.Since(c.at) >= statusContainerTTL {
-		c.at, c.use = time.Now(), nil
+	if c.engine != rt.Name || time.Since(c.at) >= statusContainerTTL {
 		c.listed, c.err = rt.RunningContainersLabeled(ctx, box.ContainerLabelKeys, box.ContainerLabelNames...)
+		c.at, c.engine, c.use = time.Now(), rt.Name, nil
 	}
 	// A reader with no run asks for no use. One with a run that comes next adds the use to the
 	// same listing instead of listing again.

@@ -2514,6 +2514,15 @@ fn fork_output(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     div().flex_1().min_h_0().flex().flex_col().child(log)
 }
 
+fn checkout_action(shell: &Shell, project: &str, cx: &mut Context<Shell>) -> Option<Stateful<Div>> {
+    let name = project.to_owned();
+    (shell.mode == Mode::Live).then(|| {
+        button("local-changes", "Uncommitted changes", false)
+            .tooltip(tip(format!("Review changes in {name}’s checkout")))
+            .on_click(cx.listener(move |this, _, _, cx| this.open_checkout(&name, cx)))
+    })
+}
+
 // Let the actions take their own row before they cover a project name or status.
 fn review_heading(glyph: impl IntoElement, title: Div, actions: Div) -> Div {
     div()
@@ -2612,6 +2621,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
             let (project, name) = (project.name.clone(), f.name.clone());
             d.child(button("fork-stop", "Stop", false).tooltip(tip("Stops the fork's loop. Its work and its task are kept.")).on_click(cx.listener(move |this, _, _, cx| this.stop_fork(&project, &name, cx))))
         })
+        .children(checkout_action(shell, &project.name, cx))
         .child(button("fork-open", "Open in editor", false).on_click(cx.listener(move |this, _, _, cx| this.open_fork_in_editor(&project_a, &name_a, cx))))
         // A fork that failed needs fixing before it can land: the agent goes back to work
         // on it, or you open its session and say what to do.
@@ -3100,7 +3110,6 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
         .items_center()
         .gap(px(8.))
         .when(worktree, |d| {
-            let open = project.name.clone();
             d.child(if busy {
                 idle_button("worktree-remove", "Remove", "Another command is running. Wait for it to finish.")
             } else if boxed {
@@ -3111,7 +3120,11 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
                     cx.notify();
                 }))
             })
-            .child(
+        })
+        .children(checkout_action(shell, &project.name, cx))
+        .when(worktree, |d| {
+            let open = project.name.clone();
+            d.child(
                 button("worktree-open", "Open in editor", false)
                     .on_click(cx.listener(move |this, _, _, cx| this.open_folder_in_editor(&open, cx))),
             )
@@ -3476,7 +3489,15 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                             .child(from),
                     )
                 })
-                .child(title)
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(10.))
+                        .items_center()
+                        .child(div().flex_1().min_w_0().child(title))
+                        .children(checkout_action(shell, project, cx)),
+                )
                 .children(message)
                 .child(
                     div()
@@ -3763,7 +3784,11 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         if projects.iter().any(|p| p.history_unread) {
             return blank("Reading the history…", "").into_any_element();
         }
-        return blank("Nothing to land here yet", "").into_any_element();
+        return blank("Nothing to land here yet", "")
+            .flex_col()
+            .gap(px(12.))
+            .children(shell.scope.project.as_deref().and_then(|p| checkout_action(shell, p, cx)))
+            .into_any_element();
     }
 
     let mut list: Vec<AnyElement> = Vec::new();
@@ -4289,7 +4314,10 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
             None => blank("That project has no branch checked out", ""),
         },
         Some(Landing::Commit { project, sha }) => commit_detail(shell, w, project, sha, cx),
-        None => blank("Pick a fork, a branch or a commit", ""),
+        None => blank("Pick a fork, a branch or a commit", "")
+            .flex_col()
+            .gap(px(12.))
+            .children(shell.scope.project.as_deref().and_then(|p| checkout_action(shell, p, cx))),
     };
 
     div()

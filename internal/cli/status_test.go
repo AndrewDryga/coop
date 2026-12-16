@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/tasks"
@@ -283,6 +284,38 @@ func TestStatusContainersAreReadOncePerPass(t *testing.T) {
 	// context is the look for Docker's socket, which this runtime does not name.
 	if got := calls(); got != "ps context stats" {
 		t.Errorf("the pass made the calls %q, want one ps and one reading of use", got)
+	}
+	other := runtime.Runtime{Name: fakeRuntimeScript(t, "", "")}
+	if listed, _, err := statusContainersRead(other, false); err != nil || len(listed) != 0 {
+		t.Fatalf("another engine inherited the listing: %v, %v", listed, err)
+	}
+}
+
+func TestStatusRefreshesRuntimeAfterStartup(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	a := &app{cfg: &config.Config{}}
+	if _, err := a.statusRuntime(); err == nil {
+		t.Fatal("a missing runtime succeeded")
+	}
+	for _, name := range []string{"docker", "container"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := a.statusRuntime(); err == nil {
+		t.Fatal("second project repeated the failed probe")
+	}
+	a.statusProbe.at = time.Time{}
+	if rt, err := a.statusRuntime(); err != nil || !rt.IsDocker() {
+		t.Fatalf("expected Docker, got %v, %v", rt, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	a.statusProbe.at = time.Time{}
+	if rt, err := a.statusRuntime(); err != nil || !rt.IsApple() {
+		t.Fatalf("stale engine: %v, %v", rt, err)
 	}
 }
 

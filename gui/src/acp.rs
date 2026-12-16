@@ -482,6 +482,7 @@ pub struct Thread {
     /// The last lines coop wrote for this session apart from the conversation: why a box could
     /// not be built is said here.
     errs: Mutex<Vec<String>>,
+    pub startup_output: Arc<Mutex<live::ConsoleText>>,
     /// The steps the agent listed for the answer it is working on, each with how far it is:
     /// 0 waiting, 1 on it, 2 done.
     plan: Mutex<Vec<(String, u8)>>,
@@ -752,6 +753,7 @@ impl Thread {
             resumed: AtomicBool::new(false),
             away: AtomicBool::new(false),
             errs: Mutex::new(Vec::new()),
+            startup_output: Default::default(),
             usage: Mutex::new(usage),
             peak: AtomicU64::new(0),
             plan: Mutex::new(Vec::new()),
@@ -935,6 +937,7 @@ impl Thread {
         step.changed = std::time::Instant::now();
         drop(step);
         if self.spec.project_agent {
+            locked(&self.startup_output).feed(&format!("{label}\n"));
             crate::diagnostics::note(&self.spec.dir, previous.label, previous.changed.elapsed().as_secs_f64(), "Step finished");
         }
         self.touch();
@@ -951,6 +954,11 @@ impl Thread {
         locked(&self.timings).push((finished.label, finished.changed.elapsed().as_secs_f64()));
         drop(step);
         if self.spec.project_agent {
+            let mut log = locked(&self.startup_output);
+            log.feed(&format!("{detail}\n"));
+            // This tab follows a log. The last line reports the outcome, there is no process exit code.
+            log.exit = Some(0);
+            drop(log);
             crate::diagnostics::note(&self.spec.dir, finished.label, finished.changed.elapsed().as_secs_f64(), detail);
             crate::diagnostics::note(&self.spec.dir, "Agent startup", finished.started.elapsed().as_secs_f64(), detail);
         }
@@ -1252,6 +1260,7 @@ impl Thread {
             crate::diagnostics::note(&self.spec.dir, "Agent startup", 0.0, "Started");
         }
         locked(&self.errs).clear();
+        *locked(&self.startup_output) = live::ConsoleText::default();
         self.set(state);
         let this = self.clone();
         std::thread::spawn(move || {
@@ -1530,6 +1539,13 @@ impl Thread {
                         };
                         me.startup_step(label, true);
                         continue;
+                    }
+                    if me.spec.project_agent && !line.trim().is_empty() {
+                        let mut log = locked(&me.startup_output);
+                        if log.exit.is_none() {
+                            log.feed(&line);
+                            log.feed("\n");
+                        }
                     }
                     {
                         let mut errs = locked(&me.errs);
@@ -1885,7 +1901,7 @@ mod tests {
 
     #[test]
     fn startup_step_time_resets_and_transport_cannot_overwrite_handshake() {
-        let t = Thread::shown(Vec::new(), State::Starting);
+        let t = Thread::open(Spec { project_agent: true, ..Default::default() });
         let now = std::time::Instant::now();
         *locked(&t.startup) = Startup {
             label: "Starting the agent",
@@ -1899,8 +1915,11 @@ mod tests {
         assert!(step < 2.0 && total >= 33.0);
         t.startup_step("Preparing the box", true);
         assert_eq!(t.startup_label(), "Opening the conversation");
-        t.finish_startup("Ready");
+        t.finish_startup("Stopped");
         assert!(!locked(&t.startup).active);
+        let log = locked(&t.startup_output);
+        assert_eq!(log.exit, Some(0));
+        assert!(!log.lines.is_empty());
     }
 
     #[test]
