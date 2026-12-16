@@ -130,6 +130,21 @@ impl Shell {
     }
 }
 
+fn discard_question(count: usize, new: usize) -> String {
+    match (count, new) {
+        (1, 0) => "Discard changes?".into(),
+        (1, _) => "Delete new file?".into(),
+        (_, 0) => format!("Discard changes to {count} files?"),
+        _ if new == count => format!("Delete {count} new files?"),
+        _ => {
+            let files = if new == 1 { "file" } else { "files" };
+            let rest = count - new;
+            let others = if rest == 1 { "other" } else { "others" };
+            format!("Delete {new} new {files} and restore {rest} {others}?")
+        }
+    }
+}
+
 pub(super) fn menu(r: &Review, busy: bool, cx: &mut Context<Shell>) -> Option<AnyElement> {
     let (position, confirm) = r.menu?;
     let targets = r.highlighted_files();
@@ -138,30 +153,17 @@ pub(super) fn menu(r: &Review, busy: bool, cx: &mut Context<Shell>) -> Option<An
     let ticket = r.snapshot.clone();
     let mut card = super::super::tasks::menu_card(MENU, if confirm { 272. } else { 230. }, cx);
     if confirm {
-        let title = if count == 1 { "Discard changes?".into() } else { format!("Discard changes to {count} files?") };
-        let mut body = div()
+        let new = targets.keys().filter(|&&i| ticket.files[i].is_new()).count();
+        let title = discard_question(count, new);
+        let body = div()
             .p(px(10.))
             .flex()
             .flex_col()
             .gap(px(5.))
             .text_size(px(12.))
             .text_color(theme::muted())
-            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title));
-        for &i in targets.keys().take(3) {
-            let file = &ticket.files[i];
-            let deleting = matches!(file.status.as_str(), "??" | "A " | "AM");
-            body = body.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .when(deleting, |d| d.child(div().flex_none().text_color(theme::danger()).child("Delete")))
-                    .child(div().min_w_0().clipped_path(file.path.clone())),
-            );
-        }
-        if count > 3 {
-            body = body.child(format!("and {} more", count - 3));
-        }
+            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title))
+            .when(count == 1, |d| d.child(div().min_w_0().clipped_path(ticket.files[first].path.clone())));
         card = card.child(
             body.child(
                 div()
@@ -189,7 +191,7 @@ pub(super) fn menu(r: &Review, busy: bool, cx: &mut Context<Shell>) -> Option<An
         let all = targets.keys().all(|i| r.feed.fully_staged(*i, r.checked.get(i)));
         let verb = if all { "Unstage" } else { "Stage" };
         let what = if count == 1 { "File".to_owned() } else { format!("{count} Files") };
-        let discard = if count == 1 && matches!(ticket.files[first].status.as_str(), "??" | "A " | "AM") {
+        let discard = if count == 1 && ticket.files[first].is_new() {
             "Discard New File…".to_owned()
         } else if count == 1 {
             "Discard Changes…".to_owned()
@@ -343,6 +345,18 @@ pub(super) fn hunk(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discard_questions_summarize_the_whole_selection() {
+        assert_eq!(discard_question(1, 0), "Discard changes?");
+        assert_eq!(discard_question(1, 1), "Delete new file?");
+        assert_eq!(discard_question(2, 2), "Delete 2 new files?");
+        assert_eq!(discard_question(2, 1), "Delete 1 new file and restore 1 other?");
+        assert_eq!(discard_question(100, 0), "Discard changes to 100 files?");
+        assert_eq!(discard_question(100, 2), "Delete 2 new files and restore 98 others?");
+        assert_eq!(discard_question(100, 100), "Delete 100 new files?");
+    }
+
     #[test]
     fn highlights_preserve_menu_groups_and_exclude_hidden_rows() {
         let visible = [1, 2, 4, 5, 8];

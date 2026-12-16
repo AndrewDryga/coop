@@ -15,6 +15,8 @@ staging. A hunk's Discard removes only that hunk. Collapse it with Undo
 and keep verified neighboring picks. File highlights scope the right-click
 menu. Modifier clicks change highlights only. Stage explicitly and confirm
 file discards in the menu. Leave discard out of the commit composer.
+Show a path only for a single file. Summarize a group by count and
+distinguish new files that will be deleted from files being restored.
 Use square edges for hovered, current and selected files in the checkout
 sidebar so adjacent highlights meet without gaps.
 Build an AI draft from the same candidate as Commit and isolate the
@@ -26,6 +28,9 @@ preferences. Changing file focus must preserve selected blocks in other files.
 Jump to the file within the continuous diff.
 
 ## Changelog
+- 2026-12-16 — The owner wanted bulk discard to stay compact even for
+  100 files. Checked the file menu, hunk action and Undo handling.
+  Only the file menu listed paths. It now counts the entire selection.
 - 2026-12-16 — The owner flagged rounded corners between adjacent files.
   Checked hover, current file and multi-selection. All share one row
   background. Checkboxes and the surrounding panel keep their own shapes.

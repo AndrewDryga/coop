@@ -34,6 +34,10 @@ impl Change {
         self.fingerprint.is_some()
     }
 
+    pub fn is_new(&self) -> bool {
+        matches!(self.status.as_str(), "??" | "A " | "AM")
+    }
+
     pub fn set_demo_content(&mut self, text: &str) {
         self.fingerprint = Some(Sha256::digest(text.as_bytes()).into());
     }

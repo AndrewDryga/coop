@@ -109,8 +109,7 @@ pub(super) fn prepare(view: &OpView, folder: &Path, before: &Snapshot, plan: &Pl
     let expected = folder.join("expected");
     fs::create_dir(&expected)?;
     let private_index = folder.join("expected-index");
-    let tracked: Vec<_> =
-        selected.iter().filter(|f| !plan.partial.contains_key(&f.path) && !matches!(f.status.as_str(), "??" | "A " | "AM")).collect();
+    let tracked: Vec<_> = selected.iter().filter(|f| !plan.partial.contains_key(&f.path) && !f.is_new()).collect();
     if !tracked.is_empty() {
         let mut read = local(view, &["read-tree", &before.head]);
         read.env("GIT_INDEX_FILE", &private_index);
@@ -134,7 +133,7 @@ pub(super) fn prepare(view: &OpView, folder: &Path, before: &Snapshot, plan: &Pl
     }
     let expected_root = File::open(&expected)?;
     for (file, after) in &mut info.files {
-        if !matches!(file.status.as_str(), "??" | "A " | "AM") {
+        if !file.is_new() {
             *after = fingerprint(&expected_root, &file.path, " M")?;
         }
     }
