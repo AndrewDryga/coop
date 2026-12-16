@@ -2,12 +2,16 @@
 name: gui-clipped-labels
 description: show the full text on hover when a desktop label is shortened
 scope: architecture
-sources: [gui/src/controls.rs, gui/src/ui.rs, gui/src/views/review.rs, gui/src/views/tasks.rs]
+sources: [gui/src/controls.rs, gui/src/ui.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/views/boxes.rs]
 check: none
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # Reveal shortened labels on hover
+
+Give the primary label room before expanding charts or gaps. In a table,
+check nested rows at the minimum width and across layout breakpoints.
+Let secondary identifiers wrap into spare space before clipping the name.
 
 When a desktop label loses text, hovering that label must show its full value.
 Use the shared `ClippedLabel` methods for ellipses, paths and line limits. Pass
@@ -20,5 +24,8 @@ value and an action hint can serve both purposes.
 
 ## Changelog
 
+- 2026-12-16 — Expanded Boxes rows lost their names as the window grew.
+  Checked the other desktop views for the same fixed-column switch. Only
+  Boxes enlarged all its resource columns at once.
 - 2026-12-15 — The project name in Shipped was unreadable when clipped. Swept
   the desktop for truncation and line limits and moved them into shared controls.

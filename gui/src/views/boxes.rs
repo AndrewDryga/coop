@@ -16,7 +16,14 @@ fn head(label: &str, w: f32, right: bool) -> Div {
         .child(label.to_string())
 }
 
-// Header and data share widths so the name can shrink without colliding with the role.
+const TABLE_PAD: f32 = 28.;
+const MIN_TABLE: f32 = 850.;
+const ROW_PAD: f32 = 16.;
+const RATE: f32 = 72.;
+const PROCS: f32 = 40.;
+const STOP: f32 = 26.;
+
+// Header and data share widths. Give nested labels room before growing the charts.
 #[derive(Clone, Copy)]
 struct Columns {
     role: f32,
@@ -27,11 +34,31 @@ struct Columns {
 }
 
 impl Columns {
+    fn for_table(width: f32) -> Self {
+        let compact = Self { role: 136., uptime: 76., graph: 32., meter: 16., gap: 6. };
+        let wide = Self { role: 176., uptime: 92., graph: 100., meter: 60., gap: 14. };
+        let extra = width - compact.fixed_width() - 320.;
+        let grow = (extra / (wide.fixed_width() - compact.fixed_width())).clamp(0., 1.);
+        let scale = |a: f32, b: f32| a + grow * (b - a);
+        Self {
+            role: scale(compact.role, wide.role),
+            uptime: scale(compact.uptime, wide.uptime),
+            graph: scale(compact.graph, wide.graph),
+            meter: scale(compact.meter, wide.meter),
+            gap: scale(compact.gap, wide.gap),
+        }
+    }
+
+    fn fixed_width(self) -> f32 {
+        let metrics = self.uptime + self.cpu() + self.memory() + 2. * RATE + PROCS + STOP;
+        2. + 2. * ROW_PAD + self.role + metrics + 8. * self.gap
+    }
+
     fn cpu(self) -> f32 {
-        self.graph + 64.
+        self.graph + 56.
     }
     fn memory(self) -> f32 {
-        self.meter + 90.
+        self.meter + 76.
     }
 }
 
@@ -146,7 +173,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
     let mem_frac = if b.mem_limit > 0 { b.mem as f32 / b.mem_limit as f32 } else { 0.0 };
     let figure = |value: String| if b.stats_missing { "—".to_string() } else { value };
     let rate = |v: f32| {
-        num(figure(fmt_rate(v as f64))).w(px(78.)).flex_none().text_align(gpui::TextAlign::Right).text_color(if v > 1.0 {
+        num(figure(fmt_rate(v as f64))).w(px(RATE)).flex_none().text_align(gpui::TextAlign::Right).text_color(if v > 1.0 {
             theme::body()
         } else {
             theme::muted()
@@ -154,7 +181,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
     };
     let on = !matches!(place, Place::Total(_) | Place::SubTotal(_))
         && (shell.tail.as_ref().is_some_and(|t| t.container == b.container) || shell.shows_log_of(&b.container));
-    let role = if b.role.is_empty() || b.is_dev_server() { b.group.clone() } else { b.role.clone() };
+    let log_role = if b.role.is_empty() || b.is_dev_server() { b.group.clone() } else { b.role.clone() };
     let (container, cli) = (b.container.clone(), b.runtime_cli.clone());
     let total = matches!(place, Place::Total(_) | Place::SubTotal(_));
     let nested = matches!(place, Place::Part | Place::SubTotal(_) | Place::SubPart);
@@ -162,6 +189,15 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
     let server = b.is_dev_server() && !part;
     let why = ownership(shell, w, b, place);
     let service = (server || b.is_service()) && !part;
+    // A helper's role often repeats its label. Let the name use that empty cell,
+    // keeping Up and everything to its right aligned with the header.
+    let role = if b.is_dev_server() || (part && b.role == b.label) {
+        ""
+    } else if b.role.strip_prefix("service: ") == Some(b.label.as_str()) {
+        "service"
+    } else {
+        b.role.as_str()
+    };
     let state = if w.runtime_down { ServiceState::Unknown } else { b.service_state };
     let dot = if service {
         match state {
@@ -178,13 +214,13 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
     action(SharedString::from(format!("box-{total}-{container}")))
         .h(px(if why.is_some() { 56. } else { 44. }))
         .flex_none()
-        .px(px(16.))
+        .px(px(ROW_PAD))
         .flex()
         .items_center()
         .gap(px(cols.gap))
         .border_b_1()
         .border_color(theme::rule())
-        .when(cols.graph < 100., |d| d.tooltip(tip(b.container.clone())))
+        .when(server, |d| d.tooltip(tip(b.container.clone())))
         .when(on, |d| d.bg(theme::white(0.05)))
         .when(!on, |d| d.hover(|s| s.bg(theme::white(0.025))))
         .when(nested, |d| d.bg(theme::white(0.015)))
@@ -195,7 +231,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                 }
                 cx.notify();
             } else {
-                this.open_log(&container, &role, &cli, cx)
+                this.open_log(&container, &log_role, &cli, cx)
             }
         }))
         // What it is, in a person's words; then the container's own name, for the terminal.
@@ -205,60 +241,61 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                 .min_w_0()
                 .flex()
                 .items_center()
-                .gap(px(10.))
-                .when(matches!(place, Place::SubTotal(_)), |d| d.child(div().w(px(23.)).flex_none()))
-                .when(place == Place::SubPart, |d| d.child(div().w(px(46.)).flex_none()))
+                .gap(px(8.))
+                .when(matches!(place, Place::SubTotal(_) | Place::Part), |d| d.pl(px(21.)))
+                .when(place == Place::SubPart, |d| d.pl(px(42.)))
                 .when_some(
                     Some(place).and_then(|p| if let Place::Total(open) | Place::SubTotal(open) = p { Some(open) } else { None }),
                     |d, open| d.child(icon(if open { "chevron-down" } else { "right" }, 13., theme::muted())),
                 )
-                .when(place == Place::Part, |d| d.child(div().w(px(23.)).flex_none()))
                 .child(div().size(px(6.)).flex_none().rounded(px(3.)).bg(dot))
                 .when(!b.agent.is_empty() && !part, |d| d.child(agent_icon(&b.agent, RunKind::Run, 14., theme::text())))
                 .child(
                     div()
                         .min_w_0()
-                        .max_w(px(340.))
                         .flex()
                         .flex_col()
+                        .line_height(relative(1.3))
+                        // Only the count or raw ID wraps. The label and idle time each
+                        // have the full width, even when a long ID needs its own line.
                         .child(
                             div()
-                                .min_w_0()
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(if part { theme::body() } else { theme::text() })
-                                .clipped(b.display_label().to_string()),
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_x(px(8.))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .text_size(px(13.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(if part { theme::body() } else { theme::text() })
+                                        .clipped(b.display_label().to_string()),
+                                )
+                                .when(!server && b.label != b.container, |d| {
+                                    d.child(div().min_w_0().font_family(MONO).text_size(px(11.5)).text_color(theme::muted()).clipped(b.name.clone()))
+                                }),
                         )
                         .when_some(why, |d, why| d.child(div().text_size(px(11.5)).text_color(theme::muted()).clipped(why))),
                 )
-                .when(service, |d| d.child(state_badge(&b.container, state)))
-                .when(server && !b.runtime_cli.is_empty(), |d| d.child(shell.main_log_button("boxes", b, cx)))
-                // The project header already counts the server's containers.
-                .when(!server && b.label != b.container && cols.graph >= 100., |d| {
-                    d.child(div().min_w_0().font_family(MONO).text_size(px(11.5)).text_color(theme::white(0.3)).clipped(b.name.clone()))
-                }),
+                .when(server && !b.runtime_cli.is_empty(), |d| d.child(shell.main_log_button("boxes", b, cx))),
         )
-        .child({
-            // A service's name is already in front, so its role is one word. After it, where
-            // the container answers on this Mac.
-            let role = if b.is_dev_server() {
-                String::new()
-            } else if part && b.role == b.label {
-                String::new()
-            } else if b.role.strip_prefix("service: ") == Some(b.label.as_str()) {
-                "service".to_string()
-            } else {
-                b.role.clone()
-            };
+        .children((service || !role.is_empty() || !b.ports.is_empty()).then(|| {
             div()
                 .w(px(cols.role))
                 .flex_none()
                 .flex()
-                .items_center()
-                .gap(px(8.))
+                .flex_col()
+                .justify_center()
                 .text_size(px(12.5))
                 .text_color(theme::body())
-                .when(!role.is_empty(), |d| d.child(div().flex_none().child(role)))
+                .when(service || !role.is_empty(), |d| {
+                    d.child(
+                        div().flex().items_center().gap(px(6.))
+                            .when(!role.is_empty(), |d| d.child(div().min_w_0().clipped(role.to_owned())))
+                            .when(service, |d| d.child(state_badge(&b.container, state))),
+                    )
+                })
                 .when_some(b.ports.first(), |d, first| {
                     let project = w.project(&b.group).filter(|_| b.is_dev_server());
                     let first = PortLink::new(first, project);
@@ -324,7 +361,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                     });
                     d.child(div().min_w_0().flex().items_center().gap(px(6.)).child(link).children(more))
                 })
-        })
+        }))
         .child(div().w(px(cols.uptime)).flex_none().text_size(px(12.5)).text_color(theme::muted()).clipped(b.uptime.clone()))
         .child(
             div()
@@ -352,11 +389,11 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
         )
         .child(rate(b.rx_rate))
         .child(rate(b.tx_rate))
-        .child(num(figure(b.pids.to_string())).w(px(44.)).flex_none().text_align(gpui::TextAlign::Right).text_color(theme::muted()))
+        .child(num(figure(b.pids.to_string())).w(px(PROCS)).flex_none().text_align(gpui::TextAlign::Right).text_color(theme::muted()))
         // A box's own row can stop it. The first press offers Stop and Kill; one of them does it.
         .child({
             let top = matches!(place, Place::Alone | Place::Total(_) | Place::SubTotal(_)) && !b.is_service() && !b.internal;
-            let cell = div().relative().w(px(26.)).flex_none().flex().justify_end();
+            let cell = div().relative().w(px(STOP)).flex_none().flex().justify_end();
             if !top {
                 cell
             } else {
@@ -626,11 +663,8 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
 }
 
 pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> impl IntoElement {
-    let cols = if f32::from(window.viewport_size().width) < 1400. {
-        Columns { role: 134., uptime: 76., graph: 40., meter: 20., gap: 8. }
-    } else {
-        Columns { role: 176., uptime: 92., graph: 100., meter: 60., gap: 14. }
-    };
+    let table_width = (f32::from(window.viewport_size().width) - RAIL - 2. * TABLE_PAD).max(MIN_TABLE);
+    let cols = Columns::for_table(table_width);
     let boxes: Vec<&BoxStat> = w.service_boxes_in(&shell.scope).collect();
     // The ports menu's box is gone or has one port left: the menu has no chip to hang from.
     let held = |b: &&BoxStat| shell.ports_of.as_deref() == Some(b.container.as_str()) && b.ports.len() > 1;
@@ -690,7 +724,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
     let header = div()
         .h(px(38.))
         .flex_none()
-        .px(px(16.))
+        .px(px(ROW_PAD))
         .flex()
         .items_center()
         .gap(px(cols.gap))
@@ -701,10 +735,10 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .child(head("Up", cols.uptime, false))
         .child(head("CPU", cols.cpu(), false))
         .child(head("Memory", cols.memory(), false))
-        .child(head("In", 78., true))
-        .child(head("Out", 78., true))
-        .child(head("Procs", 44., true))
-        .child(div().w(px(26.)).flex_none());
+        .child(head("In", RATE, true))
+        .child(head("Out", RATE, true))
+        .child(head("Procs", PROCS, true))
+        .child(div().w(px(STOP)).flex_none());
 
     let groups = project_groups(w, &shell.scope, &boxes);
     // With a single consumer in view, its dependency rows can sit directly underneath it.
@@ -909,14 +943,14 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .min_h_0()
         .w_full()
         .overflow_y_scroll()
-        .px(px(28.))
+        .px(px(TABLE_PAD))
         .pb(px(28.))
         .flex()
         .flex_col()
         .gap(px(16.))
         .child(tiles)
         .child(div().id("box-columns").flex_none().overflow_x_scroll().child(
-            panel().min_w(px(850.)).flex().flex_col().child(header).children(rows).when(boxes.is_empty() && groups.is_empty(), |d| {
+            panel().min_w(px(MIN_TABLE)).flex().flex_col().child(header).children(rows).when(boxes.is_empty() && groups.is_empty(), |d| {
                 d.child(empty_state("boxes", "No box is running", "A box starts when an agent or a loop runs."))
             }),
         ))
@@ -963,6 +997,22 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn widening_the_window_never_takes_space_from_container_names() {
+        let mut previous = 0.;
+        for window in 1180..=1800 {
+            let table = window as f32 - RAIL - 2. * TABLE_PAD;
+            let cols = Columns::for_table(table);
+            let name = table - cols.fixed_width();
+            assert!(name >= 190. && name + 0.01 >= previous, "{window}: {previous} -> {name}");
+            if window >= 1320 {
+                assert!(name >= 319.99, "{window}: {name}");
+            }
+            previous = name;
+        }
+        assert_eq!(Columns::for_table(1400.).graph, 100.);
+    }
 
     #[test]
     fn project_headers_keep_starts_visible_without_duplicating_sessions() {
