@@ -14,14 +14,20 @@ file and index before writing, reject ambiguous overlaps and preserve other
 staging. A hunk's Discard removes only that hunk. Collapse it with Undo
 and keep verified neighboring picks. File highlights scope the right-click
 menu. Modifier clicks change highlights only. Stage explicitly and confirm
-file discards in the menu. Keep bulk composer actions scoped to checked edits. Build an AI draft from the same candidate as
-Commit and isolate the provider from the working directory. Drop stale replies.
+file discards in the menu. Leave discard out of the commit composer.
+Build an AI draft from the same candidate as Commit and isolate the
+provider from the working directory. Show Stop while drafting. Cancel
+the request and drop stale replies.
 
 Keep the commit provider and model independent of chat, task and review
 preferences. Changing file focus must preserve selected blocks in other files.
 Jump to the file within the continuous diff.
 
 ## Changelog
+- 2026-12-16 — The owner found the extra composer discard redundant and
+  wanted immediate file feedback and draft cancellation. Checked the
+  file menu, hunk toolbar, composer, shared chat stop control and CLI.
+  Preserve the reviewed snapshot until the write succeeds or rolls back.
 - 2026-12-16 — The owner saw other staged hunks disappear on discard and
   wanted separate file highlights. Checked the sidebar, file headings,
   hunk controls, composer, context menu and watcher. Preserve staged

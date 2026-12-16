@@ -109,11 +109,13 @@ pub(super) fn prepare(view: &OpView, folder: &Path, before: &Snapshot, plan: &Pl
     let expected = folder.join("expected");
     fs::create_dir(&expected)?;
     let private_index = folder.join("expected-index");
-    let mut read = local(view, &["read-tree", &before.head]);
-    read.env("GIT_INDEX_FILE", &private_index);
-    output(read)?;
     let tracked: Vec<_> =
         selected.iter().filter(|f| !plan.partial.contains_key(&f.path) && !matches!(f.status.as_str(), "??" | "A " | "AM")).collect();
+    if !tracked.is_empty() {
+        let mut read = local(view, &["read-tree", &before.head]);
+        read.env("GIT_INDEX_FILE", &private_index);
+        output(read)?;
+    }
     for group in tracked.chunks(24) {
         let mut cmd = local(view, &["restore", "--worktree", "--source", &before.head, "--"]);
         cmd.env("GIT_INDEX_FILE", &private_index)
@@ -136,7 +138,9 @@ pub(super) fn prepare(view: &OpView, folder: &Path, before: &Snapshot, plan: &Pl
             *after = fingerprint(&expected_root, &file.path, " M")?;
         }
     }
-    fs::remove_file(private_index)?;
+    if !tracked.is_empty() {
+        fs::remove_file(private_index)?;
+    }
     fs::write(folder.join("pending.json"), serde_json::to_vec(&info)?)?;
     Ok(info)
 }
@@ -211,7 +215,8 @@ pub(in crate::git) fn restore_selection(dir: &str, undo: &Undo) -> Result<()> {
             );
             Ok(())
         };
-        let fresh = inspect(dir)?;
+        // The receipt verifies every restored path below.
+        let fresh = inspect_paths(dir, Some(&HashSet::new()))?;
         ensure!(fresh.branch == info.branch && fresh.head == info.head, "{STALE}");
         let changed: HashSet<_> = fresh.files.iter().map(|f| &f.path).collect();
         let root = File::open(dir)?;

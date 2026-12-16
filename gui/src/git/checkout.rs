@@ -112,7 +112,7 @@ fn safe_path(name: &str) -> bool {
     name.split('/').all(|p| !matches!(p, "" | "." | "..") && !p.eq_ignore_ascii_case(".git")) && !name.chars().any(char::is_control)
 }
 
-fn paths(raw: &[u8], root: Option<&File>) -> Result<Vec<Change>> {
+fn paths(raw: &[u8], root: Option<&File>, wanted: Option<&HashSet<&str>>) -> Result<Vec<Change>> {
     let mut files: Vec<Change> = Vec::new();
     let mut seen = HashMap::new();
     for raw in raw.split(|&b| b == 0).filter(|row| !row.is_empty()) {
@@ -128,7 +128,9 @@ fn paths(raw: &[u8], root: Option<&File>) -> Result<Vec<Change>> {
             seen.insert(path, other);
             continue;
         }
-        let fingerprint = root.filter(|_| safe).and_then(|root| fingerprint(root, &path, status).ok());
+        let fingerprint = root
+            .filter(|_| safe && wanted.is_none_or(|set| set.contains(path.as_str())))
+            .and_then(|root| fingerprint(root, &path, status).ok());
         files.push(Change { path, status: status.into(), fingerprint });
     }
     Ok(files)
@@ -188,7 +190,7 @@ fn status(dir: &str) -> Result<Vec<u8>> {
 // Share the list's path handling, without opening and hashing each changed file for a badge.
 pub fn list(dir: &str) -> Result<Vec<Change>> {
     checkout_root(dir)?;
-    paths(&status(dir)?, None)
+    paths(&status(dir)?, None, None)
 }
 
 fn staged_args(head: &str) -> [&str; 8] {
@@ -196,6 +198,12 @@ fn staged_args(head: &str) -> [&str; 8] {
 }
 
 pub fn inspect(dir: &str) -> Result<Snapshot> {
+    inspect_paths(dir, None)
+}
+
+// A write still checks the complete index and all path collisions. Only
+// hash the paths it can touch, and skip the sidebar's two diffstat reads.
+fn inspect_paths(dir: &str, wanted: Option<&HashSet<&str>>) -> Result<Snapshot> {
     let repo = checkout_root(dir)?;
     let read = |args: &[&str]| -> Result<_> { output(reader(dir, args)?) };
     let head = String::from_utf8(read(&["rev-parse", "--verify", "HEAD"])?)?.trim().to_string();
@@ -204,7 +212,7 @@ pub fn inspect(dir: &str) -> Result<Snapshot> {
         .to_string();
     ensure!(branch.starts_with("refs/heads/"), "Expected a local branch.");
     let staged = read(&staged_args(&head))?;
-    let mut files = paths(&status(dir)?, Some(&File::open(&repo.work)?))?;
+    let mut files = paths(&status(dir)?, Some(&File::open(&repo.work)?), wanted)?;
     // Even a literal Git pathspec includes a directory's descendants. A file
     // replaced by a staged subtree (or vice versa) cannot be acted on alone.
     // With --no-renames the raw diff alternates a header and one path.
@@ -223,6 +231,9 @@ pub fn inspect(dir: &str) -> Result<Snapshot> {
         {
             file.fingerprint = None;
         }
+    }
+    if wanted.is_some() {
+        return Ok(Snapshot { branch, head, staged, files, stats: HashMap::new() });
     }
     // One batched read per layer, so the counts match the two preview sections.
     let mut stats = HashMap::new();
@@ -353,7 +364,14 @@ fn local(view: &OpView, args: &[&str]) -> Command {
 }
 
 fn ensure_idle(dir: &str) -> Result<()> {
-    let result = crate::ui::run_coop(&["coop".into(), "status".into(), "--json".into()], dir)?;
+    let mut result = crate::ui::run_coop(&["coop".into(), "__desktop-checkout-status".into()], dir)?;
+    // An unbundled development build can have an older coop on PATH.
+    if !result.status.success()
+        && crate::live::bundle_dir().is_none()
+        && String::from_utf8_lossy(&result.stderr).contains("Unknown command \"coop __desktop-checkout-status\"")
+    {
+        result = crate::ui::run_coop(&["coop".into(), "status".into(), "--json".into()], dir)?;
+    }
     ensure!(result.status.success(), "Could not check for a running loop.");
     let v: serde_json::Value = serde_json::from_slice(&result.stdout)?;
     ensure!(
@@ -421,7 +439,8 @@ struct Plan<'a> {
 
 impl<'a> Plan<'a> {
     fn new(dir: &str, before: &'a Snapshot, selected: &Selection, discard: bool) -> Result<Self> {
-        let fresh = inspect(dir)?;
+        let wanted = selected.keys().filter_map(|&i| before.files.get(i).map(|f| f.path.as_str())).collect();
+        let fresh = inspect_paths(dir, Some(&wanted))?;
         ensure!(!selected.is_empty() && fresh.same_base(before), "{STALE}");
         let current: HashMap<_, _> = fresh.files.iter().map(|f| (&f.path, f)).collect();
         let mut files = Vec::new();

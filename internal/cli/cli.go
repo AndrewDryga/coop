@@ -621,6 +621,16 @@ func (a *app) dispatch(argv []string) (int, error) {
 		}
 	}
 	switch sub {
+	case "__desktop-checkout-status":
+		repo, err := box.ResolveRepo(a.cfg.RepoOverride)
+		if err != nil {
+			return 1, err
+		}
+		doc, err := checkoutStatus(repo)
+		if err != nil {
+			return 1, err
+		}
+		return 0, json.NewEncoder(os.Stdout).Encode(doc)
 	case "__desktop-commit-message":
 		return a.desktopCommitMessage(os.Stdin, os.Stdout)
 	case "run":

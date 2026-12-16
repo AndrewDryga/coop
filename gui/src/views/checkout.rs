@@ -70,14 +70,14 @@ pub struct Review {
     comments: Comments,
     snapshot: Arc<Snapshot>,
     checked: Selection,
-    pending: Option<Selection>,
+    discarding: BTreeSet<usize>,
     highlights: selection::Highlights,
     menu: Option<(gpui::Point<gpui::Pixels>, bool)>,
     refresh: Option<Refresh>,
     removed: Option<RemovedHunk>,
     demo_hunks: DemoHunks,
     demo_undo: Vec<(Vec<String>, DemoHunks)>,
-    drafting: bool,
+    drafting: Option<Arc<()>>,
     generated: Option<String>,
     feed: feed::Feed,
     loading: bool,
@@ -103,6 +103,7 @@ impl Review {
     }
 
     fn selection_changed(&mut self, cx: &mut Context<Shell>) {
+        self.drafting = None;
         if let Some(generated) = self.generated.take()
             && self.message.read(cx).text() == generated
         {
@@ -111,25 +112,15 @@ impl Review {
         self.error = None;
     }
 
-    fn reset_confirmation(&mut self) {
-        self.pending = None;
-        self.menu = None;
-    }
-
-    fn selection(&self) -> &Selection {
-        self.pending.as_ref().unwrap_or(&self.checked)
+    fn redisplay(&mut self, cx: &gpui::App) {
+        let q = self.filter.read(cx).text().trim().to_lowercase();
+        self.feed.redisplay(self.visible(&q));
     }
 
     fn visible(&self, q: &str) -> Vec<usize> {
-        (0..self.snapshot.files.len()).filter(|&i| self.matches(i, q)).collect()
-    }
-
-    fn matches(&self, i: usize, q: &str) -> bool {
-        if self.pending.is_some() {
-            self.selection().contains_key(&i)
-        } else {
-            q.is_empty() || self.snapshot.files[i].path.to_lowercase().contains(q)
-        }
+        (0..self.snapshot.files.len())
+            .filter(|&i| !self.discarding.contains(&i) && (q.is_empty() || self.snapshot.files[i].path.to_lowercase().contains(q)))
+            .collect()
     }
 }
 
@@ -174,6 +165,7 @@ impl Shell {
         }
         let count = previous.and_then(|watch| watch.count);
         let path = dir.clone();
+        let mut previews = self.checkout.as_ref().map(|r| r.feed.cache(r.snapshot.clone())).unwrap_or_default();
         let task = cx.spawn(async move |this, cx| {
             let executor = cx.background_executor().clone();
             let (updates, results) = async_channel::bounded(1);
@@ -181,7 +173,6 @@ impl Shell {
             // the entire lifetime on the worker, including on navigation.
             let _reader = cx.background_executor().spawn(async move {
                 let mut first = true;
-                let mut previews = feed::Previews::default();
                 loop {
                     let (tx, events) = async_channel::bounded(1);
                     let watcher = checkout::watch(&path, tx);
@@ -259,17 +250,19 @@ impl Shell {
         {
             self.run_menu = None;
         }
+        r.discarding.clear();
         r.loading = false;
         r.read_error = None;
         let data = match result {
             Ok(data) if r.snapshot == data && !r.feed.failed() && r.refresh.is_none() => return,
             Ok(data) => data,
             Err(e) => {
-                r.reset_confirmation();
+                r.menu = None;
                 r.refresh = None;
                 r.removed = None;
                 r.checked.clear();
                 r.selection_changed(cx);
+                r.redisplay(cx);
                 r.read_error = Some(format!("{e:#}"));
                 return;
             }
@@ -324,9 +317,10 @@ impl Shell {
         if staged_changed || previous != r.checked.len() {
             r.selection_changed(cx);
         }
+        r.drafting = None;
         r.feed.refresh(&r.snapshot, &data, slots);
         r.comments.drag = None;
-        r.reset_confirmation();
+        r.menu = None;
         r.snapshot = data;
         self.follow_checkout_filter(true, cx);
     }
@@ -375,14 +369,14 @@ impl Shell {
             comments,
             snapshot: Arc::default(),
             checked: Selection::new(),
-            pending: None,
+            discarding: BTreeSet::new(),
             highlights: selection::Highlights::default(),
             refresh: None,
             removed: None,
             menu: None,
             demo_hunks: HashMap::new(),
             demo_undo: Vec::new(),
-            drafting: false,
+            drafting: None,
             generated: None,
             feed: feed::Feed::default(),
             loading: false,
@@ -399,12 +393,7 @@ impl Shell {
         if self.checkout_writing {
             return;
         }
-        if let Some(r) = self.checkout.as_mut().filter(|r| r.pending.is_some()) {
-            r.reset_confirmation();
-            self.follow_checkout_filter(false, cx);
-        } else {
-            self.stash_checkout_notes();
-        }
+        self.stash_checkout_notes();
         cx.notify();
     }
 
@@ -439,7 +428,7 @@ impl Shell {
         }
         r.checked.clear();
         r.selection_changed(cx);
-        r.reset_confirmation();
+        r.menu = None;
         r.loading = true;
         r.highlights = selection::Highlights::default();
         r.refresh = None;
@@ -465,7 +454,7 @@ impl Shell {
         } else {
             "Undo discards"
         };
-        (r.pending.is_none() && !self.checkout_writing && !r.loading).then(|| {
+        (!self.checkout_writing && !r.loading).then(|| {
             button("undo-discard", caption, false)
                 .tooltip(tip("Restore the last discard. Available for seven days if the files and staging stay unchanged."))
                 .on_click(cx.listener(|this, _, _, cx| this.write_checkout(Edit::Undo, cx)))
@@ -484,29 +473,18 @@ impl Shell {
             return;
         }
         // A row action owns its one reviewed hunk, never the composer's checks.
-        // Larger discards must still match the exact pending confirmation.
+        // A file action must match the exact paths confirmed in the menu.
         let commit = matches!(edit, Edit::Commit);
+        let discard_files = matches!(edit, Edit::DiscardFiles(_));
         let (selected, success) = match edit {
             Edit::DiscardFiles(targets)
-                if r.pending.is_none()
-                    && r.menu.is_some_and(|(_, confirm)| confirm)
-                    && !targets.is_empty()
-                    && targets == r.highlighted_files() =>
+                if r.menu.is_some_and(|(_, confirm)| confirm) && !targets.is_empty() && targets == r.highlighted_files() =>
             {
                 (Some(targets), "Discarded file changes.")
             }
-            Edit::Discard(targets) => {
-                let allowed = match &r.pending {
-                    Some(pending) => !targets.is_empty() && *pending == targets,
-                    None => selection::single_hunk(&targets),
-                };
-                if !allowed {
-                    return;
-                }
-                (Some(targets), "Discarded selected changes.")
-            }
-            Edit::Commit if r.pending.is_none() && !r.checked.is_empty() => (Some(r.checked.clone()), "Committed selected changes."),
-            Edit::Undo if r.pending.is_none() => (None, "Restored discarded changes."),
+            Edit::Discard(targets) if selection::single_hunk(&targets) => (Some(targets), "Discarded hunk."),
+            Edit::Commit if !r.checked.is_empty() => (Some(r.checked.clone()), "Committed selected changes."),
+            Edit::Undo => (None, "Restored discarded changes."),
             _ => return,
         };
         let message = commit.then(|| r.message.read(cx).text().trim().to_owned());
@@ -523,7 +501,15 @@ impl Shell {
         self.checkout_writing = true;
         if let Some(r) = &mut self.checkout {
             r.loading = in_place;
+            r.drafting = None;
             r.error = None;
+            // Hide confirmed paths immediately, keeping the reviewed snapshot
+            // intact for the writer, rollback and watcher reconciliation.
+            if discard_files && let Some(files) = &selected {
+                r.discarding.extend(files.keys().copied());
+                r.menu = None;
+                r.redisplay(cx);
+            }
         }
         cx.spawn(async move |this, cx| {
             let snapshot = ticket.clone();
@@ -552,7 +538,7 @@ impl Shell {
                     Ok(discard) if in_place && same => {
                         if let Some(r) = &mut this.checkout {
                             r.refresh = Some(discard.map_or(Refresh::Undo, |(targets, receipt)| Refresh::Discard(targets, receipt)));
-                            r.reset_confirmation();
+                            r.menu = None;
                         }
                     }
                     Ok(_) => {
@@ -568,10 +554,11 @@ impl Shell {
                     }
                     Err(e) => {
                         if let Some(r) = this.checkout.as_mut().filter(|_| same) {
-                            r.reset_confirmation();
+                            r.menu = None;
                             r.removed = None;
                             r.error = Some(format!("{e:#}"));
-                            this.follow_checkout_filter(false, cx);
+                            r.discarding.clear();
+                            r.redisplay(cx);
                         } else {
                             this.warn(format!("{e:#}"), cx);
                         }
@@ -648,10 +635,10 @@ fn file_list(r: &Review, cx: &mut Context<Shell>) -> Div {
                 .border_color(theme::rule())
                 .text_size(px(13.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(if r.pending.is_some() { "Selected files" } else { "Changed files" })
+                .child("Changed files")
                 .child(num(rows.len().to_string()).text_color(theme::muted()))
                 .child(div().flex_1())
-                .when(r.pending.is_none() && !selectable.is_empty(), |d| {
+                .when(!r.loading && !selectable.is_empty(), |d| {
                     d.child(
                         action("checkout-all")
                             .text_size(px(12.))
@@ -679,9 +666,13 @@ fn file_list(r: &Review, cx: &mut Context<Shell>) -> Div {
                     )
                 }),
         )
-        .when(r.pending.is_none(), |d| d.child(div().flex_none().p(px(10.)).child(search_field("checkout-clear", &r.filter, cx))));
+        .child(div().flex_none().p(px(10.)).child(search_field("checkout-clear", &r.filter, cx)));
     if rows.is_empty() {
-        return list.child(div().p(px(12.)).text_color(theme::muted()).child("No matching files"));
+        return if r.discarding.is_empty() {
+            list.child(div().p(px(12.)).text_color(theme::muted()).child("No matching files"))
+        } else {
+            list
+        };
     }
     list = list.child(
         uniform_list(
@@ -700,7 +691,7 @@ fn file_list(r: &Review, cx: &mut Context<Shell>) -> Div {
                             .then(|| r.snapshot.stats.get(&f.path))
                             .flatten()
                             .filter(|_| f.selectable());
-                        let enabled = f.selectable() && r.pending.is_none() && !this.checkout_writing;
+                        let enabled = f.selectable() && !r.loading && !this.checkout_writing;
                         let (name, parent) = f.path.rsplit_once('/').map_or((f.path.as_str(), ""), |(dir, file)| (file, dir));
                         let (status, color) = match f.status.trim() {
                             _ if !f.selectable() => ("Read only", theme::muted()),
@@ -799,39 +790,14 @@ fn file_list(r: &Review, cx: &mut Context<Shell>) -> Div {
 fn actions(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> Div {
     let row = div().flex_none().flex().items_center().gap(px(12.));
     if shell.checkout_writing && !r.loading {
-        return row.child(busy_button("checkout-writing", if r.pending.is_some() { "Discarding" } else { "Updating checkout" }));
+        return row.child(busy_button("checkout-writing", "Updating checkout"));
     }
     if w.project(&r.project).is_some_and(|p| p.background_loop == Some(true))
         || w.runs.iter().any(|run| run.project == r.project && run.kind == RunKind::Loop)
     {
-        return row
-            .child(notice(Tone::Warn, "Loop running", "You can review files while it finishes.").flex_1())
-            .when(r.pending.is_some(), |d| {
-                d.child(button("cancel-pending", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.leave_checkout(cx))))
-            });
+        return row.child(notice(Tone::Warn, "Loop running", "You can review files while it finishes.").flex_1());
     }
-    let disabled = r.loading || r.selection().is_empty() || shell.op_running() || shell.pulling.contains(&r.project);
-    if let Some(targets) = &r.pending {
-        let what = composer::summary(targets);
-        return row
-            .justify_end()
-            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(format!("Discard {what}?")))
-            .child(button("checkout-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.leave_checkout(cx))))
-            .child(if disabled {
-                idle_button("checkout-discard", "Discard", "Wait for Git to finish.")
-            } else {
-                let targets = targets.clone();
-                let ticket = r.snapshot.clone();
-                danger_button("checkout-discard", "Discard")
-                    .tooltip(tip("Undo is available for seven days if the files and staging stay unchanged."))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.checkout.as_ref().is_some_and(|r| Arc::ptr_eq(&r.snapshot, &ticket) && r.pending.as_ref() == Some(&targets))
-                        {
-                            this.write_checkout(Edit::Discard(targets.clone()), cx);
-                        }
-                    }))
-            });
-    }
+    let disabled = r.loading || r.checked.is_empty() || shell.op_running() || shell.pulling.contains(&r.project);
     composer::card(shell, r, w, disabled, cx)
 }
 

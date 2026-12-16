@@ -68,7 +68,7 @@ impl Review {
 impl Shell {
     pub(super) fn stage_file(&mut self, ticket: &Arc<Snapshot>, i: usize, cx: &mut Context<Self>) {
         let Some(r) = self.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, ticket)) else { return };
-        if self.checkout_writing || r.pending.is_some() || !r.snapshot.files[i].selectable() {
+        if self.checkout_writing || r.loading || !r.snapshot.files[i].selectable() {
             return;
         }
         if r.feed.fully_staged(i, r.checked.get(&i)) {
@@ -85,7 +85,7 @@ impl Shell {
             return;
         }
         let Some(r) = self.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, ticket)) else { return };
-        if r.pending.is_none() {
+        if !r.loading {
             let visible = if shift {
                 let q = r.filter.read(cx).text().trim().to_lowercase();
                 r.visible(&q).into_iter().filter(|&n| r.snapshot.files[n].selectable()).collect()
@@ -100,33 +100,6 @@ impl Shell {
         }
         if !shift && !toggle {
             r.feed.show_file(i);
-        }
-        cx.notify();
-    }
-
-    pub(super) fn request_checkout_discard(&mut self, targets: Selection, cx: &mut Context<Self>) {
-        if self.checkout_writing {
-            return;
-        }
-        let Some(r) = self.checkout.as_mut().filter(|r| !r.loading && r.pending.is_none()) else { return };
-        if single_hunk(&targets) {
-            self.write_checkout(Edit::Discard(targets), cx);
-            return;
-        }
-        let Some((&i, first)) = targets.first_key_value() else { return };
-        let hunk = match first {
-            Pick::Hunks { ids, .. } => ids.first().copied(),
-            Pick::File => None,
-        };
-        r.pending = Some(targets);
-        r.menu = None;
-        r.error = None;
-        self.follow_checkout_filter(false, cx);
-        if let Some(r) = &mut self.checkout {
-            r.feed.show_file(i);
-            if let Some(n) = hunk {
-                r.feed.jump((i, n));
-            }
         }
         cx.notify();
     }
@@ -149,7 +122,7 @@ impl Shell {
             self.checkout_click(ticket, i, true, ev.modifiers.shift, cx);
             return;
         }
-        let Some(r) = self.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, ticket) && r.pending.is_none()) else { return };
+        let Some(r) = self.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, ticket) && !r.loading) else { return };
         r.highlights.target(i);
         r.menu = Some((ev.position, false));
         self.run_menu = Some(MENU);
@@ -229,7 +202,7 @@ pub(super) fn menu(r: &Review, busy: bool, cx: &mut Context<Shell>) -> Option<An
             .child(menu_row("stage-files", None, format!("{verb} {what}"), None, false).on_click(cx.listener(move |shell, _, _, cx| {
                 shell.shut_run_menu(cx);
                 if let Some(r) = shell.checkout.as_mut().filter(|r| {
-                    !shell.checkout_writing && r.pending.is_none() && Arc::ptr_eq(&r.snapshot, &check) && r.highlighted_files() == selected
+                    !shell.checkout_writing && !r.loading && Arc::ptr_eq(&r.snapshot, &check) && r.highlighted_files() == selected
                 }) {
                     if all {
                         r.checked.retain(|i, _| !selected.contains_key(i));
@@ -278,7 +251,7 @@ pub(super) fn hunk(
 ) -> Option<AnyElement> {
     let r = shell.checkout.as_ref()?;
     let digest = preview.digest?;
-    let enabled = r.pending.is_none() && !r.loading && !shell.checkout_writing;
+    let enabled = !r.loading && !shell.checkout_writing;
     let ticket = preview.clone();
     let target = preview.clone();
     let count = preview.hunks.len();
@@ -316,7 +289,7 @@ pub(super) fn hunk(
         .when(enabled, |d| {
             d.hover(|s| s.bg(theme::white(0.08))).on_click(cx.listener(move |this, _, _, cx| {
                 if !this.checkout_writing
-                    && let Some(r) = this.checkout.as_mut().filter(|r| !r.loading && r.pending.is_none() && r.feed.valid(i, &ticket))
+                    && let Some(r) = this.checkout.as_mut().filter(|r| !r.loading && r.feed.valid(i, &ticket))
                 {
                     toggle(&mut r.checked, i, digest, n, count);
                     r.selection_changed(cx);
@@ -356,7 +329,7 @@ pub(super) fn hunk(
                     .tooltip(tip("Discard only this hunk. You can undo it."))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.checkout.as_ref().is_some_and(|r| r.feed.valid(i, &target)) {
-                            this.request_checkout_discard(Selection::from([(i, Pick::Hunks { digest, ids: [n].into() })]), cx);
+                            this.write_checkout(Edit::Discard(Selection::from([(i, Pick::Hunks { digest, ids: [n].into() })])), cx);
                         }
                     })),
             )

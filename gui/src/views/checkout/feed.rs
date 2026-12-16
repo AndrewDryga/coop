@@ -299,6 +299,23 @@ impl Feed {
         (!ids.is_empty()).then_some(Pick::Hunks { digest: h.digest, ids })
     }
 
+    // A renewed watcher can reuse unchanged, already measured files. Its
+    // normal base and fingerprint checks still apply to every cached slot.
+    pub fn cache(&self, snapshot: Arc<Snapshot>) -> Previews {
+        Previews { snapshot, slots: self.slots.clone() }
+    }
+
+    pub fn redisplay(&mut self, files: Vec<usize>) {
+        if self.files == files {
+            return;
+        }
+        self.restore = self.locate(self.state.logical_scroll_top().item_ix).and_then(|(i, n)| match files.binary_search(&i) {
+            Ok(_) => Some((i, n)),
+            Err(p) => files.get(p).or_else(|| files.last()).map(|&j| (j, 0)),
+        });
+        self.display(files, true);
+    }
+
     pub fn failed(&self) -> bool {
         self.slots.iter().any(|s| s.preview.as_ref().is_some_and(|p| p.failed))
     }
@@ -517,7 +534,7 @@ fn heading(shell: &Shell, p: usize, cx: &mut Context<Shell>) -> AnyElement {
     let slot = &r.feed.slots[i];
     let pick = r.checked.get(&i);
     let full = r.feed.fully_staged(i, pick);
-    let enabled = file.selectable() && r.pending.is_none() && !shell.checkout_writing;
+    let enabled = file.selectable() && !r.loading && !shell.checkout_writing;
     let stats = r.snapshot.stats.get(&file.path).copied().or_else(|| slot.preview.as_ref().map(|p| (p.diff.added, p.diff.removed)));
     let ticket = r.snapshot.clone();
     let fold = ticket.clone();
@@ -581,17 +598,15 @@ fn line(shell: &mut Shell, row: usize, cx: &mut Context<Shell>) -> AnyElement {
     if n >= preview.diff.rows.len() {
         return div().h(px(ROW)).px(px(14.)).text_color(theme::muted()).child("No text changes").into_any_element();
     }
-    // Pending discard targets are independent of the commit selection.
     let (anchor, staged) = preview.line_state(n, r.checked.get(&i));
     let controls = anchor.and_then(|k| selection::hunk(shell, i, preview, k, staged, cx));
-    let can_comment = r.pending.is_none() && !shell.checkout_writing && !preview.failed;
+    let can_comment = !r.loading && !shell.checkout_writing && !preview.failed;
     let line = review::CheckoutLine { staged, can_comment, tools: controls };
     let marked = r.comments.marked(i, &r.snapshot.files[i].path, preview, n);
     let content = review::diff_row(n, &preview.diff.rows, marked, false, false, None, Some(line));
     let content = comments::line(r, i, n, preview, can_comment, content, cx);
     if let Some(removed) = &r.removed
         && removed.remaining == Some(i)
-        && r.pending.is_none()
         && !r.loading
         && !shell.checkout_writing
     {
@@ -626,6 +641,9 @@ fn line(shell: &mut Shell, row: usize, cx: &mut Context<Shell>) -> AnyElement {
 pub(super) fn pane(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
     let pane = div().flex_1().min_w_0().h_full().relative().overflow_hidden();
     if r.feed.files.is_empty() {
+        if !r.discarding.is_empty() {
+            return pane;
+        }
         return pane.flex().items_center().justify_center().child(empty_state("search", "No matching files", ""));
     }
     let state = r.feed.state.clone();
@@ -789,6 +807,28 @@ mod tests {
         assert_eq!(feed.current_file(), Some(3));
         feed.jump.set(None);
         assert_eq!(feed.current_file(), Some(2));
+    }
+
+    #[test]
+    fn file_discard_is_reversible_before_the_next_watch_snapshot() {
+        let before = Arc::new(checkout::simulated(&["a".into(), "b".into(), "c".into()]));
+        let mut feed = Feed::default();
+        feed.refresh(&Snapshot::default(), &before, slots(&before));
+        feed.display(vec![0, 1, 2], true);
+        feed.show_file(1);
+        feed.redisplay(vec![0, 2]);
+        assert_eq!(feed.current_file(), Some(2));
+        assert!(feed.visible_row(1, 0).is_none());
+        feed.redisplay(vec![0, 1, 2]);
+        assert_eq!(feed.current_file(), Some(2));
+        assert!(feed.visible_row(1, 0).is_some());
+        feed.redisplay(vec![]);
+        assert!(feed.current_file().is_none());
+        feed.redisplay(vec![0, 1, 2]);
+        let mut cache = feed.cache(before);
+        let after = Arc::new(checkout::simulated(&["a".into(), "c".into()]));
+        let kept = cache.read("", after, || false).unwrap();
+        assert!(feed.valid(2, kept[1].preview.as_ref().unwrap()));
     }
 
     #[test]

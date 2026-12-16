@@ -504,6 +504,27 @@ func (a *app) statusQueues(repo string) []string {
 	return roots
 }
 
+// Checkout writes need a fresh loop check, without waiting for task history,
+// network, container or build status. Include foreground and detached loops.
+func checkoutStatus(repo string) (statusJSON, error) {
+	doc := statusJSON{Version: 2, Project: repo, Runs: []statusRun{}}
+	executions, problems := forkspace.Executions(repo)
+	if len(problems) != 0 {
+		return doc, errors.Join(problems...)
+	}
+	for _, e := range executions {
+		if e.Record.Kind == forkspace.ExecutionLocalLoop && !e.Stale {
+			if !e.Running {
+				return doc, errors.New("could not verify a local loop")
+			}
+			doc.Runs = append(doc.Runs, statusRun{Kind: string(e.Record.Kind)})
+		}
+	}
+	var err error
+	doc.Loop, err = statusLoopOf(repo)
+	return doc, err
+}
+
 // statusDocument reads the project once. A part that cannot be read is named in Problems and left
 // empty, so one failure never hides the rest.
 //

@@ -484,7 +484,9 @@ in a file checkbox indicates a hunk selection. You can combine files and hunks
 in the same commit. New, deleted, binary and truncated files need whole-file
 selection. If staged and working edits overlap, select both hunks together.
 
-Enter a message or click the wand to draft one from your selection. Hover
+Enter a message or click the wand to draft one from your selection.
+While the draft is being written, click the square Stop button in the
+same spot to cancel. You can start a new draft immediately. Hover
 over the provider icon beside the wand to see the current model. Click it
 to search signed-in providers and their models. Coop
 remembers this choice across projects and restarts. Chat, task and review
@@ -506,9 +508,10 @@ Coop keeps the other staged hunks checked when it can verify their edits.
 Click **Undo** where the block collapsed or **Undo discard** in the header.
 Each click undoes one action, newest first.
 
-The composer's **Discard staged** acts on checked changes. It skips
-confirmation only for a single hunk.
-Discarding a whole file restores the version in HEAD or removes a new file.
+To discard entire files, right-click them in the sidebar and confirm.
+The files disappear immediately while Git restores the version in HEAD
+or removes a new file. If Git refuses the discard, Coop shows the files
+again and explains what happened.
 **Undo discard** restores the previous contents and staging, even after a
 restart. It checks the branch, commit and selected paths first and leaves other staging
 alone. Coop saves discarded files and their staged patch outside the checkout for seven

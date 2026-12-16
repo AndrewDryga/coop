@@ -128,6 +128,48 @@ func TestStatusWatchPrintsOnChange(t *testing.T) {
 	}
 }
 
+func TestDesktopCheckoutStatus(t *testing.T) {
+	repo := initRepo(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv(forkspace.TestExecutionRegistryRootEnv, t.TempDir())
+	check := func(want int) {
+		t.Helper()
+		doc, err := checkoutStatus(repo)
+		if err != nil || doc.Project != repo || doc.Version != 2 || len(doc.Runs) != want ||
+			(want > 0 && doc.Runs[0].Kind != "local-loop") {
+			t.Fatalf("checkout status for %s: runs %v, err %v", doc.Project, doc.Runs, err)
+		}
+	}
+	check(0)
+	var path string
+	for _, role := range []forkspace.ExecutionRole{forkspace.ExecutionRoleSandbox, forkspace.ExecutionRoleDetachedWorker} {
+		r, err := forkspace.BeginExecution(repo, forkspace.ExecutionSpec{Kind: forkspace.ExecutionLocalLoop, Role: role, Workspace: repo})
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(1)
+		observations, problems := forkspace.Executions(repo)
+		if len(problems) > 0 || len(observations) != 1 {
+			t.Fatalf("loop registry: %v, %v", observations, problems)
+		}
+		path = observations[0].Path()
+		if err := forkspace.EndExecution(repo, r); err != nil {
+			t.Fatal(err)
+		}
+		check(0)
+	}
+	// EndExecution removes the empty registry directory as well.
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkoutStatus(repo); err == nil {
+		t.Fatal("unreadable registry allowed checkout write")
+	}
+}
+
 // A running loop box reports the run's tokens and cost from its facts, and a box with none shows
 // none rather than zero.
 func TestStatusRunsReportUsage(t *testing.T) {

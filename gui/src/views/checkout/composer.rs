@@ -1,6 +1,7 @@
 use super::*;
 use crate::live;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::Weak;
 
 pub(super) fn summary(selection: &Selection) -> String {
     let files = selection.values().filter(|p| matches!(p, Pick::File)).count();
@@ -21,10 +22,40 @@ pub(super) fn summary(selection: &Selection) -> String {
     parts.join(" and ")
 }
 
-fn generate(dir: &str, target: String, snapshot: &Snapshot, selection: &Selection) -> anyhow::Result<String> {
+// Only the composer owns the strong reference. Closing it or pressing Stop
+// cancels the child even while a provider is starting. Drain both pipes so
+// neither can block shutdown. Only this worker reaps the process.
+fn wait_for_draft(mut child: Child, request: &Weak<()>) -> std::io::Result<Output> {
+    use std::io::Read;
+    let mut stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let status = std::thread::scope(|scope| {
+        scope.spawn(|| stdout.read_to_end(&mut out));
+        scope.spawn(|| stderr.read_to_end(&mut err));
+        loop {
+            if let Some(status) = child.try_wait()? {
+                return Ok::<_, std::io::Error>(status);
+            }
+            if request.strong_count() == 0 {
+                // SAFETY: this child has not been reaped. Signal the CLI
+                // alone so it can stop the box and remove its temporary files.
+                unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+                return child.wait();
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    })?;
+    Ok(Output { status, stdout: out, stderr: err })
+}
+
+fn generate(dir: &str, target: String, snapshot: &Snapshot, selection: &Selection, request: &Weak<()>) -> anyhow::Result<String> {
+    anyhow::ensure!(request.strong_count() > 0, "Cancelled");
     let patch = checkout::draft_patch(dir, snapshot, selection)?;
     let paths: Vec<_> = selection.keys().map(|&i| &snapshot.files[i].path).collect();
     let payload = serde_json::json!({"target":target,"paths":paths,"patch":patch});
+    anyhow::ensure!(request.strong_count() > 0, "Cancelled");
     let mut child = Command::new(live::find("coop"))
         .arg("__desktop-commit-message")
         .current_dir(dir)
@@ -36,7 +67,7 @@ fn generate(dir: &str, target: String, snapshot: &Snapshot, selection: &Selectio
         .stderr(Stdio::piped())
         .spawn()?;
     let sent = serde_json::to_writer(child.stdin.take().unwrap(), &payload);
-    let out = child.wait_with_output()?;
+    let out = wait_for_draft(child, request)?;
     if !out.status.success() {
         anyhow::bail!(
             "{}",
@@ -134,7 +165,12 @@ fn model_picker(shell: &Shell, w: &World, chosen: &Choice, cx: &mut Context<Shel
                             model,
                             selected,
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| this.save_commit_model(value.0.clone(), value.1.clone(), cx))),
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !selected && let Some(r) = &mut this.checkout {
+                                r.drafting = None;
+                            }
+                            this.save_commit_model(value.0.clone(), value.1.clone(), cx);
+                        })),
                     );
                     n += 1;
                 }
@@ -164,9 +200,9 @@ impl Shell {
     fn draft_checkout_message(&mut self, target: String, cx: &mut Context<Self>) {
         let requested = target.clone();
         let Some(r) = &mut self.checkout else { return };
-        if r.drafting
+        if r.drafting.is_some()
             || r.checked.is_empty()
-            || r.pending.is_some()
+            || r.loading
             || self.checkout_writing
             || !r.message.read(cx).text().trim().is_empty()
         {
@@ -176,31 +212,31 @@ impl Shell {
         let snapshot = r.snapshot.clone();
         let field = r.message.clone();
         let dir = r.dir.clone();
-        r.drafting = true;
+        let request = Arc::downgrade(r.drafting.insert(Arc::new(())));
         r.error = None;
         let demo = self.mode == Mode::Demo;
         cx.spawn(async move |this, cx| {
             let (ticket, chosen) = (snapshot.clone(), selection.clone());
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    if demo {
-                        Ok("Increase the request limit to ten per minute".to_string())
-                    } else {
-                        generate(&dir, target, &snapshot, &selection)
-                    }
-                })
-                .await;
+            let worker = request.clone();
+            let result = if demo {
+                cx.background_executor().timer(Duration::from_millis(1800)).await;
+                Ok("Increase the request limit to ten per minute".to_string())
+            } else {
+                cx.background_executor().spawn(async move { generate(&dir, target, &snapshot, &selection, &worker) }).await
+            };
             let _ = this.update(cx, |this, cx| {
+                // An old reply must not end a replacement request.
+                if request.strong_count() == 0 {
+                    return;
+                }
                 let same_model = {
                     let w = this.shared().world.lock().unwrap_or_else(|e| e.into_inner());
                     choice(this.commit_model(), &w.providers).target.as_ref() == Some(&requested)
                 };
                 let Some(r) = this.checkout.as_mut().filter(|r| r.message == field) else { return };
-                r.drafting = false;
+                r.drafting = None;
                 if same_model
                     && !this.checkout_writing
-                    && r.pending.is_none()
                     && r.checked == chosen
                     && Arc::ptr_eq(&ticket, &r.snapshot)
                     && field.read(cx).text().trim().is_empty()
@@ -224,18 +260,26 @@ impl Shell {
 pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mut Context<Shell>) -> Div {
     let empty = r.message.read(cx).text().trim().is_empty();
     let chosen = choice(shell.commit_model(), &w.providers);
-    let label = if r.checked.is_empty() { "Stage files or hunks".into() } else { format!("{} staged", summary(&r.checked)) };
+    let label = if !r.discarding.is_empty() {
+        "Discarding…".into()
+    } else if r.checked.is_empty() {
+        "Stage files or hunks".into()
+    } else {
+        format!("{} staged", summary(&r.checked))
+    };
     let picker = model_picker(shell, w, &chosen, cx);
-    let generate = if r.drafting {
-        div()
-            .id("drafting")
-            .size(px(28.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(crate::charts::pulse(theme::cyan(), 0.).size(px(12.)))
-            .tooltip(tip("Generating commit message…"))
+    let generate = if let Some(token) = &r.drafting {
+        let request = Arc::downgrade(token);
+        super::super::tasks::compose_stop("cancel-commit-draft", "Stop generating commit message").on_click(cx.listener(
+            move |shell, _, _, cx| {
+                if request.strong_count() > 0
+                    && let Some(r) = &mut shell.checkout
+                {
+                    r.drafting = None;
+                    cx.notify();
+                }
+            },
+        ))
     } else {
         let hint = if r.checked.is_empty() {
             "Stage files or hunks to generate a commit message.".into()
@@ -261,41 +305,13 @@ pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mu
         .child(div().flex_none().w(px(1.)).h(px(14.)).bg(theme::white(0.14)))
         .child(picker)
         .child(num(label).ml(px(5.)).text_size(px(12.)).text_color(if disabled { theme::muted() } else { theme::body() }));
-    let single = selection::single_hunk(&r.checked);
-    let actions = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(10.))
-        .child(
-            action_if("ask-discard", !disabled)
-                .h(px(28.))
-                .px(px(9.))
-                .flex()
-                .items_center()
-                .rounded(px(7.))
-                .text_size(px(12.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if disabled { theme::muted() } else { theme::danger() })
-                .child(if single { "Discard staged hunk" } else { "Discard staged…" })
-                .when(single, |d| d.tooltip(tip("Discard the staged hunk. You can undo it.")))
-                .when(!disabled, |d| {
-                    let targets = r.checked.clone();
-                    let ticket = r.snapshot.clone();
-                    d.hover(|s| s.bg(theme::alpha(theme::danger(), 0.1))).on_click(cx.listener(move |this, _, _, cx| {
-                        if this.checkout.as_ref().is_some_and(|r| Arc::ptr_eq(&r.snapshot, &ticket) && r.checked == targets) {
-                            this.request_checkout_discard(targets.clone(), cx);
-                        }
-                    }))
-                }),
-        )
-        .child(if disabled || empty {
-            idle_button("checkout-commit", "Commit", "Stage files or hunks and enter a message.")
-        } else {
-            button("checkout-commit", "Commit", true)
-                .tooltip(tip("Commit only the selected files and hunks."))
-                .on_click(cx.listener(|this, _, _, cx| this.write_checkout(Edit::Commit, cx)))
-        });
+    let actions = if disabled || empty {
+        idle_button("checkout-commit", "Commit", "Stage files or hunks and enter a message.")
+    } else {
+        button("checkout-commit", "Commit", true)
+            .tooltip(tip("Commit only the selected files and hunks."))
+            .on_click(cx.listener(|this, _, _, cx| this.write_checkout(Edit::Commit, cx)))
+    };
     super::super::tasks::compose_card(r.message.clone(), Some(tools), actions, 8.).flex_none()
 }
 
@@ -303,6 +319,29 @@ pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mu
 mod tests {
     use super::*;
     use crate::model::{Account, Provider};
+
+    #[test]
+    fn cancelling_a_draft_signals_the_child_and_waits_for_cleanup() {
+        use std::io::Read;
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "trap 'echo stopped; exit 77' TERM; echo ready; for i in 1 2 3 4 5; do sleep 0.1; done"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut ready = [0; 6];
+        child.stdout.as_mut().unwrap().read_exact(&mut ready).unwrap();
+        assert_eq!(&ready, b"ready\n");
+        let active = Arc::new(());
+        let old = Arc::downgrade(&active);
+        drop(active);
+        let next = Arc::new(());
+        let out = wait_for_draft(child, &old).unwrap();
+        assert_eq!(out.status.code(), Some(77));
+        assert_eq!(out.stdout, b"stopped\n");
+        assert_eq!(old.strong_count(), 0);
+        assert_eq!(Arc::strong_count(&next), 1);
+    }
 
     #[test]
     fn checkout_model_uses_the_saved_provider_or_stays_unavailable() {

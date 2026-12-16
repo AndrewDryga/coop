@@ -5300,17 +5300,17 @@ pub fn message_box(
     } else {
         compose_action(id, false).bg(theme::white(0.06)).child(icon(glyph, 15., theme::muted())).tooltip(tip(why))
     };
-    let actions = div().flex().gap(px(6.)).child(submit).when(busy, |d| {
-        d.child(
-            compose_action("message-stop", true)
-                .bg(theme::white(0.10))
-                .hover(|s| s.bg(theme::white(0.16)))
-                .child(div().size(px(9.)).rounded(px(2.)).bg(theme::text()))
-                .tooltip(tip("Stop the agent"))
-                .on_click(stop),
-        )
-    });
+    let actions =
+        div().flex().gap(px(6.)).child(submit).when(busy, |d| d.child(compose_stop("message-stop", "Stop the agent").on_click(stop)));
     compose_card(input, None, actions, 12.)
+}
+
+pub(super) fn compose_stop(id: &'static str, hint: &'static str) -> gpui::Stateful<Div> {
+    compose_action(id, true)
+        .bg(theme::white(0.10))
+        .hover(|s| s.bg(theme::white(0.16)))
+        .child(div().size(px(9.)).rounded(px(2.)).bg(theme::text()))
+        .tooltip(tip(hint))
 }
 
 fn compose_action(id: &'static str, enabled: bool) -> gpui::Stateful<Div> {

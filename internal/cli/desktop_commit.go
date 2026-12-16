@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/agent"
@@ -65,7 +67,11 @@ func (a *app) desktopCommitMessage(in io.Reader, out io.Writer) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	// The desktop stops just this request. Let the box runner unwind its
+	// sandbox and network on cancellation before this process exits.
+	parent, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 	defer cancel()
 	access, err := box.ProjectNetworkAccess(ctx, a.cfg, repo)
 	if err != nil {
