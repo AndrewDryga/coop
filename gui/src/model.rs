@@ -1160,8 +1160,7 @@ pub struct NetSource {
     pub run: String,
     pub agent: String,
     pub live: bool,
-    /// How many of its connections and blocked attempts a log would list, all of them: `Net::log`
-    /// holds only the newest.
+    /// Timestamped events in Connections, including those outside the visible page.
     pub events: usize,
     /// Bytes per second received and sent, sampled over time.
     pub rx: Series,
@@ -1270,7 +1269,7 @@ pub struct Net {
     pub unread: Vec<UnreadRecord>,
     pub dests: Vec<Dest>,
     pub links: Vec<Link>,
-    pub log: VecDeque<NetEvent>,
+    pub log: Arc<VecDeque<NetEvent>>,
     /// The blocked attempts alone, newest first, for the marks on the
     /// throughput chart. Kept apart so allowed connections cannot push them out.
     pub blocks: VecDeque<NetEvent>,
@@ -4391,6 +4390,9 @@ pub fn parse_models(text: &str) -> std::collections::HashMap<String, Vec<String>
 /// the entry to add to the project's file to allow it, when the record proves one.
 #[derive(Default, Clone)]
 pub struct Blocked {
+    pub run_id: String,
+    pub edit: Option<RuleEdit>,
+    pub edit_error: String,
     pub host: String,
     /// How many times, and coop's sentence for why.
     pub causes: Vec<(u64, String)>,
@@ -4403,12 +4405,19 @@ pub struct Blocked {
     pub failed: String,
 }
 
+#[derive(Clone)]
+pub struct RuleEdit {
+    pub dir: String,
+    /// Empty when a rule in the selected checkout already covers the request.
+    pub digest: String,
+}
+
 #[derive(Default, Clone)]
 pub struct BlockedFix {
     pub file: String,
     pub key: String,
     pub yaml: String,
-    /// The record shows only a lookup, so the rule assumes TLS on port 443.
+    /// A lookup or direct connection suggests TLS without proving it.
     pub likely: bool,
 }
 
@@ -4429,7 +4438,8 @@ pub fn parse_blocked_json(text: &str) -> Blocked {
         yaml: s(f, "yaml"),
         likely: f.get("likely").and_then(Value::as_bool).unwrap_or(false),
     });
-    let event = v.get("causes").and_then(|c| c.get(0)).and_then(|c| c.get("explanation")).and_then(|e| e.get("event"));
+    let mut events = v["causes"].as_array().into_iter().flatten().filter_map(|c| c["explanation"].get("event"));
+    let event = events.clone().find(|e| e["port"].as_u64().is_some()).or_else(|| events.next());
     let how = match event.map(|e| s(e, "kind")).unwrap_or_default().as_str() {
         "tls_denied" => "TLS",
         "dns_denied" => "DNS lookup",
@@ -4438,7 +4448,7 @@ pub fn parse_blocked_json(text: &str) -> Blocked {
         _ => "",
     };
     let port = event.and_then(|e| e.get("port")).and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok());
-    Blocked { host: s(&v, "host"), causes, how: how.to_string(), port, fix, failed: String::new() }
+    Blocked { run_id: s(&v, "run_id"), host: s(&v, "host"), causes, how: how.to_string(), port, fix, ..Default::default() }
 }
 
 /// A missing model follows the provider's configuration. Keep that separate
@@ -5047,15 +5057,20 @@ mod preset_tests {
 
     #[test]
     fn a_blocked_host_says_how_it_was_asked_and_on_which_port() {
-        let text = r#"{"host":"registry.npmjs.org","causes":[
+        let text = r#"{"run_id":"run-one","host":"registry.npmjs.org","causes":[
             {"count":5,"explanation":{"message":"No rule.","event":{"kind":"tls_denied","port":443}}}],
             "fix":{"file":".agent/project.yaml","key":"box.egress_rules","yaml":"  - to: x\n","likely":true,"then":"coop approve"}}"#;
         let b = super::parse_blocked_json(text);
+        assert_eq!(b.run_id, "run-one");
         assert_eq!((b.how.as_str(), b.port, b.causes.len()), ("TLS", Some(443), 1));
         assert!(b.fix.is_some_and(|f| f.likely));
         let lookup = r#"{"host":"x","causes":[{"count":1,"explanation":{"message":"m","event":{"kind":"dns_denied"}}}]}"#;
         let lookup = super::parse_blocked_json(lookup);
         assert_eq!((lookup.how.as_str(), lookup.port, lookup.fix.is_none()), ("DNS lookup", None, true));
+        let mixed = r#"{"causes":[{"explanation":{"event":{"kind":"dns_denied"}}},
+            {"explanation":{"event":{"kind":"direct_tcp_attempt","port":8443}}}]}"#;
+        let mixed = super::parse_blocked_json(mixed);
+        assert_eq!((mixed.how.as_str(), mixed.port), ("TCP", Some(8443)));
     }
 
     #[test]

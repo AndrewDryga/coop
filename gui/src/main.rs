@@ -4571,11 +4571,18 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         };
         let turn = |cx: &mut gpui::AsyncApp, dy: f32, touch_phase: gpui::TouchPhase| send(cx, vec![event(dy, touch_phase)]);
         let room = (f32::from(list.max_offset().y), f32::from(page.max_offset().y));
+        let right = f32::from(list.bounds().right());
+        let header = f32::from(list.bounds().top()) - 23.;
+        click(cx, right - 28., header);
+        send(cx, vec![]);
+        let older = at(&list);
+        click(cx, right - 56., header);
+        send(cx, vec![]);
+        check("Connections pages forward and back without moving Network", older < -46. && at(&list) == 0. && at(&page) == 0.);
         turn(cx, -40., gpui::TouchPhase::Started);
         turn(cx, -40., gpui::TouchPhase::Moved);
         let first = (at(&list), at(&page));
-        // The list draws more rows as it nears its end, so it is at its last row once a turn
-        // leaves it at the end of what it drew.
+        // Offscreen rows still count toward the full range of the scrollbar.
         let mut turns = 0;
         while at(&list) > 0.5 - f32::from(list.max_offset().y) && turns < 100 {
             turn(cx, -400., gpui::TouchPhase::Moved);
@@ -5724,7 +5731,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     let saved = saved && dropped;
     check("a saved subtask is rewritten in its row, Return keeps it, and one left empty is removed", lit && saved);
 
-    // Blocked activity: coop's setup checks come in on the chip, and Allow… opens that host's fix.
+    // Blocked activity: coop's setup checks come in on the chip, and rule creation starts in the host detail.
     let _ = window.update(cx, |s, _, cx| {
         s.go(Page::Network, cx);
         s.open_activity(true, false, cx);
@@ -5739,10 +5746,19 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     click(cx, 358., 87.);
     send(cx, vec![]);
     check("coop's setup checks are hidden until their chip is pressed", hidden && shown && !setup(cx));
-    click(cx, 1356., 334.);
+    click(cx, 585., 334.);
+    send(cx, vec![]);
+    check(
+        "a blocked destination shows its attempts first",
+        window.update(cx, |s, _, _| s.showing_activity() && !s.activity.view.hosts && s.blocked.is_none()).unwrap_or(false),
+    );
+    click(cx, 1347., 232.);
     send(cx, vec![]);
     let allowed = window.update(cx, |s, _, _| s.blocked.as_ref().is_some_and(|(_, host)| host == "registry.yarnpkg.com") && !s.activity.open).unwrap_or(false);
-    check("Allow… on a blocked host opens the panel with that host's fix", allowed);
+    check("Create rule opens the selected host's fix", allowed);
+    click(cx, 1360., 861.);
+    send(cx, vec![]);
+    check("adding a rule opens access review", window.update(cx, |s, _, _| s.approval.is_some() && s.blocked.is_none()).unwrap_or(false));
 
     // The first launch, from a plan saved from a real project. Each stage's main button names
     // the first thing still missing.

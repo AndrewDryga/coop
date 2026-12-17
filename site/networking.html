@@ -220,16 +220,19 @@ Then run:
 </section><section class="doc-section reference-section" id="network-modes"><h2>Network modes</h2>
 <p>In the desktop app, select the project and open <strong>Network → Network settings</strong>.
 Choose the mode and whether to <strong>Use project services</strong>. The preview lists any
-rules the change removes. <strong>Save settings</strong> updates <code>.agent/project.yaml</code>.
-If the panel asks for approval, check the permissions before approving.
-Declining keeps the file edit and leaves the request unapproved.</p>
+rules the change removes. When the mode change is the only permission to review,
+<strong>Save and approve</strong> updates <code>.agent/project.yaml</code> and approves the change for
+new runs and running editor sessions. <strong>Save only</strong> and <strong>Save settings</strong> just
+update the file. If the permissions change or include other requests, Coop
+shows a separate review. Declining leaves the saved file in place.</p>
 <p>For a project without extra destinations or services, Filtered works without
 adding rules. If a Compose file lists services this box can skip, clear <strong>Use
 project services</strong>. This sets <code>box.network</code> to <code>false</code> and removes service rules
 while keeping other filtered rules. Open and Offline remove all filtered rules.
 Offline also prevents the agent from reaching its provider.</p>
 <p>The CLI offers the same preview. For example, <code>coop net settings --json filtered off</code>
-shows the change and its digest. Save that edit with
+shows the change and its digest. A matching mode review also includes
+<code>approval_digest</code> for <code>coop approve</code>. Save the file edit with
 <code>coop net settings --apply &lt;digest&gt; filtered off</code>, then use <code>coop approve</code> for
 any pending permissions.</p>
 <p>Every box uses filtered networking unless you or the project choose another mode, even outside a
@@ -1181,6 +1184,11 @@ in <code>--json</code>. Other connections that co:op can&#39;t attribute to the 
 <code>Other observed endpoints</code> with the reason, and don&#39;t count as allowed traffic.</li>
 </ul>
 <h3 id="why-a-connection-was-blocked">Why a connection was blocked</h3>
+<p>In the desktop app, open <strong>Network → Hosts blocked</strong> and select a destination.
+The list shows the attempts, which project made each one and why it failed.
+Choose <strong>Create rule…</strong> to see the suggested rule for a checkout and port.
+<strong>Add rule</strong> saves it to that checkout and opens the access review.
+If the checkout is gone, you can still inspect the recorded attempts.</p>
 <p><code>coop net blocked &lt;host&gt;</code> finds this project&#39;s newest run that blocked that host, groups its
 blocked attempts by cause and counts repeats:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Why a connection was blocked code example" tabindex="0"><code class="language-bash">coop net blocked registry.example.com              # the newest run

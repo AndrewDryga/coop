@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Weak};
 
@@ -501,25 +501,76 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
     (map, height)
 }
 
-fn log(shell: &Shell, w: &World, height: f32, any_live: bool, cx: &mut Context<Shell>) -> Div {
-    let now_t = now();
-    let mut events: Vec<&NetEvent> = w.net.log.iter().filter(|e| !e.aside && shell.scope.has_run(&e.project, &e.run)).collect();
-    let listed = events.len();
-    let total: usize = w.net.sources.iter().filter(|s| !s.aside && shell.scope.has_run(&s.project, &s.run)).map(|s| s.events).sum();
-    events.truncate(shell.rows_shown("net-log", 48, listed));
-    // The page keeps the newest connections. Past them, the last row opens the record of the run
-    // the oldest one belongs to, which lists all of its own.
-    // Not offered while that record is open beside the page: the row would close it.
-    let older = events
-        .last()
-        .filter(|e| events.len() == listed && total > listed && shell.record.as_ref().is_none_or(|r| r.1 != e.record))
-        .map(|e| (e.project.clone(), e.record.clone()));
-    // Keep the full scroll range, but only build sparklines and labels near the viewport.
+// Both lists page their existing scroll area. Keep a partial bottom row in
+// the count and snap the final step to the actual bottom, even on resize.
+struct PageRange {
+    start: usize,
+    end: usize,
+    newer: f32,
+    older: f32,
+    top: f32,
+    limit: f32,
+}
+
+impl PageRange {
+    fn new(total: usize, row: f32, height: f32, top: f32) -> Self {
+        let limit = (total as f32 * row - height).max(0.);
+        let top = top.clamp(0., limit);
+        let step = (height / row).floor().max(1.) * row;
+        Self {
+            start: (top / row).floor() as usize,
+            end: (((top + height) / row).ceil() as usize).min(total),
+            newer: (((top / step).ceil() - 1.) * step).max(0.),
+            older: (((top / step).floor() + 1.) * step).min(limit),
+            top,
+            limit,
+        }
+    }
+
+    fn controls(&self, scroll: &Scroll, total: usize, runs: bool, cx: &mut Context<Shell>) -> Div {
+        let count = if self.limit > 0. {
+            format!("{}–{} of {}", fmt_count((self.start + 1) as u64), fmt_count(self.end as u64), fmt_count(total as u64))
+        } else {
+            fmt_count(total as u64)
+        };
+        let arrow = |id, glyph, label, target: f32, enabled| {
+            icon_button_if(id, glyph, label, enabled).size(px(24.)).when(enabled, |b| {
+                let handle = scroll.handle.clone();
+                b.on_click(cx.listener(move |_, _, _, cx| {
+                    handle.set_offset(gpui::point(px(0.), px(-target)));
+                    cx.notify();
+                }))
+            })
+        };
+        let (back, forward, newer, older) = if runs {
+            ("newer-runs", "older-runs", "Newer runs", "Older runs")
+        } else {
+            ("newer-connections", "older-connections", "Newer connections", "Older connections")
+        };
+        div().flex().items_center().gap(px(4.)).when(total > 0, |d| d.child(num(count).text_size(px(12.)).text_color(theme::muted()))).when(
+            self.limit > 0.,
+            |d| {
+                d.child(arrow(back, "left", newer, self.newer, self.top > 0.)).child(arrow(
+                    forward,
+                    "right",
+                    older,
+                    self.older,
+                    self.top < self.limit,
+                ))
+            },
+        )
+    }
+}
+
+fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
     const ROW: f32 = 46.;
+    let now_t = now();
+    let events = &shell.recorded_runs.connections;
+    let total = events.len();
     let scroll = shell.scroll("net-log");
-    let top = (-f32::from(scroll.handle.offset().y)).max(0.);
-    let start = ((top / ROW) as usize).saturating_sub(2).min(events.len());
-    let end = (((top + height) / ROW).ceil() as usize + 2).min(events.len());
+    let page = PageRange::new(total, ROW, height - 48., -f32::from(scroll.handle.offset().y));
+    let start = page.start.saturating_sub(2);
+    let end = (page.end + 2).min(total);
     let gap = |count: usize| div().flex_none().h(px(ROW * count as f32));
     // The rate between this box and this host in the half minute before the
     // connection, thinned to a few dozen points.
@@ -534,7 +585,8 @@ fn log(shell: &Shell, w: &World, height: f32, any_live: bool, cx: &mut Context<S
         let every = (window.len() / 36).max(1);
         window.iter().step_by(every).copied().collect()
     };
-    let rows = events.iter().enumerate().take(end).skip(start).map(|(i, e)| {
+    let rows = (start..end).map(|i| {
+        let e = &w.net.log[events[i]];
         let age = (now_t - e.t) as f32;
         let fresh = (1.0 - age / 1.4).clamp(0.0, 1.0);
         let (word, color) = match e.verdict {
@@ -599,14 +651,7 @@ fn log(shell: &Shell, w: &World, height: f32, any_live: bool, cx: &mut Context<S
         .flex()
         .flex_col()
         .overflow_hidden()
-        .child(panel_head(
-            "Connections",
-            div().text_size(px(12.5)).text_color(theme::muted()).child(match (total, any_live) {
-                (0, _) => String::new(),
-                (n, true) => format!("{} · newest first", fmt_count(n as u64)),
-                (n, false) => fmt_count(n as u64),
-            }),
-        ))
+        .child(panel_head("Connections", page.controls(&scroll, total, false, cx)))
         .child(
             div()
                 .id("net-log")
@@ -617,30 +662,8 @@ fn log(shell: &Shell, w: &World, height: f32, any_live: bool, cx: &mut Context<S
                 .flex_col()
                 .child(gap(start))
                 .children(rows)
-                .child(gap(events.len() - end))
-                .children(older.map(|(project, record)| {
-                    action("net-log-older")
-                        .h(px(ROW))
-                        .flex_none()
-                        .px(px(16.))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .border_t_1()
-                        .border_color(theme::rule())
-                        .hover(|s| s.bg(theme::white(0.04)))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_record(&project, &record, cx)))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(12.5))
-                                .text_color(theme::body())
-                                .clipped(format!("{} older connections: open the run's record", fmt_count((total - listed) as u64))),
-                        )
-                        .child(icon("right", 12., theme::muted()))
-                }))
-                .when(events.is_empty(), |d| match w.unread_in(&shell.scope) {
+                .child(gap(total - end))
+                .when(total == 0, |d| match w.unread_in(&shell.scope) {
                     Some(r) if r.failed => d.child(empty_state("network", "Connections unavailable", "")),
                     Some(_) => d.children([0.64, 0.48, 0.56].map(|width| {
                         div().px(px(16.)).py(px(12.)).child(div().w(relative(width)).h(px(8.)).rounded(px(4.)).bg(theme::ring()))
@@ -656,11 +679,35 @@ fn log(shell: &Shell, w: &World, height: f32, any_live: bool, cx: &mut Context<S
 #[derive(Default)]
 pub struct RecordedRuns {
     index: Weak<NetRuns>,
+    log: Weak<VecDeque<NetEvent>>,
+    connections: Vec<usize>,
+    record: Option<String>,
+    inspected: Vec<usize>,
     scope: Scope,
     rows: Vec<usize>,
 }
 
 impl RecordedRuns {
+    // Resolve a quiet project's page once per published log, even when
+    // thousands of newer events from another project precede its first row.
+    fn sync_connections(&mut self, log: &Arc<VecDeque<NetEvent>>, record: Option<&str>, scope_changed: bool) {
+        if !scope_changed && self.log.as_ptr() == Arc::as_ptr(log) && self.record.as_deref() == record {
+            return;
+        }
+        self.log = Arc::downgrade(log);
+        self.record = record.map(String::from);
+        self.connections.clear();
+        self.inspected.clear();
+        for (i, event) in log.iter().enumerate() {
+            if !event.aside && self.scope.has_run(&event.project, &event.run) {
+                self.connections.push(i);
+            }
+            if record == Some(event.record.as_str()) {
+                self.inspected.push(i);
+            }
+        }
+    }
+
     fn sync(&mut self, index: &Arc<NetRuns>, scope: &Scope) -> bool {
         let changed = self.scope != *scope;
         if changed || self.index.as_ptr() != Arc::as_ptr(index) {
@@ -677,42 +724,11 @@ fn runs(shell: &mut Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     const PAGE: usize = 5;
     const ROW: f32 = 36.;
     let scroll = shell.scroll("net-runs");
-    if shell.recorded_runs.sync(&w.net.runs, &shell.scope) {
-        scroll.handle.set_offset(Default::default());
-    }
     let list = &shell.recorded_runs.rows;
     let total = list.len();
-    let last = total.saturating_sub(PAGE);
-    let offset = (-f32::from(scroll.handle.offset().y) / ROW).clamp(0., last as f32);
-    let start = offset.floor() as usize;
-    let end = (offset.ceil() as usize + PAGE).min(total);
-    let count = if total > PAGE {
-        format!("{}–{} of {}", fmt_count((start + 1) as u64), fmt_count(end as u64), fmt_count(total as u64))
-    } else {
-        fmt_count(total as u64)
-    };
-    // Snap to page boundaries even when the last page overlaps its predecessor.
-    let newer = (offset.ceil() as usize).saturating_sub(1) / PAGE * PAGE;
-    let older = ((start / PAGE + 1) * PAGE).min(last);
-    let pager =
-        div().flex().items_center().gap(px(4.)).child(num(count).text_size(px(12.)).text_color(theme::muted())).when(total > PAGE, |d| {
-            let page = |id: &'static str, glyph: &'static str, label: &'static str, target: usize, enabled: bool| {
-                icon_button_if(id, glyph, label, enabled).size(px(24.)).when(enabled, |b| {
-                    let handle = scroll.handle.clone();
-                    b.on_click(cx.listener(move |_, _, _, cx| {
-                        handle.set_offset(gpui::point(px(0.), px(-(target as f32) * ROW)));
-                        cx.notify();
-                    }))
-                })
-            };
-            d.child(page("newer-runs", "left", "Newer runs", newer, offset > 0.)).child(page(
-                "older-runs",
-                "right",
-                "Older runs",
-                older,
-                offset < last as f32,
-            ))
-        });
+    let page = PageRange::new(total, ROW, ROW * PAGE as f32, -f32::from(scroll.handle.offset().y));
+    let pager = page.controls(&scroll, total, true, cx);
+    let (start, end) = (page.start, page.end);
     // Keep the scrollbar proportional to the full list. As in the record
     // drawer, the offscreen rows are two spacers, even for years of runs.
     let from = start.saturating_sub(PAGE);
@@ -786,6 +802,13 @@ fn runs(shell: &mut Shell, w: &World, cx: &mut Context<Shell>) -> Div {
 }
 
 pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
+    let changed = shell.recorded_runs.sync(&w.net.runs, &shell.scope);
+    shell.recorded_runs.sync_connections(&w.net.log, shell.record.as_ref().map(|r| r.1.as_str()), changed);
+    if changed {
+        for id in ["net-runs", "net-log"] {
+            shell.scroll(id).handle.set_offset(Default::default());
+        }
+    }
     let sources = w.sources_in(&shell.scope);
     let hosts = reached(w, &shell.scope, &sources);
     let counts = w.network_counts(&shell.scope, &sources);
@@ -877,7 +900,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
                 .gap(px(16.))
                 .when(narrow, |d| d.flex_col())
                 .child(map_panel)
-                .child(log(shell, w, if narrow { 320. } else { side_h }, live > 0, cx).when(narrow, |d| d.w_full())),
+                .child(log(shell, w, if narrow { 320. } else { side_h }, cx).when(narrow, |d| d.w_full())),
         )
         .child(
             // Side by side, the two panels are one height.
@@ -1574,7 +1597,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                     .gap(px(5.))
                     .child(fact("Checkout", checkout, false))
                     .when_some(dir.clone(), |d, dir| d.child(fact("Folder", crate::onboard::tilde(std::path::Path::new(&dir)), true)))
-                    .child(fact("Host", host.clone(), true))
+                    .when(!b.run_id.is_empty(), |d| d.child(fact("Run", b.run_id.clone(), true)))
                     .child(fact("Request", asked, false)),
             );
             body = body.child(div().mt(px(16.)).flex().flex_col().gap(px(8.)).children(b.causes.iter().map(|&(count, ref why)| {
@@ -1588,14 +1611,6 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
             })));
             let head = |text: String| {
                 div().mt(px(22.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(text)
-            };
-            let step = |n: usize, text: &str| {
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(9.))
-                    .child(num(format!("{n}.")).w(px(14.)).flex_none().text_size(px(12.5)).line_height(px(19.)).text_color(theme::muted()))
-                    .child(div().flex_1().min_w_0().child(said(text.to_string(), theme::body())))
             };
             if let Some(fix) = &b.fix {
                 let yaml = fix.yaml.clone();
@@ -1612,11 +1627,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                                 .text_size(px(12.5))
                                 .line_height(px(18.))
                                 .text_color(theme::muted())
-                                .child(if b.how == "TLS" {
-                                    "The box asked for this name on port 443. The rule assumes the program used TLS, as https:// does."
-                                } else {
-                                    "The record shows only a name lookup, so this rule assumes HTTPS on port 443."
-                                }),
+                                .child("Check that the program uses TLS on the proposed port."),
                         )
                     })
                     .child(
@@ -1630,17 +1641,15 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                             .text_color(theme::text())
                             .children(fix.yaml.lines().map(|l| div().child(l.to_string()))),
                     )
-                    .child(head("To allow it".into()))
-                    .child(
-                        div()
-                            .mt(px(8.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .child(step(1, &format!("Add the rule to {} in this checkout.", fix.file)))
-                            .child(step(2, "Approve the change: it shows under Needs you, or run coop approve in this folder."))
-                            .child(step(3, "Start the run again. A box that is running keeps the rules it started with.")),
-                    );
+                    .when(!b.edit_error.is_empty(), |d| d.child(div().mt(px(10.)).child(said(b.edit_error.clone(), theme::warning()))))
+                    .when_some(b.edit.as_ref(), |d, edit| {
+                        let hint = if edit.digest.is_empty() {
+                            "An existing rule already covers this request."
+                        } else {
+                            "Review access after adding the rule. Changes apply to new runs."
+                        };
+                        d.child(div().mt(px(10.)).child(said(hint.into(), theme::muted())))
+                    });
                 let file = fix.file.clone();
                 foot = foot
                     .child(div().flex_1())
@@ -1650,35 +1659,32 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                             .px(px(16.))
                             .on_click(cx.listener(move |this, _, _, cx| this.copy(&yaml, cx))),
                     )
-                    .child(
-                        button("blocked-open", "Open project file", true)
-                            .h(px(32.))
-                            .px(px(16.))
-                            .on_click(cx.listener(move |this, _, _, cx| this.open_blocked_file(&file, cx))),
-                    );
+                    .map(|d| {
+                        if shell.blocked_saving {
+                            return d.child(busy_button("blocked-save", "Adding rule…"));
+                        }
+                        if let Some(edit) = &b.edit {
+                            let label = if edit.digest.is_empty() { "Review access" } else { "Add rule" };
+                            return d.child(
+                                button("blocked-save", label, true)
+                                    .h(px(32.))
+                                    .px(px(16.))
+                                    .on_click(cx.listener(|this, _, _, cx| this.add_blocked_rule(cx))),
+                            );
+                        }
+                        d.child(
+                            button("blocked-open", "Open project file", true)
+                                .h(px(32.))
+                                .px(px(16.))
+                                .on_click(cx.listener(move |this, _, _, cx| this.open_blocked_file(&file, cx))),
+                        )
+                    });
             } else {
                 body = body.child(head("No rule to propose".into())).child(div().mt(px(6.)).child(said(
                     "The record does not show a connection type and port that a rule could name. Nothing was allowed.".into(),
                     theme::body(),
                 )));
             }
-            body = body
-                .child(head("To keep it blocked".into()))
-                .child(div().mt(px(6.)).child(said("Change nothing.".into(), theme::body())));
-            let apart = match &fork {
-                Some(_) => "This fork has its own project file and its own approval. An approval in the project does not reach it.",
-                None => {
-                    "A new fork copies this project's approvals. \
-                     A fork that exists already needs the rule and coop approve in its own folder."
-                }
-            };
-            body = body
-                .child(head("Forks and builds".into()))
-                .child(div().mt(px(6.)).child(said(apart.into(), theme::body())))
-                .child(div().mt(px(6.)).child(said(
-                    "What .agent/Dockerfile installs is fetched during coop build, which this rule does not cover.".into(),
-                    theme::body(),
-                )));
         }
     }
     Some(
@@ -1744,12 +1750,12 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
         .collect();
     // Every connection and blocked attempt of the run, read a page at a time as the list scrolls.
     let total: usize = sources.iter().map(|&i| w.net.sources[i].events).sum();
-    let arrived = w.net.log.iter().filter(|e| e.record == id).count();
+    let arrived = shell.recorded_runs.inspected.len();
     let wanted = shell.rows_shown("record-body", crate::live::RECORD_PAGE, next_page(arrived, total));
     if shell.mode == Mode::Live {
         crate::live::want_record_rows(wanted);
     }
-    let events: Vec<&NetEvent> = w.net.log.iter().filter(|e| e.record == id).take(wanted).collect();
+    let events = &shell.recorded_runs.inspected[..arrived.min(wanted)];
     // A run can reach thousands of hosts: only the rows near the visible part are built. Each list
     // starts below a heading, and below a notice when there is one, so the guess errs early.
     const ROW: f32 = 34.;
@@ -1838,7 +1844,8 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                 num(fmt_bytes(r.bytes as f64)).text_size(px(12.)).text_color(theme::body())
             })
     });
-    let event_rows = events.iter().enumerate().take(events_to).skip(events_from).map(|(i, e)| {
+    let event_rows = (events_from..events_to).map(|i| {
+        let e = &w.net.log[events[i]];
         let (word, color) = match e.verdict {
             Verdict::Allowed => ("Allowed", theme::success()),
             Verdict::Blocked => ("Blocked", theme::danger()),
@@ -2053,6 +2060,52 @@ mod tests {
         // A few hosts are all drawn, in the same order.
         let (shown, hidden) = drawn(&hosts[25..]);
         assert_eq!((names(shown), hidden.len()), (names(hosts[25..].iter().collect()), 0));
+    }
+
+    #[test]
+    fn connection_pages_follow_the_selected_scope_and_keep_the_drawer_independent() {
+        let event = |project: &str, aside| NetEvent {
+            aside,
+            record: project.into(),
+            t: 0.,
+            at: std::time::UNIX_EPOCH,
+            project: project.into(),
+            run: project.into(),
+            source: String::new(),
+            host: "repo.hex.pm".into(),
+            port: 443,
+            proto: "tls".into(),
+            verdict: Verdict::Allowed,
+            bytes: None,
+            note: String::new(),
+        };
+        let mut log = VecDeque::from(vec![event("busy", false); 5000]);
+        log.extend([event("quiet", false), event("drawer", true)]);
+        let log = Arc::new(log);
+        let mut view = RecordedRuns::default();
+        let runs = Arc::new(NetRuns::default());
+        let changed = view.sync(&runs, &narrowed("quiet", &[]));
+        view.sync_connections(&log, Some("drawer"), changed);
+        assert_eq!(view.connections, [5000]);
+        assert_eq!(view.inspected, [5001]);
+        let changed = view.sync(&runs, &Scope::default());
+        view.sync_connections(&log, None, changed);
+        assert_eq!(view.connections.len(), 5001);
+        assert!(view.inspected.is_empty());
+        view.sync_connections(&Arc::new(VecDeque::new()), None, false);
+        assert!(view.connections.is_empty());
+    }
+
+    #[test]
+    fn page_controls_reach_the_last_partial_connection_and_go_back() {
+        let page = |top| PageRange::new(32, 46., 272., top);
+        let first = page(0.);
+        assert_eq!((first.start, first.end, first.newer, first.older), (0, 6, 0., 230.));
+        let last = page(99999.);
+        assert_eq!((last.start, last.end, last.older, last.newer), (26, 32, 1200., 1150.));
+        assert_eq!(page(last.newer).older, last.top);
+        assert_eq!(PageRange::new(5, 36., 180., 80.).limit, 0.);
+        assert_eq!(PageRange::new(0, 46., 272., 80.).end, 0);
     }
 
     #[test]

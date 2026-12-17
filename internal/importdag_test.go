@@ -77,7 +77,7 @@ var allowedEdges = map[string][]string{
 	"runtime":               {"config", "processidentity"},
 	"safefile":              nil,
 	"safetext":              nil,
-	"scaffold":              {"agent", "project", "safefile", "shadowpath", "taskstate"},
+	"scaffold":              {"agent", "egress", "project", "safefile", "shadowpath", "taskstate"},
 	"session":               {"randid"},
 	"sessionsvc":            {"agent", "box", "config", "egress", "forkspace", "hostsurface", "ladder", "mcp", "networkstate", "networkview", "preset", "processidentity", "runtime", "safefile", "secretscan", "session", "shadowpath", "tasks", "workerproto"},
 	"secretname":            nil,

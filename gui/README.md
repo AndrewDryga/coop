@@ -330,6 +330,12 @@ time range, a host to see its attempts, or an attempt to focus on its run.
 Use **Time** to reverse the order. Hover an attempt for the full IDs and
 available run totals. Click **Network** above the chart to return to the map.
 
+From a host's attempts, choose **Create rule…**. If several checkouts or ports
+qualify, pick the one you want. **Add rule** saves the displayed TLS rule in
+that checkout's `.agent/project.yaml` and opens the access review. Only
+approval allows future runs to use it. A removed checkout's history stays
+readable even when you can no longer add a rule there.
+
 A launch agent identifies the box. Any process in it could have made the request.
 Older records may lack that identity. Setup checks are labelled separately.
 Only retained attempts are listed. DNS requests, TLS connections and blocked
@@ -798,8 +804,9 @@ notification. Items already waiting when the window opens do not.
   Scroll, drag the scrollbar or use the arrows to move five runs at a time.
   Select a row to open its network details. Runs with only an SSH log
   show sign-ins and refusals.
-- The Network page lists the newest 200 connections under their total. Past them, the last row
-  opens the run's record, which lists every connection and loads more as you scroll.
+- **Connections** lists every recorded connection for the sessions shown.
+  Use the arrows to move one screen at a time or scroll to any row. The
+  range in the header follows the visible connections.
 - Check output stays in the window. Coop retains the result and duration of the last run.
 - **Discard** asks for confirmation before removing a fork and its work. **Merge** runs
   the project's merge policy. Once a merge or check starts, the window cannot cancel it.

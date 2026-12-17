@@ -1243,7 +1243,7 @@ impl Sim {
                 link.seen = t;
                 let bytes = if burst { rate * rng.range(0.4, 2.2) } else { wire.base * rng.range(0.5, 6.0) };
                 sources[wire.src].events += 1;
-                push_event(log, event(&sources[wire.src], &dests[wire.dst], Verdict::Allowed, Some(bytes as u64)));
+                push_event(Arc::make_mut(log), event(&sources[wire.src], &dests[wire.dst], Verdict::Allowed, Some(bytes as u64)));
             }
         }
         self.block_in -= dt;
@@ -1266,7 +1266,7 @@ impl Sim {
                 let blocked = event(&sources[self.links[i].src], &dests[self.links[i].dst], Verdict::Blocked, None);
                 blocks.push_front(blocked.clone());
                 blocks.truncate(300);
-                push_event(log, blocked);
+                push_event(Arc::make_mut(log), blocked);
                 newly_blocked = true;
             }
         }

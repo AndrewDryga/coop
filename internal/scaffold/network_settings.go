@@ -33,7 +33,7 @@ var errSettingsChanged = errors.New("project settings changed since the preview.
 
 // ProjectNetworkSettings reads the current settings when mode is empty, previews
 // a choice otherwise, and writes only a choice whose preview digest matches.
-func ProjectNetworkSettings(repo string, inherited func() (egress.Mode, error), mode egress.Mode, services bool, digest string) (NetworkSettings, error) {
+func ProjectNetworkSettings(repo string, inherited func() (egress.Mode, error), mode egress.Mode, services bool, digest string, rule *egress.Rule) (NetworkSettings, error) {
 	var plan NetworkSettings
 	path, err := filepath.EvalSymlinks(repo)
 	if err != nil {
@@ -79,32 +79,51 @@ func ProjectNetworkSettings(repo string, inherited func() (egress.Mode, error), 
 		mode, services = current, on
 	}
 	plan.Mode, plan.Services = mode.Word(), services
-	if current == mode && on == services {
+	if rule != nil {
+		if current != egress.Filtered || mode != current || services != on {
+			return plan, errors.New("only filtered access uses host rules")
+		}
+		for _, existing := range b.EgressRules {
+			if egress.Covers(existing, *rule) {
+				rule = nil
+				break
+			}
+		}
+		if rule != nil {
+			b.EgressRules, err = egress.NormalizeRules(append(b.EgressRules, *rule))
+			if err != nil {
+				return plan, err
+			}
+		}
+	}
+	if current == mode && on == services && rule == nil {
 		if digest != "" {
 			return plan, errSettingsChanged
 		}
 		return plan, nil
 	}
-	if services != network {
-		b.Network = &services
-	}
-	var keep []egress.Rule
-	for _, r := range b.EgressRules {
-		if mode != egress.Filtered || (!services && r.To.Service != "") {
-			plan.Removed = append(plan.Removed, r)
-		} else {
-			keep = append(keep, r)
+	if rule == nil {
+		if services != network {
+			b.Network = &services
+		}
+		var keep []egress.Rule
+		for _, r := range b.EgressRules {
+			if mode != egress.Filtered || (!services && r.To.Service != "") {
+				plan.Removed = append(plan.Removed, r)
+			} else {
+				keep = append(keep, r)
+			}
+		}
+		if len(plan.Removed) > 0 {
+			b.EgressRules = keep
+		}
+		// Rules implicitly select filtered. Removing the last one must never
+		// fall back to a previously saved Open preference.
+		if mode != current || b.Egress == "" && len(plan.Removed) > 0 && len(keep) == 0 {
+			b.Egress = string(mode)
 		}
 	}
-	if len(plan.Removed) > 0 {
-		b.EgressRules = keep
-	}
-	// Rules implicitly select filtered. Removing the last one must never
-	// fall back to a previously saved Open preference.
-	if mode != current || b.Egress == "" && len(plan.Removed) > 0 && len(keep) == 0 {
-		b.Egress = string(mode)
-	}
-	next, err := editNetworkYAML(before.data, p, len(plan.Removed) > 0)
+	next, err := editNetworkYAML(before.data, p, len(plan.Removed) > 0, rule)
 	if err != nil {
 		return plan, err
 	}
@@ -159,7 +178,7 @@ var errNetworkLayout = errors.New("could not safely edit the network settings in
 
 // Keep comments, spacing and unrelated configuration in the project's own
 // format. Use YAML positions rather than matching keys in comments or scripts.
-func editNetworkYAML(data []byte, want *project.Project, remove bool) ([]byte, error) {
+func editNetworkYAML(data []byte, want *project.Project, remove bool, rule *egress.Rule) ([]byte, error) {
 	// yaml.v3 counts these as newlines too. Do not use such line numbers
 	// as indexes into an LF-delimited document.
 	if strings.ContainsAny(strings.ReplaceAll(string(data), "\r\n", ""), "\r\u0085\u2028\u2029") {
@@ -236,6 +255,50 @@ func editNetworkYAML(data []byte, want *project.Project, remove bool) ([]byte, e
 				suffix = " " + val.LineComment
 			}
 			lines[val.Line-1] = line[:val.Column-1] + field.value + suffix
+		}
+	}
+	if rule != nil {
+		var item yaml.Node
+		if err := item.Encode(rule); err != nil {
+			return nil, err
+		}
+		item.Style = yaml.FlowStyle
+		var list *yaml.Node
+		for i := 0; i < len(box.Content); i += 2 {
+			if box.Content[i].Value == "egress_rules" {
+				list = box.Content[i+1]
+			}
+		}
+		if list == nil {
+			list = &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
+			box.Content = append(box.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "egress_rules"}, list)
+		}
+		if list.Kind != yaml.SequenceNode {
+			return nil, errNetworkLayout
+		}
+		switch {
+		case flow:
+			list.Content = append(list.Content, &item)
+		case list.Line > 0 && list.Style&yaml.FlowStyle != 0:
+			list.Content = append(list.Content, &item)
+			raw, err := yaml.Marshal(list)
+			if err != nil {
+				return nil, errNetworkLayout
+			}
+			lines[list.Line-1] = indent + "egress_rules: " + strings.TrimSpace(string(raw))
+		default:
+			pad := indent + "  "
+			if list.Line == 0 {
+				add = append(add, indent+"egress_rules:")
+			} else {
+				at = lastNetworkLine(list)
+				pad = strings.Repeat(" ", list.Column-1)
+			}
+			raw, err := yaml.Marshal(&item)
+			if err != nil {
+				return nil, errNetworkLayout
+			}
+			add = append(add, pad+"- "+strings.TrimSpace(string(raw)))
 		}
 	}
 	drop := make(map[int]bool)

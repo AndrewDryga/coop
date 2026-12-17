@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/networkview"
 	"github.com/AndrewDryga/coop/internal/project"
 )
 
@@ -205,5 +207,104 @@ func TestNetSettingsUnusualNewlines(t *testing.T) {
 	a, _ := servicesProject(t, "box:\r  egress: filtered\r", "")
 	if code, err := a.cmdNetSettings([]string{"--json", "open", "off"}); code == 0 || err == nil {
 		t.Fatal("expected an unsupported layout error")
+	}
+}
+
+func TestNetSettingsBlockedHostRule(t *testing.T) {
+	const host = "repo.hex.pm"
+	rule := netRuleYAML(egress.Rule{To: egress.Destination{Domain: host}, Protocol: "tls", Ports: []int{443}})
+	for _, original := range []string{
+		"box:\n  egress: filtered # keep me\n  network: false\n",
+		"box: {egress: filtered, egress_rules: []}\n",
+		"box:\n  egress: filtered\n  egress_rules:\n    - to: {domain: other.example}\n      protocol: tls\n      ports: [8443]\n",
+	} {
+		a, repo := servicesProject(t, original, "")
+		path := filepath.Join(repo, project.File)
+		plan := settingsRun(t, a, "--json", "--add-rule", host, rule)
+		if !validApproveDigest(plan.Digest) || plan.ApprovalDigest != "" {
+			t.Fatal("expected a file preview only")
+		}
+		if data, _ := os.ReadFile(path); string(data) != original {
+			t.Fatal("preview wrote the file")
+		}
+		settingsRun(t, a, "--apply", plan.Digest, "--add-rule", host, rule)
+		data, _ := os.ReadFile(path)
+		for _, keep := range []string{"# keep me", "network: false", "other.example"} {
+			if strings.Contains(original, keep) && !strings.Contains(string(data), keep) {
+				t.Fatalf("lost %q", keep)
+			}
+		}
+		if doc, _ := approveJSONRun(t, a); !doc.Pending || doc.Approve == nil || doc.Approve.Mode != egress.Filtered {
+			t.Fatal("access must still require review")
+		}
+		if again := settingsRun(t, a, "--json", "--add-rule", host, rule); again.Digest != "" {
+			t.Fatal("duplicate edit")
+		}
+	}
+	const original = "box: {egress: filtered}\n"
+	a, repo := servicesProject(t, original, "")
+	plan := settingsRun(t, a, "--json", "--add-rule", host, rule)
+	apply := []string{"--apply", plan.Digest, "--add-rule", host, rule}
+	other, _ := servicesProject(t, original, "")
+	if _, err := other.cmdNetSettings(apply); err == nil {
+		t.Fatal("cross-checkout write")
+	}
+	path := filepath.Join(repo, project.File)
+	if err := os.WriteFile(path, []byte(original+"# changed\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.cmdNetSettings(apply); err == nil {
+		t.Fatal("stale write")
+	}
+	for _, covered := range []string{"repo.hex.pm", "*.hex.pm"} {
+		existing, _ := servicesProject(t, "box: {egress_rules: [{to: {domain: '"+covered+"'}, protocol: tls, ports: [443, 8443]}]}\n", "")
+		if duplicate := settingsRun(t, existing, "--json", "--add-rule", host, rule); duplicate.Digest != "" {
+			t.Fatal("already covered by", covered)
+		}
+	}
+	conflict, _ := servicesProject(t, "serve: {ports: [8443]}\nbox: {egress: filtered}\n", "")
+	if _, err := conflict.cmdNetSettings([]string{"--json", "--add-rule", host, strings.ReplaceAll(rule, "443", "8443")}); err == nil {
+		t.Fatal("accepted conflicting serve port")
+	}
+	for _, bad := range []string{rule + rule, strings.ReplaceAll(rule, "443", "443, 8443"), strings.Replace(rule, host, "elsewhere.example", 1), strings.Replace(rule, "tls", "tcp", 1), "  - to: {provider: codex}\n"} {
+		if _, err := a.cmdNetSettings([]string{"--json", "--add-rule", host, bad}); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+	if data, _ := os.ReadFile(path); string(data) != original+"# changed\n" {
+		t.Fatal("overwrote concurrent edits")
+	}
+	offline, _ := servicesProject(t, "box: {egress: offline}\n", "")
+	if _, err := offline.cmdNetSettings([]string{"--json", "--add-rule", host, rule}); err == nil {
+		t.Fatal("changed egress mode")
+	}
+}
+
+func TestNetSettingsAddsOnlyTheSelectedBlockedPort(t *testing.T) {
+	a, repo := servicesProject(t, "box: {egress: filtered}\n", "")
+	store := netHostFixture(t)
+	const host = "example.com"
+	denied := func(id string, seq networkview.Count, port int, peer string) networkview.Denial {
+		return networkview.Denial{ID: strings.Repeat(id, 16), Source: "kernel", Basis: "observed-socket-and-captured-policy",
+			Sequence: seq, Kind: "direct_tcp_attempt", Reason: "fixed_egress_policy", Name: host, Peer: peer, Port: &port, At: time.Now().UTC()}
+	}
+	run := netSealRun(t, store, netRecordRun(t, store, repo), denied("e1", 1, 443, "104.20.23.154:443"), denied("e2", 2, 8443, "104.20.23.154:8443"))
+	got := captureStdout(t, func() {
+		if code, err := a.cmdNet([]string{"blocked", host + ":8443", "--run", run.ID, "--json"}); code != 0 || err != nil {
+			t.Fatalf("diagnosis: %d %v", code, err)
+		}
+	})
+	var info netExplanation
+	if err := json.Unmarshal([]byte(got), &info); err != nil || info.Fix == nil || info.RunID != run.ID || info.Host != host {
+		t.Fatalf("wrong run or host: %v %s", err, got)
+	}
+	plan := settingsRun(t, a, "--json", "--add-rule", host, info.Fix.YAML)
+	if plan.Project != repo || plan.Digest == "" {
+		t.Fatal("missing checkout-bound rule preview")
+	}
+	settingsRun(t, a, "--apply", plan.Digest, "--add-rule", host, info.Fix.YAML)
+	p, err := project.Load(repo)
+	if err != nil || len(p.Box.EgressRules) != 1 || len(p.Box.EgressRules[0].Ports) != 1 || p.Box.EgressRules[0].Ports[0] != 8443 {
+		t.Fatalf("unexpected rules after save: %+v %v", p, err)
 	}
 }

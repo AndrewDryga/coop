@@ -69,7 +69,14 @@ in the menu and explain what remains on GitHub when removing the fork.
 Show both sides of each screenshot comparison at full width with the
 same highlights as the image viewer. Keep original images available.
 
+Use the same range and paging controls for Network lists. A blocked host
+can span many checkouts. Open its recorded attempts first and offer a rule
+only in that detail, scoped to a known checkout and the selected port.
+
 ## Changelog
+- 2026-12-17 — Compared Connections with Recorded runs, and checked By host,
+  Every attempt and Needs you. Removed the host row's guessed Allow action.
+  Needs you already names a specific checkout.
 - 2026-12-17 — Checked Summary, Checks, Files changed and both commit lists. Push, Sign and push and Sign now share failure-only output.
 - 2026-12-17 — Checked branch, fork and commit headings, Auto review and both feedback menus. Shared the split button and final comment form.
 - 2026-12-17 — The owner flagged duplicate Network controls and the CLI handoff. Checked the map, header, Needs you, worktrees, Connections and run details.

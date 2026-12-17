@@ -963,6 +963,12 @@ What the report shows depends on what co:op could record:
 
 ### Why a connection was blocked
 
+In the desktop app, open **Network → Hosts blocked** and select a destination.
+The list shows the attempts, which project made each one and why it failed.
+Choose **Create rule…** to see the suggested rule for a checkout and port.
+**Add rule** saves it to that checkout and opens the access review.
+If the checkout is gone, you can still inspect the recorded attempts.
+
 `coop net blocked <host>` finds this project's newest run that blocked that host, groups its
 blocked attempts by cause and counts repeats:
 

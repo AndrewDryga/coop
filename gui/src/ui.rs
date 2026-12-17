@@ -195,6 +195,7 @@ pub enum ServiceAction {
     Stop,
 }
 
+mod blocked;
 mod settings;
 pub use settings::{Preferences, Sheet, runtime_notice};
 
@@ -560,6 +561,8 @@ pub struct Shell {
     /// The fork whose box was refused, when it was not the project's own checkout.
     pub blocked_fork: Option<String>,
     pub blocked_info: Option<(String, String, Arc<Blocked>)>,
+    blocked_revision: u64,
+    pub blocked_saving: bool,
     /// The `coop approve` that runs behind that panel and waits for the person's answer.
     pub approve: Option<Arc<crate::approve::Session>>,
     pub live: Arc<Shared>,
@@ -1553,6 +1556,8 @@ impl Shell {
             blocked: None,
             blocked_fork: None,
             blocked_info: None,
+            blocked_revision: 0,
+            blocked_saving: false,
             models: if mode == Mode::Demo {
                 parse_models_json(r#"{"agents":[
                     {"agent":"claude","default_model":"sonnet","models":["sonnet","fable","opus","haiku"]},
@@ -10464,102 +10469,6 @@ impl Shell {
             });
         })
         .detach();
-    }
-
-    /// Opens why a box was refused a host beside the Network page: `coop net blocked <host> --json`.
-    /// `fork` names the fork whose box was refused: its folder has its own project file and its
-    /// own approval, so the record is read there and the rule goes there.
-    pub fn open_blocked(&mut self, project: &str, host: &str, fork: Option<&str>, cx: &mut Context<Self>) {
-        self.activity.open = false;
-        self.page = Page::Network;
-        self.set_scope(Some(project.to_string()), None, cx);
-        let key = (project.to_string(), host.to_string());
-        self.blocked = Some(key.clone());
-        self.blocked_fork = fork.map(String::from);
-        self.blocked_info = None;
-        cx.notify();
-        if self.mode == Mode::Demo {
-            let fix = BlockedFix {
-                file: ".agent/project.yaml".into(),
-                key: "box.egress_rules".into(),
-                yaml: format!("  - to: {{domain: \"{host}\"}}\n    protocol: tls\n    ports: [443]\n"),
-                likely: true,
-            };
-            let info = Blocked {
-                host: host.to_string(),
-                causes: vec![(0, "This run had no approved rule for this destination.".into())],
-                how: "DNS lookup".into(),
-                port: None,
-                fix: Some(fix),
-                failed: String::new(),
-            };
-            self.blocked_info = Some((key.0, key.1, Arc::new(info)));
-            return;
-        }
-        let Some(dir) = self.blocked_dir() else {
-            let gone = Blocked { failed: "That folder is not here any more.".into(), ..Blocked::default() };
-            self.blocked_info = Some((key.0, key.1, Arc::new(gone)));
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let host = key.1.clone();
-            let out = cx
-                .background_executor()
-                .spawn(async move {
-                    std::process::Command::new(live::find("coop"))
-                        .args(["net", "blocked", &host, "--json"])
-                        .current_dir(dir)
-                        .env("PATH", live::child_path())
-                        .env("NO_COLOR", "1")
-                        .stdin(std::process::Stdio::null())
-                        .output()
-                })
-                .await;
-            let info = match out {
-                Ok(out) if out.status.success() => parse_blocked_json(&String::from_utf8_lossy(&out.stdout)),
-                Ok(out) => Blocked {
-                    failed: command_failure(&out.stdout, &out.stderr).unwrap_or_else(|| "No recorded block matches this host.".into()),
-                    ..Default::default()
-                },
-                Err(err) => Blocked { failed: format!("Could not run coop: {err}"), ..Default::default() },
-            };
-            let _ = this.update(cx, |this, cx| {
-                if this.blocked.as_ref() != Some(&key) {
-                    return;
-                }
-                this.blocked_info = Some((key.0, key.1, Arc::new(info)));
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// The folder of the checkout the open blocked host was asked from: the fork's, or the project's.
-    pub fn blocked_dir(&self) -> Option<String> {
-        let (project, _) = self.blocked.as_ref()?;
-        let dir = match &self.blocked_fork {
-            Some(fork) => {
-                let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
-                world.project(project).and_then(|p| p.forks.iter().find(|f| f.name == *fork)).map(|f| f.path.clone())
-            }
-            None => self.project_path(project),
-        };
-        dir.filter(|d| !d.is_empty())
-    }
-
-    /// Opens the project file of that checkout, where the rule goes.
-    pub fn open_blocked_file(&mut self, file: &str, cx: &mut Context<Self>) {
-        match self.blocked_dir() {
-            Some(dir) => self.open_file(&dir, file, 1, cx),
-            None if self.mode == Mode::Demo => self.open_file("", file, 1, cx),
-            None => self.warn("That folder is not here any more.", cx),
-        }
-    }
-
-    pub fn close_blocked(&mut self, cx: &mut Context<Self>) {
-        self.blocked = None;
-        self.blocked_fork = None;
-        cx.notify();
     }
 
     /// Runs `coop approve` in the console, for the one review only a terminal can answer

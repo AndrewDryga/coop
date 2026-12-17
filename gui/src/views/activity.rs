@@ -1,12 +1,12 @@
 //! Blocked activity owns its own place in history. The map and record drawer
 //! describe a particular set of runs. History reads all retained attempts.
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
-use gpui::{Context, Div, Entity, FontWeight, IntoElement, UniformListScrollHandle, div, prelude::*, px, uniform_list};
+use gpui::{Context, Div, Entity, FontWeight, IntoElement, UniformListScrollHandle, div, prelude::*, px, relative, uniform_list};
 
 use crate::input::TextInput;
 use crate::live::{self, BlockedHistory};
@@ -141,7 +141,7 @@ impl Activity {
         let mut h = DefaultHasher::new();
         (self.oldest, self.setup, self.view.history, &self.filters, &search, pinned, &scope.project, &scope.run, &paths, partial).hash(&mut h);
         for s in &w.net.sources {
-            (&s.record, &s.run, &s.project, &s.agent, s.aside, &s.refusals.session).hash(&mut h);
+            (&s.record, &s.run, &s.project, &s.detail, &s.agent, s.aside, &s.refusals.session).hash(&mut h);
             if snapshot.is_none() {
                 // A record's attempts change at its ends, as coop adds or cuts them, so their count
                 // and the times at both ends stand for them all without reading each at every frame.
@@ -208,6 +208,7 @@ struct Origin {
     project: String,
     /// The project the run belongs to, for a setup check too.
     home: String,
+    path: String,
     agent: String,
     pub setup: bool,
     record: String,
@@ -230,6 +231,8 @@ struct Host {
     unknown: usize,
     setup: usize,
     reasons: HashSet<String>,
+    /// Most recent evidence per checkout and port, independent of sort direction.
+    targets: BTreeMap<(String, String, u16), usize>,
 }
 
 struct Results {
@@ -275,7 +278,9 @@ impl Results {
             let session =
                 if !r.session.is_empty() { r.session.as_str() } else { stored.map(|p| p.refusals.session.as_str()).unwrap_or_default() };
             let agent = if !s.agent.is_empty() { &s.agent } else { stored.map(|p| &p.agent).unwrap_or(&s.agent) };
-            let mut details = vec![if s.detail.starts_with('/') { s.detail.clone() } else { s.project.clone() }];
+            let path =
+                [Some(s), stored].into_iter().flatten().find(|s| s.detail.starts_with('/')).map(|s| s.detail.clone()).unwrap_or_default();
+            let mut details = vec![if path.is_empty() { s.project.clone() } else { path.clone() }];
             if !session.is_empty() && session != s.record {
                 details.push(format!("Session {session}"))
             }
@@ -304,6 +309,7 @@ impl Results {
             let origin = Rc::new(Origin {
                 project,
                 home: s.project.clone(),
+                path,
                 setup,
                 agent: agent.clone(),
                 record: s.record.clone(),
@@ -340,6 +346,23 @@ impl Results {
             let host = by_host.entry(&row.event.host).or_insert_with(|| Host { latest: i, ..Default::default() });
             if row.event.at > attempts[host.latest].event.at {
                 host.latest = i
+            }
+            let origin = &row.origin;
+            let e = &row.event;
+            if !origin.setup
+                && !origin.record.is_empty()
+                && (matches!(e.reason.as_str(), "unapproved_name" | "wrong_port") || (e.reason == "fixed_egress_policy" && e.port != 80))
+                && e.host.parse::<std::net::IpAddr>().is_err()
+            {
+                // A DNS-only denial suggests HTTPS, as in net blocked.
+                // A bare host query would also match other ports in the run.
+                let port = if e.port == 0 { 443 } else { e.port };
+                let key = (origin.path.clone(), origin.home.clone(), port);
+                let last = host.targets.entry(key).or_insert(i);
+                let prev = &attempts[*last].event;
+                if (e.port != 0, e.at) > (prev.port != 0, prev.at) {
+                    *last = i;
+                }
             }
             host.count += 1;
             host.reasons.insert(row.reason.clone());
@@ -539,7 +562,6 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
     let filter = if hosts { Filter::Host(e.host.clone()) } else { Filter::Run(run.record.clone()) };
     // A row can change under a stationary pointer when filtering.
     let id = if hosts { format!("blocked-host-{}", e.host) } else { format!("blocked-attempt-{}-{i}-{:?}", run.record, e.at) };
-    // Rows answer the mouse; Tab goes to the row's button, not through hundreds of rows.
     let item = line().id(gpui::SharedString::from(id)).cursor_pointer()
         .h(px(58.))
         .border_t_1()
@@ -548,7 +570,11 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
         .tooltip(tip(if hosts { format!("Show every attempt to {}", e.host) } else { format!("Show only this run\n{}", run.details) }))
         .on_click(cx.listener(move |this, _, _, cx| {
             let a = &mut this.activity;
-            a.toggle(filter.clone());
+            if !hosts || !a.filters.contains(&filter) {
+                a.toggle(filter.clone());
+            } else {
+                a.top();
+            }
             a.view.hosts = false;
             cx.notify();
         }));
@@ -557,33 +583,36 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
         agents.sort();
         let reason = if h.reasons.len() > 1 { format!("{} different reasons", h.reasons.len()) } else { row.reason.clone() };
         let share = h.count as f32 / results.hosts[0].count as f32;
-        // Allowing a host is a project's rule: the most recent project that tried it.
-        let allow = h.projects.first().cloned().filter(|_| !e.unnamed);
-        let (name, target) = (e.host.clone(), allow.clone());
-        item.child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(label(e.host.clone()).font_family(MONO).text_size(px(12.5))).child(caption(reason)))
-            .child(div().w(px(220.)).flex_none().min_w_0().child(tried_by(&h.projects, &agents, h.setup > 0)))
-            .child(
-                div()
-                    .w(px(150.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(div().flex_1().child(meter(share, alpha(theme::danger(), 0.75))))
-                    .child(num(fmt_count(h.count as u64)).w(px(52.)).flex().justify_end().text_color(theme::text())),
-            )
-            .child(div().w(px(92.)).flex_none().text_size(px(12.5)).text_color(theme::body()).child(e.at.map(fmt_ago).unwrap_or_else(|| "—".into())))
-            .child(div().w(px(84.)).flex_none().flex().justify_end().when_some(target, |d, project| {
-                d.child(
-                    button(("allow-host", i), "Allow…", false)
-                        .h(px(28.))
-                        .tooltip(tip(format!("See why {name} was blocked in {project}, and the rule that allows it")))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.open_blocked(&project, &name, None, cx);
-                        })),
-                )
-            }))
+        item.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(label(e.host.clone()).font_family(MONO).text_size(px(12.5)))
+                .child(caption(reason)),
+        )
+        .child(div().w(px(220.)).flex_none().min_w_0().child(tried_by(&h.projects, &agents, h.setup > 0)))
+        .child(
+            div()
+                .w(px(150.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(div().flex_1().child(meter(share, alpha(theme::danger(), 0.75))))
+                .child(num(fmt_count(h.count as u64)).w(px(52.)).flex().justify_end().text_color(theme::text())),
+        )
+        .child(
+            div()
+                .w(px(92.))
+                .flex_none()
+                .text_size(px(12.5))
+                .text_color(theme::body())
+                .child(e.at.map(fmt_ago).unwrap_or_else(|| "—".into())),
+        )
+        .child(div().w(px(14.)).flex_none().child(icon("right", 13., theme::muted())))
     } else {
         let projects = if run.setup { Vec::new() } else { vec![run.home.clone()] };
         let agents: Vec<&String> = if run.agent.is_empty() { Vec::new() } else { vec![&run.agent] };
@@ -591,6 +620,101 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(label(e.host.clone()).font_family(MONO).text_size(px(12.5))).child(caption(port)))
             .child(div().w(px(220.)).flex_none().min_w_0().child(tried_by(&projects, &agents, run.setup)))
             .child(div().w(px(240.)).flex_none().min_w_0().child(div().text_color(theme::body()).clipped(row.reason.clone())))
+    }
+}
+
+#[derive(Clone)]
+pub struct RuleTarget {
+    pub project: String,
+    pub fork: Option<String>,
+    pub path: String,
+    pub record: String,
+    pub port: u16,
+}
+
+impl RuleTarget {
+    fn checkout(&self) -> String {
+        let mut label = self.project.clone();
+        if let Some(fork) = &self.fork {
+            label.push_str(&format!(" / {fork}"));
+        }
+        if self.port > 0 {
+            label.push_str(&format!(" · {}", self.port));
+        }
+        label
+    }
+}
+
+impl Host {
+    fn targets(&self, results: &Results, w: &World) -> Vec<RuleTarget> {
+        self.targets
+            .iter()
+            .filter_map(|((path, home, port), i)| {
+                // Only simulated records can be resolved by display name. An old
+                // checkout can share its basename with an unrelated project.
+                let (project, fork) = w.projects.iter().find_map(|p| {
+                    if w.demo {
+                        return (p.name == *home).then_some((p, None));
+                    }
+                    if path.is_empty() {
+                        return None;
+                    }
+                    if p.path == *path {
+                        return Some((p, None));
+                    }
+                    p.forks.iter().find(|f| f.path == *path).map(|f| (p, Some(f.name.clone())))
+                })?;
+                Some(RuleTarget {
+                    project: project.name.clone(),
+                    fork,
+                    path: path.clone(),
+                    record: results.attempts[*i].origin.record.clone(),
+                    port: *port,
+                })
+            })
+            .collect()
+    }
+}
+
+fn rule_action(shell: &Shell, rows: &Results, w: &World, cx: &mut Context<Shell>) -> Div {
+    const MENU: &str = "blocked-rule";
+    let host = &rows.hosts[0];
+    let name = rows.attempts[host.latest].event.host.clone();
+    let mut targets = host.targets(rows, w);
+    let wrap = div().relative().flex_none().flex().items_center().gap(px(12.));
+    let button = button("activity-rule", "Create rule…", false).h(px(28.));
+    match targets.len() {
+        0 => wrap.child(caption(if host.targets.is_empty() { "No rule available" } else { "Checkout unavailable" }.into())),
+        1 => {
+            let target = targets.pop().unwrap();
+            wrap.child(caption(target.checkout())).child(button.on_click(cx.listener(move |this, _, _, cx| {
+                this.open_blocked_target(&name, &target, cx);
+            })))
+        }
+        _ => wrap
+            .child(
+                button
+                    .child(icon("chevron-down", 13., theme::muted()))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu(MENU, "", cx))),
+            )
+            .when(shell.run_menu == Some(MENU), |d| {
+                let menu = super::tasks::menu_card("menu-blocked-rule", 320., cx);
+                let items = targets.into_iter().enumerate().map(|(i, target)| {
+                    let host = name.clone();
+                    action(("rule-checkout", i))
+                        .h(px(34.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .px(px(10.))
+                        .rounded(px(6.))
+                        .hover(|s| s.bg(theme::white(0.07)))
+                        .tooltip(tip(target.path.clone()))
+                        .child(div().flex_1().min_w_0().text_size(px(13.)).text_color(theme::text()).clipped(target.checkout()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_blocked_target(&host, &target, cx)))
+                });
+                d.child(gpui::deferred(menu.top(relative(1.)).right_0().mt(px(6.)).children(items)))
+            }),
     }
 }
 
@@ -711,6 +835,9 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     .child("Some records are incomplete"),
             )
         });
+    let summary = summary.when(!view.hosts && hosts == 1 && a.filters.iter().any(|f| matches!(f, Filter::Host(_))), |d| {
+        d.child(rule_action(shell, &rows, w, cx))
+    });
     let total = if view.hosts { hosts } else { count };
     let head = |text: &'static str| div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child(text);
     let titles = line()
@@ -722,7 +849,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     .child(div().w(px(220.)).flex_none().child(head("Tried by")))
                     .child(div().w(px(150.)).flex_none().flex().justify_end().child(head("Attempts")))
                     .child(div().w(px(92.)).flex_none().child(head("Last seen")))
-                    .child(div().w(px(84.)).flex_none())
+                    .child(div().w(px(14.)).flex_none())
             } else {
                 d.child(
                     action("activity-order")
@@ -803,6 +930,57 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rule_targets_are_exact_checkouts_and_preserve_the_run_and_port() {
+        let source = |id: &str, dir: &str, port: u16, time, setup| NetSource {
+            record: id.into(),
+            detail: dir.into(),
+            project: "app".into(),
+            refusals: Refusals {
+                setup,
+                events: vec![Refused {
+                    host: "repo.hex.pm".into(),
+                    port,
+                    reason: "unapproved_name".into(),
+                    at: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(time)),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let project = Project {
+            name: "app".into(),
+            path: "/active/app".into(),
+            forks: vec![Fork { name: "work".into(), path: "/fork/app".into(), ..Default::default() }],
+            ..Default::default()
+        };
+        let w = World { projects: vec![project], ..Default::default() };
+        let old = source("gone", "/moved/app", 443, 90, false);
+        let probe = source("check", "/active/app", 443, 80, true);
+        let first = source("older", "/active/app", 443, 10, false);
+        let live = source("latest", "session", 443, 40, false);
+        let stored = source("latest", "/active/app", 443, 40, false);
+        let lookup = source("dns", "/active/app", 0, 60, false);
+        let other_port = source("alt", "/active/app", 8443, 30, false);
+        let fork = source("branch", "/fork/app", 443, 12, false);
+        let sources = [(&old, None), (&probe, None), (&first, None), (&live, Some(&stored)), (&other_port, None), (&fork, None), (&lookup, None)];
+        for oldest in [false, true] {
+            let rows = Results::from_sources(&sources, "", &[], oldest, true, false);
+            assert_eq!(rows.attempts.len(), sources.len());
+            let targets = rows.hosts[0].targets(&rows, &w);
+            assert_eq!(targets.len(), 3);
+            assert_eq!(targets[0].record, "latest");
+            assert_eq!((targets[1].record.as_str(), targets[1].port), ("alt", 8443));
+            assert_eq!(targets[2].fork.as_deref(), Some("work"));
+        }
+        let rows = Results::from_sources(&sources[..2], "", &[], false, true, false);
+        assert!(rows.hosts[0].targets(&rows, &w).is_empty());
+        assert_eq!(rows.hosts[0].count, 2);
+        let dns = Results::from_sources(&[(&lookup, None)], "", &[], false, true, false);
+        assert_eq!(dns.hosts[0].targets(&dns, &w)[0].port, 443);
+    }
 
     #[test]
     fn history_filters_intersect_and_host_recency_survives_sorting() {

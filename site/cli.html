@@ -1916,11 +1916,17 @@ HOW TO ADD A NETWORK RULE
 
 Command options: coop help net &lt;command&gt;</code></pre></div></section><section class="doc-section reference-section" id="coop-net-settings-preview-or-save-project-network-settings"><h2>coop net settings: preview or save project network settings</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop net settings: preview or save project network settings code example" tabindex="0"><code>Usage: coop net settings --json [&lt;mode&gt; &lt;services&gt;]
        coop net settings --apply &lt;digest&gt; &lt;mode&gt; &lt;services&gt;
+       coop net settings --json --add-rule &lt;host&gt; &lt;yaml&gt;
+       coop net settings --apply &lt;digest&gt; --add-rule &lt;host&gt; &lt;yaml&gt;
 
   Choose filtered, open or offline. Set services to on or off. Offline
   boxes have no network, even with services on. Switching away from
   filtered removes all egress rules. Turning services off in filtered
   mode removes only service rules.
+
+  For a filtered project, --add-rule takes the exact fix.yaml from
+  coop net blocked &lt;host&gt; --run &lt;run&gt; --json as one argument. It accepts
+  one TLS port on that host. A rule already covered needs no edit.
 
   Without a choice, --json shows the current project settings. With a
   choice, it previews the edit, including removed rules and a digest.

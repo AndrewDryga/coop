@@ -1342,20 +1342,21 @@ fn publish(parts: &mut Parts, w: &mut World) {
     }
     events.sort_by_key(|item| std::cmp::Reverse(item.at));
     net.blocks = events.iter().filter(|e| !e.aside && e.verdict == Verdict::Blocked).take(400).cloned().collect();
-    // A busy session must not evict the record being inspected from its own drawer, which lists
-    // as many as its reader scrolled to.
-    let mut shown = 0;
+    // Scope is chosen after publication. A global prefix can hide every
+    // connection of a quieter project. Only the separate drawer pages in.
     let mut inspected = 0;
     let wanted = RECORD_ROWS.load(Ordering::Relaxed);
-    for event in events {
-        let on_page = !event.aside && shown < 200;
-        let in_drawer = pin.as_ref() == Some(&event.record) && inspected < wanted;
-        shown += usize::from(on_page);
-        inspected += usize::from(in_drawer);
-        if on_page || in_drawer {
-            net.log.push_back(event);
+    events.retain(|event| {
+        if !event.aside {
+            return true;
         }
+        inspected += 1;
+        inspected <= wanted
+    });
+    if inspected > wanted {
+        events.shrink_to_fit();
     }
+    net.log = Arc::new(events.into());
     net.note = match (live, focus[..primary].first()) {
         (0, Some(r)) => r
             .started
@@ -7134,7 +7135,8 @@ mod tests {
         let mut w = World::default();
         publish(&mut parts, &mut w);
         assert_eq!(w.net.sources.iter().map(|s| s.events).collect::<Vec<_>>(), [5000]);
-        assert_eq!(w.net.log.len(), 200);
+        assert_eq!(w.net.log.len(), 5000);
+        assert_eq!(w.net.log.back().unwrap().at, SystemTime::UNIX_EPOCH);
         // The opened record lists a page, then as many as its reader scrolled to.
         *PIN.lock().unwrap() = Some("opened-record".into());
         publish(&mut parts, &mut w);
