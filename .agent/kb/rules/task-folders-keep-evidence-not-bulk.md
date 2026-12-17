@@ -9,7 +9,9 @@ updated: 2026-12-16
 
 # Keep evidence in a task folder, never what a build can recreate
 
-Save each UI view in the task's `screenshots/<view>/` before completion. Capture
+Capture only visible UI changes unless the person asks for a screenshot.
+Skip internal changes, ordinary terminal output, tests and documentation.
+Save each changed view in the task's `screenshots/<view>/`. Capture
 `before.png` for existing views and number the results `v1.png`, `v2.png`, etc.
 Keep widths and distinct states in separate folders. Check the filenames against
 the task's `screenshots` in `coop status --json` when available. Tasks → Screens
@@ -55,6 +57,9 @@ agents did, and `coop tasks done` only ever removed `tmp/`.
   `coop tasks rm` and a person's call.
 
 ## Changelog
+- 2026-12-16 — The owner wanted fewer unnecessary captures. Checked the loop,
+  desktop handoff, completion tool, templates and setup proof. Keep explicit
+  evidence requests and capture only the affected views.
 - 2026-12-16 — Five new desktop tasks kept all 14 screenshots in `artifacts/`.
   Restored them to Screens. Of 81 archived tasks with image artifacts, 60 had
   no filed screenshots. Left older material alone because artifacts can be inputs.

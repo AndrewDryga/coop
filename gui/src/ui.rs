@@ -11850,7 +11850,7 @@ impl Shell {
     /// the person can watch and steer it.
     pub fn work_here(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
         self.use_picks_of(0, project);
-        let text = "Work on this task now, here in the project folder. This lifts the limit on changing source files, for this task only. Claim it with your task tools, do the work the way AGENTS.md says, run the checks it names, make one commit that ends with the task's Coop-Task trailer, then complete the task. If a decision is mine to make, stop and ask me.".to_string();
+        let text = "Work on this task now, here in the project folder. This lifts the limit on changing source files, for this task only. Claim it with your task tools, do the work the way AGENTS.md says, run the checks it names, make one commit that ends with the task's Coop-Task trailer, then complete the task. Capture screenshots only for visible UI changes or if I ask for them. For each affected view, save screenshots/<view>/before.png before editing an existing view and v1.png for the finished result. If a decision is mine to make, stop and ask me.".to_string();
         if !self.say_to_task(project, id, text, Some("The agent works on this task here, in the project folder."), cx) {
             return self.say("The agent is still working. Tell it when it has answered.", cx);
         }

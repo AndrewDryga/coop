@@ -75,8 +75,11 @@ churn.
   `10_in_progress/` task, or you after a review — resumes from the note instead of re-deriving it
   from the diff. Overwrite, not append (that's the task's `log.md`); never blanked by hand — it
   travels with the task to `99_done/`.
-- Save UI screenshots in the task's `screenshots/<view>/` before completing it. Keep
-  `before.png` for an existing view, then `v1.png`, `v2.png` and so on at the same size.
+- Capture screenshots only when the UI visibly changes or the task explicitly asks for them.
+  Skip screenshots for internal changes, tests, docs and ordinary command output.
+  In `screenshots/<view>/` save `before.png` for an existing view and `v1.png` for the
+  finished result at the same size, state and scroll position. A new view needs only
+  `v1.png`. Keep earlier versions and use the next number for later revisions.
   Check that each view appears in the task's `screenshots` list in `coop status --json`
   when available. Only pictures in `screenshots/` appear in Tasks → Screens.
 - `tmp/` · `artifacts/` — task-local working outputs with different lifetimes. Put disposable,
