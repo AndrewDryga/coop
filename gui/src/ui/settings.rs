@@ -125,7 +125,7 @@ fn inventory_idle(w: &World) -> bool {
         && w.inventory_at.is_some_and(|t| t.elapsed() < Duration::from_secs(12))
         && w.boxes.is_empty()
         && w.runs.is_empty()
-        && !w.net.runs.iter().any(|run| run.live)
+        && w.net.runs.live().next().is_none()
         && w.projects.iter().all(|p| {
             p.loaded
                 && p.live_status

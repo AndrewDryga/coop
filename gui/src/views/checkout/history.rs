@@ -106,7 +106,8 @@ pub(super) fn link(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Option
             .when(!r.snapshot.files.is_empty(), |d| d.border_t_1().border_color(theme::rule()))
             .hover(|s| s.text_color(theme::text()).bg(theme::white(0.035)))
             .child(icon("clock", 14., color))
-            .child("Discard history")
+            .child(super::DISCARDED)
+            .tooltip(tip(super::RECOVERY_HINT))
             .on_click(cx.listener(|shell, _, _, cx| {
                 if let Some(r) = &mut shell.checkout {
                     r.history = r.history.is_none().then(History::new);
@@ -131,11 +132,11 @@ pub(super) fn pane(shell: &Shell, r: &Review, history: &History, cx: &mut Contex
         .border_color(theme::rule())
         .text_size(px(13.))
         .font_weight(FontWeight::SEMIBOLD)
-        .child("Discard history")
+        .child(super::DISCARDED)
         .when(!waiting, |d| d.child(num(count.to_string()).text_color(theme::muted())))
         .child(div().flex_1())
         .child(div().text_color(theme::muted()).text_size(px(12.)).font_weight(FontWeight::NORMAL).child("Kept for 7 days"))
-        .child(icon_button("close-discards", "x", "Close discard history").on_click(cx.listener(|shell, _, _, cx| {
+        .child(icon_button("close-discards", "x", "Close discarded changes").on_click(cx.listener(|shell, _, _, cx| {
             shell.close_discard_history(cx);
         })));
     let pane = div().flex_1().min_w_0().flex().flex_col().child(header);

@@ -329,7 +329,7 @@ pub(super) fn hunk(
                     .px(px(7.))
                     .hover(|s| s.bg(theme::alpha(theme::danger(), 0.12)).text_color(theme::danger()))
                     .child("Discard")
-                    .tooltip(tip("Discard this hunk. Recover it from Discard history."))
+                    .tooltip(tip("Discard this hunk. Recover it from Discarded changes."))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.checkout.as_ref().is_some_and(|r| r.feed.valid(i, &target)) {
                             this.write_checkout(Edit::Discard(Selection::from([(i, Pick::Hunks { digest, ids: [n].into() })])), cx);

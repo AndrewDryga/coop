@@ -338,8 +338,9 @@ is available. The ≥ sign marks a lower bound.
 
 ## The policy on the network map
 
-Select a project and open **Network → Network settings**. The same controls appear
-when you review an access request. Choose **Filtered**, **Open** or **Offline**.
+Select a project and open **Network settings** at the top right of Network.
+If access needs approval, choose **Review access** there instead. Both open
+the same panel. Choose **Filtered**, **Open** or **Offline**.
 Turn off **Use project services** if the box doesn't need the project's Compose
 services. Offline boxes can't reach services or the agent's provider.
 
@@ -357,10 +358,12 @@ may reach.
 
 - The map uses the rules from `coop net`. Hover over **Network settings** to see
   what new runs can reach when no approval is pending.
-  When `coop net` says new runs need your approval, a panel under the counters names each waiting
-  project with coop's reason and a Review button, and Needs you gets an item; both open the
-  approval panel. A project whose services have no network rules is listed there too, as
-  "Services need network rules", and its Review opens coop's offer to add them. The panel shows
+  The small chart behind a destination's traffic shows the last 30 seconds
+  of activity across the live sessions in view.
+  **Review access** opens a single request directly. With several projects
+  or worktrees, its menu shows which ones need approval and why. A project
+  with missing service rules opens Coop's offer to add them. You can also
+  open a request from Needs you. The panel shows
   the review `coop approve --json` prints:
   the network mode, the rules, secrets and SSH hosts added or removed, and the file access in
   coop's own display form. Approve runs `coop approve --digest <digest> --yes` with the digest of
@@ -490,7 +493,7 @@ submodule updates and Git LFS changes need manual handling.
 
 In **Review**, **Uncommitted changes** counts files in the project checkout,
 including untracked files. On a fork, the header hides this button when the
-checkout is clean and there’s no discard history. Elsewhere it’s disabled
+checkout is clean and there are no discarded changes. Elsewhere it’s disabled
 when clean. If a merge stops, **Checks** counts only tracked files and
 **Uncommitted changes** opens the same checkout. The list and diff follow
 edits and staging automatically.
@@ -561,7 +564,7 @@ The files disappear immediately while Git restores the version in HEAD
 or removes a new file. If Git refuses the discard, Coop shows the files
 again and explains what happened.
 
-Open **Discard history** at the bottom of Changed files. If the checkout is
+Open **Discarded changes** at the bottom of Changed files. If the checkout is
 clean, you can also open it from Review. Expand a discard to see the lines
 that changed. For a group, expand a filename to inspect its diff. You can
 inspect saved changes even when Restore is unavailable. Some older hunks
@@ -775,10 +778,10 @@ notification. Items already waiting when the window opens do not.
   copy of the traffic.
 - On Boxes, a container's first published port is a link that opens in the browser. With more
   ports, **+N** beside it opens a menu of every port as a link.
-- Recorded runs lists the newest 60 network runs on this Mac, the newest five of each project and
-  every live one, and loads more as you scroll. Under the last one it counts the older runs in
-  scope and names the command that lists them: `coop net runs --all` in a project, and
-  `coop net runs --all-projects`, which lists 25 of each project, for all of them.
+- **Recorded runs** lists all available runs in the selected scope, newest first.
+  Scroll, drag the scrollbar or use the arrows to move five runs at a time.
+  Select a row to open its network details. Runs with only an SSH log
+  show sign-ins and refusals.
 - The Network page lists the newest 200 connections under their total. Past them, the last row
   opens the run's record, which lists every connection and loads more as you scroll.
 - Check output stays in the window. Coop retains the result and duration of the last run.

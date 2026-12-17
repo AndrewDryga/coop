@@ -17,6 +17,9 @@ Check the transition into the next row and click through every pinned control.
 Give investigations that need search, sorting and history their own page.
 Start with the selection the reader clicked. Keep a clear route back.
 Use the shared page header for the parent breadcrumb, title and scope.
+Put project settings opposite the title. If settings and a pending review
+share a panel, use one action there. Keep every waiting checkout reachable.
+Let readers browse older records in the app. Draw activity from observed samples only.
 Center the parent breadcrumb between its navigation icons. Use `header_text`
 for project and branch labels that share the title's baseline, including
 the fork and branch headings in Review. Center the fork arrow with the
@@ -62,6 +65,7 @@ Show both sides of each screenshot comparison at full width with the
 same highlights as the image viewer. Keep original images available.
 
 ## Changelog
+- 2026-12-17 — The owner flagged duplicate Network controls and the CLI handoff. Checked the map, header, Needs you, worktrees, Connections and run details.
 - 2026-12-17 — The fork header renamed Uncommitted changes to Project
   changes. Checked the fork, branch, commit, empty Review and merge
   refusal paths. The parent action shares its label with the page.

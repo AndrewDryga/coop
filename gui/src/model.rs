@@ -1185,14 +1185,12 @@ pub struct Dest {
 pub struct Link {
     pub src: usize,
     pub dst: usize,
-    /// Bytes per second now, smoothed.
-    pub rate: f32,
     pub conns: u32,
     pub sent: u64,
     pub recv: u64,
     /// App-clock time of the newest connection or refusal.
     pub seen: f64,
-    /// The rate over time, for the small graph behind a connection's size.
+    /// Bytes per second for the destination and connection charts.
     pub hist: Series,
 }
 
@@ -1207,6 +1205,7 @@ pub struct NetEvent {
     pub run: String,
     pub source: String,
     pub host: String,
+    pub port: u16,
     pub proto: String,
     pub verdict: Verdict,
     pub bytes: Option<u64>,
@@ -1219,6 +1218,43 @@ pub struct NetRun {
     pub project: String,
     pub started: SystemTime,
     pub live: bool,
+    /// Sign-ins and refusals when only the SSH log survives.
+    pub ssh_only: Option<(u64, u64)>,
+}
+
+/// Shared between network samples. Polling and rendering live sessions must
+/// stay independent of the number of ended runs on disk.
+#[derive(Clone, Default)]
+pub struct NetRuns {
+    pub rows: Vec<NetRun>,
+    by_id: std::collections::HashMap<String, usize>,
+    live: Vec<usize>,
+}
+
+impl NetRuns {
+    pub fn push(&mut self, run: NetRun) {
+        let i = self.rows.len();
+        self.by_id.insert(run.id.clone(), i);
+        if run.live {
+            self.live.push(i);
+        }
+        self.rows.push(run);
+    }
+
+    pub fn find(&self, id: &str) -> Option<&NetRun> {
+        self.by_id.get(id).map(|&i| &self.rows[i])
+    }
+
+    pub fn live(&self) -> impl Iterator<Item = &NetRun> {
+        self.live.iter().map(|&i| &self.rows[i])
+    }
+
+    pub fn end(&mut self, id: &str) {
+        if let Some(&i) = self.by_id.get(id) {
+            self.rows[i].live = false;
+            self.live.retain(|&index| index != i);
+        }
+    }
 }
 
 /// A run selected for the map whose first snapshot hasn't arrived.
@@ -1239,10 +1275,7 @@ pub struct Net {
     /// The blocked attempts alone, newest first, for the marks on the
     /// throughput chart. Kept apart so allowed connections cannot push them out.
     pub blocks: VecDeque<NetEvent>,
-    pub runs: Vec<NetRun>,
-    pub runs_total: usize,
-    /// How many runs each project has recorded, by name: `runs` keeps only some of them.
-    pub runs_by_project: BTreeMap<String, usize>,
+    pub runs: Arc<NetRuns>,
     /// Said above the diagram when it shows a finished record.
     pub note: String,
     /// How far behind the clock the throughput chart draws: a little more
@@ -2705,9 +2738,8 @@ impl World {
     pub fn missing_network_records(&self, scope: &Scope) -> bool {
         self.unread_in(scope).is_some()
             || scope.run.is_none()
-                && self.net.runs.iter().any(|r| {
-                    r.live
-                        && scope.has_project(&r.project)
+                && self.net.runs.live().any(|r| {
+                    scope.has_project(&r.project)
                         && !self.net.sources.iter().any(|s| !s.aside && s.record == r.id && scope.has_project(&s.project))
                 })
     }
@@ -3876,8 +3908,8 @@ impl Project {
         self.policy.as_ref().is_some_and(|p| p.pending.is_some()) || !self.unapproved.is_empty()
     }
 
-    /// Whether the Network page lists this project in its waiting panel: what the sidebar's
-    /// Network row counts, without building the row. Always `network_ask().is_some()`.
+    /// The sidebar and Network header count the same requests without
+    /// building their details. Always `network_ask().is_some()`.
     pub fn waits_on_network(&self) -> bool {
         self.waits_for_approval() || self.policy.as_ref().is_some_and(|p| p.services_need_rules)
     }

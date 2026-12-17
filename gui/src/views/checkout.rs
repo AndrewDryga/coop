@@ -23,6 +23,8 @@ mod history;
 mod selection;
 
 pub(crate) const TITLE: &str = "Uncommitted changes";
+pub(super) const DISCARDED: &str = "Discarded changes";
+pub(super) const RECOVERY_HINT: &str = "View and restore files and hunks discarded in the last 7 days";
 
 // Dropping the foreground task also drops the native subscription. There is
 // one checkout to inspect and, on a fork, a separate parent badge.

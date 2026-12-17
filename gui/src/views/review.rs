@@ -1276,7 +1276,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     }))
             })
         })
-        .when(fork && shell.fork_history_available(), |d| d.child(icon_button("fork-history", "clock", "Fork discard history")
+        .when(fork && shell.fork_history_available(), |d| d.child(icon_button("fork-history", "clock", "View discarded changes in this fork")
             .on_click(cx.listener(|this, _, _, cx| this.open_fork_history(cx)))))
         // After a review was sent and the fork has new commits: those changes alone, or all of them.
         .when_some(shell.round.as_ref().map(|r| r.1), |d, newer| {
@@ -2640,7 +2640,11 @@ fn checkout_action(shell: &Shell, project: &str, cx: &mut Context<Shell>) -> Opt
     }
     let name = project.to_owned();
     Some(div().flex().flex_none().items_center().gap(px(8.)).child(changes).when(undo, |d| {
-        d.child(button("open-undo", "Discard history", false).on_click(cx.listener(move |this, _, _, cx| this.open_discard_history(&name, cx))))
+        d.child(
+            button("open-undo", super::checkout::DISCARDED, false)
+                .tooltip(tip(super::checkout::RECOVERY_HINT))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_discard_history(&name, cx))),
+        )
     }))
 }
 

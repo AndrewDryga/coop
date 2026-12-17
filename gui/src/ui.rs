@@ -958,6 +958,7 @@ pub struct Shell {
     pub thread_follow: Cell<bool>,
     /// The recorded network run open beside the Network page: its project and id.
     pub record: Option<(String, String)>,
+    pub recorded_runs: views::network::RecordedRuns,
     /// The kind of the session the pages are narrowed to, and when it was last there.
     scope_was: Option<(RunKind, f64)>,
     /// The first row the open comment is about, when it is about several.
@@ -1464,6 +1465,7 @@ impl Shell {
             net_modal: Cell::new(false),
             branch_rows: HashMap::new(),
             record: None,
+            recorded_runs: Default::default(),
             scope_was: None,
             diff_folds: Cell::new(0),
             diff_top: Cell::new(None),
@@ -12995,7 +12997,7 @@ impl Shell {
     }
 
     /// `side` is the width of an open side panel, which lies over the header's right end.
-    fn header(&self, side: f32, cx: &mut Context<Self>) -> impl IntoElement {
+    fn header(&self, side: f32, w: &World, cx: &mut Context<Self>) -> impl IntoElement {
         let checkout = self.standalone_checkout().filter(|_| self.page == Page::Review);
         let detail = if checkout.is_some() { Some(views::checkout::TITLE) } else { self.showing_activity().then_some("Blocked activity") };
         // How far the page under the title is scrolled. A line fades in under the title over the
@@ -13097,6 +13099,9 @@ impl Shell {
                             }),
                     ),
             )
+            .when(self.page == Page::Network && !self.activity.open && !self.diagnostics_open && side == 0., |d| {
+                d.children(views::network::header_action(self, w, cx))
+            })
     }
 }
 
@@ -13262,7 +13267,7 @@ impl Render for Shell {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .when(!full, |d| d.when(!onboarding, |d| d.child(self.header(side, cx))).child(page))
+                    .when(!full, |d| d.when(!onboarding, |d| d.child(self.header(side, w, cx))).child(page))
                     .child(
                         div()
                             .map(|d| if full { d.flex_1().min_h_0() } else { d.flex_none() })

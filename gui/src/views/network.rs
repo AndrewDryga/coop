@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::{Arc, Weak};
 
 use gpui::{Context, Div, FontWeight, IntoElement, SharedString, Window, div, prelude::*, px, relative};
 
@@ -22,8 +23,8 @@ struct Reached {
     bytes: u64,
     rate: f32,
     seen: f64,
-    /// (position of the box in the diagram, that box's rate to this host)
-    from: Vec<(usize, f32)>,
+    /// Position of the session in the diagram and index of its link to this host.
+    from: Vec<(usize, usize)>,
     /// Allowed by the policy and not used by any box in scope.
     unused: bool,
     /// A rule of a waiting request: allowed once you approve it.
@@ -65,10 +66,17 @@ fn allowed(w: &World, scope: &Scope, sources: &[usize]) -> Vec<(Rule, &'static s
     rules
 }
 
+// A quiet watch stops emitting. Age out its last rate along with the
+// moving dots instead of advertising the last burst indefinitely.
+fn recent_rate(link: &Link, live: bool, at: f64) -> f32 {
+    link.hist.pts.back().filter(|(t, _)| live && at - t < 5.).map_or(0., |&(_, rate)| rate)
+}
+
 fn reached(w: &World, scope: &Scope, sources: &[usize]) -> Vec<Reached> {
     let mut out: Vec<Reached> = Vec::new();
+    let at = now();
     let mut slot: Vec<Option<usize>> = vec![None; w.net.dests.len()];
-    for l in &w.net.links {
+    for (link, l) in w.net.links.iter().enumerate() {
         let (Some(pos), Some(dest)) = (sources.iter().position(|s| *s == l.src), w.net.dests.get(l.dst)) else { continue };
         let i = *slot[l.dst].get_or_insert_with(|| {
             out.push(Reached {
@@ -86,11 +94,9 @@ fn reached(w: &World, scope: &Scope, sources: &[usize]) -> Vec<Reached> {
         let r = &mut out[i];
         r.conns += l.conns;
         r.bytes += l.sent + l.recv;
-        r.rate += l.rate;
+        r.rate += recent_rate(l, w.net.sources[l.src].live, at);
         r.seen = r.seen.max(l.seen);
-        // Keep a recent link moving between samples without inventing throughput.
-        let active = w.net.sources[l.src].live && now() - l.seen < 5.0;
-        r.from.push((pos, if active { l.rate.max(900.) } else { l.rate }));
+        r.from.push((pos, link));
     }
     // What the policy allows and nothing here has used yet.
     let mut used: HashSet<String> = out.iter().filter(|r| r.dest.verdict != Verdict::Blocked).map(|r| r.dest.host.clone()).collect();
@@ -199,6 +205,28 @@ fn rule_v() -> Div {
     div().w(px(1.)).my(px(14.)).bg(theme::rule())
 }
 
+// Watches emit independently and only on changes. Align each session's
+// samples by second before adding them, leaving quiet seconds empty.
+fn host_activity<'a>(series: impl Iterator<Item = &'a Series>, at: f64) -> Vec<f32> {
+    const SECONDS: usize = 30;
+    let mut activity = vec![0.; SECONDS];
+    for series in series {
+        let mut peak = [0.0f32; SECONDS];
+        for &(t, value) in series.pts.iter().rev() {
+            let age = (at.floor() - t.floor()) as usize;
+            if age >= SECONDS {
+                break;
+            }
+            let slot = &mut peak[SECONDS - 1 - age];
+            *slot = slot.max(value);
+        }
+        for (sum, rate) in activity.iter_mut().zip(peak) {
+            *sum += rate;
+        }
+    }
+    activity
+}
+
 /// The boundary diagram: the boxes in scope inside the cyan frame, the hosts
 /// they reach on the right, and the filter between them. Returns its height.
 fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &mut Context<Shell>) -> (Div, f32) {
@@ -284,6 +312,18 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                 .when(!r.unused, |n| {
                     n.bg(theme::raised()).border_color(if blocked { alpha(theme::danger(), 0.18 + 0.6 * hot) } else { theme::ring() })
                 })
+                .when(!blocked && !r.unused, |n| {
+                    let samples =
+                        r.from.iter().map(|&(_, i)| &w.net.links[i]).filter(|link| w.net.sources[link.src].live).map(|link| &link.hist);
+                    n.child(
+                        charts::backdrop(host_activity(samples, now_t), theme::cyan())
+                            .absolute()
+                            .right(px(9.))
+                            .top(px(4.))
+                            .w(px(82.))
+                            .h(px(20.)),
+                    )
+                })
                 .child(if r.unused {
                     div().size(px(6.)).flex_none().rounded(px(3.)).border_1().border_color(if r.pending {
                         theme::warning()
@@ -308,8 +348,12 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                 )
                 .child(right),
         );
-        for &(pos, rate) in &r.from {
-            let Some(source) = sources.get(pos).and_then(|i| w.net.sources.get(*i)) else { continue };
+        for &(pos, index) in &r.from {
+            let link = &w.net.links[index];
+            let source = &w.net.sources[link.src];
+            // Only the animation has a minimum speed between samples.
+            let rate = recent_rate(link, source.live, now_t);
+            let rate = if source.live && now_t - link.seen < 5. { rate.max(900.) } else { rate };
             let target = if rate <= 0.0 { 0.0 } else { ((rate.max(1.0).log10() - 2.2) / 3.8).clamp(0.04, 1.0) };
             // Rates arrive in steps and jump about. The path's weight follows slowly, so its dots
             // come and go over seconds and do not blink with every sample.
@@ -374,7 +418,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
 
     let source_nodes = sources.iter().enumerate().filter_map(|(pos, &si)| {
         let s = w.net.sources.get(si)?;
-        let rate: f32 = w.net.links.iter().filter(|l| l.src == si).map(|l| l.rate).sum::<f32>();
+        let rate: f32 = w.net.links.iter().filter(|l| l.src == si).map(|l| recent_rate(l, s.live, now_t)).sum::<f32>();
         let on = shell.scope.run.as_deref() == Some(s.run.as_str());
         let (project, run) = (s.project.clone(), s.run.clone());
         Some(
@@ -481,9 +525,9 @@ fn log(shell: &Shell, w: &World, height: f32, any_live: bool, cx: &mut Context<S
     // connection, thinned to a few dozen points.
     let before = |e: &NetEvent| -> Vec<f32> {
         let Some(src) = w.net.sources.iter().position(|s| s.run == e.run) else { return Vec::new() };
-        let Some(link) =
-            w.net.links.iter().find(|l| l.src == src && w.net.dests.get(l.dst).is_some_and(|d| d.host == e.host && d.verdict == e.verdict))
-        else {
+        let Some(link) = w.net.links.iter().find(|l| {
+            l.src == src && w.net.dests.get(l.dst).is_some_and(|d| d.host == e.host && d.port == e.port && d.verdict == e.verdict)
+        }) else {
             return Vec::new();
         };
         let window: Vec<f32> = link.hist.pts.iter().filter(|p| p.0 > e.t - 30.0 && p.0 <= e.t + 0.5).map(|p| p.1).collect();
@@ -607,29 +651,78 @@ fn log(shell: &Shell, w: &World, height: f32, any_live: bool, cx: &mut Context<S
         )
 }
 
-/// How many runs in the scope the window does not keep, for the row under the last of the `listed`
-/// runs it keeps there, once all of them are `shown`: the whole Mac's, or the projects' in scope.
-fn runs_older(shown: usize, listed: usize, net: &Net, scope: &Scope) -> Option<usize> {
-    let total = if scope.is_all() {
-        net.runs_total
-    } else {
-        net.runs_by_project.iter().filter(|(p, _)| scope.has_project(p)).map(|(_, n)| n).sum()
-    };
-    (listed > 0 && shown >= listed).then(|| total.saturating_sub(listed)).filter(|n| *n > 0)
+/// The same index is published on every live sample. Only rebuild the
+/// scoped row numbers when the index or project selection changes.
+#[derive(Default)]
+pub struct RecordedRuns {
+    index: Weak<NetRuns>,
+    scope: Scope,
+    rows: Vec<usize>,
 }
 
-fn runs(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
-    let list: Vec<&NetRun> = w.net.runs.iter().filter(|r| shell.scope.has_project(&r.project)).collect();
-    // Every run the window keeps, a page at a time as the list scrolls. The window keeps the newest
-    // runs and a few of each project's; the last row says where the older ones are listed.
-    let shown = shell.rows_shown("net-runs", 20, list.len());
-    let older = runs_older(shown, list.len(), &w.net, &shell.scope);
-    // A row opens its record in a panel beside the page.
-    let rows = list.iter().take(shown).enumerate().map(|(i, r)| {
+impl RecordedRuns {
+    fn sync(&mut self, index: &Arc<NetRuns>, scope: &Scope) -> bool {
+        let changed = self.scope != *scope;
+        if changed || self.index.as_ptr() != Arc::as_ptr(index) {
+            self.scope = scope.clone();
+            self.index = Arc::downgrade(index);
+            self.rows.clear();
+            self.rows.extend(index.rows.iter().enumerate().filter_map(|(i, r)| scope.has_project(&r.project).then_some(i)));
+        }
+        changed
+    }
+}
+
+fn runs(shell: &mut Shell, w: &World, cx: &mut Context<Shell>) -> Div {
+    const PAGE: usize = 5;
+    const ROW: f32 = 36.;
+    let scroll = shell.scroll("net-runs");
+    if shell.recorded_runs.sync(&w.net.runs, &shell.scope) {
+        scroll.handle.set_offset(Default::default());
+    }
+    let list = &shell.recorded_runs.rows;
+    let total = list.len();
+    let last = total.saturating_sub(PAGE);
+    let offset = (-f32::from(scroll.handle.offset().y) / ROW).clamp(0., last as f32);
+    let start = offset.floor() as usize;
+    let end = (offset.ceil() as usize + PAGE).min(total);
+    let count = if total > PAGE {
+        format!("{}–{} of {}", fmt_count((start + 1) as u64), fmt_count(end as u64), fmt_count(total as u64))
+    } else {
+        fmt_count(total as u64)
+    };
+    // Snap to page boundaries even when the last page overlaps its predecessor.
+    let newer = (offset.ceil() as usize).saturating_sub(1) / PAGE * PAGE;
+    let older = ((start / PAGE + 1) * PAGE).min(last);
+    let pager =
+        div().flex().items_center().gap(px(4.)).child(num(count).text_size(px(12.)).text_color(theme::muted())).when(total > PAGE, |d| {
+            let page = |id: &'static str, glyph: &'static str, label: &'static str, target: usize, enabled: bool| {
+                icon_button_if(id, glyph, label, enabled).size(px(24.)).when(enabled, |b| {
+                    let handle = scroll.handle.clone();
+                    b.on_click(cx.listener(move |_, _, _, cx| {
+                        handle.set_offset(gpui::point(px(0.), px(-(target as f32) * ROW)));
+                        cx.notify();
+                    }))
+                })
+            };
+            d.child(page("newer-runs", "left", "Newer runs", newer, offset > 0.)).child(page(
+                "older-runs",
+                "right",
+                "Older runs",
+                older,
+                offset < last as f32,
+            ))
+        });
+    // Keep the scrollbar proportional to the full list. As in the record
+    // drawer, the offscreen rows are two spacers, even for years of runs.
+    let from = start.saturating_sub(PAGE);
+    let to = (end + PAGE).min(total);
+    let rows = (from..to).map(|i| {
+        let r = &w.net.runs.rows[list[i]];
         let on = shell.record.as_ref().is_some_and(|open| open.1 == r.id);
         let (project, id) = (r.project.clone(), r.id.clone());
         action(("net-run", i))
-            .h(px(36.))
+            .h(px(ROW))
             .flex_none()
             .px(px(16.))
             .flex()
@@ -653,7 +746,13 @@ fn runs(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     .text_size(px(12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(if r.live { theme::success() } else { theme::muted() })
-                    .child(if r.live { "Live" } else { "Ended" }),
+                    .child(if r.live {
+                        "Live"
+                    } else if r.ssh_only.is_some() {
+                        "SSH"
+                    } else {
+                        "Ended"
+                    }),
             )
             .child(
                 num(fmt_ago(r.started))
@@ -669,45 +768,24 @@ fn runs(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .flex_none()
         .flex()
         .flex_col()
-        .child(panel_head(
-            "Recorded runs",
-            num(format!("{} on this Mac", fmt_count(w.net.runs_total as u64))).text_size(px(12.5)).text_color(theme::muted()),
-        ))
+        .child(panel_head("Recorded runs", pager))
         .child(
             div()
                 .id("net-runs")
-                .max_h(px(36. * 5.5))
+                .h(px(ROW * total.min(PAGE) as f32))
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
+                .child(div().flex_none().h(px(ROW * from as f32)))
                 .children(rows)
-                .children(older.map(|n| {
-                    // `--all-projects` lists 25 of each project; `--all` lists every run of the
-                    // project it runs in.
-                    let said = if shell.scope.is_all() {
-                        format!("{} older: coop net runs --all-projects (25 per project)", fmt_count(n as u64))
-                    } else {
-                        format!("{} older: coop net runs --all, in the project", fmt_count(n as u64))
-                    };
-                    div()
-                        .h(px(36.))
-                        .flex_none()
-                        .px(px(16.))
-                        .flex()
-                        .items_center()
-                        .border_t_1()
-                        .border_color(theme::rule())
-                        .text_size(px(12.5))
-                        .text_color(theme::muted())
-                        .child(div().min_w_0().clipped(said))
-                }))
-                .scrolled(&shell.scroll("net-runs")),
+                .child(div().flex_none().h(px(ROW * (total - to) as f32)))
+                .scrolled(&scroll),
         )
         .when(list.is_empty(), |d| d
             .child(empty_state("network", "No runs recorded here", "A run with filtered networking is listed here.")))
 }
 
-pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
+pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
     let sources = w.sources_in(&shell.scope);
     let hosts = reached(w, &shell.scope, &sources);
     let counts = w.network_counts(&shell.scope, &sources);
@@ -715,8 +793,9 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     let traffic = w.throughput(&shell.scope);
 
     // With a request open beside the page there is less room: the side panels move under the wide ones.
-    let width = f32::from(window.viewport_size().width) - RAIL - 56.;
-    let narrow = width < 1060. || approval_open(shell, w);
+    let beside = has_side_panel(shell, w) && panel_fits(window);
+    let width = f32::from(window.viewport_size().width) - RAIL - 56. - if beside { PANEL_WIDTH } else { 0. };
+    let narrow = width < 1060.;
     let strip = panel()
         .h(px(74.))
         .flex()
@@ -734,8 +813,6 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
 
     let (map, map_h) = diagram(shell, w, &sources, &hosts, cx);
     let policy = shell.scope.project.as_ref().and_then(|name| w.project(name)).and_then(|p| p.policy.as_ref());
-    // The policy describes future runs. Pending access has its own review panel.
-    let summary = policy.filter(|p| p.pending.is_none() && !p.summary.is_empty());
     let note = match policy {
         Some(p) if p.pending.is_some() => None,
         Some(p) if !p.services_need_rules && !p.attention.is_empty() => Some((&p.attention, theme::warning())),
@@ -772,13 +849,6 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                 .gap(px(12.))
                 .when_some(note, |d, (text, color)| {
                     d.child(div().min_w_0().text_size(px(12.5)).text_color(color).clipped(text.clone()))
-                })
-                .when_some(shell.scope.project.clone().filter(|_| !approval_open(shell, w)), |d, project| {
-                    d.child(
-                        button("network-settings", "Network settings", false)
-                            .when_some(summary, |d, p| d.tooltip(tip(p.summary.clone())))
-                            .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&project, cx))),
-                    )
                 }),
         ))
         .child(div().px(px(4.)).pb(px(8.)).child(map))
@@ -794,12 +864,11 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .px(px(28.))
         .pb(px(28.))
         // A side panel takes its own room when the window has it, so nothing under it is hidden or reached by Tab.
-        .when(has_side_panel(shell, w) && panel_fits(window), |d| d.pr(px(PANEL_WIDTH + 28.)))
+        .when(beside, |d| d.pr(px(PANEL_WIDTH + 28.)))
         .flex()
         .flex_col()
         .gap(px(16.))
         .child(strip)
-        .children(waiting_panel(shell, w, cx))
         .child(
             div()
                 .flex()
@@ -841,81 +910,66 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .scrolled(&shell.scroll("network"))
 }
 
-/// The projects in scope whose settings changed since the last approval, or were never approved.
-/// Their new runs do not start until someone approves, and the rail's Approve leads here, so the
-/// page names each one.
-fn waiting_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
-    // Each with whether it is network access, which holds new runs.
-    let asks: Vec<(&str, Pending, bool)> = w
-        .projects
-        .iter()
-        .filter(|p| shell.scope.has_project(&p.name))
-        // The request open beside the page is already shown there.
-        .filter(|p| !(approval_open(shell, w) && shell.approval_fork.is_none() && shell.approval.as_deref() == Some(p.name.as_str())))
-        .filter_map(|p| p.network_ask().map(|(pending, network)| (p.name.as_str(), pending, network)))
-        .collect();
-    // coop's headline when every request shares it; a request coop refuses says why in red.
-    let first = asks.first()?.1.headline.clone();
-    let headline = if asks.iter().all(|(_, p, _)| p.headline == first) {
-        first
-    } else if asks.iter().all(|(_, _, network)| *network) {
-        "New runs need your approval".into()
-    } else {
-        "Waiting for your approval".into()
-    };
-    let rows = asks.into_iter().enumerate().map(|(i, (name, pending, _))| {
-        let project = name.to_string();
-        div()
-            .id(("pending-project", i))
-            .h(px(46.))
-            .px(px(16.))
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .when(i > 0, |d| d.border_t_1().border_color(theme::white(0.06)))
-            .child(
-                div()
-                    .w(px(170.))
-                    .flex_none()
-                    .text_size(px(13.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text())
-                    .clipped(project.clone()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(12.5))
-                    .text_color(if pending.refused { theme::danger() } else { theme::muted() })
-                    .clipped(pending.reason.trim_end_matches('.').to_string()),
-            )
-            .child(
-                button(SharedString::from(format!("review-approval-{project}")), "Review", true)
+/// Opening settings and reviewing access use the same checkout-specific
+/// drawer. Keep the parent accessible when only its worktree needs review.
+pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
+    let mut requests: Vec<_> = w.projects.iter().filter(|p| shell.scope.has_project(&p.name) && p.waits_on_network()).collect();
+    let pending = requests.len();
+    if let Some(parent) = shell.scope.project.as_deref().and_then(|name| w.project(name)).filter(|p| !p.waits_on_network()) {
+        requests.insert(0, parent);
+    }
+    let trigger = button("network-settings", if pending > 0 { "Review access" } else { "Network settings" }, false)
+        .gap(px(7.))
+        .when(pending > 0, |d| {
+            d.text_color(theme::warning()).border_color(alpha(theme::warning(), 0.32)).bg(alpha(theme::warning(), 0.07))
+        });
+    let wrap = div().relative().flex_none();
+    if requests.len() <= 1 {
+        let p = requests.pop()?;
+        let project = p.name.clone();
+        let hint = p
+            .network_ask()
+            .map(|(a, _)| format!("{} · {}", project, a.reason))
+            .or_else(|| p.policy.as_ref().map(|p| p.summary.clone()))
+            .filter(|s| !s.is_empty());
+        return Some(
+            wrap.child(
+                trigger
+                    .when_some(hint, |b, text| b.tooltip(tip(text)))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&project, cx))),
-            )
-    });
+            ),
+        );
+    }
+    const MENU: &str = "network-access";
     Some(
-        panel()
-            .border_color(alpha(theme::warning(), 0.4))
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .h(px(42.))
-                    .px(px(16.))
+        wrap.child(
+            trigger
+                .child(num(pending.to_string()))
+                .child(icon("chevron-down", 13., theme::warning()))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu(MENU, "", cx))),
+        )
+        .when(shell.run_menu == Some(MENU), |d| {
+            let menu = super::tasks::menu_card("menu-network-access", 360., cx);
+            let rows = requests.into_iter().enumerate().map(|(i, p)| {
+                let project = p.name.clone();
+                let ask = p.network_ask().map(|(ask, _)| ask);
+                let color = if ask.as_ref().is_some_and(|a| a.refused) { theme::danger() } else { theme::muted() };
+                let reason = ask.map_or_else(|| "Network settings".into(), |a| a.reason);
+                action(("pending-project", i))
+                    .h(px(50.))
+                    .flex_none()
                     .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .border_b_1()
-                    .border_color(theme::white(0.06))
-                    .text_size(px(13.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::warning())
-                    .child(icon("lock", 14., theme::warning()))
-                    .child(headline),
-            )
-            .children(rows),
+                    .flex_col()
+                    .justify_center()
+                    .px(px(10.))
+                    .rounded(px(6.))
+                    .hover(|s| s.bg(theme::white(0.07)))
+                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(project.clone()))
+                    .child(div().text_size(px(12.)).text_color(color).clipped(reason))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&project, cx)))
+            });
+            d.child(gpui::deferred(menu.top(relative(1.)).right_0().mt(px(6.)).children(rows)))
+        }),
     )
 }
 
@@ -1679,9 +1733,9 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
 /// connection in order.
 pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
     let (project, id) = shell.record.clone()?;
-    let run = w.net.runs.iter().find(|r| r.id == id);
+    let run = w.net.runs.find(&id);
     let sources: Vec<usize> = w.net.sources.iter().enumerate().filter(|(_, s)| s.record == id).map(|(i, _)| i).collect();
-    let loaded = !sources.is_empty() || shell.mode == Mode::Demo;
+    let loaded = !sources.is_empty() || shell.mode == Mode::Demo || run.is_some_and(|r| r.ssh_only.is_some());
     let failed = !loaded && crate::live::record_failed(&id);
     let totals = sources.first().map(|&i| w.net.sources[i].totals).unwrap_or_default();
     let hosts: Vec<Reached> = reached(w, &Scope { project: Some(project.clone()), run: None, also: Vec::new() }, &sources)
@@ -1848,16 +1902,28 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                 ),
         )
         .child(icon_button("record-close", "x", "Close network record").on_click(cx.listener(|this, _, _, cx| this.close_record(cx))));
+    let drawer = div().size_full().flex().flex_col().bg(theme::rail()).border_l_1().border_color(theme::rule()).occlude().child(head);
+    if let Some((signed, refused)) = run.and_then(|r| r.ssh_only) {
+        return Some(
+            drawer.child(
+                div()
+                    .mx(px(20.))
+                    .child(
+                        panel().child(panel_head("SSH activity", div())).child(
+                            div()
+                                .flex()
+                                .h(px(74.))
+                                .child(figure("Sign-ins", fmt_count(signed), theme::text(), 1))
+                                .child(rule_v())
+                                .child(figure("Refused", fmt_count(refused), theme::text(), 2)),
+                        ),
+                    )
+                    .child(div().mt(px(12.)).text_color(theme::muted()).child("Only the SSH log is available for this run.")),
+            ),
+        );
+    }
     Some(
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(theme::rail())
-            .border_l_1()
-            .border_color(theme::rule())
-            .occlude()
-            .child(head)
+        drawer
             .child(
                 div().flex_none().mx(px(20.)).child(
                     panel()
@@ -1990,21 +2056,53 @@ mod tests {
     }
 
     #[test]
-    fn the_older_runs_row_follows_the_last_kept_run() {
-        let run = |n: usize| NetRun { id: format!("r{n}"), project: "p".into(), started: std::time::SystemTime::now(), live: false };
-        let by_project = [("p", 40), ("p-rollout", 7), ("q", 365)].map(|(p, n)| (p.to_string(), n)).into();
-        let net = Net { runs: (0..75).map(run).collect(), runs_total: 412, runs_by_project: by_project, ..Default::default() };
-        let all = Scope::default();
-        // While pages of the 75 kept runs remain, the list ends on a run; then the rest are counted.
-        assert_eq!(runs_older(20, 75, &net, &all), None);
-        assert_eq!(runs_older(75, 75, &net, &all), Some(412 - 75));
-        // A project's row counts only its own runs and its worktrees'.
-        assert_eq!(runs_older(5, 5, &net, &narrowed("p", &[])), Some(35));
-        assert_eq!(runs_older(5, 5, &net, &narrowed("p", &["p-rollout"])), Some(42));
-        // No row under an empty list, nor once the window keeps every run.
-        assert_eq!(runs_older(0, 0, &net, &narrowed("r", &[])), None);
-        assert_eq!(runs_older(75, 75, &Net { runs_total: 75, ..net.clone() }, &all), None);
-        assert_eq!(runs_older(40, 40, &net, &narrowed("p", &[])), None);
+    fn recorded_runs_follow_scope_and_include_older_worktree_rows() {
+        let mut runs = Arc::new(NetRuns::default());
+        let mut view = RecordedRuns::default();
+        let append = |index: &mut Arc<NetRuns>, n: usize| {
+            Arc::make_mut(index).push(NetRun {
+                id: format!("r{n}"),
+                ssh_only: None,
+                project: ["p", "p-rollout", "q"][n % 3].into(),
+                started: std::time::SystemTime::now(),
+                live: false,
+            });
+        };
+        for n in 0..6000 {
+            append(&mut runs, n);
+        }
+        view.sync(&runs, &Scope::default());
+        assert_eq!(view.rows.len(), 6000);
+        assert!(view.sync(&runs, &narrowed("p", &[])));
+        assert_eq!(view.rows.len(), 2000);
+        let scope = narrowed("p", &["p-rollout"]);
+        assert!(view.sync(&runs, &scope));
+        assert_eq!(view.rows.len(), 4000);
+        assert_eq!(&view.rows[3998..], &[5997, 5998]);
+        append(&mut runs, 6000);
+        assert!(!view.sync(&runs, &scope));
+        assert_eq!(view.rows.last(), Some(&6000));
+        view.sync(&runs, &narrowed("absent", &[]));
+        assert!(view.rows.is_empty());
+    }
+
+    #[test]
+    fn host_charts_align_sessions_by_second_and_let_old_traffic_age_out() {
+        let mut first = Series::default();
+        first.push(2., 100.);
+        first.push(30.1, 8.);
+        first.push(30.4, 3.);
+        let mut second = Series::default();
+        second.push(30.8, 6.);
+        second.push(32., 1.);
+        let values = host_activity([&first, &second].into_iter(), 32.9);
+        assert_eq!(&values[27..], &[14., 0., 1.]);
+        assert_eq!(values.iter().sum::<f32>(), 15.);
+        assert_eq!(host_activity([&first].into_iter(), 60.), vec![0.; 30]);
+        let link = Link { hist: first, ..Default::default() };
+        assert_eq!(recent_rate(&link, true, 31.), 3.);
+        assert_eq!(recent_rate(&link, false, 31.), 0.);
+        assert_eq!(recent_rate(&link, true, 40.), 0.);
     }
 
     #[test]

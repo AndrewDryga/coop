@@ -12,7 +12,7 @@ updated: 2026-12-17
 Bind a partial selection to the exact diff the user reviewed. Recheck the
 file and index before writing, reject ambiguous overlaps and preserve other
 staging. A hunk's Discard removes only that hunk. Keep verified neighboring
-picks. Use Discard history as the single recovery control. Show the actual
+picks. Name the recovery view Discarded changes so opening it sounds safe. Show the actual
 discarded edits there, including when Restore is blocked. Derive previews
 from saved or verified bytes. File highlights scope the right-click
 menu. Modifier clicks change highlights only. Stage explicitly and confirm
@@ -58,6 +58,7 @@ the clean, idle fork. Hold the host lifecycle lock during desktop writes
 to a fork.
 
 ## Changelog
+- 2026-12-17 — Checked the recovery label in Review, the checkout, the fork and the hunk tooltip.
 - 2026-12-17 — Checked both commit and PR drafting. They share model
   selection, cancellation and isolation. Only commit drafts use a patch.
 - 2026-12-16 — Checked PR creation, retry, Merge, checkout edits and the

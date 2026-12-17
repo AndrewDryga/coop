@@ -1265,7 +1265,7 @@ fn main() {
                             }
                             // The nth recorded run open beside the Network page.
                             ("record", n) => {
-                                let run = shell.shared().world.lock().ok().and_then(|w| w.net.runs.get(n.parse::<usize>().unwrap_or(0)).map(|r| (r.project.clone(), r.id.clone())));
+                                let run = shell.shared().world.lock().ok().and_then(|w| w.net.runs.rows.get(n.parse::<usize>().unwrap_or(0)).map(|r| (r.project.clone(), r.id.clone())));
                                 if let Some((project, id)) = run {
                                     shell.open_record(&project, &id, cx);
                                 }
@@ -2768,16 +2768,17 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     key(cx, "escape");
     check("escape closes the screenshot viewer", window.update(cx, |shell, _, _| shell.lightbox.is_none()).unwrap_or(false));
 
-    // The Network page names each project whose request waits, under the counters, and its Review
-    // opens that request. Rows: ledger, orbit-web, dispatch.
+    // All projects opens the pending network requests in the header.
+    // Menu order: ledger, orbit-web, dispatch.
     let _ = window.update(cx, |shell, _, cx| {
         shell.scope = Default::default();
         shell.go(Page::Network, cx);
     });
     send(cx, vec![]);
-    click(cx, 1356., 274.);
+    click(cx, 1356., 36.);
+    click(cx, 1356., 133.);
     let opened = window.update(cx, |shell, _, _| (shell.approval.clone(), shell.scope.project.clone())).unwrap_or_default();
-    check("Review on a waiting project's row opens its request", opened == (Some("orbit-web".into()), Some("orbit-web".into())));
+    check("the Network header opens the selected project's access request", opened == (Some("orbit-web".into()), Some("orbit-web".into())));
     let _ = window.update(cx, |shell, _, cx| {
         shell.close_approval(cx);
         shell.scope = Default::default();
@@ -2789,7 +2790,8 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         shell.go(Page::Network, cx);
     });
     send(cx, vec![]);
-    click(cx, 1356., 228.);
+    click(cx, 1356., 36.);
+    click(cx, 1356., 84.);
     cx.background_executor().timer(Duration::from_millis(200)).await;
     let offered = window
         .update(cx, |shell, _, _| {
@@ -2797,7 +2799,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             shell.approval.as_deref() == Some("atlas-api") && question.starts_with("Add these rules")
         })
         .unwrap_or(false);
-    check("a project whose services need rules is a waiting row whose Review opens coop's offer", offered);
+    check("the Network menu opens the offer to add missing service rules", offered);
     // Settled outside the panel, so a click that opened another request leaves it waiting. atlas-api
     // keeps the two service rules the offer adds; no later check reads them.
     let _ = window.update(cx, |shell, _, cx| {

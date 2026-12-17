@@ -158,7 +158,7 @@ a hunk discard. Verify the ordered edits and their Git layers before
 renumbering them. Restoring from history can then invert that mapping.
 
 The checkout watcher reads the latest receipt, or the full seven-day list
-while Discard history is open. It checks each path once per snapshot and
+while Discarded changes is open. It checks each path once per snapshot and
 batches index reads. Restore rechecks the selected receipt under the index
 lock, even when another discard is newer. Keep each group together.
 Single hunks keep a checksummed reverse edit in `hunk.json` for the file
@@ -546,6 +546,9 @@ it stays invisible until the next `update`. A task whose `not_before` passed is 
 
 Every live observation rewrites a network record. Watch the run index for new runs and
 keep the periodic fallback so each observation does not trigger a full archive read.
+Keep all run summaries in the shared `NetRuns` index. `RecordedRuns` caches
+the scoped row numbers across samples. Only visible rows and their immediate
+neighbors render. Opening one pins its full ID for inspection.
 Docker stats samples only the containers the desktop tracks. `network_loop` drops the
 oldest ended records past `RECORDS_KEPT` on every pass, live or not; the live, focused and opened
 ones stay. `net_box` keeps only the records still held plus the running containers, and the
@@ -560,10 +563,10 @@ other projects' pending rules, so a worktree listed before its repository cannot
 repository's approved rule. The approval panel's header adds "worktree of <repo>" (`main_of`).
 Shot hook: `COOP_GUI_TASKS=worktree-wait=<project>` adds the worktree `<project>-rollout`,
 listed before its repository as on the owner's Mac.
-The waiting panel under the counters also lists a project whose services have no rules
-(`services_need_rules`, no `pending`), in place of the map header's old pill. Shot hook:
-`service-rules=<project>` takes the project's service rules away. Each row comes from
-`Project::network_ask`, and the sidebar's Network row counts the same, so the two agree.
+The Network header and sidebar both use `Project::network_ask`, including
+`services_need_rules` without a pending grant. The header opens one request
+directly or lists the checkouts, including the parent's settings when only
+its worktree waits. The shot hook `service-rules=<project>` removes service rules.
 
 The rail lists every project coop knows (`pick_projects` in `live.rs`); only the git readers
 (`watch_project`) stop at `MAX_PROJECTS`, plus the added and running ones and the last three
@@ -785,6 +788,7 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-17 — Checked Network header actions, scoped run history and the Discarded changes label.
 - 2026-12-17 — Checked which checkout each fork action opens and how Checks avoids a duplicate button.
 - 2026-12-17 — Checked inline checkout comments, navigation and the final review note.
 - 2026-12-16 — Checked previews of blocked discards, old hunk data and

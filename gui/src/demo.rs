@@ -837,7 +837,6 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             Link {
                 src,
                 dst,
-                rate: base,
                 conns: if base > 0.0 { 20 + rng.below(180) as u32 } else { 2 + rng.below(9) as u32 },
                 sent: recv / (6 + rng.below(20) as u64),
                 recv,
@@ -888,12 +887,15 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     }
     for r in &w.runs {
         if let Some(started) = r.started {
-            w.net.runs.push(NetRun { id: r.id.clone(), project: r.project.clone(), started, live: true });
+            Arc::make_mut(&mut w.net.runs).push(NetRun {
+                id: r.id.clone(),
+                project: r.project.clone(),
+                started,
+                live: true,
+                ssh_only: None,
+            });
         }
     }
-    w.net.runs_total = 412;
-    let by_project = [("atlas-api", 160), ("ledger", 120), ("orbit-web", 80), ("dispatch", 52)];
-    w.net.runs_by_project = by_project.map(|(p, n)| (p.to_string(), n)).into();
 
     for (name, group, role, cpu, gb) in BOXES {
         w.boxes.push(sim_box(name, group, role, *cpu, *gb, w.boxes.len(), rng.below(90) as u32));
@@ -1119,7 +1121,7 @@ fn grow(w: &mut World, spec: Option<&str>) {
                     let dst = w.net.dests.len() - 1;
                     for src in [0, 1] {
                         let hist = Series::default();
-                        w.net.links.push(Link { src, dst, rate: 0.0, conns: 3, sent: 4_000, recv: 90_000, seen: f64::MIN, hist });
+                        w.net.links.push(Link { src, dst, conns: 3, sent: 4_000, recv: 90_000, seen: f64::MIN, hist });
                     }
                 }
             }
@@ -1130,12 +1132,16 @@ fn grow(w: &mut World, spec: Option<&str>) {
             }
             "net-runs" => {
                 let names: Vec<String> = w.projects.iter().map(|p| p.name.clone()).collect();
-                w.net.runs.extend((1..=40).map(|n| NetRun {
-                    id: format!("{n:02}e7c41a9d"),
-                    project: names[n % names.len()].clone(),
-                    started: SystemTime::now() - Duration::from_secs(n as u64 * 5400),
-                    live: false,
-                }));
+                let runs = Arc::make_mut(&mut w.net.runs);
+                for n in 1..=40 {
+                    runs.push(NetRun {
+                        id: format!("{n:02}e7c41a9d"),
+                        ssh_only: (n == 34).then_some((2, 1)),
+                        project: names[n % names.len()].clone(),
+                        started: SystemTime::now() - Duration::from_secs(n as u64 * 5400),
+                        live: false,
+                    });
+                }
             }
             "needs" => {
                 let kinds = [
@@ -1204,6 +1210,7 @@ impl Sim {
             run: src.run.clone(),
             source: format!("{} · {}", src.name, src.detail.split(" · ").next().unwrap_or("")),
             host: d.host.clone(),
+            port: d.port,
             proto: d.proto.clone(),
             verdict,
             bytes,
@@ -1211,11 +1218,7 @@ impl Sim {
         };
         let mut src_rate = vec![0.0f32; sources.len()];
         for (wire, link) in self.links.iter_mut().zip(links.iter_mut()) {
-            if !sources[wire.src].live {
-                link.rate = 0.;
-                continue;
-            }
-            if wire.base == 0.0 {
+            if !sources[wire.src].live || wire.base == 0.0 {
                 continue;
             }
             wire.hold -= dt;
@@ -1230,7 +1233,6 @@ impl Sim {
             }
             wire.rate += (wire.target - wire.rate) * (1.0 - (-dt * 3.2).exp());
             let rate = (wire.rate * rng.range(0.94, 1.06)).max(0.0);
-            link.rate = rate;
             link.hist.push(t, rate);
             link.recv += (rate * dt * 0.86) as u64;
             link.sent += (rate * dt * 0.14) as u64;
@@ -2343,18 +2345,9 @@ pub fn stop_run(w: &mut World, project: &str, name: &str) {
         }
     }
     w.boxes.retain(|b| b.run.as_deref() != Some(&run.id));
-    for r in &mut w.net.runs {
-        if r.id == run.id {
-            r.live = false;
-        }
-    }
-    for (i, source) in w.net.sources.iter_mut().enumerate() {
-        if source.run == run.id {
-            source.live = false;
-            for link in w.net.links.iter_mut().filter(|l| l.src == i) {
-                link.rate = 0.;
-            }
-        }
+    Arc::make_mut(&mut w.net.runs).end(&run.id);
+    for source in w.net.sources.iter_mut().filter(|s| s.run == run.id) {
+        source.live = false;
     }
     refresh_blocked(w);
 }

@@ -320,6 +320,15 @@ struct Conn {
     at: Option<SystemTime>,
 }
 
+// Match the map's destination identity, including port and attribution.
+type Endpoint = (String, u16, bool);
+
+impl Conn {
+    fn endpoint(&self) -> Endpoint {
+        (self.host.clone(), self.port, self.attributed)
+    }
+}
+
 #[derive(Default)]
 struct Record {
     id: String,
@@ -334,11 +343,10 @@ struct Record {
     recv: u64,
     totals: NetTotals,
     /// Bytes per host at the previous update, to turn totals into rates.
-    prev: HashMap<String, u64>,
+    prev: HashMap<Endpoint, u64>,
     prev_at: Option<Instant>,
-    host_rate: HashMap<String, f32>,
-    /// Each host's rate at every update, for the graph behind a connection.
-    host_hist: HashMap<String, Series>,
+    /// Observed rates for the map and connection sparklines.
+    host_hist: HashMap<Endpoint, Series>,
     rate: (f32, f32),
     /// Byte totals at the last few one-second samples, and the chart lines made from them.
     window: VecDeque<(Instant, u64, u64)>,
@@ -366,10 +374,8 @@ struct Parts {
     total: Option<String>,
     total_why: String,
     usage_loaded: bool,
-    runs: Vec<NetRun>,
+    runs: Arc<NetRuns>,
     run_paths: HashMap<String, String>,
-    runs_total: usize,
-    runs_by_project: std::collections::BTreeMap<String, usize>,
     records: HashMap<String, Record>,
     focus: Vec<String>,
     // Keep a failed first read visible across automatic retries until a snapshot arrives.
@@ -1121,7 +1127,7 @@ fn publish(parts: &mut Parts, w: &mut World) {
             },
             step: r.mode.clone(),
             target: String::new(),
-            started: r.started.or_else(|| parts.runs.iter().find(|x| x.id == r.id).map(|x| x.started)),
+            started: r.started.or_else(|| parts.runs.find(&r.id).map(|x| x.started)),
             tokens: None,
             cost: None,
             last: traffic,
@@ -1183,8 +1189,6 @@ fn publish(parts: &mut Parts, w: &mut World) {
     let live = focus[..primary].iter().filter(|r| r.live).count();
     let mut net = Net {
         runs: parts.runs.clone(),
-        runs_total: parts.runs_total,
-        runs_by_project: parts.runs_by_project.clone(),
         lag: 2.4,
         ..Default::default()
     };
@@ -1197,7 +1201,7 @@ fn publish(parts: &mut Parts, w: &mut World) {
     for id in parts.focus.iter().filter(|id| !parts.records.contains_key(*id)) {
         // A container can name a run before it appears in the network index.
         let (home, owner) = record_owner(id).unzip();
-        let listed = parts.runs.iter().find(|r| r.id == *id);
+        let listed = parts.runs.find(id);
         let Some(project) = home.or_else(|| listed.map(|r| &r.project)) else { continue };
         let watching = owner.is_some_and(|b| !b.warm) || listed.is_some_and(|r| r.live);
         net.unread.push(UnreadRecord {
@@ -1287,9 +1291,8 @@ fn publish(parts: &mut Parts, w: &mut World) {
             link.sent += c.sent;
             link.recv += c.recv;
             link.seen = link.seen.max(c.at.map(app_time).unwrap_or(f64::MIN));
-            link.rate = r.host_rate.get(&c.host).copied().unwrap_or(0.0);
-            if link.hist.pts.is_empty()
-                && let Some(hist) = r.host_hist.get(&c.host)
+            if link.conns == 1
+                && let Some(hist) = r.host_hist.get(&c.endpoint())
             {
                 link.hist = hist.clone();
             }
@@ -1303,6 +1306,7 @@ fn publish(parts: &mut Parts, w: &mut World) {
                     run: rid.clone(),
                     source: home.clone(),
                     host: c.host.clone(),
+                    port: c.port,
                     proto: c.proto.clone(),
                     verdict,
                     bytes: Some(c.sent + c.recv).filter(|b| *b > 0),
@@ -1327,6 +1331,7 @@ fn publish(parts: &mut Parts, w: &mut World) {
                     run: rid.clone(),
                     source: home.clone(),
                     host: d.host.clone(),
+                    port: 0,
                     proto: proto.into(),
                     verdict: Verdict::Blocked,
                     bytes: None,
@@ -1354,7 +1359,7 @@ fn publish(parts: &mut Parts, w: &mut World) {
     net.note = match (live, focus[..primary].first()) {
         (0, Some(r)) => r
             .started
-            .or_else(|| parts.runs.iter().find(|x| x.id == r.id).map(|x| x.started))
+            .or_else(|| parts.runs.find(&r.id).map(|x| x.started))
             .map(|at| format!("Last activity {}", fmt_ago(at)))
             .unwrap_or_default(),
         _ => String::new(),
@@ -2412,8 +2417,7 @@ fn projects_loop(live: Arc<Live>) {
                 let order = order();
                 // A folder that is gone, such as a worktree that was removed, is not listed.
                 // A project with a box running is followed, so its box and what waits in it show.
-                let mut running: Vec<String> =
-                    parts.runs.iter().filter(|r| r.live).filter_map(|r| parts.run_paths.get(&r.id)).cloned().collect();
+                let mut running: Vec<String> = parts.runs.live().filter_map(|r| parts.run_paths.get(&r.id)).cloned().collect();
                 running.extend(parts.projects.iter().filter(|p| !p.running.is_empty()).map(|p| p.project.path.clone()));
                 let opened = opened_paths(&parts.projects, &recent);
                 let (wanted, read) =
@@ -2708,39 +2712,28 @@ pub fn blocked_history() -> Option<BlockedHistory> {
 
 /// Turns byte totals into rates by comparing with the previous update.
 fn measure(new: &mut Record, old: Option<&Record>) {
-    let mut totals: HashMap<String, u64> = HashMap::new();
+    let mut totals: HashMap<Endpoint, u64> = HashMap::new();
     for c in &new.conns {
-        *totals.entry(c.host.clone()).or_default() += c.sent + c.recv;
-    }
-    if let Some(old) = old
-        && let Some(at) = old.prev_at
-    {
-        let dt = at.elapsed().as_secs_f32().max(0.2);
-        for (host, total) in &totals {
-            // coop reports a connection's bytes when it closes, so a host's
-            // rate arrives in bursts. Each burst fades over a few updates.
-            let burst = total.saturating_sub(old.prev.get(host).copied().unwrap_or(0)) as f32 / dt;
-            let fading = old.host_rate.get(host).copied().unwrap_or(0.0) * 0.6;
-            let rate = burst.max(fading);
-            if rate > 40.0 {
-                new.host_rate.insert(host.clone(), rate);
-            }
-        }
-        if new.totals.bytes.is_some() && old.totals.bytes.is_some() {
-            let now_rate = (new.recv.saturating_sub(old.recv) as f32 / dt, new.sent.saturating_sub(old.sent) as f32 / dt);
-            new.rate = (now_rate.0.max(old.rate.0 * 0.6), now_rate.1.max(old.rate.1 * 0.6));
-        }
+        *totals.entry(c.endpoint()).or_default() += c.sent + c.recv;
     }
     if let Some(old) = old {
         new.window = old.window.clone();
         new.rx = old.rx.clone();
         new.tx = old.tx.clone();
         new.host_hist = old.host_hist.clone();
-    }
-    let t = now();
-    for host in totals.keys() {
-        let rate = new.host_rate.get(host).copied().unwrap_or(0.0);
-        new.host_hist.entry(host.clone()).or_default().push(t, rate);
+        if let Some(at) = old.prev_at {
+            let dt = at.elapsed().as_secs_f32().max(0.2);
+            let t = now();
+            for (host, total) in &totals {
+                // Do not turn the animation's fade into extra traffic.
+                let rate = total.saturating_sub(old.prev.get(host).copied().unwrap_or(0)) as f32 / dt;
+                new.host_hist.entry(host.clone()).or_default().push(t, rate);
+            }
+            if new.totals.bytes.is_some() && old.totals.bytes.is_some() {
+                let now_rate = (new.recv.saturating_sub(old.recv) as f32 / dt, new.sent.saturating_sub(old.sent) as f32 / dt);
+                new.rate = (now_rate.0.max(old.rate.0 * 0.6), now_rate.1.max(old.rate.1 * 0.6));
+            }
+        }
     }
     new.prev = totals;
     new.prev_at = Some(Instant::now());
@@ -2764,10 +2757,8 @@ fn watch(live: Arc<Live>, id: String, project: String, path: String) {
                 live.update_net(|parts| {
                     parts.failed_watches.remove(&id);
                     measure(&mut record, parts.records.get(&id));
-                    if !record.live
-                        && let Some(run) = parts.runs.iter_mut().find(|r| r.id == id)
-                    {
-                        run.live = false;
+                    if !record.live && parts.runs.find(&id).is_some_and(|r| r.live) {
+                        Arc::make_mut(&mut parts.runs).end(&id);
                     }
                     parts.records.insert(id.clone(), record);
                 });
@@ -2783,7 +2774,6 @@ fn watch(live: Arc<Live>, id: String, project: String, path: String) {
         if let Some(r) = parts.records.get_mut(&id) {
             r.live = false;
             r.rate = (0.0, 0.0);
-            r.host_rate.clear();
         } else {
             parts.failed_watches.insert(id.clone());
         }
@@ -2815,6 +2805,31 @@ fn ended_records(parts: &Parts, focus: &[String]) -> Vec<String> {
     ended.into_iter().take(over).map(|(id, _)| id.clone()).collect()
 }
 
+// JSON already supplies every summary, newest first. Keep only the detail
+// cache bounded so even the oldest row can still open by its full ID.
+fn network_runs(v: &Value) -> (NetRuns, HashMap<String, String>) {
+    let mut runs = NetRuns::default();
+    let mut paths = HashMap::new();
+    for row in list(v, "runs") {
+        let id = text(row, "id");
+        let live = flag(row, "live");
+        if live {
+            paths.insert(id.clone(), text(row, "project_path"));
+        }
+        // Only SSH-only runs have a mode in the listing. They have no
+        // network snapshot to inspect, even if they ran in filtered mode.
+        let ssh_only = row.get("ssh").filter(|_| !text(row, "mode").is_empty()).map(|ssh| (number(ssh, "signed"), number(ssh, "refused")));
+        runs.push(NetRun {
+            id,
+            ssh_only,
+            project: text(row, "project_name"),
+            started: parse_time(&text(row, "started_at")).unwrap_or_else(SystemTime::now),
+            live,
+        });
+    }
+    (runs, paths)
+}
+
 fn network_loop(live: Arc<Live>) {
     let index = coop_state_dir().join("network/run-index.json");
     let mut seen_mtime = u128::MAX;
@@ -2828,41 +2843,18 @@ fn network_loop(live: Arc<Live>) {
         // would reread every retained run on each tick. The index changes on new
         // runs, watch() follows live ones, and the periodic read covers missed updates.
         let m = mtime(&index);
-        let any_live = live.parts.lock().unwrap_or_else(|e| e.into_inner()).runs.iter().any(|r| r.live);
+        let any_live = live.parts.lock().unwrap_or_else(|e| e.into_inner()).runs.live().next().is_some();
         let due = listed_at.is_none_or(|t| t.elapsed() > Duration::from_secs(if any_live { 10 } else { 45 }));
         if m != seen_mtime || due {
             seen_mtime = m;
             if let Some(v) =
                 live.coop(&["net", "runs", "--all-projects", "--json"], None).and_then(|out| serde_json::from_str::<Value>(&out).ok())
             {
-                let mut runs = Vec::new();
-                let mut paths = HashMap::new();
-                let all = list(&v, "runs");
-                let mut per_project = HashMap::new();
-                let mut by_name = std::collections::BTreeMap::new();
-                for r in all {
-                    *by_name.entry(text(r, "project_name")).or_insert(0) += 1;
-                    let path = text(r, "project_path");
-                    let count = per_project.entry(path.clone()).or_insert(0);
-                    *count += 1;
-                    if runs.len() < 60 || *count <= 5 || flag(r, "live") {
-                        let id = text(r, "id");
-                        paths.insert(id.clone(), path);
-                        runs.push(NetRun {
-                            id,
-                            project: text(r, "project_name"),
-                            started: parse_time(&text(r, "started_at")).unwrap_or_else(SystemTime::now),
-                            live: flag(r, "live"),
-                        });
-                    }
-                }
-                let total = all.len().max(number(&v, "total") as usize);
+                let (runs, paths) = network_runs(&v);
                 live.update_net(|parts| {
                     parts.note("history", flag(&v, "incomplete").then(|| "Network history is incomplete.".into()));
-                    parts.runs = runs;
+                    parts.runs = Arc::new(runs);
                     parts.run_paths = paths;
-                    parts.runs_total = total;
-                    parts.runs_by_project = by_name;
                     parts.note("coop", None);
                 });
             } else {
@@ -2887,12 +2879,12 @@ fn network_loop(live: Arc<Live>) {
                 }
             }
             live_runs.sort();
-            for r in parts.runs.iter().filter(|r| r.live) {
+            for r in parts.runs.live() {
                 if live_runs.len() < 8 && !live_runs.iter().any(|l| l.0 == r.id) {
                     live_runs.push(row(r));
                 }
             }
-            (live_runs, parts.runs.iter().filter(|r| !r.live).take(6).map(row).collect())
+            (live_runs, parts.runs.rows.iter().filter(|r| !r.live && r.ssh_only.is_none()).take(6).map(row).collect())
         };
         let focus: Vec<String> = if !live_runs.is_empty() {
             for (id, project, path) in &live_runs {
@@ -2909,7 +2901,7 @@ fn network_loop(live: Arc<Live>) {
             let mut pick: Option<String> = None;
             let mut refusals_only: Option<String> = None;
             let mut first_readable = None;
-            for (id, project, path) in &candidates {
+            for (id, project, _) in &candidates {
                 let known = live
                     .parts
                     .lock()
@@ -2920,12 +2912,7 @@ fn network_loop(live: Arc<Live>) {
                 let (conns, denials) = match known {
                     Some(v) => v,
                     None => {
-                        let record = live
-                            .coop(&["net", "inspect", id, "--json"], Some(path).filter(|p| !p.is_empty()).map(String::as_str))
-                            .and_then(|out| serde_json::from_str::<Value>(&out).ok())
-                            .and_then(|v| parse_record(&v, project));
-                        let Some(mut record) = record.filter(|r| r.id == *id) else { continue };
-                        record.live = false;
+                        let Some(record) = inspect_record(&live, id, project) else { continue };
                         let v = (!record.conns.is_empty(), !record.refusals.events.is_empty());
                         live.update_net(|parts| {
                             parts.records.insert(id.clone(), record);
@@ -3016,25 +3003,30 @@ pub fn record_failed(id: &str) -> bool {
     PIN_ERROR.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(id)
 }
 
+// Full IDs resolve against evidence on this Mac. A fork's folder may
+// already have been deleted by the time someone opens an older run.
+fn inspect_record(live: &Live, id: &str, project: &str) -> Option<Record> {
+    let out = live.coop(&["net", "inspect", id, "--json"], None)?;
+    let mut record = parse_record(&serde_json::from_str(&out).ok()?, project).filter(|r| r.id == id)?;
+    record.live = false;
+    Some(record)
+}
+
 fn read_pinned(live: &Live, id: &str) {
-    let (have, path, project) = {
+    let (have, project) = {
         let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
-        (
-            parts.records.contains_key(id),
-            parts.run_paths.get(id).cloned().unwrap_or_default(),
-            parts.runs.iter().find(|r| r.id == id).map(|r| r.project.clone()).unwrap_or_default(),
-        )
+        let run = parts.runs.find(id);
+        if run.is_some_and(|r| r.ssh_only.is_some()) {
+            return;
+        }
+        (parts.records.contains_key(id), run.map(|r| r.project.clone()).unwrap_or_default())
     };
     if !have {
-        let record = live
-            .coop(&["net", "inspect", id, "--json"], Some(&path).filter(|p| !p.is_empty()).map(String::as_str))
-            .and_then(|out| serde_json::from_str::<Value>(&out).ok())
-            .and_then(|v| parse_record(&v, &project));
+        let record = inspect_record(live, id, &project);
         if pinned().as_deref() != Some(id) {
             return;
         }
-        if let Some(mut record) = record.filter(|r| r.id == id) {
-            record.live = false;
+        if let Some(record) = record {
             live.update_net(|parts| {
                 if pinned().as_deref() == Some(id) {
                     parts.records.entry(id.to_string()).or_insert(record);
@@ -5658,6 +5650,64 @@ pub fn round_diff(dir: &str, since: &str, fork: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn network_activity_distinguishes_ports_and_uses_real_byte_deltas() {
+        let sample = |sent| Record {
+            conns: [(443, true, sent), (8080, true, 42), (443, false, 15)]
+                .map(|(port, attributed, sent)| Conn {
+                    host: "example.org".into(),
+                    port,
+                    attributed,
+                    sent,
+                    recv: 0,
+                    at: None,
+                    proto: "tcp".into(),
+                })
+                .into(),
+            ..Default::default()
+        };
+        let mut first = sample(500);
+        measure(&mut first, None);
+        let mut next = sample(700);
+        measure(&mut next, Some(&first));
+        let rates = |r: &Record| r.conns.iter().map(|c| r.host_hist[&c.endpoint()].pts.back().unwrap().1).collect::<Vec<_>>();
+        assert!(rates(&next)[0] > 0.);
+        assert_eq!(&rates(&next)[1..], &[0., 0.]);
+        let mut quiet = sample(700);
+        measure(&mut quiet, Some(&next));
+        assert_eq!(rates(&quiet), vec![0.; 3]);
+    }
+
+    #[test]
+    fn only_runs_without_network_records_use_the_ssh_summary() {
+        let (runs, _) = network_runs(&serde_json::json!({"runs": [
+            {"id": "a", "mode": "open", "ssh": {"signed": 4, "refused": 1}},
+            {"id": "b", "ssh": {"signed": 4, "refused": 1}}
+        ]}));
+        assert_eq!(runs.find("a").unwrap().ssh_only, Some((4, 1)));
+        assert_eq!(runs.find("b").unwrap().ssh_only, None);
+    }
+
+    #[test]
+    fn network_index_keeps_older_run_ids_and_live_checkout_paths() {
+        let rows: Vec<_> = (0..500)
+            .map(|i| {
+                serde_json::json!({
+                    "id": format!("record-{i}"), "project_name": "web", "project_path": "/web", "live": i == 188
+                })
+            })
+            .collect();
+        let (mut runs, paths) = network_runs(&serde_json::json!({ "runs": rows }));
+        assert_eq!(runs.rows.len(), 500);
+        assert_eq!(runs.find("record-499").unwrap().project, "web");
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths["record-188"], "/web");
+        assert_eq!(runs.live().next().unwrap().id, "record-188");
+        runs.end("record-188");
+        assert!(!runs.find("record-188").unwrap().live);
+        assert!(runs.live().next().is_none());
+    }
+
+    #[test]
     fn each_missing_service_file_is_one_item_with_its_path() {
         let policy = super::policy_from(&serde_json::json!({"mode": "filtered", "services_missing_files": [
             {"service": "keycloak", "path": "dev/certs/tls.crt"},
@@ -5788,7 +5838,13 @@ mod tests {
         let sources = w.sources_in(&scope);
         let counts = w.network_counts(&scope, &sources);
         assert_eq!((counts.attempts.as_str(), counts.hosts.as_str()), ("6", "2"));
-        w.net.runs.push(NetRun { id: "loading".into(), project: "p".into(), live: true, started: SystemTime::now() });
+        Arc::make_mut(&mut w.net.runs).push(NetRun {
+            ssh_only: None,
+            id: "loading".into(),
+            project: "p".into(),
+            live: true,
+            started: SystemTime::now(),
+        });
         let counts = w.network_counts(&scope, &sources);
         assert_eq!(counts.attempts, "≥ 6");
         assert_eq!(counts.allowed, "—");
@@ -7001,7 +7057,13 @@ mod tests {
         assert!(w.net.note.is_empty() && w.unread_in(&scope).is_none());
 
         let id = "waiting-for-watch".to_string();
-        parts.runs.push(NetRun { id: id.clone(), project: "web".into(), live: true, started: SystemTime::now() });
+        Arc::make_mut(&mut parts.runs).push(NetRun {
+            ssh_only: None,
+            id: id.clone(),
+            project: "web".into(),
+            live: true,
+            started: SystemTime::now(),
+        });
         parts.focus.push(id.clone());
         publish(&mut parts, &mut w);
         assert!(!w.unread_in(&scope).unwrap().failed && w.net.note.is_empty());
@@ -7012,7 +7074,7 @@ mod tests {
         publish(&mut parts, &mut w);
         assert!(w.unread_in(&scope).unwrap().failed);
         parts.failed_watches.clear();
-        parts.runs[0].live = false;
+        Arc::make_mut(&mut parts.runs).end(&id);
         publish(&mut parts, &mut w);
         assert!(w.unread_in(&scope).unwrap().failed);
 
