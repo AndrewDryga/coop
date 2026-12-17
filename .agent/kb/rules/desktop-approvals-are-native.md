@@ -33,13 +33,18 @@ by hand. A save that leaves another review waiting shows that review next in the
 in the self-test (`--selftest`) that the button opens the panel and a yes settles the request.
 
 Keep a project settings save separate from a permission decision. Preview the
-file changes and removed rules before saving. If the new file requests access,
+old and new values together once per changed field and list every rule that
+will be removed. Keep the reach of Open mode visible beside the control.
+If the new file requests access,
 read and show the new approval and wait for an explicit answer.
 
 Keep routine next-run policy explanations in the Network settings tooltip.
 The live session diagram only needs actionable warnings and data availability.
 
 ## Changelog
+- 2026-12-16 — The owner asked for a simpler Network settings panel. Checked
+  project and fork settings, service rules and permission reviews. Only the
+  file preview repeated each field in a pair of colored rows.
 - 2026-12-16 — The owner flagged the CLI policy sentence atop the session
   map. Checked Network, approval panels and the CLI summary. Only the map
   repeated this explanation beside live traffic.

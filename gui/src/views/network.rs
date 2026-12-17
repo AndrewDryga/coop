@@ -931,10 +931,10 @@ fn approval_open(shell: &Shell, w: &World) -> bool {
 fn network_settings(settings: &crate::approve::Settings, cx: &mut Context<Shell>) -> Div {
     let services = settings.services;
     let offline = settings.mode == "offline";
-    let mut modes = segmented().w_full();
+    let mut modes = segmented();
     for (id, label) in [("filtered", "Filtered"), ("open", "Open"), ("offline", "Offline")] {
         let selected = settings.mode == id;
-        modes = modes.child(segment(id, label, selected, id == "filtered").flex_1().justify_center().when(!selected, |d| {
+        modes = modes.child(segment(id, label, selected, id == "filtered").when(!selected, |d| {
             d.on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(session) = &this.approve {
                     session.preview_settings(id.to_string(), services);
@@ -944,29 +944,92 @@ fn network_settings(settings: &crate::approve::Settings, cx: &mut Context<Shell>
         }));
     }
     let mode = settings.mode.clone();
-    let (hint, color) = match mode.as_str() {
-        "open" => ("The box can reach any address, including private networks.", theme::warning()),
-        "offline" => ("All network access is off, including project services and the agent’s provider.", theme::muted()),
-        _ => ("The box can reach the agent’s provider and approved destinations.", theme::muted()),
+    let (symbol, hint) = match mode.as_str() {
+        "open" => ("alert", "Allows all destinations, including private networks."),
+        "offline" => ("ban", "Blocks all connections, including the agent’s provider."),
+        _ => ("shield", "Only the agent’s provider and approved destinations."),
     };
     div()
-        .mt(px(18.))
+        .mt(px(16.))
         .flex()
         .flex_col()
-        .gap(px(10.))
         .text_size(px(13.))
+        .text_color(theme::text())
+        .child(div().flex().items_center().justify_between().child("Outbound access").child(modes))
+        .child(
+            div()
+                .mt(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(px(12.))
+                .text_color(if mode == "open" { theme::body() } else { theme::muted() })
+                .child(icon(symbol, 14., if mode == "open" { theme::amber() } else { theme::muted() }))
+                .child(hint),
+        )
+        .child(
+            checkbox("project-services", "Use project services", services && !offline, !offline)
+                .mt(px(12.))
+                .h(px(28.))
+                .flex_row_reverse()
+                .justify_between()
+                .when(!offline, |d| {
+                    d.on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(session) = &this.approve {
+                            session.preview_settings(mode.clone(), !services);
+                        }
+                        cx.notify();
+                    }))
+                }),
+        )
+}
+
+fn settings_preview(settings: &crate::approve::Settings) -> Div {
+    let removed = settings.removed_rules();
+    div()
+        .mt(px(14.))
+        .pt(px(16.))
+        .border_t_1()
+        .border_color(theme::rule())
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .font_family(MONO)
+        .text_size(px(12.5))
         .text_color(theme::body())
-        .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Outbound access"))
-        .child(modes)
-        .child(div().line_height(px(19.)).text_color(color).child(hint))
-        .child(checkbox("project-services", "Use project services", services && !offline, !offline).when(!offline, |d| {
-            d.on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(session) = &this.approve {
-                    session.preview_settings(mode.clone(), !services);
-                }
-                cx.notify();
-            }))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .mb(px(4.))
+                .text_color(theme::muted())
+                .child(icon("file", 14., theme::muted()))
+                .child(crate::approve::PROJECT_FILE),
+        )
+        .children(settings.changes().map(|(field, before, after)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(field)
+                .child(div().flex_1())
+                .child(div().text_color(theme::muted()).child(before.to_owned()))
+                .child(icon("arrow", 14., theme::muted()))
+                .child(div().min_w(px(62.)).text_color(theme::text()).child(after.to_owned()))
         }))
+        .when(removed.len() > 0, |d| {
+            d.child(div().mt(px(8.)).font_family(theme::SANS).text_color(theme::muted()).child("Rules to remove")).children(removed.map(
+                |rule| {
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(7.))
+                        .child(icon("minus", 14., theme::danger()).mt(px(2.)))
+                        .child(div().flex_1().min_w_0().line_height(px(18.)).child(rule))
+                },
+            ))
+        })
 }
 
 /// One printed row of coop's review, drawn as a line of a diff.
@@ -1085,13 +1148,11 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         }
     }
     let preview = review.settings.as_ref().filter(|s| s.changed() && review.working.is_none());
-    let headline = if preview.is_some() {
-        "Review network settings".to_string()
-    } else if let Some(fork) = &fork {
+    let headline = if let Some(fork) = &fork {
         format!("Network access · {fork}")
     } else if review.service_rules {
         "Services need network rules".into()
-    } else if review.settled || review.working.is_some() || review.done.is_some() {
+    } else if preview.is_some() || review.settled || review.working.is_some() || review.done.is_some() {
         "Network settings".into()
     } else if review.loaded {
         "Review project access".into()
@@ -1118,6 +1179,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         .px(px(20.))
         .pb(px(20.))
         .children(review.settings.as_ref().map(|settings| network_settings(settings, cx)))
+        .children(preview.map(settings_preview))
         .children(review.parts.iter().filter(|p| !p.rows.is_empty()).map(|part| {
             let (plus, minus) = (part.rows.iter().filter(|r| r.mark == '+').count(), part.rows.iter().filter(|r| r.mark == '-').count());
             div()
@@ -1161,12 +1223,12 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
     let foot = match (preview, &review.question, review.done) {
         (Some(edit), _, _) => {
             let digest = edit.digest.clone();
-            foot.child(said("Save the project file, then review any permissions it requests.".into(), theme::body())).child(
+            foot.child(
                 div()
                     .flex()
                     .items_center()
-                    .justify_end()
                     .gap(px(8.))
+                    .child(div().flex_1().text_size(px(12.)).text_color(theme::muted()).child("Permissions are reviewed separately."))
                     .child(button("cancel-settings", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.review_approval(cx))))
                     .child(button("save-settings", "Save settings", true).on_click(cx.listener(
                         move |this, e: &gpui::ClickEvent, _, cx| {

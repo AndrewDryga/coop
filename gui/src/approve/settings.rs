@@ -1,6 +1,6 @@
 //! A project file edit and an access approval are distinct decisions. After a
 //! save, always present the new approval document and wait for another click.
-use super::{Part, Row, Session, State, rule_line};
+use super::{Session, State, rule_line};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -22,19 +22,15 @@ impl Settings {
         !self.digest.is_empty()
     }
 
-    pub fn changes(&self) -> Part {
-        let mut rows = Vec::new();
-        let mut change = |field: &str, before: &str, after: &str| {
-            if before != after {
-                for (mark, value) in [('-', before), ('+', after)] {
-                    rows.push(Row { mark, depth: 0, text: format!("{field}: {value}") });
-                }
-            }
-        };
-        change("egress", &self.from_mode, &self.mode);
-        change("network", &self.from_services.to_string(), &self.services.to_string());
-        rows.extend(self.removed.iter().map(|r| Row { mark: '-', depth: 0, text: rule_line(r) }));
-        Part { title: super::PROJECT_FILE.into(), rows, ..Default::default() }
+    pub fn changes(&self) -> impl Iterator<Item = (&'static str, &str, &str)> {
+        let flag = |on| if on { "true" } else { "false" };
+        [("egress", self.from_mode.as_str(), self.mode.as_str()), ("network", flag(self.from_services), flag(self.services))]
+            .into_iter()
+            .filter(|(_, before, after)| before != after)
+    }
+
+    pub fn removed_rules(&self) -> impl ExactSizeIterator<Item = String> + '_ {
+        self.removed.iter().map(rule_line)
     }
 
     pub fn simulated(doc: &Value) -> Self {

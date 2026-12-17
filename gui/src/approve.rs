@@ -368,8 +368,7 @@ impl Session {
             review.working = Some(working);
             return review;
         }
-        if let Some(edit) = review.settings.as_ref().filter(|e| e.changed()) {
-            review.parts.push(edit.changes());
+        if review.settings.as_ref().is_some_and(Settings::changed) {
             return review;
         }
         if let Some(why) = &state.failed {
@@ -1006,6 +1005,22 @@ esac
     }
 
     #[test]
+    fn services_preview_only_lists_the_changed_setting_and_removed_rules() {
+        let doc = json!({"pending": false, "approve": {"mode": "filtered", "rules": [
+            {"to": {"service": "db"}, "ports": [5432]},
+            {"to": {"domain": "example.org"}, "ports": [443]},
+            {"to": {"service": "cache"}, "ports": [6379]}
+        ]}});
+        let session = Session::simulated("p", Some(doc));
+        session.preview_settings("filtered".into(), false);
+        let edit = session.review().settings.unwrap();
+        assert!(edit.changes().eq([("network", "true", "false")]));
+        assert!(edit.removed_rules().eq(["service db:5432", "service cache:6379"]));
+        session.preview_settings("filtered".into(), true);
+        assert!(session.review().settled);
+    }
+
+    #[test]
     fn saving_settings_requires_a_separate_approval_of_the_fresh_review() {
         let (dir, program) = fake_coop("network-edit");
         let script = r#"#!/bin/sh
@@ -1026,7 +1041,10 @@ esac
         session.preview_settings("open".into(), false);
         let preview = wait_for(&session, |r| r.settings.as_ref().is_some_and(Settings::changed) && r.working.is_none());
         assert!(preview.question.is_none());
-        assert!(preview.parts[0].rows.iter().any(|r| r.mark == '-' && r.text == "service db:5432"));
+        assert!(preview.parts.is_empty());
+        let edit = preview.settings.unwrap();
+        assert!(edit.changes().eq([("egress", "filtered", "open"), ("network", "true", "false")]));
+        assert!(edit.removed_rules().eq(["service db:5432"]));
         session.answer(true);
         session.save_settings("different");
         assert!(!dir.join("edited").exists());
