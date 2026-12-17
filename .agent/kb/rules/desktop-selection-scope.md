@@ -54,7 +54,10 @@ by new pointers in the reviewed commits.
 
 Offer Reopen for the matching closed, unmerged PR. Check its number,
 repository, target, source branch and reviewed commit again on confirmation.
-Preserve the original discussion and description. A preview, Create or retry
+Refresh the description from the current preview, including completed
+tasks, commits and selected screenshots. Keep the discussion and preserve
+handwritten text outside the generated section unless the user edits it.
+Recheck the description for concurrent edits. A preview, Create or retry
 must never reopen a PR on its own. When a fork advances locally, list the
 outgoing commits and name the push on the confirmation button. Require
 a fast-forward from the saved PR tip and guard the write with that exact
@@ -66,6 +69,7 @@ the clean, idle fork. Hold the host lifecycle lock during desktop writes
 to a fork.
 
 ## Changelog
+- 2026-12-17 — Checked Create, Reopen, Reopen and push, open PR pushes and retries. Reopen refreshes the reviewed description even at the same commit.
 - 2026-12-17 — Checked new, open, closed and merged PRs and retries against the saved fork branch. Covered remote movement before a push.
 - 2026-12-17 — Checked both fork PR entry points, saved links after Pull,
   creation retries, merged PRs and branches changed since closure.

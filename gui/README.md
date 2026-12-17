@@ -464,7 +464,7 @@ what you haven't pushed.
 If the fork, tasks or destination change, click **Reload preview**.
 Coop keeps your edited title, manually edited summary and screenshot choice.
 Generate a fresh summary if you used the draft without editing it.
-Only **Create pull request** publishes the branch and description.
+Review the preview before you click **Create pull request**.
 
 Coop pushes the reviewed commit to a new `coop/…` branch. **Include screenshots**
 [attaches images to the PR description](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli)
@@ -482,10 +482,12 @@ open it on GitHub. The arrow beside it offers **Merge locally…**.
 Discarding the local fork leaves the PR and its branch on GitHub.
 
 If you closed a PR without merging it, choose **Merge ▾ → Reopen pull request…**.
-Check the title and branches, then click **Reopen PR #42**. Coop keeps the
-original description, screenshots and discussion. If Coop first finds the
-closed PR during creation, it offers the same choice. Merged PRs
-can only be viewed.
+Check the branches, summary, completed tasks and screenshots, then click
+**Reopen PR #42**. Coop refreshes the description from the current fork.
+The PR keeps its title, discussion and any text around Coop's task list.
+Edit the summary or choose **Generate summary** to draft a new one.
+If someone edits the description on GitHub, reload the preview to see
+their changes before publishing. Merged PRs can only be viewed.
 
 If you added commits to the fork, check the list in the preview.
 **Reopen and push 2 commits**, for example, reopens the same PR and

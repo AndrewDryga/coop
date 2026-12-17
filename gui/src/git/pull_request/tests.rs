@@ -93,8 +93,11 @@ fn summary_without_task_records_keeps_the_commit_list() {
     doc["tasks"] = json!([]);
     let review = validate_review(&source, &serde_json::to_vec(&doc).unwrap()).unwrap();
     let draft = Draft::from_review(source, review, s.dir.join("fake-gh")).unwrap();
-    assert_eq!(draft.body("Sign in with email.", true).unwrap(), "Sign in with email.\n\n## Changes\n\n- Fix login");
-    assert_eq!(draft.body("", false).unwrap(), "## Changes\n\n- Fix login");
+    assert_eq!(
+        draft.body("Sign in with email.", true).unwrap(),
+        format!("Sign in with email.\n\n{START}\n## Changes\n\n- Fix login\n{END}")
+    );
+    assert_eq!(draft.body("", false).unwrap(), format!("{START}\n## Changes\n\n- Fix login\n{END}"));
 }
 
 #[test]
@@ -177,6 +180,7 @@ if [ "$*" = "api --hostname github.com repos/example/product/pulls/32" ]; then
     if [ -f '{}' ]; then echo '{open}'; else echo '{closed}'; fi
     exit 0
 fi
+if [ "$*" = "pr edit --help" ]; then exit 1; fi
 echo "$*" >> '{}'
 exit 1"#,
             log.display(),
@@ -186,8 +190,8 @@ exit 1"#,
     sync::remember(&draft, 32).unwrap();
     let draft = Draft::from_review(draft.source, draft.review, draft.gh).unwrap();
     let pr = draft.existing.as_ref().unwrap();
-    assert_eq!(draft.gallery.count, 0);
-    assert!(draft.image_branch().is_none());
+    assert_eq!(draft.gallery.count, 3);
+    assert!(draft.image_branch().is_some());
     assert_eq!(draft.branch, "coop/fix-login-abcdef123456");
     assert_eq!(pr.title, "Keep the original title");
     assert!(pr.state == PrState::Closed && !log.exists());
@@ -198,6 +202,100 @@ exit 1"#,
     }
     assert_eq!(fs::read_to_string(log).unwrap(), "pr reopen 32 --repo example/product\n");
     assert_eq!(s.ok(&remote, &["show-ref"]), before);
+}
+
+#[test]
+fn reopen_refreshes_the_reviewed_description_once_and_preserves_manual_markdown() {
+    let s = Scratch::new("pr-refresh");
+    let prior = make(&s);
+    let remote = s.dir.join("remote.git");
+    let url = remote.to_str().unwrap();
+    s.ok(&s.dir.join("project"), &["push", url, &format!("{}:refs/heads/{}", prior.source.head, prior.branch)]);
+    sync::remember(&prior, 32).unwrap();
+    let mut closed = closed_pr(&prior);
+    let intro = "Keep **this** [guide](./README.md).";
+    let footer = "\n\n## Test plan\n\n<details>\n<summary>Manual</summary>\n\nSign in\n</details>";
+    closed["body"] = json!(format!(
+        "{intro}\n\n## Completed tasks\n\n<details>\n<summary>Earlier</summary>\n\nTask &#183; one\n\n</details>\n\n**Fix navigation**{footer}"
+    ));
+    let mut open = closed.clone();
+    open["state"] = json!("open");
+    write_program(
+        &prior.gh,
+        &format!(
+            r#"
+case "$*" in
+    "pr edit --help") echo "  --attach file";;
+    "api --hostname github.com repos/example/product/pulls/32")
+        if [ -f edited ]; then cat updated.json
+        elif [ -f reopened ]; then printf '%s\n' '{open}'
+        else printf '%s\n' '{closed}'; fi;;
+    "pr reopen 32 --repo example/product") echo reopen >> reopened;;
+    "pr edit 32 --repo example/product --body-file body.md --attach ./0001.png --attach ./0002.png --attach ./0003.png")
+        echo edit >> edited; exit 1;;
+    *) exit 1;;
+esac"#
+        ),
+    );
+    let draft = Draft::from_review(prior.source, prior.review, prior.gh).unwrap();
+    let dir = &draft.view.dir;
+    assert!(draft.image_branch().is_none());
+    assert_eq!(draft.parts(), ("Keep **this** [guide](./README.md).\n\n", footer));
+    let pr = draft.existing.as_ref().unwrap();
+    let body = draft.body(intro, true).unwrap();
+    assert!(body.starts_with(intro) && body.ends_with(footer));
+    assert!(body.contains("Sign in with email") && body.contains("![Comparison](./0003.png)") && !body.contains("Earlier"));
+    let mut stale = pr.clone();
+    stale.body = "Different intro".into();
+    assert!(draft.refresh(&stale, intro, true, url).is_err());
+    assert!(!dir.join("reopened").exists());
+    open["body"] = json!(body.replace("](./000", "](https://github.com/user-attachments/assets/"));
+    fs::write(dir.join("updated.json"), open.to_string()).unwrap();
+    for _ in 0..2 {
+        assert_eq!(draft.refresh(pr, intro, true, url).unwrap().number, 32);
+    }
+    assert_eq!(fs::read_to_string(dir.join("body.md")).unwrap(), body);
+    assert_eq!(fs::read_to_string(dir.join("reopened")).unwrap(), "reopen\n");
+    assert_eq!(fs::read_to_string(dir.join("edited")).unwrap(), "edit\n");
+
+    // Reloading after a failed edit can find an open PR. Keep the description
+    // preview available, and never mistake old image URLs for a successful edit.
+    fs::write(s.dir.join("open.json"), open.to_string()).unwrap();
+    write_program(
+        &draft.gh,
+        &format!(
+            r#"
+case "$*" in
+    "pr edit --help") echo "  --attach file";;
+    "api --hostname github.com repos/example/product/pulls/32") cat '{}';;
+    *) exit 1;;
+esac"#,
+            s.dir.join("open.json").display()
+        ),
+    );
+    let resumed = Draft::build(draft.source, draft.review, draft.gh, Some(32)).unwrap();
+    let pr = resumed.existing.as_ref().unwrap();
+    assert!(resumed.edit_body && pr.state == PrState::Open);
+    assert!(resumed.refresh(pr, intro, true, url).is_err());
+}
+
+#[test]
+fn refreshing_the_generated_block_preserves_unrelated_sections_and_replaces_legacy_commits() {
+    let s = Scratch::new("pr-body");
+    let mut draft = make(&s);
+    let old = draft.body("Intro", true).unwrap();
+    draft.existing =
+        Some(ExistingPr { number: 32, title: "Login".into(), state: PrState::Closed, body: format!("{old}\n\n## QA\n\nTested") });
+    let text = draft.body("New summary", false).unwrap();
+    assert!(text.starts_with("New summary") && text.ends_with("## QA\n\nTested"));
+    assert_eq!(text.matches("## Completed tasks").count(), 1);
+    assert_eq!(draft.previous_images(), 3);
+    assert!(!text.contains("!["));
+    draft.existing.as_mut().unwrap().body = "Intro\n\n## Changes\n\n- Fix login".into();
+    assert_eq!(draft.parts(), ("Intro\n\n", ""));
+    let manual = "## Changes\n\n- I wrote this by hand";
+    draft.existing.as_mut().unwrap().body = manual.into();
+    assert_eq!(draft.parts(), (manual, ""));
 }
 
 #[test]
@@ -237,11 +335,15 @@ fn extra_commits_update_the_same_pr_only_after_confirmation() {
                 r#"
 case "$*" in
     "api --hostname github.com repos/example/product/pulls/32")
-        if [ "$(git --git-dir='{url}' rev-parse '{head}')" = '{}' ]; then
+        if [ -f edited ]; then cat updated.json
+        elif [ "$(git --git-dir='{url}' rev-parse '{head}')" = '{}' ]; then
             if [ -f '{log}.seen' ]; then echo '{pushed}'; else touch '{log}.seen'; echo '{open}'; fi
         elif [ -f '{log}' ]; then echo '{open}'
         else echo '{pr}'; fi;;
     "pr reopen 32 --repo example/product") echo reopen >> '{log}';;
+    "pr edit 32 --repo example/product --body-file body.md")
+        if [ ! -f updated.json ]; then exit 1; fi
+        echo edit >> edited;;
     *) exit 1;;
 esac"#,
                 source.head,
@@ -252,7 +354,7 @@ esac"#,
         assert_eq!(draft.branch, prior.branch);
         assert_eq!(draft.outgoing, expected);
         assert_eq!(draft.existing.as_ref().unwrap().number, 32);
-        assert_eq!(draft.gallery.count, 0);
+        assert_eq!(draft.gallery.count, if closed { 3 } else { 0 });
         assert_eq!(s.ok(&remote, &["rev-parse", &head]), prior.source.head);
         // The saved PR can still report the old tip when the ref has changed.
         s.ok(&remote, &["update-ref", &head, &draft.parent]);
@@ -260,6 +362,22 @@ esac"#,
         assert!(!log.exists());
         assert_eq!(s.ok(&remote, &["rev-parse", &head]), draft.parent);
         s.ok(&remote, &["update-ref", &head, &prior.source.head]);
+        if closed {
+            let preview = draft.existing.as_ref().unwrap();
+            let body = draft.body("Login updates", false).unwrap();
+            assert!(body.contains("## Other changes\n\n- Test login\n- Extend login"));
+            // Reopen and the fast-forward succeed, but the description does
+            // not. A retry must only finish the missing edit.
+            assert!(draft.refresh(preview, "Login updates", false, url).is_err());
+            assert_eq!(s.ok(&remote, &["rev-parse", &head]), draft.source.head);
+            pushed["body"] = json!(body);
+            fs::write(draft.view.dir.join("updated.json"), pushed.to_string()).unwrap();
+            for _ in 0..2 {
+                assert_eq!(draft.refresh(preview, "Login updates", false, url).unwrap().number, 32);
+            }
+            assert_eq!(fs::read_to_string(draft.view.dir.join("edited")).unwrap(), "edit\n");
+            assert_eq!(fs::read_to_string(draft.view.dir.join("body.md")).unwrap(), body);
+        }
         for _ in 0..2 {
             assert_eq!(draft.reopen(32, url).unwrap().number, 32);
             assert_eq!(s.ok(&remote, &["rev-parse", &head]), draft.source.head);
@@ -512,7 +630,7 @@ fn isolated_fork_uses_its_own_objects_and_rejects_unlisted_ancestors() {
     assert!(prepare(&doc).is_err());
     doc["commits"].as_array_mut().unwrap().push(json!({"id":first,"subject":"First"}));
     let draft = prepare(&doc).unwrap();
-    assert_eq!(draft.body("", true).unwrap(), "## Changes\n\n- Second\n- First");
+    assert_eq!(draft.body("", true).unwrap(), format!("{START}\n## Changes\n\n- Second\n- First\n{END}"));
     assert!(draft.image_branch().is_none());
     let remote = s.dir.join("remote.git");
     let gh = s.dir.join("fake-gh");

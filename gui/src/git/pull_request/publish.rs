@@ -12,6 +12,34 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+fn matches_body(body: &str, actual: &str, attachments: usize) -> bool {
+    if attachments == 0 {
+        return actual == body;
+    }
+    // gh substitutes the uploaded URLs for our numbered files. Every
+    // other byte, including any handwritten links, must still match.
+    let Some((intro, generated)) = body.split_once(super::START) else { return false };
+    let Some(mut rest) = actual.strip_prefix(intro).and_then(|s| s.strip_prefix(super::START)) else { return false };
+    let mut expected = generated;
+    for _ in 0..attachments {
+        let Some((prefix, image)) = expected.split_once("](./") else { return false };
+        let Some((name, suffix)) = image.split_once(')') else { return false };
+        let Some((id, tail)) = rest
+            .strip_prefix(prefix)
+            .and_then(|s| s.strip_prefix("](https://github.com/user-attachments/assets/"))
+            .and_then(|s| s.split_once(')'))
+        else {
+            return false;
+        };
+        if id.is_empty() || !name.ends_with(".png") {
+            return false;
+        }
+        rest = tail;
+        expected = suffix;
+    }
+    rest == expected
+}
+
 impl PrState {
     // Only the individual PR response reports both merge fields. A missing
     // field in the list response isn't evidence that reopening is safe.
@@ -33,9 +61,10 @@ impl Draft {
     // Decide at preview time. Never switch to publishing a second branch
     // behind the user's back if an attachment upload fails.
     fn can_attach(&self) -> bool {
+        let action = if self.existing.is_some() { "edit" } else { "create" };
         self.gallery.count <= 50
             && self.gallery.pictures().all(|p| self.view.dir.join(&p.name).metadata().is_ok_and(|m| m.len() <= 10_000_000))
-            && output_within(self.github(&["pr", "create", "--help"]), Duration::from_secs(5)).is_ok_and(|out| {
+            && output_within(self.github(&["pr", action, "--help"]), Duration::from_secs(5)).is_ok_and(|out| {
                 out.status.success() && String::from_utf8_lossy(&out.stdout).split_whitespace().any(|word| word == "--attach")
             })
     }
@@ -124,17 +153,18 @@ impl Draft {
         self.evidence.as_ref().map(|sha| format!("coop-images/{}", &sha[..16]))
     }
 
-    pub fn publish(&self, title: &str, summary: &str, images: bool, reopen: Option<u64>) -> Result<Published> {
+    pub fn publish(&self, title: &str, summary: &str, images: bool) -> Result<Published> {
         let current = op_view(&self.source.dir)?;
         ensure!(repository(&current)? == self.repository, PreviewIssue::Changed("The GitHub repository changed."));
         let tip = parent(&current, &self.source.base)?;
         ensure!(read_review(&self.source)? == self.review, PreviewIssue::Changed("The commits or tasks changed."));
         self.check_range(&tip, false)?;
         let url = format!("https://github.com/{}.git", self.repository);
-        let result = match reopen {
-            Some(number) => self.reopen(number, &url),
-            None if self.existing.is_none() => self.send(title, summary, images, &url),
-            None => bail!(PreviewIssue::Changed("Review the linked pull request first.")),
+        let result = match &self.existing {
+            Some(pr) if pr.state == PrState::Merged => bail!(PreviewIssue::Existing(pr.clone())),
+            Some(pr) if self.edit_body => self.refresh(pr, summary, images, &url),
+            Some(pr) => self.reopen(pr.number, &url),
+            None => self.send(title, summary, images, &url),
         };
         if self.previous.is_none()
             && let Err(e) = &result
@@ -228,13 +258,14 @@ impl Draft {
         pr["number"].as_u64().filter(|n| *n > 0).context("Missing GitHub pull request number.")
     }
 
-    fn pull(&self, number: u64) -> Result<(ExistingPr, Value)> {
+    pub(super) fn pull(&self, number: u64) -> Result<(ExistingPr, Value)> {
         let pr = self.api(&format!("repos/{}/pulls/{number}", self.repository), None)?;
         // A retry after a lost reply may already see the new tip.
         let head = self.previous.as_ref().filter(|_| pr["head"]["sha"] != self.source.head).unwrap_or(&self.source.head);
         ensure!(self.identity_at(&pr, head)? == number, PreviewIssue::Changed("The pull request changed."));
         let title = pr["title"].as_str().unwrap_or_default().to_owned();
-        Ok((ExistingPr { number, title, state: PrState::from_detail(&pr)? }, pr))
+        let body = pr["body"].as_str().unwrap_or_default().replace("\r\n", "\n");
+        Ok((ExistingPr { number, title, body, state: PrState::from_detail(&pr)? }, pr))
     }
 
     pub(super) fn saved_pr(&mut self) -> Result<Option<ExistingPr>> {
@@ -273,17 +304,59 @@ impl Draft {
         Ok(())
     }
 
+    pub(super) fn refresh(&self, preview: &ExistingPr, summary: &str, images: bool, url: &str) -> Result<Published> {
+        let number = preview.number;
+        let body = self.body(summary, images)?;
+        let attach = images && self.gallery.count > 0 && self.evidence.is_none();
+        let (current, _) = self.pull(number)?;
+        ensure!(current.state != PrState::Merged, PreviewIssue::Existing(current));
+        let attachments = if attach { self.gallery.count } else { 0 };
+        let saved = |actual: &str| matches_body(&body, actual, attachments);
+        ensure!(current.body == preview.body || saved(&current.body), PreviewIssue::Changed("The PR description changed on GitHub."));
+        let published = self.reopen(number, url)?;
+        if self.previous.is_some() {
+            // Keep the new tip even if only the description needs a retry.
+            let _ = super::sync::remember(self, number);
+        }
+        if images && self.evidence.is_some() {
+            self.push_refs(url, true, false).context("The PR is open. Could not publish its screenshots.")?;
+        }
+        // Reopening and pushing can take time. A concurrent edit belongs to
+        // its author even if the branch still points at the reviewed commit.
+        let (current, detail) = self.pull(number)?;
+        ensure!(current.state == PrState::Open && self.identity(&detail)? == number, PreviewIssue::Changed("The pull request changed."));
+        if saved(&current.body) && (!attach || current.body != preview.body) {
+            return Ok(published);
+        }
+        ensure!(current.body == preview.body, PreviewIssue::Changed("PR opened. The description changed on GitHub."));
+        fs::write(self.view.dir.join("body.md"), &body)?;
+        let mut edit = self.github(&["pr", "edit", &number.to_string(), "--repo", &self.repository, "--body-file", "body.md"]);
+        if attach {
+            self.attach_images(&mut edit);
+        }
+        // A lost response can follow a successful edit. Verify the stored
+        // description without issuing another edit or uploading pictures twice.
+        let success = output_within(edit, Duration::from_secs(120)).is_ok_and(|out| out.status.success());
+        let (updated, detail) = self.pull(number).context("The PR is open. Could not verify the updated description.")?;
+        ensure!(updated.state == PrState::Open && self.identity(&detail)? == number, PreviewIssue::Changed("The pull request changed."));
+        ensure!(
+            saved(&updated.body) && (updated.body != preview.body || success),
+            "The PR is open. GitHub did not confirm the updated description. Try again."
+        );
+        Ok(published)
+    }
+
     pub(super) fn reopen(&self, number: u64, url: &str) -> Result<Published> {
         let head = format!("refs/heads/{}", self.branch);
         let previous = self.previous.as_deref();
+        let (current, mut pr) = self.pull(number)?;
+        ensure!(current.state != PrState::Merged, PreviewIssue::Existing(current));
+        if current.state == PrState::Open && pr["head"]["sha"] == self.source.head {
+            return self.confirm_open(&pr, url, false);
+        }
         if let Some(old) = previous {
             self.check_link(number, old)?;
             self.git_text(&["merge-base", "--is-ancestor", old, &self.source.head])?;
-        }
-        let (current, mut pr) = self.pull(number)?;
-        ensure!(current.state != PrState::Merged, PreviewIssue::Existing(current));
-        if current.state == PrState::Open && previous.is_none() {
-            return self.confirm_open(&pr, url, false);
         }
         // Closed PRs can retain the old SHA after a deletion or force push.
         let tips = self.remote_refs(url, std::iter::once(&head))?;
@@ -403,9 +476,7 @@ impl Draft {
                 "--body-file",
                 "body.md",
             ]);
-            for picture in self.gallery.pictures() {
-                cmd.arg("--attach").arg(format!("./{}", picture.name));
-            }
+            self.attach_images(&mut cmd);
             // gh can create a PR even when a subset of the images failed.
             // Resolve the exact head again, including on timeout or nonzero exit.
             let success = output_within(cmd, Duration::from_secs(120)).is_ok_and(|out| out.status.success());
@@ -438,8 +509,21 @@ impl Draft {
         Ok(tips)
     }
 
+    fn attach_images(&self, cmd: &mut Command) {
+        for picture in self.gallery.pictures() {
+            cmd.arg("--attach").arg(format!("./{}", picture.name));
+        }
+    }
+
     fn push(&self, url: &str, images: bool) -> Result<()> {
-        let mut refs = vec![(format!("refs/heads/{}", self.branch), &self.source.head)];
+        self.push_refs(url, images, true)
+    }
+
+    fn push_refs(&self, url: &str, images: bool, code: bool) -> Result<()> {
+        let mut refs = Vec::new();
+        if code {
+            refs.push((format!("refs/heads/{}", self.branch), &self.source.head));
+        }
         if images && let (Some(branch), Some(sha)) = (self.image_branch(), self.evidence.as_ref()) {
             refs.push((format!("refs/heads/{branch}"), sha));
         }
@@ -462,7 +546,7 @@ impl Draft {
         if specs.is_empty() {
             return Ok(());
         }
-        if !existing.contains_key(&refs[0].0) {
+        if code && !existing.contains_key(&refs[0].0) {
             self.push_lfs(url)?;
         }
         push.arg(url).args(specs);

@@ -482,6 +482,11 @@ receipt, then push with a lease on that tip only while the PR is open.
 Only the Reopen action runs `gh pr reopen`. Check the live branch
 first because a closed PR can retain a deleted branch's SHA. Confirm by
 number even when the command fails. Keep merged PRs read-only.
+Reopen also previews the current task list, commit subjects and screenshots.
+After verifying the new tip, compare the live description with the preview
+before calling `gh pr edit`. The `coop:changes` comments bound the generated
+section. Keep existing prose outside it. Check attachment support on the
+specific CLI command and read back the saved body after a lost response.
 
 Review watches the visible checkout and any external Git directory for a linked
 worktree. Its worker subscribes before reading and coalesces events during a
@@ -802,6 +807,7 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-17 — Verified description refresh on reopen, including advances of the local fork, old descriptions and interrupted edits.
 - 2026-12-17 — Checked fork and branch commit rows, isolated fork reads, and the single and bulk Push consoles.
 - 2026-12-17 — Checked both diff feeds, branch selection, review drafts and linked PR updates with additional local commits.
 - 2026-12-17 — Checked fork PR discovery, reopening after Pull, and confirmation after a lost response.

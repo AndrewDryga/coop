@@ -40,6 +40,7 @@ pub struct ExistingPr {
     pub number: u64,
     pub title: String,
     pub state: PrState,
+    body: String,
 }
 
 /// Failures that require a different action than retrying the same publication.
@@ -95,6 +96,7 @@ pub struct Draft {
     pub branch: String,
     pub title: String,
     pub existing: Option<ExistingPr>,
+    pub edit_body: bool,
     pub outgoing: Vec<String>,
     previous: Option<String>,
     pub gallery: Gallery,
@@ -197,12 +199,17 @@ impl Source {
 }
 
 impl Draft {
-    pub fn prepare(source: Source) -> Result<Self> {
+    pub fn prepare(source: Source, resume: Option<u64>) -> Result<Self> {
         let review = read_review(&source)?;
-        Self::from_review(source, review, crate::live::find("gh"))
+        Self::build(source, review, crate::live::find("gh"), resume)
     }
 
+    #[cfg(test)]
     fn from_review(source: Source, review: Review, gh: PathBuf) -> Result<Self> {
+        Self::build(source, review, gh, None)
+    }
+
+    fn build(source: Source, review: Review, gh: PathBuf, resume: Option<u64>) -> Result<Self> {
         let view = op_view(&source.dir)?;
         let repository = repository(&view)?;
         let parent = parent(&view, &source.base)?;
@@ -220,6 +227,7 @@ impl Draft {
             branch,
             title,
             existing: None,
+            edit_body: false,
             outgoing: Vec::new(),
             previous: None,
             gallery: Gallery::default(),
@@ -232,7 +240,20 @@ impl Draft {
         };
         draft.prepare_objects()?;
         draft.existing = draft.saved_pr()?;
-        if draft.existing.is_none() {
+        if let Some(number) = resume {
+            // A create can discover a missing receipt. A reload after a partial
+            // reopen can find an already open PR that still needs its edit.
+            if draft.existing.is_none() {
+                draft.existing = Some(draft.pull(number)?.0);
+            }
+            ensure!(draft.existing.as_ref().is_some_and(|pr| pr.number == number), "The linked PR changed. Open its preview again.");
+        }
+        draft.edit_body = match &draft.existing {
+            Some(pr) if pr.state == PrState::Merged => false,
+            Some(pr) if pr.state == PrState::Open => resume.is_some(),
+            _ => true,
+        };
+        if draft.edit_body {
             draft.gallery = Gallery::build(Path::new(&draft.source.workspace), draft.tasks(), &draft.view.dir)?;
             draft.prepare_images()?;
         }
@@ -245,6 +266,10 @@ impl Draft {
 
     pub fn commits(&self) -> impl Iterator<Item = &str> {
         self.review.commits.iter().map(|c| c.subject.as_str())
+    }
+
+    pub fn changes(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.review.commits.iter().map(|c| (c.id.as_str(), c.subject.as_str()))
     }
 
     pub fn subject(&self, id: &str) -> &str {
@@ -262,8 +287,23 @@ impl Draft {
         serde_json::json!({"target":target,"pr":{"tasks":tasks,"commits":self.commits().collect::<Vec<_>>()}})
     }
 
+    pub fn other_commits(&self) -> impl Iterator<Item = &str> {
+        let linked: std::collections::BTreeSet<_> = self.tasks().iter().flat_map(|t| self.commits_for(t)).collect();
+        self.review.commits.iter().filter(move |c| !linked.contains(&c.id)).map(|c| c.subject.as_str())
+    }
+
     fn body(&self, summary: &str, images: bool) -> Result<String> {
-        let body = description(self, summary, images);
+        let (original, tail) = self.parts();
+        let mut body = if summary.trim() == original.trim() {
+            original.trim_end().to_owned()
+        } else {
+            summary.split("\n\n").filter(|s| !s.trim().is_empty()).map(plain).collect::<Vec<_>>().join("\n\n")
+        };
+        if !body.is_empty() {
+            body.push_str("\n\n");
+        }
+        let generated = description(self, images);
+        body.push_str(&format!("{START}\n{}\n{END}{tail}", generated.trim_end()));
         // gh replaces each local path with an asset URL after uploading.
         let reserve = if images && self.evidence.is_none() { self.gallery.count * 80 } else { 0 };
         ensure!(
@@ -274,11 +314,73 @@ impl Draft {
     }
 }
 
-fn description(draft: &Draft, summary: &str, images: bool) -> String {
-    let mut out = String::new();
-    for paragraph in summary.split("\n\n").filter(|s| !s.trim().is_empty()) {
-        out.push_str(&format!("{}\n\n", plain(paragraph)));
+const START: &str = "<!-- coop:changes -->";
+const END: &str = "<!-- /coop:changes -->";
+
+impl Draft {
+    // Only replace our generated section. Keep prose on either side, including
+    // Markdown that was written directly on GitHub.
+    pub fn parts(&self) -> (&str, &str) {
+        let Some(pr) = &self.existing else { return ("", "") };
+        let text = pr.body.as_str();
+        if let Some((intro, rest)) = text.split_once(START)
+            && let Some((_, footer)) = rest.split_once(END)
+        {
+            return (intro, footer);
+        }
+        // Older releases wrote one trailing section with no markers. Avoid
+        // treating a handwritten Changes list as a generated commit list.
+        for (i, _) in text.match_indices("## ") {
+            if i > 0 && !text[..i].ends_with("\n\n") {
+                continue;
+            }
+            let section = &text[i..];
+            if let Some(rest) = section.strip_prefix("## Changes\n\n") {
+                let subjects: std::collections::BTreeSet<_> = self.commits().map(plain).collect();
+                let list = rest.split("\n\n").next().unwrap_or_default();
+                if !list.is_empty() && list.lines().all(|line| line.strip_prefix("- ").is_some_and(|s| subjects.contains(s))) {
+                    return (&text[..i], &rest[list.trim_end().len()..]);
+                }
+            }
+            if let Some(rest) = section.strip_prefix("## Completed tasks\n\n") {
+                let mut tail = rest;
+                loop {
+                    let next = tail.trim_start();
+                    if let Some(name) = next.strip_prefix("**")
+                        && let Some((title, end)) = name.split_once("**")
+                        && self.tasks().iter().any(|t| plain(&t.title) == title)
+                    {
+                        tail = end;
+                        continue;
+                    }
+                    let Some(task) = next.strip_prefix("<details>\n<summary>") else { break };
+                    let Some((first, mut end)) = task.split_once("</details>") else { break };
+                    if !first.starts_with("<strong>") && !first.contains("\nTask &#183; ") {
+                        break;
+                    }
+                    if first.contains("<details>\n<summary>Original screenshots</summary>") {
+                        let Some((_, after)) = end.split_once("</details>") else { break };
+                        end = after;
+                    }
+                    tail = end;
+                }
+                if tail.len() < rest.len() {
+                    return (&text[..i], tail);
+                }
+            }
+        }
+        (text, "")
     }
+
+    pub fn previous_images(&self) -> usize {
+        let Some(pr) = &self.existing else { return 0 };
+        let (before, after) = self.parts();
+        pr.body[before.len()..pr.body.len() - after.len()].matches("![").count()
+    }
+}
+
+fn description(draft: &Draft, images: bool) -> String {
+    let mut out = String::new();
     if draft.tasks().is_empty() {
         out.push_str("## Changes\n\n");
         out.push_str(&draft.commits().map(|c| format!("- {}", plain(c))).collect::<Vec<_>>().join("\n"));
@@ -333,6 +435,10 @@ fn description(draft: &Draft, summary: &str, images: bool) -> String {
             out.push('\n');
         }
         out.push_str("\n</details>\n\n");
+    }
+    let extra = draft.other_commits().map(|s| format!("- {}", plain(s))).collect::<Vec<_>>();
+    if !extra.is_empty() {
+        out.push_str(&format!("## Other changes\n\n{}", extra.join("\n")));
     }
     out
 }
