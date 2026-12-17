@@ -467,6 +467,15 @@ for the pictures. Both methods keep screenshots out of the code diff.
 If creation is interrupted, retry to find the existing pull request.
 If some uploads failed, open the PR on GitHub to check the images.
 
+Coop remembers PRs you create on this Mac. While you review the fork,
+Coop checks GitHub about once a minute. Click **PR #42** to open the PR.
+When its branch is ahead, **Pull 2 commits** replaces **Merge** and shows
+the number of incoming commits. Commit or discard any fork edits first.
+
+Pull updates only the idle fork. Review the new commits before merging.
+Coop can fast-forward a linear history. Diverged branches, merge commits,
+submodule updates and Git LFS changes need manual handling.
+
 ### Review changes in your checkout
 
 In **Review**, **Uncommitted changes** shows the changed file count for the

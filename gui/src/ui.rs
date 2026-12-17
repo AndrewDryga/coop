@@ -1021,6 +1021,8 @@ pub struct Shell {
     op_settled: bool,
     pub pull_request: Option<views::pull_request::Form>,
     pub publishing_pr: bool,
+    pub pr_watch: Option<views::pull_request::Watch>,
+    pub pulling_pr: Option<crate::git::pull_request::Source>,
     /// The merge button was pressed and waits for its second press.
     pub confirm_merge: bool,
     /// The fork's Discard button was pressed once and waits for the second press.
@@ -1636,6 +1638,8 @@ impl Shell {
             op_settled: true,
             pull_request: None,
             publishing_pr: false,
+            pr_watch: None,
+            pulling_pr: None,
             confirm_merge: false,
             confirm_push: None,
             pulling: Vec::new(),
@@ -9647,7 +9651,10 @@ impl Shell {
     }
 
     pub fn op_running(&self) -> bool {
-        self.publishing_pr || self.checkout_writing || self.op.as_ref().is_some_and(|op| op.state.lock().map(|s| s.exit.is_none()).unwrap_or(false))
+        self.publishing_pr
+            || self.pulling_pr.is_some()
+            || self.checkout_writing
+            || self.op.as_ref().is_some_and(|op| op.state.lock().map(|s| s.exit.is_none()).unwrap_or(false))
     }
 
     pub fn running_on(&self, kind: OpKind, project: &str) -> bool {
@@ -13174,6 +13181,7 @@ impl Render for Shell {
             .collect();
         self.follow_scope(w);
         self.sync_checkout_watch(w, cx);
+        self.sync_pr_watch(w, cx);
         // Keep covered views out of keyboard traversal and deferred popovers.
         if let Some(viewer) = views::lightbox::render(self, window, cx) {
             return div()

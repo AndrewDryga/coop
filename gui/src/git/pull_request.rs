@@ -2,6 +2,8 @@
 //! reviewed commits to the project's origin only after a person sees the PR.
 mod evidence;
 mod publish;
+mod sync;
+pub use sync::{Incoming, check_incoming};
 #[cfg(test)]
 mod tests;
 
@@ -90,6 +92,7 @@ pub struct Draft {
 pub struct Published {
     pub number: u64,
     pub check_images: bool,
+    pub tracking_failed: bool,
 }
 
 fn read_review(source: &Source) -> Result<Review> {

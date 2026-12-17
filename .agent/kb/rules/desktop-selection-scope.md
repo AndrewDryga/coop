@@ -2,7 +2,7 @@
 name: desktop-selection-scope
 description: keep Git actions and commit drafts within the reviewed selection
 scope: architecture
-sources: [gui/src/views/checkout/history.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, gui/src/views/checkout/feed.rs, gui/src/ui.rs, gui/src/git/checkout.rs, gui/src/git/checkout/hunks.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/checkout.rs, gui/src/git/tests.rs, internal/cli/desktop_commit.go, internal/cli/sign.go, gui/src/views/review.rs, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs]
+sources: [gui/src/views/checkout/history.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, gui/src/views/checkout/feed.rs, gui/src/ui.rs, gui/src/git/checkout.rs, gui/src/git/checkout/hunks.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/checkout.rs, gui/src/git/tests.rs, internal/cli/desktop_commit.go, internal/cli/sign.go, gui/src/views/review.rs, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/sync.rs, internal/forkctl/desktop.go]
 check: none
 updated: 2026-12-16
 ---
@@ -50,7 +50,15 @@ fallback image branch before confirmation. A Git LFS cache or filter
 alone must never trigger a fork upload. Send only the objects named
 by new pointers in the reviewed commits.
 
+Track the published PR and branch for the selected fork. Show the incoming
+commit count on Pull and verify the exact update before fast-forwarding
+the clean, idle fork. Hold the host lifecycle lock during desktop writes
+to a fork.
+
 ## Changelog
+- 2026-12-16 — Checked PR creation, retry, Merge, checkout edits and the
+  parent branch's Fetch and rebase. Only the linked fork gets a counted
+  Pull, independent of the project's upstream.
 - 2026-12-16 — The owner asked to commit fork edits in Files changed.
   Checked the project badge, merge refusal, editing, history and navigation
   from Summary. The fork and parent can both have edits at once.

@@ -1598,7 +1598,7 @@ fn qualify_cards(tasks: &mut [Task], backlog: &mut [Task], status: &Value, runs:
     }
 }
 
-pub(crate) fn forks_from(workspaces: &[Value]) -> Vec<Fork> {
+fn forks_from(workspaces: &[Value]) -> Vec<Fork> {
     let mut forks = Vec::new();
     for ws in workspaces {
         let Some(status) = ws.get("status") else { continue };

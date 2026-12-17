@@ -836,7 +836,7 @@ fn discard_cannot_remove_an_unselected_staged_child() {
 }
 
 #[test]
-fn checkout_fork_changes_are_bound_to_the_idle_named_fork() {
+fn checkout_fork_changes_leave_the_dirty_project_untouched() {
     let s = Scratch::new("fork-checkout");
     let parent = s.dir.join("parent");
     let workspace = s.dir.join("topic");
@@ -852,15 +852,7 @@ fn checkout_fork_changes_are_bound_to_the_idle_named_fork() {
     let (root, dir) = (parent.to_str().unwrap(), workspace.to_str().unwrap());
     let data = checkout::inspect(dir).unwrap();
     let before = s.ok(&parent, &["rev-parse", "HEAD"]);
-    let mut listing = serde_json::json!({"workspaces":[{"name":"topic","path":dir,"status":{"branch":"topic","state":"ready"}}]});
-    let check = |list: &serde_json::Value, path: &str, branch: &str| {
-        checkout::validate_fork(list, root, "topic", path, branch, false, &data.branch)
-    };
-    check(&listing, dir, "topic").unwrap();
-    assert!(check(&listing, root, "topic").is_err());
-    assert!(check(&listing, dir, "main").is_err());
-    listing["workspaces"][0]["status"]["active_sandboxes"] = 1.into();
-    assert!(check(&listing, dir, "topic").is_err());
+    assert!(checkout::ForkWrite::lock(root, "topic", root, false, "edit").is_err());
     checkout::apply_selection(dir, &data, &[0], Some("only one")).unwrap();
     assert_eq!(s.ok(&workspace, &["show", "HEAD:one"]), "edit");
     assert_eq!(checkout::list(dir).unwrap()[0].path, "two");

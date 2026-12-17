@@ -638,9 +638,12 @@ impl Shell {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    if let Some(f) = &fork {
-                        checkout::verify_fork(&f.parent, &f.name, &dir, &f.branch, f.isolated, &snapshot.branch)?;
-                    }
+                    let _lock = if let Some(f) = &fork {
+                        anyhow::ensure!(snapshot.branch.strip_prefix("refs/heads/") == Some(&f.name), "The fork branch changed.");
+                        Some(checkout::ForkWrite::lock(&f.parent, &f.name, &dir, f.isolated, "edit")?)
+                    } else {
+                        None
+                    };
                     if let Some(selected) = selected {
                         checkout::apply(&dir, &snapshot, &selected, message.as_deref())
                             .map(|receipt| receipt.map(|receipt| (selected, Some(receipt))))

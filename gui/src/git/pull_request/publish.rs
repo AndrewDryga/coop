@@ -14,16 +14,7 @@ use std::time::Duration;
 
 impl Draft {
     fn github(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::new(&self.gh);
-        cmd.current_dir(&self.view.dir)
-            .env("PATH", live::child_path())
-            .env("GH_HOST", "github.com")
-            .env("GH_PROMPT_DISABLED", "1")
-            .env("GH_NO_UPDATE_NOTIFIER", "1")
-            .env_remove("GH_REPO")
-            .stdin(Stdio::null())
-            .args(args);
-        cmd
+        github(&self.gh, &self.view.dir, args)
     }
 
     // Decide at preview time. Never switch to publishing a second branch
@@ -39,17 +30,7 @@ impl Draft {
     // An empty private Git directory sees only the project's objects and
     // our own configuration. No checkout URL rewrites or implicit pushes.
     fn git(&self, args: &[&str]) -> Command {
-        let mut cmd = pinned();
-        cmd.current_dir(self.view.dir.join("publish.git"))
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_ALLOW_PROTOCOL", if cfg!(test) { "file" } else { "https" })
-            .env("GH_HOST", "github.com")
-            .env("GH_PROMPT_DISABLED", "1")
-            .args(["-c", "credential.helper=!gh auth git-credential"])
-            .args(args);
-        cmd
+        transport(&self.view.dir.join("publish.git"), args)
     }
 
     fn git_text(&self, args: &[&str]) -> Result<String> {
@@ -133,7 +114,9 @@ impl Draft {
         ensure!(read_review(&self.source)? == self.review, PreviewIssue::Changed("The commits or tasks changed."));
         self.check_range(&tip, false)?;
         let url = format!("https://github.com/{}.git", self.repository);
-        self.send(title, images, &url)
+        let mut published = self.send(title, images, &url)?;
+        published.tracking_failed = super::sync::remember(self, published.number).is_err();
+        Ok(published)
     }
 
     // A branch can move independently of the fork. Check what the PR adds,
@@ -224,7 +207,7 @@ impl Draft {
                 .map_err(|_| anyhow::anyhow!("Pull request #{number} is open. Check its target branch on GitHub."))?;
             let description = pr["body"].as_str().unwrap_or_default();
             let check_images = attach && description.matches("](https://github.com/user-attachments/assets/").count() < self.gallery.count;
-            Ok(Published { number, check_images })
+            Ok(Published { number, tracking_failed: false, check_images })
         };
         let existing = || -> Result<Option<Published>> {
             api(&query, None)?.as_array().context("Unexpected GitHub response.")?.first().map(matching).transpose()
@@ -433,4 +416,31 @@ fn run(command: Command, message: &str) -> Result<String> {
     let out = output_within(command, Duration::from_secs(120)).context(message.to_owned())?;
     ensure!(out.status.success(), "{message}");
     Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+}
+
+pub(super) fn github(gh: &Path, dir: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new(gh);
+    cmd.current_dir(dir)
+        .env("PATH", live::child_path())
+        .env("GH_HOST", "github.com")
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env_remove("GH_REPO")
+        .stdin(Stdio::null())
+        .args(args);
+    cmd
+}
+
+pub(super) fn transport(dir: &Path, args: &[&str]) -> Command {
+    let mut cmd = pinned();
+    cmd.current_dir(dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ALLOW_PROTOCOL", if cfg!(test) { "file" } else { "https" })
+        .env("GH_HOST", "github.com")
+        .env("GH_PROMPT_DISABLED", "1")
+        .args(["-c", "credential.helper=!gh auth git-credential"])
+        .args(args);
+    cmd
 }

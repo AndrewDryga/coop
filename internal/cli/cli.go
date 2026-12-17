@@ -25,6 +25,7 @@ import (
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkctl"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/loop"
 	"github.com/AndrewDryga/coop/internal/preset"
@@ -621,6 +622,18 @@ func (a *app) dispatch(argv []string) (int, error) {
 		}
 	}
 	switch sub {
+	case "__desktop-fork-write":
+		if len(rest) != 3 {
+			return 1, errors.New("expected a fork, path and operation")
+		}
+		repo, err := box.ResolveRepo(a.cfg.RepoOverride)
+		if err != nil {
+			return 1, err
+		}
+		if err := forkctl.HoldDesktopFork(repo, rest[0], rest[1], rest[2], os.Stdin, os.Stdout); err != nil {
+			return 1, err
+		}
+		return 0, nil
 	case "__desktop-checkout-status":
 		repo, err := box.ResolveRepo(a.cfg.RepoOverride)
 		if err != nil {

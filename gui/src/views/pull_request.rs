@@ -1,12 +1,137 @@
 //! The final click is the only action that can send a branch or pictures.
-use std::sync::Arc;
+use std::sync::{Arc, atomic::Ordering};
+use std::time::Duration;
 
 use gpui::{Context, Div, Entity, FontWeight, ObjectFit, div, img, prelude::*, px};
 
-use crate::git::pull_request::{Draft, PreviewIssue, Published, Source};
+use crate::git::pull_request::{Draft, Incoming, PreviewIssue, Published, Source, check_incoming};
 use crate::input::TextInput;
+use crate::model::{Fork, ForkReview, Project, World};
 use crate::theme::{self, DISPLAY};
 use crate::ui::*;
+
+pub(super) fn source(p: &Project, f: &Fork, review: Option<&ForkReview>) -> Source {
+    Source {
+        project: p.name.clone(),
+        dir: p.path.clone(),
+        workspace: f.path.clone(),
+        fork: f.name.clone(),
+        head: review.and_then(|r| r.commits.first()).map(|c| c.0.clone()).unwrap_or_default(),
+        base: review
+            .map(|r| r.into.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| p.branch.as_ref().map(|b| b.name.clone()).unwrap_or_else(|| "your branch".into())),
+        isolated: f.isolated,
+        done: f.done,
+    }
+}
+
+pub struct Watch {
+    source: Source,
+    incoming: Option<Incoming>,
+    pub(super) failed: bool,
+    _task: gpui::Task<()>,
+}
+
+impl Shell {
+    fn selected_pr(&self, w: &World) -> Option<Source> {
+        if self.mode != Mode::Live || self.page != Page::Review || self.standalone_checkout().is_some() {
+            return None;
+        }
+        let Landing::Fork { project, name } = self.landing.as_ref()? else { return None };
+        let p = w.project(project)?;
+        let f = p.forks.iter().find(|f| f.name == *name)?;
+        let review = self.review.as_deref()?;
+        let target = source(p, f, Some(review));
+        (review.failed.is_empty() && target.head.len() == 40).then_some(target)
+    }
+
+    // Only the visible fork can poll. For a fork without a saved PR the
+    // worker finishes after one local file check, without invoking gh.
+    pub fn sync_pr_watch(&mut self, w: &World, cx: &mut Context<Self>) {
+        let Some(source) = self.selected_pr(w) else {
+            self.pr_watch = None;
+            return;
+        };
+        if self.pr_watch.as_ref().is_some_and(|watch| watch.source == source) {
+            return;
+        }
+        let target = source.clone();
+        let task = cx.spawn(async move |this, cx| {
+            loop {
+                let current = target.clone();
+                let result = cx.background_executor().spawn(async move { check_incoming(&current) }).await;
+                let stop = matches!(result, Ok(None));
+                let failed = result.is_err();
+                let incoming = result.ok().flatten();
+                if this
+                    .update(cx, |shell, cx| {
+                        if let Some(watch) = &mut shell.pr_watch
+                            && watch.source == target
+                            && (watch.failed != failed || (!failed && watch.incoming != incoming))
+                        {
+                            watch.failed = failed;
+                            // A transient failure mustn't turn a known Pull back into Merge.
+                            if !failed {
+                                watch.incoming = incoming;
+                            }
+                            if watch.incoming.as_ref().is_some_and(|pr| pr.count > 0 || pr.diverged) {
+                                shell.confirm_merge = false;
+                            }
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                    || stop
+                {
+                    return;
+                }
+                cx.background_executor().timer(Duration::from_secs(60)).await;
+            }
+        });
+        self.pr_watch = Some(Watch { source, incoming: None, failed: false, _task: task });
+    }
+
+    pub(super) fn linked_pr(&self, source: &Source) -> Option<&Incoming> {
+        self.pr_watch.as_ref().filter(|w| w.source == *source)?.incoming.as_ref()
+    }
+
+    pub(super) fn pull_pr(&mut self, source: Source, incoming: Incoming, cx: &mut Context<Self>) {
+        if self.op_running()
+            || self.pulling.contains(&source.project)
+            || self.fork_agent_alive(&source.project, &source.fork)
+            || self.fork_count() != Some(Ok(0))
+            || self.linked_pr(&source) != Some(&incoming)
+        {
+            return;
+        }
+        self.pulling_pr = Some(source.clone());
+        self.run_menu = None;
+        self.confirm_merge = false;
+        self.confirm_discard = false;
+        cx.spawn(async move |this, cx| {
+            let target = source.clone();
+            let result = cx.background_executor().spawn(async move { incoming.pull(&target) }).await;
+            let _ = this.update(cx, |shell, cx| {
+                shell.pulling_pr = None;
+                shell.pr_watch = None;
+                shell.live.poke.store(true, Ordering::Relaxed);
+                if matches!(&shell.landing, Some(Landing::Fork { project, name }) if *project == source.project && *name == source.fork) {
+                    shell.round = None;
+                    shell.round_on = false;
+                    shell.load_review(&source.project, &source.fork, cx);
+                }
+                match result {
+                    Ok(()) => shell.say(format!("Updated {} from GitHub.", source.fork), cx),
+                    Err(e) => shell.warn(format!("{e:#}"), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+}
 
 pub struct Form {
     source: Source,
@@ -96,6 +221,9 @@ impl Shell {
             let result = cx.background_executor().spawn(async move { copy.publish(&title, images) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.publishing_pr = false;
+                if result.is_ok() {
+                    this.pr_watch = None;
+                }
                 let active = this.pull_request.as_mut().filter(|form| form.draft.as_ref().is_some_and(|d| Arc::ptr_eq(d, &draft)));
                 match (active, result) {
                     (Some(form), Ok(pr)) => form.result = Some(pr),
@@ -105,7 +233,9 @@ impl Shell {
                     }
                     (None, Ok(pr)) => {
                         let link = format!("{}/pull/{}", draft.repository, pr.number);
-                        if pr.check_images {
+                        if pr.tracking_failed {
+                            this.warn(format!("Pull request {link} is open. Could not save its link for updates."), cx);
+                        } else if pr.check_images {
                             this.warn(format!("Pull request {link} is open. Check the screenshots on GitHub."), cx);
                         } else {
                             this.say(format!("Pull request {link} is on GitHub."), cx);
@@ -164,7 +294,9 @@ pub fn render(shell: &Shell, form: &Form, source: &Source, held: Option<String>,
                 .child(empty_state(
                     "check-circle",
                     &format!("{} #{number}", draft.repository),
-                    if pr.check_images {
+                    if pr.tracking_failed {
+                        "The pull request is open. Could not save its link for updates."
+                    } else if pr.check_images {
                         "The pull request is open. Check GitHub for missing screenshots."
                     } else {
                         "The pull request is on GitHub. Your local fork is still here."

@@ -154,7 +154,7 @@ pub fn advance(shell: &mut Shell, cx: &mut Context<Shell>) {
 fn standing_color(standing: &str) -> Hsla {
     match standing {
         "Ready to merge" => theme::success(),
-        "To review" | "Changes requested" => theme::amber(),
+        "To review" | "Changes requested" | "PR updated" | "Branches differ" => theme::amber(),
         "Failed" | "Checks failed" => theme::danger(),
         "Changed after review" | "Merge conflict" | "Cleanup needed" | "Waiting for services" => theme::warning(),
         "Running" => theme::cyan(),
@@ -2644,15 +2644,12 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     let review = shell.review.clone();
     let busy = shell.op_running();
     let mine = |op: &Op| op.project == project.name && op.target == f.name;
-    let into = review
-        .as_ref()
-        .map(|r| r.into.clone())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| project.branch.as_ref().map(|b| b.name.clone()).unwrap_or_else(|| "your branch".into()));
+    let source = super::pull_request::source(project, f, review.as_deref());
+    let into = source.base.clone();
     let commits = review.as_ref().map(|r| r.commits.len()).unwrap_or(0);
     // The checks passed on the commit the fork is at now: in a run from this window, or in the
     // last run coop recorded. A project with no checks has nothing to pass.
-    let head = review.as_ref().and_then(|r| r.commits.first()).map(|c| c.0.clone()).unwrap_or_default();
+    let head = source.head.clone();
     let checked = review.as_ref().and_then(|r| r.checks.as_ref()).is_some_and(|c| !c.configured)
         || match displayed_run(shell, &project.name, f, &head) {
             Some(op) => {
@@ -2679,16 +2676,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
             None
         }
     };
-    let source = crate::git::pull_request::Source {
-        project: project.name.clone(),
-        dir: project.path.clone(),
-        workspace: f.path.clone(),
-        fork: f.name.clone(),
-        head: head.clone(),
-        base: into.clone(),
-        isolated: f.isolated,
-        done: f.done,
-    };
+    let linked = shell.linked_pr(&source);
+    let incoming = linked.filter(|pr| pr.count > 0 || pr.diverged);
+    let pulling = shell.pulling_pr.as_ref() == Some(&source);
     if let Some(form) = shell.pull_request.as_ref().filter(|form| form.matches(&source)) {
         return super::pull_request::render(shell, form, &source, held("publish"), cx);
     }
@@ -2756,12 +2746,49 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                     .on_click(cx.listener(move |this, _, _, cx| this.restart_fork(&project_r, &name_r, &agent, cx))),
             })
         })
-        .when(broken && shell.mode == Mode::Live && held("publish").is_none(), |d| {
+        .when(shell.pr_watch.as_ref().is_some_and(|w| w.failed), |d| d.child(
+            icon_button("pr-retry", "alert", "Couldn’t check for PR updates. Click to retry.")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.pr_watch = None;
+                    cx.notify();
+                }))))
+        .when_some(linked, |d, pr| {
+            let url = pr.url();
+            d.child(button("visit-linked-pr", "PR", false).gap(px(4.)).child(format!("#{}", pr.number()))
+                .tooltip(tip("Open pull request on GitHub"))
+                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))))
+        })
+        .when(pulling, |d| d.child(busy_button("pulling-pr", "Pulling…")))
+        .when_some(incoming.filter(|_| !pulling), |d, pr| {
+            if pr.diverged {
+                return d.child(idle_button("pr-diverged", "Branches differ", "Open the pull request to compare the branches. Coop will keep your local commits."));
+            }
+            let count = if pr.count == 1 { "1 commit".to_owned() } else { format!("{} commits", pr.count) };
+            let why = if busy || f.in_use() || shell.fork_agent_alive(&source.project, &source.fork) || shell.pulling.contains(&source.project) {
+                Some("Wait for the fork to be idle.")
+            } else {
+                match shell.fork_count() {
+                    Some(Ok(0)) => None,
+                    Some(Ok(_)) => Some("Commit or discard the fork’s edits in Files changed before pulling."),
+                    _ => Some("Waiting for the fork’s working tree."),
+                }
+            };
+            let source = source.clone();
+            let pr = pr.clone();
+            let pull = if let Some(why) = why {
+                idle_button("pull-pr", "Pull", why)
+            } else {
+                button("pull-pr", "Pull", true).tooltip(tip(format!("Update {} from PR #{}", f.name, pr.number())))
+                    .on_click(cx.listener(move |this, _, _, cx| this.pull_pr(source.clone(), pr.clone(), cx)))
+            };
+            d.child(pull.gap(px(4.)).child(count))
+        })
+        .when(broken && linked.is_none() && shell.mode == Mode::Live && held("publish").is_none(), |d| {
             let source = source.clone();
             d.child(button("fork-pr", "Create pull request…", false)
                 .on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx))))
         })
-        .when(!broken, |d| {
+        .when(!broken && incoming.is_none() && !pulling, |d| {
             if let Some(why) = held("merge") {
                 return d.child(idle_button("fork-merge", merge_label, why));
             }
@@ -2774,7 +2801,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                     this.confirm_merge = true;
                     cx.notify();
                 }));
-            if direct && shell.mode == Mode::Demo {
+            if direct && (shell.mode == Mode::Demo || linked.is_some()) {
                 return d.child(merge(cx));
             }
             let choices = open.then(|| super::tasks::menu_card("menu-merge", 260., cx)
@@ -2785,7 +2812,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                         this.run_menu = None;
                         this.start_op(OpKind::Checks, cx)
                     }))))
-                .when(shell.mode == Mode::Live, |d| d.child(
+                .when(shell.mode == Mode::Live && linked.is_none(), |d| d.child(
                     menu_row("fork-pr", None, "Create pull request…".into(), None, false)
                         .tooltip(tip("Preview the tasks and screenshots before sharing the fork on GitHub."))
                         .on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx)))))
@@ -3970,6 +3997,15 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
     for (i, (p, f)) in forks.iter().enumerate() {
         let on = shell.landing == Some(Landing::Fork { project: p.name.clone(), name: f.name.clone() });
         let standing = standing_of(shell, &p.name, f);
+        let standing = if on && standing == "Ready to merge" {
+            match shell.linked_pr(&super::pull_request::source(p, f, shell.review.as_deref())) {
+                Some(pr) if pr.diverged => "Branches differ",
+                Some(pr) if pr.count > 0 => "PR updated",
+                _ => standing,
+            }
+        } else {
+            standing
+        };
         let (project, name) = (p.name.clone(), f.name.clone());
         list.push(
             item(SharedString::from(format!("fork-{i}")), on)

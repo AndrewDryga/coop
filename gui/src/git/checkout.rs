@@ -375,42 +375,41 @@ fn local(view: &OpView, args: &[&str]) -> Command {
     cmd
 }
 
-// A loop in the parent can reserve a fork without appearing in the
-// fork's own checkout status. Resolve the workspace again before writing.
-pub fn verify_fork(parent: &str, name: &str, dir: &str, branch: &str, isolated: bool, checked_out: &str) -> Result<()> {
-    let args = ["coop", "fork", "ls", "--json"].map(String::from);
-    let out = crate::ui::run_coop(&args, parent)?;
-    ensure!(out.status.success(), "Could not verify the fork.");
-    let listing: serde_json::Value = serde_json::from_slice(&out.stdout)?;
-    validate_fork(&listing, parent, name, dir, branch, isolated, checked_out)
+// The companion CLI owns the lifecycle lock. Keep its stdin open for the
+// whole mutation so a loop cannot start between validation and the write.
+pub struct ForkWrite(std::process::Child);
+
+impl Drop for ForkWrite {
+    fn drop(&mut self) {
+        drop(self.0.stdin.take());
+        let _ = self.0.wait();
+    }
 }
 
-pub(super) fn validate_fork(
-    listing: &serde_json::Value,
-    parent: &str,
-    name: &str,
-    dir: &str,
-    branch: &str,
-    isolated: bool,
-    checked_out: &str,
-) -> Result<()> {
-    let workspaces = listing["workspaces"].as_array().context("Could not verify the fork.")?;
-    let fork = crate::live::forks_from(workspaces).into_iter().find(|f| f.name == name).context("The fork is no longer available.")?;
-    ensure!(
-        !branch.is_empty()
-            && branch == name
-            && checked_out.strip_prefix("refs/heads/") == Some(branch)
-            && fork.branch == branch
-            && fork.isolated == isolated
-            && fork.path == dir
-            && !super::same_file(Path::new(parent), Path::new(dir)),
-        "The fork changed. Review its changes again."
-    );
-    ensure!(!fork.in_use() && !fork.state.is_empty(), "Wait for the fork to be idle.");
-    Ok(())
+impl ForkWrite {
+    pub fn lock(parent: &str, name: &str, dir: &str, isolated: bool, operation: &str) -> Result<Self> {
+        use std::io::{BufRead, BufReader};
+
+        ensure!(!name.is_empty() && !super::same_file(Path::new(parent), Path::new(dir)), "The fork changed.");
+        let mut guard = Self(
+            Command::new(crate::live::find("coop"))
+                .current_dir(parent)
+                .args(["__desktop-fork-write", name, dir, operation])
+                .env("PATH", crate::live::child_path())
+                .env("COOP_NO_UPDATE_CHECK", "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()?,
+        );
+        let mut line = String::new();
+        BufReader::new(guard.0.stdout.take().unwrap()).take(64).read_line(&mut line)?;
+        ensure!(line == format!("ready {isolated}\n"), "The fork changed or is in use. Refresh its review before continuing.");
+        Ok(guard)
+    }
 }
 
-fn ensure_idle(dir: &str) -> Result<()> {
+pub(super) fn ensure_idle(dir: &str) -> Result<()> {
     let mut result = crate::ui::run_coop(&["coop".into(), "__desktop-checkout-status".into()], dir)?;
     // An unbundled development build can have an older coop on PATH.
     if !result.status.success()
@@ -439,7 +438,7 @@ fn ensure_idle(dir: &str) -> Result<()> {
     Ok(())
 }
 
-fn ensure_no_operation(git: &Path) -> Result<()> {
+pub(super) fn ensure_no_operation(git: &Path) -> Result<()> {
     for name in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_LOG"] {
         ensure!(!git.join(name).try_exists()?, "Finish the current Git operation first.");
     }
