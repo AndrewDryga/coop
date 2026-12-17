@@ -3158,6 +3158,11 @@ fn worktree_line(w: &Worktree, b: &Branch) -> String {
     }
 }
 
+fn push_error(shell: &Shell, project: &str, branch: &Branch) -> Option<&'static str> {
+    let op = shell.op.as_ref().filter(|op| op.kind == OpKind::Push)?;
+    op.state.lock().ok()?.push_failure.as_ref()?.for_branch(project, branch)
+}
+
 fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &mut Context<Shell>) -> Div {
     let unsigned = b.unsigned();
     let busy = shell.op_running();
@@ -3295,12 +3300,28 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
                     )
                 })
         });
-    // A push that failed may need a password or a key the window cannot give.
-    let failed = shell.op.as_ref().is_some_and(|op| {
-        op.kind == OpKind::Push
-            && op.covers(&project.name)
-            && op.state.lock().map(|s| s.exit.is_some_and(|code| code != 0)).unwrap_or(false)
-    });
+    let failure = push_error(shell, &project.name, b);
+    let indicator = if let Some(reason) = failure {
+        Some(
+            div().flex().flex_none().items_center().gap(px(10.)).child(status(reason, theme::danger())).child(
+                action("push-log")
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::cyan())
+                    .hover(|s| s.text_color(theme::text()))
+                    .child("View log")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(op) = this.op.clone().filter(|op| op.kind == OpKind::Push) {
+                            this.op_console(&op, cx);
+                        }
+                    })),
+            ),
+        )
+    } else if unsigned > 0 {
+        Some(status(format!("{unsigned} unsigned"), theme::warning()))
+    } else {
+        (!b.ahead.is_empty()).then(|| status("Signed, ready to push", theme::success()))
+    };
     let header = div()
         .flex_none()
         .px(px(20.))
@@ -3308,21 +3329,36 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
         .flex()
         .flex_col()
         .gap(px(10.))
-        .child(review_heading(icon("up",18.,theme::text()), div().flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(div().min_w_0().max_w(px(280.)).font_family(DISPLAY).text_size(px(18.)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(project.name.clone()))
-                            .child(div().min_w_0().font_family(MONO).text_size(px(13.)).text_color(theme::body()).clipped(b.name.clone()))
-                            .when(unsigned > 0, |d| d.child(status(format!("{unsigned} unsigned"), theme::warning())))
-                            .when(unsigned == 0 && !b.ahead.is_empty(), |d| d.child(status("Signed, ready to push", theme::success()))),
-                    )
-                    .child(div().text_size(px(12.5)).text_color(theme::muted()).clipped(sub)), actions))
+        .child(review_heading(
+            icon("up", 18., theme::text()),
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .when(failure.is_some(), |d| d.flex_wrap().gap_y(px(2.)))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .max_w(px(280.))
+                                .font_family(DISPLAY)
+                                .text_size(px(18.))
+                                .line_height(px(24.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme::text())
+                                .clipped(project.name.clone()),
+                        )
+                        .child(div().min_w_0().font_family(MONO).text_size(px(13.)).text_color(theme::body()).clipped(b.name.clone()))
+                        .children(indicator),
+                )
+                .child(div().text_size(px(12.5)).text_color(theme::muted()).clipped(sub)),
+            actions,
+        ))
         .when(worktree && shell.confirm_discard, |d| {
             // The second press. It says, fact by fact, what exists only in this folder.
             let Some(state) = project.worktree.as_ref().filter(|w| !w.unknown) else {
@@ -3376,17 +3412,6 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
                         cx.notify();
                     })))
                     .child(danger_button("worktree-go", "Remove the worktree").on_click(cx.listener(move |this, _, _, cx| this.remove_worktree(&name, dirty, cx)))),
-            )
-        })
-        .when(failed && !busy, |d| {
-            let name = project.name.clone();
-            d.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(div().flex_1().min_w_0().child(callout(theme::danger(), "The push stopped".into(), "Its output is in the Push tab at the bottom of the window. If the remote asks for a password or a key, push from a terminal, where you can answer.".into())))
-                    .child(button("push-terminal", "Push in a terminal", false).on_click(cx.listener(move |this, _, _, cx| this.push_in_terminal(&name, cx)))),
             )
         });
 
@@ -4141,7 +4166,9 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                                         .clipped(b.name.clone()),
                                 ),
                         )
-                        .child(div().flex().items_center().gap(px(8.)).child(if unsigned > 0 {
+                        .child(div().flex().items_center().gap(px(8.)).child(if let Some(reason) = push_error(shell, &p.name, b) {
+                            status(reason, theme::danger())
+                        } else if unsigned > 0 {
                             status(format!("{unsigned} unsigned"), theme::warning())
                         } else {
                             status("Ready to push", theme::success())

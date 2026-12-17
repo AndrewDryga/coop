@@ -17,6 +17,10 @@ other elements, and do not add one as a paragraph of small print.
 Prefer no notice at all when the figure itself can carry the fact. A count that is only a lower
 bound reads `≥ 1,296`; that needs no sentence beside it.
 
+When a command fails on a row that already shows its status, replace that status with a
+short reason and link to the log. Show the error only on the item that failed. Skip the
+extra banner and toast while the error is in view.
+
 **Why:** the owner, 2026-12-12, on a yellow line added to the Network page ("Some network details
 are unavailable. Allowed and blocked counts include only recorded events."): "wtf is this?", then
 "make sure we don't break design with shitty warnings like that. If we need to show an error it
@@ -33,6 +37,9 @@ needs an install action. A stopped service needs a start action. Check the
 selection before saving it and explain when a restart takes effect.
 
 ## Changelog
+- 2026-12-16 — Review showed a green push status, a banner and a toast for one failure.
+  Checked single and bulk pushes, the terminal retry menu, signing and merge feedback.
+  Push failures now use the branch status and link to the retained output.
 - 2026-12-16 — A missing Apple Container produced a generic warning after a
   switch from Docker. Checked Settings, the shared page notices and project
   setup, including the setup footer that previously offered OrbStack.

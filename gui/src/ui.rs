@@ -286,6 +286,7 @@ const TAB_MORE: f32 = 84.;
 
 /// One part of a command the window runs: a line to print, a command to run
 /// in a folder, or both.
+#[derive(Default)]
 pub struct Step {
     pub say: Option<String>,
     pub dir: String,
@@ -293,15 +294,17 @@ pub struct Step {
     pub env: Vec<(String, String)>,
     /// The command prints a JSON document on stdout: it is kept apart from the log, in the op.
     pub json: bool,
+    /// Project and branch for either command in a sign-and-push.
+    push: Option<(String, String)>,
 }
 
 impl Step {
     fn say(line: String) -> Step {
-        Step { say: Some(line), dir: String::new(), argv: Vec::new(), env: Vec::new(), json: false }
+        Step { say: Some(line), ..Default::default() }
     }
 
     fn run(dir: &str, argv: Vec<String>) -> Step {
-        Step { say: None, dir: dir.to_string(), argv, env: Vec::new(), json: false }
+        Step { dir: dir.to_string(), argv, ..Default::default() }
     }
 }
 
@@ -1182,7 +1185,7 @@ impl Shell {
                         }
                         this.forget_threads(cx);
                         this.sweep_queues(cx);
-                        this.forget_check_runs();
+                        this.forget_old_review_results();
                         this.prepare_focused_box(cx);
                         this.notify_new_needs(cx);
                         this.refresh_review(cx);
@@ -3267,13 +3270,16 @@ impl Shell {
 
     /// Push streams live. Sign keeps its log on the operation until a failure.
     /// Retrying clears the previous failure without opening a replacement.
-    fn op_console(&mut self, op: &Arc<Op>, cx: &mut Context<Self>) {
+    pub fn op_console(&mut self, op: &Arc<Op>, cx: &mut Context<Self>) {
         let what = if op.kind == OpKind::Sign { "Sign" } else { "Push" };
         let label = match op.projects.len() {
             0 | 1 => format!("{what} · {}", op.project),
             n => format!("{what} · {n} branches"),
         };
         if let Some(old) = self.consoles.iter().find(|c| c.pid == 0 && c.label == label).cloned() {
+            if op.kind == OpKind::Push && op.state.lock().is_ok_and(|s| s.exit.is_some()) {
+                return self.show_console(old, cx);
+            }
             self.remove_console(&old);
         }
         if op.kind == OpKind::Sign && op.state.lock().unwrap_or_else(|e| e.into_inner()).exit.is_none_or(|code| code == 0) {
@@ -9651,8 +9657,8 @@ impl Shell {
         self.check_runs.get(&(self.mode == Mode::Demo, project.to_string(), fork.to_string())).cloned()
     }
 
-    /// Lets go of the finished runs of forks that are gone from a project the window still reads.
-    fn forget_check_runs(&mut self) {
+    /// Forget closed forks and branches that were pushed elsewhere.
+    fn forget_old_review_results(&mut self) {
         let demo = self.mode == Mode::Demo;
         let shared = self.shared().clone();
         let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
@@ -9661,6 +9667,15 @@ impl Shell {
                 || op.state.lock().unwrap_or_else(|e| e.into_inner()).exit.is_none()
                 || world.project(project).is_none_or(|p| p.forks.iter().any(|f| f.name == *fork))
         });
+        if self.op_settled
+            && let Some(op) = self.op.as_ref().filter(|op| op.kind == OpKind::Push)
+            && let Ok(mut state) = op.state.lock()
+            && let Some(failed) = &state.push_failure
+            && let Some(branch) = world.project(&failed.project).and_then(|p| p.branch.as_ref())
+            && failed.for_branch(&failed.project, branch).is_none()
+        {
+            state.push_failure = None;
+        }
     }
 
     /// Runs a fork's checks, merges a fork, signs a branch, or signs and
@@ -9742,16 +9757,17 @@ impl Shell {
                             world.project(name).and_then(|p| p.branch.clone())
                         };
                         let Some(b) = branch else { return self.say_failed(format!("Cannot read the branch for {name}."), &dir, "", cx) };
+                        let run = |command| Step { push: Some((name.clone(), b.name.clone())), ..Step::run(&dir, words(command)) };
                         let commits = |n: usize| format!("{n} {}", if n == 1 { "commit" } else { "commits" });
                         steps.push(Step::say(format!("{name} · {}", b.name)));
                         if b.unsigned() > 0 {
                             // An unsigned merge can also change the IDs of signed descendants.
                             steps.push(Step::say("  Signing commits…".into()));
-                            steps.push(Step::run(&dir, words("coop sign")));
+                            steps.push(run("coop sign"));
                         }
                         steps.push(Step::say(format!("  Pushing {} to {}", commits(b.ahead.len()), b.upstream)));
                         // Git must fail and say why when it would otherwise ask for a password.
-                        steps.push(Step { env: vec![("GIT_TERMINAL_PROMPT".into(), "0".into())], ..Step::run(&dir, words("git push")) });
+                        steps.push(Step { env: vec![("GIT_TERMINAL_PROMPT".into(), "0".into())], ..run("git push") });
                     }
                 }
             }
@@ -9807,8 +9823,15 @@ impl Shell {
                         op.say(line.clone());
                     }
                     if !step.argv.is_empty() {
+                        let start = op.state.lock().unwrap_or_else(|e| e.into_inner()).said;
                         exit = run_logged(&op, step, i);
                         if exit != 0 {
+                            if let Some((project, branch)) = &step.push {
+                                let mut state = op.state.lock().unwrap_or_else(|e| e.into_inner());
+                                let from = state.lines.len().saturating_sub(state.said - start);
+                                let reason = if step.argv[0] == "coop" { "Signing failed" } else { push_reason(&state.lines[from..]) };
+                                state.push_failure = Some(PushFailure { project: project.clone(), branch: branch.clone(), reason });
+                            }
                             break;
                         }
                     }
@@ -9877,7 +9900,16 @@ impl Shell {
                 }
                 self.say(if op.projects.len() == 1 { format!("{did}.") } else { format!("{did} {} branches.", op.projects.len()) }, cx)
             }
-            (OpKind::Push, _) => self.warn("The push stopped. The output says why.", cx),
+            (OpKind::Push, _) => {
+                let Some(failure) = op.state.lock().ok().and_then(|s| s.push_failure.clone()) else {
+                    return self.warn("Push failed", cx);
+                };
+                let visible =
+                    self.page == Page::Review && matches!(&self.landing, Some(Landing::Branch { project }) if project == &failure.project);
+                if !visible {
+                    self.warn(format!("{} · {}", failure.project, failure.reason), cx);
+                }
+            }
         }
     }
 

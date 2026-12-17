@@ -680,8 +680,23 @@ pub enum OpKind {
     Push,
 }
 
+#[derive(Clone)]
+pub struct PushFailure {
+    pub project: String,
+    pub branch: String,
+    pub reason: &'static str,
+}
+
+impl PushFailure {
+    pub fn for_branch(&self, project: &str, branch: &Branch) -> Option<&'static str> {
+        (self.project == project && self.branch == branch.name && !branch.ahead.is_empty()).then_some(self.reason)
+    }
+}
+
 #[derive(Default)]
 pub struct OpState {
+    /// A bulk push stops at the first failure. Other branches may have succeeded or never run.
+    pub push_failure: Option<PushFailure>,
     pub lines: Vec<String>,
     /// When each line arrived, in seconds on the window's clock.
     pub at: Vec<f64>,
@@ -3602,6 +3617,27 @@ pub fn github_repo(url: &str) -> Option<String> {
     (fine(owner) && fine(repo)).then(|| format!("{owner}/{repo}"))
 }
 
+/// Keep remote URLs, credentials and arbitrary server output out of the branch label.
+pub fn push_reason(lines: &[String]) -> &'static str {
+    for line in lines.iter().rev() {
+        let line = line.to_ascii_lowercase();
+        let has = |terms: &[&str]| terms.iter().any(|term| line.contains(term));
+        if has(&["(fetch first)", "(non-fast-forward)"]) {
+            return "Remote has new commits";
+        }
+        if has(&["authentication failed", "permission denied (publickey)", "terminal prompts disabled"]) {
+            return "Authentication failed";
+        }
+        if has(&["could not resolve host", "unable to connect", "failed to connect", "connection refused", "connection timed out"]) {
+            return "Remote unreachable";
+        }
+        if has(&["[rejected]", "[remote rejected]"]) {
+            return "Push rejected";
+        }
+    }
+    "Push failed"
+}
+
 /// git's reason from a failed command, in one line. A pull prints its fetch first, a line per
 /// branch that moved, so the reason is the line git marks, not the first one.
 pub fn git_failure(output: &str) -> String {
@@ -4709,6 +4745,37 @@ fn worktrees_share_shipping_totals_but_abbreviations_are_project_local() {
 #[cfg(test)]
 mod op_tests {
     use super::*;
+
+    #[test]
+    fn push_failure_only_marks_the_branch_that_stopped_the_batch() {
+        let failure = PushFailure { project: "web".into(), branch: "main".into(), reason: "Signing failed" };
+        let mut branch = Branch {
+            name: "main".into(),
+            upstream: "origin/main".into(),
+            ahead: vec![Ahead { sha: "abc".into(), subject: "Add page".into(), signed: false, at: SystemTime::UNIX_EPOCH }],
+        };
+        assert_eq!(failure.for_branch("web", &branch), Some("Signing failed"));
+        assert_eq!(failure.for_branch("other", &branch), None);
+        branch.name = "feature".into();
+        assert_eq!(failure.for_branch("web", &branch), None);
+        branch.name = "main".into();
+        branch.ahead.clear();
+        assert_eq!(failure.for_branch("web", &branch), None);
+    }
+
+    #[test]
+    fn push_reasons_keep_remote_text_out_of_the_header() {
+        let reason = |text: &str| push_reason(&text.lines().map(str::to_owned).collect::<Vec<_>>());
+        assert_eq!(reason("fatal: unable to connect to host\nConnection refused"), "Remote unreachable");
+        assert_eq!(reason(" ! [rejected] main -> main (fetch first)\nerror: failed to push some refs"), "Remote has new commits");
+        assert_eq!(reason(" ! [remote rejected] main -> main (hook declined)"), "Push rejected");
+        assert_eq!(
+            reason("git@host: Permission denied (publickey).\nfatal: Could not read from remote repository."),
+            "Authentication failed"
+        );
+        assert_eq!(reason("fatal: unable to access 'https://user:password@host/repo'"), "Push failed");
+        assert_eq!(reason(""), "Push failed");
+    }
 
     #[test]
     fn porcelain_paths_lists_each_uncommitted_file_once() {

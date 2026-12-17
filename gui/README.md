@@ -553,8 +553,10 @@ A task that needs a host session appears in Needs you with its handoff reason. I
 tasks that depend on it wait in the timeline until that handoff clears.
 
 **Sign** shows progress on the button and opens a terminal only if signing fails.
-**Push** and **Sign and push** show live output in the bottom terminal. Coop logs
-these commands to `~/.cache/coop-gui/run` so they can finish if the window closes.
+**Push** and **Sign and push** show live output in the bottom terminal. If a push fails,
+the affected branch shows the reason when known. **View log** reopens the output without
+retrying the push. Coop logs these commands to `~/.cache/coop-gui/run` so they can finish
+if the window closes.
 
 A change's size is shown as lines added and removed and five squares: green for the share that
 was added, red for the share removed. A side that changed anything keeps one square.
@@ -619,7 +621,7 @@ keeps the newest 1 MB, so after a restart an older step shows its title alone.
   helper set explicitly. The fork's own Git configuration stays out of that directory.
 - **Merge**, **Sign** and **Sign and push**, on the Review page, as described above. A push runs
   with `GIT_TERMINAL_PROMPT=0`, so Git fails and says why where it would have asked for a
-  password. The branch then offers **Push in a terminal**.
+  password. For an interactive retry, choose **Push in a terminal** from the push menu.
 - **Fetch** and **Pull**, in the push menu, run `git fetch` and `git pull --ff-only`. Pull only
   moves the branch forward: it never merges or rebases. Like **Fetch and rebase**, neither asks
   for a password or a passphrase: no terminal, no password program, and ssh in batch mode, so Git
