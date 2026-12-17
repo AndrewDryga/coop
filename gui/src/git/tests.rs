@@ -1004,6 +1004,123 @@ fn checkout_badge_and_file_list_agree_on_replacements_and_untracked_files() {
 }
 
 #[test]
+fn checkout_history_restores_an_older_action_and_refuses_conflicts() {
+    use checkout::undo::{assess, history, restore_selection};
+
+    let s = Scratch::new("checkout-history");
+    let repo = s.dir.join("work");
+    std::fs::create_dir(&repo).unwrap();
+    let dir = repo.to_str().unwrap();
+    s.ok(&repo, &["init", "-q"]);
+    let put = |path: &str, body: &str| std::fs::write(repo.join(path), body).unwrap();
+    put("first", "original");
+    put("keep", "original");
+    s.ok(&repo, &["add", "."]);
+    s.ok(&repo, &["commit", "-m", "base"]);
+    put("first", "staged");
+    s.ok(&repo, &["add", "first"]);
+    put("first", "work");
+    checkout::apply_selection(dir, &checkout::inspect(dir).unwrap(), &[0], None).unwrap();
+    put("next", "new file");
+    put("other", "also new");
+    checkout::apply_selection(dir, &checkout::inspect(dir).unwrap(), &[0, 1], None).unwrap();
+    put("keep", "unrelated");
+    s.ok(&repo, &["add", "keep"]);
+    let mut rows = history(dir, true);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].paths().collect::<Vec<_>>(), ["next", "other"]);
+    assert!(rows[1].paths().eq(["first"]));
+    assess(dir, &checkout::inspect(dir).unwrap(), &mut rows);
+    assert!(rows.iter().all(|r| r.blocked.is_none()));
+
+    // A file created after the menu opened must block this entire batch.
+    put("other", "newer");
+    assert!(restore_selection(dir, &rows[0]).is_err());
+    assert!(!repo.join("next").exists());
+    assess(dir, &checkout::inspect(dir).unwrap(), &mut rows);
+    assert_eq!(rows[0].blocked.as_deref(), Some("File exists · other"));
+    assert!(rows[1].blocked.is_none());
+    restore_selection(dir, &rows[1]).unwrap();
+    assert_eq!(s.ok(&repo, &["show", ":keep"]), "unrelated");
+    assert_eq!(s.ok(&repo, &["show", ":first"]), "staged");
+    assert_eq!(std::fs::read_to_string(repo.join("first")).unwrap(), "work");
+    assert_eq!(std::fs::read_to_string(repo.join("other")).unwrap(), "newer");
+    assert!(restore_selection(dir, &rows[1]).is_err());
+    assert_eq!(history(dir, true).len(), 1);
+
+    std::fs::remove_file(repo.join("other")).unwrap();
+    assess(dir, &checkout::inspect(dir).unwrap(), &mut rows);
+    assert!(rows[0].blocked.is_none());
+    restore_selection(dir, &rows[0]).unwrap();
+    assert_eq!(std::fs::read_to_string(repo.join("other")).unwrap(), "also new");
+    assert!(history(dir, true).is_empty());
+}
+
+#[test]
+fn checkout_hunk_history_stores_only_reverse_edits_and_checks_their_integrity() {
+    use checkout::hunks::{self, Pick, Selection};
+    use checkout::undo::{assess, history, restore_selection};
+    let s = Scratch::new("checkout-compact");
+    let repo = s.dir.join("work");
+    std::fs::create_dir(&repo).unwrap();
+    let dir = repo.to_str().unwrap();
+    s.ok(&repo, &["init", "-q"]);
+    let file = repo.join("edit");
+    let unchanged = "unchanged line 0123456789 abcdefghijklmnopqrstuvwxyz\n".repeat(200_000);
+    std::fs::write(&file, format!("a\n{unchanged}end")).unwrap();
+    s.ok(&repo, &["add", "."]);
+    s.ok(&repo, &["commit", "-m", "base"]);
+    let staged = format!("á\n{unchanged}end");
+    std::fs::write(&file, &staged).unwrap();
+    s.ok(&repo, &["add", "edit"]);
+    let work = format!("á\n{unchanged}é");
+    std::fs::write(&file, &work).unwrap();
+    for n in [1, 0] {
+        let data = checkout::inspect(dir).unwrap();
+        let f = &data.files[0];
+        let digest = hunks::digest(f, &checkout::preview(dir, f).unwrap()).unwrap();
+        let pick = Selection::from([(0, Pick::Hunks { digest, ids: [n].into() })]);
+        checkout::write(dir, &data, &pick, None).unwrap();
+    }
+    let mut entries = history(dir, true);
+    assert_eq!(entries.len(), 2);
+    assess(dir, &checkout::inspect(dir).unwrap(), &mut entries);
+    assert!(entries[0].blocked.is_none());
+    assert_eq!(entries[1].blocked.as_deref(), Some("Restore the newer discard first"));
+    let mut bytes = 0;
+    for entry in &entries {
+        assert!(!entry.backup().join("files").exists());
+        for saved in std::fs::read_dir(entry.backup()).unwrap() {
+            let meta = saved.unwrap().metadata().unwrap();
+            assert!(meta.is_file());
+            bytes += meta.len();
+        }
+    }
+    println!("Two hunk discards from {} bytes retained {bytes} bytes", work.len());
+    assert!(bytes < 8192);
+    let delta = entries[0].backup().join("hunk.json");
+    let original = std::fs::read(&delta).unwrap();
+    std::fs::write(&delta, "{}").unwrap();
+    assert!(restore_selection(dir, &entries[0]).is_err());
+    std::fs::write(&delta, original).unwrap();
+    // A newer, unrelated discard must survive both hunk restores.
+    std::fs::write(repo.join("other"), "unrelated").unwrap();
+    checkout::apply_selection(dir, &checkout::inspect(dir).unwrap(), &[0], None).unwrap();
+    restore_selection(dir, &entries[0]).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), staged);
+    assess(dir, &checkout::inspect(dir).unwrap(), &mut entries);
+    assert!(entries[1].blocked.is_none());
+    restore_selection(dir, &entries[1]).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), work);
+    assert!(s.ok(&repo, &["show", ":edit"]) == staged);
+    assert!(!repo.join("other").exists());
+    let remaining = history(dir, true);
+    assert_eq!(remaining.len(), 1);
+    assert!(remaining[0].paths().eq(["other"]));
+    restore_selection(dir, &remaining[0]).unwrap();
+}
+
+#[test]
 fn checkout_hunk_commit_discard_undo_and_draft_isolate_the_selection() {
     use checkout::hunks::{self, Pick, Selection};
     let scratch = Scratch::new("checkout-hunks");
@@ -1104,6 +1221,9 @@ fn checkout_hunks_refuse_overlap_stale_edits_and_stale_undo() {
     checkout::write(dir, &data, &choice, None).unwrap();
     let undo = checkout::undo::latest(dir).unwrap();
     s.ok(repo, &["reset", "-q", "HEAD", "--", "edit"]);
+    let mut history = checkout::undo::history(dir, true);
+    checkout::undo::assess(dir, &checkout::inspect(dir).unwrap(), &mut history);
+    assert_eq!(history[0].blocked.as_deref(), Some("Staging changed"));
     assert!(checkout::undo::restore_selection(dir, &undo).is_err());
     assert_eq!(std::fs::read_to_string(repo.join("edit")).unwrap(), "staged\n");
 }

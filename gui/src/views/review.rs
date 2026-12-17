@@ -2595,10 +2595,10 @@ fn checkout_action(shell: &Shell, project: &str, cx: &mut Context<Shell>) -> Opt
     };
     // A discard can clean the last file. Keep its recovery route available
     // after navigating back without re-enabling the changes button.
-    let undo = count == Some(Ok(0)) && watch.is_some_and(|w| w.undo.is_some());
+    let undo = count == Some(Ok(0)) && watch.is_some_and(|w| !w.history.is_empty());
     let name = project.to_owned();
     Some(div().flex().flex_none().items_center().gap(px(8.)).child(changes).when(undo, |d| {
-        d.child(button("open-undo", "Undo discard…", false).on_click(cx.listener(move |this, _, _, cx| this.open_checkout(&name, cx))))
+        d.child(button("open-undo", "Discard history", false).on_click(cx.listener(move |this, _, _, cx| this.open_discard_history(&name, cx))))
     }))
 }
 

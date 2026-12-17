@@ -114,6 +114,45 @@ pub(super) struct Image {
     pub target: String,
     pub index: String,
     pub mode: u32,
+    pub undo: Option<Reverse>,
+}
+
+// One toolbar action removes one contiguous hunk. Store the changed middle
+// of each affected image, with byte offsets into the verified remaining text.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct Reverse {
+    pub line: usize,
+    pub work: Splice,
+    pub index: Option<Splice>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct Splice {
+    start: usize,
+    end: usize,
+    original: String,
+}
+
+impl Splice {
+    fn between(before: &str, after: &str) -> Self {
+        let mut start = before.bytes().zip(after.bytes()).take_while(|(a, b)| a == b).count();
+        start = before.floor_char_boundary(start);
+        let tail = before[start..].bytes().rev().zip(after[start..].bytes().rev()).take_while(|(a, b)| a == b).count();
+        let end = before.ceil_char_boundary(before.len() - tail);
+        Self { start, end: after.len() - (before.len() - end), original: before[start..end].into() }
+    }
+
+    pub fn restore(&self, mut text: String) -> Result<String> {
+        ensure!(text.get(self.start..self.end).is_some(), "{STALE}");
+        text.replace_range(self.start..self.end, &self.original);
+        Ok(text)
+    }
+}
+
+pub(super) fn blob(dir: &str, spec: &str) -> Result<String> {
+    let size = output(reader(dir, &["cat-file", "-s", spec])?)?;
+    ensure!(std::str::from_utf8(&size)?.trim().parse::<u64>()? <= LIMIT, "{UNSUPPORTED}");
+    Ok(String::from_utf8(output(reader(dir, &["cat-file", "blob", spec])?)?)?)
 }
 
 pub(super) fn image(dir: &str, f: &Change, pick: &Pick, discard: bool) -> Result<Image> {
@@ -122,20 +161,22 @@ pub(super) fn image(dir: &str, f: &Change, pick: &Pick, discard: bool) -> Result
     ensure!(digest(f, &patch).as_ref() == Some(expected), "{STALE}");
     let changes = edits(&patch, ids)?;
     let (work, mode) = contents(&File::open(dir)?, &f.path)?;
-    let blob = |spec: &str| -> Result<String> {
-        let size = output(reader(dir, &["cat-file", "-s", spec])?)?;
-        ensure!(std::str::from_utf8(&size)?.trim().parse::<u64>()? <= LIMIT, "{UNSUPPORTED}");
-        Ok(String::from_utf8(output(reader(dir, &["cat-file", "blob", spec])?)?)?)
-    };
-    let index = blob(&format!(":0:{}", f.path))?;
+    let index = blob(dir, &format!(":0:{}", f.path))?;
     // Reject conversions (e.g. clean filters) that would change unreviewed bytes.
     ensure!(splice(&index, &changes, |e| !e.staged)?.as_bytes() == work, "{UNSUPPORTED}");
-    ensure!(splice(&index, &changes, |e| e.staged)? == blob(&format!("HEAD:{}", f.path))?, "{UNSUPPORTED}");
+    ensure!(splice(&index, &changes, |e| e.staged)? == blob(dir, &format!("HEAD:{}", f.path))?, "{UNSUPPORTED}");
     // A commit starts from staging, undoing its unselected edits and
     // including the chosen working edits. Discard keeps the opposite set.
     let target = splice(&index, &changes, |e| if e.staged { e.chosen == discard } else { e.chosen != discard })?;
-    let index = splice(&index, &changes, |e| e.chosen && e.staged == discard)?;
-    Ok(Image { target, index, mode })
+    let next = splice(&index, &changes, |e| e.chosen && e.staged == discard)?;
+    let undo = if discard && ids.len() == 1 && mode & 0o7000 == 0 {
+        let work = Splice::between(std::str::from_utf8(&work)?, &target);
+        let line = 1 + target[..work.start].bytes().filter(|&b| b == b'\n').count();
+        Some(Reverse { line, work, index: (next != index).then(|| Splice::between(&index, &next)) })
+    } else {
+        None
+    };
+    Ok(Image { target, index: next, mode, undo })
 }
 
 pub(super) fn entry(view: &OpView, index: &Path, path: &str) -> Result<String> {

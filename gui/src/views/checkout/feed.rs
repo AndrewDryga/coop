@@ -607,12 +607,14 @@ fn line(shell: &mut Shell, row: usize, cx: &mut Context<Shell>) -> AnyElement {
     let content = comments::line(r, i, n, preview, can_comment, content, cx);
     if let Some(removed) = &r.removed
         && removed.remaining == Some(i)
+        && removed.target.available(shell, r)
         && !r.loading
         && !shell.checkout_writing
     {
         let at = preview.hunks.get(removed.n).map_or(preview.diff.rows.len(), |h| h.start);
         if n == at || (n + 1 == at && at == preview.diff.rows.len()) {
             let ticket = r.snapshot.clone();
+            let target = removed.target.clone();
             let undo = action("undo-hunk")
                 .h(px(26.))
                 .px(px(6.))
@@ -626,7 +628,7 @@ fn line(shell: &mut Shell, row: usize, cx: &mut Context<Shell>) -> AnyElement {
                 .hover(|s| s.text_color(theme::text()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if this.checkout.as_ref().is_some_and(|r| r.removed.is_some() && Arc::ptr_eq(&ticket, &r.snapshot)) {
-                        this.write_checkout(Edit::Undo, cx);
+                        this.write_checkout(Edit::Restore(target.clone()), cx);
                     }
                 }));
             let rule = || div().flex_1().h(px(1.)).bg(theme::rule());

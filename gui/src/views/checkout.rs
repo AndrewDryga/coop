@@ -18,6 +18,7 @@ mod comments;
 pub(crate) use comments::Comments;
 mod composer;
 mod feed;
+mod history;
 mod selection;
 
 // Dropping the foreground task also drops the native subscription. There is
@@ -27,7 +28,9 @@ pub struct Watch {
     dir: String,
     open: bool,
     pub(super) count: Option<Result<usize, ()>>,
-    pub(super) undo: Option<checkout::undo::Undo>,
+    pub(super) history: Vec<checkout::undo::Undo>,
+    full_history: bool,
+    history_loaded: bool,
     _task: gpui::Task<()>,
 }
 
@@ -41,7 +44,7 @@ enum Edit {
     Commit,
     Discard(Selection),
     DiscardFiles(Selection),
-    Undo,
+    Restore(history::Target),
 }
 
 enum Refresh {
@@ -52,6 +55,7 @@ enum Refresh {
 // Keep one previous snapshot for the inline Undo. The Git receipt remains
 // authoritative even after leaving Review or restarting the app.
 struct RemovedHunk {
+    target: history::Target,
     before: Arc<Snapshot>,
     file: usize,
     remaining: Option<usize>,
@@ -76,7 +80,8 @@ pub struct Review {
     refresh: Option<Refresh>,
     removed: Option<RemovedHunk>,
     demo_hunks: DemoHunks,
-    demo_undo: Vec<(Vec<String>, DemoHunks)>,
+    show_history: bool,
+    demo_undo: Vec<history::Demo>,
     drafting: Option<Arc<()>>,
     generated: Option<String>,
     feed: feed::Feed,
@@ -159,8 +164,9 @@ impl Shell {
             return;
         };
         let open = self.checkout.is_some();
+        let full_history = self.checkout.as_ref().is_some_and(|r| r.show_history);
         let previous = self.checkout_watch.as_ref().filter(|watch| &watch.project == project && &watch.dir == dir);
-        if previous.is_some_and(|watch| watch.open == open) {
+        if previous.is_some_and(|watch| watch.open == open && watch.full_history == full_history) {
             return;
         }
         let count = previous.and_then(|watch| watch.count);
@@ -172,7 +178,7 @@ impl Shell {
             // Installing and dropping an FSEvents stream can both block. Keep
             // the entire lifetime on the worker, including on navigation.
             let _reader = cx.background_executor().spawn(async move {
-                let mut first = true;
+                let mut history = checkout::undo::history(&path, full_history);
                 loop {
                     let (tx, events) = async_channel::bounded(1);
                     let watcher = checkout::watch(&path, tx);
@@ -188,9 +194,10 @@ impl Shell {
                             Vec::new()
                         };
                         let retry = watcher.is_err() || result.is_err();
-                        let undo = first.then(|| checkout::undo::latest(&path));
-                        first = false;
-                        if updates.send((result, slots, undo)).await.is_err() {
+                        if open && let Ok(data) = &result {
+                            checkout::undo::assess(&path, data, &mut history);
+                        }
+                        if updates.send((result, slots, history.clone())).await.is_err() {
                             return;
                         }
                         if retry {
@@ -208,16 +215,15 @@ impl Shell {
                     }
                 }
             });
-            while let Ok((result, slots, undo)) = results.recv().await {
+            while let Ok((result, slots, history)) = results.recv().await {
                 if this
                     .update(cx, |shell, cx| {
                         if let Some(watch) = &mut shell.checkout_watch
                             && !shell.checkout_writing
                             && watch.open == shell.checkout.is_some()
                         {
-                            if let Some(undo) = undo {
-                                watch.undo = undo;
-                            }
+                            watch.history = history;
+                            watch.history_loaded = true;
                             shell.update_checkout(result, slots, cx);
                         }
                     })
@@ -227,7 +233,16 @@ impl Shell {
                 }
             }
         });
-        self.checkout_watch = Some(Watch { project: project.clone(), dir: dir.clone(), open, count, undo: None, _task: task });
+        self.checkout_watch = Some(Watch {
+            project: project.clone(),
+            dir: dir.clone(),
+            open,
+            count,
+            history: Vec::new(),
+            full_history,
+            history_loaded: false,
+            _task: task,
+        });
     }
 
     fn update_checkout(&mut self, result: anyhow::Result<Arc<Snapshot>>, slots: Vec<feed::Slot>, cx: &mut Context<Self>) {
@@ -271,9 +286,10 @@ impl Shell {
     }
 
     fn reconcile_checkout(&mut self, data: Arc<Snapshot>, slots: Vec<feed::Slot>, cx: &mut Context<Self>) {
+        let latest = self.checkout.as_ref().and_then(|r| history::latest(self, r));
         let Some(r) = &mut self.checkout else { return };
         let previous = r.checked.len();
-        let undo = self.checkout_watch.as_ref().and_then(|w| w.undo.as_ref());
+        let undo = self.checkout_watch.as_ref().and_then(|w| w.history.first());
         let recent = r.removed.take().filter(|h| h.before.same_base(&data));
         let mut keep = None;
         let mut staged_changed = false;
@@ -282,6 +298,7 @@ impl Shell {
                 if receipt.as_ref().map_or(self.mode == Mode::Demo, |d| d.matches(&r.snapshot, &data, undo)) =>
             {
                 if selection::single_hunk(&targets)
+                    && let Some(target) = latest
                     && let Some((&i, Pick::Hunks { digest, ids })) = targets.first_key_value()
                     && let Some(&n) = ids.first()
                 {
@@ -296,8 +313,15 @@ impl Shell {
                             keep = r.feed.survivors(i, &slots[j], digest, n, pick).map(|p| (j, p));
                         }
                     }
-                    r.removed =
-                        Some(RemovedHunk { before: r.snapshot.clone(), file: i, remaining, n, digest: *digest, staged: staged_changed });
+                    r.removed = Some(RemovedHunk {
+                        target,
+                        before: r.snapshot.clone(),
+                        file: i,
+                        remaining,
+                        n,
+                        digest: *digest,
+                        staged: staged_changed,
+                    });
                 }
                 true
             }
@@ -375,6 +399,7 @@ impl Shell {
             removed: None,
             menu: None,
             demo_hunks: HashMap::new(),
+            show_history: false,
             demo_undo: Vec::new(),
             drafting: None,
             generated: None,
@@ -443,21 +468,19 @@ impl Shell {
 
     pub fn checkout_undo_button(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
         let r = self.checkout.as_ref()?;
-        let count = match self.mode {
-            Mode::Live => self.checkout_watch.as_ref()?.undo.as_ref()?.count,
-            Mode::Demo => r.demo_undo.last().map(|_| 1)?,
-        };
-        let caption = if r.removed.as_ref().is_some_and(|h| h.remaining.is_none()) {
+        let target = history::latest(self, r)?;
+        let count = target.count(r);
+        let caption = if r.removed.as_ref().is_some_and(|h| h.target == target && h.remaining.is_none()) {
             "Hunk discarded · Undo"
         } else if count == 1 {
             "Undo discard"
         } else {
             "Undo discards"
         };
-        (!self.checkout_writing && !r.loading).then(|| {
+        (!self.checkout_writing && !r.loading && !r.show_history).then(|| {
             button("undo-discard", caption, false)
                 .tooltip(tip("Restore the last discard. Available for seven days if the files and staging stay unchanged."))
-                .on_click(cx.listener(|this, _, _, cx| this.write_checkout(Edit::Undo, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.write_checkout(Edit::Restore(target.clone()), cx)))
         })
     }
 
@@ -476,6 +499,11 @@ impl Shell {
         // A file action must match the exact paths confirmed in the menu.
         let commit = matches!(edit, Edit::Commit);
         let discard_files = matches!(edit, Edit::DiscardFiles(_));
+        let restore = match &edit {
+            Edit::Restore(target) if target.available(self, r) => Some(target.clone()),
+            Edit::Restore(_) => return,
+            _ => None,
+        };
         let (selected, success) = match edit {
             Edit::DiscardFiles(targets)
                 if r.menu.is_some_and(|(_, confirm)| confirm) && !targets.is_empty() && targets == r.highlighted_files() =>
@@ -484,7 +512,7 @@ impl Shell {
             }
             Edit::Discard(targets) if selection::single_hunk(&targets) => (Some(targets), "Discarded hunk."),
             Edit::Commit if !r.checked.is_empty() => (Some(r.checked.clone()), "Committed selected changes."),
-            Edit::Undo => (None, "Restored discarded changes."),
+            Edit::Restore(_) => (None, "Restored discarded changes."),
             _ => return,
         };
         let message = commit.then(|| r.message.read(cx).text().trim().to_owned());
@@ -492,11 +520,11 @@ impl Shell {
             return;
         }
         if self.mode == Mode::Demo {
-            self.edit_demo_checkout(selected, commit, cx);
+            self.edit_demo_checkout(selected, commit, restore, cx);
             return;
         }
         let (dir, ticket) = (r.dir.clone(), r.snapshot.clone());
-        let undo = self.checkout_watch.as_ref().and_then(|w| w.undo.clone());
+        let restoring_hunk = r.removed.as_ref().is_some_and(|h| Some(&h.target) == restore.as_ref());
         let in_place = !commit;
         self.checkout_writing = true;
         if let Some(r) = &mut self.checkout {
@@ -519,7 +547,7 @@ impl Shell {
                     if let Some(selected) = selected {
                         checkout::apply(&dir, &snapshot, &selected, message.as_deref())
                             .map(|receipt| receipt.map(|receipt| (selected, Some(receipt))))
-                    } else if let Some(undo) = undo {
+                    } else if let Some(history::Target::Saved(undo)) = restore {
                         checkout::undo::restore(&dir, &undo).map(|_| None)
                     } else {
                         anyhow::bail!("There is no discard to undo.")
@@ -537,6 +565,9 @@ impl Shell {
                 match result {
                     Ok(discard) if in_place && same => {
                         if let Some(r) = &mut this.checkout {
+                            if discard.is_none() && !restoring_hunk {
+                                r.removed = None;
+                            }
                             r.refresh = Some(discard.map_or(Refresh::Undo, |(targets, receipt)| Refresh::Discard(targets, receipt)));
                             r.menu = None;
                         }
@@ -571,7 +602,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn edit_demo_checkout(&mut self, selected: Option<Selection>, commit: bool, cx: &mut Context<Self>) {
+    fn edit_demo_checkout(&mut self, selected: Option<Selection>, commit: bool, restore: Option<history::Target>, cx: &mut Context<Self>) {
         let Some(r) = &mut self.checkout else { return };
         let Some(Landing::Fork { project, name }) = &self.landing else { return };
         let Some(op) = self.check_runs.get(&(true, project.clone(), name.clone())) else { return };
@@ -582,7 +613,7 @@ impl Shell {
                 r.message.update(cx, |field, cx| field.set_text("", cx));
             } else {
                 r.refresh = Some(Refresh::Discard(selected.clone(), None));
-                r.demo_undo.push((state.checkout.clone(), r.demo_hunks.clone()));
+                r.demo_undo.push(history::Demo::capture(r, &selected));
             }
             for (i, pick) in selected {
                 let path = &r.snapshot.files[i].path;
@@ -598,10 +629,18 @@ impl Shell {
                 }
             }
             state.checkout.retain(|path| r.demo_hunks.get(path).is_none_or(|h| !h.is_empty()));
-        } else if let Some((paths, hunks)) = r.demo_undo.pop() {
+        } else if let Some(history::Target::Demo(i)) = restore {
             r.refresh = Some(Refresh::Undo);
-            state.checkout = paths;
-            r.demo_hunks = hunks;
+            let saved = r.demo_undo.remove(i);
+            if i != r.demo_undo.len() {
+                r.removed = None;
+            }
+            for (path, hunks) in saved.files {
+                if !state.checkout.contains(&path) {
+                    state.checkout.push(path.clone());
+                }
+                r.demo_hunks.insert(path, hunks);
+            }
         }
         state.checkout_reviewed = true;
         drop(state);
@@ -609,7 +648,7 @@ impl Shell {
     }
 }
 
-fn file_list(r: &Review, cx: &mut Context<Shell>) -> Div {
+fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
     let q = r.filter.read(cx).text().trim().to_lowercase();
     let rows = r.visible(&q);
     let selectable: BTreeSet<_> = rows.iter().copied().filter(|&i| r.snapshot.files[i].selectable()).collect();
@@ -667,12 +706,13 @@ fn file_list(r: &Review, cx: &mut Context<Shell>) -> Div {
                 }),
         )
         .child(div().flex_none().p(px(10.)).child(search_field("checkout-clear", &r.filter, cx)));
+    let footer = history::link(shell, r, cx);
     if rows.is_empty() {
-        return if r.discarding.is_empty() {
-            list.child(div().p(px(12.)).text_color(theme::muted()).child("No matching files"))
-        } else {
-            list
-        };
+        return list
+            .child(div().flex_1().p(px(12.)).text_color(theme::muted()).when(r.discarding.is_empty(), |d| {
+                d.child(if r.snapshot.files.is_empty() { "No uncommitted changes" } else { "No matching files" })
+            }))
+            .children(footer);
     }
     list = list.child(
         uniform_list(
@@ -783,7 +823,7 @@ fn file_list(r: &Review, cx: &mut Context<Shell>) -> Div {
         .flex_1()
         .min_h_0(),
     );
-    list
+    list.children(footer)
 }
 
 fn actions(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> Div {
@@ -808,13 +848,22 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
     if let Some(e) = &r.error {
         page = page.child(notice(Tone::Fail, "Could not finish the request", SharedString::from(e.clone())));
     }
-    if r.snapshot.files.is_empty() {
+    if r.snapshot.files.is_empty() && !r.show_history {
         return page
-            .child(div().flex_1().flex().items_center().justify_center().child(if r.loading {
-                empty_state("", "Reading changes…", "")
-            } else {
-                empty_state("check-circle", "No uncommitted changes", "New edits will appear here automatically.")
-            }))
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .child(if r.loading {
+                        empty_state("", "Reading changes…", "")
+                    } else {
+                        empty_state("check-circle", "No uncommitted changes", "New edits will appear here automatically.").pb(px(8.))
+                    })
+                    .children(history::link(shell, r, cx).filter(|_| !r.loading)),
+            )
             .children(comments::tray(r, cx));
     }
     page.child(
@@ -826,10 +875,14 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
             .border_1()
             .border_color(theme::rule())
             .overflow_hidden()
-            .child(file_list(r, cx))
-            .child(div().flex_1().min_w_0().flex().flex_col().child(feed::pane(shell, r, cx)).children(comments::tray(r, cx))),
+            .child(file_list(shell, r, cx))
+            .child(if r.show_history {
+                history::pane(shell, r, cx)
+            } else {
+                div().flex_1().min_w_0().flex().flex_col().child(feed::pane(shell, r, cx)).children(comments::tray(r, cx))
+            }),
     )
-    .child(actions(shell, r, w, cx))
+    .when(!r.show_history, |d| d.child(actions(shell, r, w, cx)))
     .when(shell.run_menu == Some(selection::MENU), |d| {
         d.children(selection::menu(r, shell.op_running() || shell.pulling.contains(&r.project) || r.loading, cx))
     })

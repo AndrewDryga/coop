@@ -12023,7 +12023,9 @@ impl Shell {
             self.pull_request = None;
             cx.notify();
         } else if self.page == Page::Review && self.checkout.is_some() {
-            self.leave_checkout(cx)
+            if !self.close_discard_history(cx) {
+                self.leave_checkout(cx)
+            }
         } else if self.page == Page::Review && (self.composing.is_some() || self.replying.is_some() || self.note_replying.is_some()) {
             self.cancel_comment(cx)
         } else if self.page == Page::Review && (self.confirm_discard || self.confirm_merge || self.confirm_push.is_some()) {

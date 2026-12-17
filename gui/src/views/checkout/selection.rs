@@ -99,6 +99,7 @@ impl Shell {
             }
         }
         if !shift && !toggle {
+            r.show_history = false;
             r.feed.show_file(i);
         }
         cx.notify();

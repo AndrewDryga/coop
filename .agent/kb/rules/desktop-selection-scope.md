@@ -2,7 +2,7 @@
 name: desktop-selection-scope
 description: keep Git actions and commit drafts within the reviewed selection
 scope: architecture
-sources: [gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, gui/src/views/checkout/feed.rs, gui/src/ui.rs, gui/src/git/checkout.rs, gui/src/git/checkout/hunks.rs, gui/src/git/checkout/undo.rs, gui/src/views/checkout.rs, gui/src/git/tests.rs, internal/cli/desktop_commit.go]
+sources: [gui/src/views/checkout/history.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, gui/src/views/checkout/feed.rs, gui/src/ui.rs, gui/src/git/checkout.rs, gui/src/git/checkout/hunks.rs, gui/src/git/checkout/undo.rs, gui/src/views/checkout.rs, gui/src/git/tests.rs, internal/cli/desktop_commit.go]
 check: none
 updated: 2026-12-16
 ---
@@ -17,6 +17,9 @@ menu. Modifier clicks change highlights only. Stage explicitly and confirm
 file discards in the menu. Leave discard out of the commit composer.
 Show a path only for a single file. Summarize a group by count and
 distinguish new files that will be deleted from files being restored.
+Bind each Restore to its exact discard. Show conflicts before a click and
+check the files and staging again under the Git lock. Keep a compact reverse
+edit for a text hunk once the discard completes.
 Use square edges for hovered, current and selected files in the checkout
 sidebar so adjacent highlights meet without gaps.
 Build an AI draft from the same candidate as Commit and isolate the
@@ -28,6 +31,10 @@ preferences. Changing file focus must preserve selected blocks in other files.
 Jump to the file within the continuous diff.
 
 ## Changelog
+- 2026-12-16 — The owner needed direct recovery of independent discards
+  and flagged repeated full-file backups. Checked header and inline Undo,
+  the clean checkout route, file groups, watcher and staged hunk recovery.
+  Exercised out-of-order restore, stale targets and retained bytes.
 - 2026-12-16 — The owner wanted bulk discard to stay compact even for
   100 files. Checked the file menu, hunk action and Undo handling.
   Only the file menu listed paths. It now counts the entire selection.

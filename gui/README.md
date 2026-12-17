@@ -506,18 +506,28 @@ staging outside Coop clears the selection.
 Click **Discard** beside a hunk to remove just that block immediately.
 Coop keeps the other staged hunks checked when it can verify their edits.
 Click **Undo** where the block collapsed or **Undo discard** in the header.
-Each click undoes one action, newest first.
+The header shortcut restores the latest discard when it is still safe.
 
 To discard entire files, right-click them in the sidebar and confirm.
 The files disappear immediately while Git restores the version in HEAD
 or removes a new file. If Git refuses the discard, Coop shows the files
 again and explains what happened.
-**Undo discard** restores the previous contents and staging, even after a
-restart. It checks the branch, commit and selected paths first and leaves other staging
-alone. Coop saves discarded files and their staged patch outside the checkout for seven
-days. When a discard leaves the checkout clean, **Undo discard…** is also
-available beside the disabled button. Interrupted operations keep their recovery
-files. Wait for any running loop to finish before changing files. Use the back
+
+Open **Discard history** at the bottom of Changed files to restore an earlier
+discard. If the checkout is clean, you can also open it from Review. Choose
+**Restore** beside the file, group or hunk you want. Files discarded together
+come back together, including their Git staging. Other files keep their edits.
+
+If a file or its staging has changed, the row explains why Restore is
+unavailable. For successive hunks in one file, you may need to restore the
+newer hunk first. The folder icon shows the saved data in Finder.
+
+Coop keeps completed discards outside the checkout for seven days, including
+across restarts. Whole-file discards save the original files and their staged
+patch. Ordinary text hunks save the edits needed to reverse the discard.
+Interrupted operations keep their recovery files.
+
+Wait for any running loop to finish before changing files. Use the back
 arrow or **Review** in the header to return to Checks and choose **Merge again**.
 
 The search above the list narrows all four sections. It finds a fork by its name, project or
