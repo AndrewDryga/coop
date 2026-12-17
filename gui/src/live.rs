@@ -5617,7 +5617,7 @@ pub fn commit_show(dir: &str, sha: &str) -> (String, String) {
     let show = ["show", "--format=%b%x00", "--no-color", "--patch", "-M", "--diff-merges=first-parent"];
     let show = [&show[..], &["--no-textconv", "--no-ext-diff", sha]].concat();
     let out = crate::git::reader(dir, &show).and_then(|mut cmd| cmd.stderr(Stdio::null()).output());
-    let failed = out.as_ref().is_ok_and(|o| !o.status.success());
+    let failed = !out.as_ref().is_ok_and(|o| o.status.success());
     let out = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     // A NUL cannot be in a commit message, so it parts the body from the diff.
     let (body, diff) = out.split_once('\0').unwrap_or(("", &out));
@@ -5626,6 +5626,9 @@ pub fn commit_show(dir: &str, sha: &str) -> (String, String) {
     if failed && crate::git::partial_clone(dir) {
         let note = "Some of this commit's files are not on this Mac: the project is a partial clone, and the app downloads nothing.";
         body = if body.is_empty() { note.to_string() } else { format!("{body}\n\n{note}") };
+    }
+    if failed && body.is_empty() {
+        body = "Could not read this commit in the checkout.".into();
     }
     (body, diff.to_string())
 }

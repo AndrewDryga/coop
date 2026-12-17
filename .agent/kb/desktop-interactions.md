@@ -243,6 +243,10 @@ forks under a 60-character name).
 A Shipped row's meta line is wider than the column with a dated age and a long name: the name
 shrinks first (`min_w_0`) and `row_squares` drops the five squares whole past seven count digits.
 Shot hook: `COOP_GUI_TASKS=big-commits` (every commit +25814 −6815; `COOP_GUI_DO=end` scrolls to them).
+Fork Commits uses the branch row and reads the reviewed SHA from the
+parent for ordinary forks and from the fork for isolated ones. Its own
+read-only list leaves comments and Viewed attached to Files changed.
+Sign and Push only copy the operation log into a terminal on failure.
 The commit header's short sha copies the full one on a click (`Shell::copy`, with a toast).
 Fetch and rebase runs `live::pull_rebase` in one job for every project in view
 that follows a remote and runs no loop, listed in `Shell::pulling` until it
@@ -798,6 +802,7 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-17 — Checked fork and branch commit rows, isolated fork reads, and the single and bulk Push consoles.
 - 2026-12-17 — Checked both diff feeds, branch selection, review drafts and linked PR updates with additional local commits.
 - 2026-12-17 — Checked fork PR discovery, reopening after Pull, and confirmation after a lost response.
 - 2026-12-17 — Checked Network header actions, scoped run history and the Discarded changes label.

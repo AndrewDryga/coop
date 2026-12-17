@@ -392,10 +392,9 @@ between that box and that host in the 30 seconds before the connection.
 
 The Review page follows work from a fork to the remote:
 
-1. **Forks.** A fork opens like a pull request, with four tabs.
-   - **Summary**: the project tasks the fork was given, each with where it stands and, until it
-     is finished, its subtasks; the commits; what coop and the agent say; and the files, each with
-     how it changed and the size of the change. A click on a file shows it in the diff.
+1. **Forks.** A fork opens on **Summary**, with its tasks, screenshots,
+   artifacts and notes. Select **Commits** to see the fork’s history. Click a
+   commit to inspect its own diff. Back returns to the list.
    - **Files changed**: the diff. A file's **Open** button opens it at its first changed line.
      Its header stays at the top while you scroll through the file. Use the
      expand icon beside the viewed count to hide or restore the review list.
@@ -409,7 +408,7 @@ The Review page follows work from a fork to the remote:
      hunks and commit directly to the fork. The review refreshes after the commit.
      **Uncommitted changes** in the header opens the parent project’s checkout.
    - **Checks**: what the fork goes through before it lands (below).
-   - **Activity**: what this window did to the fork, and the fork's own loop output.
+   - **Conversation** shows the fork’s discussion. **Loop output** shows its log.
 
    Everything about the fork's commits is what `coop fork review` prints. Git the window runs on
    a fork's folder reads none of the fork's own Git settings, which an agent can write to run
@@ -616,8 +615,8 @@ the fork's background loop. A conversation can keep a box active on its own.
 A task that needs a host session appears in Needs you with its handoff reason. It and
 tasks that depend on it wait in the timeline until that handoff clears.
 
-**Sign** shows progress on the button and opens a terminal only if signing fails.
-**Push** and **Sign and push** show live output in the bottom terminal. If a push fails,
+**Sign**, **Push** and **Sign and push** show progress on the button. If a
+command fails, Coop opens its output in the bottom terminal. For a failed push,
 the affected branch shows the reason when known. **View log** reopens the output without
 retrying the push. Coop logs these commands to `~/.cache/coop-gui/run` so they can finish
 if the window closes.

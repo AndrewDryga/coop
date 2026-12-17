@@ -560,7 +560,6 @@ pub struct ForkReview {
     /// "2 commits · 2 files · +18 −1"
     pub headline: String,
     pub commits: Vec<(String, String)>,
-    pub files: Vec<String>,
     /// A warning's title and the text under it.
     pub warnings: Vec<(String, String)>,
     /// Which commit and round passed review, and whether that round is a rebase: one fact a
@@ -615,7 +614,7 @@ pub fn parse_review(text: &str) -> ForkReview {
                     let (sha, subject) = t.split_once(' ').unwrap_or((t, ""));
                     r.commits.push((sha.to_string(), subject.to_string()));
                 }
-                "files" => r.files.push(line.trim_end().to_string()),
+                "files" => {} // The diff already lists these paths.
                 // A check the agent reported sits one step deeper than the facts.
                 "reviewed" if line.starts_with("    ") => r.reviewed.push(format!("- {t}")),
                 "reviewed" => r.reviewed.push(t.to_string()),
@@ -3244,37 +3243,6 @@ pub fn template_line(text: &str) -> bool {
     text.starts_with('<') && text.ends_with('>')
 }
 
-/// One line of the Files list in `coop fork review`: "M  path  +18 -3".
-#[derive(Clone, Debug, PartialEq)]
-pub struct FileStat {
-    pub status: char,
-    pub path: String,
-    /// Missing for a binary file.
-    pub counts: Option<(u32, u32)>,
-}
-
-pub fn file_stat(line: &str) -> Option<FileStat> {
-    let t = line.trim();
-    let (status, rest) = t.split_once("  ")?;
-    let mut letters = status.chars();
-    let status = letters.next().filter(|c| c.is_ascii_uppercase())?;
-    if letters.next().is_some() {
-        return None;
-    }
-    let rest = rest.trim();
-    // The counts are the last two words when they read "+N -N".
-    let counts = rest.rsplit_once("  ").and_then(|(path, tail)| {
-        let (a, r) = tail.trim().split_once(' ')?;
-        let added = a.strip_prefix('+')?.parse().ok()?;
-        let removed = r.strip_prefix('-').or_else(|| r.strip_prefix('−'))?.parse().ok()?;
-        Some((path.trim().to_string(), (added, removed)))
-    });
-    Some(match counts {
-        Some((path, counts)) => FileStat { status, path, counts: Some(counts) },
-        None => FileStat { status, path: rest.to_string(), counts: None },
-    })
-}
-
 /// How many of five squares stand for added lines and for removed lines. A
 /// side that changed anything keeps at least one square.
 pub fn diff_blocks(added: u32, removed: u32) -> (u32, u32) {
@@ -3733,20 +3701,6 @@ pub fn parse_review_json(text: &str) -> ForkReview {
         n(&v, "deletions")
     );
     r.commits = commits.iter().map(|c| (s(c, "id"), s(c, "subject"))).collect();
-    for (group, title) in [("config", "config & instructions"), ("code", "code"), ("tests", "tests"), ("docs", "docs")] {
-        let in_group: Vec<&Value> = files.iter().filter(|f| s(f, "group") == group).collect();
-        if in_group.is_empty() {
-            continue;
-        }
-        r.files.push(format!("  {title}:"));
-        for f in in_group {
-            let counts = match (f.get("insertions").and_then(Value::as_u64), f.get("deletions").and_then(Value::as_u64)) {
-                (Some(a), Some(d)) => format!("  +{a} -{d}"),
-                _ => String::new(),
-            };
-            r.files.push(format!("    {}  {}{counts}", s(f, "status"), s(f, "path")));
-        }
-    }
     let attention = v.get("attention").cloned().unwrap_or(Value::Null);
     let blocked: Vec<String> = items(&attention, "merge_blocked").iter().filter_map(|b| b.as_str().map(String::from)).collect();
     if !blocked.is_empty() {

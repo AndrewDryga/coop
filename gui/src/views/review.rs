@@ -349,7 +349,7 @@ pub(super) fn diff_row(
     let row = &rows[ix];
     let local = checkout.is_some();
     let staged = checkout.as_ref().is_some_and(|line| line.staged);
-    let can_comment = checkout.as_ref().is_none_or(|line| line.can_comment);
+    let can_comment = cx.is_some() || checkout.as_ref().is_some_and(|line| line.can_comment);
     let line_no = |n: Option<u32>| {
         div()
             .w(px(46.))
@@ -1602,6 +1602,7 @@ fn tabs(shell: &Shell, items: Vec<(Tab, String, Mark)>, cx: &mut Context<Shell>)
             tab_button(("tab", i), on)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.selecting = None;
+                    this.fork_commit = None;
                     this.tab = tab;
                     cx.notify();
                 }))
@@ -1754,94 +1755,6 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
         )
     });
     Some(block("Tasks", Some(format!("{done} of {total} done")), div().flex().flex_col().children(rows)))
-}
-
-/// The files a fork changes, as `coop fork review` lists them: how each one
-/// changed, its folder dimmed before its name, and the size of the change.
-/// A click shows the file in the diff.
-fn files_block(r: &ForkReview, shown: usize, cx: &mut Context<Shell>) -> Div {
-    let rows = r.files.iter().take(shown).enumerate().map(|(i, line)| {
-        let Some(stat) = file_stat(line) else {
-            // A group's title, such as "Tests:".
-            let title = line.trim().trim_end_matches(':');
-            let title: String = title.chars().take(1).flat_map(char::to_uppercase).chain(title.chars().skip(1)).collect();
-            return div()
-                .pt(px(if i > 0 { 8. } else { 0. }))
-                .pb(px(2.))
-                .text_size(px(11.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme::muted())
-                .child(title)
-                .into_any_element();
-        };
-        let (color, word) = match stat.status {
-            'A' => (theme::success(), "Added"),
-            'D' => (theme::danger(), "Deleted"),
-            'R' => (theme::cyan(), "Renamed"),
-            'M' => (theme::warning(), "Modified"),
-            _ => (theme::muted(), "Changed"),
-        };
-        let (folder, name) = match stat.path.rsplit_once('/') {
-            Some((folder, name)) => (format!("{folder}/"), name.to_string()),
-            None => (String::new(), stat.path.clone()),
-        };
-        let path = stat.path.clone();
-        action(("file-stat", i))
-            .h(px(26.))
-            .mx(px(-6.))
-            .px(px(6.))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .rounded(px(6.))
-            .hover(|s| s.bg(theme::white(0.04)))
-            .tooltip(tip(word.to_string()))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let row = this.open_rows().and_then(|rows| rows.iter().position(|r| r.kind == RowKind::File && r.text == path));
-                match row {
-                    Some(row) => show_row(this, row),
-                    None => this.show_committed_files(),
-                }
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .size(px(18.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(5.))
-                    .bg(alpha(color, 0.14))
-                    .font_family(MONO)
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(color)
-                    .child(stat.status.to_string()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .font_family(MONO)
-                    .text_size(px(12.))
-                    .child(div().min_w_0().text_color(theme::muted()).clipped_as(folder, stat.path.clone()))
-                    .child(div().flex_none().text_color(theme::text()).child(name)),
-            )
-            .when_some(stat.counts, |d, (added, removed)| d.child(counts(added, removed)))
-            .into_any_element()
-    });
-    // The count shows even while the commits above hold every row drawn so far.
-    let count = r.files.iter().filter(|line| is_file_line(line)).count();
-    block("Files", Some(count.to_string()), div().flex().flex_col().children(rows))
-}
-
-/// A line `file_stat` reads as a file, without reading the rest of it: one capital, two spaces.
-fn is_file_line(line: &str) -> bool {
-    let t = line.trim().as_bytes();
-    t.first().is_some_and(u8::is_ascii_uppercase) && t.get(1..3) == Some(b"  ")
 }
 
 fn step_mark(state: StepState, phase: f32) -> AnyElement {
@@ -2390,6 +2303,9 @@ fn checks_tab(
         .flex_col()
         .child(div().flex_none().px(px(20.)).pb(px(10.)).text_size(px(12.5)).child(lead))
         .child(steps)
+        .when_some(review.filter(|r| r.reviewed.len() > 1), |d, r| {
+            d.child(div().id("fork-review-checks").max_h(px(90.)).overflow_y_scroll().mx(px(20.)).mt(px(10.)).text_size(px(12.5)).text_color(theme::muted()).child(r.reviewed[1..].join("\n")))
+        })
         .child(output)
 }
 
@@ -2789,6 +2705,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     let source = super::pull_request::source(project, f, review.as_deref());
     let into = source.base.clone();
     let commits = review.as_ref().map(|r| r.commits.len()).unwrap_or(0);
+    let show_project = shell.scope.project.as_ref() != Some(&project.name);
     // The checks passed on the commit the fork is at now: in a run from this window, or in the
     // last run coop recorded. A project with no checks has nothing to pass.
     let head = source.head.clone();
@@ -3032,6 +2949,11 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     // The size of the change, from the diff once it is read.
     let (added, removed) = review.as_ref().map(|r| (r.diff.added, r.diff.removed)).unwrap_or((f.added, f.removed));
     let (tasks_done, tasks_total) = f.progress();
+    let mut first = true;
+    let mut part = |d: Div| {
+        let separator = !std::mem::take(&mut first);
+        d.when(separator, |d| d.child(dot_sep()))
+    };
     let header = div()
         .flex_none()
         .px(px(20.))
@@ -3068,17 +2990,17 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                 .gap(px(10.))
                 .text_size(px(12.5))
                 .text_color(theme::muted())
-                .child(div().flex_none().text_color(theme::body()).child(project.name.clone()))
-                .when(!f.agent.is_empty(), |d| d.child(dot_sep()).child(mono(f.agent.clone()).flex_none().text_color(theme::body())))
-                .when(added + removed > 0, |d| d.child(dot_sep()).child(counts(added, removed)))
+                .when(show_project, |d| part(d).child(div().flex_none().text_color(theme::body()).child(project.name.clone())))
+                .when(!f.agent.is_empty(), |d| part(d).child(mono(f.agent.clone()).flex_none().text_color(theme::body())))
+                .when(added + removed > 0, |d| part(d).child(counts(added, removed)))
                 .when(tasks_total > 0, |d| {
-                    d.child(dot_sep())
+                    part(d)
                         .child(div().flex().flex_none().items_center().gap(px(7.)).child(meter(tasks_done as f32 / tasks_total as f32, theme::success()).w(px(40.))).child(num(format!("{tasks_done} of {tasks_total} {} done", if tasks_total == 1 { "task" } else { "tasks" }))))
                         .when(f.reviewing > 0, |d| d.child(status(format!("{} in review", f.reviewing), theme::cyan())))
                         .when(f.blocked > 0, |d| d.child(status(format!("{} blocked", f.blocked), theme::amber())))
                 })
-                .when_some(f.request_label(), |d, label| d.child(dot_sep()).child(label))
-                .when(!f.updated.is_empty(), |d| d.child(dot_sep()).child(div().flex_none().child(format!("updated {}", f.updated)))),
+                .when_some(f.request_label(), |d, label| part(d).child(label))
+                .when(!f.updated.is_empty(), |d| part(d).child(div().flex_none().child(format!("updated {}", f.updated)))),
         )
         // A change a new review cannot take: coop's own line says what moved and what to do.
         .when(f.state == "changed" && !f.drift_line.is_empty() && !f.reviews_again(), |d| {
@@ -3244,6 +3166,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         shell,
         vec![
             (Tab::Summary, "Summary".into(), Mark::None),
+            (Tab::Commits, if commits == 0 { "Commits".into() } else { format!("Commits  {commits}") }, Mark::None),
             (Tab::Checks, "Checks".into(), check_mark),
             (
                 Tab::Files,
@@ -3274,11 +3197,6 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     // A file of an ordinary fork opens from the fork's folder. An isolated
     // fork's editor gets a private copy from coop, so only the whole fork opens.
     let editor = (!f.isolated).then(live::editor_name);
-    // The summary's commits, then its files, draw a page of rows at a time as it scrolls.
-    let shown = match (shell.tab, &review) {
-        (Tab::Summary, Some(r)) => shell.rows_shown("fork-summary", ROWS_PAGE, r.commits.len() + r.files.len()),
-        _ => 0,
-    };
     let body = match (shell.tab, &review, edits) {
         (Tab::Files, _, Some(local)) => super::checkout::render(shell, local, w, cx),
         (Tab::Activity, _, _) => fork_activity(shell, w, project, f, asked, cx),
@@ -3286,6 +3204,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         (Tab::Checks, r, _) => checks_tab(shell, project, f, r.as_deref(), &into, looping, checkout_in_header, cx),
         (_, None, _) => blank("Reading the fork…", ""),
         (_, Some(r), _) if !r.failed.is_empty() => fork_unread(project, f, &r.failed, cx),
+        (Tab::Commits, Some(r), _) => fork_commits(shell, project, f, r, cx),
         (Tab::Files, Some(r), _) => well().child(review_bar(shell, w, cx)).child(diff_list(
             shell,
             shell.open_rows().unwrap_or_else(|| r.diff.rows.clone()),
@@ -3293,6 +3212,20 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
             editor,
             cx,
         )),
+        (Tab::Summary, Some(r), _) if f.tasks.is_empty() && f.launch_wait.is_empty() && f.error.is_empty()
+            && asked.is_none() && !dirty && r.warnings.is_empty() && r.notes.is_empty()
+            && shell.fork_shots.is_empty() && shell.fork_files.is_empty() => {
+            if r.commits.is_empty() {
+                blank("No commits yet", "")
+            } else {
+                div().flex_1().flex().items_center().justify_center().child(
+                    button("view-commits", "View commits", false).on_click(cx.listener(|this, _, _, cx| {
+                        this.tab = Tab::Commits;
+                        cx.notify();
+                    }))
+                )
+            }
+        }
         (Tab::Summary, Some(r), _) => div().flex_1().min_h_0().flex().flex_col().child(
             div()
                 .id("fork-summary")
@@ -3373,30 +3306,6 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                         super::tasks::artifacts(shell, &shell.fork_files, cx).pt(px(0.)),
                     ))
                 })
-                .when(!r.commits.is_empty(), |d| {
-                    d.child(block(
-                        "Commits",
-                        Some(r.commits.len().to_string()),
-                        div().flex().flex_col().gap(px(8.)).children(r.commits.iter().take(shown).map(|(sha, subject)| {
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(12.))
-                                .child(short_id(&sha, 8).flex_none().text_color(theme::muted()))
-                                .child(div().min_w_0().text_color(theme::text()).clipped(subject.clone()))
-                        })),
-                    ))
-                })
-                .when(!r.reviewed.is_empty(), |d| {
-                    d.child(block(
-                        "Reviewed commit",
-                        None,
-                        div().flex().flex_col().gap(px(5.)).children(r.reviewed.iter().map(|line| match line.strip_prefix("- ") {
-                            Some(check) => mono(check.to_string()).pl(px(13.)).text_color(theme::muted()),
-                            None => div().text_color(theme::body()).child(line.clone()),
-                        })),
-                    ))
-                })
                 .when(!r.notes.is_empty(), |d| {
                     d.child(block(
                         "What coop and the agent say",
@@ -3413,7 +3322,6 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                         })),
                     ))
                 })
-                .when(!r.files.is_empty(), |d| d.child(files_block(r, shown.saturating_sub(r.commits.len()), cx)))
                 .scrolled(&shell.scroll("fork-summary")),
         ),
     };
@@ -3469,6 +3377,183 @@ fn worktree_line(w: &Worktree, b: &Branch) -> String {
 fn push_error(shell: &Shell, project: &str, branch: &Branch) -> Option<&'static str> {
     let op = shell.op.as_ref().filter(|op| op.kind == OpKind::Push)?;
     op.state.lock().ok()?.push_failure.as_ref()?.for_branch(project, branch)
+}
+
+// A single commit is a read-only snapshot. Leave the fork's review, line
+// comments and Viewed marks attached to its full diff.
+pub struct ForkCommit {
+    sha: String,
+    loaded: Option<(String, Diff)>,
+    state: gpui::ListState,
+    headers: Arc<Vec<usize>>,
+}
+
+impl Shell {
+    fn inspect_commit(&mut self, dir: String, sha: String, cx: &mut Context<Self>) {
+        self.fork_commit = Some(ForkCommit {
+            sha: sha.clone(),
+            loaded: None,
+            state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(480.)),
+            headers: Default::default(),
+        });
+        let want = self.landing.clone();
+        let demo = self.mode == Mode::Demo;
+        cx.spawn(async move |this, cx| {
+            let id = sha.clone();
+            let (body, diff) = cx
+                .background_executor()
+                .spawn(async move {
+                    let (body, text) = if demo {
+                        (String::new(), demo::diff_for(&dir, &id))
+                    } else if id.len() == 40 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        live::commit_show(&dir, &id)
+                    } else {
+                        ("Could not identify this commit.".into(), String::new())
+                    };
+                    (body, parse_review_diff(&text))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.landing == want
+                    && let Some(c) = this.fork_commit.as_mut().filter(|c| c.sha == sha)
+                {
+                    c.headers = Arc::new(diff.spans.iter().map(|file| file.row).collect());
+                    reset_diff(&c.state, diff.rows.len(), c.headers.len());
+                    c.loaded = Some((body, diff));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+}
+
+fn fork_commits(shell: &Shell, project: &Project, fork: &Fork, r: &ForkReview, cx: &mut Context<Shell>) -> Div {
+    let selected = shell.fork_commit.as_ref().and_then(|c| r.commits.iter().find(|(id, _)| id == &c.sha).map(|(_, title)| (c, title)));
+    let Some((c, title)) = selected else {
+        if r.commits.is_empty() {
+            return blank("No commits yet", "");
+        }
+        let shown = shell.rows_shown("fork-commits", ROWS_PAGE, r.commits.len());
+        return commit_list(
+            shell,
+            "fork-commits",
+            r.commits.iter().take(shown).enumerate().map(|(i, (sha, title))| {
+                let dir = if fork.isolated { fork.path.clone() } else { project.path.clone() };
+                let id = sha.clone();
+                commit_row(i, sha, title, None)
+                    .on_click(cx.listener(move |this, _, _, cx| this.inspect_commit(dir.clone(), id.clone(), cx)))
+            }),
+        );
+    };
+    let head = div()
+        .flex_none()
+        .px(px(12.))
+        .h(px(44.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(
+            action("fork-commit-back")
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .text_color(theme::muted())
+                .hover(|s| s.text_color(theme::text()))
+                .child(icon("left", 14., theme::muted()))
+                .child("Commits")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.fork_commit = None;
+                    cx.notify();
+                })),
+        )
+        .child(short_id(&c.sha, 8).text_color(theme::muted()))
+        .child(div().min_w_0().flex_1().clipped(title.clone()))
+        .child(wrap_button(shell, cx));
+    let pane = well().child(head);
+    let Some((body, diff)) = &c.loaded else { return pane.child(blank("Reading commit…", "")) };
+    let pane = pane.when(!body.is_empty(), |d| {
+        d.child(
+            div()
+                .px(px(14.))
+                .pb(px(12.))
+                .text_color(theme::body())
+                .max_h(px(110.))
+                .id("fork-commit-body")
+                .overflow_y_scroll()
+                .child(body.clone()),
+        )
+    });
+    if diff.rows.is_empty() {
+        return pane.child(blank("No text changed", ""));
+    }
+    let rows = diff.rows.clone();
+    let spans = diff.spans.clone();
+    let positions = FilePositions::default();
+    let headers = pinned_files(
+        positions.clone(),
+        c.state.clone(),
+        c.headers.clone(),
+        move |_, i, _| file_heading(("commit-file", i), false).child(mono(spans[i].path.clone())).into_any_element(),
+        cx,
+    );
+    let wrap = shell.wrap_diff;
+    pane.child(
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .child(
+                list(c.state.clone(), move |i, _, _| {
+                    if rows[i].kind == RowKind::File {
+                        positions.placeholder(i)
+                    } else {
+                        diff_row(i, &rows, false, false, wrap, None, None)
+                    }
+                })
+                .size_full(),
+            )
+            .child(headers)
+            .child(shell.scroll("fork-commit-diff").list_bar(&c.state, || {})),
+    )
+}
+
+fn commit_list(shell: &Shell, key: &'static str, rows: impl Iterator<Item = Stateful<Div>>) -> Div {
+    div().flex_1().min_h_0().flex().flex_col().child(
+        div()
+            .id(key)
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(20.))
+            .pb(px(24.))
+            .child(panel().flex().flex_col().children(rows))
+            .scrolled(&shell.scroll(key)),
+    )
+}
+
+fn commit_row(i: usize, sha: &str, subject: &str, metadata: Option<&Ahead>) -> Stateful<Div> {
+    action(("ahead", i))
+        .flex_none()
+        .h(px(44.))
+        .px(px(14.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
+        .hover(|s| s.bg(theme::white(0.03)))
+        .when_some(metadata, |d, c| {
+            d.child(div().w(px(78.)).flex_none().child(if c.signed {
+                status("Signed", theme::success())
+            } else {
+                status("Unsigned", theme::warning())
+            }))
+        })
+        .child(short_id(sha, 8).flex_none().text_color(theme::muted()))
+        .child(div().flex_1().min_w_0().text_color(theme::text()).clipped(subject.to_owned()))
+        .when_some(metadata, |d, c| d.child(num(fmt_ago(c.at)).flex_none().text_size(px(12.)).text_color(theme::muted())))
 }
 
 fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &mut Context<Shell>) -> Div {
@@ -3728,39 +3813,11 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
         };
         div().flex_1().min_h_0().flex().items_center().child(empty_state(icon, title, hint))
     } else {
-        div().flex_1().min_h_0().flex().flex_col().child(
-            div()
-                .id("branch-commits")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .px(px(20.))
-                .pb(px(24.))
-                .child(panel().flex().flex_col().children(listed.iter().enumerate().map(|(i, c)| {
-                    let (project, sha) = (project.name.clone(), c.sha.clone());
-                    action(("ahead", i))
-                        .flex_none()
-                        .h(px(44.))
-                        .px(px(14.))
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
-                        .hover(|s| s.bg(theme::white(0.03)))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx)))
-                        .when(!plain, |d| {
-                            d.child(div().w(px(78.)).flex_none().child(if c.signed {
-                                status("Signed", theme::success())
-                            } else {
-                                status("Unsigned", theme::warning())
-                            }))
-                        })
-                        .child(short_id(&c.sha, 8).flex_none().text_color(theme::muted()))
-                        .child(div().flex_1().min_w_0().text_color(theme::text()).clipped(c.subject.clone()))
-                        .when(!plain, |d| d.child(num(fmt_ago(c.at)).flex_none().text_size(px(12.)).text_color(theme::muted())))
-                })))
-                .scrolled(&shell.scroll("branch-commits")),
-        )
+        commit_list(shell, "branch-commits", listed.iter().enumerate().map(|(i, c)| {
+            let (project, sha) = (project.name.clone(), c.sha.clone());
+            commit_row(i, &c.sha, &c.subject, (!plain).then_some(c))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx)))
+        }))
     };
     div().flex_1().min_w_0().h_full().flex().flex_col().child(header).when(!listed.is_empty(), |d| d.child(bar)).child(body)
 }
@@ -5130,13 +5187,5 @@ mod layout_tests {
         assert_eq!(header_row(&again, "src/file0.rs"), None, "a file no longer in the diff goes nowhere");
     }
 
-    #[test]
-    fn the_files_count_reads_the_lines_as_the_rows_do() {
-        let lines =
-            ["  M  src/a.rs  +3 -1", "Tests:", "A  b.rs", "  R  old.rs -> new.rs", "MM  x", "M", "M  ", "m  y", "  D  gone.rs  +0 −4"];
-        for line in lines {
-            assert_eq!(is_file_line(line), file_stat(line).is_some(), "{line:?}");
-        }
-        assert_eq!(lines.iter().filter(|l| is_file_line(l)).count(), 4);
-    }
+
 }

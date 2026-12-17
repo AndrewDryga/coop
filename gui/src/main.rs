@@ -749,6 +749,7 @@ fn main() {
                     }
                     shell.tab = match tab.as_deref() {
                         Some("files") => ui::Tab::Files,
+                        Some("commits") => ui::Tab::Commits,
                         Some("checks") => ui::Tab::Checks,
                         Some("activity") => ui::Tab::Activity,
                         Some("output") => ui::Tab::Output,
@@ -3215,6 +3216,18 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             && review.2.1 > 5,
     );
 
+    click(cx, 783., 166.);
+    click(cx, 880., 219.);
+    cx.background_executor().timer(Duration::from_millis(180)).await;
+    let selected = window.update(cx, |s, _, cx| {
+        let selected = s.tab == ui::Tab::Commits && s.fork_commit.is_some();
+        if selected {
+            s.go_back(cx);
+        }
+        selected && s.landing == review.1 && s.fork_commit.is_none() && s.tab == ui::Tab::Commits
+    }).unwrap_or(false);
+    check("a fork commit opens inside the fork and Back restores its list", selected);
+
     let _ = window.update(cx, |s, _, cx| {
         s.tab = ui::Tab::Files;
         cx.notify();
@@ -3431,17 +3444,27 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     cx.background_executor().timer(Duration::from_millis(300)).await;
     send(cx, Vec::new());
     snap(cx, "pushed");
-    let shown = window
-        .update(cx, |shell, _, _| {
-            shell.console.as_ref().is_some_and(|c| {
-                let text = c.text.lock().unwrap_or_else(|e| e.into_inner());
-                c.label == "Push · ledger" && text.exit == Some(0) && text.lines.iter().any(|l| l.contains("Pushing"))
-            })
+    let quiet_push = |cx: &mut gpui::AsyncApp| {
+        window.update(cx, |shell, _, _| shell.consoles.iter().all(|c| !c.label.starts_with("Push ·"))).unwrap_or(false)
+    };
+    check("successful pushes leave the terminal closed", quiet_push(cx));
+    let failed_log = window.update(cx, |shell, _, cx| {
+        let Some(op) = shell.op.clone() else { return false };
+        op.say("Remote rejected the push");
+        op.end(1);
+        shell.op_console(&op, cx);
+        shell.op_console(&op, cx);
+        shell.consoles.iter().filter(|c| c.label == "Push · ledger").count() == 1 && shell.console.as_ref().is_some_and(|c| {
+            let text = c.text.lock().unwrap_or_else(|e| e.into_inner());
+            c.label == "Push · ledger" && text.exit == Some(1) && text.lines.iter().any(|l| l.contains("Remote rejected"))
         })
-        .unwrap_or(false);
-    check("a push prints in its own terminal tab, which ends when the push does", shown);
+    }).unwrap_or(false);
+    check("a failed push opens its final output once", failed_log);
+    let _ = window.update(cx, |shell, _, cx| shell.close_consoles(cx));
     let _ = window.update(cx, |shell, _, cx| shell.ask_push(vec!["atlas-api".to_string(), "dispatch".to_string()], true, cx));
+    let quiet_start = quiet_push(cx);
     let pushed_all = wait_op(cx).await == Some(0);
+    check("Push all stays quiet while running and on success", quiet_start && quiet_push(cx));
     check("Push all pushes every branch that is left", pushed_all && ahead(cx, "atlas-api").0 == 0 && ahead(cx, "dispatch").0 == 0);
     let _ = window.update(cx, |shell, _, cx| shell.close_consoles(cx));
     send(cx, Vec::new());
@@ -4716,12 +4739,6 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             && read.checks[1].ms == Some(41000)
             && read.checks[1].output == vec!["--- FAIL: TestX".to_string()]
             && read.checks[1].truncated,
-    );
-    check(
-        "a line of the Files list splits into its status, path and counts",
-        model::file_stat("    M  internal/api/errors.go  +4 -1")
-            == Some(model::FileStat { status: 'M', path: "internal/api/errors.go".into(), counts: Some((4, 1)) })
-            && model::file_stat("  Tests:").is_none(),
     );
     check(
         "a change's five squares keep one for the smaller side",

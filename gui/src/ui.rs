@@ -147,6 +147,7 @@ fn fork_sig(f: &Fork) -> ForkVersion {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Summary,
+    Commits,
     Files,
     Checks,
     Activity,
@@ -793,6 +794,7 @@ pub struct Shell {
     pub checkout_watch: Option<views::checkout::Watch>,
     pub checkout_writing: bool,
     pub review: Option<Arc<ForkReview>>,
+    pub fork_commit: Option<views::review::ForkCommit>,
     /// The screenshots the open fork's tasks hold, read from the fork's own task folders.
     pub fork_shots: Vec<String>,
     /// The screenshots the person opened in the viewer, by `shot_key`, as seen.txt keeps them.
@@ -1606,6 +1608,7 @@ impl Shell {
             checkout_writing: false,
             landing: None,
             review: None,
+            fork_commit: None,
             fork_shots: Vec::new(),
             seen: if mode == Mode::Live { read_seen(&seen_file()) } else { HashSet::new() },
             save_seen: mode == Mode::Live,
@@ -1830,6 +1833,10 @@ impl Shell {
         self.last_place = Some(now);
     }
 
+    fn viewing_fork_commit(&self) -> bool {
+        self.page == Page::Review && self.tab == Tab::Commits && self.fork_commit.is_some()
+    }
+
     pub fn go_back(&mut self, cx: &mut Context<Self>) {
         if self.page == Page::Review && self.pull_request.is_some() && self.lightbox.is_none() {
             self.pull_request = None;
@@ -1841,6 +1848,11 @@ impl Shell {
             return;
         }
         if self.lightbox.is_some() {
+            return;
+        }
+        if self.viewing_fork_commit() {
+            self.fork_commit = None;
+            cx.notify();
             return;
         }
         if let Some(place) = self.back.pop() {
@@ -3281,7 +3293,7 @@ impl Shell {
         self.show_console(tab, cx);
     }
 
-    /// Push streams live. Sign keeps its log on the operation until a failure.
+    /// Routine branch actions keep their log on the operation until a failure.
     /// Retrying clears the previous failure without opening a replacement.
     pub fn op_console(&mut self, op: &Arc<Op>, cx: &mut Context<Self>) {
         let what = if op.kind == OpKind::Sign { "Sign" } else { "Push" };
@@ -3289,18 +3301,27 @@ impl Shell {
             0 | 1 => format!("{what} · {}", op.project),
             n => format!("{what} · {n} branches"),
         };
+        let state = op.state.lock().unwrap_or_else(|e| e.into_inner());
+        let failed = state.exit.is_some_and(|code| code != 0);
         if let Some(old) = self.consoles.iter().find(|c| c.pid == 0 && c.label == label).cloned() {
-            if op.kind == OpKind::Push && op.state.lock().is_ok_and(|s| s.exit.is_some()) {
+            if failed {
                 return self.show_console(old, cx);
             }
             self.remove_console(&old);
         }
-        if op.kind == OpKind::Sign && op.state.lock().unwrap_or_else(|e| e.into_inner()).exit.is_none_or(|code| code == 0) {
+        if !failed {
             return;
         }
+        let title = if op.kind == OpKind::Sign {
+            "coop sign"
+        } else if state.lines.iter().any(|l| l.trim_start().starts_with("Signing")) {
+            "coop sign, then git push"
+        } else {
+            "git push"
+        };
         let console = Arc::new(Console {
             label,
-            title: if op.kind == OpKind::Sign { "coop sign".into() } else { "coop sign, then git push".into() },
+            title: title.into(),
             text: Default::default(),
             follows: true,
             asks_nothing: Default::default(),
@@ -3310,32 +3331,16 @@ impl Shell {
             dir: self.project_path(&op.project).unwrap_or_default(),
             stops: None,
         });
-        let (text, op) = (console.text.clone(), op.clone());
-        std::thread::spawn(move || {
-            let mut shown = 0;
-            loop {
-                // Counted by the lines said: the run lets older ones go.
-                let (fresh, exit) = {
-                    let state = op.state.lock().unwrap_or_else(|e| e.into_inner());
-                    let new = (state.said - shown).min(state.lines.len());
-                    shown = state.said;
-                    (state.lines[state.lines.len() - new..].to_vec(), state.exit)
-                };
-                let mut text = text.lock().unwrap_or_else(|e| e.into_inner());
-                for line in &fresh {
-                    text.feed(line);
-                    text.feed("\n");
-                }
-                // Lines and the exit are read together, so nothing printed last is left out.
-                if let Some(code) = exit {
-                    text.exit = Some(code);
-                    text.revision = text.revision.wrapping_add(1);
-                    return;
-                }
-                drop(text);
-                std::thread::sleep(Duration::from_millis(80));
+        {
+            let mut text = console.text.lock().unwrap_or_else(|e| e.into_inner());
+            for line in &state.lines {
+                text.feed(line);
+                text.feed("\n");
             }
-        });
+            text.exit = state.exit;
+            text.revision = text.revision.wrapping_add(1);
+        }
+        drop(state);
         self.consoles.push(console.clone());
         self.show_console(console, cx);
     }
@@ -8160,8 +8165,9 @@ impl Shell {
         if self.landing.as_ref() != Some(&want) {
             self.stash_drafts(cx);
             self.folded.clear();
+            self.fork_commit = None;
             // What is open lists its own files and commits from one page.
-            self.shown.get_mut().retain(|k, _| k != "fork-summary" && k != "branch-commits");
+            self.shown.get_mut().retain(|k, _| k != "fork-commits" && k != "branch-commits");
             self.review_ask.update(cx, |i, cx| i.set_text("", cx));
             let text = self.drafts.get(&want.note_key()).map(|d| d.0.as_str()).unwrap_or_default();
             self.review_note.update(cx, |input, cx| input.set_text(text, cx));
@@ -9917,6 +9923,7 @@ impl Shell {
                 self.say(if op.projects.len() == 1 { format!("{did}.") } else { format!("{did} {} branches.", op.projects.len()) }, cx)
             }
             (OpKind::Push, _) => {
+                self.op_console(&op, cx);
                 let Some(failure) = op.state.lock().ok().and_then(|s| s.push_failure.clone()) else {
                     return self.warn("Push failed", cx);
                 };
@@ -12075,6 +12082,9 @@ impl Shell {
         } else if self.page == Page::Review && self.pull_request.is_some() {
             self.pull_request = None;
             cx.notify();
+        } else if self.viewing_fork_commit() {
+            self.fork_commit = None;
+            cx.notify();
         } else if self.page == Page::Review && self.standalone_checkout().is_some() {
             if !self.close_discard_history(cx) {
                 self.leave_checkout(cx)
@@ -13043,7 +13053,7 @@ impl Shell {
                             "nav-back",
                             "left",
                             "Back  ⌘[",
-                            self.standalone_checkout().is_some() || self.pull_request.is_some() || !self.back.is_empty(),
+                            self.standalone_checkout().is_some() || self.pull_request.is_some() || self.viewing_fork_commit() || !self.back.is_empty(),
                         )
                         .size(px(26.))
                         .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),

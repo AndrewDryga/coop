@@ -58,8 +58,10 @@ conversations and Super Agent. Match the log to the conversation even when forks
 share a launch directory. Count only actual queue time as waiting for a startup slot.
 Keep preparatory work off the path of the first message.
 
-Keep standalone signing in the branch controls. Show progress on the button
-and open the terminal only when signing fails.
+Show the project in fork metadata only when it adds context. Keep file
+lists in Files changed and commit lists in Commits. Use the same clickable
+commit rows on branches and forks. Keep Sign and Push progress on their
+buttons and open the terminal only on failure.
 
 After publishing a pull request, return to the fork with a brief confirmation.
 Make the PR link primary until there are changes to pull. Keep local merge
@@ -68,6 +70,7 @@ Show both sides of each screenshot comparison at full width with the
 same highlights as the image viewer. Keep original images available.
 
 ## Changelog
+- 2026-12-17 — Checked Summary, Checks, Files changed and both commit lists. Push, Sign and push and Sign now share failure-only output.
 - 2026-12-17 — Checked branch, fork and commit headings, Auto review and both feedback menus. Shared the split button and final comment form.
 - 2026-12-17 — The owner flagged duplicate Network controls and the CLI handoff. Checked the map, header, Needs you, worktrees, Connections and run details.
 - 2026-12-17 — The fork header renamed Uncommitted changes to Project
