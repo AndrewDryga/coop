@@ -21,6 +21,9 @@ When a command fails on a row that already shows its status, replace that status
 short reason and link to the log. Show the error only on the item that failed. Skip the
 extra banner and toast while the error is in view.
 
+For a Git warning, name the checkout or fork that needs attention and say what to do
+there. Link to another tab only when it helps resolve the problem.
+
 **Why:** the owner, 2026-12-12, on a yellow line added to the Network page ("Some network details
 are unavailable. Allowed and blocked counts include only recorded events."): "wtf is this?", then
 "make sure we don't break design with shitty warnings like that. If we need to show an error it
@@ -37,6 +40,9 @@ needs an install action. A stopped service needs a start action. Check the
 selection before saving it and explain when a restart takes effect.
 
 ## Changelog
+- 2026-12-16 — Checked the uncommitted fork warning in Summary, Checks and the demo.
+  Replaced the explanation about counts with how to include edits in the merge. Removed
+  the link that took people to another copy of the warning.
 - 2026-12-16 — Review showed a green push status, a banner and a toast for one failure.
   Checked single and bulk pushes, the terminal retry menu, signing and merge feedback.
   Push failures now use the branch status and link to the retained output.

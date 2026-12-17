@@ -321,7 +321,7 @@ pub struct Fork {
     pub removed: u32,
     pub updated: String,
     pub updated_at: Option<SystemTime>,
-    /// The fork has work that is not committed, which a merge leaves behind.
+    /// The fork has edits outside the commits being reviewed.
     pub uncommitted: bool,
     pub error: String,
     pub isolated: bool,
@@ -552,6 +552,8 @@ impl Branch {
 /// What `coop fork review` prints for one fork: the summary, then the diff.
 #[derive(Default)]
 pub struct ForkReview {
+    /// Git status in the fork, separate from warnings about the committed diff.
+    pub uncommitted: bool,
     /// coop's own reason when it could not read the fork. Nothing else is set then.
     pub failed: String,
     pub into: String,
@@ -3722,9 +3724,7 @@ pub fn parse_review_json(text: &str) -> ForkReview {
     if !review.is_empty() {
         r.warnings.push(("This change needs your review before merging".into(), review.join(" ")));
     }
-    if v.get("uncommitted").and_then(Value::as_bool).unwrap_or(false) {
-        r.warnings.push(("Uncommitted fork changes".into(), "This review does not count them, and a merge leaves them behind.".into()));
-    }
+    r.uncommitted = v.get("uncommitted").and_then(Value::as_bool).unwrap_or(false);
     // The same sentences `coop fork review` prints under "Reviewed commit".
     let short = |sha: String| sha.chars().take(7).collect::<String>();
     let reviewed = v.get("reviewed").filter(|r| r.is_object()).cloned().unwrap_or(Value::Null);
@@ -4890,6 +4890,15 @@ mod op_tests {
 
 #[cfg(test)]
 mod preset_tests {
+    #[test]
+    fn uncommitted_fork_edits_are_separate_from_review_flags() {
+        let r = super::parse_review_json(r#"{"uncommitted":true,"attention":{"merge_blocked":["Check the workflow"]}}"#);
+        assert!(r.uncommitted);
+        assert_eq!(r.warnings.len(), 1);
+        assert_eq!(r.warnings[0].1, "Check the workflow");
+        assert!(!super::parse_review_json(r#"{"uncommitted":false}"#).uncommitted);
+    }
+
     /// A rebased round is told apart from the notes written before it, from JSON and from text.
     #[test]
     fn a_review_says_which_round_passed_and_marks_earlier_notes() {

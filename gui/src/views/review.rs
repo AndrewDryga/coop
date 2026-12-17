@@ -1926,6 +1926,8 @@ fn fork_unread(project: &Project, f: &Fork, why: &str, cx: &mut Context<Shell>) 
     )
 }
 
+const FORK_EDITS: &str = "Commit the edits you want to include in this review and merge.";
+
 fn checks_tab(
     shell: &Shell,
     project: &Project,
@@ -2041,20 +2043,17 @@ fn checks_tab(
         StepState::Failed if read.conflict => format!("The fork conflicts with {into}."),
         _ => "coop stopped here. Its output says why.".to_string(),
     };
-    let flagged: Vec<&(String, String)> = review
-        .map(|r| r.warnings.iter().filter(|w| !w.0.contains("Uncommitted") && !w.0.contains("No project checks")).collect())
-        .unwrap_or_default();
+    let flagged: Vec<&(String, String)> =
+        review.map(|r| r.warnings.iter().filter(|w| !w.0.contains("No project checks")).collect()).unwrap_or_default();
     let (flag_state, flag_says) = match (review, flagged.len()) {
         (None, _) => (StepState::NotRun, "Reading the fork…".to_string()),
         (_, 0) => (StepState::Passed, "coop flagged nothing in this change.".to_string()),
         (_, 1) => (StepState::Attention, flagged[0].0.clone()),
         (_, n) => (StepState::Attention, format!("{n} notes: {}", flagged[0].0)),
     };
-    let (left_state, left_says) = if f.uncommitted {
-        (StepState::Attention, "The fork has work that is not committed. A merge leaves it behind.")
-    } else {
-        (StepState::Passed, "Everything in the fork is committed.")
-    };
+    let uncommitted = f.uncommitted || review.is_some_and(|r| r.uncommitted);
+    let (left_state, left_says) =
+        if uncommitted { (StepState::Attention, FORK_EDITS) } else { (StepState::Passed, "Everything in the fork is committed.") };
 
     // The step whose output shows: the one clicked, else the first failed check, else the last
     // check that has printed.
@@ -2209,8 +2208,8 @@ fn checks_tab(
     }
     let steps =
         steps.child(row("flags".into(), flag_state, "Changes that need your review".into(), None, flag_says, String::new(), false)).child(
-            row("left".into(), left_state, "Uncommitted work".into(), None, left_says.to_string(), String::new(), false)
-                .when(f.uncommitted, |d| d.child(look_buttons("left", project, f, cx))),
+            row("left".into(), left_state, "Uncommitted changes".into(), None, left_says.to_string(), String::new(), false)
+                .when(uncommitted, |d| d.child(look_buttons("left", project, f, cx))),
         );
 
     // One sentence above the steps: when they last ran, and on what.
@@ -2956,7 +2955,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         None if checks_changed(f, &head, None) => Mark::Dot(theme::warning()),
         None if f.last_checks.as_ref().is_some_and(|l| !l.passed) => Mark::Dot(theme::danger()),
         // A check that reads the fork asks for a look even when the run passed or never ran.
-        _ if f.uncommitted || review.as_ref().is_some_and(|r| !r.warnings.is_empty()) => Mark::Dot(theme::warning()),
+        _ if f.uncommitted || review.as_ref().is_some_and(|r| r.uncommitted || !r.warnings.is_empty()) => Mark::Dot(theme::warning()),
         Some(r) if r.read.gate == StepState::Passed => Mark::Dot(theme::success()),
         None if f.last_checks.as_ref().is_some_and(|l| l.passed) => Mark::Dot(theme::success()),
         _ => Mark::None,
@@ -3053,6 +3052,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                             format!("{} {noun} went to this fork's agent. The fork has no new commit since.", a.count),
                         )
                     })
+                })
+                .when(f.uncommitted || r.uncommitted, |d| {
+                    d.child(callout(theme::warning(), "This fork has uncommitted changes".into(), FORK_EDITS.into()))
                 })
                 .children(r.warnings.iter().enumerate().map(|(i, (title, text))| {
                     // Each warning leads to the Checks tab, which lists it with its state and what

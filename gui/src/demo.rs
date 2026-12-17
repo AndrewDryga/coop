@@ -2104,9 +2104,6 @@ pub fn review_text(w: &World, project: &str, name: &str) -> String {
         out.push_str(&format!("    M  {}  +{} -{}\n", row.text, row.counts.0, row.counts.1));
     }
     out.push_str("\nProject checks will run when you merge.\n");
-    if f.uncommitted {
-        out.push_str("\n⚠ Uncommitted fork changes\n\n      Uncommitted changes are omitted from this review's counts and committed diff. Open the fork, commit intended work, then review again.\n");
-    }
     out.push_str("  Reported cost: $4.12 · 2.1M in / 38k out\n");
     out.push_str(&diff_text);
     out
