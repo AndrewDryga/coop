@@ -545,7 +545,7 @@ func TestInitCommitRefusesAnOversizedSetupFile(t *testing.T) {
 }
 
 func TestInitApplyCommitChanges(t *testing.T) {
-	for _, state := range []string{"clean", "unborn", "dirty", "stale", "busy"} {
+	for _, state := range []string{"clean", "unborn", "dirty", "stale", "busy", "changed"} {
 		t.Run(state, func(t *testing.T) {
 			t.Setenv("XDG_STATE_HOME", t.TempDir())
 			hermeticGit(t)
@@ -569,14 +569,31 @@ func TestInitApplyCommitChanges(t *testing.T) {
 			if state == "stale" {
 				writeSetupFile(t, repo, "AGENTS.md", "changed after preview\n")
 			}
-			if state == "busy" {
+			startMerge := func() {
 				writeSetupFile(t, repo, ".git/MERGE_HEAD", projectGit(t, repo, "rev-parse", "HEAD")+"\n")
+			}
+			switch state {
+			case "busy":
+				startMerge()
+			case "changed":
+				beforeSetupStore = startMerge
+				t.Cleanup(func() { beforeSetupStore = nil })
 			}
 			var result map[string]any
 			code := runInitJSON(t, a, []string{"--apply", plan.Digest, "--commit-changes", "--add-instructions", "--json"}, &result)
-			if state == "stale" || state == "busy" {
-				if projectGit(t, repo, "log", "-1", "--format=%s") != "Start" || (state == "stale" && (result["stale"] != true || code == 0)) || (state == "busy" && (result["applied"] != true || result["commit_error"] == nil)) {
+			if state == "stale" {
+				if projectGit(t, repo, "log", "-1", "--format=%s") != "Start" || result["stale"] != true || code == 0 {
 					t.Fatalf("unexpected result %v", result)
+				}
+				return
+			}
+			if state == "busy" || state == "changed" {
+				want := "Finish any Git operation and commit from the project root."
+				if state == "changed" {
+					want = "The Git checkout changed during setup. Review the files before committing."
+				}
+				if code != 0 || result["applied"] != true || result["committed"] != nil || result["commit_error"] != want || projectGit(t, repo, "log", "-1", "--format=%s") != "Start" {
+					t.Fatalf("unexpected setup commit refusal %v", result)
 				}
 				return
 			}
