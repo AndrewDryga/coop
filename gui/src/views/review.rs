@@ -2717,6 +2717,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         }
     };
     let linked = shell.linked_pr(&source);
+    let pr_action = shell.pr_action(&source);
     let incoming = linked.filter(|pr| pr.count > 0 || pr.diverged);
     let pulling = shell.pulling_pr.as_ref() == Some(&source);
     if let Some(form) = shell.pull_request.as_ref().filter(|form| form.matches(&source)) {
@@ -2830,8 +2831,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         })
         .when(broken && linked.is_none() && shell.mode == Mode::Live && held("publish").is_none(), |d| {
             let source = source.clone();
-            d.child(button("fork-pr", "Create pull request…", false)
-                .on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx))))
+            d.child(button("fork-pr", pr_action, false).on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx))))
         })
         .when(!broken && incoming.is_none() && !pulling, |d| {
             if let Some(why) = held("merge") {
@@ -2869,8 +2869,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                     })
                     .when(shell.mode == Mode::Live && linked.is_none(), |d| {
                         d.child(
-                            menu_row("fork-pr", None, "Create pull request…".into(), None, false)
-                                .tooltip(tip("Preview the tasks and screenshots before sharing the fork on GitHub."))
+                            menu_row("fork-pr", None, pr_action.into(), None, false)
                                 .on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx))),
                         )
                     })

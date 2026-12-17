@@ -1,6 +1,6 @@
 //! Remember the exact PR created by this host. A fork's origin normally
 //! points at the parent checkout, so it must never be used for this pull.
-use super::{Draft, Source, local, publish, repository};
+use super::{Draft, PrState, Source, local, publish, repository};
 use crate::git::{checkout, op_view, output_within, root};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,7 @@ struct Link {
 pub struct Incoming {
     link: Link,
     remote: String,
+    pub state: PrState,
     pub count: u64,
     pub diverged: bool,
 }
@@ -57,6 +58,17 @@ impl Link {
         Ok(())
     }
 
+    // Pull advances the synced commit but keeps the branch's original suffix.
+    fn matches(&self, source: &Source) -> bool {
+        self.synced == source.head
+            && self.base == source.base
+            && self.branch != source.base
+            && self
+                .branch
+                .strip_prefix(&source.branch_prefix())
+                .is_some_and(|id| id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+    }
+
     fn check(&self, source: &Source, gh: &Path) -> Result<Option<Incoming>> {
         let view = op_view(&source.dir)?;
         ensure!(repository(&view)? == self.repo && self.base == source.base, "The project or base branch changed.");
@@ -68,7 +80,7 @@ impl Link {
             Ok(serde_json::from_slice(&out.stdout)?)
         };
         let pr = api(&format!("pulls/{}", self.number))?;
-        if pr["state"] == "closed" {
+        if pr["state"] == "closed" && (!self.matches(source) || pr["head"]["sha"] != source.head || pr["head"]["ref"] != self.branch) {
             return Ok(None);
         }
         let repo_matches = |side: &str| pr[side]["repo"]["full_name"].as_str().is_some_and(|name| self.repo.eq_ignore_ascii_case(name));
@@ -76,7 +88,6 @@ impl Link {
         let remote = pr["head"]["sha"].as_str().unwrap_or_default();
         ensure!(
             pr["number"] == self.number
-                && pr["state"] == "open"
                 && repo_matches("head")
                 && repo_matches("base")
                 && pr["head"]["ref"] == self.branch
@@ -85,7 +96,8 @@ impl Link {
                 && sha(&self.synced),
             "The pull request's source or destination changed."
         );
-        let mut incoming = Incoming { link: self.clone(), remote: remote.to_owned(), count: 0, diverged: false };
+        let state = PrState::from_detail(&pr)?;
+        let mut incoming = Incoming { link: self.clone(), remote: remote.to_owned(), count: 0, diverged: false, state };
         // A manual fast-forward, or a crash just after moving the ref,
         // can leave the local receipt one pull behind.
         if remote == source.head && remote != self.synced {
@@ -123,6 +135,14 @@ pub(super) fn remember(draft: &Draft, number: u64) -> Result<()> {
     Incoming::published(draft, number).link.save(&draft.source)
 }
 
+// Preview can look up a published PR by number without sending an
+// unpublished branch name or commit to GitHub.
+pub(super) fn saved(draft: &Draft) -> Result<Option<(u64, String)>> {
+    Ok(Link::load(&draft.source)?
+        .filter(|link| link.repo.eq_ignore_ascii_case(&draft.repository) && link.matches(&draft.source))
+        .map(|link| (link.number, link.branch)))
+}
+
 pub fn check_incoming(source: &Source) -> Result<Option<Incoming>> {
     let Some(link) = Link::load(source)? else { return Ok(None) };
     link.check(source, &crate::live::find("gh"))
@@ -137,7 +157,7 @@ impl Incoming {
             base: draft.source.base.clone(),
             synced: draft.source.head.clone(),
         };
-        Self { link, remote: draft.source.head.clone(), count: 0, diverged: false }
+        Self { link, remote: draft.source.head.clone(), count: 0, diverged: false, state: PrState::Open }
     }
 
     pub fn url(&self) -> String {
@@ -355,6 +375,13 @@ mod tests {
         assert_eq!(saved.synced, new);
         assert_eq!(saved.branch, link.branch);
         source.head = new.clone();
+        pr["head"]["ref"] = saved.branch.clone().into();
+        pr["merged"] = false.into();
+        pr["merged_at"] = Value::Null;
+        respond(&pr, &comparison);
+        let pulled = saved.check(&source, &gh).unwrap().unwrap();
+        assert_eq!(pulled.state, PrState::Closed);
+        assert_eq!(pulled.number(), 42);
         link.save(&source).unwrap();
         pr["state"] = "open".into();
         pr["head"]["ref"] = link.branch.clone().into();
@@ -366,7 +393,8 @@ mod tests {
         s.ok(&other, &["switch", "topic"]);
         s.ok(&other, &["merge", "--no-ff", "-m", "merge", "side"]);
         s.ok(&other, &["push", url, &push]);
-        let merged = Incoming { link: saved, remote: s.ok(&other, &["rev-parse", "HEAD"]), count: 2, diverged: false };
+        let merged =
+            Incoming { link: saved, remote: s.ok(&other, &["rev-parse", "HEAD"]), count: 2, diverged: false, state: PrState::Open };
         assert!(merged.advance(&source, url).unwrap_err().to_string().contains("merge commit"));
         assert_eq!(s.ok(&fork, &["rev-parse", "HEAD"]), new);
         fs::remove_file(path).unwrap();

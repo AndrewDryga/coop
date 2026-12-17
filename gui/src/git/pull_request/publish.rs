@@ -1,5 +1,5 @@
 //! Publish named objects, never a checkout's HEAD or a fork's local origin.
-use super::{Draft, PreviewIssue, Published, parent, read_review, repository};
+use super::{Draft, ExistingPr, PrState, PreviewIssue, Published, parent, read_review, repository};
 use crate::git::{check_alternates, locate, op_view, output_within, pinned};
 use crate::live;
 use anyhow::{Context, Result, bail, ensure};
@@ -11,6 +11,19 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
+
+impl PrState {
+    // Only the individual PR response reports both merge fields. A missing
+    // field in the list response isn't evidence that reopening is safe.
+    pub(super) fn from_detail(pr: &Value) -> Result<Self> {
+        match (pr["state"].as_str(), pr["merged"].as_bool(), pr.get("merged_at")) {
+            (Some("open"), _, _) => Ok(Self::Open),
+            (Some("closed"), Some(false), Some(Value::Null)) => Ok(Self::Closed),
+            (Some("closed"), Some(true), Some(Value::String(_))) => Ok(Self::Merged),
+            _ => bail!("Could not verify the pull request's status on GitHub."),
+        }
+    }
+}
 
 impl Draft {
     fn github(&self, args: &[&str]) -> Command {
@@ -107,14 +120,24 @@ impl Draft {
         self.evidence.as_ref().map(|sha| format!("coop-images/{}", &sha[..16]))
     }
 
-    pub fn publish(&self, title: &str, summary: &str, images: bool) -> Result<Published> {
+    pub fn publish(&self, title: &str, summary: &str, images: bool, reopen: Option<u64>) -> Result<Published> {
         let current = op_view(&self.source.dir)?;
         ensure!(repository(&current)? == self.repository, PreviewIssue::Changed("The GitHub repository changed."));
         let tip = parent(&current, &self.source.base)?;
         ensure!(read_review(&self.source)? == self.review, PreviewIssue::Changed("The commits or tasks changed."));
         self.check_range(&tip, false)?;
         let url = format!("https://github.com/{}.git", self.repository);
-        let mut published = self.send(title, summary, images, &url)?;
+        let result = match reopen {
+            Some(number) => self.reopen(number, &url),
+            None => self.send(title, summary, images, &url),
+        };
+        if let Err(e) = &result
+            && let Some(PreviewIssue::Existing(pr)) = e.downcast_ref()
+        {
+            // A missing receipt shouldn't send a person back through Create.
+            let _ = super::sync::remember(self, pr.number);
+        }
+        let mut published = result?;
         published.tracking_failed = super::sync::remember(self, published.number).is_err();
         Ok(published)
     }
@@ -173,48 +196,104 @@ impl Draft {
         self.check_range(tip, true)
     }
 
+    fn api(&self, endpoint: &str, input: Option<PathBuf>) -> Result<Value> {
+        let mut cmd = self.github(&["api", "--hostname", "github.com", endpoint]);
+        if let Some(file) = input {
+            cmd.args(["--method", "POST", "--input"]).arg(file);
+        }
+        let text = run(cmd, "GitHub CLI could not access this repository. Check gh auth status and your repository permissions.")?;
+        Ok(serde_json::from_str(&text)?)
+    }
+
+    fn identity(&self, pr: &Value) -> Result<u64> {
+        let same_repo = |side: &str| pr[side]["repo"]["full_name"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(&self.repository));
+        ensure!(
+            same_repo("head")
+                && same_repo("base")
+                && pr["head"]["ref"] == self.branch
+                && pr["head"]["sha"] == self.source.head
+                && pr["base"]["ref"] == self.source.base,
+            PreviewIssue::Changed("The pull request's branch or commit changed.")
+        );
+        pr["number"].as_u64().filter(|n| *n > 0).context("Missing GitHub pull request number.")
+    }
+
+    fn pull(&self, number: u64) -> Result<(ExistingPr, Value)> {
+        let pr = self.api(&format!("repos/{}/pulls/{number}", self.repository), None)?;
+        ensure!(self.identity(&pr)? == number, PreviewIssue::Changed("The pull request changed."));
+        let title = pr["title"].as_str().unwrap_or_default().to_owned();
+        Ok((ExistingPr { number, title, state: PrState::from_detail(&pr)? }, pr))
+    }
+
+    pub(super) fn saved_pr(&mut self) -> Result<Option<ExistingPr>> {
+        let Some((number, branch)) = super::sync::saved(self)? else { return Ok(None) };
+        self.branch = branch;
+        Ok(Some(self.pull(number)?.0))
+    }
+
+    pub(super) fn reopen(&self, number: u64, url: &str) -> Result<Published> {
+        let (current, pr) = self.pull(number)?;
+        match current.state {
+            PrState::Merged => bail!(PreviewIssue::Existing(current)),
+            PrState::Open => return self.confirm_open(&pr, url, false),
+            PrState::Closed => {}
+        }
+        // A closed PR can keep its last head SHA after the branch moved
+        // or was deleted. Never create a branch or push on this path.
+        let head = format!("refs/heads/{}", self.branch);
+        let tips = self.remote_refs(url, std::iter::once(&head))?;
+        let remote = tips.get(&head).ok_or(PreviewIssue::Unavailable("Restore the deleted branch on GitHub first."))?;
+        ensure!(remote == &self.source.head, PreviewIssue::Unavailable("The GitHub branch now points to a different commit."));
+        let cmd = self.github(&["pr", "reopen", &number.to_string(), "--repo", &self.repository]);
+        // A timeout can still mean success. Confirm the same PR by
+        // number, without repeating the write or falling through to create.
+        let _ = output_within(cmd, Duration::from_secs(120));
+        let (updated, pr) = self.pull(number)?;
+        ensure!(updated.state != PrState::Merged, PreviewIssue::Existing(updated));
+        ensure!(updated.state == PrState::Open, "PR #{number} is still closed. Check your permission to reopen it on GitHub.");
+        self.confirm_open(&pr, url, false)
+    }
+
+    fn confirm_open(&self, pr: &Value, url: &str, attach: bool) -> Result<Published> {
+        let number = self.identity(pr)?;
+        if pr["state"] == "closed" {
+            // The receipt may be missing, or the PR closed during creation.
+            // Present a new action. A create click never authorizes a reopen.
+            bail!(PreviewIssue::Existing(self.pull(number)?.0));
+        }
+        ensure!(pr["state"] == "open", "Could not verify the pull request's status on GitHub.");
+        let tip = pr["base"]["sha"].as_str().context("Missing GitHub base commit.")?;
+        self.check_remote(url, &format!("refs/heads/{}", self.source.base), tip)
+            .map_err(|_| anyhow::anyhow!("Pull request #{number} is open. Check its target branch on GitHub."))?;
+        let description = pr["body"].as_str().unwrap_or_default();
+        let check_images = attach && description.matches("](https://github.com/user-attachments/assets/").count() < self.gallery.count;
+        Ok(Published { number, tracking_failed: false, check_images })
+    }
+
     pub(super) fn send(&self, title: &str, summary: &str, images: bool, url: &str) -> Result<Published> {
+        ensure!(self.existing.is_none(), "Review the existing pull request first.");
         ensure!(
             !title.trim().is_empty() && title.chars().count() <= 256 && !title.chars().any(char::is_control),
             "Enter a one-line title of up to 256 characters."
         );
-        let body = self.body(summary, images)?;
         let attach = images && self.gallery.count > 0 && self.evidence.is_none();
         let owner = self.repository.split_once('/').unwrap().0;
         let pulls = format!("repos/{}/pulls", self.repository);
         let query = format!("{pulls}?state=all&head={owner}:{}", self.branch);
-        let api = |endpoint: &str, input: Option<PathBuf>| -> Result<Value> {
-            let mut cmd = self.github(&["api", "--hostname", "github.com", endpoint]);
-            if let Some(file) = input {
-                cmd.args(["--method", "POST", "--input"]).arg(file);
-            }
-            let text = run(cmd, "GitHub CLI could not access this repository. Check gh auth status and your repository permissions.")?;
-            Ok(serde_json::from_str(&text)?)
-        };
-        let matching = |pr: &Value| -> Result<Published> {
-            let branch = &pr["head"];
-            ensure!(
-                branch["repo"]["full_name"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(&self.repository))
-                    && branch["ref"] == self.branch
-                    && branch["sha"] == self.source.head
-                    && pr["base"]["ref"] == self.source.base,
-                "GitHub reports a different head or base. Check the pull request on GitHub."
-            );
-            let number = pr["number"].as_u64().context("Missing GitHub pull request number.")?;
-            ensure!(pr["state"] == "open", "Pull request #{number} for this commit is already closed or merged.");
-            let tip = pr["base"]["sha"].as_str().context("Missing GitHub base commit.")?;
-            self.check_remote(url, &format!("refs/heads/{}", self.source.base), tip)
-                .map_err(|_| anyhow::anyhow!("Pull request #{number} is open. Check its target branch on GitHub."))?;
-            let description = pr["body"].as_str().unwrap_or_default();
-            let check_images = attach && description.matches("](https://github.com/user-attachments/assets/").count() < self.gallery.count;
-            Ok(Published { number, tracking_failed: false, check_images })
-        };
         let existing = || -> Result<Option<Published>> {
-            api(&query, None)?.as_array().context("Unexpected GitHub response.")?.first().map(matching).transpose()
+            let response = self.api(&query, None)?;
+            let pulls = response.as_array().context("Unexpected GitHub response.")?;
+            let candidate = pulls.iter().filter(|pr| self.identity(pr).is_ok()).min_by_key(|pr| pr["state"] != "open");
+            ensure!(
+                pulls.is_empty() || candidate.is_some(),
+                "A pull request for this branch has a different commit or target. Check it on GitHub."
+            );
+            candidate.map(|pr| self.confirm_open(pr, url, attach)).transpose()
         };
         if let Some(pr) = existing()? {
             return Ok(pr);
         }
+        let body = self.body(summary, images)?;
         self.push(url, images)?;
         if attach {
             fs::write(self.view.dir.join("body.md"), body)?;
@@ -250,27 +329,30 @@ impl Draft {
                 "base": self.source.base, "head": self.branch, "title": title.trim(), "body": body,
             }))?,
         )?;
-        let created = api(&pulls, Some(request))
+        let created = self
+            .api(&pulls, Some(request))
             .context("Branch pushed. Could not confirm the pull request. Retry to check GitHub before creating one.")?;
-        matching(&created)
+        self.confirm_open(&created, url, attach)
+    }
+
+    fn remote_refs<'a>(&self, url: &str, refs: impl Iterator<Item = &'a String>) -> Result<BTreeMap<String, String>> {
+        let base = format!("refs/heads/{}", self.source.base);
+        let mut check = self.git(&["ls-remote", "--refs", url, &base]);
+        check.args(refs);
+        let existing = run(check, "Could not read the destination branches. Check GitHub CLI access.")?;
+        let tips: BTreeMap<_, _> =
+            existing.lines().filter_map(|s| s.split_once('\t')).map(|(id, r)| (r.to_owned(), id.to_owned())).collect();
+        let target = tips.get(&base).with_context(|| format!("GitHub has no branch named {}.", self.source.base))?;
+        self.check_remote(url, &base, target)?;
+        Ok(tips)
     }
 
     fn push(&self, url: &str, images: bool) -> Result<()> {
-        let base = format!("refs/heads/{}", self.source.base);
         let mut refs = vec![(format!("refs/heads/{}", self.branch), &self.source.head)];
         if images && let (Some(branch), Some(sha)) = (self.image_branch(), self.evidence.as_ref()) {
             refs.push((format!("refs/heads/{branch}"), sha));
         }
-        let read_refs = || -> Result<BTreeMap<String, String>> {
-            let mut check = self.git(&["ls-remote", "--refs", url, &base]);
-            check.args(refs.iter().map(|(name, _)| name));
-            let existing = run(check, "Could not read the destination branches. Check GitHub CLI access.")?;
-            let tips: BTreeMap<_, _> =
-                existing.lines().filter_map(|s| s.split_once('\t')).map(|(id, r)| (r.to_owned(), id.to_owned())).collect();
-            let target = tips.get(&base).with_context(|| format!("GitHub has no branch named {}.", self.source.base))?;
-            self.check_remote(url, &base, target)?;
-            Ok(tips)
-        };
+        let read_refs = || self.remote_refs(url, refs.iter().map(|(name, _)| name));
         let existing = read_refs()?;
         let mut push = self.git(&["push", "--atomic", "--no-follow-tags"]);
         let mut specs = Vec::new();

@@ -28,17 +28,34 @@ pub struct Source {
     pub done: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PrState {
+    Open,
+    Closed,
+    Merged,
+}
+
+#[derive(Clone, Debug)]
+pub struct ExistingPr {
+    pub number: u64,
+    pub title: String,
+    pub state: PrState,
+}
+
 /// Failures that require a different action than retrying the same publication.
 #[derive(Debug)]
 pub enum PreviewIssue {
     Changed(&'static str),
     Branch(&'static str),
+    Existing(ExistingPr),
+    Unavailable(&'static str),
 }
 
 impl std::fmt::Display for PreviewIssue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Changed(reason) | Self::Branch(reason) => f.write_str(reason),
+            Self::Changed(reason) | Self::Branch(reason) | Self::Unavailable(reason) => f.write_str(reason),
+            Self::Existing(pr) => write!(f, "Found pull request #{} on GitHub.", pr.number),
         }
     }
 }
@@ -77,6 +94,7 @@ pub struct Draft {
     pub repository: String,
     pub branch: String,
     pub title: String,
+    pub existing: Option<ExistingPr>,
     pub gallery: Gallery,
     review: Review,
     task_commits: BTreeMap<String, Vec<String>>,
@@ -169,6 +187,13 @@ fn plain(text: &str) -> String {
     out
 }
 
+impl Source {
+    fn branch_prefix(&self) -> String {
+        let slug = self.fork.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '-' }).take(62).collect::<String>();
+        format!("coop/{slug}-")
+    }
+}
+
 impl Draft {
     pub fn prepare(source: Source) -> Result<Self> {
         let review = read_review(&source)?;
@@ -179,18 +204,32 @@ impl Draft {
         let view = op_view(&source.dir)?;
         let repository = repository(&view)?;
         let parent = parent(&view, &source.base)?;
-        let slug = source.fork.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '-' }).take(62).collect::<String>();
         ensure!(source.head.len() == 40 && source.head.bytes().all(|c| c.is_ascii_hexdigit()), "Expected a full GitHub commit ID.");
-        let branch = format!("coop/{slug}-{}", &source.head[..12]);
+        let branch = format!("{}{}", source.branch_prefix(), &source.head[..12]);
         ensure!(source.base != branch, "Choose a different target branch.");
         let title = match &review.tasks[..] {
             [task] => short(&task.title, 120),
             [] => short(&review.commits[0].subject, 120),
             _ => short(&source.fork.replace(['-', '_'], " "), 120),
         };
-        let gallery = Gallery::build(Path::new(&source.workspace), &review.tasks, &view.dir)?;
-        let mut draft =
-            Self { source, repository, branch, title, gallery, review, task_commits: BTreeMap::new(), parent, gh, evidence: None, view };
+        let mut draft = Self {
+            source,
+            repository,
+            branch,
+            title,
+            existing: None,
+            gallery: Gallery::default(),
+            review,
+            task_commits: BTreeMap::new(),
+            parent,
+            gh,
+            evidence: None,
+            view,
+        };
+        draft.existing = draft.saved_pr()?;
+        if draft.existing.is_none() {
+            draft.gallery = Gallery::build(Path::new(&draft.source.workspace), draft.tasks(), &draft.view.dir)?;
+        }
         draft.prepare_objects()?;
         Ok(draft)
     }

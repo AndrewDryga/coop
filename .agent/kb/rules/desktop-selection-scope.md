@@ -52,12 +52,19 @@ fallback image branch before confirmation. A Git LFS cache or filter
 alone must never trigger a fork upload. Send only the objects named
 by new pointers in the reviewed commits.
 
+Offer Reopen for the matching closed, unmerged PR. Check its number,
+repository, target, source branch and reviewed commit again on confirmation.
+Preserve the original discussion and description. A preview, Create or retry
+must never reopen a PR on its own.
+
 Track the published PR and branch for the selected fork. Show the incoming
 commit count on Pull and verify the exact update before fast-forwarding
 the clean, idle fork. Hold the host lifecycle lock during desktop writes
 to a fork.
 
 ## Changelog
+- 2026-12-17 — Checked both fork PR entry points, saved links after Pull,
+  creation retries, merged PRs and branches changed since closure.
 - 2026-12-17 — Checked the recovery label in Review, the checkout, the fork and the hunk tooltip.
 - 2026-12-17 — Checked both commit and PR drafting. They share model
   selection, cancellation and isolation. Only commit drafts use a patch.

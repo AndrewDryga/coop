@@ -122,6 +122,173 @@ fn stale_or_partial_reviews_and_redirected_pushes_are_refused() {
     assert!(Draft::from_review(source.clone(), read(&doc).unwrap(), s.dir.join("fake-gh")).is_err());
 }
 
+fn closed_pr(draft: &Draft) -> Value {
+    json!({"number":32,"title":"Keep the original title","state":"closed","merged":false,"merged_at":null,
+        "base":{"ref":"main","sha":draft.parent,"repo":{"full_name":"example/product"}},
+        "head":{"sha":draft.source.head,"ref":draft.branch,"repo":{"full_name":"example/product"}}})
+}
+
+#[test]
+fn finding_a_closed_pr_offers_reopen_without_publishing() {
+    let s = Scratch::new("pr-closed");
+    let draft = make(&s);
+    let remote = s.dir.join("remote.git");
+    let pr = closed_pr(&draft);
+    let mut other = pr.clone();
+    other["base"]["ref"] = json!("other");
+    other["state"] = json!("open");
+    write_program(
+        &draft.gh,
+        &format!(
+            r#"
+test "$1" = api && test "$#" = 4 || exit 1
+case "$4" in
+  */pulls/32) echo '{pr}';;
+  */pulls\?*) echo '[{other},{pr}]';;
+  *) exit 1;;
+esac"#
+        ),
+    );
+    let err = draft.send("New title", "New summary", true, remote.to_str().unwrap()).unwrap_err();
+    assert!(
+        matches!(err.downcast::<PreviewIssue>().unwrap(), PreviewIssue::Existing(pr) if pr.state == PrState::Closed && pr.number == 32)
+    );
+    assert_eq!(s.ok(&remote, &["for-each-ref", "--format=%(refname)"]), "refs/heads/main");
+}
+
+#[test]
+fn reopen_keeps_the_number_and_recovers_a_lost_reply_without_writing_twice() {
+    let s = Scratch::new("pr-reopen");
+    let mut draft = make(&s);
+    draft.branch = "coop/fix-login-abcdef123456".to_owned();
+    let remote = s.dir.join("remote.git");
+    let url = remote.to_str().unwrap();
+    s.ok(&s.dir.join("project"), &["push", url, &format!("{}:refs/heads/{}", draft.source.head, draft.branch)]);
+    let before = s.ok(&remote, &["show-ref"]);
+    let closed = closed_pr(&draft);
+    let mut open = closed.clone();
+    open["state"] = json!("open");
+    let log = s.dir.join("writes");
+    write_program(
+        &draft.gh,
+        &format!(
+            r#"
+if [ "$*" = "api --hostname github.com repos/example/product/pulls/32" ]; then
+    if [ -f '{}' ]; then echo '{open}'; else echo '{closed}'; fi
+    exit 0
+fi
+echo "$*" >> '{}'
+exit 1"#,
+            log.display(),
+            log.display()
+        ),
+    );
+    sync::remember(&draft, 32).unwrap();
+    let draft = Draft::from_review(draft.source, draft.review, draft.gh).unwrap();
+    let pr = draft.existing.as_ref().unwrap();
+    assert_eq!(draft.gallery.count, 0);
+    assert!(draft.image_branch().is_none());
+    assert_eq!(draft.branch, "coop/fix-login-abcdef123456");
+    assert_eq!(pr.title, "Keep the original title");
+    assert!(pr.state == PrState::Closed && !log.exists());
+    for _ in 0..2 {
+        let result = draft.reopen(pr.number, url).unwrap();
+        assert_eq!(result.number, 32);
+        assert!(!result.check_images);
+    }
+    assert_eq!(fs::read_to_string(log).unwrap(), "pr reopen 32 --repo example/product\n");
+    assert_eq!(s.ok(&remote, &["show-ref"]), before);
+}
+
+#[test]
+fn reopen_does_not_accept_a_different_pr_after_the_command_succeeds() {
+    let s = Scratch::new("pr-reopen-drift");
+    let draft = make(&s);
+    let remote = s.dir.join("remote.git");
+    let url = remote.to_str().unwrap();
+    s.ok(&s.dir.join("project"), &["push", url, &format!("{}:refs/heads/{}", draft.source.head, draft.branch)]);
+    let closed = closed_pr(&draft);
+    let mut other = closed.clone();
+    other["state"] = json!("open");
+    other["number"] = json!(33);
+    write_program(
+        &draft.gh,
+        &format!(
+            r#"
+case "$*" in
+    "pr reopen 32 --repo example/product") touch reopened;;
+    "api --hostname github.com repos/example/product/pulls/32")
+        if [ -f reopened ]; then echo '{other}'; else echo '{closed}'; fi;;
+    *) exit 1;;
+esac"#
+        ),
+    );
+    assert!(matches!(draft.reopen(32, url).unwrap_err().downcast::<PreviewIssue>().unwrap(), PreviewIssue::Changed(_)));
+}
+
+#[test]
+fn reopen_refuses_a_merged_pr_unknown_status_or_changed_target() {
+    let s = Scratch::new("pr-reopen-guard");
+    let draft = make(&s);
+    let remote = s.dir.join("remote.git");
+    let url = remote.to_str().unwrap();
+    let log = s.dir.join("unexpected");
+    let respond = |pr: &Value| {
+        write_program(
+            &draft.gh,
+            &format!(
+                r#"
+if [ "$*" = "api --hostname github.com repos/example/product/pulls/32" ]; then echo '{pr}'; exit 0; fi
+echo "$*" >> '{}'
+exit 1"#,
+                log.display()
+            ),
+        );
+    };
+    let closed = closed_pr(&draft);
+    respond(&closed);
+    let head = format!("refs/heads/{}", draft.branch);
+    // The PR's recorded SHA can be stale after deletion or a force push.
+    for sha in [None, Some(&draft.parent)] {
+        if let Some(sha) = sha {
+            s.ok(&remote, &["update-ref", &head, sha]);
+        }
+        assert!(matches!(draft.reopen(32, url).unwrap_err().downcast::<PreviewIssue>().unwrap(), PreviewIssue::Unavailable(_)));
+    }
+    s.ok(&s.dir.join("project"), &["push", url, &format!("{}:{head}", draft.source.head)]);
+    let mut merged = closed.clone();
+    merged["merged"] = json!(true);
+    merged["merged_at"] = json!("2026-12-17T00:00:00Z");
+    respond(&merged);
+    assert!(
+        matches!(draft.reopen(32, url).unwrap_err().downcast::<PreviewIssue>().unwrap(), PreviewIssue::Existing(pr) if pr.state == PrState::Merged)
+    );
+    for (path, value) in [
+        ("/number", json!(33)),
+        ("/state", json!("unknown")),
+        ("/merged", Value::Null),
+        ("/merged_at", json!("2026-12-17T00:00:00Z")),
+        ("/base/ref", json!("other")),
+        ("/base/repo/full_name", json!("other/product")),
+        ("/head/repo/full_name", json!("other/product")),
+        ("/head/ref", json!("other")),
+        ("/head/sha", json!(draft.parent)),
+    ] {
+        let mut pr = closed.clone();
+        *pr.pointer_mut(path).unwrap() = value;
+        respond(&pr);
+        assert!(draft.reopen(32, url).is_err(), "{path}");
+    }
+    let mut missing = closed.clone();
+    missing.as_object_mut().unwrap().remove("merged_at");
+    respond(&missing);
+    assert!(draft.reopen(32, url).is_err());
+    respond(&closed);
+    s.ok(&remote, &["update-ref", "refs/heads/main", &draft.source.head]);
+    assert!(matches!(draft.reopen(32, url).unwrap_err().downcast::<PreviewIssue>().unwrap(), PreviewIssue::Branch(_)));
+    assert!(!log.exists());
+}
+
 #[test]
 fn retry_after_failed_creation_keeps_code_and_evidence_separate() {
     let s = Scratch::new("pr-publish");
@@ -130,7 +297,7 @@ fn retry_after_failed_creation_keeps_code_and_evidence_separate() {
     let remote = s.dir.join("remote.git");
     let url = remote.to_str().unwrap();
     let post = s.dir.join("posted.json");
-    let reply = json!({"number":48,"state":"open","base":{"ref":"main","sha":draft.parent},
+    let reply = json!({"number":48,"state":"open","base":{"ref":"main","sha":draft.parent,"repo":{"full_name":"example/product"}},
         "head":{"sha":draft.source.head,"ref":draft.branch,"repo":{"full_name":"example/product"}}});
     write_program(&gh, "exit 1");
     assert!(draft.send("Sign in", "", true, url).is_err());
@@ -172,7 +339,7 @@ fn independent_local_and_remote_commits_do_not_block_the_reviewed_fork() {
     let draft = Draft::from_review(source.clone(), review, s.dir.join("fake-gh")).unwrap();
     let gh = s.dir.join("fake-gh");
     let publish = |tip: &str| {
-        let reply = json!({"number":7,"state":"open","base":{"ref":"main","sha":tip},
+        let reply = json!({"number":7,"state":"open","base":{"ref":"main","sha":tip,"repo":{"full_name":"example/product"}},
             "head":{"sha":source.head,"ref":draft.branch,"repo":{"full_name":"example/product"}}});
         write_program(&gh, &format!("if [ \"$6\" = POST ]; then echo '{reply}'; else echo '[]'; fi"));
         draft.send("Fix login", "", true, remote.to_str().unwrap()).unwrap().number
@@ -292,7 +459,7 @@ fn lfs_cache_and_attributes_do_not_require_lfs_for_ordinary_changes() {
     fs::write(Path::new(&draft.source.workspace).join(".gitattributes"), "*.data filter=lfs\n").unwrap();
     let gh = s.dir.join("fake-gh");
     let remote = s.dir.join("remote.git");
-    let reply = json!({"number":9,"state":"open","base":{"ref":"main","sha":draft.parent},
+    let reply = json!({"number":9,"state":"open","base":{"ref":"main","sha":draft.parent,"repo":{"full_name":"example/product"}},
         "head":{"sha":draft.source.head,"ref":draft.branch,"repo":{"full_name":"example/product"}}});
     write_program(&gh, &format!("if [ \"$6\" = POST ]; then echo '{reply}'; else echo '[]'; fi"));
     assert_eq!(draft.send("Fix login", "", true, remote.to_str().unwrap()).unwrap().number, 9);
@@ -314,7 +481,7 @@ fn attach_to_the_description_and_recover_a_partial_upload_without_reposting() {
         assert!(body.contains("\n![Comparison](./0003.png)\n"));
         assert!(body.contains("| ![Before](./0001.png) | ![After](./0002.png) |"));
         assert!(!draft.body("", false).unwrap().contains("0001.png"));
-        let reply = json!({"number":42,"state":"open","base":{"ref":"main","sha":draft.parent},
+        let reply = json!({"number":42,"state":"open","base":{"ref":"main","sha":draft.parent,"repo":{"full_name":"example/product"}},
             "body": if partial {"[unrelated](https://example.com)".repeat(3)} else {body.replace("](./", "](https://github.com/user-attachments/assets/")},
             "head":{"sha":draft.source.head,"ref":draft.branch,"repo":{"full_name":"example/product"}}});
         write_program(

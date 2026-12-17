@@ -480,6 +480,13 @@ After publishing, you return to the fork in Review. Click **PR #42** to
 open it on GitHub. The arrow beside it offers **Merge locally…**.
 Discarding the local fork leaves the PR and its branch on GitHub.
 
+If you closed a PR without merging it, choose **Merge ▾ → Reopen pull request…**.
+Check the title and branches, then click **Reopen PR #42**. Coop keeps the
+original description, screenshots and discussion. If Coop first finds the
+closed PR during creation, it offers the same choice. Reopening requires
+the original branch to point to the commit you reviewed. Merged PRs
+can only be viewed.
+
 Coop remembers PRs you create on this Mac. While you review the fork,
 Coop checks GitHub about once a minute. When the PR branch is ahead,
 **Pull 2 commits** becomes the primary action and shows the incoming count.

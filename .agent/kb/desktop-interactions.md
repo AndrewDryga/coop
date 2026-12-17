@@ -463,11 +463,17 @@ loopback publication. A successful connection says nothing about application res
 
 The fork PR preview reads completed tasks from `fork review --json --stat`.
 Use task titles, IDs, checked steps and matching commit subjects. Omit private notes.
-Read pictures beneath the matching task projection, flatten and re-encode
-them for preview, and push those same bytes on an independent root commit.
+Read pictures beneath the matching task projection and re-encode them for
+preview. Attach the previewed bytes to the description or use the previewed
+image branch when attachments are unavailable.
 The final click rechecks the review and the parent project's GitHub origin.
 Publish by object ID in a private Git directory. Never use the fork's remotes.
-Look up the head branch before retrying an uncertain GitHub response.
+Look up the head branch before retrying an uncertain create. Pull updates the
+saved commit but keeps the original PR branch name. For a closed PR, check
+the saved number, branch and current commit before preparing any pictures.
+Only the numbered Reopen action runs `gh pr reopen`. Check the live branch
+first because a closed PR can retain a deleted branch's SHA. Confirm by
+number even when the command fails. Keep merged PRs read-only.
 
 Review watches the visible checkout and any external Git directory for a linked
 worktree. Its worker subscribes before reading and coalesces events during a
@@ -788,6 +794,7 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-17 — Checked fork PR discovery, reopening after Pull, and confirmation after a lost response.
 - 2026-12-17 — Checked Network header actions, scoped run history and the Discarded changes label.
 - 2026-12-17 — Checked which checkout each fork action opens and how Checks avoids a duplicate button.
 - 2026-12-17 — Checked inline checkout comments, navigation and the final review note.

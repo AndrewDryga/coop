@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui::{Context, Div, Entity, FontWeight, ObjectFit, div, img, prelude::*, px};
 
-use crate::git::pull_request::{Draft, Incoming, PreviewIssue, Source, check_incoming};
+use crate::git::pull_request::{Draft, ExistingPr, Incoming, PrState, PreviewIssue, Source, check_incoming};
 use crate::input::TextInput;
 use crate::model::{Fork, ForkReview, Project, World};
 use crate::theme::{self, DISPLAY};
@@ -96,8 +96,20 @@ impl Shell {
         self.pr_watch = Some(Watch { source, incoming, failed: false, _task: task });
     }
 
-    pub(super) fn linked_pr(&self, source: &Source) -> Option<&Incoming> {
+    fn watched_pr(&self, source: &Source) -> Option<&Incoming> {
         self.pr_watch.as_ref().filter(|w| w.source == *source)?.incoming.as_ref()
+    }
+
+    pub(super) fn linked_pr(&self, source: &Source) -> Option<&Incoming> {
+        self.watched_pr(source).filter(|pr| pr.state == PrState::Open)
+    }
+
+    pub(super) fn pr_action(&self, source: &Source) -> &'static str {
+        match self.watched_pr(source).map(|pr| pr.state) {
+            Some(PrState::Merged) => "View merged pull request…",
+            Some(PrState::Closed) => "Reopen pull request…",
+            _ => "Create pull request…",
+        }
     }
 
     pub(super) fn pull_pr(&mut self, source: Source, incoming: Incoming, cx: &mut Context<Self>) {
@@ -141,6 +153,7 @@ pub struct Form {
     source: Source,
     title: Entity<TextInput>,
     draft: Option<Arc<Draft>>,
+    existing: Option<ExistingPr>,
     images: bool,
     error: Option<anyhow::Error>,
     summary: Entity<TextInput>,
@@ -191,6 +204,7 @@ impl Shell {
             source: source.clone(),
             title: title.clone(),
             draft: None,
+            existing: None,
             images,
             error: None,
             summary,
@@ -204,6 +218,19 @@ impl Shell {
                 let Some(form) = this.pull_request.as_mut().filter(|f| f.title == title) else { return };
                 match result {
                     Ok(draft) => {
+                        if let Some(pr) = &draft.existing
+                            && let Some(watch) = this.pr_watch.as_mut().filter(|w| w.source == draft.source)
+                        {
+                            let mut found = Incoming::published(&draft, pr.number);
+                            found.state = pr.state;
+                            watch.incoming = Some(found);
+                            if pr.state == PrState::Open {
+                                this.pull_request = None;
+                                this.say(format!("PR #{} is already open on GitHub.", pr.number), cx);
+                                return;
+                            }
+                        }
+                        form.existing = draft.existing.clone();
                         if edited.is_none() {
                             title.update(cx, |input, cx| input.set_text(&draft.title, cx));
                         }
@@ -282,11 +309,16 @@ impl Shell {
         let title = form.title.read(cx).text();
         let summary = form.summary.read(cx).text();
         let images = form.images;
+        let reopen = match &form.existing {
+            Some(pr) if pr.state != PrState::Closed => return,
+            Some(pr) => Some(pr.number),
+            None => None,
+        };
         form.error = None;
         self.publishing_pr = true;
         cx.spawn(async move |this, cx| {
             let copy = draft.clone();
-            let result = cx.background_executor().spawn(async move { copy.publish(&title, &summary, images) }).await;
+            let result = cx.background_executor().spawn(async move { copy.publish(&title, &summary, images, reopen) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.publishing_pr = false;
                 let active = this.pull_request.as_ref().is_some_and(|form| form.draft.as_ref().is_some_and(|d| Arc::ptr_eq(d, &draft)));
@@ -318,7 +350,18 @@ impl Shell {
                     }
                     Err(e) if active => {
                         if let Some(form) = &mut this.pull_request {
-                            form.error = Some(e);
+                            match e.downcast::<PreviewIssue>() {
+                                Ok(PreviewIssue::Existing(pr)) => {
+                                    form.existing = Some(pr.clone());
+                                    if this.pr_watch.as_ref().is_some_and(|w| w.source == draft.source) {
+                                        let mut found = Incoming::published(&draft, pr.number);
+                                        found.state = pr.state;
+                                        this.watch_pr(draft.source.clone(), Some(found), cx);
+                                    }
+                                }
+                                Ok(issue) => form.error = Some(issue.into()),
+                                Err(e) => form.error = Some(e),
+                            }
                         }
                         this.refresh_pr_source(cx);
                     }
@@ -340,12 +383,19 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         }))
     };
     let pane = div().flex_1().min_w_0().min_h_0().flex().flex_col().px(px(20.)).pb(px(16.)).gap(px(14.));
+    let heading_text = match &form.existing {
+        Some(pr) if pr.state == PrState::Merged => "Merged pull request",
+        Some(pr) if pr.state == PrState::Open => "Pull request",
+        Some(_) => "Reopen pull request",
+        None if form.draft.is_none() => "Pull request",
+        None => "New pull request",
+    };
     let heading = div()
         .flex_none()
         .flex()
         .items_center()
         .gap(px(10.))
-        .child(div().font_family(DISPLAY).font_weight(FontWeight::SEMIBOLD).text_size(px(19.)).child("New pull request"))
+        .child(div().font_family(DISPLAY).font_weight(FontWeight::SEMIBOLD).text_size(px(19.)).child(heading_text))
         .child(div().flex_1().min_w_0().text_color(theme::muted()).clipped(source.fork.clone()));
     let reload = |cx: &mut Context<Shell>| {
         let source = source.clone();
@@ -358,7 +408,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
     let Some(draft) = &form.draft else {
         return pane.child(heading.child(close("Cancel", cx))).child(match &form.error {
             Some(e) => notice(Tone::Warn, "Preview unavailable", format!("{e:#}")).items_center().child(reload(cx)),
-            None => div().text_color(theme::muted()).child("Reading tasks and preparing screenshots…"),
+            None => div().text_color(theme::muted()).child("Preparing preview…"),
         });
     };
     // The review temporarily has no head during its background refresh.
@@ -371,9 +421,9 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         Some(PreviewIssue::Branch(why)) => Some(*why),
         _ => None,
     };
-    let mut body = div()
+    let body = div()
         .id("pr-preview")
-        .flex_1()
+        .when(form.existing.is_none(), |d| d.flex_1())
         .min_h_0()
         .overflow_y_scroll()
         .flex()
@@ -400,8 +450,108 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
                 )
                 .child(icon("arrow", 14., theme::muted()))
                 .child(div().min_w_0().max_w_full().font_family(theme::MONO).text_size(px(12.)).clipped(draft.source.base.clone())),
+        );
+    let body = if let Some(pr) = &form.existing {
+        let url = format!("https://github.com/{}/pull/{}", draft.repository, pr.number);
+        body.child(
+            panel()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .p(px(14.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(pr.title.clone()))
+                        .child(div().text_color(theme::muted()).text_size(px(12.)).child(format!(
+                            "{} #{} · {}",
+                            draft.repository,
+                            pr.number,
+                            match pr.state {
+                                PrState::Merged => "Merged",
+                                PrState::Closed => "Closed",
+                                PrState::Open => "Open",
+                            }
+                        ))),
+                )
+                .child(button("visit-closed-pr", "Open on GitHub", false).on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))),
         )
-        .child(div().flex_none().child(form.title.clone()));
+    } else {
+        compose(body, shell, w, form, draft, stale.is_none() && branch.is_none(), cx)
+    };
+    let unavailable = match form.issue() {
+        Some(PreviewIssue::Unavailable(reason)) => Some(*reason),
+        _ => None,
+    };
+    let view_only = unavailable.is_some() || form.existing.as_ref().is_some_and(|pr| pr.state != PrState::Closed);
+    let footer = div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .pt(px(12.))
+        .border_t_1()
+        .border_color(theme::rule())
+        .child(div().flex_1().min_w_0().text_color(theme::muted()).text_size(px(12.)).child(if let Some(reason) = stale {
+            status(reason, theme::warning())
+        } else if let Some(reason) = branch {
+            div().text_color(theme::body()).child(reason)
+        } else if let Some(reason) = unavailable {
+            div().child(reason)
+        } else if form.existing.is_some() {
+            div().when(!view_only, |d| d.child("Keeps the original description and discussion."))
+        } else {
+            div().child("Keeps your local fork open.")
+        }))
+        .when(stale.is_some() || !view_only, |d| d.child(close(if shell.publishing_pr { "Hide" } else { "Cancel" }, cx)))
+        .child(if shell.publishing_pr {
+            busy_button("pr-busy", if form.existing.is_some() { "Reopening…" } else { "Publishing" })
+        } else if stale.is_some() {
+            reload(cx)
+        } else if branch.is_some() {
+            let project = source.project.clone();
+            button("pr-review-base", "Review branch", true).on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
+        } else if let Some(pr) = &form.existing {
+            if view_only {
+                close("Done", cx)
+            } else {
+                let reopen = match &held {
+                    Some(why) => idle_button("reopen-pr", "Reopen PR", why.clone()),
+                    None => button("reopen-pr", "Reopen PR", true).on_click(cx.listener(|this, _, _, cx| this.publish_pr(cx))),
+                };
+                reopen.gap(px(4.)).child(format!("#{}", pr.number))
+            }
+        } else if let Some(why) = &held {
+            idle_button("publish-pr", "Create pull request", why.clone())
+        } else if form.drafting.is_some() {
+            idle_button("publish-pr", "Create pull request", "Review the summary before publishing.")
+        } else if form.title.read(cx).text().trim().is_empty() {
+            idle_button("publish-pr", "Create pull request", "Enter a title.")
+        } else {
+            button("publish-pr", "Create pull request", true).on_click(cx.listener(|this, _, _, cx| this.publish_pr(cx)))
+        });
+    pane.child(heading)
+        .child(body)
+        .when_some(form.error.as_ref().filter(|_| form.issue().is_none()), |d, error| {
+            d.child(notice(Tone::Fail, "Could not confirm the pull request", format!("{error:#}")))
+        })
+        .child(footer)
+}
+
+fn compose(
+    body: gpui::Stateful<Div>,
+    shell: &Shell,
+    w: &World,
+    form: &Form,
+    draft: &Draft,
+    current: bool,
+    cx: &mut Context<Shell>,
+) -> gpui::Stateful<Div> {
+    let mut body = body.child(div().flex_none().child(form.title.clone()));
     let empty = form.summary.read(cx).text().trim().is_empty();
     let target = super::checkout::draft_target(shell, w);
     let summary_action = if form.drafting.is_some() {
@@ -419,7 +569,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         } else {
             "Sign in to an agent to generate a summary.".to_owned()
         };
-        let target = target.filter(|_| empty && !shell.publishing_pr && stale.is_none() && branch.is_none());
+        let target = target.filter(|_| empty && !shell.publishing_pr && current);
         action("draft-pr-summary")
             .flex()
             .items_center()
@@ -592,42 +742,5 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         }
         body = body.child(card);
     }
-    let footer = div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .pt(px(12.))
-        .border_t_1()
-        .border_color(theme::rule())
-        .child(div().flex_1().min_w_0().text_color(theme::muted()).text_size(px(12.)).child(if let Some(reason) = stale {
-            status(reason, theme::warning())
-        } else if let Some(reason) = branch {
-            div().text_color(theme::body()).child(reason)
-        } else {
-            div().child("Keeps your local fork open.")
-        }))
-        .child(close(if shell.publishing_pr { "Hide" } else { "Cancel" }, cx))
-        .child(if shell.publishing_pr {
-            busy_button("pr-busy", "Publishing")
-        } else if stale.is_some() {
-            reload(cx)
-        } else if branch.is_some() {
-            let project = source.project.clone();
-            button("pr-review-base", "Review branch", true).on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
-        } else if let Some(why) = &held {
-            idle_button("publish-pr", "Create pull request", why.clone())
-        } else if form.drafting.is_some() {
-            idle_button("publish-pr", "Create pull request", "Review the summary before publishing.")
-        } else if form.title.read(cx).text().trim().is_empty() {
-            idle_button("publish-pr", "Create pull request", "Enter a title.")
-        } else {
-            button("publish-pr", "Create pull request", true).on_click(cx.listener(|this, _, _, cx| this.publish_pr(cx)))
-        });
-    pane.child(heading)
-        .child(body)
-        .when_some(form.error.as_ref().filter(|_| stale.is_none() && branch.is_none()), |d, error| {
-            d.child(notice(Tone::Fail, "Could not confirm the pull request", format!("{error:#}")))
-        })
-        .child(footer)
+    body
 }
