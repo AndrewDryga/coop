@@ -354,7 +354,8 @@ A host the policy allows and nothing has used is outlined and says "Allowed, not
 project selected and no box running, the map is that project's whole allowlist: what its next run
 may reach.
 
-- A project's rules are the ones `coop net` lists, and the sentence above the map is coop's own.
+- The map uses the rules from `coop net`. Hover over **Network settings** to see
+  what new runs can reach when no approval is pending.
   When `coop net` says new runs need your approval, a panel under the counters names each waiting
   project with coop's reason and a Review button, and Needs you gets an item; both open the
   approval panel. A project whose services have no network rules is listed there too, as

@@ -36,7 +36,13 @@ Keep a project settings save separate from a permission decision. Preview the
 file changes and removed rules before saving. If the new file requests access,
 read and show the new approval and wait for an explicit answer.
 
+Keep routine next-run policy explanations in the Network settings tooltip.
+The live session diagram only needs actionable warnings and data availability.
+
 ## Changelog
+- 2026-12-16 — The owner flagged the CLI policy sentence atop the session
+  map. Checked Network, approval panels and the CLI summary. Only the map
+  repeated this explanation beside live traffic.
 - 2026-12-16 — Checked Network, Needs you and fork review entry points. They share the native panel.
 - 2026-12-14 — written with the service rules offer: `coop approve --json` carries `service_rules`
   with a digest, `--digest … --yes` adds and approves them, and the app's Add rules opens the panel

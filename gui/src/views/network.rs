@@ -732,17 +732,14 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .child(inspect(ActivityLink::Hosts, stat("Hosts blocked", counts.hosts, theme::text()), cx));
 
     let (map, map_h) = diagram(shell, w, &sources, &hosts, cx);
-    // For one project, coop's own sentence about what a new run can reach.
     let policy = shell.scope.project.as_ref().and_then(|name| w.project(name)).and_then(|p| p.policy.as_ref());
-    // A waiting request and services with no rules have their own panel; any other line that needs the person shows in amber here.
-    let attention = policy.is_some_and(|p| !p.attention.is_empty() && p.pending.is_none() && !p.services_need_rules);
-    let about = match policy {
-        // coop's summary would describe the access that waits, which no run has yet.
-        Some(p) if p.pending.is_some() => String::new(),
-        Some(p) if attention => p.attention.clone(),
-        _ if !w.net.note.is_empty() && live == 0 => w.net.note.clone(),
-        Some(p) => p.summary.clone(),
-        _ => String::new(),
+    // The policy describes future runs. Pending access has its own review panel.
+    let summary = policy.filter(|p| p.pending.is_none() && !p.summary.is_empty());
+    let note = match policy {
+        Some(p) if p.pending.is_some() => None,
+        Some(p) if !p.services_need_rules && !p.attention.is_empty() => Some((&p.attention, theme::warning())),
+        _ if live == 0 && !w.net.note.is_empty() => Some((&w.net.note, theme::muted())),
+        _ => None,
     };
     let key = |mark: Div, text: &'static str| div().flex().items_center().gap(px(6.)).child(mark).child(text);
     let legend = div()
@@ -767,22 +764,18 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .flex_col()
         .child(panel_head(
             "What each session reaches",
-            // A waiting request, or services with no rules, is not here: the panel under the counters names it.
             div()
                 .min_w_0()
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .child(
-                    div()
-                        .min_w_0()
-                        .text_size(px(12.5))
-                        .text_color(if attention { theme::warning() } else { theme::muted() })
-                        .clipped(about),
-                )
+                .when_some(note, |d, (text, color)| {
+                    d.child(div().min_w_0().text_size(px(12.5)).text_color(color).clipped(text.clone()))
+                })
                 .when_some(shell.scope.project.clone().filter(|_| !approval_open(shell, w)), |d, project| {
                     d.child(
                         button("network-settings", "Network settings", false)
+                            .when_some(summary, |d, p| d.tooltip(tip(p.summary.clone())))
                             .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&project, cx))),
                     )
                 }),
