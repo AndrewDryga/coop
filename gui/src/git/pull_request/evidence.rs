@@ -3,7 +3,7 @@
 use super::Task;
 use crate::model::shot_views;
 use anyhow::{Result, ensure};
-use image::{ImageFormat, ImageReader, Rgba, RgbaImage};
+use image::{ImageFormat, ImageReader, Pixel, Rgba, RgbaImage, imageops};
 use rustix::fs::{Mode, OFlags, open, openat};
 use std::fs::File;
 use std::io::{Cursor, Read};
@@ -22,6 +22,16 @@ pub struct Picture {
 pub struct Group {
     pub view: String,
     pub pictures: Vec<Picture>,
+}
+
+impl Group {
+    pub fn caption(&self) -> String {
+        self.view.replace(['-', '_'], " ")
+    }
+
+    pub fn comparison(&self) -> Option<&Picture> {
+        self.pictures.get(2).filter(|p| p.label == "Comparison")
+    }
 }
 
 #[derive(Default)]
@@ -77,24 +87,63 @@ fn read(root: &File, task: &Path, name: &str, decoded: &mut u64) -> Result<RgbaI
     Ok(pixels)
 }
 
-// Mark changes over the result, including any area added or removed by a resize.
+// Both panes share a scale and origin. Transparent padding makes a
+// resize visible even when the added area has a solid background.
 fn comparison(before: &RgbaImage, after: &RgbaImage) -> Option<RgbaImage> {
     let w = before.width().max(after.width());
     let h = before.height().max(after.height());
-    if u64::from(w) * u64::from(h) > MAX_PIXELS {
-        return None;
+    let scale = (1600. / w as f64).min(2400. / h as f64).min(1.);
+    let size = |v| ((v as f64 * scale).round() as u32).max(1);
+    let (w, h) = (size(w), size(h));
+    let pane = |src: &RgbaImage| {
+        let mut pane = RgbaImage::new(w, h);
+        if scale < 1. {
+            let small = imageops::thumbnail(src, size(src.width()), size(src.height()));
+            imageops::replace(&mut pane, &small, 0, 0);
+        } else {
+            imageops::replace(&mut pane, src, 0, 0);
+        }
+        pane
+    };
+    let (mut left, mut right) = (pane(before), pane(after));
+    let diff = crate::shot_diff::compare(&left, &right).ok()?;
+    for side in [&mut left, &mut right] {
+        for (x, y, pixel) in side.enumerate_pixels_mut() {
+            if pixel[3] == 0 {
+                *pixel = Rgba([18, 21, 26, 255]);
+            }
+            pixel.blend(diff.mask.get_pixel(x / crate::shot_diff::CELL, y / crate::shot_diff::CELL));
+        }
+        for &(x, y, width, height) in diff.regions.iter().take(400) {
+            outline(side, x, y, width, height);
+        }
     }
-    Some(RgbaImage::from_fn(w, h, |x, y| {
-        let a = before.get_pixel_checked(x, y);
-        let b = after.get_pixel_checked(x, y);
-        let changed = match (a, b) {
-            (Some(a), Some(b)) => a.0.iter().zip(b.0).any(|(&v, w)| v.abs_diff(w) > 24),
-            (None, None) => return Rgba([0, 0, 0, 0]),
-            _ => true,
-        };
-        let [r, g, b, alpha] = b.or(a).unwrap().0;
-        if changed { Rgba([220 + r / 8, g / 3, 90 + b / 3, 255]) } else { Rgba([r / 2, g / 2, b / 2, alpha]) }
-    }))
+    let mut pair = RgbaImage::from_pixel(w * 2 + 12, h, Rgba([30, 34, 41, 255]));
+    imageops::replace(&mut pair, &left, 0, 0);
+    imageops::replace(&mut pair, &right, i64::from(w + 12), 0);
+    Some(pair)
+}
+
+fn outline(pane: &mut RgbaImage, x: u32, y: u32, width: u32, height: u32) {
+    let (l, t) = (x.saturating_sub(7), y.saturating_sub(7));
+    let (r, b) = ((x + width + 6).min(pane.width() - 1), (y + height + 6).min(pane.height() - 1));
+    let radius = 8.min((r - l) / 2).min((b - t) / 2);
+    // Trace only the border, including the four rounded corners.
+    let color = Rgba([255, 46, 136, 210]);
+    for y in t..=b {
+        let dy = radius.saturating_sub((y - t).min(b - y));
+        let inset = radius - (radius * radius - dy * dy).isqrt();
+        let (start, end) = (l + inset, r - inset);
+        if (y - t).min(b - y) < 2 || end - start < 4 {
+            for x in start..=end {
+                pane.get_pixel_mut(x, y).blend(&color);
+            }
+        } else {
+            for x in [start, start + 1, end.saturating_sub(1), end] {
+                pane.get_pixel_mut(x, y).blend(&color);
+            }
+        }
+    }
 }
 
 impl Gallery {
@@ -103,6 +152,10 @@ impl Gallery {
     }
 
     fn save(&mut self, folder: &Path, group: &mut Vec<Picture>, label: &'static str, pixels: &RgbaImage) -> Result<()> {
+        if self.count >= 150 || self.bytes > 100 << 20 {
+            self.skipped += 1;
+            return Ok(());
+        }
         let name = format!("{:04}.png", self.count + 1);
         let path = folder.join(&name);
         pixels.save(&path)?;
@@ -112,7 +165,8 @@ impl Gallery {
             return Ok(());
         }
         let thumbnail = folder.join(format!("preview-{name}"));
-        let scale = (480. / pixels.width() as f64).min(300. / pixels.height() as f64).min(1.);
+        let (max_w, max_h) = if label == "Comparison" { (1440., 640.) } else { (760., 440.) };
+        let scale = (max_w / pixels.width() as f64).min(max_h / pixels.height() as f64).min(1.);
         let size = |v| ((v as f64 * scale).round() as u32).max(1);
         image::imageops::thumbnail(pixels, size(pixels.width()), size(pixels.height())).save(&thumbnail)?;
         self.count += 1;
@@ -158,7 +212,10 @@ impl Gallery {
                     let label = if after.as_ref() == Some(&view) { "Screenshot" } else { "After" };
                     gallery.save(folder, &mut pictures, label, pixels)?;
                 }
-                if let (Some(a), Some(b)) = (&a, &b) {
+                if pictures.len() == 2
+                    && gallery.count < 150
+                    && let (Some(a), Some(b)) = (&a, &b)
+                {
                     if let Some(diff) = comparison(a, b) {
                         gallery.save(folder, &mut pictures, "Comparison", &diff)?;
                     } else {
@@ -172,5 +229,31 @@ impl Gallery {
             gallery.tasks.push(groups);
         }
         Ok(gallery)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn comparisons_mark_both_sides_and_keep_resized_edges() {
+        let before = RgbaImage::from_pixel(128, 96, Rgba([100, 100, 100, 255]));
+        let mut after = before.clone();
+        after.put_pixel(48, 48, Rgba([240, 200, 140, 255]));
+        let pair = comparison(&before, &after).unwrap();
+        for x in [0, 140] {
+            assert!(pair.get_pixel(x, 0)[0] < 100);
+            assert!(pair.get_pixel(x + 49, 41)[0] > 200);
+        }
+        assert_eq!(pair.get_pixel(48, 48), before.get_pixel(48, 48));
+        assert_eq!(pair.get_pixel(188, 48), after.get_pixel(48, 48));
+
+        let thin = RgbaImage::from_pixel(1, 32, Rgba([12, 12, 12, 255]));
+        let taller = RgbaImage::from_pixel(1, 64, Rgba([12, 12, 12, 255]));
+        let pair = comparison(&thin, &taller).unwrap();
+        assert_eq!(pair.dimensions(), (14, 64));
+        assert!(pair.get_pixel(0, 50)[0] > 100);
+        assert!(pair.get_pixel(13, 50)[0] > 100);
     }
 }

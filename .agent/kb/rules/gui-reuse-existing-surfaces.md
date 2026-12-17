@@ -2,9 +2,9 @@
 name: gui-reuse-existing-surfaces
 description: reuse existing desktop controls and give detailed investigations a navigable page
 scope: architecture
-sources: [gui/src/views/checkout.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/feed.rs, gui/src/views/timeline.rs, gui/src/views/accounts.rs, gui/src/views/network.rs, gui/src/views/activity.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/ui.rs]
+sources: [gui/src/views/checkout.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/feed.rs, gui/src/views/timeline.rs, gui/src/views/accounts.rs, gui/src/views/network.rs, gui/src/views/activity.rs, gui/src/views/review.rs, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/evidence.rs, gui/src/shot_diff.rs, gui/src/views/tasks.rs, gui/src/ui.rs]
 check: none
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 # Keep each desktop detail in one place
@@ -49,7 +49,16 @@ Keep preparatory work off the path of the first message.
 Keep standalone signing in the branch controls. Show progress on the button
 and open the terminal only when signing fails.
 
+After publishing a pull request, return to the fork with a brief confirmation.
+Make the PR link primary until there are changes to pull. Keep local merge
+in the menu and explain what remains on GitHub when removing the fork.
+Show both sides of each screenshot comparison at full width with the
+same highlights as the image viewer. Keep original images available.
+
 ## Changelog
+- 2026-12-17 — The owner flagged a redundant success screen, ambiguous Merge
+  and tiny comparison images. Checked publish, retry, incoming updates,
+  local merge and discard, both image upload paths and the image viewer.
 - 2026-12-16 — The target branch in Review sat four pixels high at 2×.
   Checked both fork and branch headings and the checkout breadcrumb.
   Measured matching text baselines and centered icons in the fork render.

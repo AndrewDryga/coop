@@ -17,6 +17,7 @@ use crate::ui::*;
 mod comments;
 pub(crate) use comments::Comments;
 mod composer;
+pub(super) use composer::{draft_target, run_draft};
 mod feed;
 mod history;
 mod selection;

@@ -4,7 +4,7 @@ description: keep Git actions and commit drafts within the reviewed selection
 scope: architecture
 sources: [gui/src/views/checkout/history.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, gui/src/views/checkout/feed.rs, gui/src/ui.rs, gui/src/git/checkout.rs, gui/src/git/checkout/hunks.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/checkout.rs, gui/src/git/tests.rs, internal/cli/desktop_commit.go, internal/cli/sign.go, gui/src/views/review.rs, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/sync.rs, internal/forkctl/desktop.go]
 check: none
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 # Keep actions within the reviewed selection
@@ -43,8 +43,10 @@ whose parent IDs change. An unsigned count cannot predict a rewrite count.
 
 For fork pull requests, allow independent changes to the target branch
 when the reviewed commits and merge base still match. If the preview
-goes stale, offer Reload preview in place. Keep the edited title and
-screenshot choice and require a fresh click to publish.
+goes stale, offer Reload preview in place. Keep manual title and summary edits
+and the screenshot choice. Require a fresh click to publish. Draft a summary
+only on request, from task titles, finished steps and commit subjects.
+Keep the summary editable and ignore late results after edits or reload.
 Attach only the previewed pictures to the PR description. Show any
 fallback image branch before confirmation. A Git LFS cache or filter
 alone must never trigger a fork upload. Send only the objects named
@@ -56,6 +58,8 @@ the clean, idle fork. Hold the host lifecycle lock during desktop writes
 to a fork.
 
 ## Changelog
+- 2026-12-17 — Checked both commit and PR drafting. They share model
+  selection, cancellation and isolation. Only commit drafts use a patch.
 - 2026-12-16 — Checked PR creation, retry, Merge, checkout edits and the
   parent branch's Fetch and rebase. Only the linked fork gets a counted
   Pull, independent of the project's upstream.

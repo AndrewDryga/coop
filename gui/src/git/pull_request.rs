@@ -203,61 +203,90 @@ impl Draft {
         self.review.commits.iter().map(|c| c.subject.as_str())
     }
 
+    pub fn subject(&self, id: &str) -> &str {
+        self.review.commits.iter().find(|c| c.id == id).map_or("", |c| c.subject.as_str())
+    }
+
     pub fn commits_for(&self, task: &Task) -> &[String] {
         self.task_commits.get(&task.task_id).map_or(&[], Vec::as_slice)
     }
 
-    pub fn body(&self, images: bool) -> Result<String> {
-        let body = description(self, images);
+    pub fn summary_input(&self, target: &str) -> serde_json::Value {
+        // Whitelist the same human-readable evidence as the preview. No
+        // local paths, screenshots, logs, or uncommitted checkout data.
+        let tasks = self.tasks().iter().map(|t| serde_json::json!({"title":t.title,"completed":t.completed})).collect::<Vec<_>>();
+        serde_json::json!({"target":target,"pr":{"tasks":tasks,"commits":self.commits().collect::<Vec<_>>()}})
+    }
+
+    fn body(&self, summary: &str, images: bool) -> Result<String> {
+        let body = description(self, summary, images);
         // gh replaces each local path with an asset URL after uploading.
         let reserve = if images && self.evidence.is_none() { self.gallery.count * 80 } else { 0 };
         ensure!(
             body.len() + reserve <= 65536,
-            "The pull request description is too long for GitHub. Shorten the tasks or reduce the screenshots."
+            "The pull request description is too long for GitHub. Shorten the summary or omit screenshots."
         );
         Ok(body)
     }
 }
 
-fn description(draft: &Draft, images: bool) -> String {
-    let review = &draft.review;
-    if review.tasks.is_empty() {
-        return format!(
-            "## Changes\n\n{}",
-            review.commits.iter().map(|c| format!("- {}", plain(&c.subject))).collect::<Vec<_>>().join("\n")
-        );
+fn description(draft: &Draft, summary: &str, images: bool) -> String {
+    let mut out = String::new();
+    for paragraph in summary.split("\n\n").filter(|s| !s.trim().is_empty()) {
+        out.push_str(&format!("{}\n\n", plain(paragraph)));
     }
-    let mut out = String::from("## Completed tasks\n\n");
-    for (i, task) in review.tasks.iter().enumerate() {
-        let summary = short(&task.title, 110);
-        out.push_str(&format!("<details>\n<summary>{}</summary>\n\n", plain(&summary)));
-        if summary != task.title {
-            out.push_str(&format!("{}\n\n", plain(&task.title)));
+    if draft.tasks().is_empty() {
+        out.push_str("## Changes\n\n");
+        out.push_str(&draft.commits().map(|c| format!("- {}", plain(c))).collect::<Vec<_>>().join("\n"));
+        return out;
+    }
+
+    out.push_str("## Completed tasks\n\n");
+    for (i, task) in draft.tasks().iter().enumerate() {
+        let title = plain(&task.title);
+        let commits = draft.commits_for(task);
+        let views = &draft.gallery.tasks[i];
+        if task.completed.is_empty() && commits.is_empty() && (!images || views.is_empty()) {
+            out.push_str(&format!("**{title}**\n\n"));
+            continue;
         }
-        for line in &task.completed {
-            out.push_str(&format!("- {}\n", plain(line)));
-        }
-        out.push_str(&format!("\nTask &#183; {}\n", plain(&task.task_id)));
-        for commit in draft.commits_for(task) {
-            out.push_str(&format!("\n{}\n", plain(commit)));
+        out.push_str(&format!("<details>\n<summary><strong>{title}</strong></summary>\n\n"));
+        for step in &task.completed {
+            out.push_str(&format!("- [x] {}\n", plain(step)));
         }
         if images {
-            for group in &draft.gallery.tasks[i] {
-                if !group.view.is_empty() {
-                    out.push_str(&format!("\n**{}**\n", plain(&group.view)));
-                }
-                let mut headers = Vec::new();
-                let mut links = Vec::new();
-                for picture in &group.pictures {
-                    headers.push(picture.label);
+            for group in views {
+                let image = |pic: &evidence::Picture| {
                     let path = match &draft.evidence {
-                        Some(sha) => format!("../blob/{sha}/{}?raw=true", picture.name),
-                        None => format!("./{}", picture.name),
+                        Some(sha) => format!("../blob/{sha}/{}?raw=true", pic.name),
+                        None => format!("./{}", pic.name),
                     };
-                    links.push(format!("![{}]({path})", picture.label));
+                    format!("![{}]({path})", pic.label)
+                };
+                if !group.view.is_empty() {
+                    out.push_str(&format!("\n#### {}\n\n", plain(&group.caption())));
                 }
-                out.push_str(&format!("\n| {} |\n|{}\n| {} |\n", headers.join(" | "), " --- |".repeat(headers.len()), links.join(" | ")));
+                if let Some(pair) = group.comparison() {
+                    out.push_str(&format!("{}\n\n", image(pair)));
+                    out.push_str("<details>\n<summary>Original screenshots</summary>\n\n");
+                    out.push_str(&format!(
+                        "| Before | After |\n| --- | --- |\n| {} | {} |\n\n</details>\n\n",
+                        image(&group.pictures[0]),
+                        image(&group.pictures[1])
+                    ));
+                } else {
+                    for picture in &group.pictures {
+                        out.push_str(&format!("{}\n\n", image(picture)));
+                    }
+                }
             }
+        }
+        if !commits.is_empty() {
+            out.push_str("\n");
+            out.push_str(if commits.len() == 1 { "Commit " } else { "Commits " });
+            let links = commits.iter().map(|sha| format!("[{}](https://github.com/{}/commit/{sha})", &sha[..8], draft.repository));
+            out.push_str(&links.collect::<Vec<_>>().join(" · "));
+            out.push('\n');
         }
         out.push_str("\n</details>\n\n");
     }

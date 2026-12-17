@@ -36,7 +36,7 @@ func TestDesktopCommitMessageIsolation(t *testing.T) {
 	}
 	cfg := &config.Config{Homes: true}
 	for _, provider := range []string{"codex", "claude"} {
-		spec := draftSpec(cfg, dir, provider, "+chosen", io.Discard)
+		spec := draftSpec(cfg, dir, provider, commitDraft{Patch: "+chosen"}, io.Discard)
 		if slices.Contains(spec.Cmd, "--skip-git-repo-check") != (provider == "codex") {
 			t.Errorf("unexpected empty workspace arguments for %s", provider)
 		}
@@ -58,6 +58,25 @@ func TestDesktopCommitMessageReply(t *testing.T) {
 		out.Reset()
 		if code, err := writeCommitDraft(&out, invalid); err == nil || code == 0 || out.Len() != 0 {
 			t.Fatal("invalid reply reached the composer")
+		}
+	}
+}
+
+func TestDesktopPullRequestSummary(t *testing.T) {
+	dir := t.TempDir()
+	input := `{"target":"codex","pr":{"tasks":[{"title":"Save search","completed":["Keep filters"]}],"commits":["Remember filters"],"log":"private"}}`
+	d, err := readCommitDraft(dir, strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := draftSpec(&config.Config{Homes: true}, dir, "codex", d, io.Discard)
+	prompt := spec.Cmd[len(spec.Cmd)-1]
+	if !spec.RepoReadOnly || !spec.FormatCorrection || spec.Network || !strings.Contains(prompt, "pull request") || !strings.Contains(prompt, "Keep filters") || !strings.Contains(prompt, "Remember filters") || strings.Contains(prompt, "private") {
+		t.Fatal("unexpected PR draft input or sandbox")
+	}
+	for _, invalid := range []string{`{"pr":{}}`, `{"pr":{"commits":["test"]},"patch":"extra","paths":[".env"]}`, strings.Replace(input, "Save search", strings.Repeat("a", 65537), 1), strings.Replace(input, "Save search", "-----BEGIN OPENSSH PRIVATE KEY-----", 1)} {
+		if _, err := readCommitDraft(dir, strings.NewReader(invalid)); err == nil {
+			t.Error("accepted invalid PR draft")
 		}
 	}
 }

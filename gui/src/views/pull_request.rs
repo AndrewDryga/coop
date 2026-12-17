@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui::{Context, Div, Entity, FontWeight, ObjectFit, div, img, prelude::*, px};
 
-use crate::git::pull_request::{Draft, Incoming, PreviewIssue, Published, Source, check_incoming};
+use crate::git::pull_request::{Draft, Incoming, PreviewIssue, Source, check_incoming};
 use crate::input::TextInput;
 use crate::model::{Fork, ForkReview, Project, World};
 use crate::theme::{self, DISPLAY};
@@ -56,6 +56,10 @@ impl Shell {
         if self.pr_watch.as_ref().is_some_and(|watch| watch.source == source) {
             return;
         }
+        self.watch_pr(source, None, cx);
+    }
+
+    fn watch_pr(&mut self, source: Source, incoming: Option<Incoming>, cx: &mut Context<Self>) {
         let target = source.clone();
         let task = cx.spawn(async move |this, cx| {
             loop {
@@ -89,7 +93,7 @@ impl Shell {
                 cx.background_executor().timer(Duration::from_secs(60)).await;
             }
         });
-        self.pr_watch = Some(Watch { source, incoming: None, failed: false, _task: task });
+        self.pr_watch = Some(Watch { source, incoming, failed: false, _task: task });
     }
 
     pub(super) fn linked_pr(&self, source: &Source) -> Option<&Incoming> {
@@ -139,7 +143,10 @@ pub struct Form {
     draft: Option<Arc<Draft>>,
     images: bool,
     error: Option<anyhow::Error>,
-    result: Option<Published>,
+    summary: Entity<TextInput>,
+    drafting: Option<Arc<()>>,
+    generated: Option<String>,
+    draft_error: Option<String>,
 }
 
 impl Form {
@@ -172,7 +179,25 @@ impl Shell {
             title.update(cx, |input, cx| input.set_text(text, cx));
         }
         cx.observe(&title, |_, _, cx| cx.notify()).detach();
-        self.pull_request = Some(Form { source: source.clone(), title: title.clone(), draft: None, images, error: None, result: None });
+        let summary = cx.new(|cx| TextInput::new("Describe what changed and why…", cx).area());
+        if let Some(f) = previous {
+            let text = f.summary.read(cx).text();
+            if f.generated.as_ref() != Some(&text) {
+                summary.update(cx, |input, cx| input.set_text(&text, cx));
+            }
+        }
+        cx.observe(&summary, |_, _, cx| cx.notify()).detach();
+        self.pull_request = Some(Form {
+            source: source.clone(),
+            title: title.clone(),
+            draft: None,
+            images,
+            error: None,
+            summary,
+            drafting: None,
+            generated: None,
+            draft_error: None,
+        });
         cx.spawn(async move |this, cx| {
             let result = cx.background_executor().spawn(async move { Draft::prepare(source) }).await;
             let _ = this.update(cx, |this, cx| {
@@ -203,45 +228,101 @@ impl Shell {
         }
     }
 
+    fn draft_pr_summary(&mut self, target: String, cx: &mut Context<Self>) {
+        if self.publishing_pr {
+            return;
+        }
+        let Some(form) = &mut self.pull_request else { return };
+        let Some(draft) = form.draft.clone() else { return };
+        if form.drafting.is_some() || !form.summary.read(cx).text().trim().is_empty() || form.issue().is_some() {
+            return;
+        }
+        let field = form.summary.clone();
+        let ticket = Arc::downgrade(form.drafting.insert(Arc::new(())));
+        form.draft_error = None;
+        cx.spawn(async move |this, cx| {
+            let worker = ticket.clone();
+            let requested = target.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { super::checkout::run_draft(&draft.source.dir, draft.summary_input(&requested), &worker) })
+                .await;
+            let _ = this.update(cx, |shell, cx| {
+                let same_target = {
+                    let w = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                    super::checkout::draft_target(shell, &w).as_ref() == Some(&target)
+                };
+                let Some(form) = shell.pull_request.as_mut().filter(|f| f.summary == field && ticket.strong_count() > 0) else { return };
+                form.drafting = None;
+                if same_target && field.read(cx).text().trim().is_empty() {
+                    match result {
+                        Ok(text) => {
+                            field.update(cx, |input, cx| input.set_text(&text, cx));
+                            form.generated = Some(text);
+                        }
+                        Err(error) => form.draft_error = Some(format!("{error:#}")),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn publish_pr(&mut self, cx: &mut Context<Self>) {
         if self.mode != Mode::Live || self.op_running() {
             return;
         }
         let Some(form) = &mut self.pull_request else { return };
-        if form.issue().is_some() {
+        if form.issue().is_some() || form.drafting.is_some() {
             return;
         }
         let Some(draft) = form.draft.clone() else { return };
         let title = form.title.read(cx).text();
+        let summary = form.summary.read(cx).text();
         let images = form.images;
         form.error = None;
         self.publishing_pr = true;
         cx.spawn(async move |this, cx| {
             let copy = draft.clone();
-            let result = cx.background_executor().spawn(async move { copy.publish(&title, images) }).await;
+            let result = cx.background_executor().spawn(async move { copy.publish(&title, &summary, images) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.publishing_pr = false;
-                if result.is_ok() {
-                    this.pr_watch = None;
-                }
-                let active = this.pull_request.as_mut().filter(|form| form.draft.as_ref().is_some_and(|d| Arc::ptr_eq(d, &draft)));
-                match (active, result) {
-                    (Some(form), Ok(pr)) => form.result = Some(pr),
-                    (Some(form), Err(e)) => {
-                        form.error = Some(e);
-                        this.refresh_pr_source(cx);
-                    }
-                    (None, Ok(pr)) => {
-                        let link = format!("{}/pull/{}", draft.repository, pr.number);
+                let active = this.pull_request.as_ref().is_some_and(|form| form.draft.as_ref().is_some_and(|d| Arc::ptr_eq(d, &draft)));
+                match result {
+                    Ok(pr) => {
+                        // Return to the same fork and tab without stealing focus if
+                        // the user hid the preview or switched forks during upload.
+                        if active {
+                            this.pull_request = None;
+                        }
+                        if let Some(watch) = this.pr_watch.as_mut().filter(|w| w.source == draft.source) {
+                            let linked = Incoming::published(&draft, pr.number);
+                            if pr.tracking_failed {
+                                // There's no saved record to poll. Keep the verified
+                                // link usable while the person is still on this fork.
+                                watch.incoming = Some(linked);
+                            } else {
+                                this.watch_pr(draft.source.clone(), Some(linked), cx);
+                            }
+                        }
+                        let link = format!("{} #{}", draft.repository, pr.number);
                         if pr.tracking_failed {
-                            this.warn(format!("Pull request {link} is open. Could not save its link for updates."), cx);
+                            this.warn(format!("{link} is open. Could not save its link for updates."), cx);
                         } else if pr.check_images {
-                            this.warn(format!("Pull request {link} is open. Check the screenshots on GitHub."), cx);
+                            this.warn(format!("{link} is open. Check GitHub for missing screenshots."), cx);
                         } else {
-                            this.say(format!("Pull request {link} is on GitHub."), cx);
+                            this.say(format!("{link} is open on GitHub."), cx);
                         }
                     }
-                    (None, Err(e)) => this.warn(format!("{e:#}"), cx),
+                    Err(e) if active => {
+                        if let Some(form) = &mut this.pull_request {
+                            form.error = Some(e);
+                        }
+                        this.refresh_pr_source(cx);
+                    }
+                    Err(e) => this.warn(format!("{e:#}"), cx),
                 }
                 cx.notify();
             });
@@ -251,7 +332,7 @@ impl Shell {
     }
 }
 
-pub fn render(shell: &Shell, form: &Form, source: &Source, held: Option<String>, cx: &mut Context<Shell>) -> Div {
+pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Option<String>, cx: &mut Context<Shell>) -> Div {
     let close = |label, cx: &mut Context<Shell>| {
         button("close-pr", label, false).on_click(cx.listener(|this, _, _, cx| {
             this.pull_request = None;
@@ -280,37 +361,6 @@ pub fn render(shell: &Shell, form: &Form, source: &Source, held: Option<String>,
             None => div().text_color(theme::muted()).child("Reading tasks and preparing screenshots…"),
         });
     };
-    if let Some(pr) = &form.result {
-        let number = pr.number;
-        let url = format!("https://github.com/{}/pull/{number}", draft.repository);
-        return pane.child(
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(16.))
-                .child(empty_state(
-                    "check-circle",
-                    &format!("{} #{number}", draft.repository),
-                    if pr.tracking_failed {
-                        "The pull request is open. Could not save its link for updates."
-                    } else if pr.check_images {
-                        "The pull request is open. Check GitHub for missing screenshots."
-                    } else {
-                        "The pull request is on GitHub. Your local fork is still here."
-                    },
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(8.))
-                        .child(close("Done", cx))
-                        .child(button("visit-pr", "Open on GitHub", true).on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))),
-                ),
-        );
-    }
     // The review temporarily has no head during its background refresh.
     let stale = match form.issue() {
         Some(PreviewIssue::Changed(why)) => Some(*why),
@@ -352,6 +402,57 @@ pub fn render(shell: &Shell, form: &Form, source: &Source, held: Option<String>,
                 .child(div().min_w_0().max_w_full().font_family(theme::MONO).text_size(px(12.)).clipped(draft.source.base.clone())),
         )
         .child(div().flex_none().child(form.title.clone()));
+    let empty = form.summary.read(cx).text().trim().is_empty();
+    let target = super::checkout::draft_target(shell, w);
+    let summary_action = if form.drafting.is_some() {
+        super::tasks::compose_stop("stop-pr-summary", "Stop writing the summary").on_click(cx.listener(|shell, _, _, cx| {
+            if let Some(form) = &mut shell.pull_request {
+                form.drafting = None;
+                cx.notify();
+            }
+        }))
+    } else {
+        let hint = if !empty {
+            "Clear the summary to generate another draft.".to_owned()
+        } else if let Some(agent) = &target {
+            format!("Send task titles, completed steps and commit subjects to {agent} for a summary.")
+        } else {
+            "Sign in to an agent to generate a summary.".to_owned()
+        };
+        let target = target.filter(|_| empty && !shell.publishing_pr && stale.is_none() && branch.is_none());
+        action("draft-pr-summary")
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_size(px(12.5))
+            .text_color(if target.is_some() { theme::body() } else { theme::muted() })
+            .child(icon("wand", 14., theme::muted()))
+            .child("Generate summary")
+            .tooltip(tip(hint))
+            .when_some(target, |d, target| {
+                d.hover(|s| s.text_color(theme::text()))
+                    .on_click(cx.listener(move |this, _, _, cx| this.draft_pr_summary(target.clone(), cx)))
+            })
+    };
+    body = body
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap(px(7.))
+                .child(
+                    div()
+                        .h(px(23.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(13.)).child("Summary"))
+                        .child(summary_action),
+                )
+                .child(form.summary.clone()),
+        )
+        .when_some(form.draft_error.as_ref().filter(|_| empty), |d, e| d.child(notice(Tone::Warn, "Couldn’t draft a summary", e.clone())));
     let gallery = &draft.gallery;
     if gallery.count > 0 {
         body = body.child(
@@ -424,33 +525,70 @@ pub fn render(shell: &Shell, form: &Form, source: &Source, held: Option<String>,
                         div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(task.title.clone()),
                     ),
                 )
-                .children(task.completed.iter().map(|line| div().child(format!("•  {line}"))))
-                .child(div().min_w_0().text_size(px(11.5)).text_color(theme::muted()).clipped(format!("Task · {}", task.task_id)))
-                .children(draft.commits_for(task).iter().map(|c| div().text_size(px(12.)).text_color(theme::muted()).child(c.clone())));
+                .children(task.completed.iter().map(|line| {
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .pl(px(23.))
+                        .child(icon("check", 13., theme::muted()).mt(px(2.)))
+                        .child(div().flex_1().min_w_0().child(line.clone()))
+                }));
         if form.images {
             for group in &gallery.tasks[i] {
-                let mut row = div().flex().gap(px(10.));
                 let pictures: Vec<_> =
                     group.pictures.iter().map(|pic| pic.thumbnail.with_file_name(&pic.name).to_string_lossy().into_owned()).collect();
+                let pair = group.comparison().is_some();
+                let mut heading = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .mt(px(4.))
+                    .text_size(px(12.))
+                    .text_color(theme::muted())
+                    .child(div().flex_1().min_w_0().clipped(group.caption()));
                 for (index, picture) in group.pictures.iter().enumerate() {
                     let paths = pictures.clone();
+                    let open = action(gpui::SharedString::from(format!("pr-shot-{}", picture.name)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_lightbox(paths.clone(), index, cx)));
+                    if index + 1 < group.pictures.len() {
+                        heading = heading.child(open.text_color(theme::body()).hover(|s| s.text_color(theme::text())).child(picture.label));
+                        continue;
+                    }
+                    if !pair && group.pictures.len() > 1 {
+                        heading = heading.child(picture.label);
+                    }
                     shell.drawn_thumbs.borrow_mut().draw(&picture.thumbnail);
-                    row = row.child(
-                        action(gpui::SharedString::from(format!("pr-shot-{}", picture.name)))
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(5.))
-                            .child(img(picture.thumbnail.clone()).w_full().h(px(118.)).rounded(px(6.)).object_fit(ObjectFit::Contain))
-                            .child(div().text_center().text_size(px(12.)).text_color(theme::muted()).child(picture.label))
-                            .on_click(cx.listener(move |this, _, _, cx| this.open_lightbox(paths.clone(), index, cx))),
+                    card = card.child(heading).child(
+                        open.w_full()
+                            .h(px(if pair { 224. } else { 260. }))
+                            .rounded(px(6.))
+                            .overflow_hidden()
+                            .bg(theme::bg())
+                            .tooltip(tip(if pair { "Open side-by-side comparison" } else { "Open screenshot" }))
+                            .child(img(picture.thumbnail.clone()).size_full().object_fit(ObjectFit::Contain)),
                     );
+                    break;
                 }
-                card = card
-                    .when(!group.view.is_empty(), |d| d.child(div().min_w_0().text_color(theme::muted()).clipped(group.view.clone())))
-                    .child(row);
             }
+        }
+        if !draft.commits_for(task).is_empty() {
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(7.))
+                    .text_color(theme::muted())
+                    .text_size(px(11.5))
+                    .child(icon("commit", 13., theme::muted()))
+                    .children(draft.commits_for(task).iter().map(|sha| {
+                        div()
+                            .id(gpui::SharedString::from(format!("pr-commit-{i}-{sha}")))
+                            .font_family(theme::MONO)
+                            .child(sha[..8].to_owned())
+                            .tooltip(tip(draft.subject(sha).to_owned()))
+                    })),
+            );
         }
         body = body.child(card);
     }
@@ -479,6 +617,8 @@ pub fn render(shell: &Shell, form: &Form, source: &Source, held: Option<String>,
             button("pr-review-base", "Review branch", true).on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
         } else if let Some(why) = &held {
             idle_button("publish-pr", "Create pull request", why.clone())
+        } else if form.drafting.is_some() {
+            idle_button("publish-pr", "Create pull request", "Review the summary before publishing.")
         } else if form.title.read(cx).text().trim().is_empty() {
             idle_button("publish-pr", "Create pull request", "Enter a title.")
         } else {

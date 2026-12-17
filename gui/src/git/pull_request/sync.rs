@@ -120,14 +120,7 @@ impl Link {
 }
 
 pub(super) fn remember(draft: &Draft, number: u64) -> Result<()> {
-    Link {
-        repo: draft.repository.clone(),
-        number,
-        branch: draft.branch.clone(),
-        base: draft.source.base.clone(),
-        synced: draft.source.head.clone(),
-    }
-    .save(&draft.source)
+    Incoming::published(draft, number).link.save(&draft.source)
 }
 
 pub fn check_incoming(source: &Source) -> Result<Option<Incoming>> {
@@ -136,6 +129,17 @@ pub fn check_incoming(source: &Source) -> Result<Option<Incoming>> {
 }
 
 impl Incoming {
+    pub fn published(draft: &Draft, number: u64) -> Self {
+        let link = Link {
+            repo: draft.repository.clone(),
+            number,
+            branch: draft.branch.clone(),
+            base: draft.source.base.clone(),
+            synced: draft.source.head.clone(),
+        };
+        Self { link, remote: draft.source.head.clone(), count: 0, diverged: false }
+    }
+
     pub fn url(&self) -> String {
         format!("https://github.com/{}/pull/{}", self.link.repo, self.link.number)
     }

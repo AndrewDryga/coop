@@ -2680,13 +2680,21 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     let incoming = linked.filter(|pr| pr.count > 0 || pr.diverged);
     let pulling = shell.pulling_pr.as_ref() == Some(&source);
     if let Some(form) = shell.pull_request.as_ref().filter(|form| form.matches(&source)) {
-        return super::pull_request::render(shell, form, &source, held("publish"), cx);
+        return super::pull_request::render(shell, w, form, &source, held("publish"), cx);
     }
     let (name_a, project_a) = (f.name.clone(), project.name.clone());
     let broken = matches!(standing_of(shell, &project.name, f), "Failed" | "Checks failed");
     // coop refused the last merge for the person's checkout: once it is clean, the same merge goes.
     let refused = run_read(shell, &project.name, f).is_some_and(|r| r.refused && !r.stale);
     let merge_label = if refused { "Merge again" } else { "Merge" };
+    let visit = |pr: &crate::git::pull_request::Incoming, primary, cx: &mut Context<Shell>| {
+        let url = pr.url();
+        button("visit-linked-pr", "PR", primary)
+            .gap(px(4.))
+            .child(format!("#{}", pr.number()))
+            .tooltip(tip("Open pull request on GitHub"))
+            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+    };
 
     let actions = div()
         .flex()
@@ -2752,12 +2760,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                     this.pr_watch = None;
                     cx.notify();
                 }))))
-        .when_some(linked, |d, pr| {
-            let url = pr.url();
-            d.child(button("visit-linked-pr", "PR", false).gap(px(4.)).child(format!("#{}", pr.number()))
-                .tooltip(tip("Open pull request on GitHub"))
-                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))))
-        })
+        .when_some(linked.filter(|_| broken || incoming.is_some() || pulling), |d, pr| d.child(visit(pr, false, cx)))
         .when(pulling, |d| d.child(busy_button("pulling-pr", "Pulling…")))
         .when_some(incoming.filter(|_| !pulling), |d, pr| {
             if pr.diverged {
@@ -2790,7 +2793,10 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         })
         .when(!broken && incoming.is_none() && !pulling, |d| {
             if let Some(why) = held("merge") {
-                return d.child(idle_button("fork-merge", merge_label, why));
+                return d.child(match linked {
+                    Some(pr) => visit(pr, true, cx),
+                    None => idle_button("fork-merge", merge_label, why),
+                });
             }
             let direct = checked || refused;
             let open = shell.run_menu == Some("merge-more");
@@ -2801,30 +2807,78 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                     this.confirm_merge = true;
                     cx.notify();
                 }));
-            if direct && (shell.mode == Mode::Demo || linked.is_some()) {
+            if direct && shell.mode == Mode::Demo {
                 return d.child(merge(cx));
             }
-            let choices = open.then(|| super::tasks::menu_card("menu-merge", 260., cx)
-                .top(relative(1.)).right_0().mt(px(6.))
-                .when(!direct, |d| d.child(menu_row("merge-checks", None, "Run checks first".into(), None, false)
-                    .tooltip(tip("Tests a temporary copy rebased onto your branch. It changes nothing."))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.run_menu = None;
-                        this.start_op(OpKind::Checks, cx)
-                    }))))
-                .when(shell.mode == Mode::Live && linked.is_none(), |d| d.child(
-                    menu_row("fork-pr", None, "Create pull request…".into(), None, false)
-                        .tooltip(tip("Preview the tasks and screenshots before sharing the fork on GitHub."))
-                        .on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx)))))
-                .when(!direct, |d| d.child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
-                    .child(menu_row("merge-anyway", None, "Merge anyway".into(), None, false)
-                        .tooltip(tip("Asks once more, then merges. coop runs the project's checks as part of every merge and stops if they fail."))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.run_menu = None;
-                            this.confirm_discard = false;
-                            this.confirm_merge = true;
-                            cx.notify();
-                        })))));
+            let choices = open.then(|| {
+                super::tasks::menu_card("menu-merge", 260., cx)
+                    .top(relative(1.))
+                    .right_0()
+                    .mt(px(6.))
+                    .when(!direct, |d| {
+                        d.child(
+                            menu_row("merge-checks", None, "Run checks first".into(), None, false)
+                                .tooltip(tip("Tests a temporary copy rebased onto your branch. It changes nothing."))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.run_menu = None;
+                                    this.start_op(OpKind::Checks, cx)
+                                })),
+                        )
+                    })
+                    .when(shell.mode == Mode::Live && linked.is_none(), |d| {
+                        d.child(
+                            menu_row("fork-pr", None, "Create pull request…".into(), None, false)
+                                .tooltip(tip("Preview the tasks and screenshots before sharing the fork on GitHub."))
+                                .on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx))),
+                        )
+                    })
+                    .when(!direct, |d| d.child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule())))
+                    .when(!direct || linked.is_some(), |d| {
+                        d.child(
+                            menu_row(
+                                "merge-anyway",
+                                None,
+                                if linked.is_some() { "Merge locally…" } else { "Merge anyway" }.into(),
+                                None,
+                                false,
+                            )
+                            .tooltip(tip("Confirms before running checks and merging into your local branch."))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.run_menu = None;
+                                this.confirm_discard = false;
+                                this.confirm_merge = true;
+                                cx.notify();
+                            })),
+                        )
+                    })
+            });
+            if let Some(pr) = linked {
+                return d.child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(1.))
+                        .child(visit(pr, true, cx).rounded_r(px(0.)))
+                        .child(
+                            action("fork-merge-more")
+                                .h(px(28.))
+                                .w(px(24.))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .rounded_r(px(8.))
+                                .bg(if open { theme::amber_hover() } else { theme::amber() })
+                                .hover(|s| s.bg(theme::amber_hover()))
+                                .when(!open, |d| d.tooltip(tip("Local fork actions")))
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("merge-more", "", cx)))
+                                .child(icon("chevron-down", 13., theme::on_accent())),
+                        )
+                        .when_some(choices, |d, choices| d.child(gpui::deferred(choices).with_priority(2))),
+                );
+            }
             d.child(div().relative().flex().flex_none().items_center().gap(px(3.))
                 .when(direct, |d| d.child(merge(cx)))
                 .child(action(if direct { "fork-merge-more" } else { "fork-merge" })
@@ -2903,7 +2957,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                     .child(div().flex_1().min_w_0().child(f.drift_line.clone())),
             )
         })
-        .when(shell.confirm_merge && held("merge").is_none(), |d| {
+        .when(shell.confirm_merge && incoming.is_none() && held("merge").is_none(), |d| {
             // The second press. It says everything the merge will do.
             d.child(
                 div()
@@ -2922,9 +2976,39 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(format!("Merge {commits} {} into {into}?", if commits == 1 { "commit" } else { "commits" })))
-                            .when(asked.is_some_and(|a| !a.answered), |d| d.child(div().flex().items_center().gap(px(7.)).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(theme::warning()).child(icon("alert", 13., theme::warning())).child("Your review has not been answered yet.")))
-                            .child(div().text_size(px(12.5)).text_color(theme::body()).child("coop rebases them onto your branch, runs the project checks, signs them if you sign commits, and then deletes the fork.")),
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme::text())
+                                    .child(format!("Merge {commits} {} into {into}?", if commits == 1 { "commit" } else { "commits" })),
+                            )
+                            .when(asked.is_some_and(|a| !a.answered), |d| {
+                                d.child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(7.))
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme::warning())
+                                        .child(icon("alert", 13., theme::warning()))
+                                        .child("Your review has not been answered yet."),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(theme::body())
+                                    .child("Coop rebases the commits, runs checks, signs if configured, and deletes the local fork."),
+                            )
+                            .when_some(linked, |d, pr| {
+                                d.child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .text_color(theme::body())
+                                        .child(format!("This won’t merge PR #{} on GitHub.", pr.number())),
+                                )
+                            }),
                     )
                     .child(button("merge-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
                         this.confirm_merge = false;
@@ -2940,15 +3024,19 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
             if commits > 0 {
                 lost.push(format!("{commits} unmerged {}", if commits == 1 { "commit" } else { "commits" }));
             }
-            if f.uncommitted {
-                lost.push("its uncommitted changes".to_string());
+            let dirty = shell.fork_count().and_then(Result::ok).map_or(f.uncommitted, |n| n > 0);
+            if dirty {
+                lost.push("uncommitted changes".to_string());
             }
             let unread = review.as_ref().is_some_and(|r| !r.failed.is_empty());
             let mut said = match lost.len() {
                 // An unread fork's commits could not be counted, so nothing here says it is empty.
-                _ if unread => format!("coop deletes the fork's folder and its session. It could not read this fork, so the commits it holds are not counted here.{}", if f.uncommitted { " It has uncommitted changes." } else { "" }),
-                0 => "coop deletes the fork's folder and its session.".to_string(),
-                _ => format!("coop deletes the fork's folder and its session, with {}.", lost.join(" and ")),
+                _ if unread => format!(
+                    "Deletes the local folder and session. Coop couldn’t count the fork’s commits.{}",
+                    if dirty { " It has uncommitted changes." } else { "" }
+                ),
+                0 => "Deletes the local folder and session.".to_string(),
+                _ => format!("Deletes the local folder and session, including {}.", lost.join(" and ")),
             };
             // Discarding stops whatever still works in the fork: its loop, its agent, its other boxes.
             let talking = shell.fork_threads.get(&(project.name.clone(), f.name.clone())).is_some_and(|t| !matches!(t.state(), crate::acp::State::Off));
@@ -2960,6 +3048,11 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
             }
             if f.blocked > 0 {
                 said.push_str(&format!(" {} {} blocked.", f.blocked, if f.blocked == 1 { "task stays" } else { "tasks stay" }));
+            }
+            if let Some(pr) = linked {
+                said.push_str(&format!(" PR #{} and its branch stay on GitHub.", pr.number()));
+            } else if shell.pr_watch.as_ref().is_some_and(|watch| watch.failed) {
+                said.push_str(" GitHub is unchanged.");
             }
             let (project_d, name_d) = (project.name.clone(), f.name.clone());
             d.child(

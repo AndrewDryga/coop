@@ -62,6 +62,10 @@ fn generate(
     let patch = checkout::draft_patch(dir, snapshot, selection)?;
     let paths: Vec<_> = selection.keys().map(|&i| &snapshot.files[i].path).collect();
     let payload = serde_json::json!({"target":target,"paths":paths,"patch":patch});
+    run_draft(project, payload, request)
+}
+
+pub(in crate::views) fn run_draft(project: &str, payload: serde_json::Value, request: &Weak<()>) -> anyhow::Result<String> {
     anyhow::ensure!(request.strong_count() > 0, "Cancelled");
     let mut child = Command::new(live::find("coop"))
         .arg("__desktop-commit-message")
@@ -107,6 +111,10 @@ fn choice(saved: Option<(String, Option<String>)>, providers: &[crate::model::Pr
         .and_then(|p| p.accounts.iter().filter(|a| a.ok).max_by_key(|a| a.default))
         .map(|a| crate::model::run_spec(&provider, model.as_deref(), None, (!a.default && !a.name.is_empty()).then_some(a.name.as_str())));
     Choice { provider, model, target }
+}
+
+pub(in crate::views) fn draft_target(shell: &Shell, w: &World) -> Option<String> {
+    choice(shell.commit_model(), &w.providers).target
 }
 
 fn model_picker(shell: &Shell, w: &World, chosen: &Choice, cx: &mut Context<Shell>) -> Div {

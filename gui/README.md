@@ -435,16 +435,20 @@ The Review page follows work from a fork to the remote:
 ### Open a GitHub pull request
 
 In **Review**, select a fork and choose **Merge ▾ → Create pull request…**.
-After checks pass, use the arrow beside **Merge**. Check the destination,
-edit the title and click any screenshot to inspect it. Only the final
-**Create pull request** button publishes anything. Your checkout, local
-fork and task queue stay in place.
+After checks pass, use the arrow beside **Merge**. Check the destination
+and edit the title. Write a summary or choose **Generate summary** to
+draft one with your commit message model. This sends task titles, completed
+steps and commit subjects to the model. You can stop generation or edit
+the draft before you share it.
 
-Each completed task gets a short heading. Expand it on GitHub to see the
-finished steps, commits tagged with its task ID and any screenshots. For each view Coop includes the original
-and latest image with changes highlighted in a third image. With numbered
-versions and no original, it compares the last two. Tasks without images
-still appear. With no tasks, the description lists the commits.
+The summary appears first on GitHub. Expand a task to see its completed
+steps, screenshots and commit links. Each comparison shows the original
+and latest image side by side, with the changes outlined on both. With
+numbered versions and no original, Coop compares the last two. Click a
+comparison in the preview to enlarge it, or use **Before** and **After**
+to inspect the originals. On GitHub, expand **Original screenshots**.
+Tasks without images still appear. With no tasks, the description lists
+the commits.
 
 Use a GitHub.com origin with push access and sign in with `gh auth login`.
 Your checkout and GitHub can have different commits on the target branch
@@ -453,8 +457,9 @@ If the PR would include other local commits, **Review branch** shows
 what you haven't pushed.
 
 If the fork, tasks or destination change, click **Reload preview**.
-Coop keeps your edited title and screenshot choice. Review the changes
-and click **Create pull request** when you're ready.
+Coop keeps your edited title, manually edited summary and screenshot choice.
+Generate a fresh summary if you used the draft without editing it.
+Only **Create pull request** publishes the branch and description.
 
 Coop pushes the reviewed commit to a new `coop/…` branch. **Include screenshots**
 [attaches images to the PR description](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli)
@@ -467,10 +472,14 @@ for the pictures. Both methods keep screenshots out of the code diff.
 If creation is interrupted, retry to find the existing pull request.
 If some uploads failed, open the PR on GitHub to check the images.
 
+After publishing, you return to the fork in Review. Click **PR #42** to
+open it on GitHub. The arrow beside it offers **Merge locally…**.
+Discarding the local fork leaves the PR and its branch on GitHub.
+
 Coop remembers PRs you create on this Mac. While you review the fork,
-Coop checks GitHub about once a minute. Click **PR #42** to open the PR.
-When its branch is ahead, **Pull 2 commits** replaces **Merge** and shows
-the number of incoming commits. Commit or discard any fork edits first.
+Coop checks GitHub about once a minute. When the PR branch is ahead,
+**Pull 2 commits** becomes the primary action and shows the incoming count.
+Commit or discard any fork edits first.
 
 Pull updates only the idle fork. Review the new commits before merging.
 Coop can fast-forward a linear history. Diverged branches, merge commits,

@@ -23,6 +23,7 @@ mod onboard;
 mod queue;
 mod setup;
 mod shelltool;
+mod shot_diff;
 mod start;
 mod updater;
 mod theme;

@@ -65,9 +65,9 @@ impl Draft {
             let mut fields = line.split('\x1f');
             let id = fields.next().unwrap_or_default();
             commits.insert(id);
-            if let Some(commit) = self.review.commits.iter().find(|c| c.id == id) {
-                for task in fields.filter(|f| !f.is_empty()) {
-                    self.task_commits.entry(task.to_string()).or_default().push(format!("{} · {}", &id[..12], commit.subject));
+            if self.review.commits.iter().any(|c| c.id == id) {
+                for task in fields.filter(|f| !f.is_empty()).collect::<BTreeSet<_>>() {
+                    self.task_commits.entry(task.to_string()).or_default().push(id.to_string());
                 }
             }
         }
@@ -107,14 +107,14 @@ impl Draft {
         self.evidence.as_ref().map(|sha| format!("coop-images/{}", &sha[..16]))
     }
 
-    pub fn publish(&self, title: &str, images: bool) -> Result<Published> {
+    pub fn publish(&self, title: &str, summary: &str, images: bool) -> Result<Published> {
         let current = op_view(&self.source.dir)?;
         ensure!(repository(&current)? == self.repository, PreviewIssue::Changed("The GitHub repository changed."));
         let tip = parent(&current, &self.source.base)?;
         ensure!(read_review(&self.source)? == self.review, PreviewIssue::Changed("The commits or tasks changed."));
         self.check_range(&tip, false)?;
         let url = format!("https://github.com/{}.git", self.repository);
-        let mut published = self.send(title, images, &url)?;
+        let mut published = self.send(title, summary, images, &url)?;
         published.tracking_failed = super::sync::remember(self, published.number).is_err();
         Ok(published)
     }
@@ -173,12 +173,12 @@ impl Draft {
         self.check_range(tip, true)
     }
 
-    pub(super) fn send(&self, title: &str, images: bool, url: &str) -> Result<Published> {
+    pub(super) fn send(&self, title: &str, summary: &str, images: bool, url: &str) -> Result<Published> {
         ensure!(
             !title.trim().is_empty() && title.chars().count() <= 256 && !title.chars().any(char::is_control),
             "Enter a one-line title of up to 256 characters."
         );
-        let body = self.body(images)?;
+        let body = self.body(summary, images)?;
         let attach = images && self.gallery.count > 0 && self.evidence.is_none();
         let owner = self.repository.split_once('/').unwrap().0;
         let pulls = format!("repos/{}/pulls", self.repository);
