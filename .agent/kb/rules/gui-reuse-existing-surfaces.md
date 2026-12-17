@@ -18,8 +18,9 @@ Give investigations that need search, sorting and history their own page.
 Start with the selection the reader clicked. Keep a clear route back.
 Use the shared page header for the parent breadcrumb, title and scope.
 Center the parent breadcrumb between its navigation icons. Use `header_text`
-for project and branch labels that share the title's baseline. Center the
-branch icon with those labels. Check the rendered header at native scale.
+for project and branch labels that share the title's baseline, including
+the fork and branch headings in Review. Center the fork arrow with the
+agent icon. Check the rendered header at native scale.
 Keep back navigation in the header. For a live file list, watch the visible checkout
 and show the file count on its entry button. Disable the button when clean
 and keep recovery actions reachable.
@@ -49,6 +50,9 @@ Keep standalone signing in the branch controls. Show progress on the button
 and open the terminal only when signing fails.
 
 ## Changelog
+- 2026-12-16 — The target branch in Review sat four pixels high at 2×.
+  Checked both fork and branch headings and the checkout breadcrumb.
+  Measured matching text baselines and centered icons in the fork render.
 - 2026-12-16 — The owner flagged a terminal showing only successful signing.
   Checked Review and Needs you. Both lead to the same branch action. Push
   and Sign and push still stream progress across branches.

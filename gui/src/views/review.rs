@@ -2814,15 +2814,26 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         .flex()
         .flex_col()
         .gap(px(10.))
-        .child(review_heading(agent_icon(&agent_of(&f.agent), RunKind::Fork, 18., theme::text()), div().flex_1()
+        .child(review_heading(
+            agent_icon(&agent_of(&f.agent), RunKind::Fork, 18., theme::text()),
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_end()
+                .gap(px(10.))
+                .child(
+                    header_text(div().id("review-fork-name"), DISPLAY, 18., FontWeight::SEMIBOLD, cx)
                         .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(div().id("review-fork-name").min_w_0().font_family(DISPLAY).text_size(px(18.)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(f.name.clone()).when(!f.branch.is_empty(), |d| d.tooltip(tip(format!("Branch {}", f.branch)))))
-                        .child(icon("arrow", 14., theme::muted()))
-                        .child(div().min_w_0().font_family(MONO).text_size(px(13.)).text_color(theme::body()).clipped(into.clone()))
-                        .when(f.isolated, |d| d.child(tag("isolated"))), actions))
+                        .text_color(theme::text())
+                        .clipped(f.name.clone())
+                        .when(!f.branch.is_empty(), |d| d.tooltip(tip(format!("Branch {}", f.branch)))),
+                )
+                .child(icon("arrow", 14., theme::muted()).self_center())
+                .child(header_text(div(), MONO, 13., FontWeight::NORMAL, cx).min_w_0().text_color(theme::body()).clipped(into.clone()))
+                .when(f.isolated, |d| d.child(tag("isolated").self_center())),
+            actions,
+        ))
         .child(
             // What the tabs below do not already say: where, who, how big, how far.
             div()
@@ -3341,22 +3352,23 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
                 .child(
                     div()
                         .flex()
-                        .items_center()
+                        .items_end()
                         .gap(px(10.))
                         .when(failure.is_some(), |d| d.flex_wrap().gap_y(px(2.)))
                         .child(
-                            div()
+                            header_text(div(), DISPLAY, 18., FontWeight::SEMIBOLD, cx)
                                 .min_w_0()
                                 .max_w(px(280.))
-                                .font_family(DISPLAY)
-                                .text_size(px(18.))
-                                .line_height(px(24.))
-                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::text())
                                 .clipped(project.name.clone()),
                         )
-                        .child(div().min_w_0().font_family(MONO).text_size(px(13.)).text_color(theme::body()).clipped(b.name.clone()))
-                        .children(indicator),
+                        .child(
+                            header_text(div(), MONO, 13., FontWeight::NORMAL, cx)
+                                .min_w_0()
+                                .text_color(theme::body())
+                                .clipped(b.name.clone()),
+                        )
+                        .children(indicator.map(|d| d.self_center())),
                 )
                 .child(div().text_size(px(12.5)).text_color(theme::muted()).clipped(sub)),
             actions,
