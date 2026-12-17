@@ -2,7 +2,7 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/views/checkout/history.rs, internal/cli/status.go, gui/src/views/checkout/comments.rs, gui/src/views/checkout/feed.rs, gui/src/git/checkout/hunks.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, internal/cli/desktop_commit.go, gui/src/approve/settings.rs, gui/src/approve.rs, internal/cli/fork_acp.go, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/evidence.rs, internal/forkctl/review_json.go, gui/src/ui/settings.rs, gui/src/updater.rs, gui/package.sh, gui/src/shelltool.rs, internal/cli/status_containers.go, internal/runtime/runtime.go, gui/src/changes.rs, gui/src/diagnostics.rs, gui/src/acp/switch.rs, gui/src/git/checkout/undo.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/acp.rs, gui/src/git.rs, gui/src/git/checkout.rs, gui/src/views/checkout.rs, internal/tasks/state_periods.go, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs, gui/src/setup.rs, internal/cli/init_plan.go]
+sources: [gui/src/views/checkout/history.rs, internal/cli/status.go, gui/src/views/checkout/comments.rs, gui/src/views/checkout/feed.rs, gui/src/git/checkout/hunks.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, internal/cli/desktop_commit.go, gui/src/approve/settings.rs, gui/src/approve.rs, internal/cli/fork_acp.go, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/evidence.rs, internal/forkctl/review_json.go, gui/src/ui/settings.rs, gui/src/updater.rs, gui/package.sh, gui/src/shelltool.rs, internal/cli/status_containers.go, internal/runtime/runtime.go, gui/src/changes.rs, gui/src/diagnostics.rs, gui/src/acp/switch.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/acp.rs, gui/src/git.rs, gui/src/git/checkout.rs, gui/src/views/checkout.rs, internal/tasks/state_periods.go, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs, gui/src/setup.rs, internal/cli/init_plan.go]
 updated: 2026-12-16
 ---
 
@@ -145,23 +145,29 @@ for the tint, since pending discard targets can differ from that selection.
 Staged edits in reverse
 and working edits forward share the index as their base. Check both round trips
 before combining changes. Preserve the unselected edits and reject overlaps.
-For partial discard, Undo checks both the remaining file and its index entry.
+For partial discard, Restore checks both the remaining file and its index entry.
 The hunk toolbar discards just one hunk immediately. The file menu
 confirms its own highlighted paths in place. Keep discard controls out
-of the commit composer. Discards and Undo restart the watcher with
-the current diff mounted and unchanged previews cached. Match the newest Undo receipt,
+of the commit composer. Discards and restores restart the watcher with
+the current diff mounted and unchanged previews cached. Match the newest discard receipt,
 private index and expected file fingerprint before carrying picks across
 a hunk discard. Verify the ordered edits and their Git layers before
-renumbering them. Inline Undo can then invert that mapping.
+renumbering them. Restoring from history can then invert that mapping.
 
 The checkout watcher reads the latest receipt, or the full seven-day list
 while Discard history is open. It checks each path once per snapshot and
 batches index reads. Restore rechecks the selected receipt under the index
 lock, even when another discard is newer. Keep each group together.
 Single hunks keep a checksummed reverse edit in `hunk.json` for the file
-and, if changed, the index. The displaced original stays until publication.
+and, if changed, the index. Save the selected unified hunk alongside it so
+a later edit cannot change the preview. Older reverse edits can span just
+part of a line. Reconstruct them only against the verified remaining bytes.
+The displaced original stays until publication.
 Rebuild in the disposable Git view and check the original fingerprint before
 installing. Whole files and older receipts still use `files/` and `staged.patch`.
+History rebuilds the saved staging area in a temporary index with private
+objects. Diff against the recorded commit and saved files. Only the expanded
+file loads its preview, independently of Restore eligibility.
 
 Checkout comments keep the selected excerpt and the hash of the exact
 preview. Hidden hunk starts include leading context. A pending comment
@@ -772,6 +778,8 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-16 — Checked previews of blocked discards, old hunk data and
+  grouped files against the saved commit after HEAD moved.
 - 2026-12-16 — Checked mode edits, file-only saves and changed approval requests.
 - 2026-12-16 — Verified independent discard recovery, conflict checks and compact hunk storage.
 - 2026-12-16 — Measured the loop probe against full project status and

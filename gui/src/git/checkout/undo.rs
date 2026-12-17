@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod preview;
+
 const WEEK: u64 = 7 * 86400;
 
 #[derive(Clone, PartialEq)]
@@ -313,6 +315,12 @@ pub fn restore(dir: &str, undo: &Undo) -> Result<()> {
     restore_selection(dir, undo)
 }
 
+fn read_hunk(folder: &Path, info: &Receipt) -> Result<hunks::Reverse> {
+    let bytes = fs::read(folder.join("hunk.json"))?;
+    ensure!(<[u8; 32]>::from(Sha256::digest(&bytes)) == info.patch, "The saved hunk changed.");
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
 // Rebuild in the disposable Git view. A failed check leaves the receipt
 // reusable. The same fingerprint and no-overwrite checks apply to both formats.
 fn expand_hunk(dir: &str, view: &OpView, lock: &Path, root: &File, folder: &Path, info: &Receipt) -> Result<File> {
@@ -323,9 +331,7 @@ fn expand_hunk(dir: &str, view: &OpView, lock: &Path, root: &File, folder: &Path
     let expected = info.partial.get(path).context(STALE)?;
     ensure!(hunks::entry(view, lock, path)? == *expected, "Staging changed for {path}.");
     unchanged(root, file, after)?;
-    let bytes = fs::read(folder.join("hunk.json"))?;
-    ensure!(<[u8; 32]>::from(Sha256::digest(&bytes)) == info.patch, "The saved hunk changed.");
-    let hunk: hunks::Reverse = serde_json::from_slice(&bytes)?;
+    let hunk = read_hunk(folder, info)?;
     let (current, mode) = contents(root, path)?;
     let saved = view.dir.join("restored");
     let out = saved.join(path);

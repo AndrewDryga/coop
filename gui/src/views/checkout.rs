@@ -52,8 +52,7 @@ enum Refresh {
     Undo,
 }
 
-// Keep one previous snapshot for the inline Undo. The Git receipt remains
-// authoritative even after leaving Review or restarting the app.
+// Reconcile staged neighbors when restoring the most recent hunk from history.
 struct RemovedHunk {
     target: history::Target,
     before: Arc<Snapshot>,
@@ -80,7 +79,7 @@ pub struct Review {
     refresh: Option<Refresh>,
     removed: Option<RemovedHunk>,
     demo_hunks: DemoHunks,
-    show_history: bool,
+    history: Option<history::History>,
     demo_undo: Vec<history::Demo>,
     drafting: Option<Arc<()>>,
     generated: Option<String>,
@@ -164,7 +163,7 @@ impl Shell {
             return;
         };
         let open = self.checkout.is_some();
-        let full_history = self.checkout.as_ref().is_some_and(|r| r.show_history);
+        let full_history = self.checkout.as_ref().is_some_and(|r| r.history.is_some());
         let previous = self.checkout_watch.as_ref().filter(|watch| &watch.project == project && &watch.dir == dir);
         if previous.is_some_and(|watch| watch.open == open && watch.full_history == full_history) {
             return;
@@ -222,6 +221,12 @@ impl Shell {
                             && !shell.checkout_writing
                             && watch.open == shell.checkout.is_some()
                         {
+                            if !watch.history_loaded
+                                && let Some(history) = shell.checkout.as_mut().and_then(|r| r.history.as_mut())
+                            {
+                                // A new watch can put a different receipt at the same position.
+                                history.collapse();
+                            }
                             watch.history = history;
                             watch.history_loaded = true;
                             shell.update_checkout(result, slots, cx);
@@ -399,7 +404,7 @@ impl Shell {
             removed: None,
             menu: None,
             demo_hunks: HashMap::new(),
-            show_history: false,
+            history: None,
             demo_undo: Vec::new(),
             drafting: None,
             generated: None,
@@ -464,24 +469,6 @@ impl Shell {
         r.feed = feed::Feed::default();
         self.checkout_watch = None;
         cx.notify();
-    }
-
-    pub fn checkout_undo_button(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
-        let r = self.checkout.as_ref()?;
-        let target = history::latest(self, r)?;
-        let count = target.count(r);
-        let caption = if r.removed.as_ref().is_some_and(|h| h.target == target && h.remaining.is_none()) {
-            "Hunk discarded · Undo"
-        } else if count == 1 {
-            "Undo discard"
-        } else {
-            "Undo discards"
-        };
-        (!self.checkout_writing && !r.loading && !r.show_history).then(|| {
-            button("undo-discard", caption, false)
-                .tooltip(tip("Restore the last discard. Available for seven days if the files and staging stay unchanged."))
-                .on_click(cx.listener(move |this, _, _, cx| this.write_checkout(Edit::Restore(target.clone()), cx)))
-        })
     }
 
     fn write_checkout(&mut self, edit: Edit, cx: &mut Context<Self>) {
@@ -631,6 +618,9 @@ impl Shell {
             state.checkout.retain(|path| r.demo_hunks.get(path).is_none_or(|h| !h.is_empty()));
         } else if let Some(history::Target::Demo(i)) = restore {
             r.refresh = Some(Refresh::Undo);
+            if let Some(history) = &mut r.history {
+                history.collapse();
+            }
             let saved = r.demo_undo.remove(i);
             if i != r.demo_undo.len() {
                 r.removed = None;
@@ -848,7 +838,7 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
     if let Some(e) = &r.error {
         page = page.child(notice(Tone::Fail, "Could not finish the request", SharedString::from(e.clone())));
     }
-    if r.snapshot.files.is_empty() && !r.show_history {
+    if r.snapshot.files.is_empty() && r.history.is_none() {
         return page
             .child(
                 div()
@@ -876,13 +866,13 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
             .border_color(theme::rule())
             .overflow_hidden()
             .child(file_list(shell, r, cx))
-            .child(if r.show_history {
-                history::pane(shell, r, cx)
+            .child(if let Some(history) = &r.history {
+                history::pane(shell, r, history, cx)
             } else {
                 div().flex_1().min_w_0().flex().flex_col().child(feed::pane(shell, r, cx)).children(comments::tray(r, cx))
             }),
     )
-    .when(!r.show_history, |d| d.child(actions(shell, r, w, cx)))
+    .when(r.history.is_none(), |d| d.child(actions(shell, r, w, cx)))
     .when(shell.run_menu == Some(selection::MENU), |d| {
         d.children(selection::menu(r, shell.op_running() || shell.pulling.contains(&r.project) || r.loading, cx))
     })

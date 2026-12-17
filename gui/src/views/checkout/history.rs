@@ -1,28 +1,30 @@
 //! Discard history uses the existing checkout and its watcher. Opening it
 //! leaves the diff scroll position, checked changes and draft in place.
+use super::super::review;
 use super::*;
 use checkout::undo::Undo;
+use gpui::{AnyElement, ListAlignment, ListState, list};
 use std::time::SystemTime;
 
 pub(super) struct Demo {
     pub files: DemoHunks,
-    line: Option<usize>,
+    hunk: Option<&'static str>,
     at: SystemTime,
 }
 
 impl Demo {
     pub fn capture(r: &Review, selected: &Selection) -> Self {
         let mut files = HashMap::new();
-        let mut line = None;
+        let mut hunk = None;
         for (&i, pick) in selected {
             let path = &r.snapshot.files[i].path;
             let hunks = &r.demo_hunks[path];
             if let Pick::Hunks { ids, .. } = pick {
-                line = hunks[*ids.first().unwrap()].split_whitespace().nth(1).and_then(|s| s[1..].parse().ok());
+                hunk = Some(hunks[*ids.first().unwrap()]);
             }
             files.insert(path.clone(), hunks.clone());
         }
-        Self { files, line, at: SystemTime::now() }
+        Self { files, hunk, at: SystemTime::now() }
     }
 }
 
@@ -44,13 +46,6 @@ impl Target {
                 .is_some_and(|entry| !r.demo_undo[i + 1..].iter().any(|later| later.files.keys().any(|p| entry.files.contains_key(p)))),
         }
     }
-
-    pub fn count(&self, r: &Review) -> usize {
-        match self {
-            Self::Saved(entry) => entry.paths().len(),
-            Self::Demo(i) => r.demo_undo[*i].files.len(),
-        }
-    }
 }
 
 pub(super) fn latest(shell: &Shell, r: &Review) -> Option<Target> {
@@ -66,15 +61,15 @@ impl Shell {
         if let Some(r) = &mut self.checkout
             && r.project == name
         {
-            r.show_history = true;
+            r.history = Some(History::new());
         }
     }
 
     pub fn close_discard_history(&mut self, cx: &mut Context<Self>) -> bool {
         if let Some(r) = &mut self.checkout
-            && r.show_history
+            && r.history.is_some()
         {
-            r.show_history = false;
+            r.history = None;
             cx.notify();
             return true;
         }
@@ -83,10 +78,10 @@ impl Shell {
 }
 
 pub(super) fn link(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Option<gpui::Stateful<Div>> {
-    if !r.show_history && r.demo_undo.is_empty() && shell.checkout_watch.as_ref().is_none_or(|w| w.history.is_empty()) {
+    if r.history.is_none() && r.demo_undo.is_empty() && shell.checkout_watch.as_ref().is_none_or(|w| w.history.is_empty()) {
         return None;
     }
-    let color = if r.show_history { theme::cyan() } else { theme::muted() };
+    let color = if r.history.is_some() { theme::cyan() } else { theme::muted() };
     Some(
         action("discard-history")
             .h(px(38.))
@@ -104,14 +99,14 @@ pub(super) fn link(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Option
             .child("Discard history")
             .on_click(cx.listener(|shell, _, _, cx| {
                 if let Some(r) = &mut shell.checkout {
-                    r.show_history = !r.show_history;
+                    r.history = r.history.is_none().then(History::new);
                     cx.notify();
                 }
             })),
     )
 }
 
-pub(super) fn pane(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
+pub(super) fn pane(shell: &Shell, r: &Review, history: &History, cx: &mut Context<Shell>) -> Div {
     let watch = shell.checkout_watch.as_ref().filter(|w| w.full_history && w.history_loaded);
     let waiting = shell.mode == Mode::Live && watch.is_none();
     let count = watch.map_or(r.demo_undo.len(), |w| w.history.len());
@@ -141,84 +136,263 @@ pub(super) fn pane(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
             empty_state("clock", "No recent discards", "")
         });
     }
+    let list_state = &history.list;
+    let extra = history.expanded.as_ref().map_or(0, Expanded::height);
+    if list_state.item_count() != count + extra {
+        let mut top = list_state.logical_scroll_top();
+        top.item_ix = top.item_ix.min(count + extra - 1);
+        let height = (60. * count as f32 + review::ROW * extra as f32) / (count + extra) as f32;
+        list_state.reset_with_uniform_height(count + extra, px(height));
+        list_state.scroll_to(top);
+    }
     pane.child(
-        uniform_list(
-            "discard-list",
-            count,
-            cx.processor(|shell: &mut Shell, range: std::ops::Range<usize>, _, cx| {
-                let Some(r) = &shell.checkout else { return Vec::new() };
-                range
-                    .filter_map(|i| {
-                        let (target, paths, line, time, reason) = match shell.mode {
-                            Mode::Live => {
-                                let u = shell.checkout_watch.as_ref()?.history.get(i)?;
-                                (Target::Saved(u.clone()), u.paths().collect::<Vec<_>>(), u.hunk(), u.time(), u.blocked.clone())
-                            }
-                            Mode::Demo => {
-                                let n = r.demo_undo.len().checked_sub(i + 1)?;
-                                let u = &r.demo_undo[n];
-                                let target = Target::Demo(n);
-                                let reason = (!target.available(shell, r)).then(|| "Restore the newer discard first".to_owned());
-                                (target, u.files.keys().map(String::as_str).collect(), u.line, u.at, reason)
-                            }
-                        };
-                        let kind = match line {
-                            Some(0) => "Hunk".into(),
-                            Some(n) => format!("Hunk · Line {n}"),
-                            None if paths.len() == 1 => "File".into(),
-                            None => format!("{} files", paths.len()),
-                        };
-                        let title = if paths.len() == 1 { paths[0].to_owned() } else { paths.join(", ") };
-                        let mut row = div()
-                            .id(("discard", i))
-                            .w_full()
-                            .h(px(60.))
-                            .px(px(16.))
-                            .flex()
-                            .items_center()
-                            .gap(px(12.))
-                            .border_b_1()
-                            .border_color(theme::rule())
-                            .hover(|s| s.bg(theme::white(0.025)))
-                            .child(icon(if line.is_some() { "diff" } else { "file" }, 15., theme::muted()))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(3.))
-                                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).clipped(title))
-                                    .child(
-                                        div()
-                                            .text_size(px(12.))
-                                            .text_color(theme::muted())
-                                            .clipped(format!("{kind}  ·  {}", crate::model::weekday_time(time))),
-                                    ),
-                            );
-                        if let Some(text) = reason {
-                            row = row.child(div().min_w_0().text_size(px(12.)).text_color(theme::muted()).clipped(text));
-                            if let Target::Saved(u) = target {
-                                row = row.child(
-                                    icon_button(("show-discard", i), "folder", "Show backup in Finder")
-                                        .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(u.backup()))),
-                                );
-                            }
-                        } else if r.loading || shell.op_running() || shell.pulling.contains(&r.project) {
-                            row = row.child(idle_button(("restore", i), "Restore", "Wait for Git to finish."));
-                        } else {
-                            row = row.child(
-                                button(("restore", i), "Restore", false)
-                                    .on_click(cx.listener(move |shell, _, _, cx| shell.write_checkout(Edit::Restore(target.clone()), cx))),
-                            );
-                        }
-                        Some(row)
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .w_full()
-        .flex_1()
-        .min_h_0(),
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .child(list(list_state.clone(), cx.processor(|shell: &mut Shell, i, _, cx| row(shell, i, cx))).size_full())
+            .child(shell.scroll("discard-list").list_bar(list_state, || {})),
     )
+}
+
+pub(super) struct History {
+    list: ListState,
+    expanded: Option<Expanded>,
+}
+
+impl History {
+    fn new() -> Self {
+        Self { list: ListState::new(0, ListAlignment::Top, px(480.)), expanded: None }
+    }
+
+    pub fn collapse(&mut self) {
+        self.expanded = None;
+    }
+}
+
+// One open receipt and one visible patch, even for a large group. The
+// names and lines share the history scroll area with the other receipts.
+struct Expanded {
+    row: usize,
+    paths: Vec<String>,
+    target: Target,
+    preview: Option<Preview>,
+}
+
+struct Preview {
+    file: usize,
+    result: Option<Result<Diff, String>>,
+    ticket: Arc<()>,
+}
+
+impl Expanded {
+    fn lines(&self) -> std::ops::Range<usize> {
+        let Some(preview) = &self.preview else { return 0..0 };
+        let start = if self.paths.len() > 1 { preview.file + 1 } else { 0 };
+        let len = match &preview.result {
+            Some(Ok(diff)) => diff.rows.len().max(1),
+            _ => 1,
+        };
+        start..start + len
+    }
+
+    fn height(&self) -> usize {
+        self.lines().len() + if self.paths.len() > 1 { self.paths.len() } else { 0 }
+    }
+}
+
+impl Shell {
+    fn expand_discard(&mut self, row: usize, target: Target, cx: &mut Context<Self>) {
+        let Some(r) = &mut self.checkout else { return };
+        let Some(history) = &mut r.history else { return };
+        cx.notify();
+        if history.expanded.as_ref().is_some_and(|e| e.row == row) {
+            history.collapse();
+            return;
+        }
+        let paths = match &target {
+            Target::Saved(u) => u.paths().map(str::to_owned).collect::<Vec<_>>(),
+            Target::Demo(n) => {
+                let Some(saved) = r.demo_undo.get(*n) else { return };
+                let mut paths = saved.files.keys().cloned().collect::<Vec<_>>();
+                paths.sort();
+                paths
+            }
+        };
+        let single = paths.len() == 1;
+        history.expanded = Some(Expanded { row, paths, target, preview: None });
+        history.list.scroll_to(gpui::ListOffset { item_ix: row, offset_in_item: px(0.) });
+        if single {
+            self.inspect_discard(0, cx);
+        }
+    }
+
+    fn inspect_discard(&mut self, file: usize, cx: &mut Context<Self>) {
+        let Some(r) = &mut self.checkout else { return };
+        let Some(history) = &mut r.history else { return };
+        let Some(open) = &mut history.expanded else { return };
+        let Some(path) = open.paths.get(file) else { return };
+        cx.notify();
+        if open.preview.as_ref().is_some_and(|p| p.file == file) {
+            open.preview = None;
+            return;
+        }
+        let ticket = Arc::new(());
+        let result = match &open.target {
+            Target::Demo(n) => {
+                let saved = &r.demo_undo[*n];
+                let patch = saved.hunk.map(str::to_owned).unwrap_or_else(|| saved.files[path].concat());
+                Some(Ok(parse_checkout_diff(&format!("Working tree\ndiff --git a/demo b/demo\n{patch}"))))
+            }
+            Target::Saved(u) => {
+                let u = u.clone();
+                let dir = r.dir.clone();
+                let token = ticket.clone();
+                cx.spawn(async move |this, cx| {
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move { u.preview(&dir, file).map(|text| parse_checkout_diff(&text)).map_err(|e| e.to_string()) })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        if let Some(r) = &mut this.checkout
+                            && let Some(history) = &mut r.history
+                            && let Some(open) = &mut history.expanded
+                            && let Some(preview) = &mut open.preview
+                            && Arc::ptr_eq(&preview.ticket, &token)
+                        {
+                            preview.result = Some(result);
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+                None
+            }
+        };
+        open.preview = Some(Preview { file, result, ticket });
+        history.list.scroll_to(gpui::ListOffset { item_ix: open.row + file, offset_in_item: px(0.) });
+    }
+}
+
+fn row(shell: &Shell, mut i: usize, cx: &mut Context<Shell>) -> AnyElement {
+    let Some(r) = &shell.checkout else { return div().into_any_element() };
+    let mut expanded = false;
+    if let Some(open) = r.history.as_ref().and_then(|h| h.expanded.as_ref()) {
+        expanded = i == open.row;
+        if i > open.row {
+            if i <= open.row + open.height() {
+                return detail(open, i - open.row - 1, cx);
+            }
+            i -= open.height();
+        }
+    }
+    let target = match shell.mode {
+        Mode::Live => shell.checkout_watch.as_ref().and_then(|w| w.history.get(i)).cloned().map(Target::Saved),
+        Mode::Demo => r.demo_undo.len().checked_sub(i + 1).map(Target::Demo),
+    };
+    let Some(target) = target else { return div().into_any_element() };
+    let inspect = target.clone();
+    let (title, count, line, time, reason) = match &target {
+        Target::Saved(u) => (u.paths().next().unwrap_or_default().to_owned(), u.paths().len(), u.hunk(), u.time(), u.blocked.clone()),
+        Target::Demo(n) => {
+            let u = &r.demo_undo[*n];
+            let line = u.hunk.and_then(|s| s.split_whitespace().nth(1)?.get(1..)?.parse().ok());
+            let reason = (!target.available(shell, r)).then(|| "Restore the newer discard first".to_owned());
+            (u.files.keys().min().cloned().unwrap_or_default(), u.files.len(), line, u.at, reason)
+        }
+    };
+    let kind = match line {
+        Some(0) => "Hunk".into(),
+        Some(n) => format!("Hunk · Line {n}"),
+        None if count == 1 => "File".into(),
+        None => format!("{count} files"),
+    };
+    let title = if count == 1 { title } else { format!("{title}  +{}", count - 1) };
+    let mut row = div()
+        .w_full()
+        .h(px(60.))
+        .pr(px(16.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .border_b_1()
+        .border_color(theme::rule())
+        .when(expanded, |d| d.bg(theme::white(0.035)))
+        .child(
+            action(("discard", i))
+                .h_full()
+                .pl(px(14.))
+                .min_w_0()
+                .flex_1()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .hover(|s| s.bg(theme::white(0.025)))
+                .child(icon(if expanded { "chevron-down" } else { "right" }, 14., theme::muted()))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).clipped(title))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(theme::muted())
+                                .clipped(format!("{kind}  ·  {}", crate::model::weekday_time(time))),
+                        ),
+                )
+                .on_click(cx.listener(move |shell, _, _, cx| shell.expand_discard(i, inspect.clone(), cx))),
+        );
+    if let Some(text) = reason {
+        row = row.child(div().min_w_0().text_size(px(12.)).text_color(theme::muted()).clipped(text));
+        if let Target::Saved(u) = target {
+            row = row.child(
+                icon_button(("show-discard", i), "folder", "Show backup in Finder")
+                    .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(u.backup()))),
+            );
+        }
+    } else if r.loading || shell.op_running() || shell.pulling.contains(&r.project) {
+        row = row.child(idle_button(("restore", i), "Restore", "Wait for Git to finish."));
+    } else {
+        row = row.child(
+            button(("restore", i), "Restore", false)
+                .on_click(cx.listener(move |shell, _, _, cx| shell.write_checkout(Edit::Restore(target.clone()), cx))),
+        );
+    }
+    row.into_any_element()
+}
+
+fn detail(open: &Expanded, i: usize, cx: &mut Context<Shell>) -> AnyElement {
+    let lines = open.lines();
+    if !lines.contains(&i) {
+        let file = if i < lines.start { i } else { i - lines.len() };
+        let selected = open.preview.as_ref().is_some_and(|p| p.file == file);
+        return action(("discard-path", file))
+            .w_full()
+            .h(px(34.))
+            .pl(px(36.))
+            .pr(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(icon(if selected { "chevron-down" } else { "right" }, 13., theme::muted()))
+            .child(div().flex_1().min_w_0().text_size(px(12.)).font_family(MONO).clipped(open.paths[file].clone()))
+            .hover(|s| s.bg(theme::white(0.035)))
+            .on_click(cx.listener(move |shell, _, _, cx| shell.inspect_discard(file, cx)))
+            .into_any_element();
+    }
+    let note = match open.preview.as_ref().and_then(|p| p.result.as_ref()) {
+        None => "Reading saved changes…",
+        Some(Err(reason)) => reason,
+        Some(Ok(diff)) if diff.rows.is_empty() => "No text changes",
+        Some(Ok(diff)) => {
+            let line = review::CheckoutLine { staged: false, can_comment: false, tools: None };
+            return review::diff_row(i - lines.start, &diff.rows, false, false, true, None, Some(line));
+        }
+    };
+    div().w_full().px(px(36.)).py(px(10.)).text_color(theme::muted()).text_size(px(12.)).child(note.to_owned()).into_any_element()
 }

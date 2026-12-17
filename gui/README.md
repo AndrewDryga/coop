@@ -507,18 +507,21 @@ staging outside Coop clears the selection.
 
 Click **Discard** beside a hunk to remove just that block immediately.
 Coop keeps the other staged hunks checked when it can verify their edits.
-Click **Undo** where the block collapsed or **Undo discard** in the header.
-The header shortcut restores the latest discard when it is still safe.
 
 To discard entire files, right-click them in the sidebar and confirm.
 The files disappear immediately while Git restores the version in HEAD
 or removes a new file. If Git refuses the discard, Coop shows the files
 again and explains what happened.
 
-Open **Discard history** at the bottom of Changed files to restore an earlier
-discard. If the checkout is clean, you can also open it from Review. Choose
-**Restore** beside the file, group or hunk you want. Files discarded together
-come back together, including their Git staging. Other files keep their edits.
+Open **Discard history** at the bottom of Changed files. If the checkout is
+clean, you can also open it from Review. Expand a discard to see the lines
+that changed. For a group, expand a filename to inspect its diff. You can
+inspect saved changes even when Restore is unavailable. Some older hunks
+lack the original lines. Coop says when it cannot reconstruct them.
+
+Choose **Restore** beside the file, group or hunk you want. Files discarded
+together come back together, including their Git staging. Other files keep
+their edits.
 
 If a file or its staging has changed, the row explains why Restore is
 unavailable. For successive hunks in one file, you may need to restore the
@@ -526,7 +529,7 @@ newer hunk first. The folder icon shows the saved data in Finder.
 
 Coop keeps completed discards outside the checkout for seven days, including
 across restarts. Whole-file discards save the original files and their staged
-patch. Ordinary text hunks save the edits needed to reverse the discard.
+patch. Text hunks save the selected patch and the edits needed to reverse it.
 Interrupted operations keep their recovery files.
 
 Wait for any running loop to finish before changing files. Use the back

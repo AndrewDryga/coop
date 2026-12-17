@@ -109,7 +109,11 @@ fn fingerprint(root: &File, path: &str, status: &str) -> Result<[u8; 32]> {
     }
     ensure!(matches!(status, " M" | "M " | "MM" | "A " | "AM" | "??"), "Unsupported change");
     let (data, mode) = contents(root, path)?;
-    Ok(Sha256::new().chain_update(mode.to_le_bytes()).chain_update(data).finalize().into())
+    Ok(file_digest(&data, mode))
+}
+
+fn file_digest(data: &[u8], mode: u32) -> [u8; 32] {
+    Sha256::new().chain_update(mode.to_le_bytes()).chain_update(data).finalize().into()
 }
 
 fn safe_path(name: &str) -> bool {
@@ -264,14 +268,14 @@ fn inspect_paths(dir: &str, wanted: Option<&HashSet<&str>>) -> Result<Snapshot> 
 
 const PATCH_ARGS: &[&str] = &["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"];
 
-fn read_patch(dir: &str, args: &[&str], limit: usize) -> Result<Vec<u8>> {
-    let mut child =
-        reader(dir, args)?.env("GIT_LITERAL_PATHSPECS", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+fn read_patch(mut cmd: Command, limit: usize) -> Result<Vec<u8>> {
+    let no_index = cmd.get_args().take_while(|arg| *arg != "--").any(|arg| arg == "--no-index");
+    let mut child = cmd.env("GIT_LITERAL_PATHSPECS", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
     let mut bytes = Vec::new();
     let read = child.stdout.take().unwrap().take(limit as u64 + 1).read_to_end(&mut bytes);
     let status = child.wait()?;
     read?;
-    ensure!(status.success() || bytes.len() > limit, "Git could not read this diff.");
+    ensure!(status.success() || (no_index && status.code() == Some(1)) || bytes.len() > limit, "Git could not read this diff.");
     Ok(bytes)
 }
 
@@ -308,7 +312,7 @@ pub fn previews(dir: &str, files: &[&Change]) -> Result<HashMap<String, String>>
             continue;
         }
         const LIMIT: usize = 8 << 20;
-        let bytes = read_patch(dir, &args, LIMIT)?;
+        let bytes = read_patch(reader(dir, &args)?, LIMIT)?;
         ensure!(bytes.len() <= LIMIT, "Large batch");
         let (raw, patch) = bytes.split_at(bytes.windows(2).position(|pair| pair == b"\0\0").context(STALE)? + 2);
         let mut names = raw.split(|&b| b == 0).skip(1).step_by(2);
@@ -346,6 +350,10 @@ pub fn preview(dir: &str, file: &Change) -> Result<String> {
         }
         return Ok(text);
     }
+    tracked_preview(file, "HEAD", |args| Ok(reader(dir, args)?))
+}
+
+fn tracked_preview(file: &Change, head: &str, command: impl Fn(&[&str]) -> Result<Command>) -> Result<String> {
     let mut text = String::new();
     for (index, title) in ["Staged", "Working tree"].iter().enumerate() {
         if file.status.as_bytes()[index] == b' ' {
@@ -353,10 +361,10 @@ pub fn preview(dir: &str, file: &Change) -> Result<String> {
         }
         let mut args = PATCH_ARGS.to_vec();
         if index == 0 {
-            args.push("--cached");
+            args.extend(["--cached", head]);
         }
         args.extend(["--", &file.path]);
-        append_section(&mut text, title, &read_patch(dir, &args, PREVIEW)?);
+        append_section(&mut text, title, &read_patch(command(&args)?, PREVIEW)?);
     }
     Ok(text)
 }

@@ -13050,7 +13050,6 @@ impl Shell {
                             }),
                     ),
             )
-            .when(checkout.is_some(), |d| d.children(self.checkout_undo_button(cx)))
     }
 }
 

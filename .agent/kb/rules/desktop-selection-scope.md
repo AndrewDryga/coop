@@ -2,7 +2,7 @@
 name: desktop-selection-scope
 description: keep Git actions and commit drafts within the reviewed selection
 scope: architecture
-sources: [gui/src/views/checkout/history.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, gui/src/views/checkout/feed.rs, gui/src/ui.rs, gui/src/git/checkout.rs, gui/src/git/checkout/hunks.rs, gui/src/git/checkout/undo.rs, gui/src/views/checkout.rs, gui/src/git/tests.rs, internal/cli/desktop_commit.go]
+sources: [gui/src/views/checkout/history.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, gui/src/views/checkout/feed.rs, gui/src/ui.rs, gui/src/git/checkout.rs, gui/src/git/checkout/hunks.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/checkout.rs, gui/src/git/tests.rs, internal/cli/desktop_commit.go]
 check: none
 updated: 2026-12-16
 ---
@@ -11,8 +11,10 @@ updated: 2026-12-16
 
 Bind a partial selection to the exact diff the user reviewed. Recheck the
 file and index before writing, reject ambiguous overlaps and preserve other
-staging. A hunk's Discard removes only that hunk. Collapse it with Undo
-and keep verified neighboring picks. File highlights scope the right-click
+staging. A hunk's Discard removes only that hunk. Keep verified neighboring
+picks. Use Discard history as the single recovery control. Show the actual
+discarded edits there, including when Restore is blocked. Derive previews
+from saved or verified bytes. File highlights scope the right-click
 menu. Modifier clicks change highlights only. Stage explicitly and confirm
 file discards in the menu. Leave discard out of the commit composer.
 Show a path only for a single file. Summarize a group by count and
@@ -31,6 +33,9 @@ preferences. Changing file focus must preserve selected blocks in other files.
 Jump to the file within the continuous diff.
 
 ## Changelog
+- 2026-12-16 — The owner wanted to inspect discarded files and lines in
+  history and remove the Undo button. Checked the page header, inline hunk
+  controls, clean checkout entry, blocked receipts and group recovery.
 - 2026-12-16 — The owner needed direct recovery of independent discards
   and flagged repeated full-file backups. Checked header and inline Undo,
   the clean checkout route, file groups, watcher and staged hunk recovery.

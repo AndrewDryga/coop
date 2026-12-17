@@ -604,40 +604,7 @@ fn line(shell: &mut Shell, row: usize, cx: &mut Context<Shell>) -> AnyElement {
     let line = review::CheckoutLine { staged, can_comment, tools: controls };
     let marked = r.comments.marked(i, &r.snapshot.files[i].path, preview, n);
     let content = review::diff_row(n, &preview.diff.rows, marked, false, false, None, Some(line));
-    let content = comments::line(r, i, n, preview, can_comment, content, cx);
-    if let Some(removed) = &r.removed
-        && removed.remaining == Some(i)
-        && removed.target.available(shell, r)
-        && !r.loading
-        && !shell.checkout_writing
-    {
-        let at = preview.hunks.get(removed.n).map_or(preview.diff.rows.len(), |h| h.start);
-        if n == at || (n + 1 == at && at == preview.diff.rows.len()) {
-            let ticket = r.snapshot.clone();
-            let target = removed.target.clone();
-            let undo = action("undo-hunk")
-                .h(px(26.))
-                .px(px(6.))
-                .flex()
-                .items_center()
-                .gap(px(7.))
-                .text_size(px(12.))
-                .text_color(theme::muted())
-                .child("Hunk discarded")
-                .child(div().text_color(theme::cyan()).font_weight(FontWeight::MEDIUM).child("Undo"))
-                .hover(|s| s.text_color(theme::text()))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.checkout.as_ref().is_some_and(|r| r.removed.is_some() && Arc::ptr_eq(&ticket, &r.snapshot)) {
-                        this.write_checkout(Edit::Restore(target.clone()), cx);
-                    }
-                }));
-            let rule = || div().flex_1().h(px(1.)).bg(theme::rule());
-            let marker = div().w_full().flex().items_center().gap(px(6.)).bg(theme::white(0.025)).child(rule()).child(undo).child(rule());
-            let stack = div().w_full().flex().flex_col();
-            return if n == at { stack.child(marker).child(content) } else { stack.child(content).child(marker) }.into_any_element();
-        }
-    }
-    content
+    comments::line(r, i, n, preview, can_comment, content, cx)
 }
 
 pub(super) fn pane(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {

@@ -122,6 +122,8 @@ pub(super) struct Image {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Reverse {
     pub line: usize,
+    #[serde(default)]
+    pub preview: String,
     pub work: Splice,
     pub index: Option<Splice>,
 }
@@ -155,6 +157,20 @@ pub(super) fn blob(dir: &str, spec: &str) -> Result<String> {
     Ok(String::from_utf8(output(reader(dir, &["cat-file", "blob", spec])?)?)?)
 }
 
+// Preserve only the selected patch. The reverse edit may contain just a
+// few bytes within a line and the index or working file may later change.
+fn selected_patch(text: &str, n: usize) -> Result<String> {
+    let (start, _) = text.match_indices("\n@@ ").nth(n).context(STALE)?;
+    let mut lines = text[..start].lines().rev();
+    let header = lines.find(|l| l.starts_with("diff --git ")).context(STALE)?;
+    let section = lines.next().context(STALE)?;
+    let mut patch = format!("{section}\n{header}\n");
+    let mut selected = text[start + 1..].split_inclusive('\n');
+    patch.push_str(selected.next().context(STALE)?);
+    patch.extend(selected.take_while(|line| !line.starts_with("@@ ") && *line != "Working tree\n"));
+    Ok(patch)
+}
+
 pub(super) fn image(dir: &str, f: &Change, pick: &Pick, discard: bool) -> Result<Image> {
     let Pick::Hunks { digest: expected, ids } = pick else { bail!("{STALE}") };
     let patch = preview(dir, f)?;
@@ -172,7 +188,8 @@ pub(super) fn image(dir: &str, f: &Change, pick: &Pick, discard: bool) -> Result
     let undo = if discard && ids.len() == 1 && mode & 0o7000 == 0 {
         let work = Splice::between(std::str::from_utf8(&work)?, &target);
         let line = 1 + target[..work.start].bytes().filter(|&b| b == b'\n').count();
-        Some(Reverse { line, work, index: (next != index).then(|| Splice::between(&index, &next)) })
+        let preview = selected_patch(&patch, *ids.first().context(STALE)?)?;
+        Some(Reverse { line, preview, work, index: (next != index).then(|| Splice::between(&index, &next)) })
     } else {
         None
     };

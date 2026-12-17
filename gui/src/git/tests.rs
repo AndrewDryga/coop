@@ -1039,6 +1039,14 @@ fn checkout_history_restores_an_older_action_and_refuses_conflicts() {
     assert!(!repo.join("next").exists());
     assess(dir, &checkout::inspect(dir).unwrap(), &mut rows);
     assert_eq!(rows[0].blocked.as_deref(), Some("File exists · other"));
+    assert_eq!(rows[0].preview(dir, 0).unwrap(), "New file\n+new file\n");
+    assert_eq!(rows[0].preview(dir, 1).unwrap(), "New file\n+also new\n");
+    assert!(rows[0].preview(dir, 2).is_err());
+    let patch = rows[1].preview(dir, 0).unwrap();
+    let (stage, work) = patch.split_once("Working tree\n").unwrap();
+    assert!(stage.contains("-original") && stage.contains("+staged"));
+    assert!(work.contains("-staged") && work.contains("+work"));
+    assert_eq!(s.ok(&repo, &["show", ":first"]), "original");
     assert!(rows[1].blocked.is_none());
     restore_selection(dir, &rows[1]).unwrap();
     assert_eq!(s.ok(&repo, &["show", ":keep"]), "unrelated");
@@ -1057,7 +1065,95 @@ fn checkout_history_restores_an_older_action_and_refuses_conflicts() {
 }
 
 #[test]
-fn checkout_hunk_history_stores_only_reverse_edits_and_checks_their_integrity() {
+fn checkout_history_previews_the_saved_commit_after_head_moves() {
+    use checkout::undo::{assess, history};
+    let s = Scratch::new("checkout-history-preview");
+    let repo = s.dir.join("work");
+    std::fs::create_dir(&repo).unwrap();
+    let dir = repo.to_str().unwrap();
+    s.ok(&repo, &["init", "-q"]);
+    let put = |name: &str, text: &str| std::fs::write(repo.join(name), text).unwrap();
+    put("edit", "original\n");
+    put("missing", "deleted\n");
+    s.ok(&repo, &["add", "."]);
+    s.ok(&repo, &["commit", "-m", "base"]);
+    put("edit", "saved\n");
+    std::fs::remove_file(repo.join("missing")).unwrap();
+    put("new", "new file\n");
+    s.ok(&repo, &["add", "new", "edit"]);
+    put("edit", "working\n");
+    put("binary", "a\0b");
+    let snapshot = checkout::inspect(dir).unwrap();
+    checkout::apply_selection(dir, &snapshot, &[0, 1, 2, 3], None).unwrap();
+    put("edit", "later commit\n");
+    s.ok(&repo, &["commit", "-am", "move"]);
+    put("edit", "later staging\n");
+    s.ok(&repo, &["add", "edit"]);
+    put("edit", "later work\n");
+    let mut rows = history(dir, true);
+    assess(dir, &checkout::inspect(dir).unwrap(), &mut rows);
+    let u = &rows[0];
+    assert!(u.blocked.is_some());
+    let preview = |name: &str| u.preview(dir, u.paths().position(|p| p == name).unwrap());
+    let patch = preview("edit").unwrap();
+    assert!(patch.contains("-original\n+saved") && patch.contains("-saved\n+working"));
+    assert!(!patch.contains("later") && !patch.contains("new file"));
+    assert!(preview("missing").unwrap().contains("-deleted"));
+    assert!(preview("new").unwrap().contains("+new file"));
+    assert!(preview("binary").unwrap().contains("Binary file"));
+    assert_eq!(s.ok(&repo, &["show", ":edit"]), "later staging");
+    assert_eq!(std::fs::read_to_string(repo.join("edit")).unwrap(), "later work\n");
+    assert!(u.preview(s.dir.to_str().unwrap(), 0).is_err());
+    std::fs::write(u.backup().join("files/edit"), "tampered").unwrap();
+    assert!(preview("edit").is_err());
+    std::fs::write(u.backup().join("staged.patch"), "tampered").unwrap();
+    assert!(preview("new").is_err());
+}
+
+#[test]
+fn checkout_legacy_hunk_preview_requires_the_exact_remaining_content() {
+    use checkout::hunks::{self, Pick, Selection};
+    use checkout::undo::latest;
+    use sha2::{Digest, Sha256};
+
+    let s = Scratch::new("checkout-older-hunk");
+    let repo = s.dir.join("work");
+    std::fs::create_dir(&repo).unwrap();
+    let dir = repo.to_str().unwrap();
+    s.ok(&repo, &["init", "-q"]);
+    let file = repo.join("edit");
+    std::fs::write(&file, "port = 3000\n").unwrap();
+    s.ok(&repo, &["add", "."]);
+    s.ok(&repo, &["commit", "-m", "base"]);
+    std::fs::write(&file, "port = 3001\n").unwrap();
+    let data = checkout::inspect(dir).unwrap();
+    let f = &data.files[0];
+    let digest = hunks::digest(f, &checkout::preview(dir, f).unwrap()).unwrap();
+    checkout::write(dir, &data, &Selection::from([(0, Pick::Hunks { digest, ids: [0].into() })]), None).unwrap();
+
+    // Simulate the older format that stored just the changed digit.
+    let entry = latest(dir).unwrap();
+    let delta = entry.backup().join("hunk.json");
+    let receipt = entry.backup().join("complete.json");
+    let mut saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&delta).unwrap()).unwrap();
+    saved.as_object_mut().unwrap().remove("preview");
+    let bytes = serde_json::to_vec(&saved).unwrap();
+    let mut info: serde_json::Value = serde_json::from_slice(&std::fs::read(&receipt).unwrap()).unwrap();
+    info["patch"] = serde_json::json!(Sha256::digest(&bytes).to_vec());
+    std::fs::write(&delta, bytes).unwrap();
+    std::fs::write(&receipt, serde_json::to_vec(&info).unwrap()).unwrap();
+    let preview = || latest(dir).unwrap().preview(dir, 0);
+    assert!(preview().unwrap().contains("-port = 3000\n+port = 3001"));
+    std::fs::write(&file, "later edit\n").unwrap();
+    assert!(preview().unwrap().contains("-port = 3000\n+port = 3001"));
+    info["files"][0][1] = serde_json::json!(vec![1; 32]);
+    std::fs::write(&receipt, serde_json::to_vec(&info).unwrap()).unwrap();
+    assert!(preview().is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "later edit\n");
+}
+
+#[test]
+fn checkout_hunk_history_keeps_only_the_selected_patch_and_reverse_edits() {
     use checkout::hunks::{self, Pick, Selection};
     use checkout::undo::{assess, history, restore_selection};
     let s = Scratch::new("checkout-compact");
@@ -1087,6 +1183,10 @@ fn checkout_hunk_history_stores_only_reverse_edits_and_checks_their_integrity() 
     assess(dir, &checkout::inspect(dir).unwrap(), &mut entries);
     assert!(entries[0].blocked.is_none());
     assert_eq!(entries[1].blocked.as_deref(), Some("Restore the newer discard first"));
+    let first = entries[0].preview(dir, 0).unwrap();
+    let last = entries[1].preview(dir, 0).unwrap();
+    assert!(first.starts_with("Staged\n") && first.contains("-a\n+á") && !first.contains("+é"));
+    assert!(last.starts_with("Working tree\n") && last.contains("-end") && last.contains("+é") && !last.contains("+á"));
     let mut bytes = 0;
     for entry in &entries {
         assert!(!entry.backup().join("files").exists());
@@ -1101,6 +1201,7 @@ fn checkout_hunk_history_stores_only_reverse_edits_and_checks_their_integrity() 
     let delta = entries[0].backup().join("hunk.json");
     let original = std::fs::read(&delta).unwrap();
     std::fs::write(&delta, "{}").unwrap();
+    assert!(entries[0].preview(dir, 0).is_err());
     assert!(restore_selection(dir, &entries[0]).is_err());
     std::fs::write(&delta, original).unwrap();
     // A newer, unrelated discard must survive both hunk restores.
