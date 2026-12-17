@@ -2497,6 +2497,8 @@ OPTIONS
 PREVIEW, FOR ANOTHER PROGRAM
   --plan --json             print the changes setup would make; writes nothing
   --apply <digest> --json   make the changes of the plan with that digest
+  --sign                    sign the new setup commit with your host key
+                            with --commit or --apply --commit-changes
   --commit-changes          with --apply, commit only the files setup wrote
                             that had no prior edits. A commit failure leaves
                             the files written and reports commit_error.

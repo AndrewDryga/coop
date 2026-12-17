@@ -2,7 +2,7 @@
 name: desktop-selection-scope
 description: keep Git actions and commit drafts within the reviewed selection
 scope: architecture
-sources: [gui/src/views/checkout/history.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, gui/src/views/checkout/feed.rs, gui/src/ui.rs, gui/src/git/checkout.rs, gui/src/git/checkout/hunks.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/checkout.rs, gui/src/git/tests.rs, internal/cli/desktop_commit.go, internal/cli/sign.go, gui/src/views/review.rs, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/sync.rs, internal/forkctl/desktop.go]
+sources: [gui/src/setup.rs, internal/cli/init_commit.go, gui/src/views/checkout/history.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, gui/src/views/checkout/feed.rs, gui/src/ui.rs, gui/src/git/checkout.rs, gui/src/git/checkout/hunks.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/checkout.rs, gui/src/git/tests.rs, internal/cli/desktop_commit.go, internal/cli/sign.go, gui/src/views/review.rs, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/sync.rs, internal/forkctl/desktop.go]
 check: none
 updated: 2026-12-17
 ---
@@ -37,6 +37,10 @@ Hide the switch when the fork is clean. Bind edits to that fork's folder
 and branch and keep its draft, discard history and counts separate from
 the parent checkout.
 
+Sign new desktop commits with the host key before moving the branch. Preserve
+the selection on failure. Never retry unsigned or re-sign earlier commits
+as a side effect of creating a commit.
+
 Keep Review signing within the unpushed range. Include unsigned merges,
 preserve parent order and rewrite only commits that need a signature or
 whose parent IDs change. An unsigned count cannot predict a rewrite count.
@@ -69,6 +73,7 @@ the clean, idle fork. Hold the host lifecycle lock during desktop writes
 to a fork.
 
 ## Changelog
+- 2026-12-17 — Traced project, fork, setup and tool version commits. Checked signed retries and isolation from repository signing programs.
 - 2026-12-17 — Checked Create, Reopen, Reopen and push, open PR pushes and retries. Reopen refreshes the reviewed description even at the same commit.
 - 2026-12-17 — Checked new, open, closed and merged PRs and retries against the saved fork branch. Covered remote movement before a push.
 - 2026-12-17 — Checked both fork PR entry points, saved links after Pull,

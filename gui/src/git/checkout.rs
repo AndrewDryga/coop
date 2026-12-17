@@ -574,10 +574,10 @@ pub(super) fn write(dir: &str, before: &Snapshot, selected: &Selection, message:
         };
         if let Some(message) = message {
             let tree = plan.tree(&view, before)?;
-            let commit = String::from_utf8(output(local(
-                &view,
-                &["-c", "user.useConfigOnly=true", "commit-tree", &tree, "-p", &before.head, "-m", message],
-            ))?)?;
+            // Sign just this tree in the sanitized host view, before publishing either the ref or index.
+            let args = ["-c", "user.useConfigOnly=true", "commit-tree", "-S", &tree, "-p", &before.head, "-m", message];
+            let signed = output(local(&view, &args)).context("Could not sign the commit. Check your host Git identity and signing key.")?;
+            let commit = String::from_utf8(signed)?;
             let commit = commit.trim_end();
             restore(commit, "D ")?;
             let root = File::open(dir)?;

@@ -486,6 +486,8 @@ func TestInitPlanUsage(t *testing.T) {
 		{"--apply"},
 		{"--plan", "--apply", "abc", "--json"},
 		{"--plan", "--json", "--services"},
+		{"--sign"},
+		{"--sign", "--plan", "--json"},
 		{"--commit-changes"},
 		{"--plan", "--json", "--commit-changes"},
 		{"--commit", "--commit-changes"},

@@ -411,7 +411,7 @@ pub enum Committed {
 /// Commits the setup files the plan listed under this digest, and nothing else. Coop runs no
 /// commit hook for it.
 pub fn commit(dir: &str, digest: &str) -> Result<Committed, String> {
-    let (v, _) = init_json(dir, &["--commit".to_string(), digest.to_string(), "--json".into()])?;
+    let (v, _) = init_json(dir, &["--commit", digest, "--sign", "--json"].map(String::from))?;
     if v["stale"].as_bool() == Some(true) {
         return Ok(Committed::Stale);
     }
@@ -431,7 +431,7 @@ pub fn commit_tool_versions(dir: &str, digest: &str) -> Result<Committed, String
 }
 
 fn commit_tool_versions_with(coop: &std::path::Path, dir: &str, digest: &str) -> Result<Committed, String> {
-    let args = ["--commit", digest, "--tool-versions", "--json"].map(String::from);
+    let args = ["--commit", digest, "--tool-versions", "--sign", "--json"].map(String::from);
     let (v, _) = init_json_with(coop, dir, &args)?;
     if v["stale"].as_bool() == Some(true) {
         return Ok(Committed::Stale);
@@ -456,7 +456,7 @@ pub enum Applied {
 pub fn apply(dir: &str, digest: &str, choices: &Choices, commit_changes: bool) -> Result<Applied, String> {
     let mut args = vec!["--apply".to_string(), digest.to_string(), "--json".into()];
     if commit_changes {
-        args.push("--commit-changes".into());
+        args.extend(["--commit-changes", "--sign"].map(String::from));
     }
     args.extend(choices.args());
     let (v, _) = init_json(dir, &args)?;
@@ -965,7 +965,7 @@ mod tests {
         assert!(defaults.trim_end().ends_with(SETUP_GUIDE.trim_end()));
     }
 
-    /// A fake coop that answers `init --commit <digest> --tool-versions --json` with `answer`,
+    /// A fake coop that answers `init --commit <digest> --tool-versions --sign --json` with `answer`,
     /// and records the arguments it was given.
     fn fake_coop(name: &str, answer: &str, status: i32) -> (std::path::PathBuf, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt;
@@ -995,7 +995,7 @@ mod tests {
         let folder = dir.to_str().unwrap();
         assert!(matches!(commit_tool_versions_with(&coop, folder, "d1"), Ok(Committed::Done(1))));
         let args = std::fs::read_to_string(dir.join("args")).unwrap();
-        assert_eq!(args.trim(), "init --commit d1 --tool-versions --json");
+        assert_eq!(args.trim(), "init --commit d1 --tool-versions --sign --json");
         let (dir, coop) = fake_coop("tv-stale", r#"{"committed": false, "stale": true, "paths": []}"#, 1);
         assert!(matches!(commit_tool_versions_with(&coop, dir.to_str().unwrap(), "d1"), Ok(Committed::Stale)));
         // A refusal is coop's own words, with what to do next.

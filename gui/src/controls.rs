@@ -310,15 +310,12 @@ pub fn toggle_chip(
         .when_some(count, |d, n| d.child(num(n.to_string()).text_color(if on { color } else { theme::muted() })))
 }
 
-/// A choice in a menu: what it is, a quieter note beside it, and a check on the one chosen.
-pub fn menu_row(
-    id: impl Into<gpui::ElementId>,
-    mark: Option<gpui::AnyElement>,
-    label: String,
-    note: Option<String>,
-    on: bool,
-) -> gpui::Stateful<Div> {
-    action(id)
+pub fn disabled_menu_row(id: &'static str, label: &'static str, why: &'static str) -> Stateful<Div> {
+    menu_item(id, false).child(label).tooltip(tip(why))
+}
+
+fn menu_item(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
+    action_if(id, enabled)
         .h(px(30.))
         .px(px(8.))
         .flex()
@@ -327,9 +324,20 @@ pub fn menu_row(
         .gap(px(8.))
         .rounded(px(6.))
         .text_size(px(13.))
-        .text_color(theme::text())
+        .text_color(if enabled { theme::text() } else { theme::muted() })
+        .when(enabled, |d| d.hover(|s| s.bg(theme::white(0.09))))
+}
+
+/// A choice in a menu: what it is, a quieter note beside it, and a check on the one chosen.
+pub fn menu_row(
+    id: impl Into<gpui::ElementId>,
+    mark: Option<gpui::AnyElement>,
+    label: String,
+    note: Option<String>,
+    on: bool,
+) -> gpui::Stateful<Div> {
+    menu_item(id, true)
         .when(on, |d| d.bg(theme::white(0.07)))
-        .hover(|s| s.bg(theme::white(0.09)))
         .children(mark)
         .child(div().min_w_0().clipped(label))
         .when_some(note, |d, note| d.child(div().flex_none().text_size(px(12.)).text_color(theme::muted()).child(note)))

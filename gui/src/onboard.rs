@@ -1270,7 +1270,7 @@ impl Shell {
     /// starts from the last commit, so the first fork has them after this.
     pub fn setup_commit_files(&mut self, cx: &mut Context<Self>) {
         if self.mode == Mode::Demo {
-            return self.say("Simulated data. On this Mac it would run  coop init --commit <digest> --json", cx);
+            return self.say("Simulated data. On this Mac it would run  coop init --commit <digest> --sign --json", cx);
         }
         let Some(s) = self.setup.as_mut() else { return };
         let Some(plan) = s.plan.as_ref().filter(|p| !s.committing && !s.planning && !p.uncommitted.is_empty()) else { return };
@@ -1461,7 +1461,7 @@ impl Shell {
         let ready = !s.committing_tool_versions && !s.planning && s.tool_versions_unseen().is_none();
         let Some(shown) = s.tool_versions_preview.clone().filter(|_| ready) else { return };
         if self.mode == Mode::Demo {
-            return self.say("Simulated data. On this Mac it would run  coop init --commit <digest> --tool-versions --json", cx);
+            return self.say("Simulated data. On this Mac it would run  coop init --commit <digest> --tool-versions --sign --json", cx);
         }
         (s.committing_tool_versions, s.tool_versions_error) = (true, None);
         let (dir, opened) = (s.dir.clone(), s.opened);

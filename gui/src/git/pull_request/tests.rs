@@ -77,9 +77,14 @@ fn complete_task_sections_use_only_latest_safe_images() {
         !body.contains("private diagnostic") && !body.contains("@people") && !body.contains("![leak]") && !body.contains(&draft.source.dir)
     );
     assert!(!draft.body("", false).unwrap().contains("?raw=true"));
-    let after = image::open(draft.view.dir.join("0002.png")).unwrap().into_rgba8();
+    let pictures = &draft.gallery.tasks[0][0].pictures;
+    assert_eq!(pictures[0].stage.as_deref(), Some("Before"));
+    assert_eq!(pictures[1].stage.as_deref(), Some("v10"));
+    assert!(pictures[..2].iter().all(|p| p.thumbnail.as_ref().is_some_and(|f| f.is_file())));
+    assert!(pictures[2].thumbnail.is_none());
+    let after = image::open(&pictures[1].path).unwrap().into_rgba8();
     assert_eq!(after.get_pixel(0, 0)[0], 200);
-    let diff = image::open(draft.view.dir.join("0003.png")).unwrap().into_rgba8();
+    let diff = image::open(&pictures[2].path).unwrap().into_rgba8();
     assert_eq!(diff.dimensions(), (36, 6));
     assert_eq!(diff.get_pixel(5, 3)[0], 0);
     assert_eq!(diff.get_pixel(29, 3)[0], 200);

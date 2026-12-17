@@ -17,7 +17,7 @@ use crate::ui::*;
 mod comments;
 pub(crate) use comments::Comments;
 mod composer;
-pub(super) use composer::{draft_target, run_draft};
+use super::draft;
 mod feed;
 mod history;
 mod selection;
@@ -51,7 +51,7 @@ pub struct Watch {
     pub(super) count: Option<Result<usize, ()>>,
     pub(super) history: Vec<checkout::undo::Undo>,
     full_history: bool,
-    history_loaded: bool,
+    pub(super) history_loaded: bool,
     _task: gpui::Task<()>,
 }
 
@@ -86,7 +86,10 @@ struct RemovedHunk {
 
 type DemoHunks = HashMap<String, Vec<&'static str>>;
 
+const RETURN_SECONDS: u8 = 5;
+
 pub struct Review {
+    return_in: Option<u8>,
     fork: Option<ForkTarget>,
     showing_edits: bool,
     project: String,
@@ -115,18 +118,16 @@ pub struct Review {
 impl Review {
     pub fn heading(&self, cx: &gpui::App) -> Div {
         let branch = self.snapshot.branch.strip_prefix("refs/heads/").unwrap_or_default();
-        div()
-            .ml(px(12.))
-            .flex()
-            .items_end()
-            .min_w_0()
-            .gap(px(8.))
-            .text_color(theme::muted())
-            .child(header_text(div(), theme::SANS, 13., FontWeight::MEDIUM, cx).min_w_0().clipped(self.project.clone()))
-            .when(!branch.is_empty(), |d| {
-                d.child(icon("branch", 14., theme::muted()).self_center())
-                    .child(header_text(div(), MONO, 12., FontWeight::NORMAL, cx).min_w_0().clipped(branch.to_owned()))
-            })
+        super::review::project_branch(&self.project, branch, cx).ml(px(12.)).text_color(theme::muted())
+    }
+
+    fn can_return(&self, cx: &gpui::App) -> bool {
+        !self.loading
+            && self.history.is_none()
+            && self.error.is_none()
+            && self.read_error.is_none()
+            && self.message.read(cx).content.is_empty()
+            && self.comments.is_empty(cx)
     }
 
     fn selection_changed(&mut self, cx: &mut Context<Shell>) {
@@ -358,7 +359,7 @@ impl Shell {
         }
         let Some(r) = self.checkout.as_mut() else { return };
         if (self.run_menu == Some(selection::MENU) && !result.as_ref().is_ok_and(|data| &r.snapshot == data))
-            || (self.run_menu == Some(composer::MENU) && !result.as_ref().is_ok_and(|data| !data.files.is_empty()))
+            || (self.run_menu == Some(draft::MENU) && !result.as_ref().is_ok_and(|data| !data.files.is_empty()))
         {
             self.run_menu = None;
         }
@@ -392,6 +393,9 @@ impl Shell {
     fn reconcile_checkout(&mut self, data: Arc<Snapshot>, slots: Vec<feed::Slot>, cx: &mut Context<Self>) {
         let latest = self.checkout.as_ref().and_then(|r| history::latest(self, r));
         let Some(r) = &mut self.checkout else { return };
+        if !data.files.is_empty() {
+            r.return_in = Some(RETURN_SECONDS);
+        }
         let previous = r.checked.len();
         let undo = self.checkout_watch.as_ref().and_then(|w| w.history.first());
         let recent = r.removed.take().filter(|h| h.before.same_base(&data));
@@ -494,6 +498,7 @@ impl Shell {
         cx.observe(&filter, |this, _, cx| this.follow_checkout_filter(false, cx)).detach();
         cx.observe(&message, |_, _, cx| cx.notify()).detach();
         self.checkout = Some(Review {
+            return_in: Some(RETURN_SECONDS),
             fork,
             showing_edits: true,
             project: project.to_owned(),
@@ -521,8 +526,32 @@ impl Shell {
         self.reload_checkout(cx);
     }
 
+    // Use the window's maintenance tick. The countdown belongs to this checkout only.
+    pub(crate) fn tick_checkout_return(&mut self, focused: bool, cx: &mut Context<Self>) {
+        let Some(r) = self.checkout.as_mut().filter(|r| r.fork.is_none()) else { return };
+        if !r.snapshot.files.is_empty()
+            || !focused
+            || self.page != Page::Review
+            || self.sheet.is_some()
+            || self.lightbox.is_some()
+            || self.run_menu.is_some()
+            || self.checkout_writing
+            || !r.can_return(cx)
+        {
+            return;
+        }
+        if let Some(left) = r.return_in {
+            if left <= 1 {
+                self.leave_checkout(cx);
+            } else {
+                r.return_in = Some(left - 1);
+                cx.notify();
+            }
+        }
+    }
+
     pub fn leave_checkout(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.run_menu, Some(selection::MENU | composer::MENU | comments::MENU)) {
+        if matches!(self.run_menu, Some(selection::MENU | draft::MENU | comments::MENU)) {
             self.shut_run_menu(cx);
         }
         if self.checkout_writing {
@@ -994,7 +1023,42 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
                     .child(if r.loading {
                         empty_state("", "Reading changes…", "")
                     } else {
-                        empty_state("check-circle", "No uncommitted changes", "New edits will appear here automatically.").pb(px(8.))
+                        let seconds = r.return_in.filter(|_| r.can_return(cx) && shell.run_menu.is_none());
+                        empty_state("check-circle", "No uncommitted changes", "New edits will appear here automatically.").pb(px(8.)).when(
+                            r.fork.is_none() && !shell.checkout_writing,
+                            |d| {
+                                d.child(
+                                    div()
+                                        .mt(px(10.))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .child(
+                                            button("checkout-back", "Back to Review", false)
+                                                .when_some(seconds, |d, left| {
+                                                    d.gap(px(8.)).child(num(format!("{left}s")).text_color(theme::muted()))
+                                                })
+                                                .on_click(cx.listener(|this, _, _, cx| this.leave_checkout(cx))),
+                                        )
+                                        .when(seconds.is_some(), |d| {
+                                            d.child(
+                                                action("checkout-stay")
+                                                    .px(px(6.))
+                                                    .text_color(theme::muted())
+                                                    .text_size(px(12.5))
+                                                    .hover(|s| s.text_color(theme::text()))
+                                                    .child("Stay")
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        if let Some(r) = &mut this.checkout {
+                                                            r.return_in = None;
+                                                            cx.notify();
+                                                        }
+                                                    })),
+                                            )
+                                        }),
+                                )
+                            },
+                        )
                     })
                     .children(history::link(shell, r, cx).filter(|_| !r.loading)),
             );

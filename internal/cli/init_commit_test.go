@@ -618,3 +618,45 @@ func TestInitApplyCommitChanges(t *testing.T) {
 		})
 	}
 }
+
+func TestInitSignedSetupCommits(t *testing.T) {
+	for _, retry := range []bool{false, true} {
+		t.Run(fmt.Sprintf("retry=%t", retry), func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			t.Setenv("GIT_CONFIG_GLOBAL", hostSigningConfig(t))
+			t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))
+			a, repo := planFixture{agent: "codex", files: map[string]string{"go.mod": "module x\n"}}.build(t)
+			projectGit(t, repo, "add", ".")
+			projectGit(t, repo, "commit", "-qm", "Start")
+			before := projectGit(t, repo, "rev-parse", "HEAD")
+			projectGit(t, repo, "config", "gpg.ssh.program", "false")
+			projectGit(t, repo, "config", "user.signingkey", "repository-key")
+			missingKey := filepath.Join(t.TempDir(), "missing")
+			if retry {
+				projectGit(t, repo, "config", "--global", "user.signingkey", missingKey)
+			}
+			var plan initPlanJSON
+			runInitJSON(t, a, []string{"--plan", "--json"}, &plan)
+			var out initApplyJSON
+			if code := runInitJSON(t, a, []string{"--apply", plan.Digest, "--commit-changes", "--sign", "--json"}, &out); code != 0 || !out.Applied {
+				t.Fatalf("apply failed %d %+v", code, out)
+			}
+			if retry {
+				if out.Committed != "" || !strings.Contains(out.CommitError, "sign") || projectGit(t, repo, "rev-parse", "HEAD") != before || out.UncommittedDigest == "" {
+					t.Fatalf("expected a retryable signing refusal, got %+v", out)
+				}
+				if strings.Contains(out.CommitError, missingKey) || len(out.Commit) < 3 {
+					t.Fatalf("expected a safe failure message and retry command, got %+v", out)
+				}
+				t.Setenv("GIT_CONFIG_GLOBAL", hostSigningConfig(t))
+				var done initCommitJSON
+				if code := runInitJSON(t, a, out.Commit[2:], &done); code != 0 || !done.Committed {
+					t.Fatalf("retry failed %d %+v", code, done)
+				}
+			}
+			if !hasSignature(repo, "HEAD") || projectGit(t, repo, "rev-parse", "HEAD^") != before {
+				t.Fatalf("expected a new signed commit on the original parent, got %+v", out)
+			}
+		})
+	}
+}

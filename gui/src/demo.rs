@@ -2355,7 +2355,7 @@ pub fn stop_run(w: &mut World, project: &str, name: &str) {
 
 // The demo gives each running fork one last assignment. Finishing it leaves
 // the work in that fork until Merge, just as a stopped run leaves its work.
-fn finish_fork(w: &mut World, project: &str, name: &str, wall: SystemTime) {
+pub(super) fn finish_fork(w: &mut World, project: &str, name: &str, wall: SystemTime) {
     stop_run(w, project, &format!("fork {name}"));
     let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
     let Some(f) = p.forks.iter_mut().find(|f| f.name == name) else { return };

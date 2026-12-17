@@ -99,6 +99,15 @@ impl Scratch {
         Scratch { dir: std::fs::canonicalize(&dir).unwrap(), marks, bin }
     }
 
+    fn signing_key(&self) -> PathBuf {
+        let key = self.dir.join("host");
+        assert!(Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-f"]).arg(&key).status().unwrap().success());
+        let config = self.dir.join("host.gitconfig");
+        std::fs::write(&config, format!("[gpg]\n\tformat = ssh\n[user]\n\tsigningKey = {}\n", key.display())).unwrap();
+        PERSON.with(|p| *p.borrow_mut() = Some(config));
+        key
+    }
+
     fn program(&self, name: &str) -> String {
         self.bin.join(name).to_string_lossy().into_owned()
     }
@@ -838,6 +847,7 @@ fn discard_cannot_remove_an_unselected_staged_child() {
 #[test]
 fn checkout_fork_changes_leave_the_dirty_project_untouched() {
     let s = Scratch::new("fork-checkout");
+    s.signing_key();
     let parent = s.dir.join("parent");
     let workspace = s.dir.join("topic");
     for path in [&parent, &workspace] {
@@ -891,7 +901,31 @@ fn local_changes_are_literal_selected_and_checked_again_before_writing() {
     for file in data.files.iter().filter(|f| f.status != "??") {
         assert_eq!(batch[&file.path], checkout::preview(dir, file).unwrap());
     }
-    checkout::apply_selection(dir, &data, &[edit, index(&data, "delete")], Some("chosen")).unwrap();
+    let key = s.signing_key();
+    s.ok(&repo, &["config", "gpg.ssh.program", &s.program("gpg")]);
+    s.ok(&repo, &["config", "user.signingkey", "bad-repo-key"]);
+    let head = s.ok(&repo, &["rev-parse", "HEAD"]);
+    let before = std::fs::read(repo.join(".git/index")).unwrap();
+    let commit = || checkout::apply_selection(dir, &data, &[edit, index(&data, "delete")], Some("chosen"));
+    let hidden = key.with_extension("hidden");
+    std::fs::rename(&key, &hidden).unwrap();
+    let error = commit().err().expect("missing signing key must stop the commit");
+    assert!(error.to_string().contains("Could not sign"), "{error:#}");
+    assert_eq!(s.ok(&repo, &["rev-parse", "HEAD"]), head);
+    assert_eq!(std::fs::read(repo.join(".git/index")).unwrap(), before);
+    assert!(!repo.join(".git/index.lock").exists());
+    assert_eq!(std::fs::read_to_string(repo.join("edit")).unwrap(), "working\n");
+    std::fs::rename(&hidden, &key).unwrap();
+    commit().unwrap();
+    assert!(s.take().is_empty());
+    let signers = s.dir.join("allowed");
+    let public = std::fs::read_to_string(key.with_extension("pub")).unwrap();
+    std::fs::write(&signers, format!("pat@example.invalid {public}")).unwrap();
+    s.ok(
+        &repo,
+        &["-c", "gpg.ssh.program=ssh-keygen", "-c", &format!("gpg.ssh.allowedSignersFile={}", signers.display()), "verify-commit", "HEAD"],
+    );
+    assert_eq!(s.ok(&repo, &["rev-parse", "HEAD^"]), head);
     assert_eq!(s.ok(&repo, &["show", "HEAD:edit"]), "working");
     assert_eq!(s.ok(&repo, &["show", "HEAD:keep"]), "base");
     assert_eq!(s.ok(&repo, &["show", ":keep"]), "unrelated");
@@ -1257,6 +1291,7 @@ fn checkout_hunk_history_keeps_only_the_selected_patch_and_reverse_edits() {
 fn checkout_hunk_commit_discard_undo_and_draft_isolate_the_selection() {
     use checkout::hunks::{self, Pick, Selection};
     let scratch = Scratch::new("checkout-hunks");
+    scratch.signing_key();
     let repo = &scratch.dir.join("work");
     std::fs::create_dir(repo).unwrap();
     let dir = repo.to_str().unwrap();

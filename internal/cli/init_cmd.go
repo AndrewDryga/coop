@@ -136,6 +136,9 @@ func (a *app) cmdInit(args []string) (int, error) {
 	var preview initPreview
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
+		case "--sign":
+			preview.sign = true
+			continue
 		case "--commit-changes":
 			preview.commitChanges = true
 			continue
@@ -242,7 +245,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 		return -1, err
 	}
 	if preview.commit {
-		return a.initCommit(repo, preview.commitDigest, preview.json, preview.toolVersions)
+		return a.initCommit(repo, preview)
 	}
 	if preview.active() {
 		if !agentsSet {

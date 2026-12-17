@@ -2,7 +2,7 @@
 name: gui-reuse-existing-surfaces
 description: reuse existing desktop controls and give detailed investigations a navigable page
 scope: architecture
-sources: [gui/src/controls.rs, gui/src/views/setup.rs, gui/src/views/checkout.rs, gui/src/views/checkout/comments.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/feed.rs, gui/src/views/timeline.rs, gui/src/views/accounts.rs, gui/src/views/network.rs, gui/src/views/activity.rs, gui/src/views/review.rs, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/evidence.rs, gui/src/shot_diff.rs, gui/src/views/tasks.rs, gui/src/ui.rs]
+sources: [gui/src/views/draft.rs, gui/src/controls.rs, gui/src/views/setup.rs, gui/src/views/checkout.rs, gui/src/views/checkout/comments.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/feed.rs, gui/src/views/timeline.rs, gui/src/views/accounts.rs, gui/src/views/network.rs, gui/src/views/activity.rs, gui/src/views/review.rs, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/evidence.rs, gui/src/shot_diff.rs, gui/src/views/tasks.rs, gui/src/ui.rs]
 check: none
 updated: 2026-12-17
 ---
@@ -62,7 +62,12 @@ conversations and Super Agent. Match the log to the conversation even when forks
 share a launch directory. Count only actual queue time as waiting for a startup slot.
 Keep preparatory work off the path of the first message.
 
-Show the project in fork metadata only when it adds context. Keep file
+Hide the project in fork and commit metadata when the sidebar names it.
+Use the same project and branch labels in the checkout and the back button.
+When checks are due on a ready fork, offer Run checks first. Keep Discard
+fork in the action menu with confirmation. Disable unavailable menu actions
+and explain why on hover. Reuse the commit composer for PR summaries and
+task screenshot cards for their previews. Keep file
 lists in Files changed and commit lists in Commits. Use the same clickable
 commit rows on branches and forks. Keep Sign and Push progress on their
 buttons and open the terminal only on failure.
@@ -70,7 +75,7 @@ buttons and open the terminal only on failure.
 After publishing a pull request, return to the fork with a brief confirmation.
 Make the PR link primary until there are changes to pull. Keep local merge
 in the menu and explain what remains on GitHub when removing the fork.
-Show both sides of each screenshot comparison at full width with the
+Publish both sides of each screenshot comparison at full width with the
 same highlights as the image viewer. Keep original images available.
 
 Use the same range and paging controls for Network lists. A blocked host
@@ -78,6 +83,7 @@ can span many checkouts. Open its recorded attempts first and offer a rule
 only in that detail, scoped to a known checkout and the selected port.
 
 ## Changelog
+- 2026-12-17 — Checked branch, fork and commit headers, both draft pickers, task and PR screenshot pairs, and empty checkout navigation.
 - 2026-12-17 — Checked the six fork tabs and their menus against Blocked
   activity, both transcript navigation controls and the setup diff views.
 - 2026-12-17 — Compared Connections with Recorded runs, and checked By host,

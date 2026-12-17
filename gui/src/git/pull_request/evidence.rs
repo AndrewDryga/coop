@@ -15,8 +15,10 @@ const MAX_PIXELS: u64 = 16_000_000;
 
 pub struct Picture {
     pub label: &'static str,
+    pub stage: Option<String>,
     pub name: String,
-    pub thumbnail: PathBuf,
+    pub path: PathBuf,
+    pub thumbnail: Option<PathBuf>,
 }
 
 pub struct Group {
@@ -151,7 +153,14 @@ impl Gallery {
         self.tasks.iter().flatten().flat_map(|group| &group.pictures)
     }
 
-    fn save(&mut self, folder: &Path, group: &mut Vec<Picture>, label: &'static str, pixels: &RgbaImage) -> Result<()> {
+    fn save(
+        &mut self,
+        folder: &Path,
+        group: &mut Vec<Picture>,
+        label: &'static str,
+        source: Option<&str>,
+        pixels: &RgbaImage,
+    ) -> Result<()> {
         if self.count >= 150 || self.bytes > 100 << 20 {
             self.skipped += 1;
             return Ok(());
@@ -164,13 +173,19 @@ impl Gallery {
             self.skipped += 1;
             return Ok(());
         }
-        let thumbnail = folder.join(format!("preview-{name}"));
-        let (max_w, max_h) = if label == "Comparison" { (1440., 640.) } else { (760., 440.) };
-        let scale = (max_w / pixels.width() as f64).min(max_h / pixels.height() as f64).min(1.);
-        let size = |v| ((v as f64 * scale).round() as u32).max(1);
-        image::imageops::thumbnail(pixels, size(pixels.width()), size(pixels.height())).save(&thumbnail)?;
+        // Only the originals appear as tiles. Keep the full comparison for the viewer and GitHub.
+        let thumbnail = if source.is_some() {
+            let file = folder.join(format!("preview-{name}"));
+            let scale = (760. / pixels.width() as f64).min(440. / pixels.height() as f64).min(1.);
+            let size = |v| ((v as f64 * scale).round() as u32).max(1);
+            image::imageops::thumbnail(pixels, size(pixels.width()), size(pixels.height())).save(&file)?;
+            Some(file)
+        } else {
+            None
+        };
+        let stage = source.and_then(crate::model::shot_label);
         self.count += 1;
-        group.push(Picture { label, name, thumbnail });
+        group.push(Picture { label, name, path, thumbnail, stage });
         Ok(())
     }
 
@@ -206,18 +221,18 @@ impl Gallery {
                 let a = before.as_deref().and_then(&mut load);
                 let b = after.as_deref().and_then(&mut load);
                 if let Some(pixels) = &a {
-                    gallery.save(folder, &mut pictures, "Before", pixels)?;
+                    gallery.save(folder, &mut pictures, "Before", before.as_deref(), pixels)?;
                 }
                 if let Some(pixels) = &b {
                     let label = if after.as_ref() == Some(&view) { "Screenshot" } else { "After" };
-                    gallery.save(folder, &mut pictures, label, pixels)?;
+                    gallery.save(folder, &mut pictures, label, after.as_deref(), pixels)?;
                 }
                 if pictures.len() == 2
                     && gallery.count < 150
                     && let (Some(a), Some(b)) = (&a, &b)
                 {
                     if let Some(diff) = comparison(a, b) {
-                        gallery.save(folder, &mut pictures, "Comparison", &diff)?;
+                        gallery.save(folder, &mut pictures, "Comparison", None, &diff)?;
                     } else {
                         gallery.skipped += 1;
                     }

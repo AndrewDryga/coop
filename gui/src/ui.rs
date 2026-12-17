@@ -1198,6 +1198,8 @@ impl Shell {
                         this.forget_old_review_results();
                         this.prepare_focused_box(cx);
                         this.notify_new_needs(cx);
+                        let visible = this.focused && !this.dock_full && !this.diagnostics_open && this.setup.is_none();
+                        this.tick_checkout_return(visible, cx);
                         this.refresh_review(cx);
                         this.refresh_open_docs(cx);
                         this.sync_updates(cx);
@@ -1843,7 +1845,7 @@ impl Shell {
 
     pub fn go_back(&mut self, cx: &mut Context<Self>) {
         if self.page == Page::Review && self.pull_request.is_some() && self.lightbox.is_none() {
-            self.pull_request = None;
+            self.close_pr_preview();
             cx.notify();
             return;
         }
@@ -1929,7 +1931,7 @@ impl Shell {
     }
 
     pub fn dismiss_transient_controls(&mut self) {
-        self.pull_request = None;
+        self.close_pr_preview();
         self.sheet = None;
         // Maximized drawers replace the page. Restore their normal height
         // when navigation would otherwise happen invisibly behind them.
@@ -4490,7 +4492,8 @@ impl Shell {
     /// It runs only on the second press, after the window has said what is lost.
     pub fn discard_fork(&mut self, project: &str, name: &str, cx: &mut Context<Self>) {
         let gone = Landing::Fork { project: project.to_string(), name: name.to_string() };
-        if !std::mem::take(&mut self.confirm_discard) || self.landing.as_ref() != Some(&gone) || self.review.is_none() {
+        if !std::mem::take(&mut self.confirm_discard) || self.landing.as_ref() != Some(&gone) || self.review.is_none() || self.op_running()
+        {
             return cx.notify();
         }
         let leave = move |this: &mut Self, cx: &mut Context<Self>| {
@@ -8183,7 +8186,7 @@ impl Shell {
 
     /// Shows a commit's diff on the Review page.
     fn select_landing(&mut self, want: Landing, cx: &mut Context<Self>) {
-        self.pull_request = None;
+        self.close_pr_preview();
         self.stash_checkout_notes(cx);
         if self.landing.as_ref() != Some(&want) {
             self.stash_drafts(cx);
@@ -12007,7 +12010,7 @@ impl Shell {
             self.auto_review_open = false;
             cx.notify();
         } else if self.page == Page::Review && self.pull_request.is_some() {
-            self.pull_request = None;
+            self.close_pr_preview();
             cx.notify();
         } else if self.viewing_fork_commit() {
             self.fork_commit = None;
@@ -12197,12 +12200,12 @@ impl Shell {
 
     // A commit draft has one preference across projects. Keep it out of
     // use_picks/pick_run, which also update the active conversation and run defaults.
-    pub fn commit_model(&self) -> Option<(String, Option<String>)> {
-        self.picks.get(COMMIT_MODEL).map(|(provider, choices)| (provider.clone(), choices.1.clone()))
+    pub fn draft_model(&self, key: &str) -> Option<(String, Option<String>)> {
+        self.picks.get(key).or_else(|| self.picks.get(COMMIT_MODEL)).map(|(provider, choices)| (provider.clone(), choices.1.clone()))
     }
 
-    pub fn save_commit_model(&mut self, provider: String, model: Option<String>, cx: &mut Context<Self>) {
-        self.picks.insert(COMMIT_MODEL.into(), (provider, (None, model, None, Speed::Standard)));
+    pub fn save_draft_model(&mut self, key: &str, provider: String, model: Option<String>, cx: &mut Context<Self>) {
+        self.picks.insert(key.into(), (provider, (None, model, None, Speed::Standard)));
         if self.mode == Mode::Live && !self.pick_forced {
             write_picks(&self.picks);
         }
@@ -14966,7 +14969,8 @@ fn read_run_choices() -> (Option<String>, HashMap<String, RunChoices>) {
     (last, agents)
 }
 
-const COMMIT_MODEL: &str = "commit-message";
+pub const COMMIT_MODEL: &str = "commit-message";
+pub const SUMMARY_MODEL: &str = "pr-summary";
 
 /// What was picked in each place, by its key: the file beside the window's other state.
 fn read_picks() -> HashMap<String, (String, RunChoices)> {
@@ -15749,7 +15753,9 @@ mod pick_tests {
         let mut choices = parse_picks(r#"{"1\t/app":["codex","work","one","high"],"0\t/app":["grok",null,"two"]}"#);
         let original = choices.clone();
         choices.insert(COMMIT_MODEL.into(), ("claude".into(), (None, Some("haiku".into()), None, Speed::Standard)));
+        choices.insert(super::SUMMARY_MODEL.into(), ("codex".into(), (None, Some("other".into()), None, Speed::Standard)));
         let mut again = parse_picks(&encode_picks(&choices));
+        assert_eq!(again.remove(super::SUMMARY_MODEL), choices.remove(super::SUMMARY_MODEL));
         assert_eq!(again.remove(COMMIT_MODEL), choices.remove(COMMIT_MODEL));
         assert_eq!(again, original);
         assert_eq!(again.len(), 2);

@@ -3931,6 +3931,71 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
     out
 }
 
+pub(super) fn screenshot_tile(id: String, source: Option<std::path::PathBuf>, height: f32) -> gpui::Stateful<Div> {
+    action(SharedString::from(id))
+        .relative()
+        .w_full()
+        .h(px(height))
+        .rounded(px(8.))
+        .overflow_hidden()
+        .border_1()
+        .border_color(theme::ring())
+        .bg(theme::inset())
+        .hover(|s| s.border_color(alpha(theme::cyan(), 0.6)))
+        .map(|d| match source {
+            Some(file) => d.child(gpui::img(file).size_full().object_fit(gpui::ObjectFit::Cover)),
+            None => d.flex().items_center().justify_center().child(icon("image", 16., theme::muted())),
+        })
+}
+
+fn shot_caption(text: String) -> Div {
+    div().mt(px(5.)).text_size(px(11.5)).text_color(theme::muted()).clipped(text)
+}
+
+pub(super) fn screenshot_group(
+    title: &str,
+    versions: usize,
+    first: Option<(gpui::Stateful<Div>, String)>,
+    latest: (gpui::Stateful<Div>, String),
+    highlight: bool,
+) -> Div {
+    let single = first.is_none();
+    let tile = |(picture, label): (gpui::Stateful<Div>, String), highlight| {
+        div().flex_1().min_w_0().child(picture).child(shot_caption(label).when(highlight, |d| d.text_color(theme::success())))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(7.))
+        .child(
+            div()
+                .flex()
+                .items_baseline()
+                .gap(px(8.))
+                .when(!title.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .min_w_0()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme::text())
+                            .clipped(title.replace(['-', '_'], " ")),
+                    )
+                })
+                .when(versions > 1, |d| {
+                    d.child(div().flex_none().text_size(px(11.5)).text_color(theme::muted()).child(format!("{} versions", versions)))
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(px(10.))
+                .when_some(first, |d, first| d.child(tile(first, false)))
+                .child(tile(latest, highlight))
+                .when(single, |d| d.child(div().flex_1())),
+        )
+}
+
 /// A task's screenshots as tiles: each view's picture before the change beside its latest, then
 /// the loose pictures, with an eye on each one opened. A tile opens the viewer on its view's whole
 /// history. `feed` is the Screens view's task, by project and id, with its shots and their seen
@@ -3945,31 +4010,17 @@ pub fn screenshots(
     cx: &mut Context<Shell>,
 ) -> Div {
     let (views, alone) = shot_views(shots);
-    let caption = |text: String| div().mt(px(5.)).text_size(px(11.5)).text_color(theme::muted()).clipped(text);
     let picture = |cx: &mut Context<Shell>, id: String, path: &str, set: Rc<Vec<String>>, at: usize| {
         let source = match &feed {
             Some((_, _, shots, near)) => feed_thumb(shell, path, shots, *near),
             None => Some(std::path::PathBuf::from(path)),
         };
         let of = feed.as_ref().map(|(project, id, ..)| (project.clone(), id.clone()));
-        action(SharedString::from(id))
-            .relative()
-            .w_full()
-            .h(px(if feed.is_some() { 170. } else { 128. }))
-            .rounded(px(8.))
-            .overflow_hidden()
-            .border_1()
-            .border_color(theme::ring())
-            .bg(theme::inset())
-            .hover(|s| s.border_color(alpha(theme::cyan(), 0.6)))
+        screenshot_tile(id, source, if feed.is_some() { 170. } else { 128. })
             .on_click(cx.listener(move |this, _, _, cx| match &of {
                 Some((project, id)) => this.open_screen(project, id, set.to_vec(), at, cx),
                 None => this.open_lightbox(set.to_vec(), at, cx),
             }))
-            .map(|d| match source {
-                Some(file) => d.child(gpui::img(file).size_full().object_fit(gpui::ObjectFit::Cover)),
-                None => d.flex().items_center().justify_center().child(icon("image", 16., theme::muted())),
-            })
             .when(opened.contains(path), |d| {
                 d.child(
                     div()
@@ -3994,58 +4045,9 @@ pub fn screenshots(
         let last = set.len() - 1;
         let from = if view.before.is_some() { Some(0) } else { last.checked_sub(1) }.filter(|f| *f != last);
         let label = |at: usize| shot_label(&set[at]).unwrap_or_default();
-        out =
-            out.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(7.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap(px(8.))
-                            .when(!view.what.is_empty(), |d| {
-                                d.child(
-                                    div()
-                                        .min_w_0()
-                                        .text_size(px(12.5))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(theme::text())
-                                        .clipped(view.what.replace(['-', '_'], " ")),
-                                )
-                            })
-                            .when(view.versions.len() > 1, |d| {
-                                d.child(
-                                    div()
-                                        .flex_none()
-                                        .text_size(px(11.5))
-                                        .text_color(theme::muted())
-                                        .child(format!("{} versions", view.versions.len())),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(10.))
-                            .when_some(from, |d, from| {
-                                d.child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(picture(cx, format!("shot-from-{i}"), &set[from], Rc::clone(&set), from))
-                                        .child(caption(label(from))),
-                                )
-                            })
-                            .child(
-                                div().flex_1().min_w_0().child(picture(cx, format!("shot-last-{i}"), &set[last], set.clone(), last)).child(
-                                    caption(label(last)).when(view.before.is_some() && last > 0, |d| d.text_color(theme::success())),
-                                ),
-                            )
-                            .when(from.is_none(), |d| d.child(div().flex_1())),
-                    ),
-            );
+        let first = from.map(|at| (picture(cx, format!("shot-from-{i}"), &set[at], set.clone(), at), label(at)));
+        let latest = (picture(cx, format!("shot-last-{i}"), &set[last], set.clone(), last), label(last));
+        out = out.child(screenshot_group(&view.what, view.versions.len(), first, latest, view.before.is_some() && last > 0));
     }
     let alone = Rc::new(alone);
     for (r, row) in alone.chunks(2).enumerate() {
@@ -4059,7 +4061,7 @@ pub fn screenshots(
                         .flex_1()
                         .min_w_0()
                         .child(picture(cx, format!("shot-{at}"), path, Rc::clone(&alone), at))
-                        .child(caption(shot_name(path)))
+                        .child(shot_caption(shot_name(path)))
                 }))
                 .when(row.len() == 1, |d| d.child(div().flex_1())),
         );

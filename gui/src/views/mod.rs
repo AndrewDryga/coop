@@ -2,6 +2,7 @@ pub mod accounts;
 pub mod activity;
 pub mod boxes;
 pub mod checkout;
+mod draft;
 pub mod lightbox;
 pub mod needs;
 pub mod network;

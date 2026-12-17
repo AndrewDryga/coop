@@ -147,7 +147,8 @@ AGENTS.md needs a new review.
 **Write and commit** applies the plan by digest. If the project changed, Coop shows the new
 plan first. The local commit includes only the reviewed files Coop wrote. Files with earlier
 edits, including untracked files that already existed, stay out of it. Other staged changes
-stay staged. If Git cannot commit, the files stay on disk and you can retry from setup.
+stay staged. Coop signs the commit with your host Git key. If Git cannot sign, the files
+stay on disk. Check your global signing settings and retry the commit from setup.
 
 When Coop generates a toolchain Dockerfile, **Write, commit and build** also approves the
 displayed build inputs. The build runs with ordinary network access. A changed recipe,
@@ -157,7 +158,7 @@ without network access. **Check again** retries an unsuccessful check.
 
 When the box Dockerfile copies a `.tool-versions` the last commit lacks, a fork's box cannot be
 built. **Commit .tool-versions** on that line shows the file as the commit would hold it, and
-**Commit this file** runs `coop init --commit <digest> --tool-versions --json`: one commit with
+**Commit this file** runs `coop init --commit <digest> --tool-versions --sign --json`: one commit with
 only that file and no commit hook. Coop refuses a file that changed since it was shown, a link,
 and another staged version of the file, and the page shows why. It offers only a plain text file
 of at most 64 KiB and 500 lines with no control or invisible character, so the preview shows every
@@ -420,13 +421,16 @@ The Review page follows work from a fork to the remote:
    a fork's folder reads none of the fork's own Git settings, which an agent can write to run
    code (see Git and the programs a repository names, below).
 2. **Run checks** runs `coop fork review <name> --stat --gate --json`. It rebases a temporary copy onto
-   your branch and runs the project's checks, and changes nothing.
+   your branch and runs the project's checks. When checks are due, **Run checks** is the
+   main action. Once they pass, **Merge** takes its place. The arrow beside the main action
+   opens the other options, including **Discard fork…**, which asks for confirmation.
 3. **Merge** asks first, then runs `coop fork merge <name> --yes`. coop rebases the commits, runs
    the checks, signs the commits if you sign commits, moves your branch forward and deletes the
    fork. `--yes` answers both of coop's questions, which is why the window asks its own.
 4. **Not pushed.** Select the branch to see commits its upstream lacks.
    **Sign** signs locally. Choose **Sign and push** from its menu to do both
-   in one step. Once all commits are signed, the button changes to **Push**.
+   in one step. Once all commits are signed, the button changes to **Push**
+   and its menu shows **Sign** disabled.
    After the last push, the branch stays available in Review and shows
    **Nothing to push**. Select a shipped commit to inspect its diff.
    Signing includes unpushed merges and keeps their parents in order. Commits that
@@ -438,26 +442,26 @@ The Review page follows work from a fork to the remote:
    commits carrying a `Coop-Task` trailer for today and the preceding 13 local dates.
    If two selected checkouts share a commit, it contributes once.
    An opened commit shows its message body under the subject, folded after four lines, and its
-   author and co-authors beside the project. A subject that ends in `(#N)`, or reads
+   author and co-authors. The project appears in this line only in **All projects**. A subject that ends in `(#N)`, or reads
    `Merge pull request #N from …`, links pull request N when the project's origin is on GitHub.
    A commit a repository and one of its worktrees share is listed under the repository, and a
    commit only a worktree has carries the repository's name.
 
 ### Open a GitHub pull request
 
-In **Review**, select a fork and choose **Merge ▾ → Create pull request…**.
-After checks pass, use the arrow beside **Merge**. Check the destination
-and edit the title. Write a summary or choose **Generate summary** to
-draft one with your commit message model. This sends task titles, completed
-steps and commit subjects to the model. You can stop generation or edit
-the draft before you share it.
+In **Review**, select a fork and choose **Create pull request…** from the
+menu beside the main action. Check the destination and edit the title.
+Write a summary or click the wand to draft one from task titles, completed
+steps and commit subjects. The picker beside the wand starts with your
+commit message model. Choosing a different model here saves it for PR
+summaries only. You can stop generation or edit the draft before sharing it.
 
 The summary appears first on GitHub. Expand a task to see its completed
 steps, screenshots and commit links. Each comparison shows the original
 and latest image side by side, with the changes outlined on both. With
 numbered versions and no original, Coop compares the last two. Click a
-comparison in the preview to enlarge it, or use **Before** and **After**
-to inspect the originals. On GitHub, expand **Original screenshots**.
+screenshot in the desktop preview to enlarge it. Use the arrows to see the
+other versions and the comparison. On GitHub, expand **Original screenshots**.
 Tasks without images still appear. With no tasks, the description lists
 the commits.
 
@@ -487,11 +491,11 @@ After publishing, you return to the fork in Review. Click **PR #42** to
 open it on GitHub. The arrow beside it offers **Merge locally…**.
 Discarding the local fork leaves the PR and its branch on GitHub.
 
-If you closed a PR without merging it, choose **Merge ▾ → Reopen pull request…**.
+If you closed a PR without merging it, choose **Reopen pull request…** from the fork menu.
 Check the branches, summary, completed tasks and screenshots, then click
 **Reopen PR #42**. Coop refreshes the description from the current fork.
 The PR keeps its title, discussion and any text around Coop's task list.
-Edit the summary or choose **Generate summary** to draft a new one.
+Edit the summary or click the wand to draft a new one.
 If someone edits the description on GitHub, reload the preview to see
 their changes before publishing. Merged PRs can only be viewed.
 
@@ -577,6 +581,12 @@ smaller selection.
 chosen blocks of partially checked files. Other staging stays intact. A changed
 file loses its check on an external edit. Changing the branch, HEAD or Git
 staging outside Coop clears the selection.
+
+Coop signs each new commit with your host Git key. If signing fails, the
+branch and index stay unchanged. Check your Git identity and signing key,
+then retry. Once the checkout is clean, **Back to Review** counts down
+from five seconds. Click it to return immediately or **Stay** to keep
+watching for changes.
 
 Click **Discard** beside a hunk to remove just that block immediately.
 Coop keeps the other staged hunks checked when it can verify their edits.

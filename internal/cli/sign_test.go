@@ -367,11 +367,7 @@ func TestSignUnpushed(t *testing.T) {
 	}
 }
 
-// signingRepo is a hermetic repository whose plain commits are unsigned, like a box's, while
-// `commit -S` and the app's own signing pass sign with a throwaway SSH key. Both config doors are
-// pinned in the PROCESS env, because signUnpushed runs git itself. origin is a local bare
-// repository: push to give the branch an upstream.
-func signingRepo(t *testing.T) (string, func(...string)) {
+func hostSigningConfig(t *testing.T) string {
 	t.Helper()
 	for _, tool := range []string{"git", "ssh-keygen"} {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -386,7 +382,16 @@ func signingRepo(t *testing.T) (string, func(...string)) {
 	if err := os.WriteFile(globalCfg, []byte("[gpg]\n\tformat = ssh\n[user]\n\tsigningkey = "+key+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("GIT_CONFIG_GLOBAL", globalCfg)
+	return globalCfg
+}
+
+// signingRepo is a hermetic repository whose plain commits are unsigned, like a box's, while
+// `commit -S` and the app's own signing pass sign with a throwaway SSH key. Both config doors are
+// pinned in the PROCESS env, because signUnpushed runs git itself. origin is a local bare
+// repository: push to give the branch an upstream.
+func signingRepo(t *testing.T) (string, func(...string)) {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", hostSigningConfig(t))
 	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))
 	repo, origin := t.TempDir(), filepath.Join(t.TempDir(), "origin.git")
 	run := func(args ...string) {

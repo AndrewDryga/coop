@@ -120,6 +120,7 @@ type initPreview struct {
 	readiness     bool
 	apply         string
 	commitChanges bool
+	sign          bool
 	// commit is --commit, and commitDigest the digest that may follow it.
 	commit       bool
 	commitDigest string
@@ -141,6 +142,8 @@ func (p initPreview) check(servicesChooser, choices bool) error {
 		return &ui.UsageError{Headline: headline, Rows: [][2]string{{"Fix:", fix}, {"Preview setup:", "coop init --plan --json"}}}
 	}
 	switch {
+	case p.sign && !p.commit && !p.commitChanges:
+		return usage("--sign needs --commit or --commit-changes", "Choose which setup files to commit.")
 	case p.commitChanges && p.apply == "":
 		return usage("--commit-changes works only with --apply", "Review the plan and apply it by its digest.")
 	case p.toolVersions && !p.commit:
@@ -148,7 +151,7 @@ func (p initPreview) check(servicesChooser, choices bool) error {
 	case p.commit && p.active():
 		return usage("--plan, --apply, --check and --commit cannot be used together", "Use one of them.")
 	case p.commit && (p.gitInit || p.pinTools || p.addInstructions || choices):
-		return &ui.UsageError{Headline: "--commit takes only a digest, --tool-versions and --json", Rows: [][2]string{{"Fix:", "Remove the other options."}, {"Example:", "coop init --commit"}}}
+		return &ui.UsageError{Headline: "--commit takes only a digest, --tool-versions, --sign and --json", Rows: [][2]string{{"Fix:", "Remove the other options."}, {"Example:", "coop init --commit"}}}
 	case p.commit:
 		return nil
 	case !p.active() && (p.json || p.gitInit || p.pinTools):
@@ -581,7 +584,7 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 	out.Differences = append(out.Differences, unplanned(before, after, plan.Changes, out.Differences)...)
 	// A commit failure cannot turn a successful write into an invitation to apply it again.
 	if base != nil && len(out.Differences) == 0 {
-		out.Committed, err = commitApplied(repo, plan, before, base)
+		out.Committed, err = p.commitApplied(repo, plan, before, base)
 		if err != nil {
 			out.CommitError = sentence(ui.SafeInline(firstLine(err)))
 		}
@@ -591,6 +594,9 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 	if setup, err := a.uncommittedSetupFiles(repo); err == nil && len(setup.paths) > 0 {
 		out.Uncommitted, out.UncommittedDigest = setup.paths, setup.digest
 		out.Commit = []string{"coop", "init", "--commit", setup.digest, "--json"}
+		if p.sign {
+			out.Commit = append(out.Commit, "--sign")
+		}
 	}
 	if err := printInitJSON(out); err != nil {
 		return 1, err

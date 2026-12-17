@@ -2,8 +2,9 @@
 use std::sync::{Arc, atomic::Ordering};
 use std::time::Duration;
 
-use gpui::{Context, Div, Entity, FontWeight, ObjectFit, div, img, prelude::*, px};
+use gpui::{Context, Div, Entity, FontWeight, div, prelude::*, px};
 
+use super::draft::{self, Purpose};
 use crate::git::pull_request::{Draft, ExistingPr, Incoming, PrState, PreviewIssue, Source, check_incoming};
 use crate::input::TextInput;
 use crate::model::{Fork, ForkReview, Project, World};
@@ -177,6 +178,13 @@ impl Form {
 }
 
 impl Shell {
+    pub(crate) fn close_pr_preview(&mut self) {
+        if self.run_menu == Some(draft::SUMMARY_MENU) {
+            self.run_menu = None;
+        }
+        self.pull_request = None;
+    }
+
     pub fn preview_pr(&mut self, source: Source, cx: &mut Context<Self>) {
         if self.mode != Mode::Live || self.op_running() {
             return;
@@ -204,7 +212,7 @@ impl Shell {
             title.update(cx, |input, cx| input.set_text(text, cx));
         }
         cx.observe(&title, |_, _, cx| cx.notify()).detach();
-        let summary = cx.new(|cx| TextInput::new("Describe what changed and why…", cx).area());
+        let summary = cx.new(|cx| TextInput::new("Describe what changed and why", cx).area().bare().low());
         if let Some(text) = &keep_summary {
             summary.update(cx, |input, cx| input.set_text(text, cx));
         }
@@ -235,7 +243,7 @@ impl Shell {
                             found.state = pr.state;
                             watch.incoming = Some(found);
                             if pr.state == PrState::Open && !draft.edit_body {
-                                this.pull_request = None;
+                                this.close_pr_preview();
                                 this.say(format!("PR #{} is already open on GitHub.", pr.number), cx);
                                 return;
                             }
@@ -268,7 +276,13 @@ impl Shell {
         }
     }
 
-    fn draft_pr_summary(&mut self, target: String, cx: &mut Context<Self>) {
+    pub(super) fn cancel_pr_draft(&mut self) {
+        if let Some(form) = &mut self.pull_request {
+            form.drafting = None;
+        }
+    }
+
+    pub(super) fn draft_pr_summary(&mut self, target: String, cx: &mut Context<Self>) {
         if self.publishing_pr {
             return;
         }
@@ -286,12 +300,12 @@ impl Shell {
             let requested = target.clone();
             let result = cx
                 .background_executor()
-                .spawn(async move { super::checkout::run_draft(&draft.source.dir, draft.summary_input(&requested), &worker) })
+                .spawn(async move { draft::run_draft(&draft.source.dir, draft.summary_input(&requested), &worker) })
                 .await;
             let _ = this.update(cx, |shell, cx| {
                 let same_target = {
                     let w = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
-                    super::checkout::draft_target(shell, &w).as_ref() == Some(&target)
+                    Purpose::Summary.target(shell, &w).as_ref() == Some(&target)
                 };
                 let Some(form) = shell.pull_request.as_mut().filter(|f| f.summary == field && ticket.strong_count() > 0) else { return };
                 form.drafting = None;
@@ -339,7 +353,7 @@ impl Shell {
                         // Return to the same fork and tab without stealing focus if
                         // the user hid the preview or switched forks during upload.
                         if active {
-                            this.pull_request = None;
+                            this.close_pr_preview();
                         }
                         if let Some(watch) = this.pr_watch.as_mut().filter(|w| w.source == draft.source) {
                             let linked = Incoming::published(&draft, pr.number);
@@ -397,7 +411,7 @@ impl Shell {
 pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Option<String>, cx: &mut Context<Shell>) -> Div {
     let close = |label, cx: &mut Context<Shell>| {
         button("close-pr", label, false).on_click(cx.listener(|this, _, _, cx| {
-            this.pull_request = None;
+            this.close_pr_preview();
             cx.notify();
         }))
     };
@@ -527,13 +541,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         } else if let Some(reason) = unavailable {
             div().child(reason)
         } else if form.existing.is_some() {
-            div().when(!view_only, |d| {
-                d.child(if draft.edit_body {
-                    "Updates the description. Keeps the discussion."
-                } else {
-                    "Keeps the description and discussion."
-                })
-            })
+            div()
         } else {
             div().child("Keeps your local fork open.")
         }))
@@ -623,55 +631,16 @@ fn compose(
 ) -> gpui::Stateful<Div> {
     let mut body = body.when(form.existing.is_none(), |d| d.child(div().flex_none().child(form.title.clone())));
     let can_generate = form.can_generate(&form.summary.read(cx).text());
-    let target = super::checkout::draft_target(shell, w);
-    let summary_action = if form.drafting.is_some() {
-        super::tasks::compose_stop("stop-pr-summary", "Stop writing the summary").on_click(cx.listener(|shell, _, _, cx| {
-            if let Some(form) = &mut shell.pull_request {
-                form.drafting = None;
-                cx.notify();
-            }
-        }))
+    let held = if !current || shell.publishing_pr || form.issue().is_some() {
+        Some("Wait for a current preview.")
+    } else if !can_generate {
+        Some("Clear the summary to generate another draft.")
     } else {
-        let hint = if !can_generate {
-            "Clear the summary to generate another draft.".to_owned()
-        } else if let Some(agent) = &target {
-            format!("Send task titles, completed steps and commit subjects to {agent} for a summary.")
-        } else {
-            "Sign in to an agent to generate a summary.".to_owned()
-        };
-        let target = target.filter(|_| can_generate && !shell.publishing_pr && current);
-        action("draft-pr-summary")
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .text_size(px(12.5))
-            .text_color(if target.is_some() { theme::body() } else { theme::muted() })
-            .child(icon("wand", 14., theme::muted()))
-            .child("Generate summary")
-            .tooltip(tip(hint))
-            .when_some(target, |d, target| {
-                d.hover(|s| s.text_color(theme::text()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.draft_pr_summary(target.clone(), cx)))
-            })
+        None
     };
+    let tools = Purpose::Summary.tools(shell, w, held, form.drafting.as_ref(), cx);
     body = body
-        .child(
-            div()
-                .flex_none()
-                .flex()
-                .flex_col()
-                .gap(px(7.))
-                .child(
-                    div()
-                        .h(px(23.))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(13.)).child("Summary"))
-                        .child(summary_action),
-                )
-                .child(form.summary.clone()),
-        )
+        .child(super::tasks::compose_card(form.summary.clone(), Some(tools), div(), 8.).flex_none())
         .when_some(form.draft_error.as_ref().filter(|_| can_generate), |d, e| {
             d.child(notice(Tone::Warn, "Couldn’t draft a summary", e.clone()))
         });
@@ -766,40 +735,21 @@ fn compose(
                 }));
         if form.images {
             for group in &gallery.tasks[i] {
-                let pictures: Vec<_> =
-                    group.pictures.iter().map(|pic| pic.thumbnail.with_file_name(&pic.name).to_string_lossy().into_owned()).collect();
-                let pair = group.comparison().is_some();
-                let mut heading = div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .mt(px(4.))
-                    .text_size(px(12.))
-                    .text_color(theme::muted())
-                    .child(div().flex_1().min_w_0().clipped(group.caption()));
-                for (index, picture) in group.pictures.iter().enumerate() {
-                    let paths = pictures.clone();
-                    let open = action(gpui::SharedString::from(format!("pr-shot-{}", picture.name)))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_lightbox(paths.clone(), index, cx)));
-                    if index + 1 < group.pictures.len() {
-                        heading = heading.child(open.text_color(theme::body()).hover(|s| s.text_color(theme::text())).child(picture.label));
-                        continue;
-                    }
-                    if !pair && group.pictures.len() > 1 {
-                        heading = heading.child(picture.label);
-                    }
-                    shell.drawn_thumbs.borrow_mut().draw(&picture.thumbnail);
-                    card = card.child(heading).child(
-                        open.w_full()
-                            .h(px(if pair { 224. } else { 260. }))
-                            .rounded(px(6.))
-                            .overflow_hidden()
-                            .bg(theme::bg())
-                            .tooltip(tip(if pair { "Open side-by-side comparison" } else { "Open screenshot" }))
-                            .child(img(picture.thumbnail.clone()).size_full().object_fit(ObjectFit::Contain)),
-                    );
-                    break;
-                }
+                let paths: Vec<_> = group.pictures.iter().map(|p| p.path.to_string_lossy().into_owned()).collect();
+                let mut tiles = group.pictures.iter().enumerate().filter_map(|(at, p)| {
+                    let file = p.thumbnail.as_ref()?;
+                    shell.drawn_thumbs.borrow_mut().draw(file);
+                    let paths = paths.clone();
+                    let picture = super::tasks::screenshot_tile(format!("pr-shot-{}", p.name), Some(file.clone()), 128.)
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_lightbox(paths.clone(), at, cx)));
+                    Some((picture, p.stage.clone().unwrap_or_else(|| p.label.into())))
+                });
+                let Some(one) = tiles.next() else { continue };
+                let (first, latest) = match tiles.next() {
+                    Some(two) => (Some(one), two),
+                    None => (None, one),
+                };
+                card = card.child(super::tasks::screenshot_group(&group.view, 1, first, latest, group.pictures.len() > 1));
             }
         }
         if !draft.commits_for(task).is_empty() {

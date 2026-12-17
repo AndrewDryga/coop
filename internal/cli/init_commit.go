@@ -524,7 +524,8 @@ const (
 // initCommit is coop init --commit: one commit of the setup files that are not committed, and of
 // nothing else, or with toolVersions of the project's own .tool-versions alone. digest is what the
 // caller was shown; without one a person at a terminal is shown the list or the file and asked.
-func (a *app) initCommit(repo, digest string, asJSON, toolVersions bool) (int, error) {
+func (a *app) initCommit(repo string, p initPreview) (int, error) {
+	digest, asJSON, toolVersions := p.commitDigest, p.json, p.toolVersions
 	failed, message := setupCommitFailed, setupCommitMessage
 	if toolVersions {
 		failed, message = toolVersionsCommitFailed, toolVersionsCommitMessage
@@ -603,7 +604,7 @@ func (a *app) initCommit(repo, digest string, asJSON, toolVersions bool) (int, e
 			return 0, nil
 		}
 	}
-	id, err := commitPaths(repo, setup, message, toolVersions, nil)
+	id, err := p.commitPaths(repo, setup, message, nil)
 	if err != nil {
 		var refused *ui.UsageError
 		if errors.As(err, &refused) {
@@ -654,7 +655,7 @@ func currentSetupBase(repo string) *setupBase {
 
 // commitApplied excludes any path carrying earlier work, even a setup file.
 // Compare the original bytes with Git, and commit only the exact reviewed result.
-func commitApplied(repo string, plan *initPlanJSON, before map[string]scaffold.TreeEntry, base *setupBase) (string, error) {
+func (p initPreview) commitApplied(repo string, plan *initPlanJSON, before map[string]scaffold.TreeEntry, base *setupBase) (string, error) {
 	if !repositoryTop(repo) || plan.Fork != nil || gitOperationInProgress(repo) != "" {
 		return "", errors.New("finish any Git operation and commit from the project root")
 	}
@@ -735,7 +736,7 @@ func commitApplied(repo string, plan *initPlanJSON, before map[string]scaffold.T
 		return "", nil
 	}
 	selected.digest = readsDigest(selected.reads)
-	return commitPaths(repo, selected, setupCommitMessage, false, base)
+	return p.commitPaths(repo, selected, setupCommitMessage, base)
 }
 
 func gitFileModeFromPlan(mode string) string {
@@ -763,7 +764,7 @@ var beforeSetupStore func()
 //
 //  1. The tree is built in an index file of Coop's own, from the last commit's tree with the
 //     paths added, so what the person has staged is neither read nor changed.
-//  2. commit-tree writes the commit, with the identity Git's configuration names and no signature.
+//  2. commit-tree writes the commit, with the host signer only when requested.
 //  3. update-ref moves the branch only if it is still where step 1 read it.
 //  4. The person's index gets the entries of the paths as committed, so status shows them as
 //     committed and still shows everything else that was staged.
@@ -772,7 +773,8 @@ var beforeSetupStore func()
 // of .gitattributes, and refuses before step 2 when the stored blobs are not what the digest names.
 // With toolVersions the one path is the project's own .tool-versions, and step 1 also refuses when
 // the person staged another version. Step 4 checks again under Git’s index lock.
-func commitPaths(repo string, setup uncommittedSetup, message string, toolVersions bool, applied *setupBase) (string, error) {
+func (p initPreview) commitPaths(repo string, setup uncommittedSetup, message string, applied *setupBase) (string, error) {
+	toolVersions := p.toolVersions
 	ctx := context.Background()
 	failed := setupCommitFailed
 	if toolVersions {
@@ -869,12 +871,21 @@ func commitPaths(repo string, setup uncommittedSetup, message string, toolVersio
 	if err := stillShown(repo, setup, entries, toolVersions); err != nil {
 		return "", err
 	}
-	args := []string{"-c", "user.useConfigOnly=true", "commit-tree", "-m", message}
+	args := []string{"-c", "user.useConfigOnly=true", "commit-tree"}
+	if p.sign {
+		args = append(forkspace.TrustedSignArgs(), args...)
+		args = append(args, "-S")
+	}
+	args = append(args, "-m", message)
 	if head != "" {
 		args = append(args, "-p", head)
 	}
 	id, err := forkspace.GitOutErr(repo, append(args, strings.TrimSpace(tree))...)
 	if err != nil {
+		if p.sign {
+			// Git's error includes the command line, including private signer settings.
+			return "", errors.New("could not sign the setup commit. Check your host Git identity and signing key")
+		}
 		return "", err
 	}
 	// The branch moves only from the commit the tree was built on. A repository with no commit

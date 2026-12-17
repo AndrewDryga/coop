@@ -1467,13 +1467,15 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         cx.background_executor().timer(Duration::from_millis(400)).await;
         window.update(cx, |shell, _, _| shell.op.as_ref().and_then(|op| op.state.lock().ok().and_then(|s| s.exit))).ok().flatten()
     };
-    // Run checks is on the Checks tab, on the row of the first project check.
+    // Remove the seeded pass. This is the first visit to a ready, unchecked fork.
     let _ = window.update(cx, |shell, _, cx| {
-        shell.tab = ui::Tab::Checks;
+        shell.check_runs.remove(&(true, "atlas-api".into(), "quota".into()));
+        shell.tab = ui::Tab::Summary;
         cx.notify();
     });
     send(cx, Vec::new());
-    click(cx, 1357.0, 310.0);
+    snap(cx, "checks-due");
+    click(cx, 1360., 90.);
     check(
         "Run checks starts the fork's checks and opens the Checks tab",
         window
@@ -1555,15 +1557,23 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             })
             .unwrap_or(false)
     };
-    let _ = window.update(cx, |shell, _, cx| shell.open_fork("dispatch", "leases", cx));
-    send(cx, Vec::new());
     let _ = window.update(cx, |shell, _, cx| {
-        shell.confirm_discard = true;
-        cx.notify();
+        // The running demo finishes on a timer. A fast machine can get here before the menu changes.
+        shell.demo.update(|w| {
+            if w.project("dispatch").is_some_and(|p| p.forks.iter().any(|f| f.name == "leases" && f.running)) {
+                demo::finish_fork(w, "dispatch", "leases", std::time::SystemTime::now());
+            }
+        });
+        shell.open_fork("dispatch", "leases", cx);
     });
     send(cx, Vec::new());
+    click(cx, 1408., 90.);
+    check("the fork menu opens beside Run checks", window.update(cx, |s, _, _| s.run_menu == Some("merge-more")).unwrap_or(false));
+    // Merge comes first on an unchecked fork. Discard follows the divider.
+    click(cx, 1320., 166.);
+    send(cx, Vec::new());
     snap(cx, "discard-confirm");
-    check("Discard asks before it deletes the fork", has_fork(cx));
+    check("Discard asks before it deletes the fork", has_fork(cx) && window.update(cx, |s, _, _| s.confirm_discard).unwrap_or(false));
     let _ = window.update(cx, |shell, _, cx| shell.open_fork("dispatch", "leases", cx));
     check("opening a fork again drops the question", window.update(cx, |shell, _, _| !shell.confirm_discard).unwrap_or(false));
     let _ = window.update(cx, |shell, _, cx| {
@@ -1582,6 +1592,24 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let _ = window.update(cx, |shell, _, cx| shell.open_branch("dispatch", cx));
     send(cx, Vec::new());
     snap(cx, "branch");
+    let returned = window.update(cx, |shell, _, cx| {
+        shell.open_checkout("dispatch", cx);
+        for _ in 0..6 {
+            shell.tick_checkout_return(false, cx);
+        }
+        shell.run_menu = Some("test");
+        for _ in 0..6 {
+            shell.tick_checkout_return(true, cx);
+        }
+        shell.run_menu = None;
+        for _ in 0..4 {
+            shell.tick_checkout_return(true, cx);
+        }
+        let stayed = shell.standalone_checkout().is_some();
+        shell.tick_checkout_return(true, cx);
+        stayed && shell.standalone_checkout().is_none()
+    });
+    check("a clean checkout counts only visible seconds before returning", returned.unwrap_or(false));
     {
         let sha = window
             .update(cx, |shell, _, _| {
