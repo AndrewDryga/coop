@@ -188,6 +188,29 @@ func TestFilteredBuildNamesUntrackedCustomDockerfile(t *testing.T) {
 	}
 }
 
+func TestBuildRejectsInvalidSetupDigestBeforeLoadingProject(t *testing.T) {
+	repo := t.TempDir()
+	writeSetupFile(t, repo, ".agent/project.yaml", "box: [")
+	a := &app{cfg: &config.Config{RepoOverride: repo}}
+	hash := strings.Repeat("a", 64)
+	for _, args := range [][]string{
+		{"--setup-digest"}, {"--setup-digest", hash}, {"--setup-digest", hash + ":short"},
+		{"--setup-digest", strings.ToUpper(hash) + ":" + hash},
+		{"--setup-digest", hash + ":" + strings.Repeat("z", 64)},
+		{"--setup-digest", hash + ":" + hash, "--egress", "open"},
+	} {
+		code, err := a.cmdBuild(args)
+		if code != 2 || asUsage(err) == nil || !strings.Contains(err.Error(), "coop build --setup-digest <setup_build>:<target>") {
+			t.Errorf("%v: got exit %d, %v, want setup digest usage", args, code, err)
+		}
+	}
+	// A well-formed pair reaches project validation, which fails before runtime detection.
+	code, err := a.cmdBuild([]string{"--setup-digest", hash + ":" + hash})
+	if code == 0 || code == 2 || err == nil || !strings.Contains(err.Error(), ".agent/project.yaml") {
+		t.Fatalf("valid digest syntax did not reach project validation: %d, %v", code, err)
+	}
+}
+
 func TestBuildModeGrammar(t *testing.T) {
 	mode, err := parseBuildMode(nil)
 	if err != nil || mode != nil {

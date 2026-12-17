@@ -31,10 +31,16 @@ func (a *app) cmdBuild(args []string) (int, error) {
 	// This form can never reach an explicit build, even if the checkout
 	// changed between the status read and the desktop opening the tab.
 	review, target := "", ""
-	if len(args) == 2 && args[0] == "--setup-digest" {
-		review, target, _ = strings.Cut(args[1], ":")
-		if len(review) != 64 || len(target) != 64 {
-			return 2, errors.New("expected the setup build digest from the reviewed plan")
+	if len(args) > 0 && args[0] == "--setup-digest" {
+		if len(args) == 2 {
+			review, target, _ = strings.Cut(args[1], ":")
+		}
+		if !validApproveDigest(review) || !validApproveDigest(target) {
+			return 2, &ui.UsageError{
+				Headline: "Invalid setup build digest",
+				Cause:    "Use setup_build from coop init --plan --json and runtime.target from coop init --check --json.",
+				Rows:     [][2]string{{"Usage:", "coop build --setup-digest <setup_build>:<target>"}, {"Help:", "coop help build"}},
+			}
 		}
 		args = nil
 	}

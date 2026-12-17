@@ -2,12 +2,12 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"os"
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/scaffold"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 type networkSettingsJSON struct {
@@ -27,7 +27,13 @@ func (a *app) cmdNetSettings(args []string) (int, error) {
 	case (len(args) == 1 || len(args) == 3) && args[0] == "--json":
 		args = args[1:]
 	default:
-		return 2, fmt.Errorf("use coop net settings --json [<mode> <on|off>] or coop net settings --apply <digest> <mode> <on|off>")
+		return 2, &ui.UsageError{
+			Headline: "Invalid arguments for coop net settings",
+			Rows: [][2]string{
+				{"Usage:", "coop net settings --json [<mode> <on|off>]"},
+				{ui.Continuation, "coop net settings --apply <digest> <mode> <on|off>"},
+			},
+		}
 	}
 	if len(args) > 0 {
 		m, err := egress.ParseWord(args[0])
@@ -35,7 +41,10 @@ func (a *app) cmdNetSettings(args []string) (int, error) {
 			return 2, err
 		}
 		if args[1] != "on" && args[1] != "off" {
-			return 2, fmt.Errorf("choose on or off for project services")
+			return 2, &ui.UsageError{
+				Headline: "Invalid project services setting for coop net settings",
+				Cause:    "Choose on or off for project services.",
+			}
 		}
 		mode, services = m, args[1] == "on"
 	}

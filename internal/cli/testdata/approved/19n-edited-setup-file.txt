@@ -6,4 +6,4 @@ Review files that run commands
     Runs during Git operations.
 
   Read these changes before running your tools.
-  15 unchanged Coop setup files that run commands are not listed.
+  16 unchanged Coop setup files that run commands are not listed.
