@@ -471,9 +471,7 @@ func TestSignUnpushedStartsAtTheFirstUnsignedCommit(t *testing.T) {
 	}
 }
 
-// A signed merge below the first unsigned commit — a mid-run git pull, say — is not rewritten, so
-// it no longer stops the pass; a merge among the commits a pass would rewrite still does, because
-// re-signing would linearize it.
+// Automatic passes can sign above a merge, but rewriting one needs an explicit Sign.
 func TestSignUnpushedSignsAroundASignedMerge(t *testing.T) {
 	repo, git := signingRepo(t)
 	git("commit", "-q", "--allow-empty", "-m", "base")
@@ -503,7 +501,7 @@ func TestSignUnpushedSignsAroundASignedMerge(t *testing.T) {
 		t.Error("both commits above the merge should carry a signature")
 	}
 
-	// An unsigned commit below a merge would need the merge rewritten too: still refused.
+	// An unsigned commit below a merge would need the merge rewritten too.
 	git("checkout", "-q", "-b", "later-side")
 	git("commit", "-q", "--allow-empty", "-S", "-m", "signed later side work")
 	git("checkout", "-q", "main")
@@ -515,6 +513,108 @@ func TestSignUnpushedSignsAroundASignedMerge(t *testing.T) {
 	}
 	if got := forkspace.GitOut(repo, "rev-parse", "HEAD"); got != head {
 		t.Fatalf("a refused pass moved HEAD from %s to %s", head, got)
+	}
+	a.cfg.RepoOverride = repo
+	if code, err := a.cmdSign([]string{"--from", base}); err != nil || code != 0 {
+		t.Fatalf("explicit sign across a merge = %d, %v", code, err)
+	}
+	if !hasSignature(repo, "HEAD") || !hasSignature(repo, "HEAD^1") ||
+		forkspace.GitOut(repo, "rev-parse", "HEAD^2") != forkspace.GitOut(repo, "rev-parse", "later-side") {
+		t.Fatal("expected a signed first parent and merge, with the signed side untouched")
+	}
+}
+
+// In Review the only unsigned commit was a merge of upstream into signed local
+// work. The last signed local commit is not a safe replacement for the upstream.
+func TestCmdSignPreservesMerges(t *testing.T) {
+	repo, git := signingRepo(t)
+	git("commit", "-q", "--allow-empty", "-m", "base")
+	git("checkout", "-q", "-b", "published")
+	git("commit", "-q", "--allow-empty", "-m", "published unsigned")
+	published := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	git("commit", "-q", "--allow-empty", "-m", "later upstream")
+	upstream := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	git("push", "-q", "origin", "published:main")
+	git("checkout", "-q", "main")
+	git("branch", "--set-upstream-to=origin/main")
+	git("commit", "-q", "--allow-empty", "-S", "-m", "signed local work")
+	local := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	git("merge", "-q", "--no-ff", "--no-commit", published)
+	if err := os.WriteFile(filepath.Join(repo, "resolution"), []byte("only in the merge\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "resolution")
+	git("commit", "-q", "-m", "merge published work")
+	resolution := forkspace.GitOut(repo, "rev-parse", "HEAD^{tree}")
+	git("merge", "-q", "--no-ff", "--no-edit", "-S", upstream)
+	git("commit", "-q", "--allow-empty", "-S", "-m", "signed tip")
+	a := &app{cfg: &config.Config{ConfigDir: t.TempDir(), RepoOverride: repo}}
+	if code, err := a.cmdSign(nil); code != 0 || err != nil {
+		t.Fatalf("coop sign = %d, %v", code, err)
+	}
+	for rev, want := range map[string]string{
+		"HEAD~3": local, "HEAD~2^2": published, "HEAD~1^2": upstream,
+		"origin/main": upstream, "HEAD~2^{tree}": resolution,
+	} {
+		if got := forkspace.GitOut(repo, "rev-parse", rev); got != want {
+			t.Fatalf("%s = %s, want unchanged %s", rev, got, want)
+		}
+	}
+	if rangeCount(repo, upstream, "HEAD") != 4 || !hasSignature(repo, "HEAD~2") || !hasSignature(repo, "HEAD~1") || !hasSignature(repo, "HEAD") {
+		t.Fatal("expected the same four local commits, all signed")
+	}
+	head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	if code, err := a.cmdSign(nil); code != 0 || err != nil || forkspace.GitOut(repo, "rev-parse", "HEAD") != head {
+		t.Fatalf("second sign should do nothing, got %d, %v", code, err)
+	}
+}
+
+func TestCmdSignRefusesToStripMergeTag(t *testing.T) {
+	repo, git := signingRepo(t)
+	git("commit", "-q", "--allow-empty", "-m", "base")
+	git("push", "-q", "-u", "origin", "main")
+	git("checkout", "-q", "-b", "side")
+	git("commit", "-q", "--allow-empty", "-S", "-m", "release")
+	git("tag", "-s", "-m", "signed release", "release")
+	git("checkout", "-q", "main")
+	git("merge", "-q", "--no-ff", "--no-edit", "release")
+	head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	a := &app{cfg: &config.Config{ConfigDir: t.TempDir(), RepoOverride: repo}}
+	if _, err := a.cmdSign(nil); err == nil || !strings.Contains(err.Error(), "embedded tag signature") {
+		t.Fatalf("expected a refusal to drop the signed tag, got %v", err)
+	}
+	if got := forkspace.GitOut(repo, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("refusal moved HEAD from %s to %s", head, got)
+	}
+}
+
+func TestCmdSignChecksBothParentsBeforeUpdating(t *testing.T) {
+	repo, git := signingRepo(t)
+	git("commit", "-q", "--allow-empty", "-m", "base")
+	git("push", "-q", "-u", "origin", "main")
+	git("checkout", "-q", "-b", "side")
+	git("commit", "-q", "--allow-empty", "-m", "side")
+	git("checkout", "-q", "main")
+	git("commit", "-q", "--allow-empty", "-m", "local")
+	git("merge", "-q", "--no-ff", "--no-edit", "side")
+	head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	a := &app{cfg: &config.Config{ConfigDir: t.TempDir(), RepoOverride: repo}}
+	// Publish the second independent root while the signer is running.
+	second := strings.Fields(forkspace.GitOut(repo, "rev-list", "--reverse", "--topo-order", "origin/main..HEAD"))[1]
+	a.beforeSignRefUpdate = func(_, _, _, candidate string) {
+		for i, subject := range []string{"local", "side"} {
+			parent := fmt.Sprintf("%s^%d", candidate, i+1)
+			if got := forkspace.GitOut(repo, "show", "-s", "--format=%s", parent); got != subject || !hasSignature(repo, parent) {
+				t.Errorf("expected signed %s at %s, got %s", subject, parent, got)
+			}
+		}
+		git("push", "-q", "origin", second+":refs/heads/main")
+	}
+	if _, err := a.cmdSign(nil); err == nil || !strings.Contains(err.Error(), "already pushed") {
+		t.Fatalf("expected a push during signing to stop the swap, got %v", err)
+	}
+	if got := forkspace.GitOut(repo, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("signing changed the branch from %s to %s", head, got)
 	}
 }
 
@@ -1028,7 +1128,7 @@ func TestSignUnpushedKeepsAuthorAndMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after != before || before.message != message {
+	if after.signedContent != before.signedContent || before.message != message {
 		t.Errorf("signed content = %+v, want %+v with message %q", after, before, message)
 	}
 	if got := forkspace.GitOut(repo, "show", "-s", "--format=%cn <%ce>", "HEAD"); got != "T <t@t>" {

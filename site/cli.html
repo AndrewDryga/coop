@@ -2131,17 +2131,17 @@ HOW IT WORKS
   By default, Coop signs commits after the branch&#39;s upstream reference.
   Without an upstream, use --from with the last commit you pushed.
 
-  Signing changes the IDs of the first unsigned commit and the commits
-  after it. It never rewrites a commit the upstream already has, and it
-  preserves the committed files and your working changes. It stops at a
-  merge among the commits it would rewrite. A signed merge below them
-  stays as it is.
+  Coop signs unsigned commits, including merges. It signs their descendants
+  again because the parent IDs change. It keeps the order of merge parents,
+  all committed files and your working changes. It leaves upstream commits
+  alone and stops if signing would remove an embedded tag signature.
 
   Coop uses your host&#39;s Git signing settings.
 
 AUTOMATIC SIGNING
   When commit.gpgsign is enabled, Coop signs commits after ordinary agent runs
-  and loop cycles. Fork commits are signed when you merge the fork.</code></pre></div></section><section class="doc-section reference-section" id="coop-init-set-up-coop-in-this-project"><h2>coop init: set up Coop in this project</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop init: set up Coop in this project code example" tabindex="0"><code>Usage: coop init [&lt;options&gt;]
+  and loop cycles. If that would rewrite a merge, review the branch and run
+  coop sign yourself. Fork commits are signed when you merge the fork.</code></pre></div></section><section class="doc-section reference-section" id="coop-init-set-up-coop-in-this-project"><h2>coop init: set up Coop in this project</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop init: set up Coop in this project code example" tabindex="0"><code>Usage: coop init [&lt;options&gt;]
 
   You can run coop init again at any time.
   Coop keeps your existing project files and adds anything missing.

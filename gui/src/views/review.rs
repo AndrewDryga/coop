@@ -3223,7 +3223,7 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
             _ if shell.running_on(OpKind::Sign, &project.name) => busy_button("branch-sign", "Signing"),
             Some(why) => idle_button("branch-sign", "Sign", why),
             None => button("branch-sign", "Sign", false)
-                .tooltip(tip("Signs the unsigned commits with your key. Their IDs change. Nothing is pushed."))
+                .tooltip(tip("Signs unsigned commits and their descendants with your key. Their IDs change. Nothing is pushed."))
                 .on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Sign, cx))),
         })
         // Push, and beside it the other things a branch does with its remote.
@@ -3243,6 +3243,7 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
                     Some(why) => idle_button("branch-push", if unsigned > 0 { "Sign and push" } else { "Push" }, why).rounded_r(px(0.)),
                     None => button("branch-push", if unsigned > 0 { "Sign and push" } else { "Push" }, true)
                         .rounded_r(px(0.))
+                        .when(unsigned > 0, |d| d.tooltip(tip("Signs unsigned commits and their descendants, then pushes this branch.")))
                         .on_click(cx.listener(move |this, _, _, cx| this.ask_push(vec![name.clone()], false, cx))),
                 })
                 .child(
@@ -4066,7 +4067,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                             .h(px(24.))
                             .px(px(9.))
                             .text_size(px(12.))
-                            .tooltip(tip("Signs what is unsigned, then pushes each branch to its upstream."))
+                            .tooltip(tip("Signs unsigned commits and their descendants, then pushes each branch to its upstream."))
                             .on_click(cx.listener(move |this, _, _, cx| this.ask_push(projects.clone(), true, cx)))
                     })
                 })

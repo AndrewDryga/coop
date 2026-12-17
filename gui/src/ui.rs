@@ -9745,7 +9745,8 @@ impl Shell {
                         let commits = |n: usize| format!("{n} {}", if n == 1 { "commit" } else { "commits" });
                         steps.push(Step::say(format!("{name} · {}", b.name)));
                         if b.unsigned() > 0 {
-                            steps.push(Step::say(format!("  Signing {}", commits(b.unsigned()))));
+                            // An unsigned merge can also change the IDs of signed descendants.
+                            steps.push(Step::say("  Signing commits…".into()));
                             steps.push(Step::run(&dir, words("coop sign")));
                         }
                         steps.push(Step::say(format!("  Pushing {} to {}", commits(b.ahead.len()), b.upstream)));

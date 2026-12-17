@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -20,14 +21,11 @@ import (
 // Box commits are made unsigned (no key ever enters a box), so a remote that requires signed
 // commits — a protected main, like many projects — rejects work a loop or an interactive box
 // produced. `coop sign` signs the UNPUSHED range with your host key on the host, where your
-// signing config lives; the loop does the same per cycle. It never pushes. Every signing pass starts
-// at the first unsigned commit and never rewrites a commit the branch's upstream already has (git's
-// own line for what is safe to rewrite), so a signed or pushed commit keeps the ID others recorded.
+// signing config lives. Only unsigned commits and their descendants need new IDs. The loop and
+// box exit also sign, but never automatically rewrite a merge. No signing pass pushes.
 
 // signBase resolves the base of the unpushed range: @{upstream} when the branch tracks one, else the
-// explicit from ref (required with no upstream). A merge in that range is signUnpushed's to judge:
-// only the part a pass rewrites must be linear. The git reads make it env-dependent, but the
-// decisions are testable.
+// explicit from ref (required with no upstream).
 func signBase(repo, from string) (string, error) {
 	base := from
 	if base == "" {
@@ -54,12 +52,6 @@ func rangeCount(repo, base, head string) int {
 	return n
 }
 
-// rangeTrees returns each commit tree from oldest to newest. Signing may change commit objects,
-// parent ids, and committer timestamps, but it must never change the committed snapshots.
-func rangeTrees(repo, base, head string) string {
-	return forkspace.GitOut(repo, "log", "--reverse", "--format=%T", base+".."+head)
-}
-
 // signRangeBase bounds the rewrite to work descended from base. A loop iteration may amend its
 // starting commit, making the old and new commits siblings; in that case their merge base is the
 // last commit that must remain untouched. Unrelated histories are refused rather than guessed.
@@ -77,52 +69,78 @@ func signRangeBase(repo, base, head string) (string, error) {
 	return common[0], nil
 }
 
-// signingStart returns where signing base..head begins: the last of the signed commits the range
-// starts with, in topological order — base when its first commit is unsigned, head when every
-// commit is signed. A signed merge among those leading commits stays below the start, so only the
-// rewritten part has to be linear. Those signed commits keep their IDs: another agent's commit in
-// the same checkout, an earlier cycle's, one already pushed. Signing never reaches history the
-// branch's upstream has either: when the first unsigned commit is already pushed, it stops instead
-// of rewriting it.
-func signingStart(repo, branchRef, base, head string) (string, error) {
-	out, err := gitOutputBytes(repo, "rev-list", "--reverse", "--topo-order", "--header", base+".."+head)
-	if err != nil {
-		return "", fmt.Errorf("read the commits in %s..%s: %w", base, head, err)
-	}
-	for _, record := range strings.Split(string(out), "\x00") {
-		commit, raw, _ := strings.Cut(record, "\n")
-		if commit == "" {
-			continue // the empty field after the last record's NUL
-		}
-		if !commitSigned(raw) {
-			if err := refusePushedRewrite(repo, branchRef, commit); err != nil {
-				return "", err
-			}
-			return base, nil
-		}
-		base = commit
-	}
-	return base, nil
+type signingPlan struct {
+	commits []string // parents before children, only commits that need new IDs
+	roots   []string // the first affected commit on each independent line of work
+	count   int      // all commits in the original range, including untouched ones
 }
 
-// refusePushedRewrite refuses to rewrite commit when the branch's upstream already has it. With no
-// upstream, or one whose remote-tracking branch is gone, nothing local records what was pushed.
-func refusePushedRewrite(repo, branchRef, commit string) error {
+// Keep the original exclusion throughout. Moving base to the last signed commit
+// can bring published commits on a merge's other side back into the range.
+func planSigning(repo, base, head string, allowMerges bool) (signingPlan, error) {
+	out, err := gitOutputBytes(repo, "rev-list", "--reverse", "--topo-order", "--header", base+".."+head)
+	if err != nil {
+		return signingPlan{}, fmt.Errorf("read the commits in %s..%s: %w", base, head, err)
+	}
+	var plan signingPlan
+	changed := make(map[string]bool)
+	for record := range strings.SplitSeq(string(out), "\x00") {
+		id, raw, _ := strings.Cut(record, "\n")
+		if id == "" {
+			continue
+		}
+		plan.count++
+		c, err := parseSigningCommit(id, raw)
+		if err != nil {
+			return signingPlan{}, err
+		}
+		inherited := slices.ContainsFunc(c.parents, func(p string) bool { return changed[p] })
+		if !inherited {
+			if c.signed {
+				continue
+			}
+			plan.roots = append(plan.roots, id)
+		}
+		if c.mergeTag {
+			// commit-tree cannot reproduce the signed tag embedded in this commit.
+			return signingPlan{}, fmt.Errorf("cannot sign merge %.12s without losing its embedded tag signature", id)
+		}
+		if len(c.parents) > 1 && !allowMerges {
+			return signingPlan{}, automaticMergeRefusal()
+		}
+		changed[id] = true
+		plan.commits = append(plan.commits, id)
+	}
+	return plan, nil
+}
+
+func automaticMergeRefusal() error {
+	return ui.CommandFailed("Could not sign these commits", "Automatic signing stopped at a merge commit.",
+		[2]string{"", "Review the branch, then run coop sign to include the merge."},
+		[2]string{"Help:", "coop help sign"})
+}
+
+// Every affected commit descends from at least one root. A push on either
+// side of a merge must stop the whole pass, even while waiting for a key.
+func refusePushedRewrite(repo, branchRef string, roots []string) error {
 	branch := strings.TrimPrefix(branchRef, "refs/heads/")
 	upstream := forkspace.GitOut(repo, "rev-parse", "--verify", "--quiet", branch+"@{upstream}^{commit}")
 	if upstream == "" {
 		return nil
 	}
 	var exitErr *exec.ExitError
-	switch err := forkspace.GitRun(repo, "merge-base", "--is-ancestor", commit, upstream); {
-	case err == nil:
-		return pushedCommitRefusal(forkspace.GitOut(repo, "rev-parse", "--short", commit),
-			forkspace.GitOut(repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", branch+"@{upstream}"))
-	case errors.As(err, &exitErr) && exitErr.ExitCode() == 1:
-		return nil // git's own "not an ancestor": the commit is not pushed
-	default:
-		return fmt.Errorf("check whether %s is already pushed: %w", commit, err)
+	for _, commit := range roots {
+		switch err := forkspace.GitRun(repo, "merge-base", "--is-ancestor", commit, upstream); {
+		case err == nil:
+			return pushedCommitRefusal(forkspace.GitOut(repo, "rev-parse", "--short", commit),
+				forkspace.GitOut(repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", branch+"@{upstream}"))
+		case errors.As(err, &exitErr) && exitErr.ExitCode() == 1:
+			continue
+		default:
+			return fmt.Errorf("check whether %s is already pushed: %w", commit, err)
+		}
 	}
+	return nil
 }
 
 // pushedCommitRefusal names the unsigned commit the upstream already has. `coop sign` with no
@@ -137,7 +155,7 @@ func pushedCommitRefusal(commit, upstream string) error {
 // commitSigned reports whether a raw commit object carries a signature: a gpgsig header, or
 // gpgsig-sha256 in a SHA-256 repository. Only the header counts, since a message line can say
 // anything. The signature is not verified: git's %G? reads a signed SSH commit as unsigned when no
-// allowedSignersFile is set, and a commit anyone signed is not Coop's to re-sign.
+// allowedSignersFile is set. A signed commit keeps its ID unless a parent changes.
 func commitSigned(raw string) bool {
 	header, _, _ := strings.Cut(raw, "\n\n")
 	for _, line := range strings.Split(header, "\n") {
@@ -148,14 +166,15 @@ func commitSigned(raw string) bool {
 	return false
 }
 
-// signUnpushed signs the unsigned commits of base..HEAD, starting at the first unsigned one
-// (signingStart), and returns how many commits it rewrote. Each commit is written again with
-// `commit-tree -S` from its own tree, author and message onto the signed copy of its parent, so no
-// file is checked out anywhere: the active checkout's index and files are never touched, unrelated
-// staged, unstaged, untracked, or secret-decoy dirt cannot block signing, and no repository filter
-// or driver runs. The candidate must preserve every tree, author and message, and the checked-out
-// branch advances only through an old-SHA compare-and-swap.
+// Automatic signing stays within the linear work of the box or loop. Only
+// an explicit Sign can authorize rewriting a merge and its other line of work.
 func (a *app) signUnpushed(repo, base string) (int, error) {
+	return a.signRange(repo, base, false)
+}
+
+// signRange rebuilds commits directly from Git objects. Neither the index nor
+// working files participate, and the branch moves once by compare-and-swap.
+func (a *app) signRange(repo, base string, allowMerges bool) (int, error) {
 	branchRef := forkspace.GitOut(repo, "symbolic-ref", "--quiet", "HEAD")
 	if !strings.HasPrefix(branchRef, "refs/heads/") {
 		return 0, ui.CommandFailed("Could not sign these commits", "No branch is checked out.",
@@ -170,24 +189,12 @@ func (a *app) signUnpushed(repo, base string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if base, err = signingStart(repo, branchRef, base, oldHead); err != nil {
+	plan, err := planSigning(repo, base, oldHead, allowMerges)
+	if err != nil || len(plan.commits) == 0 {
 		return 0, err
 	}
-	// Re-signing replays each commit onto its signed parent, which would linearize a merge. A signed
-	// merge below the first unsigned commit is not rewritten, so only this part has to be linear.
-	if merges := forkspace.GitOut(repo, "rev-list", "--merges", base+".."+oldHead); merges != "" {
-		return 0, ui.CommandFailed("Could not sign these commits", "The selected range contains a merge commit.",
-			[2]string{"", "Choose a linear range with --from."},
-			[2]string{"Help:", "coop help sign"})
-	}
-	n := rangeCount(repo, base, oldHead)
-	if n == 0 {
-		return 0, nil
-	}
-	oldTrees := rangeTrees(repo, base, oldHead)
-	oldCommits := strings.Fields(forkspace.GitOut(repo, "rev-list", "--reverse", base+".."+oldHead))
-	if len(oldCommits) != n {
-		return 0, errors.New("could not list the commits to sign; refusing to update the branch")
+	if err := refusePushedRewrite(repo, branchRef, plan.roots); err != nil {
+		return 0, err
 	}
 
 	// Ctrl-C at a passphrase prompt must still remove the scratch folder: the signals are held for
@@ -199,15 +206,20 @@ func (a *app) signUnpushed(repo, base string) (int, error) {
 		return 0, fmt.Errorf("create signing scratch: %w", err)
 	}
 	defer os.RemoveAll(tempRoot)
-	newHead := base
-	for _, commit := range oldCommits {
-		if newHead, err = resignCommit(ctx, repo, tempRoot, commit, newHead); err != nil {
+	copies := make(map[string]string, len(plan.commits))
+	signArgs := forkspace.TrustedSignArgs()
+	for _, commit := range plan.commits {
+		signed, err := resignCommit(ctx, repo, tempRoot, commit, copies, signArgs)
+		if err != nil {
 			return 0, err
 		}
+		copies[commit] = signed
 	}
-	newTrees := rangeTrees(repo, base, newHead)
-	if newHead == "" || oldTrees == "" || newTrees == "" || oldTrees != newTrees {
-		return 0, errors.New("re-signing changed one or more committed trees; refusing to update the branch")
+	// Each copy was checked against its own original. A count also catches
+	// two formerly distinct siblings becoming the same signed object.
+	newHead := copies[oldHead]
+	if newHead == "" || rangeCount(repo, base, newHead) != plan.count {
+		return 0, errors.New("re-signing changed the commit count; refusing to update the branch")
 	}
 	if err := os.RemoveAll(tempRoot); err != nil {
 		return 0, fmt.Errorf("remove signing scratch before updating the branch: %w", err)
@@ -215,7 +227,7 @@ func (a *app) signUnpushed(repo, base string) (int, error) {
 	// This is coop's own host-side ref mutation: the same per-worktree ref-authority lock that
 	// guards the work loop's validate→consume window guards this compare-and-swap too, so a signing
 	// rewrite can never land in the middle of another controller's window (and vice versa) — coop
-	// never trips its own compare-and-swap. Acquired only for this short tail, never the rebase above.
+	// never trips its own compare-and-swap. Acquired only for this short tail, never the signing above.
 	release, lockErr := tasks.LockRefAuthority(a.cfg, repo)
 	if lockErr != nil {
 		return 0, fmt.Errorf("lock the branch before applying signed commits in %s: %w", repo, lockErr)
@@ -228,9 +240,9 @@ func (a *app) signUnpushed(repo, base string) (int, error) {
 		return 0, ui.CommandFailed("Could not apply the signed commits", "The branch changed while Coop was signing.",
 			[2]string{"", "Review the current branch before running coop sign again."})
 	}
-	// The rebase took seconds, or minutes at a pinentry prompt, and a push in that window must not
+	// Signing took seconds, or minutes at a pinentry prompt, and a push in that window must not
 	// be rewritten either: read the upstream again under the lock, just before the swap.
-	if err := refusePushedRewrite(repo, branchRef, oldCommits[0]); err != nil {
+	if err := refusePushedRewrite(repo, branchRef, plan.roots); err != nil {
 		return 0, err
 	}
 	if err := forkspace.GitRefCommand(context.Background(), repo, "update-ref", "-m", forkspace.ResignReflogMessage, branchRef, newHead, oldHead).Run(); err != nil {
@@ -242,7 +254,7 @@ func (a *app) signUnpushed(repo, base string) (int, error) {
 	if err := tasks.CarryReopenedReviewsAfterSigning(repo, oldHead); err != nil {
 		ui.Warn("signed the commits, but could not move a reopened task's review authority to them: %v", err)
 	}
-	return n, nil
+	return len(plan.commits), nil
 }
 
 // signingFailure is the signing rebase itself failing: a missing or locked key, an unreachable
@@ -257,18 +269,37 @@ func (f signingFailure) Unwrap() error { return f.err }
 // message bytes. The parent, committer and signature are what change.
 type signedContent struct{ tree, author, encoding, message string }
 
-// readSignedContent reads one raw commit object. Header continuation lines (a signature) start
-// with a space and are skipped.
-func readSignedContent(repo, commit string) (signedContent, error) {
+type signingCommit struct {
+	signedContent
+	parents          []string
+	signed, mergeTag bool
+}
+
+func readSignedContent(repo, commit string) (signingCommit, error) {
 	raw, err := gitOutputBytes(repo, "cat-file", "commit", commit)
 	if err != nil {
-		return signedContent{}, fmt.Errorf("read commit %s: %w", commit, err)
+		return signingCommit{}, fmt.Errorf("read commit %s: %w", commit, err)
 	}
-	header, message, _ := strings.Cut(string(raw), "\n\n")
-	c := signedContent{message: message}
-	for _, line := range strings.Split(header, "\n") {
+	return parseSigningCommit(commit, string(raw))
+}
+
+// rev-list --header indents the message. Use it only to plan the rewrite,
+// then read the exact message bytes from cat-file for the signature.
+func parseSigningCommit(commit, raw string) (signingCommit, error) {
+	header, message, _ := strings.Cut(raw, "\n\n")
+	c := signingCommit{signed: commitSigned(raw)}
+	c.message = message
+	for i, line := range strings.Split(header, "\n") {
 		if key, value, ok := strings.Cut(line, " "); ok {
 			switch key {
+			case "parent":
+				// Git reads parents only immediately after the tree header.
+				if i != len(c.parents)+1 || len(value) != len(commit) {
+					return signingCommit{}, fmt.Errorf("invalid parent in commit %s", commit)
+				}
+				c.parents = append(c.parents, value)
+			case "mergetag":
+				c.mergeTag = true
 			case "tree":
 				c.tree = value
 			case "author":
@@ -279,15 +310,14 @@ func readSignedContent(repo, commit string) (signedContent, error) {
 		}
 	}
 	if c.tree == "" || c.author == "" {
-		return signedContent{}, fmt.Errorf("commit %s has no tree or author", commit)
+		return signingCommit{}, fmt.Errorf("commit %s has no tree or author", commit)
 	}
 	return c, nil
 }
 
-// resignCommit writes commit again onto parent with `commit-tree -S`, keeping its tree, author,
-// encoding and message, and returns the new commit. Git takes the committer from your config, as a
-// rebase does. The copy is read back and refused unless it kept all four.
-func resignCommit(ctx context.Context, repo, scratch, commit, parent string) (string, error) {
+// Preserve parent order, including parents outside the range. Only replace
+// a parent when this very pass signed it.
+func resignCommit(ctx context.Context, repo, scratch, commit string, copies map[string]string, signArgs []string) (string, error) {
 	old, err := readSignedContent(repo, commit)
 	if err != nil {
 		return "", err
@@ -305,17 +335,28 @@ func resignCommit(ctx context.Context, repo, scratch, commit, parent string) (st
 	if err := os.WriteFile(messageFile, []byte(old.message), 0o600); err != nil {
 		return "", fmt.Errorf("write commit message for signing: %w", err)
 	}
-	args := forkspace.TrustedSignArgs()
+	args := slices.Clone(signArgs)
 	if old.encoding != "" {
 		args = append(args, "-c", "i18n.commitEncoding="+old.encoding)
 	}
-	args = append(args, "commit-tree", "-S", "-p", parent, "-F", messageFile, old.tree)
+	args = append(args, "commit-tree", "-S")
+	for i, parent := range old.parents {
+		if replacement, ok := copies[parent]; ok {
+			old.parents[i] = replacement
+		}
+		args = append(args, "-p", old.parents[i])
+	}
+	args = append(args, "-F", messageFile, old.tree)
 	signed, err := gitSignOut(ctx, os.Stderr, repo, env, args...)
 	if err != nil {
 		return "", signingFailure{fmt.Errorf("could not re-sign %s: %w", commit, err)}
 	}
-	if kept, err := readSignedContent(repo, signed); err != nil || kept != old {
-		return "", fmt.Errorf("re-signing %s changed its tree, author or message; refusing to update the branch", commit)
+	kept, err := readSignedContent(repo, signed)
+	if err != nil {
+		return "", err
+	}
+	if !kept.signed || kept.signedContent != old.signedContent || !slices.Equal(kept.parents, old.parents) {
+		return "", fmt.Errorf("could not verify the signed copy of %s; refusing to update the branch", commit)
 	}
 	return signed, nil
 }
@@ -393,7 +434,7 @@ func (a *app) cmdSign(args []string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	n, err := a.signUnpushed(repo, base)
+	n, err := a.signRange(repo, base, true)
 	if err != nil {
 		return -1, err
 	}

@@ -2414,17 +2414,17 @@ HOW IT WORKS
   By default, Coop signs commits after the branch's upstream reference.
   Without an upstream, use --from with the last commit you pushed.
 
-  Signing changes the IDs of the first unsigned commit and the commits
-  after it. It never rewrites a commit the upstream already has, and it
-  preserves the committed files and your working changes. It stops at a
-  merge among the commits it would rewrite. A signed merge below them
-  stays as it is.
+  Coop signs unsigned commits, including merges. It signs their descendants
+  again because the parent IDs change. It keeps the order of merge parents,
+  all committed files and your working changes. It leaves upstream commits
+  alone and stops if signing would remove an embedded tag signature.
 
   Coop uses your host's Git signing settings.
 
 AUTOMATIC SIGNING
   When commit.gpgsign is enabled, Coop signs commits after ordinary agent runs
-  and loop cycles. Fork commits are signed when you merge the fork.
+  and loop cycles. If that would rewrite a merge, review the branch and run
+  coop sign yourself. Fork commits are signed when you merge the fork.
 
 ==============================================================================
 

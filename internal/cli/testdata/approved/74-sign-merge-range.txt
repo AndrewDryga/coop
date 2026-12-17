@@ -1,7 +1,7 @@
 
 ✗ Could not sign these commits
 
-      The selected range contains a merge commit.
+      Automatic signing stopped at a merge commit.
 
-  Choose a linear range with --from.
+  Review the branch, then run coop sign to include the merge.
   Help: coop help sign

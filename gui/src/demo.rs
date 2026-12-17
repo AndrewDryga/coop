@@ -2140,7 +2140,7 @@ pub fn op_script(w: &World, kind: OpKind, project: &str, target: &str, projects:
                 let commits = |n: usize| format!("{n} {}", if n == 1 { "commit" } else { "commits" });
                 lines.push((300, format!("{name} · {}", b.name)));
                 if unsigned > 0 {
-                    lines.push((400, format!("  Signing {}", commits(unsigned))));
+                    lines.push((400, "  Signing commits…".to_string()));
                     lines.push((800, "  ✓ signed with your host key".to_string()));
                 }
                 lines.push((400, format!("  Pushing {} to {}", commits(count), b.upstream)));

@@ -1,53 +1,43 @@
 ---
 name: host-signing-starts-at-first-unsigned
-description: every host signing pass (loop cycle, end-of-run sweep, run-box exit, coop sign) rewrites only from the first unsigned commit and refuses to rewrite a commit the branch's upstream already has; -f stays, and "signed" means a signature header
+description: Host signing preserves ordered parents and signs only unsigned commits and their descendants inside the requested range.
 subsystem: loop
 sources: [internal/cli/sign.go, internal/loop/loop.go, internal/loop/host.go, internal/loop/review_packet.go, internal/forkspace/git.go, internal/cli/commands.go, internal/tasks/pending_review.go, internal/cli/loop_cmd.go]
-updated: 2026-11-17
+updated: 2026-12-16
 ---
 
-Box commits are unsigned (no key enters a box), so the host signs them through `signUnpushed` in
-`internal/cli/sign.go`. Four passes call it, each with its own requested base: the loop after a
-successful iteration (`iterHead`), the loop's end-of-run sweep (`loopStartHead`), the exit of an
-interactive or `coop run` box (`signOnBoxExit`, HEAD before the session), and `coop sign`
-(`@{upstream}`, or `--from`).
+Four host signing passes use `signRange` in `internal/cli/sign.go`. Review's Sign and
+Sign and push use `coop sign` with the upstream as the base. The CLI also accepts
+`--from`. The three automatic passes use `signUnpushed` after a successful loop
+iteration, at loop exit and at box exit. Each supplies its own starting HEAD.
 
-The requested base only bounds what may change. `signingStart` walks the range parents first
-(`rev-list --reverse --topo-order --header`) and moves the base past the signed commits the range starts with,
-so signing begins at the first unsigned commit. Until 2026-10-15 every pass ran `rebase -f` from
-the requested base and re-signed everything: the end-of-run sweep rewrote every commit since the run
-started, including commits pushed mid-run and outside agents' commits in the same checkout, and
-orphaned every SHA anyone had recorded. Its comment called it "normally a no-op"; now it is one.
+`planSigning` reads the original range in parent-first order. An unsigned commit or
+a changed parent requires a signed copy. Other signed commits retain their IDs.
+Advancing the base to the last signed commit could put already-published commits
+back in the range when the upstream came in through a second parent.
 
 Traps:
-- **No checkout.** Since 2026-11-17 each commit is written again with `commit-tree -S` from its own
-  tree, author (name, email, date via `GIT_AUTHOR_*`), encoding and message bytes onto the signed
-  copy of its parent (`resignCommit`); the committer comes from your config, as the old
-  `rebase -f --gpg-sign` made it. Each copy is read back and refused unless those four match, and
-  the range's trees are compared again. The old rebase populated a linked worktree with every
-  tracked file first: 12.6-19.9 s on a 30,000-file repository against 0.17-0.24 s now.
-- **Only the leading signed run is skipped.** A signed commit above an unsigned one is replayed with
-  it, because its parent changes. Per-cycle signing (the owner's choice) keeps that window small.
-- **Pushed means reachable from `<branch>@{upstream}`**, the remote-tracking ref. When the first
-  unsigned commit is pushed, the pass refuses (`pushedCommitRefusal`) instead of signing around
-  it; plain `coop sign` starts at the upstream, so it is the fix the refusal names. The check runs
-  twice, before signing and again under the ref-authority lock just before the compare-and-swap,
-  because a push can land while signing runs (seconds, or minutes at a pinentry prompt). No
-  upstream, or a gone tracking ref, leaves no local record of what was pushed, so the requested
-  range stands. Use the short branch name: `refs/heads/main@{upstream}` does not resolve.
+- **No checkout.** `resignCommit` passes each ordered parent to `commit-tree -S`,
+  substituting just the IDs copied in this pass. Git uses the host committer.
+  Verify each tree, author, encoding, message, signature header and ordered
+  parent list on readback. Verify the total count to catch identical copies
+  of two different commits. Commit dates can change the order of parallel
+  histories, so comparing two date-sorted lists of trees is unreliable.
+- **Merges.** Explicit signing can rewrite a merge. Automatic signing stops
+  before rewriting one. A merge with a `mergetag` header cannot be copied by
+  `commit-tree` without losing the embedded tag, so leave the branch alone.
+- **Pushed means reachable from `<branch>@{upstream}`**. Check every independent
+  unsigned root before signing and under the ref lock just before the swap.
+  A push could land on either side of a merge while waiting for the key.
+  Without a tracking ref the requested range stands. Use the short branch
+  name because `refs/heads/main@{upstream}` does not resolve.
 - **Signed means a `gpgsig` or `gpgsig-sha256` header** (`commitSigned`), read from the header only
   and never verified: `%G?` reads a signed SSH commit as unsigned without an allowedSignersFile,
-  and a commit anyone signed is not Coop's to re-sign. So a box can keep its own commit from being
-  re-signed by signing it first, with a key of its own (the commit then verifies as that key, not
-  yours) or with a forged header (it verifies as nothing). Either also silences the unsigned-commit
-  marker in `coop prompt`. Neither runs anything on the host or rewrites pushed history. A box
-  cannot split a `--header` record to choose the rebase base: git stops printing a message at an
+  so a box can supply its own signature or a forged header. Either silences the unsigned-commit
+  marker in `coop prompt` and avoids re-signing if the parents stay unchanged.
+  A box cannot split a `--header` record to invent a commit. Git stops printing a message at an
   embedded NUL (probed with a `hash-object --literally` commit), so every record starts with the ID
   rev-list printed.
-- **Merges are refused only in the rewritten part**, after trimming: `signingStart` walks the range in
-  `--topo-order`, so a signed merge among the leading signed commits (a mid-run `git pull`) stays
-  below the start and the pass signs what is above it. A merge at or above the first unsigned commit
-  would be linearized by re-signing, so that pass is refused as before (`signBase` no longer checks).
 - The tree-equality check and the old-SHA compare-and-swap guard the rewritten tail unchanged.
   Pending final review records no commit IDs (it finds each task's commit by trailer), and the
   reviewed content a round records (each covered commit's change, author and message) survives
@@ -68,6 +58,10 @@ Regressions: `TestSignUnpushedStartsAtTheFirstUnsignedCommit`, `TestSignUnpushed
 `TestCommitSigned`, all in `internal/cli`.
 
 ## Changelog
+- 2026-12-16 — Reproduced Review's sole unsigned merge in the 40 commits of
+  `21ba8c048..87e87f647`. Explicit signing preserves all parents. Covered by
+  `TestCmdSignPreservesMerges`, `TestCmdSignChecksBothParentsBeforeUpdating`
+  and `TestCmdSignRefusesToStripMergeTag`.
 - 2026-11-17 — signing writes no files: `commit-tree -S` per commit replaced the linked worktree and
   `rebase -f` (task 2026-11-17-re-sign-box-commits-without-writing-the-whole-tr). Committer handling
   is unchanged. Regressions: `TestSignUnpushedWritesNoTrackedFiles`, `TestSignUnpushedKeepsAuthorAndMessage`.

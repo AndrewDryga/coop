@@ -2,7 +2,7 @@
 name: desktop-selection-scope
 description: keep Git actions and commit drafts within the reviewed selection
 scope: architecture
-sources: [gui/src/views/checkout/history.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, gui/src/views/checkout/feed.rs, gui/src/ui.rs, gui/src/git/checkout.rs, gui/src/git/checkout/hunks.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/checkout.rs, gui/src/git/tests.rs, internal/cli/desktop_commit.go]
+sources: [gui/src/views/checkout/history.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, gui/src/views/checkout/feed.rs, gui/src/ui.rs, gui/src/git/checkout.rs, gui/src/git/checkout/hunks.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/checkout.rs, gui/src/git/tests.rs, internal/cli/desktop_commit.go, internal/cli/sign.go, gui/src/views/review.rs]
 check: none
 updated: 2026-12-16
 ---
@@ -32,7 +32,15 @@ Keep the commit provider and model independent of chat, task and review
 preferences. Changing file focus must preserve selected blocks in other files.
 Jump to the file within the continuous diff.
 
+Keep Review signing within the unpushed range. Include unsigned merges,
+preserve parent order and rewrite only commits that need a signature or
+whose parent IDs change. An unsigned count cannot predict a rewrite count.
+
 ## Changelog
+- 2026-12-16 — The owner hit a refusal when the only unsigned commit was
+  a merge. Checked Sign, Sign and push, bulk push, the demo and automatic
+  signers. Review uses one explicit signer. The automatic passes still
+  defer merge rewrites for review. See [[host-signing-starts-at-first-unsigned]].
 - 2026-12-16 — The owner wanted to inspect discarded files and lines in
   history and remove the Undo button. Checked the page header, inline hunk
   controls, clean checkout entry, blocked receipts and group recovery.

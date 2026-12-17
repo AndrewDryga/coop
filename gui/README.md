@@ -414,7 +414,9 @@ The Review page follows work from a fork to the remote:
    fork. `--yes` answers both of coop's questions, which is why the window asks its own.
 4. **Not pushed.** After a merge the window opens the project's branch: the commits its upstream
    does not have, each marked signed or unsigned. **Sign and push** immediately runs
-   `coop sign` if a commit is unsigned and `git push`. **Sign** only signs. The button beside the
+   `coop sign` if a commit is unsigned and `git push`. **Sign** only signs.
+   Signing includes unpushed merges and keeps their parents in order. Commits that
+   descend from an unsigned commit also get new IDs and signatures. The button beside the
    "Not pushed" heading does the same for every branch listed, one project after another, and
    stops at the first one that fails.
 5. **Shipped.** Select a project to see the destination branch in the heading, such as

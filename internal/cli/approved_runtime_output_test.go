@@ -11,7 +11,7 @@ import (
 )
 
 // Every sign refusal names what the signer actually found and the one action that resolves it. A
-// key problem is never guessed for a branch that moved or a range that is not linear.
+// key problem is never guessed for a branch that moved or an automatic pass that hit a merge.
 func TestApprovedSignFailures(t *testing.T) {
 	cases := []struct {
 		fixture string
@@ -19,8 +19,7 @@ func TestApprovedSignFailures(t *testing.T) {
 	}{
 		{"74-sign-no-upstream", ui.CommandFailed("Could not determine which commits to sign", "This branch has no upstream.",
 			[2]string{"", "Use --from with the last commit you pushed."}, [2]string{"Help:", "coop help sign"})},
-		{"74-sign-merge-range", ui.CommandFailed("Could not sign these commits", "The selected range contains a merge commit.",
-			[2]string{"", "Choose a linear range with --from."}, [2]string{"Help:", "coop help sign"})},
+		{"74-sign-merge-range", automaticMergeRefusal()},
 		{"74-sign-detached-head", ui.CommandFailed("Could not sign these commits", "No branch is checked out.",
 			[2]string{"", "Check out the branch you want to sign."})},
 		{"74-sign-branch-moved", ui.CommandFailed("Could not apply the signed commits", "The branch changed while Coop was signing.",
