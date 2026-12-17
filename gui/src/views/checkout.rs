@@ -1190,7 +1190,7 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
             .border_1()
             .border_color(theme::rule())
             .overflow_hidden()
-            .child(file_list(shell, r, cx))
+            .when(!r.snapshot.files.is_empty(), |d| d.child(file_list(shell, r, cx)))
             .child(if let Some(history) = &r.history {
                 history::pane(shell, r, history, cx)
             } else {
