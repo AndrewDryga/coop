@@ -116,7 +116,10 @@ A `changed` fork carries `drift` and `drift_line`: Review again (`Fork::reviews_
 only for the drifts whose line names `coop fork <name> --loop`; the others show coop's line. A merge
 that exits 3 (`MERGE_CHECKOUT_CHANGED`) was refused for the person's checkout before any step, so
 Review shows a count of changed tracked files and offers Merge again. Uncommitted changes
-includes untracked files too. Its own diff has no fork comment targets. The Git
+includes untracked files too. That button uses the parent watcher even on a
+fork. Checks offers the same action only if the header has no button. Review
+fork edits targets the fork watcher and opens Files changed instead.
+The parent diff has no fork comment targets. The Git
 writer rechecks loop status, branch, index and selection, and builds a commit from
 HEAD in a private index. A discard moves files aside before restoring them and
 reports the recovery directory if it stops partway through.
@@ -782,6 +785,7 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-17 — Checked which checkout each fork action opens and how Checks avoids a duplicate button.
 - 2026-12-17 — Checked inline checkout comments, navigation and the final review note.
 - 2026-12-16 — Checked previews of blocked discards, old hunk data and
   grouped files against the saved commit after HEAD moved.

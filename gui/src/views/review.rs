@@ -1972,6 +1972,7 @@ fn checks_tab(
     review: Option<&ForkReview>,
     into: &str,
     looping: bool,
+    checkout_in_header: bool,
     cx: &mut Context<Shell>,
 ) -> Div {
     // Asked before the run's state is held below: asking takes the same lock.
@@ -1993,9 +1994,8 @@ fn checks_tab(
     if refused {
         let count = guard.as_ref().map_or(0, |s| s.checkout.len());
         let clean = count == 0 && guard.as_ref().is_some_and(|s| s.checkout_reviewed);
-        let name = project.name.clone();
         let title = match count {
-            0 => "Uncommitted changes".to_string(),
+            0 => "Commit or stash your changes before merging".to_string(),
             1 => "1 tracked file changed".to_string(),
             n => format!("{n} tracked files changed"),
         };
@@ -2009,9 +2009,7 @@ fn checks_tab(
         } else {
             notice(Tone::Warn, title, if looping { "Loop running · read only" } else { "" }).items_center()
         };
-        let row = row.when(!clean, |d| {
-            d.child(button("merge-checkout", "Review changes", false).on_click(cx.listener(move |this, _, _, cx| this.open_checkout(&name, cx))))
-        });
+        let row = row.when(!clean && !checkout_in_header, |d| d.child(checkout_button("merge-checkout", &project.name, cx)));
         return div().mx(px(20.)).flex_1().min_h_0().flex().flex_col().gap(px(10.)).child(row).when(
             !clean && count == 0 && !lines.is_empty(),
             |d| {
@@ -2246,7 +2244,7 @@ fn checks_tab(
     }
     let steps =
         steps.child(row("flags".into(), flag_state, "Changes that need your review".into(), None, flag_says, String::new(), false)).child(
-            row("left".into(), left_state, "Uncommitted changes".into(), None, left_says.to_string(), String::new(), false)
+            row("left".into(), left_state, "Uncommitted changes in this fork".into(), None, left_says.to_string(), String::new(), false)
                 .when(uncommitted, |d| d.child(look_buttons("left", project, f, cx))),
         );
 
@@ -2612,24 +2610,27 @@ fn fork_output(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     div().flex_1().min_h_0().flex().flex_col().child(log)
 }
 
+fn checkout_button(id: &'static str, project: &str, cx: &mut Context<Shell>) -> Stateful<Div> {
+    let name = project.to_owned();
+    button(id, super::checkout::TITLE, false)
+        .tooltip(tip(format!("Open the {name} project checkout")))
+        .on_click(cx.listener(move |this, _, _, cx| this.open_checkout(&name, cx)))
+}
+
 fn checkout_action(shell: &Shell, project: &str, cx: &mut Context<Shell>) -> Option<Div> {
     if shell.mode != Mode::Live {
         return None;
     }
     let watch = shell.parent_watch.as_ref().or(shell.checkout_watch.as_ref()).filter(|watch| watch.for_project(project));
     let count = watch.and_then(|watch| watch.count);
-    let name = project.to_owned();
     let on_fork = matches!(shell.landing, Some(Landing::Fork { .. }));
-    let label = if on_fork { "Project changes" } else { "Uncommitted changes" };
     let id = "local-changes";
     let changes = match count {
-        None => idle_button(id, label, "Checking for changes…"),
-        Some(Ok(0)) => idle_button(id, label, "No uncommitted changes"),
-        Some(result) => button(id, label, false)
+        None => idle_button(id, super::checkout::TITLE, "Checking for changes…"),
+        Some(Ok(0)) => idle_button(id, super::checkout::TITLE, "No uncommitted changes"),
+        Some(result) => checkout_button(id, project, cx)
             .gap(px(8.))
-            .when_some(result.ok(), |d, n| d.child(num(n.to_string()).text_color(theme::muted())))
-            .tooltip(tip(format!("Review changes in {name}’s checkout")))
-            .on_click(cx.listener(move |this, _, _, cx| this.open_checkout(&name, cx))),
+            .when_some(result.ok(), |d, n| d.child(num(n.to_string()).text_color(theme::muted()))),
     };
     // A discard can clean the last file. Keep its recovery route available
     // after navigating back without re-enabling the changes button.
@@ -2731,6 +2732,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
     };
 
+    let checkout = checkout_action(shell, &project.name, cx);
+    let checkout_in_header = checkout.is_some();
     let actions = div()
         .flex()
         .flex_none()
@@ -2752,7 +2755,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
             let (project, name) = (project.name.clone(), f.name.clone());
             d.child(button("fork-stop", "Stop", false).tooltip(tip("Stops the fork's loop. Its work and its task are kept.")).on_click(cx.listener(move |this, _, _, cx| this.stop_fork(&project, &name, cx))))
         })
-        .children(checkout_action(shell, &project.name, cx))
+        .children(checkout)
         .child(button("fork-open", "Open in editor", false).on_click(cx.listener(move |this, _, _, cx| this.open_fork_in_editor(&project_a, &name_a, cx))))
         // A fork that failed needs fixing before it can land: the agent goes back to work
         // on it, or you open its session and say what to do.
@@ -3181,7 +3184,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         (Tab::Files, _, Some(local)) => super::checkout::render(shell, local, w, cx),
         (Tab::Activity, _, _) => fork_activity(shell, w, project, f, asked, cx),
         (Tab::Output, _, _) => fork_output(shell, w, project, f, cx),
-        (Tab::Checks, r, _) => checks_tab(shell, project, f, r.as_deref(), &into, looping, cx),
+        (Tab::Checks, r, _) => checks_tab(shell, project, f, r.as_deref(), &into, looping, checkout_in_header, cx),
         (_, None, _) => blank("Reading the fork…", ""),
         (_, Some(r), _) if !r.failed.is_empty() => fork_unread(project, f, &r.failed, cx),
         (Tab::Files, Some(r), _) => well().child(review_bar(shell, w, cx)).child(diff_list(
@@ -3240,7 +3243,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                         show_local,
                         |d| {
                             d.child(
-                                button("fork-edits", "Review changes", false)
+                                button("fork-edits", "Review fork edits", false)
                                     .on_click(cx.listener(|this, _, _, cx| this.show_fork_edits(true, cx))),
                             )
                         },

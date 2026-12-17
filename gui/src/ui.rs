@@ -12997,7 +12997,7 @@ impl Shell {
     /// `side` is the width of an open side panel, which lies over the header's right end.
     fn header(&self, side: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let checkout = self.standalone_checkout().filter(|_| self.page == Page::Review);
-        let detail = if checkout.is_some() { Some("Uncommitted changes") } else { self.showing_activity().then_some("Blocked activity") };
+        let detail = if checkout.is_some() { Some(views::checkout::TITLE) } else { self.showing_activity().then_some("Blocked activity") };
         // How far the page under the title is scrolled. A line fades in under the title over the
         // first few pixels, so what scrolls up has an edge to go under, and at the top there is none.
         let scrolled = match self.page {

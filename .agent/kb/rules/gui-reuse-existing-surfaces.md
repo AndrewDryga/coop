@@ -24,6 +24,9 @@ agent icon. Check the rendered header at native scale.
 Keep back navigation in the header. For a live file list, watch the visible checkout
 and show the file count on its entry button. Disable the button when clean
 and keep recovery actions reachable.
+Use the destination’s title for the same action everywhere. Name a
+different target explicitly when both are visible, as with the project
+checkout and the fork’s own edits.
 In a continuous diff, clicking a filename reveals its changes in place.
 Keep the other matching files and the user's selection intact.
 Place review comments under the lines they quote. Keep navigation,
@@ -59,6 +62,10 @@ Show both sides of each screenshot comparison at full width with the
 same highlights as the image viewer. Keep original images available.
 
 ## Changelog
+- 2026-12-17 — The fork header renamed Uncommitted changes to Project
+  changes. Checked the fork, branch, commit, empty Review and merge
+  refusal paths. The parent action shares its label with the page.
+  The fork-only action says Review fork edits.
 - 2026-12-17 — Checkout comments were detached from the code. Checked
   PR, commit and checkout diffs. Shared the Viewed, wrap and Review
   controls and kept project feedback separate from fork conversations.

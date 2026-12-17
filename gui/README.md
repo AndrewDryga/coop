@@ -402,8 +402,9 @@ The Review page follows work from a fork to the remote:
      The wrap button beside **Auto review** wraps long lines onto more rows, so every
      character can be read; the window remembers the choice.
      When the fork has edits, switch between **Committed** and **Uncommitted**.
-     Stage files or hunks and commit directly to the fork. The review refreshes
-     after the commit. **Project changes** opens the parent checkout separately.
+     **Review fork edits** opens the fork’s uncommitted files. Stage files or
+     hunks and commit directly to the fork. The review refreshes after the commit.
+     **Uncommitted changes** in the header opens the parent project’s checkout.
    - **Checks**: what the fork goes through before it lands (below).
    - **Activity**: what this window did to the fork, and the fork's own loop output.
 
@@ -487,10 +488,12 @@ submodule updates and Git LFS changes need manual handling.
 
 ### Review changes in your checkout
 
-In **Review**, **Uncommitted changes** shows the changed file count for the
-current checkout and is disabled when it's clean. If a merge stops for tracked
-edits, **Review changes** opens the same view. The list and diff follow edits
-and staging automatically.
+In **Review**, **Uncommitted changes** counts files in the project checkout,
+including untracked files. On a fork, the header hides this button when the
+checkout is clean and there’s no discard history. Elsewhere it’s disabled
+when clean. If a merge stops, **Checks** counts only tracked files and
+**Uncommitted changes** opens the same checkout. The list and diff follow
+edits and staging automatically.
 
 Review and Uncommitted changes load all files in one scrolling diff.
 Coop marks oversized previews and continues with the next file. Click a

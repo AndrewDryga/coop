@@ -22,6 +22,8 @@ mod feed;
 mod history;
 mod selection;
 
+pub(crate) const TITLE: &str = "Uncommitted changes";
+
 // Dropping the foreground task also drops the native subscription. There is
 // one checkout to inspect and, on a fork, a separate parent badge.
 #[derive(Clone, PartialEq)]
