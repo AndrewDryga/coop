@@ -33,13 +33,12 @@ pub struct Gallery {
     decoded: u64,
 }
 
-fn read(root: &File, task: &Path, name: &str, decoded: &mut u64) -> Result<RgbaImage> {
-    ensure!(Path::new(name).is_relative() && name.split('/').count() <= 2, "Invalid screenshot name");
-    let path = task.join("screenshots").join(name);
+// The fork can replace any path component while we prepare a publication.
+pub(super) fn open_file(root: &File, path: &Path) -> Result<File> {
     let mut parts = path.components().peekable();
     let mut file = root.try_clone()?;
     while let Some(part) = parts.next() {
-        let Component::Normal(part) = part else { anyhow::bail!("Invalid screenshot path") };
+        let Component::Normal(part) = part else { anyhow::bail!("Invalid file path") };
         let mut flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
         if parts.peek().is_some() {
             flags |= OFlags::DIRECTORY;
@@ -47,7 +46,14 @@ fn read(root: &File, task: &Path, name: &str, decoded: &mut u64) -> Result<RgbaI
         file = openat(file, part, flags, Mode::empty())?.into();
     }
     let meta = file.metadata()?;
-    ensure!(meta.is_file() && meta.nlink() == 1 && meta.len() <= MAX_FILE, "Unsupported screenshot");
+    ensure!(meta.is_file() && meta.nlink() == 1, "Expected a regular file");
+    Ok(file)
+}
+
+fn read(root: &File, task: &Path, name: &str, decoded: &mut u64) -> Result<RgbaImage> {
+    ensure!(Path::new(name).is_relative() && name.split('/').count() <= 2, "Invalid screenshot name");
+    let file = open_file(root, &task.join("screenshots").join(name))?;
+    ensure!(file.metadata()?.len() <= MAX_FILE, "Unsupported screenshot");
     let mut bytes = Vec::new();
     file.take(MAX_FILE + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 <= MAX_FILE, "Screenshot too large");

@@ -49,7 +49,7 @@ fn fixture(s: &Scratch) -> (Source, Value) {
 fn make(s: &Scratch) -> Draft {
     let (source, doc) = fixture(s);
     let review = validate_review(&source, &serde_json::to_vec(&doc).unwrap()).unwrap();
-    Draft::from_review(source, review).unwrap()
+    Draft::from_review(source, review, s.dir.join("fake-gh")).unwrap()
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn stale_or_partial_reviews_and_redirected_pushes_are_refused() {
         assert!(read(&changed).is_err(), "{key}");
     }
     s.ok(Path::new(&source.dir), &["remote", "set-url", "--push", "origin", "https://github.com/other/target"]);
-    assert!(Draft::from_review(source.clone(), read(&doc).unwrap()).is_err());
+    assert!(Draft::from_review(source.clone(), read(&doc).unwrap(), s.dir.join("fake-gh")).is_err());
 }
 
 #[test]
@@ -111,31 +111,31 @@ fn retry_after_failed_creation_keeps_code_and_evidence_separate() {
     let reply = json!({"number":48,"state":"open","base":{"ref":"main","sha":draft.parent},
         "head":{"sha":draft.source.head,"ref":draft.branch,"repo":{"full_name":"example/product"}}});
     write_program(&gh, "exit 1");
-    assert!(draft.send("Sign in", true, url, &gh).is_err());
+    assert!(draft.send("Sign in", true, url).is_err());
     assert_eq!(s.ok(&remote, &["for-each-ref", "--format=%(refname)"]), "refs/heads/main");
     write_program(&gh, "if [ \"$6\" = POST ]; then exit 1; fi\necho '[]'");
-    assert!(draft.send("Sign in", true, url, &gh).is_err());
+    assert!(draft.send("Sign in", true, url).is_err());
     assert_eq!(s.ok(&remote, &["rev-parse", &draft.branch]), draft.source.head);
     let evidence = draft.image_branch().unwrap();
     assert_eq!(s.ok(&remote, &["ls-tree", "--name-only", &evidence]), "0001.png\n0002.png\n0003.png");
     assert_eq!(s.ok(&remote, &["ls-tree", "--name-only", &draft.branch]), "login");
     assert_eq!(s.ok(&remote, &["rev-parse", "main"]), draft.parent);
     write_program(&gh, &format!("if [ \"$6\" = POST ]; then cp \"$8\" '{}'; echo '{}'; else echo '[]'; fi", post.display(), reply));
-    assert_eq!(draft.send("Sign in", true, url, &gh).unwrap(), 48);
+    assert_eq!(draft.send("Sign in", true, url).unwrap().number, 48);
     let sent: Value = serde_json::from_slice(&fs::read(&post).unwrap()).unwrap();
     assert_eq!(sent["body"], draft.body(true).unwrap());
     assert_eq!(sent["head"], draft.branch);
     assert_eq!(sent["base"], "main");
     fs::remove_file(&post).unwrap();
     write_program(&gh, &format!("test \"$6\" != POST || exit 1\necho '[{reply}]'"));
-    assert_eq!(draft.send("Sign in", true, url, &gh).unwrap(), 48);
+    assert_eq!(draft.send("Sign in", true, url).unwrap().number, 48);
     assert!(!post.exists());
     let mut merged = reply.clone();
     merged["base"]["sha"] = json!(draft.source.head);
     write_program(&gh, &format!("echo '[{merged}]'"));
-    assert!(draft.send("Sign in", true, url, &gh).is_err());
+    assert!(draft.send("Sign in", true, url).is_err());
     write_program(&gh, &format!("echo '[{}]'", reply.to_string().replace("open", "closed")));
-    assert!(draft.send("Sign in", true, url, &gh).is_err());
+    assert!(draft.send("Sign in", true, url).is_err());
 }
 
 #[test]
@@ -147,13 +147,13 @@ fn independent_local_and_remote_commits_do_not_block_the_reviewed_fork() {
     let base = s.ok(repo, &["rev-parse", "main"]);
     s.ok(repo, &["commit", "--allow-empty", "-qm", "Local only"]);
     let review = validate_review(&source, &serde_json::to_vec(&doc).unwrap()).unwrap();
-    let draft = Draft::from_review(source.clone(), review).unwrap();
+    let draft = Draft::from_review(source.clone(), review, s.dir.join("fake-gh")).unwrap();
     let gh = s.dir.join("fake-gh");
     let publish = |tip: &str| {
         let reply = json!({"number":7,"state":"open","base":{"ref":"main","sha":tip},
             "head":{"sha":source.head,"ref":draft.branch,"repo":{"full_name":"example/product"}}});
         write_program(&gh, &format!("if [ \"$6\" = POST ]; then echo '{reply}'; else echo '[]'; fi"));
-        draft.send("Fix login", true, remote.to_str().unwrap(), &gh).unwrap()
+        draft.send("Fix login", true, remote.to_str().unwrap()).unwrap().number
     };
     assert_eq!(publish(&base), 7);
     assert_eq!(s.ok(&remote, &["rev-parse", "main"]), base);
@@ -178,12 +178,12 @@ fn unpublished_ancestors_and_already_merged_changes_stop_before_either_push() {
     source.head = s.ok(repo, &["commit-tree", "main^{tree}", "-p", "main", "-m", "Fix login"]);
     doc["commits"][0]["id"] = json!(source.head);
     let review = validate_review(&source, &serde_json::to_vec(&doc).unwrap()).unwrap();
-    let draft = Draft::from_review(source.clone(), review).unwrap();
+    let draft = Draft::from_review(source.clone(), review, s.dir.join("fake-gh")).unwrap();
     let remote = s.dir.join("remote.git");
     let gh = s.dir.join("fake-gh");
     write_program(&gh, "echo '[]'");
     let refused = || {
-        let err = draft.send("Fix login", true, remote.to_str().unwrap(), &gh).unwrap_err();
+        let err = draft.send("Fix login", true, remote.to_str().unwrap()).unwrap_err();
         assert_eq!(s.ok(&remote, &["for-each-ref", "--format=%(refname)"]), "refs/heads/main");
         err.downcast::<PreviewIssue>().unwrap()
     };
@@ -202,11 +202,11 @@ fn partial_merge_needs_branch_review_instead_of_repeated_reload() {
     doc["commits"].as_array_mut().unwrap().insert(0, json!({"id":source.head,"subject":"Follow up"}));
     let review = validate_review(&source, &serde_json::to_vec(&doc).unwrap()).unwrap();
     s.ok(repo, &["push", "../remote.git", &format!("{first}:refs/heads/main")]);
-    let draft = Draft::from_review(source, review).unwrap();
+    let draft = Draft::from_review(source, review, s.dir.join("fake-gh")).unwrap();
     let remote = s.dir.join("remote.git");
     let gh = s.dir.join("fake-gh");
     write_program(&gh, "echo '[]'");
-    let err = draft.send("Follow up", true, remote.to_str().unwrap(), &gh).unwrap_err();
+    let err = draft.send("Follow up", true, remote.to_str().unwrap()).unwrap_err();
     assert!(matches!(err.downcast::<PreviewIssue>().unwrap(), PreviewIssue::Branch(why) if why.contains("already has some")));
     assert_eq!(s.ok(&remote, &["for-each-ref", "--format=%(refname)"]), "refs/heads/main");
 }
@@ -220,12 +220,12 @@ fn never_moves_an_existing_branch_or_uploads_unselected_pictures() {
     write_program(&gh, "echo '[]'");
     let branch = format!("refs/heads/{}", draft.branch);
     s.ok(&remote, &["update-ref", &branch, &draft.parent]);
-    let error = draft.send("Sign in", true, remote.to_str().unwrap(), &gh).unwrap_err();
+    let error = draft.send("Sign in", true, remote.to_str().unwrap()).unwrap_err();
     assert!(error.to_string().contains("already exists"));
     assert_eq!(s.ok(&remote, &["rev-parse", &branch]), draft.parent);
     assert_eq!(s.ok(&remote, &["for-each-ref", "refs/heads/coop-images"]), "");
     s.ok(&remote, &["update-ref", "-d", &branch]);
-    assert!(draft.send("Sign in", false, remote.to_str().unwrap(), &gh).is_err());
+    assert!(draft.send("Sign in", false, remote.to_str().unwrap()).is_err());
     assert_eq!(s.ok(&remote, &["rev-parse", &branch]), draft.source.head);
     assert_eq!(s.ok(&remote, &["for-each-ref", "refs/heads/coop-images"]), "");
 }
@@ -248,7 +248,7 @@ fn isolated_fork_uses_its_own_objects_and_rejects_unlisted_ancestors() {
     doc["commits"] = json!([{"id":source.head,"subject":"Second"}]);
     let prepare = |doc: &Value| {
         let review = validate_review(&source, &serde_json::to_vec(doc).unwrap()).unwrap();
-        Draft::from_review(source.clone(), review)
+        Draft::from_review(source.clone(), review, s.dir.join("fake-gh"))
     };
     assert!(prepare(&doc).is_err());
     doc["commits"].as_array_mut().unwrap().push(json!({"id":first,"subject":"First"}));
@@ -258,19 +258,121 @@ fn isolated_fork_uses_its_own_objects_and_rejects_unlisted_ancestors() {
     let remote = s.dir.join("remote.git");
     let gh = s.dir.join("fake-gh");
     write_program(&gh, "if [ \"$6\" = POST ]; then exit 1; fi\necho '[]'");
-    assert!(draft.send("From an isolated fork", true, remote.to_str().unwrap(), &gh).is_err());
+    assert!(draft.send("From an isolated fork", true, remote.to_str().unwrap()).is_err());
     assert_eq!(s.ok(&remote, &["rev-parse", &draft.branch]), source.head);
+}
+
+#[test]
+fn lfs_cache_and_attributes_do_not_require_lfs_for_ordinary_changes() {
+    let s = Scratch::new("pr-lfs-cache");
+    let draft = make(&s);
+    fs::create_dir_all(Path::new(&draft.source.dir).join(".git/lfs/cache")).unwrap();
+    fs::write(Path::new(&draft.source.workspace).join(".gitattributes"), "*.data filter=lfs\n").unwrap();
+    let gh = s.dir.join("fake-gh");
+    let remote = s.dir.join("remote.git");
+    let reply = json!({"number":9,"state":"open","base":{"ref":"main","sha":draft.parent},
+        "head":{"sha":draft.source.head,"ref":draft.branch,"repo":{"full_name":"example/product"}}});
+    write_program(&gh, &format!("if [ \"$6\" = POST ]; then echo '{reply}'; else echo '[]'; fi"));
+    assert_eq!(draft.send("Fix login", true, remote.to_str().unwrap()).unwrap().number, 9);
+}
+
+#[test]
+fn attach_to_the_description_and_recover_a_partial_upload_without_reposting() {
+    for partial in [false, true] {
+        let s = Scratch::new("pr-attach");
+        let gh = s.dir.join("fake-gh");
+        write_program(&gh, r#"test "$*" = 'pr create --help' && echo '  --attach file'"#);
+        let draft = make(&s);
+        assert!(draft.image_branch().is_none());
+        let remote = s.dir.join("remote.git");
+        let url = remote.to_str().unwrap();
+        let body = draft.body(true).unwrap();
+        assert!(body.contains("| ![Before](./0001.png) | ![After](./0002.png) | ![Comparison](./0003.png) |"));
+        assert!(!draft.body(false).unwrap().contains("0001.png"));
+        let reply = json!({"number":42,"state":"open","base":{"ref":"main","sha":draft.parent},
+            "body": if partial {"[unrelated](https://example.com)".repeat(3)} else {body.replace("](./", "](https://github.com/user-attachments/assets/")},
+            "head":{"sha":draft.source.head,"ref":draft.branch,"repo":{"full_name":"example/product"}}});
+        write_program(
+            &gh,
+            &format!(
+                r#"
+if [ "$1" = api ]; then
+    test "$6" != POST || exit 1
+    if [ -f posted ]; then printf '%s\n' '[{reply}]'; else echo '[]'; fi
+    exit 0
+fi
+test "$*" = 'pr create --repo example/product --head {} --base main --title Sign in --body-file body.md --attach ./0001.png --attach ./0002.png --attach ./0003.png' || exit 1
+test -s 0001.png && test -s 0002.png && test -s 0003.png || exit 1
+echo sent >>posted
+exit {}
+"#,
+                draft.branch,
+                u8::from(partial)
+            ),
+        );
+        for _ in 0..2 {
+            let pr = draft.send("Sign in", true, url).unwrap();
+            assert_eq!(pr.number, 42);
+            assert_eq!(pr.check_images, partial);
+        }
+        assert_eq!(fs::read_to_string(draft.view.dir.join("body.md")).unwrap(), body);
+        assert_eq!(fs::read_to_string(draft.view.dir.join("posted")).unwrap(), "sent\n");
+        assert_eq!(s.ok(&remote, &["for-each-ref", "refs/heads/coop-images"]), "");
+        assert_eq!(s.ok(&remote, &["ls-tree", "--name-only", &draft.branch]), "login");
+    }
+}
+
+#[test]
+fn lfs_upload_reads_only_verified_fork_bytes() {
+    let s = Scratch::new("pr-lfs-store");
+    let oid = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+    let root = fs::File::open(&s.dir).unwrap();
+    let private = s.dir.join("private");
+    let path = format!("objects/2c/f2/{oid}");
+    let file = s.dir.join("lfs").join(&path);
+    let copy = || publish::copy_lfs_object(&root, &private, oid, 5);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "hello").unwrap();
+    copy().unwrap();
+    fs::write(&file, "wrong").unwrap();
+    assert_eq!(fs::read(private.join(&path)).unwrap(), b"hello");
+    assert!(copy().is_err());
+    let outside = s.dir.join("outside");
+    fs::rename(file.parent().unwrap(), &outside).unwrap();
+    fs::write(outside.join(oid), "hello").unwrap();
+    std::os::unix::fs::symlink(outside, file.parent().unwrap()).unwrap();
+    assert!(copy().is_err());
 }
 
 #[test]
 fn fork_only_lfs_requires_a_client_before_pushing() {
     let s = Scratch::new("pr-lfs");
-    let draft = make(&s);
+    let (mut source, mut doc) = fixture(&s);
+    let repo = Path::new(&source.dir);
+    s.ok(repo, &["switch", "-q", "review/fix-login"]);
+    let oid = "a".repeat(64);
+    let pointer = format!("version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize 123\n");
+    fs::write(repo.join("media.data"), &pointer).unwrap();
+    fs::write(repo.join("example"), format!("{pointer}example, not a pointer\n")).unwrap();
+    fs::write(repo.join("binary"), [0, 255, 10, 1]).unwrap();
+    s.ok(repo, &["add", "media.data", "example", "binary"]);
+    s.ok(repo, &["commit", "-qm", "Add media"]);
+    let first = s.ok(repo, &["rev-parse", "HEAD"]);
+    s.ok(repo, &["rm", "media.data"]);
+    s.ok(repo, &["commit", "-qm", "Remove media"]);
+    source.head = s.ok(repo, &["rev-parse", "HEAD"]);
+    s.ok(repo, &["switch", "-q", "main"]);
+    doc["commits"]
+        .as_array_mut()
+        .unwrap()
+        .splice(0..0, [json!({"id":source.head,"subject":"Remove media"}), json!({"id":first,"subject":"Add media"})]);
+    let review = validate_review(&source, &serde_json::to_vec(&doc).unwrap()).unwrap();
+    let draft = Draft::from_review(source, review, s.dir.join("fake-gh")).unwrap();
+    assert_eq!(draft.lfs_ids().unwrap(), [(oid, 123)].into_iter().collect());
     let remote = s.dir.join("remote.git");
-    fs::write(Path::new(&draft.source.workspace).join(".gitattributes"), "*.data filter=lfs\n").unwrap();
     let gh = s.dir.join("fake-gh");
     write_program(&gh, "echo '[]'");
-    let err = draft.send("Sign in", true, remote.to_str().unwrap(), &gh).unwrap_err();
+    let err = draft.send("Sign in", true, remote.to_str().unwrap()).unwrap_err();
     assert!(err.to_string().contains("Install Git LFS"));
     assert_eq!(s.ok(&remote, &["for-each-ref", "--format=%(refname)"]), "refs/heads/main");
 }

@@ -453,12 +453,16 @@ If the fork, tasks or destination change, click **Reload preview**.
 Coop keeps your edited title and screenshot choice. Review the changes
 and click **Create pull request** when you're ready.
 
-Coop pushes the reviewed commit to a new
-`coop/…` branch. **Include screenshots** publishes the previewed images
-on a separate `coop-images/…` branch in the same repository, keeping them
-out of the code diff. Anyone with repository access can see those images.
-Turn it off for a text-only PR. If creation is interrupted, retry to find
-the existing pull request or finish creating it.
+Coop pushes the reviewed commit to a new `coop/…` branch. **Include screenshots**
+[attaches images to the PR description](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli)
+under each task. Git LFS is only needed if the fork commits LFS files.
+Turn off **Include screenshots** for a text-only PR.
+
+If your GitHub CLI lacks `--attach`, you have more than 50 images or an
+image exceeds 10 MB, the preview shows a separate `coop-images/…` branch
+for the pictures. Both methods keep screenshots out of the code diff.
+If creation is interrupted, retry to find the existing pull request.
+If some uploads failed, open the PR on GitHub to check the images.
 
 ### Review changes in your checkout
 

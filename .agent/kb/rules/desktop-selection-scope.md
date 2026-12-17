@@ -40,8 +40,15 @@ For fork pull requests, allow independent changes to the target branch
 when the reviewed commits and merge base still match. If the preview
 goes stale, offer Reload preview in place. Keep the edited title and
 screenshot choice and require a fresh click to publish.
+Attach only the previewed pictures to the PR description. Show any
+fallback image branch before confirmation. A Git LFS cache or filter
+alone must never trigger a fork upload. Send only the objects named
+by new pointers in the reviewed commits.
 
 ## Changelog
+- 2026-12-16 — A Rust-only fork hit an LFS error with screenshots enabled.
+  Checked the PR code push, image branch, native attachments and retries.
+  The ordinary branch push has a separate Git LFS path.
 - 2026-12-16 — The owner hit repeated preview and branch errors when the
   checkout had unrelated commits. Checked creation, retries, existing
   pull requests and both code and screenshot uploads. When GitHub would

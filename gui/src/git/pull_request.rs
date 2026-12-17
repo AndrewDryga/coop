@@ -79,10 +79,17 @@ pub struct Draft {
     review: Review,
     task_commits: BTreeMap<String, Vec<String>>,
     parent: String,
+    gh: PathBuf,
     evidence: Option<String>,
     // Own the private preview files and scratch object database until the
     // preview is dismissed or its last background operation finishes.
     view: OpView,
+}
+
+#[derive(Debug)]
+pub struct Published {
+    pub number: u64,
+    pub check_images: bool,
 }
 
 fn read_review(source: &Source) -> Result<Review> {
@@ -162,10 +169,10 @@ fn plain(text: &str) -> String {
 impl Draft {
     pub fn prepare(source: Source) -> Result<Self> {
         let review = read_review(&source)?;
-        Self::from_review(source, review)
+        Self::from_review(source, review, crate::live::find("gh"))
     }
 
-    fn from_review(source: Source, review: Review) -> Result<Self> {
+    fn from_review(source: Source, review: Review, gh: PathBuf) -> Result<Self> {
         let view = op_view(&source.dir)?;
         let repository = repository(&view)?;
         let parent = parent(&view, &source.base)?;
@@ -180,7 +187,7 @@ impl Draft {
         };
         let gallery = Gallery::build(Path::new(&source.workspace), &review.tasks, &view.dir)?;
         let mut draft =
-            Self { source, repository, branch, title, gallery, review, task_commits: BTreeMap::new(), parent, evidence: None, view };
+            Self { source, repository, branch, title, gallery, review, task_commits: BTreeMap::new(), parent, gh, evidence: None, view };
         draft.prepare_objects()?;
         Ok(draft)
     }
@@ -198,13 +205,18 @@ impl Draft {
     }
 
     pub fn body(&self, images: bool) -> Result<String> {
-        let body = description(self, self.evidence.as_deref().filter(|_| images));
-        ensure!(body.len() <= 65536, "The pull request description is too long for GitHub. Shorten the tasks or reduce the screenshots.");
+        let body = description(self, images);
+        // gh replaces each local path with an asset URL after uploading.
+        let reserve = if images && self.evidence.is_none() { self.gallery.count * 80 } else { 0 };
+        ensure!(
+            body.len() + reserve <= 65536,
+            "The pull request description is too long for GitHub. Shorten the tasks or reduce the screenshots."
+        );
         Ok(body)
     }
 }
 
-fn description(draft: &Draft, evidence: Option<&str>) -> String {
+fn description(draft: &Draft, images: bool) -> String {
     let review = &draft.review;
     if review.tasks.is_empty() {
         return format!(
@@ -226,7 +238,7 @@ fn description(draft: &Draft, evidence: Option<&str>) -> String {
         for commit in draft.commits_for(task) {
             out.push_str(&format!("\n{}\n", plain(commit)));
         }
-        if let Some(sha) = evidence {
+        if images {
             for group in &draft.gallery.tasks[i] {
                 if !group.view.is_empty() {
                     out.push_str(&format!("\n**{}**\n", plain(&group.view)));
@@ -235,7 +247,11 @@ fn description(draft: &Draft, evidence: Option<&str>) -> String {
                 let mut links = Vec::new();
                 for picture in &group.pictures {
                     headers.push(picture.label);
-                    links.push(format!("![{}](../blob/{sha}/{}?raw=true)", picture.label, picture.name));
+                    let path = match &draft.evidence {
+                        Some(sha) => format!("../blob/{sha}/{}?raw=true", picture.name),
+                        None => format!("./{}", picture.name),
+                    };
+                    links.push(format!("![{}]({path})", picture.label));
                 }
                 out.push_str(&format!("\n| {} |\n|{}\n| {} |\n", headers.join(" | "), " --- |".repeat(headers.len()), links.join(" | ")));
             }

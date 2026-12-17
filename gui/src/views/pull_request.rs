@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use gpui::{Context, Div, Entity, FontWeight, ObjectFit, div, img, prelude::*, px};
 
-use crate::git::pull_request::{Draft, PreviewIssue, Source};
+use crate::git::pull_request::{Draft, PreviewIssue, Published, Source};
 use crate::input::TextInput;
 use crate::theme::{self, DISPLAY};
 use crate::ui::*;
@@ -14,7 +14,7 @@ pub struct Form {
     draft: Option<Arc<Draft>>,
     images: bool,
     error: Option<anyhow::Error>,
-    result: Option<u64>,
+    result: Option<Published>,
 }
 
 impl Form {
@@ -98,12 +98,19 @@ impl Shell {
                 this.publishing_pr = false;
                 let active = this.pull_request.as_mut().filter(|form| form.draft.as_ref().is_some_and(|d| Arc::ptr_eq(d, &draft)));
                 match (active, result) {
-                    (Some(form), Ok(number)) => form.result = Some(number),
+                    (Some(form), Ok(pr)) => form.result = Some(pr),
                     (Some(form), Err(e)) => {
                         form.error = Some(e);
                         this.refresh_pr_source(cx);
                     }
-                    (None, Ok(number)) => this.say(format!("Pull request {}/pull/{number} is on GitHub.", draft.repository), cx),
+                    (None, Ok(pr)) => {
+                        let link = format!("{}/pull/{}", draft.repository, pr.number);
+                        if pr.check_images {
+                            this.warn(format!("Pull request {link} is open. Check the screenshots on GitHub."), cx);
+                        } else {
+                            this.say(format!("Pull request {link} is on GitHub."), cx);
+                        }
+                    }
                     (None, Err(e)) => this.warn(format!("{e:#}"), cx),
                 }
                 cx.notify();
@@ -143,7 +150,8 @@ pub fn render(shell: &Shell, form: &Form, source: &Source, held: Option<String>,
             None => div().text_color(theme::muted()).child("Reading tasks and preparing screenshots…"),
         });
     };
-    if let Some(number) = form.result {
+    if let Some(pr) = &form.result {
+        let number = pr.number;
         let url = format!("https://github.com/{}/pull/{number}", draft.repository);
         return pane.child(
             div()
@@ -156,7 +164,11 @@ pub fn render(shell: &Shell, form: &Form, source: &Source, held: Option<String>,
                 .child(empty_state(
                     "check-circle",
                     &format!("{} #{number}", draft.repository),
-                    "The pull request is on GitHub. Your local fork is still here.",
+                    if pr.check_images {
+                        "The pull request is open. Check GitHub for missing screenshots."
+                    } else {
+                        "The pull request is on GitHub. Your local fork is still here."
+                    },
                 ))
                 .child(
                     div()
@@ -227,7 +239,10 @@ pub fn render(shell: &Shell, form: &Form, source: &Source, held: Option<String>,
                     }),
                 ))
                 .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(theme::muted()).child(if form.images {
-                    format!("Images go to {} in this repository, outside the code diff.", draft.image_branch().unwrap_or_default())
+                    match draft.image_branch() {
+                        Some(branch) => format!("Images go to {branch} in this repository, outside the code diff."),
+                        None => "Attached to the pull request description.".to_string(),
+                    }
                 } else {
                     "No images will be uploaded.".to_string()
                 })),

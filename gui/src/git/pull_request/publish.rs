@@ -1,16 +1,41 @@
 //! Publish named objects, never a checkout's HEAD or a fork's local origin.
-use super::{Draft, PreviewIssue, parent, read_review, repository};
-use crate::git::{check_alternates, locate, op_view, output_within, pinned, uses_lfs};
+use super::{Draft, PreviewIssue, Published, parent, read_review, repository};
+use crate::git::{check_alternates, locate, op_view, output_within, pinned};
 use crate::live;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 impl Draft {
+    fn github(&self, args: &[&str]) -> Command {
+        let mut cmd = Command::new(&self.gh);
+        cmd.current_dir(&self.view.dir)
+            .env("PATH", live::child_path())
+            .env("GH_HOST", "github.com")
+            .env("GH_PROMPT_DISABLED", "1")
+            .env("GH_NO_UPDATE_NOTIFIER", "1")
+            .env_remove("GH_REPO")
+            .stdin(Stdio::null())
+            .args(args);
+        cmd
+    }
+
+    // Decide at preview time. Never switch to publishing a second branch
+    // behind the user's back if an attachment upload fails.
+    fn can_attach(&self) -> bool {
+        self.gallery.count <= 50
+            && self.gallery.pictures().all(|p| self.view.dir.join(&p.name).metadata().is_ok_and(|m| m.len() <= 10_000_000))
+            && output_within(self.github(&["pr", "create", "--help"]), Duration::from_secs(5)).is_ok_and(|out| {
+                out.status.success() && String::from_utf8_lossy(&out.stdout).split_whitespace().any(|word| word == "--attach")
+            })
+    }
+
     // An empty private Git directory sees only the project's objects and
     // our own configuration. No checkout URL rewrites or implicit pushes.
     fn git(&self, args: &[&str]) -> Command {
@@ -69,10 +94,11 @@ impl Draft {
             commits == self.review.commits.iter().map(|c| c.id.as_str()).collect(),
             "The fork's Git history differs from the review. Rebase and review it again."
         );
-        if self.gallery.count == 0 {
+        if self.gallery.count == 0 || self.can_attach() {
             return Ok(());
         }
-        // A parentless evidence commit keeps screenshots out of the PR diff.
+        // Older clients and galleries above GitHub's attachment limits
+        // still support images without including them in the code diff.
         // Identical pixels give identical object IDs even if a request is retried.
         let mut tree = String::new();
         for picture in self.gallery.pictures() {
@@ -100,14 +126,14 @@ impl Draft {
         self.evidence.as_ref().map(|sha| format!("coop-images/{}", &sha[..16]))
     }
 
-    pub fn publish(&self, title: &str, images: bool) -> Result<u64> {
+    pub fn publish(&self, title: &str, images: bool) -> Result<Published> {
         let current = op_view(&self.source.dir)?;
         ensure!(repository(&current)? == self.repository, PreviewIssue::Changed("The GitHub repository changed."));
         let tip = parent(&current, &self.source.base)?;
         ensure!(read_review(&self.source)? == self.review, PreviewIssue::Changed("The commits or tasks changed."));
         self.check_range(&tip, false)?;
         let url = format!("https://github.com/{}.git", self.repository);
-        self.send(title, images, &url, &live::find("gh"))
+        self.send(title, images, &url)
     }
 
     // A branch can move independently of the fork. Check what the PR adds,
@@ -164,30 +190,25 @@ impl Draft {
         self.check_range(tip, true)
     }
 
-    pub(super) fn send(&self, title: &str, images: bool, url: &str, gh: &Path) -> Result<u64> {
+    pub(super) fn send(&self, title: &str, images: bool, url: &str) -> Result<Published> {
         ensure!(
             !title.trim().is_empty() && title.chars().count() <= 256 && !title.chars().any(char::is_control),
             "Enter a one-line title of up to 256 characters."
         );
         let body = self.body(images)?;
+        let attach = images && self.gallery.count > 0 && self.evidence.is_none();
         let owner = self.repository.split_once('/').unwrap().0;
         let pulls = format!("repos/{}/pulls", self.repository);
         let query = format!("{pulls}?state=all&head={owner}:{}", self.branch);
         let api = |endpoint: &str, input: Option<PathBuf>| -> Result<Value> {
-            let mut cmd = Command::new(gh);
-            cmd.current_dir(&self.view.dir)
-                .env("PATH", live::child_path())
-                .env("GH_HOST", "github.com")
-                .env("GH_PROMPT_DISABLED", "1")
-                .env_remove("GH_REPO")
-                .args(["api", "--hostname", "github.com", endpoint]);
+            let mut cmd = self.github(&["api", "--hostname", "github.com", endpoint]);
             if let Some(file) = input {
                 cmd.args(["--method", "POST", "--input"]).arg(file);
             }
             let text = run(cmd, "GitHub CLI could not access this repository. Check gh auth status and your repository permissions.")?;
             Ok(serde_json::from_str(&text)?)
         };
-        let matching = |pr: &Value| -> Result<u64> {
+        let matching = |pr: &Value| -> Result<Published> {
             let branch = &pr["head"];
             ensure!(
                 branch["repo"]["full_name"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(&self.repository))
@@ -201,13 +222,44 @@ impl Draft {
             let tip = pr["base"]["sha"].as_str().context("Missing GitHub base commit.")?;
             self.check_remote(url, &format!("refs/heads/{}", self.source.base), tip)
                 .map_err(|_| anyhow::anyhow!("Pull request #{number} is open. Check its target branch on GitHub."))?;
-            Ok(number)
+            let description = pr["body"].as_str().unwrap_or_default();
+            let check_images = attach && description.matches("](https://github.com/user-attachments/assets/").count() < self.gallery.count;
+            Ok(Published { number, check_images })
         };
-        let existing = api(&query, None)?;
-        if let Some(pr) = existing.as_array().context("Unexpected GitHub response.")?.first() {
-            return matching(pr);
+        let existing = || -> Result<Option<Published>> {
+            api(&query, None)?.as_array().context("Unexpected GitHub response.")?.first().map(matching).transpose()
+        };
+        if let Some(pr) = existing()? {
+            return Ok(pr);
         }
         self.push(url, images)?;
+        if attach {
+            fs::write(self.view.dir.join("body.md"), body)?;
+            // Explicit --head keeps gh from pushing or forking on our behalf.
+            let mut cmd = self.github(&[
+                "pr",
+                "create",
+                "--repo",
+                &self.repository,
+                "--head",
+                &self.branch,
+                "--base",
+                &self.source.base,
+                "--title",
+                title.trim(),
+                "--body-file",
+                "body.md",
+            ]);
+            for picture in self.gallery.pictures() {
+                cmd.arg("--attach").arg(format!("./{}", picture.name));
+            }
+            // gh can create a PR even when a subset of the images failed.
+            // Resolve the exact head again, including on timeout or nonzero exit.
+            let success = output_within(cmd, Duration::from_secs(120)).is_ok_and(|out| out.status.success());
+            let mut pr = existing()?.context("Could not find the new pull request on GitHub. Retry or turn off screenshots.")?;
+            pr.check_images |= !success;
+            return Ok(pr);
+        }
         let request = self.view.dir.join("pull.json");
         fs::write(
             &request,
@@ -254,19 +306,8 @@ impl Draft {
         if specs.is_empty() {
             return Ok(());
         }
-        // Newly committed LFS objects belong to the fork. A normal local
-        // fetch brings over the pointer files only, even for a non-isolated fork.
-        let fork = locate(Path::new(&self.source.workspace), true)?;
-        let storage = if uses_lfs(&fork) { &fork } else { &self.view.repo };
-        if uses_lfs(storage) {
-            ensure!(crate::git::lfs_program().is_some(), "Install Git LFS to publish this fork.");
-            let mut lfs = self.git(&[]);
-            lfs.arg("-c")
-                .arg(format!("lfs.url={url}/info/lfs"))
-                .arg("-c")
-                .arg(format!("lfs.storage={}", storage.common.join("lfs").display()))
-                .args(["lfs", "push", url, &self.source.head]);
-            run(lfs, "Git LFS could not publish the fork's objects. Check Git LFS and GitHub access.")?;
+        if !existing.contains_key(&refs[0].0) {
+            self.push_lfs(url)?;
         }
         push.arg(url).args(specs);
         run(push, "GitHub did not confirm the push. Check branch permissions and retry.")?;
@@ -276,6 +317,116 @@ impl Draft {
         ensure!(refs.iter().all(|(name, sha)| pushed.get(name) == Some(*sha)), "The published branches changed. Check GitHub.");
         Ok(())
     }
+
+    // An LFS cache can exist in any checkout. Only new pointer blobs in
+    // the reviewed history require uploads, including intermediate versions
+    // that disappeared before the tip. The screenshot tree is unrelated.
+    pub(super) fn lfs_ids(&self) -> Result<BTreeMap<String, u64>> {
+        let base = self.git_text(&["merge-base", &self.parent, &self.source.head])?;
+        let blobs = self.git_text(&[
+            "rev-list",
+            "--objects",
+            "--no-object-names",
+            "--filter-provided-objects",
+            "--filter=object:type=blob",
+            "--filter=blob:limit=1025",
+            &format!("{base}..{}", self.source.head),
+        ])?;
+        let mut ids = BTreeMap::new();
+        if blobs.is_empty() {
+            return Ok(ids);
+        }
+        let input = self.view.dir.join("blobs");
+        fs::write(&input, format!("{blobs}\n"))?;
+        let mut batch = self.git(&["cat-file", "--batch=%(objectsize)"]);
+        batch.stdin(File::open(input)?);
+        let out = output_within(batch, Duration::from_secs(120))?;
+        let invalid = "Could not check the fork for Git LFS files.";
+        ensure!(out.status.success(), invalid);
+        let mut bytes = out.stdout.as_slice();
+        for _ in blobs.lines() {
+            let newline = bytes.iter().position(|b| *b == b'\n').context(invalid)?;
+            let size = std::str::from_utf8(&bytes[..newline])?.parse::<usize>().context(invalid)?;
+            let (blob, rest) = bytes[newline + 1..].split_at_checked(size).context(invalid)?;
+            bytes = rest.strip_prefix(b"\n").context(invalid)?;
+            if let Some((id, len)) = lfs_pointer(blob) {
+                ensure!(ids.insert(id.to_owned(), len).is_none_or(|old| old == len), "Inconsistent Git LFS file sizes.");
+            }
+        }
+        Ok(ids)
+    }
+
+    fn push_lfs(&self, url: &str) -> Result<()> {
+        let ids = self.lfs_ids()?;
+        if ids.is_empty() {
+            return Ok(());
+        }
+        ensure!(crate::git::lfs_program().is_some(), "Install Git LFS to publish this fork.");
+        let fork = locate(Path::new(&self.source.workspace), true)?;
+        // Never let git-lfs follow links or read changing bytes in a writable fork.
+        let storage = self.view.dir.join("upload-lfs");
+        let result = self.upload_lfs(url, &fork.common, &storage, &ids);
+        let _ = fs::remove_dir_all(storage);
+        result
+    }
+
+    fn upload_lfs(&self, url: &str, common: &Path, storage: &Path, ids: &BTreeMap<String, u64>) -> Result<()> {
+        let root = File::open(common)?;
+        let input = self.view.dir.join("lfs-ids");
+        let mut list = File::create(&input)?;
+        for (id, size) in ids {
+            copy_lfs_object(&root, storage, id, *size).context("A Git LFS file is missing or changed in the fork.")?;
+            writeln!(list, "{id}")?;
+        }
+        drop(list);
+        let mut lfs = self.git(&[]);
+        lfs.arg("-c")
+            .arg(format!("remote.origin.url={url}"))
+            .arg("-c")
+            .arg(format!("lfs.url={url}/info/lfs"))
+            .arg("-c")
+            .arg(format!("lfs.storage={}", storage.display()))
+            .args(["lfs", "push", "--object-id", "origin", "--stdin"])
+            .stdin(File::open(input)?);
+        run(lfs, "Could not upload the fork's Git LFS files. Check that the files are available in the fork.")?;
+        Ok(())
+    }
+}
+
+pub(super) fn copy_lfs_object(root: &File, storage: &Path, oid: &str, len: u64) -> Result<()> {
+    let path = Path::new("objects").join(&oid[..2]).join(&oid[2..4]).join(oid);
+    let file = super::evidence::open_file(root, &Path::new("lfs").join(&path))?;
+    ensure!(file.metadata()?.len() == len, "Wrong Git LFS file size.");
+    let dest = storage.join(path);
+    fs::create_dir_all(dest.parent().unwrap())?;
+    let mut out = File::create(dest)?;
+    let mut hash = Sha256::new();
+    let mut buf = [0; 65536];
+    let mut input = file.take(len);
+    loop {
+        let n = input.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buf[..n]);
+        out.write_all(&buf[..n])?;
+    }
+    let digest: String = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+    ensure!(input.limit() == 0 && digest == oid, "Wrong Git LFS file contents.");
+    Ok(())
+}
+
+fn lfs_pointer(blob: &[u8]) -> Option<(&str, u64)> {
+    let mut lines = std::str::from_utf8(blob).ok()?.lines();
+    if !matches!(
+        lines.next()?,
+        "version https://git-lfs.github.com/spec/v1" | "version https://hawser.github.com/spec/v1" | "version http://git-media.io/v/2"
+    ) {
+        return None;
+    }
+    let oid = lines.find(|line| !line.starts_with("ext-"))?.strip_prefix("oid sha256:")?;
+    let size = lines.next()?.strip_prefix("size ")?.parse().ok()?;
+    (oid.len() == 64 && oid.bytes().all(|c| c.is_ascii_hexdigit()) && lines.next().is_none()).then_some((oid, size))
 }
 
 fn run(command: Command, message: &str) -> Result<String> {
