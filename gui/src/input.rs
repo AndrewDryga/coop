@@ -309,12 +309,9 @@ impl TextInput {
         if self.reader {
             return;
         }
-        if self.content.is_empty() && !text.is_empty() {
-            cx.emit(BeganWriting);
-        }
+        let text = self.insertion(text, cx);
         self.record_edit(false);
         let range = self.edit_range(self.selected_range.clone());
-        let text = &if self.area { text.to_string() } else { text.replace(['\n', '\r'], " ") };
         let content = format!("{}{}{}", &self.content[..range.start], text, &self.content[range.end..]);
         self.content = content.into();
         self.selected_range = range.start + text.len()..range.start + text.len();
@@ -430,18 +427,13 @@ impl TextInput {
 
     /// Where a place in the text is drawn in an area, from the area's top left corner.
     fn area_point(&self, index: usize) -> Point<Pixels> {
-        for (start, line, top) in self.last_area.iter().rev() {
-            if index >= *start {
-                let at = row_point(line, (index - start).min(line.len()), self.last_line_height);
-                return point(at.x, *top + at.y);
-            }
-        }
-        Point::default()
+        area_point(&self.last_area, self.last_line_height, index)
     }
 
     /// The place in the text nearest a point of an area.
     fn area_index(&self, at: Point<Pixels>) -> usize {
-        let Some((start, line, top)) = self.last_area.iter().rev().find(|l| l.2 <= at.y).or(self.last_area.first()) else { return 0 };
+        let row = self.last_area.partition_point(|l| l.2 <= at.y);
+        let Some((start, line, top)) = self.last_area.get(row.saturating_sub(1)) else { return 0 };
         // A point under the last row, or in the box's padding, counts as on the nearest row.
         let rows = line.size(self.last_line_height).height;
         let y = (at.y - *top).max(px(0.)).min((rows - px(1.)).max(px(0.)));
@@ -1027,12 +1019,22 @@ impl TextInput {
         self.redone.clear();
     }
 
+    // Keep the entire string available for context (e.g. flags and joined emoji),
+    // but begin each search at the caret, even in a long transcript.
     fn previous_boundary(&self, offset: usize) -> usize {
-        self.content.grapheme_indices(true).rev().find_map(|(idx, _)| (idx < offset).then_some(idx)).unwrap_or(0)
+        GraphemeCursor::new(offset, self.content.len(), true).prev_boundary(&self.content, 0).unwrap().unwrap_or(0)
     }
 
     fn next_boundary(&self, offset: usize) -> usize {
-        self.content.grapheme_indices(true).find_map(|(idx, _)| (idx > offset).then_some(idx)).unwrap_or(self.content.len())
+        let len = self.content.len();
+        GraphemeCursor::new(offset, len, true).next_boundary(&self.content, 0).unwrap().unwrap_or(len)
+    }
+
+    fn insertion<'a>(&self, text: &'a str, cx: &mut Context<Self>) -> std::borrow::Cow<'a, str> {
+        if self.content.is_empty() && !text.is_empty() {
+            cx.emit(BeganWriting);
+        }
+        if !self.area && text.contains(['\n', '\r']) { text.replace(['\n', '\r'], " ").into() } else { text.into() }
     }
 }
 
@@ -1086,14 +1088,8 @@ impl EntityInputHandler for TextInput {
         if self.reader {
             return;
         }
-        // Whatever brings it, a field of one line takes a line break as a space.
-        let flat;
-        let new_text = if self.area || !new_text.contains(['\n', '\r']) {
-            new_text
-        } else {
-            flat = new_text.replace(['\n', '\r'], " ");
-            &flat
-        };
+        let text = self.insertion(new_text, cx);
+        let new_text = text.as_ref();
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
@@ -1101,10 +1097,7 @@ impl EntityInputHandler for TextInput {
             .unwrap_or(self.selected_range.clone());
 
         let range = self.edit_range(range);
-        let typing = new_text.chars().count() == 1 && !new_text.ends_with(char::is_whitespace);
-        if self.content.is_empty() && !new_text.is_empty() {
-            cx.emit(BeganWriting);
-        }
+        let typing = new_text.chars().next().is_some_and(|c| c.len_utf8() == new_text.len() && !c.is_whitespace());
         if self.marked_range.is_none() {
             self.record_edit(typing && self.typed_last && range.is_empty() && range == self.selected_range);
         }
@@ -1128,14 +1121,8 @@ impl EntityInputHandler for TextInput {
         if self.reader {
             return;
         }
-        // Whatever brings it, a field of one line takes a line break as a space.
-        let flat;
-        let new_text = if self.area || !new_text.contains(['\n', '\r']) {
-            new_text
-        } else {
-            flat = new_text.replace(['\n', '\r'], " ");
-            &flat
-        };
+        let text = self.insertion(new_text, cx);
+        let new_text = text.as_ref();
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
@@ -1211,6 +1198,13 @@ impl EntityInputHandler for TextInput {
 
 /// The lines of an area: where each starts in the text, the line, and how far down it sits.
 type Area = Vec<(usize, gpui::WrappedLine, Pixels)>;
+
+fn area_point(area: &Area, height: Pixels, index: usize) -> Point<Pixels> {
+    let row = area.partition_point(|l| l.0 <= index);
+    let Some((start, line, top)) = area.get(row.saturating_sub(1)) else { return Point::default() };
+    let at = row_point(line, index.saturating_sub(*start).min(line.len()), height);
+    point(at.x, *top + at.y)
+}
 /// What an area's size is made from, after its text: its runs, the type size, the width, the line
 /// height, its fewest rows and whether it is snug.
 type Measure = (Vec<TextRun>, Pixels, Pixels, Pixels, usize, bool);
@@ -1433,16 +1427,7 @@ impl Element for TextElement {
                 Some(Rc::new(area))
             })
             .unwrap_or_default();
-            // The place of an index, from the area's corner.
-            let place = |index: usize| {
-                for (start, line, top) in area.iter().rev() {
-                    if index >= *start {
-                        let at = row_point(line, (index - start).min(line.len()), line_height);
-                        return point(at.x, *top + at.y);
-                    }
-                }
-                Point::default()
-            };
+            let place = |index| area_point(&area, line_height, index);
             let typed = !input.content.is_empty();
             let at = if typed { place(cursor) } else { Point::default() };
             let caret = fill(
@@ -1865,6 +1850,21 @@ impl Focusable for TextInput {
 #[cfg(all(test, feature = "shots"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn caret_moves_match_extended_graphemes_in_both_directions() {
+        let mut app = gpui::TestAppContext::single();
+        let (field, cx) = app.add_window_view(|_, cx| TextInput::new("", cx).area());
+        let text = "e\u{301}👩🏽‍💻🇨🇦🇲🇽🇬\r\nक्ष終";
+        field.update(cx, |f, cx| f.set_text(text, cx));
+        field.read_with(cx, |f, _| {
+            let boundaries: Vec<_> = text.grapheme_indices(true).map(|(i, _)| i).collect();
+            for i in text.char_indices().map(|(i, _)| i).chain([text.len()]) {
+                assert_eq!(f.previous_boundary(i), boundaries.iter().copied().rfind(|&b| b < i).unwrap_or(0));
+                assert_eq!(f.next_boundary(i), boundaries.iter().copied().find(|&b| b > i).unwrap_or(text.len()));
+            }
+        });
+    }
 
     #[test]
     fn editing_and_navigation_stay_in_the_current_draft() {

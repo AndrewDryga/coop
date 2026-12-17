@@ -744,7 +744,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     // What the policy allows, used or not: each agent's provider access, and
     // the rules each project approved.
     let provider =
-        |agent: &str, host: &str| Rule { host: host.into(), port: 443, proto: "TLS".into(), agent: agent.into(), pending: false };
+        |agent: &str, host: &str| Rule { host: host.into(), ports: vec![443], proto: "TLS".into(), agent: agent.into(), pending: false };
     w.provider_rules = vec![
         provider("claude", "api.anthropic.com"),
         provider("claude", "mcp-proxy.anthropic.com"),
@@ -766,7 +766,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             summary: "New runs reach only your agent's provider and the traffic this project approved.".into(),
             rules: hosts
                 .iter()
-                .map(|h| Rule { host: h.to_string(), port: 443, proto: "TLS".into(), agent: String::new(), pending: false })
+                .map(|h| Rule { host: h.to_string(), ports: vec![443], proto: "TLS".into(), agent: String::new(), pending: false })
                 .collect(),
             attention: String::new(),
             pending: None,
@@ -776,7 +776,8 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     }
     // One project whose file asks for more than was approved.
     if let Some(policy) = w.projects.get_mut(1).and_then(|p| p.policy.as_mut()) {
-        let rule = |host: &str, port, pending| Rule { host: host.into(), port, proto: "TLS".into(), agent: String::new(), pending };
+        let rule =
+            |host: &str, port, pending| Rule { host: host.into(), ports: vec![port], proto: "TLS".into(), agent: String::new(), pending };
         let add = vec![rule("api.stripe.com", 443, true), rule("files.stripe.com", 443, true)];
         policy.attention = "New runs need your approval. Network rules changed since your last approval.".into();
         policy.rules.extend(add.clone());
@@ -2901,7 +2902,7 @@ pub fn fork_approval_json(w: &World, project: &str, fork: &str) -> Option<serde_
     use serde_json::json;
     let p = w.project(project)?;
     let f = p.forks.iter().find(|f| f.name == fork)?;
-    let rule = |r: &Rule| json!({"to": {"domain": r.host}, "protocol": r.proto, "ports": [r.port]});
+    let rule = |r: &Rule| json!({"to": {"domain": r.host}, "protocol": r.proto, "ports": r.ports});
     let approved: Vec<serde_json::Value> = p.policy.iter().flat_map(|pol| pol.rules.iter().filter(|r| !r.pending)).map(rule).collect();
     let mut approve = approved.clone();
     approve.push(json!({"to": {"domain": "registry.yarnpkg.com"}, "protocol": "tls", "ports": [443]}));
@@ -2958,8 +2959,8 @@ fn network_approval_json(w: &World, project: &str) -> Option<serde_json::Value> 
         }));
     }
     let pending = policy.pending.as_ref()?;
-    let rule = |r: &Rule| json!({"to": {"domain": r.host}, "protocol": r.proto, "ports": [r.port]});
-    let gone = |r: &Rule| pending.remove.iter().any(|x| x.host == r.host);
+    let rule = |r: &Rule| json!({"to": {"domain": r.host}, "protocol": r.proto, "ports": r.ports});
+    let gone = |r: &Rule| pending.remove.iter().any(|x| x.same_destination(r));
     let kept: Vec<&Rule> = policy.rules.iter().filter(|r| !r.pending).collect();
     let approved: Vec<serde_json::Value> = kept.iter().map(|r| rule(r)).collect();
     let mut approve: Vec<serde_json::Value> = kept.iter().filter(|r| !gone(r)).map(|r| rule(r)).collect();
@@ -2994,13 +2995,14 @@ pub fn approve(w: &mut World, project: &str) {
     }
     let Some(policy) = p.policy.as_mut() else { return };
     if let Some(pending) = policy.pending.take() {
-        policy.rules.retain(|r| !pending.remove.iter().any(|x| x.host == r.host));
+        policy.rules.retain(|r| !pending.remove.iter().any(|x| x.same_destination(r)));
         policy.rules.iter_mut().for_each(|r| r.pending = false);
         policy.attention.clear();
     } else if policy.services_need_rules {
         policy.services_need_rules = false;
         policy.attention.clear();
-        let rule = |host: &str, port| Rule { host: host.into(), port, proto: "TCP".into(), agent: String::new(), pending: false };
+        let rule =
+            |host: &str, port| Rule { host: host.into(), ports: vec![port], proto: "TCP".into(), agent: String::new(), pending: false };
         policy.rules.extend([rule("service episode-db", 5432), rule("service search", 9200)]);
     }
 }

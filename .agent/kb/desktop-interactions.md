@@ -2,7 +2,7 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/views/checkout/history.rs, internal/cli/status.go, gui/src/views/checkout/comments.rs, gui/src/views/checkout/feed.rs, gui/src/git/checkout/hunks.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, internal/cli/desktop_commit.go, gui/src/approve/settings.rs, gui/src/approve.rs, internal/cli/fork_acp.go, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/evidence.rs, internal/forkctl/review_json.go, gui/src/ui/settings.rs, gui/src/updater.rs, gui/package.sh, gui/src/shelltool.rs, internal/cli/status_containers.go, internal/runtime/runtime.go, gui/src/changes.rs, gui/src/diagnostics.rs, gui/src/acp/switch.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/acp.rs, gui/src/git.rs, gui/src/git/checkout.rs, gui/src/views/checkout.rs, internal/tasks/state_periods.go, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/ui/blocked.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs, gui/src/setup.rs, internal/cli/init_plan.go]
+sources: [gui/src/views/checkout/history.rs, internal/cli/status.go, gui/src/views/checkout/comments.rs, gui/src/views/checkout/feed.rs, gui/src/git/checkout/hunks.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, internal/cli/desktop_commit.go, gui/src/approve/settings.rs, gui/src/approve.rs, internal/cli/fork_acp.go, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/evidence.rs, internal/forkctl/review_json.go, gui/src/ui/settings.rs, gui/src/updater.rs, gui/package.sh, gui/src/shelltool.rs, internal/cli/status_containers.go, internal/runtime/runtime.go, gui/src/changes.rs, gui/src/diagnostics.rs, gui/src/acp/switch.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/acp.rs, gui/src/git.rs, gui/src/git/checkout.rs, gui/src/views/checkout.rs, internal/tasks/state_periods.go, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/selftest.rs, gui/src/probes.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/ui/blocked.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs, gui/src/setup.rs, internal/cli/init_plan.go]
 updated: 2026-12-17
 ---
 
@@ -15,6 +15,10 @@ Cargo enables `shots` by default. The packaged binary uses
 `--release --no-default-features`. Rust type-checks the `COOP_GUI_TASKS` handlers
 in both builds, even when a handler only runs during a screenshot. See
 [the desktop build check](rules/desktop-package-build.md).
+
+The hidden interaction suite lives in `selftest.rs`. The separate `probes.rs`
+drives real projects and may write, merge or push. Launch one probe at a time
+with a disposable project. The parser rejects mixed demo, shot and probe runs.
 
 Under load one self-test step and its two draws can take seconds. A check waits with
 `draw_until` for what the window shows (a field's `drawn()` bounds and text, say) instead of a
@@ -802,7 +806,17 @@ and draft checkpoint. A stats sample cannot refresh the inventory time. A cached
 is current only once this process has seen its status from the watch. A runtime switch
 can hide services, so leave restart to the user for that session.
 
+Unsent inline comments on commits, checkout notes kept after leaving the
+page and pull request previews can live only in the window. Check those
+before restarting. Switching to the demo replaces the GPUI root. The new
+root holds the same session lock until the live window returns or quits.
+
 ## Network settings
+
+Keep ports together in a policy rule. The loading panel and the final review
+use the same destination formatter. Only the map splits a rule into endpoints.
+It tracks each host and port separately so traffic on one port leaves the other
+visible. Link indices must still follow first sighting order when publishing.
 
 The Network approval session also opens for a project with no pending access.
 The settings preview replaces the permission buttons until the person cancels
@@ -815,6 +829,8 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-17 — Checked desktop launch paths, draft guards, network publication
+  and the transition from a policy snapshot to the full approval.
 - 2026-12-17 — Traced scoped connection paging and blocked attempts through
   the checkout-specific rule preview, save and approval review.
 - 2026-12-17 — Verified description refresh on reopen, including advances of the local fork, old descriptions and interrupted edits.

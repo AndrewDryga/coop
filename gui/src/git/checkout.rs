@@ -333,9 +333,9 @@ pub fn previews(dir: &str, files: &[&Change]) -> Result<HashMap<String, String>>
 pub fn preview(dir: &str, file: &Change) -> Result<String> {
     let root = File::open(dir)?;
     ensure!(file.selectable(), "Read only. This file is large, conflicted, or not a regular file.");
-    ensure!(fingerprint(&root, &file.path, &file.status).ok() == file.fingerprint, "{STALE}");
     if file.status == "??" {
-        let (data, _) = contents(&root, &file.path)?;
+        let (data, mode) = contents(&root, &file.path).context(STALE)?;
+        ensure!(Some(file_digest(&data, mode)) == file.fingerprint, "{STALE}");
         if data.contains(&0) {
             return Ok(format!("Binary file · {} bytes", data.len()));
         }
@@ -350,6 +350,7 @@ pub fn preview(dir: &str, file: &Change) -> Result<String> {
         }
         return Ok(text);
     }
+    ensure!(fingerprint(&root, &file.path, &file.status).ok() == file.fingerprint, "{STALE}");
     tracked_preview(file, "HEAD", |args| Ok(reader(dir, args)?))
 }
 

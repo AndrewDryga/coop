@@ -155,6 +155,16 @@ impl Idle {
 }
 
 impl Shell {
+    pub(crate) fn review_blocks_update(&self, cx: &App) -> bool {
+        // Only inline comments on forks survive a restart. A closed checkout
+        // can still have unsent comments waiting for the person to come back.
+        self.checkout.is_some()
+            || !self.checkout_notes.is_empty()
+            || self.pull_request.is_some()
+            || self.comments.iter().any(|(at, comments)| !matches!(at, Landing::Fork { .. }) && comments.iter().any(Comment::unsent))
+            || !self.review_note.read(cx).content.trim().is_empty()
+    }
+
     fn idle_for_update(&self, cx: &App) -> bool {
         self.remember
             && self.mode == Mode::Live
@@ -167,7 +177,7 @@ impl Shell {
             && self.lightbox.is_none()
             && self.setup.is_none()
             && self.approve.is_none()
-            && self.checkout.is_none()
+            && !self.review_blocks_update(cx)
             && self.opening.is_none()
             && !self.sending
             && !self.creating
@@ -177,7 +187,7 @@ impl Shell {
             && self.note_replying.is_none()
             && self.fork_ask.is_none()
             && !self.auto_review_open
-            && self.review_ask.read(cx).text().trim().is_empty()
+            && self.review_ask.read(cx).content.trim().is_empty()
             && self.note_drafts.is_empty()
             && self.agent_files.is_empty()
             && self.message_files.is_empty()

@@ -583,7 +583,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
             idle_button("publish-pr", "Create pull request", why.clone())
         } else if form.drafting.is_some() {
             idle_button("publish-pr", "Create pull request", "Review the summary before publishing.")
-        } else if form.title.read(cx).text().trim().is_empty() {
+        } else if form.title.read(cx).content.trim().is_empty() {
             idle_button("publish-pr", "Create pull request", "Enter a title.")
         } else {
             button("publish-pr", "Create pull request", true).on_click(cx.listener(|this, _, _, cx| this.publish_pr(cx)))

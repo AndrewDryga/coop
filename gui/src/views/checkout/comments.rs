@@ -145,7 +145,7 @@ impl Comments {
     }
 
     pub(super) fn is_empty(&self, cx: &gpui::App) -> bool {
-        self.saved.is_empty() && self.active.is_none() && self.summary.read(cx).text().is_empty()
+        self.saved.is_empty() && self.active.is_none() && self.summary.read(cx).content.is_empty()
     }
 
     pub(super) fn composing(&self) -> bool {
@@ -262,7 +262,7 @@ pub(super) fn line(
                     let Some(r) = shell.checkout.as_mut().filter(|r| r.feed.valid(i, &start)) else { return };
                     let c = &mut r.comments;
                     let shift = c.active.as_ref().filter(|q| ev.modifiers.shift && q.matches(&r.snapshot.files[i].path, &start));
-                    if shift.is_none() && c.active.is_some() && (c.editing.is_some() || !c.input.read(cx).text().trim().is_empty()) {
+                    if shift.is_none() && c.active.is_some() && (c.editing.is_some() || !c.input.read(cx).content.trim().is_empty()) {
                         focus(r, window, cx);
                         return shell.warn("Add or cancel your current comment first.", cx);
                     }
@@ -384,7 +384,7 @@ fn card(r: &Review, ix: usize, note: &Note, cx: &mut Context<Shell>) -> Div {
 
 fn editor(r: &Review, q: &Quote, cx: &mut Context<Shell>) -> Div {
     let c = &r.comments;
-    let empty = c.input.read(cx).text().trim().is_empty();
+    let empty = c.input.read(cx).content.trim().is_empty();
     let label = if c.editing.is_some() { "Save comment" } else { "Add comment" };
     div().flex_none().w_full().px(px(16.)).py(px(10.)).bg(theme::white(0.025)).child(
         div()
@@ -496,7 +496,7 @@ fn adjacent(order: &[usize], cursor: Option<usize>, back: bool) -> Option<usize>
 
 fn review_menu(r: &Review, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     let c = &r.comments;
-    let can_send = !c.saved.is_empty() || !c.summary.read(cx).text().trim().is_empty();
+    let can_send = !c.saved.is_empty() || !c.summary.read(cx).content.trim().is_empty();
     let count = match c.saved.len() {
         1 => "1 code comment".to_owned(),
         n => format!("{n} code comments"),
@@ -584,8 +584,8 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
     }
     if r.fork.is_none() {
         let count = c.saved.len()
-            + usize::from(!c.summary.read(cx).text().trim().is_empty())
-            + usize::from(c.editing.is_none() && c.composing() && !c.input.read(cx).text().trim().is_empty());
+            + usize::from(!c.summary.read(cx).content.trim().is_empty())
+            + usize::from(c.editing.is_none() && c.composing() && !c.input.read(cx).content.trim().is_empty());
         bar = bar.child(
             div()
                 .relative()

@@ -454,12 +454,27 @@ impl Fork {
 #[derive(Clone, Default)]
 pub struct Rule {
     pub host: String,
-    pub port: u16,
+    pub ports: Vec<u16>,
     pub proto: String,
     /// The agent whose provider access allows it. Empty for a project's own rule.
     pub agent: String,
     /// The project file asks for it and you have not approved it yet.
     pub pending: bool,
+}
+
+impl Rule {
+    // Approval keeps one row per rule. Only the traffic map needs separate endpoints.
+    pub fn endpoint_ports(&self) -> &[u16] {
+        if self.ports.is_empty() { &[0] } else { &self.ports }
+    }
+
+    pub fn matches(&self, host: &str, port: u16) -> bool {
+        self.host == host && self.endpoint_ports().contains(&port)
+    }
+
+    pub fn same_destination(&self, other: &Rule) -> bool {
+        self.host == other.host && self.ports == other.ports && self.proto == other.proto
+    }
 }
 
 /// What `coop net` says a project's new runs can reach.
@@ -694,6 +709,8 @@ impl PushFailure {
     }
 }
 
+type CheckSnapshot = ((usize, Option<i32>, bool), Arc<CheckRead>);
+
 #[derive(Default)]
 pub struct OpState {
     /// A bulk push stops at the first failure. Other branches may have succeeded or never run.
@@ -712,7 +729,7 @@ pub struct OpState {
     /// Where the output after coop's last own line starts, and how many of its lines were let go.
     pub output_from: usize,
     pub cut: usize,
-    pub read: Option<((usize, Option<i32>, bool), Arc<CheckRead>)>,
+    pub read: Option<CheckSnapshot>,
     /// The check running now, until the line that ends it, and which of `PHRASES` were said since
     /// the last check started.
     pub check: String,
@@ -1055,7 +1072,7 @@ pub struct Need {
     pub fork: Option<String>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Verdict {
     Allowed,
     Blocked,
@@ -4969,7 +4986,7 @@ mod preset_tests {
             assert!(task.contains(guide), "missing in-box guide {guide}");
         }
         assert!(!task.contains("playwright install"));
-        for pair in options.chunks_exact(2).filter(|pair| pair[0] == "--subtask") {
+        for pair in options.as_chunks::<2>().0.iter().filter(|pair| pair[0] == "--subtask") {
             // Every checklist item is mandatory for every kind of project.
             assert!(!pair[1].contains("screenshot") && !pair[1].contains("Chromium"));
         }

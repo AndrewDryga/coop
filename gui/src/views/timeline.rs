@@ -6,7 +6,7 @@
 //! The chart pans and zooms: a scroll or a drag over it moves through time, and a scroll with
 //! Command held zooms about the pointer. Over the titles a scroll moves through the rows.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::SystemTime;
 
 use gpui::{
@@ -19,6 +19,9 @@ use crate::charts;
 use crate::model::*;
 use crate::theme::{self, alpha};
 use crate::ui::*;
+
+type Wait = (f64, f64);
+type CommitMark<'a> = (Option<f32>, Option<f32>, bool, &'a Shipped);
 
 /// The most finished tasks a project lists at once, of those in the window.
 const CLOSED_SHOWN: usize = 40;
@@ -167,6 +170,7 @@ fn plan<'a>(
     let mut held: Vec<&Task> = Vec::new();
     let mut waiting = queue;
     waiting.sort_by_key(|t| t.queue_order());
+    let mut waiting = VecDeque::from(waiting);
     // When the run is free to take its next task.
     let mut cursor = now;
     while !waiting.is_empty() {
@@ -197,10 +201,10 @@ fn plan<'a>(
             }
         }
         let Some((index, taken, begin)) = next else {
-            held = waiting;
+            held = waiting.into();
             break;
         };
-        let t = waiting.remove(index);
+        let t = waiting.remove(index).expect("index from the waiting queue");
         cursor = taken + length;
         ends.insert(t.id.clone(), Ends { bar: begin + slot, due: cursor, held: false });
         placed.push(Item {
@@ -234,7 +238,7 @@ fn plan<'a>(
 /// that ended, oldest first, and the wait still under way, which runs to now. A blocked task with
 /// no open period was blocked before coop recorded them, so its wait runs from when coop put it
 /// there, else from its last change.
-fn waits(t: &Task, now: f64) -> (Vec<(f64, f64)>, Option<(f64, f64)>) {
+fn waits(t: &Task, now: f64) -> (Vec<Wait>, Option<Wait>) {
     let periods = &t.more.blocked_periods;
     let ended = periods.iter().filter_map(|b| Some((day_frac(b.since), day_frac(b.until?)))).collect();
     let open = match periods.iter().find(|b| b.until.is_none()) {
@@ -464,7 +468,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .map(|t| (t.id.clone(), Ends { bar: now, due: now, held: t.state == TaskState::Blocked || t.more.needs_host.is_some() }))
             .collect();
         let mut body: Vec<Line> = Vec::new();
-        let mut taken: Vec<String> = Vec::new();
+        let mut taken = HashSet::new();
         // The project's own loop takes the queue; a fork takes the tasks it was given.
         let mut queue_taken = false;
         for r in w.runs.iter().filter(|r| r.project == p.name) {
@@ -486,7 +490,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 _ => Vec::new(),
             };
             items.extend(plan(p, queue, true, now, now + gap * 2.0, slot, length, gap, &mut ends));
-            taken.extend(items.iter().map(|i| i.t.id.clone()));
+            taken.extend(items.iter().map(|i| i.t.id.as_str()));
             items.retain(shown);
             if items.is_empty() {
                 continue;
@@ -494,7 +498,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             body.push(Line::Run(r, items.len()));
             body.extend(items.into_iter().map(Line::Task));
         }
-        let rest: Vec<&Task> = all.iter().copied().filter(|t| !taken.contains(&t.id)).collect();
+        let rest: Vec<&Task> = all.iter().copied().filter(|t| !taken.contains(t.id.as_str())).collect();
         let mut queued: Vec<Item> =
             rest.iter().copied().filter(|t| t.state == TaskState::InProgress).map(|t| open_item(p, t, now)).collect();
         queued.extend(plan(
@@ -526,7 +530,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         // time brings up older ones.
         // The open task keeps its row wherever the window moves, in its place by date.
         let open = |i: &Item| shell.task.as_ref().is_some_and(|(pr, id)| *pr == p.name && *id == i.t.id);
-        let kept = done.iter().position(|i| open(i)).map(|ix| done.remove(ix));
+        let kept = done.iter().position(open).map(|ix| done.remove(ix));
         // The newest of them are listed; the group counts them all and a row after it lists the rest.
         done.retain(|i| i.end >= start && i.begin <= start + total && shown(i));
         done.sort_by(newest_done_first);
@@ -641,14 +645,13 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     // The rows' height as last laid out, or the window's before the first layout.
     let handle = shell.scroll("timeline").handle;
     let laid = Some(f32::from(handle.bounds().size.height)).filter(|h| *h > 0.).unwrap_or(tall);
-    if let (Some(key), Some(now_at)) = (key.clone(), at) {
-        if let Some((_, was_at)) = shell.timeline_anchor.take().filter(|(k, _)| *k == key) {
-            if was_at != now_at {
-                let off = handle.offset();
-                let lowest = px(-(lines.len() as f32 * ROW + 24. - laid).max(0.));
-                handle.set_offset(point(off.x, (off.y - px((now_at as f32 - was_at as f32) * ROW)).clamp(lowest, px(0.))));
-            }
-        }
+    if let (Some(key), Some(now_at)) = (&key, at)
+        && let Some((_, was_at)) = shell.timeline_anchor.take().filter(|(k, _)| k == key)
+        && was_at != now_at
+    {
+        let off = handle.offset();
+        let lowest = px(-(lines.len() as f32 * ROW + 24. - laid).max(0.));
+        handle.set_offset(point(off.x, (off.y - px((now_at as f32 - was_at as f32) * ROW)).clamp(lowest, px(0.))));
     }
     shell.timeline_anchor.replace(key.zip(at));
     let mut joins: Vec<charts::Join> = Vec::new();
@@ -825,7 +828,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     // reached main, of the ring when it was written apart from that mark or off main, and whether
     // it waits in a fork. A fork's commit that has not landed is among them, though not among what shipped.
     let at = |d: f64| x(d).clamp(-12., width + 12.);
-    let commits: Vec<Vec<(Option<f32>, Option<f32>, bool, &Shipped)>> = lines
+    let commits: Vec<Vec<CommitMark<'_>>> = lines
         .iter()
         .map(|line| {
             let Line::Task(it) = line else { return Vec::new() };
@@ -1391,7 +1394,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
 /// The runs of a row's commit marks drawn too close to point at one alone, left to right: where the
 /// first and last mark's middle is, and the commits whose marks are in it, each once. A mark is 10
 /// points wide, so two whose middles are nearer than that overlap.
-fn stacks(commits: &[(Option<f32>, Option<f32>, bool, &Shipped)]) -> Vec<(f32, f32, Vec<usize>)> {
+fn stacks(commits: &[CommitMark<'_>]) -> Vec<(f32, f32, Vec<usize>)> {
     let mut marks: Vec<(f32, usize)> =
         commits.iter().enumerate().flat_map(|(n, c)| c.0.into_iter().chain(c.1).map(move |x| (x, n))).collect();
     marks.sort_by(|a, b| a.0.total_cmp(&b.0));

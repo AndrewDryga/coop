@@ -938,7 +938,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
             )
             .children(stages)
             .when(noting && view.mark.is_some() && view.boxing.is_none(), |d| {
-                let typed = !shell.shot_input.read(cx).text().trim().is_empty();
+                let typed = !shell.shot_input.read(cx).content.trim().is_empty();
                 // The same card a message to an agent is written in.
                 d.child(
                     div()

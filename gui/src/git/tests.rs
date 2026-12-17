@@ -258,7 +258,7 @@ fn no_app_git_runs_a_program_the_repository_names() {
         vec!["for-each-ref", "--format=%(refname) %(symref)", "refs/remotes/origin/HEAD", "refs/heads/main"],
         vec!["log", "-g", "--date=unix", "--format=%H%x1f%gd%x1f%gs", "refs/heads/main", "--"],
         vec!["rev-list", "--left-right", "--since=15 days ago", "HEAD~1...HEAD", "--"],
-        vec!["rev-parse", "HEAD", "--tags", "--remotes", "--symbolic-full-name", "HEAD", "--"],
+        vec!["rev-parse", "--revs-only", "HEAD", "--tags", "--remotes", "--symbolic-full-name", "HEAD", "--"],
         vec!["rev-parse", "HEAD", "origin/HEAD", "--"],
         vec!["rev-parse", "--abbrev-ref", "origin/HEAD"],
         vec!["cherry", "-v", "--abbrev=8", "origin/main", "HEAD"],
@@ -898,8 +898,15 @@ fn local_changes_are_literal_selected_and_checked_again_before_writing() {
     assert_eq!(s.ok(&repo, &["diff", "--name-only", "HEAD^", "HEAD"]), "delete\nedit");
     let data = checkout::inspect(dir).unwrap();
     let trash = index(&data, "trash");
-    let selection = [trash, index(&data, ":(glob)*")];
+    let new = index(&data, ":(glob)*");
+    assert_eq!(checkout::preview(dir, &data.files[new]).unwrap(), "New file\n+literal\n");
+    std::fs::write(repo.join(":(glob)*"), "changed\n").unwrap();
+    assert!(checkout::preview(dir, &data.files[new]).is_err());
+    std::fs::write(repo.join(":(glob)*"), "literal\n").unwrap();
+    assert!(checkout::preview(dir, &data.files[trash]).unwrap().contains("-base\n+temporary"));
+    let selection = [trash, new];
     std::fs::write(repo.join("trash"), "later\n").unwrap();
+    assert!(checkout::preview(dir, &data.files[trash]).is_err());
     assert!(checkout::apply_selection(dir, &data, &selection, None).is_err());
     assert_eq!(std::fs::read_to_string(repo.join("trash")).unwrap(), "later\n");
     assert!(repo.join(":(glob)*").exists());

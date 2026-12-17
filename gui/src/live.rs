@@ -503,13 +503,13 @@ impl Live {
 
 /// Why a host is allowed, as the policy says: an agent's provider access, a
 /// rule this project approved, or neither that the window knows of.
-fn basis(parts: &Parts, project: &str, host: &str) -> &'static str {
-    if parts.provider_rules.iter().any(|r| r.host == host) {
+fn basis(parts: &Parts, project: &str, host: &str, port: u16) -> &'static str {
+    if parts.provider_rules.iter().any(|r| r.matches(host, port)) {
         "Model provider"
     } else if parts
         .projects
         .iter()
-        .any(|p| p.project.name == project && p.project.policy.as_ref().is_some_and(|pol| pol.rules.iter().any(|r| r.host == host)))
+        .any(|p| p.project.name == project && p.project.policy.as_ref().is_some_and(|pol| pol.rules.iter().any(|r| r.matches(host, port))))
     {
         "Project rules"
     } else {
@@ -946,14 +946,14 @@ fn publish(parts: &mut Parts, w: &mut World) {
     for id in &parts.focus {
         let Some(r) = parts.records.get(id).filter(|r| r.live) else { continue };
         let mut hosts: Vec<(&str, usize, Option<SystemTime>)> = Vec::new();
+        let mut indices = HashMap::new();
         for d in r.refusals.events.iter().filter(|d| d.reason == "unapproved_name" && !d.name.is_empty()) {
-            match hosts.iter_mut().find(|h| h.0 == d.name) {
-                Some(h) => {
-                    h.1 += 1;
-                    h.2 = h.2.max(d.at);
-                }
-                None => hosts.push((&d.name, 1, d.at)),
-            }
+            let i = *indices.entry(d.name.as_str()).or_insert_with(|| {
+                hosts.push((&d.name, 0, None));
+                hosts.len() - 1
+            });
+            hosts[i].1 += 1;
+            hosts[i].2 = hosts[i].2.max(d.at);
         }
         // A fork's record is filed under the fork's folder. The box that the record names says
         // which project and which fork it is, and the rule goes in that fork's own file.
@@ -1212,6 +1212,9 @@ fn publish(parts: &mut Parts, w: &mut World) {
         });
     }
     let mut events: Vec<NetEvent> = Vec::new();
+    // The latest link to each destination. We finish one source before visiting
+    // the next, so a repeated connection can reuse both indices in one lookup.
+    let mut latest = HashMap::new();
     for (si, r) in focus.iter().enumerate() {
         let (home, owner) = record_owner(&r.id).unzip();
         let home = home.unwrap_or(&r.project).clone();
@@ -1255,37 +1258,36 @@ fn publish(parts: &mut Parts, w: &mut World) {
             rx: r.rx.clone(),
             tx: r.tx.clone(),
         });
-        let link_to = |net: &mut Net, host: &str, port: u16, proto: &str, verdict: Verdict, group: &'static str, reason: &str| -> usize {
-            let dst = match net
-                .dests
-                .iter()
-                .position(|d| d.host == host && d.verdict == verdict && (d.port == port || verdict == Verdict::Blocked))
-            {
-                Some(i) => i,
-                None => {
-                    net.dests.push(Dest {
-                        host: host.to_string(),
-                        port,
-                        proto: proto.to_uppercase(),
-                        verdict,
-                        group,
-                        reason: reason.to_string(),
-                    });
-                    net.dests.len() - 1
+        let mut link_to = |net: &mut Net, host, port, proto: &str, verdict, reason: &str| {
+            let link = latest.entry((host, port, verdict)).or_insert(net.links.len());
+            let dst = if let Some(previous) = net.links.get(*link) {
+                if previous.src == si {
+                    return *link;
                 }
+                previous.dst
+            } else {
+                let group = match verdict {
+                    Verdict::Allowed => basis(parts, &r.project, host, port),
+                    Verdict::Unknown => "Not attributed",
+                    Verdict::Blocked => "Blocked",
+                };
+                net.dests.push(Dest {
+                    host: host.to_string(),
+                    port,
+                    proto: proto.to_uppercase(),
+                    verdict,
+                    group,
+                    reason: reason.to_string(),
+                });
+                net.dests.len() - 1
             };
-            match net.links.iter().position(|l| l.src == si && l.dst == dst) {
-                Some(i) => i,
-                None => {
-                    net.links.push(Link { src: si, dst, seen: f64::MIN, ..Default::default() });
-                    net.links.len() - 1
-                }
-            }
+            *link = net.links.len();
+            net.links.push(Link { src: si, dst, seen: f64::MIN, ..Default::default() });
+            *link
         };
         for c in &r.conns {
             let verdict = if c.attributed { Verdict::Allowed } else { Verdict::Unknown };
-            let group = if c.attributed { basis(parts, &r.project, &c.host) } else { "Not attributed" };
-            let i = link_to(&mut net, &c.host, c.port, &c.proto, verdict, group, "");
+            let i = link_to(&mut net, &c.host, c.port, &c.proto, verdict, "");
             let link = &mut net.links[i];
             link.conns += 1;
             link.sent += c.sent;
@@ -1317,7 +1319,7 @@ fn publish(parts: &mut Parts, w: &mut World) {
         for d in &r.refusals.events {
             let reason = plain_reason(&d.reason);
             let proto = d.kind.as_str();
-            let i = link_to(&mut net, &d.host, 0, proto, Verdict::Blocked, "Blocked", &reason);
+            let i = link_to(&mut net, &d.host, 0, proto, Verdict::Blocked, &reason);
             let link = &mut net.links[i];
             link.conns += 1;
             link.seen = link.seen.max(d.at.map(app_time).unwrap_or(f64::MIN));
@@ -1915,7 +1917,7 @@ impl Releases {
         // released yet: all of HEAD.
         let unreleased = head.and_then(|head| count((found.last().map(|last| last.2.clone()), head.to_string())));
         // A count that failed is asked for again on the next pass.
-        (self.listed, self.counted) = (Some(listed).filter(|_| !failed), counted);
+        (self.listed, self.counted) = ((!failed).then_some(listed), counted);
         Some((tags, unreleased.map(|(_, ids)| ids)))
     }
 }
@@ -2080,6 +2082,8 @@ impl Landings {
     }
 }
 
+type ForkLog = (String, Vec<(Commit, Option<String>)>);
+
 /// The task commits each fork has that main does not. A fork's workspace is a repository of its
 /// own, so its commits are matched to main's by `git patch-id --stable` here, with no fetch
 /// between the two.
@@ -2087,7 +2091,7 @@ impl Landings {
 struct ForkCommits {
     /// By fork folder: its `rev-parse HEAD origin/HEAD` as last read, and the task commits of
     /// that range with their patch ids. origin/HEAD is the parent commit the fork stands on.
-    forks: HashMap<String, (String, Vec<(Commit, Option<String>)>)>,
+    forks: HashMap<String, ForkLog>,
     /// main's tip as last read, and the commit of each patch id in main's window.
     main: Option<(String, HashMap<String, String>)>,
     /// The patch id of each checkout commit off main, by sha.
@@ -2521,7 +2525,7 @@ fn projects_loop(live: Arc<Live>) {
                 if flag(&v, "allowed_by_policy") && !list(&v, "agents").is_empty() {
                     rules.push(Rule {
                         host: host.to_string(),
-                        port: number(&v, "port") as u16,
+                        ports: vec![number(&v, "port") as u16],
                         proto: text(&v, "protocol").to_uppercase(),
                         agent: agent.to_string(),
                         pending: false,
@@ -2712,16 +2716,16 @@ pub fn blocked_history() -> Option<BlockedHistory> {
 }
 
 /// Turns byte totals into rates by comparing with the previous update.
-fn measure(new: &mut Record, old: Option<&Record>) {
+fn measure(new: &mut Record, old: Option<Record>) {
     let mut totals: HashMap<Endpoint, u64> = HashMap::new();
     for c in &new.conns {
         *totals.entry(c.endpoint()).or_default() += c.sent + c.recv;
     }
     if let Some(old) = old {
-        new.window = old.window.clone();
-        new.rx = old.rx.clone();
-        new.tx = old.tx.clone();
-        new.host_hist = old.host_hist.clone();
+        new.window = old.window;
+        new.rx = old.rx;
+        new.tx = old.tx;
+        new.host_hist = old.host_hist;
         if let Some(at) = old.prev_at {
             let dt = at.elapsed().as_secs_f32().max(0.2);
             let t = now();
@@ -2757,7 +2761,7 @@ fn watch(live: Arc<Live>, id: String, project: String, path: String) {
                 let Some(mut record) = parse_record(&v, &project).filter(|r| r.id == id) else { continue };
                 live.update_net(|parts| {
                     parts.failed_watches.remove(&id);
-                    measure(&mut record, parts.records.get(&id));
+                    measure(&mut record, parts.records.remove(&id));
                     if !record.live && parts.runs.find(&id).is_some_and(|r| r.live) {
                         Arc::make_mut(&mut parts.runs).end(&id);
                     }
@@ -4065,7 +4069,7 @@ impl Spend {
     fn add(&mut self, value: &Value) {
         let partial = flag(value, "partial") || number(value, "unpriced_requests") > 0;
         self.partial |= partial || !flag(value, "available");
-        self.unpriced += number(value, "unpriced_requests") as u64;
+        self.unpriced += number(value, "unpriced_requests");
         self.missing += u32::from(!flag(value, "available"));
         self.cut |= flag(value, "partial");
         if flag(value, "available")
@@ -4231,25 +4235,29 @@ fn parse_usage(out: &str) -> (Vec<Provider>, Option<String>, String) {
 /// Reads `coop net --json`: the sentence about the mode, the approved rules, and whether new runs
 /// wait for an approval. A rule a pending request adds is listed as pending.
 fn policy_from(v: &Value) -> Policy {
-    let rule = |r: &Value, pending: bool| -> Option<Rule> {
-        let to = r.get("to")?;
-        let host = ["domain", "ip", "cidr", "service"].iter().map(|k| text(to, k)).find(|h| !h.is_empty())?;
-        let port = r.get("ports").and_then(Value::as_array).and_then(|p| p.first()).and_then(Value::as_u64).unwrap_or(0) as u16;
-        Some(Rule { host, port, proto: text(r, "protocol").to_uppercase(), agent: String::new(), pending })
+    let rules = |items: &[Value], pending: bool| {
+        let mut rules = Vec::new();
+        for r in items {
+            let Some(to) = r.get("to") else { continue };
+            let Some(host) = ["domain", "ip", "cidr", "service"].iter().map(|k| text(to, k)).find(|h| !h.is_empty()) else { continue };
+            let ports = list(r, "ports").iter().filter_map(Value::as_u64).filter_map(|n| u16::try_from(n).ok()).collect();
+            rules.push(Rule { host, ports, proto: text(r, "protocol").to_uppercase(), pending, ..Default::default() });
+        }
+        rules
     };
-    let mut policy = Policy { summary: text(v, "summary"), ..Default::default() };
-    policy.rules = list(v, "approved_rules").iter().filter_map(|r| rule(r, false)).collect();
+    let mut policy = Policy { summary: text(v, "summary"), rules: rules(list(v, "approved_rules"), false), ..Default::default() };
     if let Some(pending) = v.get("pending").filter(|p| !p.is_null()) {
         policy.attention = format!("{}. {}", text(pending, "headline"), text(pending, "reason"));
-        policy.rules.extend(list(pending, "add").iter().filter_map(|r| rule(r, true)));
+        let add = rules(list(pending, "add"), true);
+        policy.rules.extend_from_slice(&add);
         policy.pending = Some(Pending {
             headline: text(pending, "headline"),
             reason: text(pending, "reason"),
             refused: pending.get("refused").and_then(Value::as_bool).unwrap_or(false),
             mode: text(v, "mode"),
             requested_mode: text(pending, "requested_mode"),
-            add: list(pending, "add").iter().filter_map(|r| rule(r, true)).collect(),
-            remove: list(pending, "remove").iter().filter_map(|r| rule(r, false)).collect(),
+            add,
+            remove: rules(list(pending, "remove"), false),
         });
     }
     let services = text(v, "services_need_rules");
@@ -4771,6 +4779,11 @@ fn restore_status(live: &Live, paths: &[String]) {
     }
 }
 
+// Without --revs-only Git echoes the terminating -- as the last line, hiding the branch.
+fn history_refs(path: &str) -> Option<String> {
+    crate::git::read(path, &["rev-parse", "--revs-only", "HEAD", "--tags", "--remotes", "--symbolic-full-name", "HEAD", "--"])
+}
+
 /// Drops what a project's git reader read: its commits, log, releases and worktree state.
 fn forget_history(p: &mut ProjectPart) {
     (p.commits, p.unlanded, p.log) = (Vec::new(), Vec::new(), Vec::new());
@@ -4833,8 +4846,7 @@ impl HistoryReader {
     fn pass(&mut self, live: &Live, path: &str, active: &AtomicBool) {
         // HEAD on the first line, then every tag and remote branch, and last the branch HEAD
         // is on: what the release states and the places depend on, in the one call that reads HEAD.
-        let args = ["rev-parse", "HEAD", "--tags", "--remotes", "--symbolic-full-name", "HEAD", "--"];
-        let refs = crate::git::read(path, &args);
+        let refs = history_refs(path);
         let head = refs.as_deref().and_then(|r| r.lines().next()).map(|h| h.trim().to_string());
         let branch = refs.as_deref().and_then(|r| r.lines().last()).map(|b| b.trim().to_string());
         // Still read periodically for the moving date cutoff and deepened shallow clones.
@@ -4913,7 +4925,7 @@ impl HistoryReader {
         let main = self.landings.main.as_ref().map(|m| format!("refs/heads/{m}"));
         // Without a reflog, main's tip costs a call of its own.
         let tip = self.landings.tip().map(String::from).or_else(|| {
-            let out = crate::git::read(path, &["rev-parse", main.as_deref()?, "--"])?;
+            let out = crate::git::read(path, &["rev-parse", "--revs-only", main.as_deref()?, "--"])?;
             Some(out.trim().to_string())
         });
         let (key, view) = self.forked.read(path, main.as_deref().zip(tip.as_deref()), &forks, &self.placed, &self.landings.pids);
@@ -5654,6 +5666,25 @@ pub fn round_diff(dir: &str, since: &str, fork: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn policy_keeps_all_ports_of_each_approved_and_proposed_rule() {
+        let p = policy_from(&serde_json::json!({
+            "approved_rules": [{"to": {"domain": "example.org"}, "ports": [443, 8443]}, {"to": {"ip": "::1"}}],
+            "pending": {
+                "add": [{"to": {"service": "db"}, "ports": [5432, 5433]}],
+                "remove": [{"to": {"domain": "example.org"}, "ports": [443, 8443]}]
+            }
+        }));
+        assert_eq!(p.rules.len(), 3);
+        assert!(p.rules[0].matches("example.org", 8443));
+        assert!(!p.rules[0].matches("example.org", 8080));
+        assert!(p.rules[1].matches("::1", 0));
+        assert!(p.rules[2].pending && p.rules[2].matches("db", 5433));
+        let pending = p.pending.unwrap();
+        assert_eq!(pending.add[0].ports, [5432, 5433]);
+        assert_eq!(pending.remove[0].ports, [443, 8443]);
+    }
+
+    #[test]
     fn network_activity_distinguishes_ports_and_uses_real_byte_deltas() {
         let sample = |sent| Record {
             conns: [(443, true, sent), (8080, true, 42), (443, false, 15)]
@@ -5672,12 +5703,12 @@ mod tests {
         let mut first = sample(500);
         measure(&mut first, None);
         let mut next = sample(700);
-        measure(&mut next, Some(&first));
+        measure(&mut next, Some(first));
         let rates = |r: &Record| r.conns.iter().map(|c| r.host_hist[&c.endpoint()].pts.back().unwrap().1).collect::<Vec<_>>();
         assert!(rates(&next)[0] > 0.);
         assert_eq!(&rates(&next)[1..], &[0., 0.]);
         let mut quiet = sample(700);
-        measure(&mut quiet, Some(&next));
+        measure(&mut quiet, Some(next));
         assert_eq!(rates(&quiet), vec![0.; 3]);
     }
 
@@ -5786,12 +5817,12 @@ mod tests {
         let gone = "/nonexistent/synced-from-another-mac".to_string();
         assert!(nothing_to_show(&[], &[], &[]));
         // The settings folder came from another Mac: the folders it names are not on this one.
-        assert!(nothing_to_show(&[], &[gone.clone()], &[]));
+        assert!(nothing_to_show(&[], std::slice::from_ref(&gone), &[]));
         assert!(nothing_to_show(&[gone], &[], &[]));
-        assert!(!nothing_to_show(&[here.clone()], &[], &[]));
-        assert!(!nothing_to_show(&[], &[here.clone()], &[]));
+        assert!(!nothing_to_show(std::slice::from_ref(&here), &[], &[]));
+        assert!(!nothing_to_show(&[], std::slice::from_ref(&here), &[]));
         // Every project was taken off the list.
-        assert!(nothing_to_show(&[here.clone()], &[], &[here]));
+        assert!(nothing_to_show(std::slice::from_ref(&here), &[], std::slice::from_ref(&here)));
     }
     use serde_json::json;
 
@@ -6288,6 +6319,9 @@ mod tests {
         let trailers = "Coop-Task: t1\nSigned-off-by: Pat Doe <pat@example.invalid>\nCo-Authored-By: Codex <codex@example.invalid>";
         git(&["commit", "-q", "-m", "Roll worker A (#1865)", "-m", "Why it rolls.\n\nSecond paragraph.", "-m", trailers]);
         let path = dir.to_string_lossy().into_owned();
+        let refs = history_refs(&path).unwrap();
+        assert_eq!(refs.lines().next().unwrap(), git(&["rev-parse", "HEAD"]));
+        assert_eq!(refs.lines().last(), Some("refs/heads/main"));
         let (body, diff) = commit_show(&path, "HEAD");
         assert_eq!(body, "Why it rolls.\n\nSecond paragraph.\n\nSigned-off-by: Pat Doe <pat@example.invalid>");
         assert!(diff.trim_start().starts_with("diff --git a/a.txt"), "{diff:?}");
@@ -6510,9 +6544,8 @@ mod tests {
             v.sort();
             v
         };
-        let read = |tags: &[Tag]| -> Vec<(String, Option<(u32, Vec<String>)>)> {
-            tags.iter().map(|t| (t.name.clone(), t.counts.as_ref().map(|(n, set)| (*n, sorted(set))))).collect()
-        };
+        let read =
+            |tags: &[Tag]| tags.iter().map(|t| (t.name.clone(), t.counts.as_ref().map(|(n, set)| (*n, sorted(set))))).collect::<Vec<_>>();
         let mut releases = Releases::default();
         let head = git(&["rev-parse", "HEAD"]);
         let (tags, unreleased) = releases.read(&path, Some(&head)).unwrap();
@@ -7140,6 +7173,13 @@ mod tests {
         // The opened record lists a page, then as many as its reader scrolled to.
         *PIN.lock().unwrap() = Some("opened-record".into());
         publish(&mut parts, &mut w);
+        // Both sources reach the same 50 hosts. Share the destinations, never their traffic.
+        assert_eq!((w.net.dests.len(), w.net.links.len()), (50, 100));
+        for (src, conns) in [(0, 100), (1, 20)] {
+            let links: Vec<_> = w.net.links.iter().filter(|link| link.src == src).collect();
+            assert_eq!(links.len(), 50);
+            assert!(links.iter().enumerate().all(|(dst, link)| link.dst == dst && link.conns == conns));
+        }
         let opened = |w: &World| w.net.log.iter().filter(|e| e.record == "opened-record").count();
         assert_eq!((w.net.sources[1].events, opened(&w)), (1000, RECORD_PAGE));
         RECORD_ROWS.store(3 * RECORD_PAGE, Ordering::Relaxed);

@@ -11,6 +11,8 @@ use crate::model::*;
 use crate::theme;
 use crate::ui::{Console, RAIL, Scrolled, Shell, agent_icon, icon};
 
+type Matches = (Vec<usize>, usize);
+
 /// The menu's name in `Shell::run_menu`.
 pub const MENU: &str = "switch";
 
@@ -42,7 +44,7 @@ pub struct Entry {
 pub struct Index {
     key: Key,
     pub entries: Vec<Entry>,
-    found: std::cell::RefCell<Option<(String, Rc<(Vec<usize>, usize)>)>>,
+    found: std::cell::RefCell<Option<(String, Rc<Matches>)>>,
 }
 
 /// What the entries are made from: each project's task lists (shared until one changes), a hash of
@@ -139,7 +141,7 @@ fn rank(e: &Entry, typed: &str, first: &str) -> u8 {
 
 /// The entries that hold every word typed, best first and at most `SHOWN` of them, and how many
 /// hold them in all. Only the rows drawn are sorted.
-pub fn find(entries: &[Entry], typed: &str) -> (Vec<usize>, usize) {
+pub fn find(entries: &[Entry], typed: &str) -> Matches {
     let typed = typed.trim().to_lowercase();
     let words: Vec<&str> = typed.split_whitespace().collect();
     let first = words.first().copied().unwrap_or("");
@@ -171,7 +173,7 @@ fn index_for(shell: &Shell, w: &World) -> Rc<Index> {
 }
 
 /// The rows found for the text typed, worked out once per text.
-fn found(index: &Index, typed: &str) -> Rc<(Vec<usize>, usize)> {
+fn found(index: &Index, typed: &str) -> Rc<Matches> {
     let mut kept = index.found.borrow_mut();
     if let Some((_, rows)) = kept.as_ref().filter(|(t, _)| t == typed) {
         return rows.clone();
@@ -208,7 +210,7 @@ pub fn open(shell: &mut Shell, pick: Pick, cx: &mut Context<Shell>) {
 /// The switcher over the page: a filter field, the rows found, and a count of those not drawn.
 pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>) -> AnyElement {
     let index = index_for(shell, w);
-    let typed = shell.menu_filter.read(cx).text().to_string();
+    let typed = shell.menu_filter.read(cx).text();
     let rows = found(&index, &typed);
     let (shown, total) = (&rows.0, rows.1);
     // Each row has its own focus handle, so the row Up or Down moved to can be scrolled into view.

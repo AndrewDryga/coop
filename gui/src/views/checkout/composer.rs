@@ -150,7 +150,7 @@ fn model_picker(shell: &Shell, w: &World, chosen: &Choice, cx: &mut Context<Shel
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_filter_menu(MENU, window, cx))),
         )
         .when(open, |d| {
-            let query = shell.menu_filter.read(cx).text().trim().to_lowercase();
+            let query = shell.menu_filter.read(cx).content.trim().to_lowercase();
             let mut results = div().id("commit-model-list").min_h_0().overflow_y_scroll().flex().flex_col();
             let mut n = 0usize;
             let mut accounts = false;
@@ -219,7 +219,7 @@ impl Shell {
             || r.checked.is_empty()
             || r.loading
             || self.checkout_writing
-            || !r.message.read(cx).text().trim().is_empty()
+            || !r.message.read(cx).content.trim().is_empty()
         {
             return;
         }
@@ -255,7 +255,7 @@ impl Shell {
                     && !this.checkout_writing
                     && r.checked == chosen
                     && Arc::ptr_eq(&ticket, &r.snapshot)
-                    && field.read(cx).text().trim().is_empty()
+                    && field.read(cx).content.trim().is_empty()
                 {
                     match result {
                         Ok(text) => {
@@ -274,7 +274,7 @@ impl Shell {
 }
 
 pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mut Context<Shell>) -> Div {
-    let empty = r.message.read(cx).text().trim().is_empty();
+    let empty = r.message.read(cx).content.trim().is_empty();
     let chosen = choice(shell.commit_model(), &w.providers);
     let label = if !r.discarding.is_empty() {
         "Discarding…".into()

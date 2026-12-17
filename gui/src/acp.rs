@@ -551,20 +551,15 @@ const SAVED_DETAILS: usize = 1_000_000;
 
 /// A fenced block that cannot be closed by what is inside it.
 fn fenced(lang: &str, text: &str) -> String {
-    let mut fence = "```".to_string();
-    while text.contains(&fence) {
-        fence.push('`');
-    }
-    let cut: String = if text.len() > DETAIL_MAX {
-        format!(
-            "{}\n… ({} more characters)",
-            text.chars().take(DETAIL_MAX).collect::<String>(),
-            text.chars().count().saturating_sub(DETAIL_MAX)
-        )
-    } else {
-        text.to_string()
+    let (kept, rest) = match text.char_indices().nth(DETAIL_MAX) {
+        Some((at, _)) => text.split_at(at),
+        None => (text, ""),
     };
-    format!("{fence}{lang}\n{}\n{fence}", cut.trim_end())
+    // Size the fence in one pass, even for long runs of backticks.
+    let longest = kept.as_bytes().split(|&b| b != b'`').map(<[u8]>::len).max().unwrap_or(0);
+    let fence = "`".repeat((longest + 1).max(3));
+    let omitted = if rest.is_empty() { String::new() } else { format!("\n… ({} more characters)", rest.chars().count()) };
+    format!("{fence}{lang}\n{}{omitted}\n{fence}", kept.trim_end())
 }
 
 /// What a tool event says beyond its title, as markdown: the command or input under "Ran", and
@@ -1036,26 +1031,27 @@ impl Thread {
     /// What was said before the message being sent, for an agent that has not seen it.
     fn earlier(&self) -> String {
         let items = locked(&self.items);
-        let before = items.len().saturating_sub(1); // the last one is the message being sent
-        let mut lines: Vec<String> = items[..before]
-            .iter()
-            .filter_map(|i| match i {
-                Item::You(t) => Some(format!("Person: {t}")),
-                Item::Agent(t) => Some(format!("Agent: {t}")),
-                _ => None,
-            })
-            .collect();
-        // The newest 12000 characters are enough to carry on from.
-        let mut size = 0;
-        let keep = lines
-            .iter()
-            .rev()
-            .take_while(|l| {
-                size += l.len();
-                size <= 12_000
-            })
-            .count();
-        lines.drain(..lines.len() - keep);
+        // Skip the outgoing prompt and stop formatting once the handoff is full.
+        let mut remaining = 12_000usize;
+        let mut lines = Vec::new();
+        for item in items.iter().rev().skip(1) {
+            let (speaker, text) = match item {
+                Item::You(t) => ("Person: ", t),
+                Item::Agent(t) => ("Agent: ", t),
+                _ => continue,
+            };
+            let bytes = speaker.len() + text.len() + if lines.is_empty() { 0 } else { 2 };
+            if bytes > remaining {
+                if lines.is_empty() {
+                    let start = text.ceil_char_boundary(bytes - remaining + "…".len());
+                    lines.push(format!("{speaker}…{}", &text[start..]));
+                }
+                break;
+            }
+            remaining -= bytes;
+            lines.push(format!("{speaker}{text}"));
+        }
+        lines.reverse();
         lines.join("\n\n")
     }
 
@@ -2027,6 +2023,29 @@ mod tests {
         assert!(!t.checkpoint(Some(42)));
         assert_eq!(t.dispatched(), 0);
         assert!(!t.delivery_uncertain());
+    }
+
+    #[test]
+    fn handoff_keeps_a_utf8_safe_tail_of_an_oversized_answer() {
+        let items = vec![
+            Item::You("old".into()),
+            Item::Agent(format!("{}final answer", "🍎".repeat(4000))),
+            Item::Tool("ignored".into()),
+            Item::You("new prompt".into()),
+        ];
+        let context = Thread::shown(items, State::Preparing).earlier();
+        assert!(context.starts_with("Agent: …") && context.ends_with("final answer"));
+        assert!((11_997..=12_000).contains(&context.len()));
+    }
+
+    #[test]
+    fn tool_output_counts_characters_and_escapes_only_the_kept_prefix() {
+        let text = "🍎".repeat(DETAIL_MAX);
+        assert!(!fenced("", &text).contains("more characters"));
+        let ticks = "`".repeat(5);
+        let cut = fenced("sh", &format!("{text}{ticks}"));
+        assert!(cut.ends_with("(5 more characters)\n```"));
+        assert_eq!(fenced("", &ticks), format!("{ticks}`\n{ticks}\n{ticks}`"));
     }
 
     #[test]

@@ -318,7 +318,7 @@ fn account_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         .map(|(i, agent)| {
             let name = setup::agent_name(&agent);
             let (done, on) = (signed_in.contains(&agent), running.as_deref() == Some(agent.as_str()));
-            let frame = action(("setup-connect", i))
+            let frame = action_if(("setup-connect", i), !done && !waits)
                 .h(px(28.))
                 .px(px(10.))
                 .flex()
@@ -637,10 +637,23 @@ fn diff_panel(
     scroll: &gpui::UniformListScrollHandle,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
-    let drawn = rows.clone();
     panel()
         .h(px((rows.len() as f32 * 22.).clamp(66., 320.)))
         .overflow_hidden()
+        .child(diff_content(shell, id, rows, scroll, cx))
+        .into_any_element()
+}
+
+fn diff_content(
+    shell: &Shell,
+    id: &'static str,
+    rows: std::sync::Arc<Vec<DiffRow>>,
+    scroll: &gpui::UniformListScrollHandle,
+    cx: &Context<Shell>,
+) -> Div {
+    let drawn = rows.clone();
+    div()
+        .size_full()
         .relative()
         .child(
             uniform_list(id, rows.len(), cx.processor(move |_: &mut Shell, range: std::ops::Range<usize>, _, _| {
@@ -652,7 +665,6 @@ fn diff_panel(
             .size_full(),
         )
         .child(shell.scroll(id).uniform_bar(scroll))
-        .into_any_element()
 }
 
 /// Whether the box has the project's languages: the last check, and the press that runs it.
@@ -920,7 +932,6 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
             .child(div().flex().flex_wrap().gap(px(6.)).children(chips))
             .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(theme::muted()).child(hint))
     };
-    let files: Vec<setup::Change> = plan.files().cloned().collect();
     let open = s.open_file.clone();
     let list = div()
         .id("setup-files")
@@ -931,7 +942,7 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
         .border_r_1()
         .border_color(theme::rule())
         .py(px(6.))
-        .children(files.iter().enumerate().map(|(i, c)| {
+        .children(plan.files().enumerate().map(|(i, c)| {
             let on = open.as_deref() == Some(c.path.as_str());
             let path = c.path.clone();
             let (dir, name) = match c.path.rsplit_once('/') {
@@ -977,34 +988,13 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                 .on_click(cx.listener(move |this, _, _, cx| this.setup_show_file(&path, cx)))
         }));
     let rows = s.open_rows();
-    let shown = files.iter().find(|c| open.as_deref() == Some(c.path.as_str()));
+    let shown = plan.files().find(|c| open.as_deref() == Some(c.path.as_str()));
     let content: AnyElement = match shown {
         Some(c) if c.kind == "link" => {
             empty(&format!("A link to {}", c.target), "It keeps one copy of the instructions for every agent.").into_any_element()
         }
         Some(c) if c.after.is_none() => empty("This file is not text", &c.path).into_any_element(),
-        Some(_) if !rows.is_empty() => {
-            let drawn = rows.clone();
-            let scroll = s.scroll.clone();
-            div()
-                .size_full()
-                .relative()
-                .child(
-                    uniform_list(
-                        "setup-content",
-                        rows.len(),
-                        cx.processor(move |_: &mut Shell, range: std::ops::Range<usize>, _, _| {
-                            range.map(|i| line(&drawn[i])).collect::<Vec<_>>()
-                        }),
-                    )
-                    .with_width_from_item(widest(&rows))
-                    .with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained)
-                    .track_scroll(&scroll)
-                    .size_full(),
-                )
-                .child(shell.scroll("setup-content").uniform_bar(&s.scroll))
-                .into_any_element()
-        }
+        Some(_) if !rows.is_empty() => diff_content(shell, "setup-content", rows, &s.scroll, cx).into_any_element(),
         _ => empty("Choose a file", "").into_any_element(),
     };
     Some(

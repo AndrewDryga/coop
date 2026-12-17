@@ -54,7 +54,7 @@ fn label_text(text: gpui::StyledText, full: SharedString) -> gpui::InteractiveTe
     (at.file(), at.line(), at.column(), &*full).hash(&mut key);
     let layout = text.layout().clone();
     gpui::InteractiveText::new(ElementId::NamedInteger("label".into(), key.finish()), text)
-        .tooltip(move |_, window, cx| (layout.text() != &*full).then(|| tip(full.clone())(window, cx)))
+        .tooltip(move |_, window, cx| (layout.text() != *full).then(|| tip(full.clone())(window, cx)))
 }
 
 #[track_caller]
@@ -98,8 +98,31 @@ pub fn icon_button_if(id: impl Into<ElementId>, glyph: &str, label: impl Into<Sh
         .child(icon(glyph, 15., if enabled { theme::muted() } else { alpha(theme::muted(), 0.35) }))
 }
 
+/// Shared floating navigation for conversations and terminal output.
+pub fn scroll_steps(id: impl Into<ElementId>, fresh: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .p(px(2.))
+        .flex()
+        .items_center()
+        .gap(px(1.))
+        .rounded_full()
+        .bg(theme::raised())
+        .border_1()
+        .border_color(theme::white(0.14))
+        .opacity(if fresh { 0.85 } else { 0.4 })
+        .hover(|s| s.opacity(1.0))
+        .occlude()
+}
+
+pub fn tab_bar() -> Div {
+    div().flex_none().flex().flex_wrap().items_center().gap_x(px(4.)).border_b_1().border_color(theme::rule())
+}
+
 pub fn tab_button(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
     action(id)
+        .flex_none()
+        .whitespace_nowrap()
         .h(px(34.))
         .px(px(10.))
         .flex()
@@ -127,7 +150,7 @@ pub fn search_field(clear: &'static str, field: &gpui::Entity<crate::input::Text
         .border_color(crate::input::frame(field, theme::white(0.08)))
         .child(icon("search", 13., theme::muted()))
         .child(div().flex_1().min_w_0().child(field.clone()))
-        .when(!field.read(cx).text().is_empty(), |d| {
+        .when(!field.read(cx).content.is_empty(), |d| {
             d.child(
                 remover(clear)
                     .size(px(16.))

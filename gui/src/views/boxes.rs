@@ -221,9 +221,9 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
         .border_b_1()
         .border_color(theme::rule())
         .when(server, |d| d.tooltip(tip(b.container.clone())))
+        .when(nested, |d| d.bg(theme::white(0.015)))
         .when(on, |d| d.bg(theme::white(0.05)))
         .when(!on, |d| d.hover(|s| s.bg(theme::white(0.025))))
-        .when(nested, |d| d.bg(theme::white(0.015)))
         .on_click(cx.listener(move |this, _, _, cx| {
             if total {
                 if !this.box_open.remove(&container) {
@@ -1016,12 +1016,14 @@ mod tests {
 
     #[test]
     fn project_headers_keep_starts_visible_without_duplicating_sessions() {
-        let mut w = World::default();
-        w.projects = vec![
-            Project { name: "api".into(), compose: true, ..Default::default() },
-            Project { name: "web".into(), auto_services: true, ..Default::default() },
-            Project { name: "worker".into(), ..Default::default() },
-        ];
+        let w = World {
+            projects: vec![
+                Project { name: "api".into(), compose: true, ..Default::default() },
+                Project { name: "web".into(), auto_services: true, ..Default::default() },
+                Project { name: "worker".into(), ..Default::default() },
+            ],
+            ..Default::default()
+        };
         let session = BoxStat { group: "api".into(), role: "session".into(), ..Default::default() };
         let helper = BoxStat { group: "This Mac".into(), internal: true, ..Default::default() };
         assert_eq!(project_groups(&w, &Scope::default(), &[&session, &helper]), ["api", "web"]);
@@ -1032,17 +1034,19 @@ mod tests {
 
     #[test]
     fn consumer_sees_only_its_producers_dev_server_and_helpers() {
-        let mut w = World::default();
-        w.projects = vec![
-            Project {
-                name: "web".into(),
-                dev_server: true,
-                auto_services: true,
-                auto_service_projects: vec!["/api".into()],
-                ..Default::default()
-            },
-            Project { name: "api".into(), path: "/api".into(), ..Default::default() },
-        ];
+        let mut w = World {
+            projects: vec![
+                Project {
+                    name: "web".into(),
+                    dev_server: true,
+                    auto_services: true,
+                    auto_service_projects: vec!["/api".into()],
+                    ..Default::default()
+                },
+                Project { name: "api".into(), path: "/api".into(), ..Default::default() },
+            ],
+            ..Default::default()
+        };
         let server = BoxStat {
             group: "api".into(),
             label: "Dev server".into(),

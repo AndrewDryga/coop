@@ -665,7 +665,7 @@ fn heading(shell: &Shell, p: usize, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn line(shell: &mut Shell, row: usize, positions: &review::FilePositions, cx: &mut Context<Shell>) -> AnyElement {
+fn line(shell: &mut Shell, row: usize, first: usize, positions: &review::FilePositions, cx: &mut Context<Shell>) -> AnyElement {
     let Some(r) = &shell.checkout else { return div().into_any_element() };
     let Some((i, local)) = r.feed.locate(row) else { return div().into_any_element() };
     if local == 0 {
@@ -676,8 +676,11 @@ fn line(shell: &mut Shell, row: usize, positions: &review::FilePositions, cx: &m
         return div().h(px(FILE_GAP)).into_any_element();
     }
     let Some(preview) = slot.preview.as_ref() else {
+        // An evicted file keeps its old height. Show one hint even when
+        // scrolling back into the middle of thousands of placeholder rows.
+        let hint = local == 1 || row == first.saturating_add(1) && local > 2;
         shell.load_preview(i, cx);
-        return div().h(px(ROW)).px(px(14.)).text_color(theme::muted()).child("Reading changes…").into_any_element();
+        return div().h(px(ROW)).px(px(14.)).text_color(theme::muted()).when(hint, |d| d.child("Reading changes…")).into_any_element();
     };
     let n = local - 1;
     if n >= preview.diff.rows.len() {
@@ -706,9 +709,12 @@ pub(super) fn pane(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
     let drag = r.feed.jump.clone();
     let positions = review::FilePositions::default();
     let pinned = review::pinned_files(positions.clone(), state.clone(), r.feed.headers.clone(), heading, cx);
-    pane.child(list(state.clone(), cx.processor(move |this: &mut Shell, row: usize, _, cx| line(this, row, &positions, cx))).size_full())
-        .child(pinned)
-        .child(shell.scroll("checkout-diff").list_bar(&state, move || drag.set(None)))
+    let first = state.logical_scroll_top().item_ix;
+    pane.child(
+        list(state.clone(), cx.processor(move |this: &mut Shell, row: usize, _, cx| line(this, row, first, &positions, cx))).size_full(),
+    )
+    .child(pinned)
+    .child(shell.scroll("checkout-diff").list_bar(&state, move || drag.set(None)))
 }
 
 #[cfg(test)]

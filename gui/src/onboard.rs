@@ -754,7 +754,7 @@ impl Shell {
                     this.opening = None;
                     match route_opened(&dir, plan, live::has_tasks(&dir)) {
                         Opened::Ready(root) => this.add_ready_project(&root, cx),
-                        Opened::Setup(plan) => this.open_setup(plan, choices, cx),
+                        Opened::Setup(plan) => this.open_setup(*plan, choices, cx),
                         Opened::Refused(why) => this.warn(format!("{}: {why}", folder_name(&dir)), cx),
                     }
                     cx.notify();
@@ -879,9 +879,11 @@ impl Shell {
                 plan.instructions = Some(setup::Instructions {
                     available: stage != "instructions-refused",
                     selected: stage == "instructions-added",
-                    reason: (stage == "instructions-refused")
-                        .then(|| "AGENTS.md is a link, and Coop edits only a regular file.".to_string())
-                        .unwrap_or_default(),
+                    reason: if stage == "instructions-refused" {
+                        "AGENTS.md is a link, and Coop edits only a regular file.".into()
+                    } else {
+                        String::new()
+                    },
                     text: section.into(),
                     update: stage == "instructions-update",
                 });
@@ -1021,7 +1023,7 @@ impl Shell {
                         let world = this.live.world.lock().unwrap_or_else(|e| e.into_inner());
                         Setup::accounts(&world)
                     };
-                    let Some(s) = this.setup.as_mut().filter(|s| s.opened == opened) else { return None };
+                    let s = this.setup.as_mut().filter(|s| s.opened == opened)?;
                     // A poll begun before apply may describe the shared image instead of the new project box.
                     if asked != s.asked || s.applying {
                         return Some(!s.applying);
@@ -1834,8 +1836,9 @@ impl Shell {
 
     /// Opens the output of the project's sandbox build, the last one when none runs.
     pub fn setup_show_prepare_output(&mut self, cx: &mut Context<Self>) {
-        let running = self.setup.as_ref().and_then(|s| s.prepare.clone());
-        if let Some(console) = running.or_else(|| self.consoles.iter().rev().find(|c| c.label == "Prepare the sandbox").cloned()) {
+        let Some(s) = &self.setup else { return };
+        let last = || self.consoles.iter().rev().find(|c| c.label == "Prepare the sandbox" && c.dir == s.dir);
+        if let Some(console) = s.prepare.as_ref().or_else(last).cloned() {
             self.show_console(console, cx);
         }
     }
@@ -1848,7 +1851,7 @@ impl Shell {
         let finished: Vec<Arc<Console>> = self
             .consoles
             .iter()
-            .filter(|c| matches!(c.label.as_str(), "Build the sandbox" | "Prepare the sandbox"))
+            .filter(|c| c.label == "Build the sandbox" || (c.label == "Prepare the sandbox" && c.dir == s.dir))
             .filter(|c| c.text.lock().unwrap_or_else(|e| e.into_inner()).exit == Some(0))
             .cloned()
             .collect();
@@ -1891,25 +1894,6 @@ impl Shell {
     /// Returns from the simulated project to this Mac's real state.
     pub fn leave_demo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.switch_world(Mode::Live, window, cx);
-    }
-
-    fn switch_world(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
-        if self.mode == mode {
-            return;
-        }
-        // What this window started stays with it: its consoles are closed as on quitting.
-        self.close_consoles(cx);
-        let (live, demo) = (self.live.clone(), self.demo.clone());
-        if mode == Mode::Demo {
-            crate::demo::spawn_once(demo.clone());
-        }
-        // A fresh window state for the other world, so no selection, draft or open panel of
-        // one is ever applied to the other.
-        window.replace_root(cx, |_, cx| {
-            let mut shell = Shell::new(live, demo, mode, Page::Overview, cx);
-            shell.visiting_demo = mode == Mode::Demo;
-            shell
-        });
     }
 
     /// Links `coop` on the PATH to the coop this app carries, for use in a terminal.
@@ -1979,7 +1963,7 @@ pub fn folder_name(path: &str) -> String {
 #[derive(Debug, PartialEq)]
 enum Opened {
     Ready(String),
-    Setup(Plan),
+    Setup(Box<Plan>),
     Refused(String),
 }
 
@@ -1991,7 +1975,7 @@ fn route_opened(dir: &str, plan: Result<Plan, String>, has_tasks: bool) -> Opene
     let in_forks = std::path::Path::new(dir).parent().and_then(|d| d.file_name()).is_some_and(|n| n.to_string_lossy().ends_with("-forks"));
     match plan {
         Ok(plan) if plan.done() && plan.fork.is_none() => Opened::Ready(plan.root),
-        Ok(plan) => Opened::Setup(plan),
+        Ok(plan) => Opened::Setup(Box::new(plan)),
         // Coop could not work out what setup would change, which it does for a large project.
         // One it set up before needs no setup, so it is added.
         Err(_) if has_tasks && !in_forks => Opened::Ready(dir.to_string()),
@@ -2008,7 +1992,7 @@ mod tests {
         let done = Plan { ready: true, initialized: true, root: "/p/atlas".into(), ..Plan::default() };
         assert_eq!(route_opened("/p/atlas", Ok(done.clone()), true), Opened::Ready("/p/atlas".into()));
         let fork = Plan { fork: Some(("api".into(), "/p/atlas".into())), root: "/p/atlas-forks/api".into(), ..done };
-        assert_eq!(route_opened("/p/atlas-forks/api", Ok(fork.clone()), true), Opened::Setup(fork));
+        assert_eq!(route_opened("/p/atlas-forks/api", Ok(fork.clone()), true), Opened::Setup(Box::new(fork)));
         assert_eq!(route_opened("/p/atlas", Err("large".into()), true), Opened::Ready("/p/atlas".into()));
         assert_eq!(route_opened("/p/atlas-forks/api", Err("large".into()), true), Opened::Refused("large".into()));
     }

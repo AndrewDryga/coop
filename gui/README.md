@@ -901,7 +901,7 @@ and checks coop then has nothing left to write. Give it a scratch folder and thr
 `XDG_CONFIG_HOME` and `XDG_STATE_HOME`.
 
 `--land fork:<project>/<name>`, `--land branch:<project>` or `--land commit:<project>`, with
-`--tab summary`, `files`, `checks` or `activity`, opens the Review page there, for `--shot`.
+`--tab summary`, `commits`, `checks`, `files`, `activity` or `output`, opens the Review page there, for `--shot`.
 `--land commit:<project>/<text>` opens the project's newest commit whose subject holds the text.
 `--comment <row>:<text>` puts a comment on a row of the open diff, and `--compose <row>` opens
 the comment field on one.
@@ -925,6 +925,9 @@ the Release menu.
 
 | File | Holds |
 | --- | --- |
+| `src/main.rs` | Launch options, menus and window setup |
+| `src/selftest.rs` | Native interaction checks against simulated data |
+| `src/probes.rs` | Live checks that can change a disposable project |
 | `src/model.rs` | The data every page shows, and formatting |
 | `src/live.rs` | The real machine: the commands above, parsed |
 | `src/demo.rs` | The simulated machine |

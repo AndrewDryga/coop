@@ -525,8 +525,10 @@ fn project(config: &[u8], scratch: &Path) -> std::io::Result<(Vec<u8>, Vec<Strin
     Ok((projected.into_bytes(), dropped))
 }
 
+type RawConfigs = (Vec<u8>, Option<Vec<u8>>);
+
 /// The repository's `config` and its worktree's `config.worktree`, read as plain files.
-fn raw_configs(repo: &Repo) -> std::io::Result<(Vec<u8>, Option<Vec<u8>>)> {
+fn raw_configs(repo: &Repo) -> std::io::Result<RawConfigs> {
     let read = |path: PathBuf| match read_small(&path, CONFIG_LIMIT, false) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         read => read.map(Some),
@@ -536,7 +538,7 @@ fn raw_configs(repo: &Repo) -> std::io::Result<(Vec<u8>, Option<Vec<u8>>)> {
 
 /// Writes the view's `config` and `config.worktree` from the repository's; returns the transport
 /// keys they dropped.
-fn write_configs(view: &Path, raw: &(Vec<u8>, Option<Vec<u8>>), app: &Path) -> std::io::Result<Vec<String>> {
+fn write_configs(view: &Path, raw: &RawConfigs, app: &Path) -> std::io::Result<Vec<String>> {
     let (config, mut dropped) = project(&raw.0, app)?;
     write_whole(&view.join("config"), &config)?;
     match &raw.1 {
@@ -645,7 +647,7 @@ fn command_in(view: &Path, repo: &Repo, dir: &Path) -> Command {
 /// reading a few small files; the config is parsed again only when its bytes change.
 struct View {
     dir: PathBuf,
-    config: Option<(Vec<u8>, Option<Vec<u8>>)>,
+    config: Option<RawConfigs>,
     head: Option<Vec<u8>>,
 }
 
@@ -660,7 +662,7 @@ fn reader_view(repo: &Repo) -> std::io::Result<PathBuf> {
         views.entry(repo.git_dir.clone()).or_insert_with(|| Arc::new(Mutex::new(View { dir, config: None, head: None }))).clone()
     };
     let mut view = view.lock().unwrap_or_else(|e| e.into_inner());
-    let refresh = || -> std::io::Result<((Vec<u8>, Option<Vec<u8>>), Vec<u8>)> {
+    let refresh = || -> std::io::Result<(RawConfigs, Vec<u8>)> {
         layout(&view.dir, repo, true)?;
         let config = raw_configs(repo)?;
         if view.config.as_ref() != Some(&config) || !view.dir.join("config").is_file() {

@@ -148,11 +148,11 @@ fn pressure() -> Option<bool> {
 }
 
 pub fn check_memory(previous: &mut Option<bool>) {
-    if let Some(high) = pressure() {
-        if *previous != Some(high) {
-            note("", "Memory pressure", 0., if high { "High · pausing spare agents" } else { "Normal" });
-            *previous = Some(high);
-        }
+    if let Some(high) = pressure()
+        && *previous != Some(high)
+    {
+        note("", "Memory pressure", 0., if high { "High · pausing spare agents" } else { "Normal" });
+        *previous = Some(high);
     }
 }
 

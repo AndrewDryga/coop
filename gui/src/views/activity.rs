@@ -701,16 +701,8 @@ fn rule_action(shell: &Shell, rows: &Results, w: &World, cx: &mut Context<Shell>
                 let menu = super::tasks::menu_card("menu-blocked-rule", 320., cx);
                 let items = targets.into_iter().enumerate().map(|(i, target)| {
                     let host = name.clone();
-                    action(("rule-checkout", i))
-                        .h(px(34.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .px(px(10.))
-                        .rounded(px(6.))
-                        .hover(|s| s.bg(theme::white(0.07)))
+                    menu_row(("rule-checkout", i), None, target.checkout(), None, false)
                         .tooltip(tip(target.path.clone()))
-                        .child(div().flex_1().min_w_0().text_size(px(13.)).text_color(theme::text()).clipped(target.checkout()))
                         .on_click(cx.listener(move |this, _, _, cx| this.open_blocked_target(&host, &target, cx)))
                 });
                 d.child(gpui::deferred(menu.top(relative(1.)).right_0().mt(px(6.)).children(items)))
@@ -739,7 +731,8 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             .bg(alpha(theme::cyan(), 0.09))
             .text_color(theme::cyan())
             .hover(|s| s.bg(alpha(theme::cyan(), 0.16)))
-            .child(div().clipped_as(text, full))
+            .max_w(px(260.))
+            .child(div().min_w_0().clipped_as(text, full))
             .child(icon("x", 12., theme::cyan()))
     };
     // Opened from one run: that run is a filter like the others, and removing it shows all history.
@@ -754,7 +747,8 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         )
     });
     let toolbar = div()
-        .h(px(32.))
+        .min_h(px(32.))
+        .flex_wrap()
         .flex_none()
         .flex()
         .items_center()
@@ -809,13 +803,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 cx.notify();
             }))
     };
-    let summary = div()
-        .flex()
-        .items_center()
-        .flex_none()
-        .gap(px(6.))
-        .border_b_1()
-        .border_color(theme::rule())
+    let summary = tab_bar()
         .child(tab("activity-hosts", "By host", hosts, true, cx))
         .child(tab("activity-attempts", "Every attempt", count, false, cx))
         .child(div().flex_1())

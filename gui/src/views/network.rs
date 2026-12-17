@@ -34,16 +34,22 @@ struct Reached {
 /// The policy's hosts for the scope: the rules of each project shown, and the
 /// provider access of each agent shown. With no box to name an agent, every
 /// agent's provider access is listed, because any of them may run next.
-fn allowed(w: &World, scope: &Scope, sources: &[usize]) -> Vec<(Rule, &'static str)> {
+fn allowed<'a>(w: &'a World, scope: &Scope, sources: &[usize]) -> Vec<(&'a Rule, u16, &'static str)> {
     let shown: Vec<&NetSource> = sources.iter().filter_map(|i| w.net.sources.get(*i)).collect();
-    let mut rules: Vec<(Rule, &'static str)> = Vec::new();
+    let mut rules = Vec::new();
     // Drawn at every frame, with hundreds of rules across the projects of the whole Mac.
     let mut listed: HashSet<(&str, u16)> = HashSet::new();
     let agents: Vec<&str> = shown.iter().map(|s| s.agent.as_str()).filter(|a| !a.is_empty()).collect();
+    let mut add = |r: &'a Rule, group| {
+        for &port in r.endpoint_ports() {
+            if listed.insert((r.host.as_str(), port)) {
+                rules.push((r, port, group));
+            }
+        }
+    };
     for r in &w.provider_rules {
         if agents.is_empty() || agents.contains(&r.agent.as_str()) {
-            listed.insert((r.host.as_str(), r.port));
-            rules.push((r.clone(), "Model provider"));
+            add(r, "Model provider");
         }
     }
     // The selected project first, so its own rules decide a host's state. Approval is per checkout,
@@ -57,9 +63,7 @@ fn allowed(w: &World, scope: &Scope, sources: &[usize]) -> Vec<(Rule, &'static s
         };
         if let Some(policy) = p.policy.as_ref().filter(|_| wanted) {
             for r in policy.rules.iter().filter(|r| !r.pending || selected(&p)) {
-                if listed.insert((r.host.as_str(), r.port)) {
-                    rules.push((r.clone(), "Project rules"));
-                }
+                add(r, "Project rules");
             }
         }
     }
@@ -99,15 +103,21 @@ fn reached(w: &World, scope: &Scope, sources: &[usize]) -> Vec<Reached> {
         r.from.push((pos, link));
     }
     // What the policy allows and nothing here has used yet.
-    let mut used: HashSet<String> = out.iter().filter(|r| r.dest.verdict != Verdict::Blocked).map(|r| r.dest.host.clone()).collect();
-    for (rule, group) in allowed(w, scope, sources) {
-        if !used.insert(rule.host.clone()) {
+    let used: HashSet<_> = w
+        .net
+        .dests
+        .iter()
+        .zip(slot)
+        .filter_map(|(d, shown)| (shown.is_some() && d.verdict != Verdict::Blocked).then_some((d.host.as_str(), d.port)))
+        .collect();
+    for (rule, port, group) in allowed(w, scope, sources) {
+        if used.contains(&(rule.host.as_str(), port)) {
             continue;
         }
         out.push(Reached {
             dest: Dest {
                 host: rule.host.clone(),
-                port: rule.port,
+                port,
                 proto: rule.proto.clone(),
                 verdict: Verdict::Allowed,
                 group,
@@ -142,8 +152,12 @@ fn drawn(hosts: &[Reached]) -> (Vec<&Reached>, Vec<&Reached>) {
     (drawn.into_iter().map(|(r, _)| r).collect(), hidden.into_iter().map(|(r, _)| r).collect())
 }
 
-fn host(d: &Dest) -> String {
-    if d.port == 443 || d.port == 0 { d.host.clone() } else { format!("{}:{}", d.host, d.port) }
+fn endpoint(host: &str, port: u16) -> String {
+    match port {
+        443 | 0 => host.to_string(),
+        _ if host.contains(':') && !host.starts_with('[') => format!("[{host}]:{port}"),
+        _ => format!("{host}:{port}"),
+    }
 }
 
 /// What the diagram says beside a host, in words, for the menu of the hosts it has no room for.
@@ -333,9 +347,10 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                 } else {
                     div().size(px(6.)).flex_none().rounded(px(3.)).bg(color)
                 })
-                .when_some(w.provider_rules.iter().find(|p| p.host == d.host).filter(|_| d.verdict == Verdict::Allowed), |n, rule| {
-                    n.child(agent_icon(&rule.agent, RunKind::Run, 12., theme::muted()))
-                })
+                .when_some(
+                    w.provider_rules.iter().find(|p| p.matches(&d.host, d.port)).filter(|_| d.verdict == Verdict::Allowed),
+                    |n, rule| n.child(agent_icon(&rule.agent, RunKind::Run, 12., theme::muted())),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -344,7 +359,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                         .text_size(px(12.))
                         .text_color(if r.unused { theme::body() } else { theme::text() })
                         .id(("network-host", i))
-                        .clipped(host(d)),
+                        .clipped(endpoint(&d.host, d.port)),
                 )
                 .child(right),
         );
@@ -389,7 +404,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                 .items_center()
                 .gap(px(8.))
                 .child(if r.unused { dot.border_1().border_color(color) } else { dot.bg(color) })
-                .child(name.clipped(host(&r.dest)))
+                .child(name.clipped(endpoint(&r.dest.host, r.dest.port)))
                 .child(said.child(note(r)))
         });
         dest_nodes.push(
@@ -612,7 +627,15 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
                     .items_center()
                     .gap(px(10.))
                     .child(div().w(px(54.)).flex_none().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(word))
-                    .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(12.)).text_color(theme::text()).clipped(e.host.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_family(MONO)
+                            .text_size(px(12.))
+                            .text_color(theme::text())
+                            .clipped(endpoint(&e.host, e.port)),
+                    )
                     .when_some(e.bytes, |d, b| {
                         // The size, in front of a faint graph of the traffic that led up to it.
                         d.child(
@@ -1183,7 +1206,7 @@ pub fn has_side_panel(shell: &Shell, w: &World) -> bool {
     if shell.activity.open {
         return false;
     }
-    (approval_open(shell, w) && shell.approval.as_ref().is_some_and(|name| w.project(name).is_some()))
+    approval_open(shell, w)
         || shell.blocked.as_ref().is_some_and(|(project, _)| shell.scope.project.as_ref() == Some(project))
         || shell.record.is_some()
 }
@@ -1204,11 +1227,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         // coop approve has not printed yet. Draw what coop net already reported in the layout
         // coop approve uses, so the panel does not change shape when the full review arrives.
         use crate::approve::{Part, Row};
-        let row = |mark: char, r: &Rule| Row {
-            mark,
-            depth: 0,
-            text: if r.port == 0 { format!("{} · {}", r.host, r.proto) } else { format!("{}:{} · {}", r.host, r.port, r.proto) },
-        };
+        let row = |mark: char, r: &Rule| Row { mark, depth: 0, text: crate::approve::destination_line(&r.host, &r.ports, &r.proto) };
         let mode = if pending.requested_mode.is_empty() { pending.mode.as_str() } else { pending.requested_mode.as_str() };
         if mode == "filtered" {
             review.parts.push(Part {
@@ -1217,7 +1236,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                 rows: vec![Row { mark: ' ', depth: 0, text: "Filtered: only approved network traffic is allowed.".into() }],
             });
         }
-        let gone = |r: &Rule| pending.remove.iter().any(|x| x.host == r.host && x.port == r.port);
+        let gone = |r: &Rule| pending.remove.iter().any(|x| x.same_destination(r));
         let mut rows: Vec<Row> = policy.rules.iter().filter(|r| !r.pending && !gone(r)).map(|r| row(' ', r)).collect();
         rows.extend(pending.add.iter().map(|r| row('+', r)));
         rows.extend(pending.remove.iter().map(|r| row('-', r)));
@@ -1837,7 +1856,15 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
             .gap(px(10.))
             .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
             .child(div().size(px(6.)).flex_none().rounded(px(3.)).bg(if blocked { theme::danger() } else { theme::success() }))
-            .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(12.)).text_color(theme::text()).clipped(r.dest.host.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .font_family(MONO)
+                    .text_size(px(12.))
+                    .text_color(theme::text())
+                    .clipped(endpoint(&r.dest.host, r.dest.port)),
+            )
             .child(if blocked {
                 num(format!("{}× blocked", r.conns)).text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(theme::danger())
             } else {
@@ -1861,7 +1888,9 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
             .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
             .child(num(clock(e.at)).w(px(58.)).flex_none().text_size(px(12.)).text_color(theme::muted()))
             .child(div().w(px(52.)).flex_none().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(word))
-            .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(12.)).text_color(theme::text()).clipped(e.host.clone()))
+            .child(
+                div().flex_1().min_w_0().font_family(MONO).text_size(px(12.)).text_color(theme::text()).clipped(endpoint(&e.host, e.port)),
+            )
             .when_some(e.bytes, |d, b| d.child(num(fmt_bytes(b as f64)).text_size(px(12.)).text_color(theme::body())))
     });
     let head = div()
@@ -2170,7 +2199,7 @@ mod tests {
 
     #[test]
     fn rules_from_many_projects_are_listed_once() {
-        let rule = |i: usize| Rule { host: format!("host{i}.example"), port: 443, proto: "TLS".into(), ..Default::default() };
+        let rule = |i: usize| Rule { host: format!("host{i}.example"), ports: vec![443], proto: "TLS".into(), ..Default::default() };
         // Ten projects that each approved the same 200 hosts, one of them a provider's too.
         let projects = (0..10)
             .map(|p| Project {
@@ -2185,13 +2214,30 @@ mod tests {
         let all: Vec<usize> = (0..10).collect();
         let rules = allowed(&w, &Scope::default(), &all);
         assert_eq!(rules.len(), 200);
-        assert_eq!(rules.iter().filter(|(_, group)| *group == "Model provider").count(), 1);
+        assert_eq!(rules.iter().filter(|(_, _, group)| *group == "Model provider").count(), 1);
         // Each host is one row on the map.
         assert_eq!(reached(&w, &Scope::default(), &all).len(), 200);
     }
 
+    #[test]
+    fn one_active_port_does_not_hide_another_waiting_for_approval() {
+        let mut p = project("api", "", &["example.org"], &["example.org"]);
+        p.policy.as_mut().unwrap().rules[1].ports = vec![443, 8443];
+        let net = Net {
+            sources: vec![NetSource { project: "api".into(), ..Default::default() }],
+            dests: vec![reached_host("example.org", Verdict::Allowed, false).dest],
+            links: vec![Link { src: 0, dst: 0, conns: 1, ..Default::default() }],
+            ..Default::default()
+        };
+        let w = World { projects: vec![p], net, ..Default::default() };
+        let rows = reached(&w, &narrowed("api", &[]), &[0]);
+        let ports: Vec<_> = rows.iter().map(|r| (r.dest.port, r.unused, r.pending)).collect();
+        assert_eq!(ports, [(443, false, false), (8443, true, true)]);
+        assert_eq!(endpoint("::1", 8443), "[::1]:8443");
+    }
+
     fn rule(host: &str, pending: bool) -> Rule {
-        Rule { host: host.into(), port: 443, proto: "TLS".into(), agent: String::new(), pending }
+        Rule { host: host.into(), ports: vec![443], proto: "TLS".into(), agent: String::new(), pending }
     }
 
     /// A project whose approved rules are `approved` and whose waiting request adds `asks`.
@@ -2211,7 +2257,7 @@ mod tests {
 
     /// The hosts `allowed` lists as waiting for approval.
     fn waiting(w: &World, scope: &Scope) -> Vec<String> {
-        allowed(w, scope, &[]).iter().filter(|(r, _)| r.pending).map(|(r, _)| r.host.clone()).collect()
+        allowed(w, scope, &[]).iter().filter(|(r, _, _)| r.pending).map(|(r, _, _)| r.host.clone()).collect()
     }
 
     fn narrowed(project: &str, also: &[&str]) -> Scope {

@@ -2,7 +2,7 @@
 name: gui-reuse-existing-surfaces
 description: reuse existing desktop controls and give detailed investigations a navigable page
 scope: architecture
-sources: [gui/src/views/checkout.rs, gui/src/views/checkout/comments.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/feed.rs, gui/src/views/timeline.rs, gui/src/views/accounts.rs, gui/src/views/network.rs, gui/src/views/activity.rs, gui/src/views/review.rs, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/evidence.rs, gui/src/shot_diff.rs, gui/src/views/tasks.rs, gui/src/ui.rs]
+sources: [gui/src/controls.rs, gui/src/views/setup.rs, gui/src/views/checkout.rs, gui/src/views/checkout/comments.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/feed.rs, gui/src/views/timeline.rs, gui/src/views/accounts.rs, gui/src/views/network.rs, gui/src/views/activity.rs, gui/src/views/review.rs, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/evidence.rs, gui/src/shot_diff.rs, gui/src/views/tasks.rs, gui/src/ui.rs]
 check: none
 updated: 2026-12-17
 ---
@@ -13,6 +13,10 @@ Before adding a panel, look at the whole window and the next screenful. Leave
 a summary alone when its details already appear on the page. When something
 must stay visible during scrolling, pin the original row with its controls.
 Check the transition into the next row and click through every pinned control.
+
+Check shared controls at the minimum window size (1180 × 720) with long labels,
+counts, hover states and menus open. Keep each tab label intact. When extra
+buttons can move a menu past the window edge, anchor it to the toolbar.
 
 Give investigations that need search, sorting and history their own page.
 Start with the selection the reader clicked. Keep a clear route back.
@@ -74,6 +78,8 @@ can span many checkouts. Open its recorded attempts first and offer a rule
 only in that detail, scoped to a known checkout and the selected port.
 
 ## Changelog
+- 2026-12-17 — Checked the six fork tabs and their menus against Blocked
+  activity, both transcript navigation controls and the setup diff views.
 - 2026-12-17 — Compared Connections with Recorded runs, and checked By host,
   Every attempt and Needs you. Removed the host row's guessed Allow action.
   Needs you already names a specific checkout.

@@ -140,7 +140,7 @@ impl Review {
     }
 
     fn redisplay(&mut self, cx: &gpui::App) {
-        let q = self.filter.read(cx).text().trim().to_lowercase();
+        let q = self.filter.read(cx).content.trim().to_lowercase();
         self.feed.redisplay(self.visible(&q));
     }
 
@@ -363,7 +363,7 @@ impl Shell {
             self.run_menu = None;
         }
         if r.fork.is_some() && r.history.is_none() && result.as_ref().is_ok_and(|data| data.files.is_empty()) {
-            if r.message.read(cx).text().is_empty() {
+            if r.message.read(cx).content.is_empty() {
                 self.checkout = None;
                 return;
             }
@@ -455,7 +455,7 @@ impl Shell {
 
     fn follow_checkout_filter(&mut self, changed: bool, cx: &mut Context<Self>) {
         let Some(r) = self.checkout.as_mut() else { return };
-        let q = r.filter.read(cx).text().trim().to_lowercase();
+        let q = r.filter.read(cx).content.trim().to_lowercase();
         let files = r.visible(&q);
         r.highlights.filter(&files);
         r.feed.display(files, changed);
@@ -760,7 +760,7 @@ impl Shell {
 }
 
 fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
-    let q = r.filter.read(cx).text().trim().to_lowercase();
+    let unfiltered = r.filter.read(cx).content.trim().is_empty();
     // On scroll, reuse the feed's filter. Materialize a bulk selection only on click.
     let rows = r.feed.files();
     let mut selectable = rows.iter().copied().filter(|&i| r.snapshot.files[i].selectable()).peekable();
@@ -769,6 +769,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
     let ticket = r.snapshot.clone();
     let mut list = div()
         .w(px(310.))
+        .max_w(gpui::relative(0.42))
         .h_full()
         .flex_none()
         .flex()
@@ -778,8 +779,10 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
         .child(
             div()
                 .flex_none()
-                .h(px(44.))
+                .min_h(px(44.))
+                .py(px(5.))
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .px(px(14.))
                 .gap(px(7.))
@@ -790,22 +793,24 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                 .child("Changed files")
                 .child(num(rows.len().to_string()).text_color(theme::muted()))
                 .child(div().flex_1())
-                .when(!r.loading && any, |d| {
+                .when(!r.loading && !shell.checkout_writing && any, |d| {
                     d.child(
                         action("checkout-all")
                             .text_size(px(12.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme::muted())
                             .hover(|s| s.text_color(theme::text()))
-                            .child(if all {
-                                "Unstage all"
-                            } else if q.is_empty() {
-                                "Stage all"
-                            } else {
-                                "Stage matches"
+                            .child(match (all, unfiltered) {
+                                (true, true) => "Unstage all",
+                                (true, false) => "Unstage matches",
+                                (false, true) => "Stage all",
+                                (false, false) => "Stage matches",
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(r) = this.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, &ticket)) {
+                                if this.checkout_writing {
+                                    return;
+                                }
+                                if let Some(r) = this.checkout.as_mut().filter(|r| !r.loading && Arc::ptr_eq(&r.snapshot, &ticket)) {
                                     let selectable: BTreeSet<_> =
                                         r.feed.files().iter().copied().filter(|&i| r.snapshot.files[i].selectable()).collect();
                                     r.selection_changed(cx);

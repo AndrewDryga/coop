@@ -86,12 +86,8 @@ impl Shell {
         }
         let Some(r) = self.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, ticket)) else { return };
         if !r.loading {
-            let visible = if shift {
-                let q = r.filter.read(cx).text().trim().to_lowercase();
-                r.visible(&q).into_iter().filter(|&n| r.snapshot.files[n].selectable()).collect()
-            } else {
-                Vec::new()
-            };
+            let visible =
+                if shift { r.feed.files().iter().copied().filter(|&n| r.snapshot.files[n].selectable()).collect() } else { Vec::new() };
             if r.snapshot.files[i].selectable() {
                 r.highlights.click(i, toggle, shift, &visible);
             } else if !toggle && !shift {

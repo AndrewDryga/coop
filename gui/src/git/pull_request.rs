@@ -428,7 +428,7 @@ fn description(draft: &Draft, images: bool) -> String {
             }
         }
         if !commits.is_empty() {
-            out.push_str("\n");
+            out.push('\n');
             out.push_str(if commits.len() == 1 { "Commit " } else { "Commits " });
             let links = commits.iter().map(|sha| format!("[{}](https://github.com/{}/commit/{sha})", &sha[..8], draft.repository));
             out.push_str(&links.collect::<Vec<_>>().join(" · "));

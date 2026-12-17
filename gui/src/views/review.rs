@@ -535,7 +535,7 @@ pub struct DiffLayout {
     items: Arc<Vec<Item>>,
     headers: Arc<Vec<usize>>,
     /// The lines that can be commented on, in the order shown.
-    lines: Vec<usize>,
+    pub(crate) lines: Vec<usize>,
 }
 
 impl DiffLayout {
@@ -612,7 +612,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
         action(id).text_color(color).hover(|s| s.text_color(theme::text())).child(label)
     };
     let replying = shell.replying == Some(ix);
-    let empty = shell.comment_input.read(cx).text().trim().is_empty();
+    let empty = shell.comment_input.read(cx).content.trim().is_empty();
     let actions =
         div().flex().flex_none().items_center().gap(px(12.)).font_family(theme::SANS).text_size(px(12.)).font_weight(FontWeight::MEDIUM);
     let actions = match state {
@@ -819,7 +819,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
 
 /// The field a comment is typed in, under the line it is about.
 fn field_row(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
-    let empty = shell.comment_input.read(cx).text().trim().is_empty();
+    let empty = shell.comment_input.read(cx).content.trim().is_empty();
     // The numbers of the lines a comment on several is about.
     let span = shell.open_rows().and_then(|rows| {
         let (from, last) = (shell.compose_from?, shell.composing?);
@@ -1007,7 +1007,6 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
         let mut kept = shell.diff_layout.borrow_mut();
         if !kept.as_ref().is_some_and(|k| k.fits(&rows, comments.as_ref(), layout)) {
             let laid = DiffLayout::new(&rows, comments.clone(), layout, shell.composing, &files, |f| shell.is_folded(f));
-            *shell.diff_lines.borrow_mut() = laid.lines.clone();
             *kept = Some(laid);
         }
         let laid = kept.as_ref().expect("laid out above");
@@ -1130,6 +1129,9 @@ fn header_row(files: &[FileSpan], path: &str) -> Option<usize> {
 /// The files whose path has the typed text in it, whatever its case, in the diff's order.
 fn files_matching(files: &[FileSpan], filter: &str) -> Vec<usize> {
     let filter = filter.trim().to_lowercase();
+    if filter.is_empty() {
+        return (0..files.len()).collect();
+    }
     files.iter().enumerate().filter(|(_, f)| f.path.to_lowercase().contains(&filter)).map(|(i, _)| i).collect()
 }
 
@@ -1137,10 +1139,7 @@ fn files_matching(files: &[FileSpan], filter: &str) -> Vec<usize> {
 /// narrows a long list, and only the rows in view are drawn.
 fn file_menu(shell: &Shell, files: &Arc<Vec<FileSpan>>, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     let rows = shell.open_rows().unwrap_or_default();
-    let shown: Vec<(usize, bool, (u32, u32))> = files_matching(files, &shell.file_filter.read(cx).text())
-        .into_iter()
-        .map(|i| (i, shell.is_viewed(&files[i]), rows.get(files[i].row).map_or((0, 0), |r| r.counts)))
-        .collect();
+    let shown = files_matching(files, &shell.file_filter.read(cx).content);
     let files = files.clone();
     let count = shown.len();
     super::tasks::menu_card("menu-files", 520., cx)
@@ -1159,12 +1158,13 @@ fn file_menu(shell: &Shell, files: &Arc<Vec<FileSpan>>, cx: &mut Context<Shell>)
                 uniform_list(
                     "diff-files-list",
                     count,
-                    cx.processor(move |_: &mut Shell, range: std::ops::Range<usize>, _, cx| {
+                    cx.processor(move |shell: &mut Shell, range: std::ops::Range<usize>, _, cx| {
                         range
                             .map(|n| {
-                                let (i, viewed, (added, removed)) = shown[n];
+                                let i = shown[n];
                                 let file = &files[i];
-                                let mark = if viewed {
+                                let (added, removed) = rows.get(file.row).map_or((0, 0), |r| r.counts);
+                                let mark = if shell.is_viewed(file) {
                                     icon("check", 14., theme::success()).into_any_element()
                                 } else {
                                     div().size(px(14.)).flex_none().into_any_element()
@@ -1233,8 +1233,9 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     let fork = matches!(shell.landing, Some(Landing::Fork { .. }));
     let files = shell.open_files();
     let viewed = files.iter().filter(|f| shell.is_viewed(f)).count();
-    let note = shell.review_note.read(cx).text();
-    let draft = shell.review_draft(w, &note);
+    let note = &shell.review_note.read(cx).content;
+    let open = shell.run_menu == Some("review");
+    let draft = open.then(|| shell.review_draft(w, note)).flatten();
     let pending = shell.open_comments().iter().filter(|c| c.unsent()).count();
     let count = pending + usize::from(!note.trim().is_empty());
     let sent = shell.landing.as_ref().and_then(|l| shell.review_sent.get(l)).cloned().filter(|_| count == 0);
@@ -1263,7 +1264,6 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .collect();
         if parts.is_empty() { "0 code comments".to_string() } else { parts.join(" · ") }
     };
-    let open = shell.run_menu == Some("review");
     // An agent takes one message at a time: not while its loop runs or it is on the last comments.
     let fork_busy = match &shell.landing {
         Some(Landing::Fork { project, name }) => {
@@ -1302,8 +1302,11 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             .into_any_element(),
     });
     div()
+        .relative()
         .flex_none()
-        .h(px(40.))
+        .min_h(px(40.))
+        .py(px(5.))
+        .flex_wrap()
         .px(px(8.))
         .flex()
         .items_center()
@@ -1383,15 +1386,9 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                         window.focus(&focus, cx);
                     }
                 }));
-            d.child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_none()
-                    .min_w_0()
-                    .child(progress)
-                    .when(open, |d| d.child(gpui::deferred(file_menu(shell, &files, cx)).with_priority(2))),
-            )
+            // Anchor the wide menu to the bar even when other controls precede the count.
+            d.child(progress)
+            .when(open, |d| d.child(gpui::deferred(file_menu(shell, &files, cx)).with_priority(2)))
             .when_some(next, |d, (label, _)| {
                 d.child(
                     action("next-file")
@@ -1595,25 +1592,24 @@ enum Mark {
     Dot(Hsla),
 }
 
-fn tabs(shell: &Shell, items: Vec<(Tab, String, Mark)>, cx: &mut Context<Shell>) -> Div {
-    div().flex_none().px(px(20.)).mb(px(12.)).flex().items_center().gap(px(4.)).border_b_1().border_color(theme::rule()).children(
-        items.into_iter().enumerate().map(|(i, (tab, label, mark))| {
-            let on = shell.tab == tab;
-            tab_button(("tab", i), on)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.selecting = None;
-                    this.fork_commit = None;
-                    this.tab = tab;
-                    cx.notify();
-                }))
-                .child(label)
-                .map(|d| match mark {
-                    Mark::None => d,
-                    Mark::Busy => d.child(charts::pulse(theme::cyan(), 0.0).size(px(12.))),
-                    Mark::Dot(color) => d.child(div().size(px(6.)).rounded(px(3.)).bg(color)),
-                })
-        }),
-    )
+fn tabs(shell: &Shell, compact: bool, items: Vec<(Tab, String, Mark)>, cx: &mut Context<Shell>) -> Div {
+    tab_bar().px(px(20.)).mb(px(12.)).children(items.into_iter().enumerate().map(|(i, (tab, label, mark))| {
+        let on = shell.tab == tab;
+        tab_button(("tab", i), on)
+            .when(compact, |d| d.px(px(6.)).gap(px(4.)).text_size(px(12.)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.selecting = None;
+                this.fork_commit = None;
+                this.tab = tab;
+                cx.notify();
+            }))
+            .child(label)
+            .map(|d| match mark {
+                Mark::None => d,
+                Mark::Busy => d.child(charts::pulse(theme::cyan(), 0.0).size(px(12.))),
+                Mark::Dot(color) => d.child(div().size(px(6.)).rounded(px(3.)).bg(color)),
+            })
+    }))
 }
 
 fn callout(color: Hsla, title: String, text: String) -> Div {
@@ -1930,7 +1926,6 @@ fn checks_tab(
     review: Option<&ForkReview>,
     into: &str,
     looping: bool,
-    checkout_in_header: bool,
     cx: &mut Context<Shell>,
 ) -> Div {
     // Asked before the run's state is held below: asking takes the same lock.
@@ -1967,7 +1962,7 @@ fn checks_tab(
         } else {
             notice(Tone::Warn, title, if looping { "Loop running · read only" } else { "" }).items_center()
         };
-        let row = row.when(!clean && !checkout_in_header, |d| d.child(checkout_button("merge-checkout", &project.name, cx)));
+        let row = row.when(!clean && shell.mode != Mode::Live, |d| d.child(checkout_button("merge-checkout", &project.name, cx)));
         return div().mx(px(20.)).flex_1().min_h_0().flex().flex_col().gap(px(10.)).child(row).when(
             !clean && count == 0 && !lines.is_empty(),
             |d| {
@@ -2311,7 +2306,7 @@ fn checks_tab(
 
 /// What happened to a fork: what this window did to it, newest first, and
 /// under that the fork's own loop output.
-fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, _asked: Option<Asked>, cx: &mut Context<Shell>) -> Div {
+fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Div {
     type Activity = (SystemTime, &'static str, Hsla, String, String, Option<Tab>);
     let mut events: Vec<Activity> = Vec::new();
     if let Some(op) = shell.check_run(&project.name, &f.name) {
@@ -2367,7 +2362,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, _asked: 
     let pending = shell.open_comments().iter().filter(|c| c.unsent()).count();
     let to = crate::queue::To::Fork(project.name.clone(), f.name.clone());
     let editing = shell.queues.editing(&to).is_some();
-    let typed = !shell.fork_input.read(cx).text().trim().is_empty() || (!editing && shell.has_answers(thread.as_ref(), cx));
+    let typed = !shell.fork_input.read(cx).content.trim().is_empty() || (!editing && shell.has_answers(thread.as_ref(), cx));
     let composer = div()
         .id("fork-composer")
         .flex_none()
@@ -2697,11 +2692,10 @@ fn review_heading(glyph: impl IntoElement, title: Div, actions: Div) -> Div {
         .child(actions.max_w_full().flex_wrap())
 }
 
-fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Div {
+fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, compact: bool, cx: &mut Context<Shell>) -> Div {
     let asked = shell.asked.get(&(project.name.clone(), f.name.clone())).copied();
     let review = shell.review.clone();
     let busy = shell.op_running();
-    let mine = |op: &Op| op.project == project.name && op.target == f.name;
     let source = super::pull_request::source(project, f, review.as_deref());
     let into = source.base.clone();
     let commits = review.as_ref().map(|r| r.commits.len()).unwrap_or(0);
@@ -2757,7 +2751,6 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     };
 
     let checkout = checkout_action(shell, &project.name, cx);
-    let checkout_in_header = checkout.is_some();
     let actions = div()
         .flex()
         .flex_none()
@@ -2952,7 +2945,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     let mut first = true;
     let mut part = |d: Div| {
         let separator = !std::mem::take(&mut first);
-        d.when(separator, |d| d.child(dot_sep()))
+        d.when(separator && !compact, |d| d.child(dot_sep()))
     };
     let header = div()
         .flex_none()
@@ -2987,7 +2980,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(10.))
+                .gap_x(px(if compact { 14. } else { 10. }))
+                .gap_y(px(4.))
                 .text_size(px(12.5))
                 .text_color(theme::muted())
                 .when(show_project, |d| part(d).child(div().flex_none().text_color(theme::body()).child(project.name.clone())))
@@ -3164,6 +3158,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     let thread = shell.fork_thread(&project.name, &f.name);
     let mut bar = tabs(
         shell,
+        compact,
         vec![
             (Tab::Summary, "Summary".into(), Mark::None),
             (Tab::Commits, if commits == 0 { "Commits".into() } else { format!("Commits  {commits}") }, Mark::None),
@@ -3186,11 +3181,10 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     {
         let timing = thread.startup_breakdown();
         if let Some(toggle) = shell.startup_toggle(thread.key(), &timing, None, cx) {
-            bar = bar.flex_wrap().child(div().flex_1()).child(toggle.flex_none());
+            bar = bar.child(div().flex_1()).child(toggle.flex_none());
             breakdown = shell.startup_rows(thread.key(), &timing).map(|rows| div().flex_none().flex().justify_end().child(rows));
         }
     }
-    let _ = mine;
     // A loop in the project's own checkout, whose uncommitted work can be what stops a merge.
     let looping = project.background_loop == Some(true) || w.runs.iter().any(|r| r.project == project.name && r.kind == RunKind::Loop);
 
@@ -3199,9 +3193,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     let editor = (!f.isolated).then(live::editor_name);
     let body = match (shell.tab, &review, edits) {
         (Tab::Files, _, Some(local)) => super::checkout::render(shell, local, w, cx),
-        (Tab::Activity, _, _) => fork_activity(shell, w, project, f, asked, cx),
+        (Tab::Activity, _, _) => fork_activity(shell, w, project, f, cx),
         (Tab::Output, _, _) => fork_output(shell, w, project, f, cx),
-        (Tab::Checks, r, _) => checks_tab(shell, project, f, r.as_deref(), &into, looping, checkout_in_header, cx),
+        (Tab::Checks, r, _) => checks_tab(shell, project, f, r.as_deref(), &into, looping, cx),
         (_, None, _) => blank("Reading the fork…", ""),
         (_, Some(r), _) if !r.failed.is_empty() => fork_unread(project, f, &r.failed, cx),
         (Tab::Commits, Some(r), _) => fork_commits(shell, project, f, r, cx),
@@ -3556,7 +3550,7 @@ fn commit_row(i: usize, sha: &str, subject: &str, metadata: Option<&Ahead>) -> S
         .when_some(metadata, |d, c| d.child(num(fmt_ago(c.at)).flex_none().text_size(px(12.)).text_color(theme::muted())))
 }
 
-fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &mut Context<Shell>) -> Div {
+fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: &mut Context<Shell>) -> Div {
     let unsigned = b.unsigned();
     let busy = shell.op_running();
     let name = project.name.clone();
@@ -3566,9 +3560,15 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
         format!("Tracking {}", b.upstream)
     } else {
         // Everything the push decision needs, on one line.
-        let tasks: std::collections::HashSet<&str> =
-            b.ahead.iter().filter_map(|a| _w.commit(&project.name, &a.sha)).filter(|c| !c.task.is_empty()).map(|c| c.task.as_str()).collect();
-        let mut said = format!("{} {} not on {} yet", b.ahead.len(), if b.ahead.len() == 1 { "commit is" } else { "commits are" }, b.upstream);
+        let tasks: std::collections::HashSet<&str> = b
+            .ahead
+            .iter()
+            .filter_map(|a| w.commit(&project.name, &a.sha))
+            .filter(|c| !c.task.is_empty())
+            .map(|c| c.task.as_str())
+            .collect();
+        let mut said =
+            format!("{} {} not on {} yet", b.ahead.len(), if b.ahead.len() == 1 { "commit is" } else { "commits are" }, b.upstream);
         if !tasks.is_empty() {
             said.push_str(&format!(" · {} {}", tasks.len(), if tasks.len() == 1 { "task" } else { "tasks" }));
         }
@@ -3587,7 +3587,7 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
         None
     };
     let worktree = !project.worktree_of.is_empty();
-    let boxed = _w.runs.iter().any(|r| r.project == project.name);
+    let boxed = w.runs.iter().any(|r| r.project == project.name);
     let actions = div()
         .flex()
         .flex_none()
@@ -4107,7 +4107,10 @@ fn commit_age(at: SystemTime) -> String {
 }
 
 /// The width of the list on the left, with its right border.
-pub const LIST_W: f32 = 396.0;
+pub fn list_width(window: &gpui::Window) -> f32 {
+    // Keep a full row of fork tabs at the minimum window width.
+    (f32::from(window.viewport_size().width) - RAIL - 592.).clamp(340., 396.)
+}
 
 /// How many lines of a commit's message body show before "Show more".
 const BODY_LINES: usize = 4;
@@ -4189,14 +4192,16 @@ pub fn has_list(w: &World, scope: &Scope) -> bool {
         || !shipped_list(w, scope).0.is_empty()
 }
 
-pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoElement {
+pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> impl IntoElement {
     if let Some(review) = shell.standalone_checkout() {
         return super::checkout::render(shell, review, w, cx).into_any_element();
     }
     let projects: Vec<&Project> = w.projects.iter().filter(|p| shell.scope.has_project(&p.name)).collect();
     let (mut commits, older) = shipped_list(w, &shell.scope);
     // The search narrows every section by name, subject, project and sha.
-    let typed = shell.review_search.read(cx).text().trim().to_lowercase();
+    let list = if wide(shell, w) { 0. } else { list_width(window) };
+    let compact = f32::from(window.viewport_size().width) - RAIL - list < 690.;
+    let typed = shell.review_search.read(cx).content.trim().to_lowercase();
     let q = typed.as_str();
 
     // Forks: what waits to merge first, then what is still being worked on.
@@ -4294,8 +4299,10 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                                         .clipped(f.name.clone()),
                                 )
                                 .when_some(shown_label(w, &shell.scope, p.name.clone()), |d, name| {
-                                    d.child(div().flex_none().max_w(px(110.)).text_size(px(12.)).text_color(theme::muted()).clipped(name))
-                                }),
+                                    d.child(div().max_w(px(110.)).min_w_0().text_size(px(12.)).text_color(theme::muted()).clipped(name))
+                                })
+                                // Keep the full second line for the status and age.
+                                .when(f.has_changes(), |d| d.child(div().flex_1()).child(numbers(f.added, f.removed))),
                         )
                         .child(
                             div()
@@ -4323,21 +4330,6 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                                 }),
                         ),
                 )
-                // Numbers alone here: the squares would push the age off the row.
-                .when(f.has_changes(), |d| {
-                    d.child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap(px(7.))
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .font_features(theme::tnum())
-                            .child(div().text_color(theme::success()).child(format!("+{}", f.added)))
-                            .child(div().text_color(theme::danger()).child(format!("−{}", f.removed))),
-                    )
-                })
                 .into_any_element(),
         );
     }
@@ -4770,7 +4762,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
     let detail = match &shell.landing {
         Some(Landing::Fork { project, name }) => {
             match w.project(project).and_then(|p| p.forks.iter().find(|f| f.name == *name).map(|f| (p, f))) {
-                Some((p, f)) => fork_detail(shell, w, p, f, cx),
+                Some((p, f)) => fork_detail(shell, w, p, f, compact, cx),
                 None => blank("That fork is gone", ""),
             }
         }
@@ -4792,7 +4784,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         .when(!wide(shell, w), |d| {
             d.child(
                 div()
-                    .w(px(LIST_W))
+                    .w(px(list_width(window)))
                     .flex_none()
                     .h_full()
                     .flex()
@@ -4874,8 +4866,7 @@ mod shipped_tests {
     #[test]
     fn a_branch_narrowed_by_the_search_lists_what_matched_and_counts_the_rest() {
         let ahead = |n: usize| Ahead { sha: format!("{n:07x}0"), subject: format!("Step {n}"), signed: false, at: SystemTime::UNIX_EPOCH };
-        let branch =
-            Branch { name: "main".into(), upstream: "origin/main".into(), ahead: (1..=5).map(ahead).collect(), ..Default::default() };
+        let branch = Branch { name: "main".into(), upstream: "origin/main".into(), ahead: (1..=5).map(ahead).collect() };
         let p = Project { name: "ledger".into(), ..Default::default() };
         assert_eq!(branch_found(&p, &branch, "step 3"), Some(Some(vec![2])));
         assert_eq!(branch_found(&p, &branch, "ledg"), Some(None), "the project's name lists every commit");

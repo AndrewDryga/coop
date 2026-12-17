@@ -228,9 +228,11 @@ pub fn assemble(lanes: Vec<Lane>) -> History {
     History { by_task, lanes }
 }
 
+pub type ProjectFolders = (String, String, Vec<(String, String)>);
+
 /// Each project's history, by (name, folder, its forks' (name, folder)). The parsed run files of
 /// any other folder, such as a fork that is gone, are dropped.
-pub fn read_all(places: Vec<(String, String, Vec<(String, String)>)>) -> Vec<(String, History)> {
+pub fn read_all(places: Vec<ProjectFolders>) -> Vec<(String, History)> {
     let read: Vec<(String, History)> = places.iter().map(|(name, dir, forks)| (name.clone(), self::read(dir, forks))).collect();
     let runs = |dir: &String| Path::new(dir).join(".agent/runs");
     let kept: std::collections::HashSet<PathBuf> =

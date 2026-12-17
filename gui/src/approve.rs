@@ -682,13 +682,18 @@ fn rule_line(rule: &Value) -> String {
             format!("provider {} ({})", s("provider"), features.join(", "))
         };
     }
-    let ports: Vec<String> = rule
-        .get("ports")
-        .and_then(Value::as_array)
-        .map(|p| p.iter().filter_map(Value::as_i64).map(|p| p.to_string()).collect())
-        .unwrap_or_default();
+    let ports: Vec<i64> =
+        rule.get("ports").and_then(Value::as_array).map(|p| p.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
     let proto = rule.get("protocol").and_then(Value::as_str).unwrap_or("");
-    let mut line = if ports.is_empty() { place } else { format!("{place}:{}", ports.join(",")) };
+    destination_line(&place, &ports, proto)
+}
+
+pub fn destination_line(place: &str, ports: &[impl ToString], proto: &str) -> String {
+    let mut line = place.to_string();
+    if !ports.is_empty() {
+        line.push(':');
+        line.push_str(&ports.iter().map(ToString::to_string).collect::<Vec<_>>().join(","));
+    }
     if !proto.is_empty() {
         line.push_str(&format!(" · {proto}"));
     }

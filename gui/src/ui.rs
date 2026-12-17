@@ -183,7 +183,7 @@ pub struct Console {
     keys: std::sync::Mutex<Option<std::fs::File>>,
     pid: i32,
     /// The folder the command runs in.
-    dir: String,
+    pub(crate) dir: String,
     /// The command that stops what this console shows: a loop or a fork's loop.
     pub stops: Option<Vec<String>>,
 }
@@ -324,6 +324,10 @@ pub enum Mode {
     Demo,
 }
 
+type TalkPlace = Rc<Cell<(usize, f32, f32, f32)>>;
+type TalkHeights = HashMap<(usize, usize), (u64, f32, f32)>;
+type TimelineMark = (usize, Option<f32>, Option<f32>, bool);
+type SnippetFile = (String, Option<Vec<String>>);
 type AgentQuestion = ((usize, usize, usize), String, Vec<String>);
 type Drafts = HashMap<String, (String, Vec<(String, String)>)>;
 type MentionTargets = HashMap<String, Rc<crate::markdown::LinkNames>>;
@@ -707,7 +711,7 @@ pub struct Shell {
     pub timeline_starts: RefCell<HashMap<(String, String), f32>>,
     /// Where each commit's marks sit on the timeline as last drawn: its row, the middle of the
     /// filled mark when it is on main, the middle of the ring when one is drawn, and whether it waits in a fork.
-    pub timeline_marks: RefCell<Vec<(usize, Option<f32>, Option<f32>, bool)>>,
+    pub timeline_marks: RefCell<Vec<TimelineMark>>,
     /// The card the last commit tooltip showed.
     pub commit_card: Rc<RefCell<Option<CommitCard>>>,
     /// The cards the last tooltip over commit marks too close to tell apart showed.
@@ -767,7 +771,7 @@ pub struct Shell {
     /// The lines of the files notes in a conversation pointed at last, by path, newest last: a
     /// few files, which can be large. `None` for one that could not be read. Read again once the
     /// open landing changes, which is when they were kept for.
-    snippets: RefCell<(Option<Landing>, Vec<(String, Option<Vec<String>>)>)>,
+    snippets: RefCell<(Option<Landing>, Vec<SnippetFile>)>,
     /// The open fork's diff and where each of its lines is, for the notes that point at them.
     snippet_rows: RefCell<Option<(Arc<Vec<DiffRow>>, RowIndex)>>,
     /// What each note drawn in a conversation says, by its conversation and place, for a reply to quote.
@@ -913,15 +917,14 @@ pub struct Shell {
     pub talk_rows: RefCell<HashMap<usize, Rc<views::tasks::TalkRows>>>,
     /// Each conversation row's height as last drawn, by the conversation's key and the row's
     /// first item, with what the row showed and how wide it was then.
-    pub talk_heights: Rc<RefCell<HashMap<(usize, usize), (u64, f32, f32)>>>,
+    pub talk_heights: Rc<RefCell<TalkHeights>>,
     /// How many rows the last conversation drawn drew, and the first of them, for the self-test.
     pub talk_drawn: Cell<(usize, usize)>,
     /// Where each place that shows a conversation last drew it: the conversation's key, the
     /// top of its rows on screen, its scroll offset then, and its width.
-    pub talk_places: RefCell<HashMap<&'static str, Rc<Cell<(usize, f32, f32, f32)>>>>,
+    pub talk_places: RefCell<HashMap<&'static str, TalkPlace>>,
     /// The comment on a box drawn on a screenshot.
     pub shot_input: gpui::Entity<crate::input::TextInput>,
-    /// What the person writes under an agent's question.
     /// The field under each question an agent asked, made when the question is first drawn.
     pub ask_inputs: RefCell<HashMap<(usize, usize, usize), gpui::Entity<crate::input::TextInput>>>,
     /// The loops and forks at work now: the project's folder, whether it is a fork, its name.
@@ -1005,11 +1008,9 @@ pub struct Shell {
     pub diff_top: Cell<Option<usize>>,
     pub diff_jump: Cell<Option<usize>>,
     /// The keyboard's place in the open diff: Tab focuses the diff, the arrows move this line,
-    /// Return comments on it. `diff_lines` is every line that can be commented on, in the order
-    /// shown, and `line_reveal` scrolls one into view.
+    /// Return comments on it. The layout owns the ordered list of commentable lines.
     pub diff_focus: gpui::FocusHandle,
     pub line_at: Cell<Option<usize>>,
-    pub diff_lines: RefCell<Vec<usize>>,
     /// The open diff as its list was last laid out, until its rows, comments or folds change.
     pub diff_layout: RefCell<Option<views::review::DiffLayout>>,
     pub line_reveal: Cell<Option<usize>>,
@@ -1300,7 +1301,7 @@ impl Shell {
             if this.run_menu != Some(views::switcher::MENU) {
                 return;
             }
-            let typed = field.read(cx).text().to_string();
+            let typed = field.read(cx).text();
             let pick = {
                 let shared = this.shared().clone();
                 let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
@@ -1334,7 +1335,7 @@ impl Shell {
         let subtask_edit = cx.new(|cx| crate::input::TextInput::new("Subtask", cx).bare().tab_adds());
         cx.observe(&subtask_edit, |this: &mut Shell, field, cx| {
             if let Some(slot) = this.subtask_editing.and_then(|i| this.create_subtasks.get_mut(i)) {
-                *slot = field.read(cx).text().to_string();
+                *slot = field.read(cx).text();
                 cx.notify();
             }
         })
@@ -1477,7 +1478,6 @@ impl Shell {
             diff_jump: Cell::new(None),
             diff_focus: cx.focus_handle(),
             line_at: Cell::new(None),
-            diff_lines: RefCell::new(Vec::new()),
             diff_layout: RefCell::new(None),
             line_reveal: Cell::new(None),
             diff_anchor: Rc::default(),
@@ -1722,9 +1722,8 @@ impl Shell {
             && (charts
                 || self.mode == Mode::Demo
                 || self.setup.is_some()
-                || self.approve.is_some()
+                || self.approve.as_ref().is_some_and(|s| !s.told.load(Ordering::Relaxed))
                 || self.op_running()
-                || self.checkout_writing
                 || self.opening.is_some()
                 || self
                     .agent_open
@@ -1991,11 +1990,11 @@ impl Shell {
     }
 
     pub fn go(&mut self, page: Page, cx: &mut Context<Self>) {
-        self.diagnostics_open = false;
-        self.stash_checkout_notes(cx);
         if self.lightbox.is_some() {
             return;
         }
+        self.diagnostics_open = false;
+        self.stash_checkout_notes(cx);
         self.dismiss_transient_controls();
         // Going anywhere leaves a project's setup. Opening the folder again resumes it.
         self.setup = None;
@@ -2390,7 +2389,7 @@ impl Shell {
             }
             put(
                 self.queues.draft_key(&To::Task(project, id)),
-                self.thread_input.read(cx).text().to_string(),
+                self.thread_input.read(cx).text(),
                 self.message_files.clone(),
                 &mut self.drafts,
             );
@@ -2428,7 +2427,7 @@ impl Shell {
     pub fn drafts_text(&self, cx: &App) -> String {
         let mut drafts: Vec<serde_json::Value> =
             self.drafts.iter().map(|(key, (text, files))| serde_json::json!({"at": key, "text": text, "files": files})).collect();
-        drafts.sort_by_key(|d| d["at"].as_str().unwrap_or("").to_string());
+        drafts.sort_by(|a, b| a["at"].as_str().cmp(&b["at"].as_str()));
         let mut comments = Vec::new();
         for (landing, list) in &self.comments {
             let Landing::Fork { project, name } = landing else { continue };
@@ -2437,7 +2436,7 @@ impl Shell {
                 comments.push(serde_json::json!({"project": project, "fork": name, "file": c.file, "line": c.line, "removed": c.removed, "code": c.code, "text": c.text, "above": c.above, "first": c.first, "sent": c.sent, "id": c.id, "resolved": c.resolved, "noted": c.noted, "question": c.question, "suggested": c.suggested, "replies": replies}));
             }
         }
-        comments.sort_by_key(|c| format!("{}\t{}\t{}\t{:08}", c["project"], c["fork"], c["file"], c["line"].as_u64().unwrap_or(0)));
+        comments.sort_by_cached_key(|c| format!("{}\t{}\t{}\t{:08}", c["project"], c["fork"], c["file"], c["line"].as_u64().unwrap_or(0)));
         // Task forms not saved yet, the open one as it is now.
         let live = self.creating.then(|| self.task_draft(cx)).filter(|d| d.has_content());
         let editing = self.editing_draft();
@@ -2477,7 +2476,7 @@ impl Shell {
                 serde_json::json!({"at": to.key(), "items": items})
             })
             .collect();
-        queued.sort_by_key(|q| q["at"].as_str().unwrap_or("").to_string());
+        queued.sort_by(|a, b| a["at"].as_str().cmp(&b["at"].as_str()));
         let rounds: Vec<serde_json::Value> = self
             .review_rounds
             .iter()
@@ -2677,9 +2676,37 @@ impl Shell {
         // Older unscoped drafts stay in the file. They have no safe destination.
     }
 
+    /// Switching roots must keep the live window's exclusive draft lock, even
+    /// while the demo uses its own entirely ephemeral state.
+    pub(crate) fn switch_world(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == mode {
+            return;
+        }
+        if !self.keep_drafts(cx) {
+            self.warn("Could not save drafts. The project is still open.", cx);
+            return;
+        }
+        self.keep_state(cx);
+        self.close_consoles(cx);
+        let session = self.session_guard.take();
+        let (live, demo) = (self.live.clone(), self.demo.clone());
+        if mode == Mode::Demo {
+            crate::demo::spawn_once(demo.clone());
+        }
+        window.replace_root(cx, |_, cx| {
+            let mut shell = Shell::new(live, demo, mode, Page::Overview, cx);
+            shell.visiting_demo = mode == Mode::Demo;
+            shell.session_guard = session;
+            if mode == Mode::Live && shell.session_guard.is_some() {
+                shell.restore_last(cx);
+            }
+            shell
+        });
+    }
+
     /// Shows what the last window showed, and keeps this one's state from now on.
     pub fn restore_last(&mut self, cx: &mut Context<Self>) {
-        if self.mode == Mode::Live && !cfg!(test) {
+        if self.mode == Mode::Live && !cfg!(test) && self.session_guard.is_none() {
             self.session_guard = crate::diagnostics::Session::begin();
             if self.session_guard.is_none() {
                 self.warn("Draft storage is busy or unavailable. This window uses a separate conversation.", cx);
@@ -4005,7 +4032,7 @@ impl Shell {
     /// Types the console's line at the command, as Return does at a terminal.
     fn console_send(&mut self, cx: &mut Context<Self>) {
         let Some(console) = self.console.clone() else { return };
-        let line = self.console_input.read(cx).text().to_string();
+        let line = self.console_input.read(cx).text();
         if console.demo_start.is_some() {
             let yes = matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes");
             self.answer_demo_services(yes, cx);
@@ -4599,19 +4626,10 @@ impl Shell {
         }
         let tail = Arc::new(LogTail { container: container.to_string(), role: role.to_string(), ..Default::default() });
         self.output_fields.borrow_mut().remove("container-log");
-        self.tail = Some(tail.clone());
-        if self.mode == Mode::Demo {
-            if let Ok(mut lines) = tail.lines.lock() {
-                *lines = demo::log_lines(container, role);
-            }
-        } else {
-            let args = live::container_log_args(cli, &tail.container);
-            std::thread::spawn(move || {
-                let mut command = std::process::Command::new(&args[0]);
-                command.args(&args[1..]);
-                live::follow_log(command, &tail, 300);
-            });
+        if let Ok(mut lines) = tail.lines.lock() {
+            *lines = demo::log_lines(container, role);
         }
+        self.tail = Some(tail);
         self.scrolls.get_mut().remove("container-log");
         self.tail_scroll.scroll_to_bottom();
         cx.notify();
@@ -4742,7 +4760,7 @@ impl Shell {
 
     /// The scrolling place a conversation is drawn in, as `tops_of` decides it, with where it
     /// was last drawn there.
-    pub fn talk_place(&self, thread: &Arc<crate::acp::Thread>) -> Option<(gpui::ScrollHandle, Rc<Cell<(usize, f32, f32, f32)>>)> {
+    pub fn talk_place(&self, thread: &Arc<crate::acp::Thread>) -> Option<(gpui::ScrollHandle, TalkPlace)> {
         let tops = self.tops_of(thread)?;
         let place = if Rc::ptr_eq(&tops, &self.fork_tops) {
             "fork-thread"
@@ -5199,7 +5217,7 @@ impl Shell {
     /// to a note, picks or a written answer to a question, or an offer or answer pressed.
     fn unsent_in(&self, cx: &App) -> std::collections::HashSet<usize> {
         let fields = self.ask_inputs.borrow();
-        let written = fields.iter().filter(|(_, f)| !f.read(cx).text().trim().is_empty()).map(|(k, _)| k.0);
+        let written = fields.iter().filter(|(_, f)| !f.read(cx).content.trim().is_empty()).map(|(k, _)| k.0);
         self.note_drafts
             .iter()
             .map(|d| d.0)
@@ -6456,7 +6474,7 @@ impl Shell {
         }
         let to = crate::queue::To::Agent(project.clone());
         let editing = self.queues.editing(&to).is_some();
-        let typed = !self.agent_input.read(cx).text().trim().is_empty() || (!editing && self.has_answers(Some(&thread), cx));
+        let typed = !self.agent_input.read(cx).content.trim().is_empty() || (!editing && self.has_answers(Some(&thread), cx));
         let steps = self.talk_steps(false, thread.has_you(), cx);
         // Read from the frame's own project list: asking the window for it here would wait on
         // the lock this frame holds.
@@ -7743,7 +7761,7 @@ impl Shell {
             return;
         }
         // Each project's folder, and its forks' folders beside it in `<project>-forks/<fork>`.
-        let places: Vec<(String, String, Vec<(String, String)>)> = {
+        let places: Vec<crate::history::ProjectFolders> = {
             let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
             world
                 .projects
@@ -8592,12 +8610,11 @@ impl Shell {
         cx.notify();
     }
 
-    /// The rows the pointer has marked for a comment: a drag in progress,
-    /// or the lines the open comment field is about.
     /// The line the keyboard is on in the open diff: the one the arrows moved to, or the first
     /// one in view.
     pub fn line_cursor(&self) -> Option<usize> {
-        let lines = self.diff_lines.borrow();
+        let layout = self.diff_layout.borrow();
+        let lines = &layout.as_ref()?.lines;
         self.line_at.get().filter(|at| lines.binary_search(at).is_ok()).or_else(|| {
             let top = self.diff_top.get().unwrap_or(0);
             lines.get(lines.partition_point(|row| *row < top)).or_else(|| lines.first()).copied()
@@ -8606,7 +8623,8 @@ impl Shell {
 
     /// Up and Down in the focused diff.
     pub fn step_line(&mut self, by: isize, cx: &mut Context<Self>) {
-        let lines = self.diff_lines.borrow();
+        let layout = self.diff_layout.borrow();
+        let Some(lines) = layout.as_ref().map(|l| &l.lines) else { return };
         let Some(at) = self.line_cursor().and_then(|row| lines.binary_search(&row).ok()) else { return };
         // The first press shows where the keyboard is; the next ones move.
         let to = if self.line_at.get().is_none() { at } else { (at as isize + by).clamp(0, lines.len() as isize - 1) as usize };
@@ -8687,7 +8705,7 @@ impl Shell {
     fn can_fold(&mut self, file: &FileSpan, cx: &mut Context<Self>) -> bool {
         let row = self.composing.or_else(|| self.open_comments().get(self.replying?)?.row);
         if row.is_some_and(|row| row > file.row && row < file.end) {
-            if self.editing.is_some() || !self.comment_input.read(cx).text().is_empty() {
+            if self.editing.is_some() || !self.comment_input.read(cx).content.is_empty() {
                 self.warn("Finish or cancel your comment before folding this file.", cx);
                 return false;
             }
@@ -9128,7 +9146,7 @@ impl Shell {
         let Some(Landing::Fork { project, name }) = self.landing.clone() else { return };
         let landing = Landing::Fork { project: project.clone(), name: name.clone() };
         let pending: Vec<Comment> = self.open_comments().iter().filter(|c| c.unsent()).cloned().collect();
-        let note = self.review_note.read(cx).text().to_string();
+        let note = self.review_note.read(cx).text();
         let feedback = review_feedback(&pending, &note);
         if feedback.trim().is_empty() || self.sending {
             return;
@@ -9327,7 +9345,7 @@ impl Shell {
 
     /// Drops the review being written: its note and every comment on a line not yet sent.
     pub fn discard_review(&mut self, cx: &mut Context<Self>) {
-        let note = !self.review_note.read(cx).text().trim().is_empty();
+        let note = !self.review_note.read(cx).content.trim().is_empty();
         self.review_note.update(cx, |i, cx| i.set_text("", cx));
         let mut dropped = usize::from(note);
         if let Some(landing) = self.landing.clone()
@@ -11089,7 +11107,7 @@ impl Shell {
     /// The form's main button investigates: Context, Acceptance or Approach is still empty, so
     /// an agent has to finish the description before anyone can work on the task.
     pub fn investigates_by_default(&self, cx: &App) -> bool {
-        (1..4).any(|i| self.create_inputs[i].read(cx).text().trim().is_empty())
+        (1..4).any(|i| self.create_inputs[i].read(cx).content.trim().is_empty())
     }
 
     /// Files the task the form describes, as it is written.
@@ -11127,7 +11145,7 @@ impl Shell {
         // coop files a task with all three or with none. An agent finishes a form that has
         // less: the task is filed by its title, and what is written goes to the agent.
         let noted = investigate && filled != 3;
-        if !noted && filled != 3 && (!self.create_subtasks.is_empty() || !self.subtask_input.read(cx).text().trim().is_empty()) {
+        if !noted && filled != 3 && (!self.create_subtasks.is_empty() || !self.subtask_input.read(cx).content.trim().is_empty()) {
             return self.warn("Tasks with subtasks need context, acceptance and approach.", cx);
         }
         if !noted && filled != 0 && filled != 3 {
@@ -11138,7 +11156,7 @@ impl Shell {
             self.create_subtasks.push(subtask);
             self.subtask_input.update(cx, |i, cx| i.set_text("", cx));
         }
-        if !self.label_input.read(cx).text().trim().is_empty() {
+        if !self.label_input.read(cx).content.trim().is_empty() {
             self.add_label(cx);
         }
         let (labels, subtasks, files, priority, to_queue) = (
@@ -11965,7 +11983,7 @@ impl Shell {
 
     /// cmd-k: opens the quick switcher with its filter empty and focused, or closes it.
     pub fn toggle_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.lightbox.is_none() && self.setup.is_none() {
+        if self.lightbox.is_none() && self.setup.is_none() && self.sheet.is_none() && !self.is_bare() {
             // A key is not a click outside the menu that just closed it: it always toggles.
             self.run_menu_shut = ("", 0.);
             self.toggle_filter_menu(views::switcher::MENU, window, cx);
@@ -13091,6 +13109,14 @@ impl Render for Shell {
         let shared = self.shared().clone();
         let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
         let w: &World = &world;
+        // Release the finished session once the refreshed policy has caught up.
+        // Keeping it after the panel disappears prevents idle updates.
+        if self.approval_fork.is_none()
+            && self.approve.as_ref().is_some_and(|s| s.told.load(Ordering::Relaxed) && s.done() == Some(true))
+            && self.approval.as_deref().is_some_and(|p| w.project(p).is_some_and(|p| !p.waits_on_network()))
+        {
+            self.close_approval(cx);
+        }
         self.signed_in = w.providers.iter().filter(|p| p.accounts.iter().any(|a| a.ok)).map(|p| p.name.to_lowercase()).collect();
         if let Some(text) = self.pick_switched.take() {
             self.say(text, cx);
@@ -13134,7 +13160,7 @@ impl Render for Shell {
             Page::Overview => views::overview::render(self, w, window, cx).into_any_element(),
             Page::Needs => views::needs::render(self, w, cx).into_any_element(),
             Page::Tasks => views::tasks::render(self, w, window, cx).into_any_element(),
-            Page::Review => views::review::render(self, w, cx).into_any_element(),
+            Page::Review => views::review::render(self, w, window, cx).into_any_element(),
             Page::Network if self.activity.open => views::activity::render(self, w, cx).into_any_element(),
             Page::Network => views::network::render(self, w, window, cx).into_any_element(),
             Page::Boxes => views::boxes::render(self, w, window, cx).into_any_element(),
@@ -13228,7 +13254,17 @@ impl Render for Shell {
                     && !onboarding
                     && !views::review::wide(self, w)
                     && views::review::has_list(w, &self.scope),
-                |d| d.child(div().absolute().top_0().left(px(RAIL + views::review::LIST_W - 1.)).w(px(1.)).h(px(72.)).bg(theme::rule())),
+                |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left(px(RAIL + views::review::list_width(window) - 1.))
+                            .w(px(1.))
+                            .h(px(72.))
+                            .bg(theme::rule()),
+                    )
+                },
             )
             // A window too narrow for the page and a side panel shows the panel alone: the page
             // dims behind it, a press there closes the panel, and Tab stays in the panel.
@@ -15181,19 +15217,7 @@ impl Scroll {
         let newest = if fresh > 0 { "New lines below: the newest line" } else { "The newest line" };
         Some(
             div().absolute().bottom(px(12.)).right(px(22.)).child(
-                div()
-                    .id(("log-steps", key))
-                    .p(px(2.))
-                    .flex()
-                    .items_center()
-                    .gap(px(1.))
-                    .rounded_full()
-                    .bg(theme::raised())
-                    .border_1()
-                    .border_color(theme::white(0.14))
-                    .opacity(if fresh > 0 { 0.85 } else { 0.4 })
-                    .hover(|s| s.opacity(1.0))
-                    .occlude()
+                scroll_steps(("log-steps", key), fresh > 0)
                     .child(step("log-start", "chevrons-up", "The first line", !at_top, -2, cx))
                     .child(step("log-prev", "chevron-up", "A page up", !at_top, -1, cx))
                     .child(step("log-next", "chevron-down", "A page down", !at_end, 1, cx))

@@ -749,24 +749,8 @@ fn sections(
                 steps.push(step("talk-next", "chevron-down", "Your next message, or an open question", !at_end, cx));
                 steps.push(step("talk-end", "chevrons-down", "The newest message", !at_end, cx));
             }
-            (!steps.is_empty()).then(|| {
-                div().absolute().bottom(px(12.)).right(px(18.)).child(
-                    div()
-                        .id("talk-steps")
-                        .p(px(2.))
-                        .flex()
-                        .items_center()
-                        .gap(px(1.))
-                        .rounded_full()
-                        .bg(theme::raised())
-                        .border_1()
-                        .border_color(theme::white(0.14))
-                        .opacity(0.4)
-                        .hover(|s| s.opacity(1.0))
-                        .occlude()
-                        .children(steps),
-                )
-            })
+            (!steps.is_empty())
+                .then(|| div().absolute().bottom(px(12.)).right(px(18.)).child(scroll_steps("talk-steps", false).children(steps)))
         })
 }
 
@@ -1268,7 +1252,7 @@ fn opened_paths(shell: &Shell, t: &Task) -> std::collections::HashSet<String> {
 
 /// A finished task's screenshots as its panel shows them, and how many of those the person has not
 /// opened yet. None for a task without screenshots.
-fn screens_of(shell: &Shell, t: &Task) -> Option<(Vec<Shot>, usize)> {
+fn screens_of(shell: &Shell, t: &Task) -> Option<(Rc<[Shot]>, usize)> {
     // A picture that could not be read has no mark to compare: a task with only those says nothing.
     if t.state != TaskState::Done || t.more.shots.iter().all(|s| s.key.is_none()) {
         return None;
@@ -1276,11 +1260,22 @@ fn screens_of(shell: &Shell, t: &Task) -> Option<(Vec<Shot>, usize)> {
     Some(task_screens(shell, t))
 }
 
-/// Any task's screenshots as its panel shows them, and how many of those are not opened yet.
-fn task_screens(shell: &Shell, t: &Task) -> (Vec<Shot>, usize) {
-    let paths: Vec<String> = t.more.shots.iter().map(|s| s.path.clone()).collect();
-    let shown: Vec<Shot> = shown_shots(&paths).into_iter().filter_map(|p| t.more.shots.iter().find(|s| s.path == p).cloned()).collect();
-    let new = shown.iter().filter(|s| s.key.as_ref().is_some_and(|k| !shell.seen.contains(k))).count();
+/// Resolve version pairs once per board snapshot. Opening a picture changes
+/// the seen set, so the unread count must stay live.
+fn panel_shots(t: &Task) -> Rc<[Shot]> {
+    let shots = &t.more.shots;
+    let paths: Vec<_> = shots.iter().map(|s| s.path.clone()).collect();
+    let by_path: std::collections::HashMap<_, _> = shots.iter().map(|s| (&s.path, s)).collect();
+    shown_shots(&paths).into_iter().map(|p| by_path[&p].clone()).collect()
+}
+
+fn unread<'a>(shots: &'a [Shot], seen: &'a std::collections::HashSet<String>) -> impl Iterator<Item = &'a Shot> {
+    shots.iter().filter(|s| s.key.as_ref().is_some_and(|k| !seen.contains(k)))
+}
+
+fn task_screens(shell: &Shell, t: &Task) -> (Rc<[Shot]>, usize) {
+    let shown = panel_shots(t);
+    let new = unread(&shown, &shell.seen).count();
     (shown, new)
 }
 
@@ -1315,7 +1310,7 @@ pub fn listed_in_screens(shell: &Shell, project: &str, id: &str, new: usize) -> 
 struct Screen<'a> {
     project: &'a Project,
     task: &'a Task,
-    shots: Vec<Shot>,
+    shots: Rc<[Shot]>,
     new: usize,
     number: Option<usize>,
 }
@@ -2229,8 +2224,13 @@ pub struct Board {
     /// Each column's cards in order: one per state, per project, or per label and then "No label".
     columns: Vec<Vec<At>>,
     /// The finished tasks with screenshots, newest first: every one, and the ones that pass.
-    pictured: Vec<At>,
-    pictured_shown: Vec<At>,
+    pictured: Vec<Pictures>,
+}
+
+struct Pictures {
+    at: At,
+    shots: Rc<[Shot]>,
+    matches: bool,
 }
 
 fn board(key: BoardKey, projects: &[&Project]) -> Board {
@@ -2316,8 +2316,8 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
     let mut pictured: Vec<At> =
         all.iter().copied().filter(|a| task(a).state == TaskState::Done && !task(a).more.shots.is_empty()).collect();
     pictured.sort_by(|a, b| task_target(&task(b).id).1.cmp(task_target(&task(a).id).1));
-    let pictured_shown = pictured.iter().copied().filter(pass).collect();
-    Board { key, shown, ideas, labels, counts, columns, pictured, pictured_shown }
+    let pictured = pictured.into_iter().map(|at| Pictures { at, shots: panel_shots(task(&at)), matches: pass(&at) }).collect();
+    Board { key, shown, ideas, labels, counts, columns, pictured }
 }
 
 /// Whether column `ci` of `count`, on a board scrolled `left` pixels across and at most `view`
@@ -2397,7 +2397,7 @@ fn release_choices(projects: &[&Project]) -> Option<Vec<ReleaseChoice>> {
             })
         })
         .collect();
-    tags.sort_by(|a, b| b.at.cmp(&a.at));
+    tags.sort_by_key(|tag| std::cmp::Reverse(tag.at));
     // Each project's own since its newest tag.
     let count = projects.iter().filter_map(|p| p.unreleased.as_ref()).map(|ids| ids.len()).sum();
     let unreleased = ReleaseChoice { pick: ReleasePick::Unreleased, name: "Unreleased".into(), count, at: None };
@@ -2478,7 +2478,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         return page_state(empty_state("tasks", "Reading tasks…", "")).into_any_element();
     }
     let one = projects.len() == 1;
-    let search = shell.task_search.read(cx).text().trim().to_lowercase();
+    let search = shell.task_search.read(cx).content.trim().to_lowercase();
     // The releases to pick from. Without a release tag in view there is no Release chip, and
     // no release picked.
     let choices = release_choices(&projects);
@@ -2489,7 +2489,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     // Todo, where it goes once it is described.
     let lists = board_for(shell, &projects, search, release);
     // The finished tasks with screenshots the person has not opened: the Screens segment's count.
-    let with_new = lists.pictured.iter().filter(|a| screens_of(shell, a.of(&projects).1).is_some_and(|(_, new)| new > 0)).count();
+    let with_new = lists.pictured.iter().filter(|p| unread(&p.shots, &shell.seen).next().is_some()).count();
     let backlog_total: usize = projects.iter().map(|p| p.backlog.len()).sum();
 
     // The toolbar: search, quick filters with what each would show, labels, grouping, backlog, new.
@@ -2518,11 +2518,16 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         }
     } else if shell.task_group == TaskGroup::Screens {
         screens = lists
-            .pictured_shown
+            .pictured
             .iter()
-            .filter_map(|a| {
-                let (project, task) = a.of(&projects);
-                screens_of(shell, task).map(|(shots, new)| Screen { project, task, shots, new, number: None })
+            .filter(|p| p.matches)
+            .filter_map(|p| {
+                let (project, task) = p.at.of(&projects);
+                if task.more.shots.iter().all(|s| s.key.is_none()) {
+                    return None;
+                }
+                let new = unread(&p.shots, &shell.seen).count();
+                Some(Screen { project, task, shots: p.shots.clone(), new, number: None })
             })
             .filter(|screen| listed_in_screens(shell, &screen.project.name, &screen.task.id, screen.new))
             .collect();
@@ -2531,7 +2536,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         let unopened = screens.iter().filter(|s| s.new > 0);
         shell.screens_visit.borrow_mut().extend(unopened.map(|s| (s.project.name.clone(), s.task.id.clone())));
     }
-    let empty = match (shell.screens_pick.is_some(), lists.pictured_shown.is_empty(), filtering) {
+    let empty = match (shell.screens_pick.is_some(), !lists.pictured.iter().any(|p| p.matches), filtering) {
         (true, _, _) => ("No task here has these ids", ""),
         (false, true, true) => ("Nothing matches", ""),
         (false, true, false) => ("No finished task has screenshots", "A task's screenshots show here once it is done."),
@@ -3349,7 +3354,7 @@ fn queue_picker(shell: &Shell, p: &Project, chosen: Option<&str>, cx: &mut Conte
 fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Shell>) -> Div {
     let projects: Vec<&Project> = w.projects.iter().collect();
     let chosen = shell.create_project.clone().unwrap_or_default();
-    let titled = !shell.create_inputs[0].read(cx).text().trim().is_empty();
+    let titled = !shell.create_inputs[0].read(cx).content.trim().is_empty();
     let project = w.project(&chosen);
     let queue = project.and_then(|p| shell.draft_queue(p));
     let files: Vec<String> = shell.create_files.iter().map(|f| f.to_string_lossy().into_owned()).collect();
@@ -3543,7 +3548,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                         // The subtask being typed is already a row; a fresh row waits under it.
                         // Enter, or a click on that row, starts the next one.
                         .map(|d| {
-                            let typing = !shell.subtask_input.read(cx).text().trim().is_empty();
+                            let typing = !shell.subtask_input.read(cx).content.trim().is_empty();
                             let row = || div().min_h(px(32.)).px(px(10.)).flex().items_center().gap(px(9.));
                             d.child(
                                 row()
@@ -5183,7 +5188,7 @@ fn composer_box(shell: &Shell, thread: Option<&std::sync::Arc<crate::acp::Thread
         shell.thread_input.clone(),
         editing,
         thread.is_some_and(|t| t.busy()),
-        !shell.thread_input.read(cx).text().trim().is_empty() || (!editing && shell.has_answers(thread, cx)),
+        !shell.thread_input.read(cx).content.trim().is_empty() || (!editing && shell.has_answers(thread, cx)),
         "Type a message first.",
         cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.send_thread(cx)),
         cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.stop_thread(cx)),
@@ -5461,10 +5466,9 @@ fn table_view(
 
 /// Markdown blocks as they are read: writing that can be selected, headings by size, framed
 /// code with a copy button, tables as a grid, quotes behind a bar, check lists and rules.
-pub fn rich_view(
+fn rich_view(
     shell: &Shell,
-    key: (usize, usize),
-    version: u64,
+    (key, version): ((usize, usize), u64),
     blocks: &[crate::markdown::Block],
     dir: &str,
     asking: Option<&std::sync::Arc<crate::acp::Thread>>,
@@ -5755,7 +5759,7 @@ pub fn rich_view(
                             )
                         })
                         .when(replying, |d| {
-                            let empty = shell.comment_input.read(cx).text().trim().is_empty();
+                            let empty = shell.comment_input.read(cx).content.trim().is_empty();
                             d.child(
                                 div().px(px(12.)).pb(px(10.)).flex().flex_col().gap(px(8.)).child(shell.comment_input.clone()).child(
                                     div()
@@ -6356,7 +6360,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
             // Where the first row is now: where it was drawn, moved by the scrolling since.
             let first = top + f32::from(handle.offset().y) - used + TALK_GAP;
             let span = view_bottom - view_top;
-            ((of == key && span > 1.0).then(|| (view_top - span - first, view_bottom + span - first)), width)
+            ((of == key && span > 1.0).then_some((view_top - span - first, view_bottom + span - first)), width)
         }
         None => (None, 0.0),
     };
@@ -6518,7 +6522,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                 let blocks = shell.blocks((key, ix), version, text, &thread.spec.dir);
                 // A question can be answered while it is the last thing said.
                 let asking = last.then_some(thread);
-                rich_view(shell, (key, ix), version, &blocks, &thread.spec.dir, asking, answered.get(&ix).map(|a| a.as_slice()), cx)
+                rich_view(shell, ((key, ix), version), &blocks, &thread.spec.dir, asking, answered.get(&ix).map(|a| a.as_slice()), cx)
                     .when(blocked && !busy, |d| d.child(as_answer(ix, text, cx)))
                     .into_any_element()
             }
@@ -6589,7 +6593,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                     .border_l_1()
                                     .border_color(theme::white(0.10))
                                     .text_size(px(12.5))
-                                    .child(rich_view(shell, dkey, version, &blocks, &thread.spec.dir, None, None, cx)),
+                                    .child(rich_view(shell, (dkey, version), &blocks, &thread.spec.dir, None, None, cx)),
                             );
                         }
                     }
@@ -6988,10 +6992,13 @@ mod prose_tests {
     #[test]
     fn a_file_with_one_long_fact_puts_every_fact_under_its_key() {
         let stacked = |text: &str| -> Vec<bool> {
-            parse_prose(text, false).iter().filter_map(|b| matches!(b, Prose::Field { .. }).then_some(b)).map(|b| match b {
-                Prose::Field { stacked, .. } => *stacked,
-                _ => unreachable!(),
-            }).collect()
+            parse_prose(text, false)
+                .into_iter()
+                .filter_map(|b| match b {
+                    Prose::Field { stacked, .. } => Some(stacked),
+                    _ => None,
+                })
+                .collect()
         };
         assert_eq!(stacked("Status: done\nTraps: none yet\n"), vec![false, false]);
         let long = format!("Status: done\nTraps: {}\n", "a long note ".repeat(8));
@@ -7050,7 +7057,7 @@ mod board_tests {
 
     #[test]
     fn a_picked_release_shows_its_tasks_with_the_search_and_labels() {
-        let world = vec![
+        let world = [
             Project {
                 name: "atlas".into(),
                 tasks: vec![
@@ -7137,6 +7144,21 @@ mod board_tests {
     }
 
     #[test]
+    fn cached_pairs_follow_seen_marks_without_counting_hidden_versions() {
+        let mut t = task("task", TaskState::Done, &[]);
+        t.more.shots = ["before", "v1", "v2", "v3"]
+            .map(|name| Shot { path: format!("/task/screenshots/view/{name}.png"), key: Some(name.into()) })
+            .to_vec();
+        let shots = panel_shots(&t);
+        let mut seen = std::collections::HashSet::new();
+        assert_eq!(unread(&shots, &seen).count(), 2);
+        seen.insert("before".to_owned());
+        assert_eq!(unread(&shots, &seen).count(), 1);
+        seen.insert("v3".to_owned());
+        assert_eq!(unread(&shots, &seen).count(), 0);
+    }
+
+    #[test]
     fn the_screens_view_lists_finished_pictured_tasks_and_an_agents_list_in_its_order() {
         let shot = |path: &str| Shot { path: path.into(), key: Some(path.into()) };
         let mut tasks = vec![
@@ -7160,12 +7182,15 @@ mod board_tests {
             },
         ];
         let view: Vec<&Project> = world.iter().collect();
-        let ids = |list: &[At]| list.iter().map(|a| a.of(&view).1.id.clone()).collect::<Vec<_>>();
+        let ids = |b: &Board, matched: bool| {
+            b.pictured.iter().filter(|p| !matched || p.matches).map(|p| p.at.of(&view).1.id.clone()).collect::<Vec<_>>()
+        };
         let made = board(key(&view, "", TaskGroup::Screens), &view);
-        assert_eq!(ids(&made.pictured), ["2026-12-03-new", "2026-12-01-old"], "finished tasks with pictures, newest first");
-        assert_eq!(ids(&made.pictured_shown), ids(&made.pictured));
+        assert_eq!(ids(&made, false), ["2026-12-03-new", "2026-12-01-old"], "finished tasks with pictures, newest first");
+        assert_eq!(ids(&made, true), ids(&made, false));
         let searched = board(key(&view, "old", TaskGroup::Screens), &view);
-        assert_eq!((ids(&searched.pictured), ids(&searched.pictured_shown)), (ids(&made.pictured), vec!["2026-12-01-old".to_string()]));
+        assert_eq!(ids(&searched, false), ids(&made, false));
+        assert_eq!(ids(&searched, true), ["2026-12-01-old"]);
         // The agent's numbers stay its own when an id names nothing, in any state and queue.
         let named = [("atlas", "2026-12-04-open"), ("atlas", "gone"), ("ledger", "2026-12-06-l"), ("atlas", "2026-12-05-idea")];
         let pick: Vec<(String, String)> = named
