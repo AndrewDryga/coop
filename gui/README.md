@@ -547,9 +547,9 @@ the fork's background loop. A conversation can keep a box active on its own.
 A task that needs a host session appears in Needs you with its handoff reason. It and
 tasks that depend on it wait in the timeline until that handoff clears.
 
-A sign and a push print into the branch's Activity tab as they run. Every command's output goes to
-a file in `~/.cache/coop-gui/run` and not to a pipe, so the command finishes even if the window
-closes while it runs.
+**Sign** shows progress on the button and opens a terminal only if signing fails.
+**Push** and **Sign and push** show live output in the bottom terminal. Coop logs
+these commands to `~/.cache/coop-gui/run` so they can finish if the window closes.
 
 A change's size is shown as lines added and removed and five squares: green for the share that
 was added, red for the share removed. A side that changed anything keeps one square.

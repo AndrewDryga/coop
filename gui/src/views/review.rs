@@ -3220,6 +3220,7 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
             )
         })
         .child(match held(true) {
+            _ if shell.running_on(OpKind::Sign, &project.name) => busy_button("branch-sign", "Signing"),
             Some(why) => idle_button("branch-sign", "Sign", why),
             None => button("branch-sign", "Sign", false)
                 .tooltip(tip("Signs the unsigned commits with your key. Their IDs change. Nothing is pushed."))
@@ -3236,7 +3237,7 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
                 .items_center()
                 .gap(px(1.))
                 .child(match held(false) {
-                    _ if shell.pushing(&project.name) => {
+                    _ if shell.running_on(OpKind::Push, &project.name) => {
                         busy_button("branch-push", if unsigned > 0 { "Signing and pushing" } else { "Pushing" }).rounded_r(px(0.))
                     }
                     Some(why) => idle_button("branch-push", if unsigned > 0 { "Sign and push" } else { "Push" }, why).rounded_r(px(0.)),
@@ -4042,8 +4043,9 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
             section("Not pushed", shown_of(shown, unpushed_all.iter().map(|(_, b)| b.ahead.len()).sum()))
                 .child(div().flex_1())
                 .when(!pushable.is_empty(), |d| {
-                    let signing: usize = unpushed_all.iter().filter(|(p, _)| shell.pushing(&p.name)).map(|(_, b)| b.unsigned()).sum();
-                    d.child(if pushable.iter().any(|p| shell.pushing(p)) {
+                    let signing: usize =
+                        unpushed_all.iter().filter(|(p, _)| shell.running_on(OpKind::Push, &p.name)).map(|(_, b)| b.unsigned()).sum();
+                    d.child(if pushable.iter().any(|p| shell.running_on(OpKind::Push, p)) {
                         busy_button("push-all", if signing > 0 { "Signing and pushing" } else { "Pushing" })
                             .h(px(24.))
                             .px(px(9.))

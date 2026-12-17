@@ -3413,8 +3413,12 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     }
     let unsigned_before = ahead(cx, "dispatch").1;
     click(cx, 1275.0, 93.0);
+    let quiet =
+        |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.consoles.iter().all(|c| c.title != "coop sign")).unwrap_or(false);
+    let quiet_start = quiet(cx);
     let signed = wait_op(cx).await == Some(0);
     check("Sign signs the branch's unsigned commits", unsigned_before > 0 && signed && ahead(cx, "dispatch").1 == 0);
+    check("successful signing leaves the terminal closed throughout", quiet_start && quiet(cx));
 
     // Push one branch, then every branch that is left. The button pushes at once.
     let _ = window.update(cx, |shell, _, cx| {

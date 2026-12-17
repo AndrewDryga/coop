@@ -3265,9 +3265,9 @@ impl Shell {
         self.show_console(tab, cx);
     }
 
-    /// Opens a terminal tab that shows what a Sign or a Push prints, as it runs. Closing the tab
-    /// loses the output and stops nothing.
-    fn op_console(&mut self, op: &Arc<Op>, dir: &str, cx: &mut Context<Self>) {
+    /// Push streams live. Sign keeps its log on the operation until a failure.
+    /// Retrying clears the previous failure without opening a replacement.
+    fn op_console(&mut self, op: &Arc<Op>, cx: &mut Context<Self>) {
         let what = if op.kind == OpKind::Sign { "Sign" } else { "Push" };
         let label = match op.projects.len() {
             0 | 1 => format!("{what} · {}", op.project),
@@ -3275,6 +3275,9 @@ impl Shell {
         };
         if let Some(old) = self.consoles.iter().find(|c| c.pid == 0 && c.label == label).cloned() {
             self.remove_console(&old);
+        }
+        if op.kind == OpKind::Sign && op.state.lock().unwrap_or_else(|e| e.into_inner()).exit.is_none_or(|code| code == 0) {
+            return;
         }
         let console = Arc::new(Console {
             label,
@@ -3285,7 +3288,7 @@ impl Shell {
             demo_start: None,
             keys: std::sync::Mutex::new(None),
             pid: 0,
-            dir: dir.to_string(),
+            dir: self.project_path(&op.project).unwrap_or_default(),
             stops: None,
         });
         let (text, op) = (console.text.clone(), op.clone());
@@ -9639,9 +9642,8 @@ impl Shell {
         self.publishing_pr || self.checkout_writing || self.op.as_ref().is_some_and(|op| op.state.lock().map(|s| s.exit.is_none()).unwrap_or(false))
     }
 
-    /// A push is running, and it pushes this project.
-    pub fn pushing(&self, project: &str) -> bool {
-        self.op.as_ref().is_some_and(|op| op.kind == OpKind::Push && op.covers(project)) && self.op_running()
+    pub fn running_on(&self, kind: OpKind, project: &str) -> bool {
+        self.op.as_ref().is_some_and(|op| op.kind == kind && op.covers(project) && op.state.lock().is_ok_and(|s| s.exit.is_none()))
     }
 
     /// The last check or merge this window ran on a fork.
@@ -9662,7 +9664,7 @@ impl Shell {
     }
 
     /// Runs a fork's checks, merges a fork, signs a branch, or signs and
-    /// pushes branches, and shows the output as it is printed.
+    /// pushes branches. Each operation keeps its own output.
     ///
     /// A merge is `coop fork merge <name> --yes`. `--yes` answers both of
     /// coop's questions, so the fork is deleted once its commits are in. The
@@ -9779,8 +9781,7 @@ impl Shell {
                 self.select_landing(Landing::Branch { project: project.clone() }, cx);
             }
             self.tab = Tab::Summary;
-            let dir = self.project_path(&project).unwrap_or_default();
-            self.op_console(&op, &dir, cx);
+            self.op_console(&op, cx);
         }
         if self.mode == Mode::Demo {
             let shared = self.demo.clone();
@@ -9863,7 +9864,10 @@ impl Shell {
             }
             (OpKind::Merge, _) => self.warn("coop did not merge it. The output says why.", cx),
             (OpKind::Sign, 0) => self.say("Signed.", cx),
-            (OpKind::Sign, _) => self.warn("coop could not sign. The output says why.", cx),
+            (OpKind::Sign, _) => {
+                self.op_console(&op, cx);
+                self.warn("coop could not sign. The output says why.", cx);
+            }
             (OpKind::Push, 0) => {
                 let signed = op.state.lock().map(|s| s.lines.iter().any(|l| l.trim_start().starts_with("Signing"))).unwrap_or(false);
                 let did = if signed { "Signed and pushed" } else { "Pushed" };

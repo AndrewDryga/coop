@@ -45,7 +45,13 @@ conversations and Super Agent. Match the log to the conversation even when forks
 share a launch directory. Count only actual queue time as waiting for a startup slot.
 Keep preparatory work off the path of the first message.
 
+Keep standalone signing in the branch controls. Show progress on the button
+and open the terminal only when signing fails.
+
 ## Changelog
+- 2026-12-16 — The owner flagged a terminal showing only successful signing.
+  Checked Review and Needs you. Both lead to the same branch action. Push
+  and Sign and push still stream progress across branches.
 - 2026-12-16 — Checked sidebar jumps in Review and Uncommitted changes.
   Removed the single-file mode and its return button from the checkout.
 - 2026-12-16 — Checked the Stage, Discard and navigation controls together
