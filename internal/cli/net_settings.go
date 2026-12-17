@@ -10,6 +10,11 @@ import (
 	"github.com/AndrewDryga/coop/internal/scaffold"
 )
 
+type networkSettingsJSON struct {
+	scaffold.NetworkSettings
+	ApprovalDigest string `json:"approval_digest,omitempty"`
+}
+
 // Editing a request is separate from approving it. In particular, never
 // answer a new approval (which may also include secrets, SSH or MCP) here.
 func (a *app) cmdNetSettings(args []string) (int, error) {
@@ -46,5 +51,46 @@ func (a *app) cmdNetSettings(args []string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	return 0, netWriteJSON(os.Stdout, plan)
+	doc := networkSettingsJSON{NetworkSettings: plan}
+	if plan.Proposed != nil && plan.Mode != plan.FromMode {
+		doc.ApprovalDigest = a.modeApprovalDigest(repo, plan, mode)
+	}
+	return 0, netWriteJSON(os.Stdout, doc)
+}
+
+// Only offer a combined button if the settings preview shows everything
+// a yes would do. An unavailable or wider review still permits a file edit.
+func (a *app) modeApprovalDigest(repo string, plan scaffold.NetworkSettings, mode egress.Mode) string {
+	if len(plan.Proposed.Box.SSH) != 0 || len(plan.Proposed.Box.Secrets) != 0 {
+		return ""
+	}
+	review, err := box.PreviewProjectNetworkEdit(a.cfg, repo, plan.Proposed)
+	if err != nil || review.Unchanged() {
+		return ""
+	}
+	deps, err := a.reviewProjectDependencies(context.Background(), repo)
+	if err != nil || deps.usesErr != nil {
+		return ""
+	}
+	doc := approveReviewDocument(review, nil, deps)
+	if doc.NeedsTerminal != "" || len(doc.SSHNotApproved) != 0 {
+		return ""
+	}
+	if old := doc.Approved; old != nil {
+		if old.Mode.Word() != plan.FromMode || len(old.Secrets) != 0 || len(old.SSH) != 0 {
+			return ""
+		}
+		shown, err := egress.NormalizeRules(plan.Removed)
+		if _, hidden := box.NetworkRuleDiff(old.Rules, shown); err != nil || len(hidden) != 0 {
+			return ""
+		}
+	}
+	// Compare to a mode-only approval using the same digest as approve --yes.
+	// This excludes service grants, dependencies, MCP and any other decisions.
+	onlyMode := approveReviewJSON{Project: doc.Project, Approved: doc.Approved,
+		Approve: &approveAccessJSON{Mode: mode, Rules: []egress.Rule{}}}
+	if doc.Digest != approveReviewDigest(onlyMode) {
+		return ""
+	}
+	return doc.Digest
 }

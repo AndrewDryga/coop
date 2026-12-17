@@ -214,7 +214,11 @@ type projectNetworkReviewInputs struct {
 var afterNetworkReviewInputsLoaded func()
 
 func loadProjectNetworkReviewInputs(cfg *config.Config, repo string) (projectNetworkReviewInputs, error) {
-	canonical, p, root, exposed, input, err := networkProjectInputs(cfg, repo)
+	return projectNetworkReviewFor(cfg, repo, nil)
+}
+
+func projectNetworkReviewFor(cfg *config.Config, repo string, proposed *project.Project) (projectNetworkReviewInputs, error) {
+	canonical, p, root, exposed, input, err := networkProjectInputsFor(cfg, repo, proposed)
 	if err != nil {
 		return projectNetworkReviewInputs{}, err
 	}
@@ -248,10 +252,16 @@ func loadProjectNetworkReviewInputs(cfg *config.Config, repo string) (projectNet
 // one it would replace. It cannot be committed. `coop approve --json` prints it, and
 // `coop approve --digest <digest> --yes` compares it before it reviews for real.
 func PreviewProjectNetwork(cfg *config.Config, repo string) (*ProjectNetworkApproval, error) {
+	return PreviewProjectNetworkEdit(cfg, repo, nil)
+}
+
+// PreviewProjectNetworkEdit reviews a proposed configuration without writing
+// it. Only the preview accepts an edit. A real approval always reads disk.
+func PreviewProjectNetworkEdit(cfg *config.Config, repo string, proposed *project.Project) (*ProjectNetworkApproval, error) {
 	if cfg == nil {
 		return nil, errors.New("network approval requires host configuration")
 	}
-	inputs, err := loadProjectNetworkReviewInputs(cfg, repo)
+	inputs, err := projectNetworkReviewFor(cfg, repo, proposed)
 	if err != nil {
 		return nil, err
 	}
@@ -544,6 +554,10 @@ func approvalMode(input networkstate.Admission, before *networkstate.Approval) e
 // configuration and the admission inputs both the access view and the approval
 // review are built from, so neither can read a different project than a launch.
 func networkProjectInputs(cfg *config.Config, repo string) (string, *project.Project, string, []string, networkstate.Admission, error) {
+	return networkProjectInputsFor(cfg, repo, nil)
+}
+
+func networkProjectInputsFor(cfg *config.Config, repo string, p *project.Project) (string, *project.Project, string, []string, networkstate.Admission, error) {
 	fail := func(err error) (string, *project.Project, string, []string, networkstate.Admission, error) {
 		return "", nil, "", nil, networkstate.Admission{}, err
 	}
@@ -551,9 +565,11 @@ func networkProjectInputs(cfg *config.Config, repo string) (string, *project.Pro
 	if err != nil {
 		return fail(err)
 	}
-	p, err := project.Load(repo)
-	if err != nil {
-		return fail(err)
+	if p == nil {
+		p, err = project.Load(repo)
+		if err != nil {
+			return fail(err)
+		}
 	}
 	root, err := NetworkStatePath()
 	if err != nil {

@@ -32,12 +32,14 @@ Keep coop's words for the question, and show only what a yes saves plus what the
 by hand. A save that leaves another review waiting shows that review next in the same panel. Check
 in the self-test (`--selftest`) that the button opens the panel and a yes settles the request.
 
-Keep a project settings save separate from a permission decision. Preview the
-old and new values together once per changed field and list every rule that
-will be removed. Keep the reach of Open mode visible beside the control.
+Ask once when the preview covers the whole permission change. Show the old
+and new values together once per changed field and list every rule that will
+be removed. Keep the reach of Open mode visible beside the control.
 Keep the preview header and last changes visible during a new read. Disable
-Save until the new digest arrives. If the new file requests access, read and
-show the new approval and wait for an explicit answer.
+Save until the new digest arrives. Offer **Save and approve** only with an
+exact approval digest from that preview. Recheck both the settings and the
+permission after saving. Show a fresh review for anything else. A file-only
+save never grants permission.
 
 Keep routine next-run policy explanations in the Network settings tooltip.
 The live session diagram only needs actionable warnings and data availability.
@@ -45,6 +47,10 @@ Leave empty history quiet. Show progress in the selected session while waiting
 for its first snapshot. Report a failed read only after the reader fails.
 
 ## Changelog
+- 2026-12-16 — The owner flagged two identical reviews for Open. Checked
+  project and fork mode edits, service rules and SSH follow-ups. Rule
+  additions already have an explicit combined action. SSH still needs its
+  separate key review.
 - 2026-12-16 — Checked the map, connections, record drawer and settings
   after the owner reported a false failure and a flickering preview. The
   drawer already distinguished a pending read from a failed one.

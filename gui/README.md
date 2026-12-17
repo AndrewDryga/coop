@@ -343,11 +343,12 @@ when you review an access request. Choose **Filtered**, **Open** or **Offline**.
 Turn off **Use project services** if the box doesn't need the project's Compose
 services. Offline boxes can't reach services or the agent's provider.
 
-Review the changes before choosing **Save settings**. This updates
-`.agent/project.yaml` in the selected checkout. Filtered mode keeps unrelated
-rules when you turn off services. Open and Offline remove all filtered rules.
-If any permissions need approval, review them separately in the same panel.
-Declining those permissions leaves the saved project file in place.
+Filtered mode keeps unrelated rules when you turn off services. Open and
+Offline remove all filtered rules. Review the changes to `.agent/project.yaml`.
+When only the displayed mode change needs approval, choose **Save and approve**
+to apply it in one step. **Save only** and **Save settings** update the file
+without granting access. Changed or additional permissions get their own
+review in the same panel. Declining leaves the file edit in place.
 
 The map shows what the policy allows as well as what was used. A host a box reached is filled.
 A host the policy allows and nothing has used is outlined and says "Allowed, not used". With a

@@ -87,9 +87,11 @@ To allow a site for a single run, see [access for one run](#access-for-one-run).
 
 In the desktop app, select the project and open **Network → Network settings**.
 Choose the mode and whether to **Use project services**. The preview lists any
-rules the change removes. **Save settings** updates `.agent/project.yaml`.
-If the panel asks for approval, check the permissions before approving.
-Declining keeps the file edit and leaves the request unapproved.
+rules the change removes. When the mode change is the only permission to review,
+**Save and approve** updates `.agent/project.yaml` and approves the change for
+new runs and running editor sessions. **Save only** and **Save settings** just
+update the file. If the permissions change or include other requests, Coop
+shows a separate review. Declining leaves the saved file in place.
 
 For a project without extra destinations or services, Filtered works without
 adding rules. If a Compose file lists services this box can skip, clear **Use
@@ -98,7 +100,8 @@ while keeping other filtered rules. Open and Offline remove all filtered rules.
 Offline also prevents the agent from reaching its provider.
 
 The CLI offers the same preview. For example, `coop net settings --json filtered off`
-shows the change and its digest. Save that edit with
+shows the change and its digest. A matching mode review also includes
+`approval_digest` for `coop approve`. Save the file edit with
 `coop net settings --apply <digest> filtered off`, then use `coop approve` for
 any pending permissions.
 

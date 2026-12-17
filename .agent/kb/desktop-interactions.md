@@ -759,13 +759,20 @@ and draft checkpoint. A stats sample cannot refresh the inventory time. A cached
 is current only once this process has seen its status from the watch. A runtime switch
 can hide services, so leave restart to the user for that session.
 
+## Network settings
+
 The Network approval session also opens for a project with no pending access.
 The settings preview replaces the permission buttons until the person cancels
-or saves. After Save settings, read a fresh review from the same checkout.
+or saves. The CLI can preview a mode-only approval against the proposed file.
+Save and approve binds both digests to the click. After saving, check the
+mode and services toggle as well as the fresh review from the same checkout.
+The approval digest covers grants and the previous approval but excludes the
+services toggle. A file-only save or a mismatch leaves any review unanswered.
 Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-16 — Checked mode edits, file-only saves and changed approval requests.
 - 2026-12-16 — Verified independent discard recovery, conflict checks and compact hunk storage.
 - 2026-12-16 — Measured the loop probe against full project status and
   traced discard rollback, preview reuse and commit draft cancellation.

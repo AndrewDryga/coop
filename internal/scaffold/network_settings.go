@@ -25,6 +25,8 @@ type NetworkSettings struct {
 	FromServices bool          `json:"from_services"`
 	Removed      []egress.Rule `json:"removed,omitempty"`
 	Digest       string        `json:"digest,omitempty"`
+	// Proposed is the parsed preview, for a read-only host access review.
+	Proposed *project.Project `json:"-"`
 }
 
 var errSettingsChanged = errors.New("project settings changed since the preview. Review the project again")
@@ -115,6 +117,7 @@ func ProjectNetworkSettings(repo string, inherited func() (egress.Mode, error), 
 	sum.Write(next)
 	plan.Digest = fmt.Sprintf("%x", sum.Sum(nil))
 	if digest == "" {
+		plan.Proposed = p
 		return plan, nil
 	}
 	if digest != plan.Digest {

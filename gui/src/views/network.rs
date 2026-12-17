@@ -1222,35 +1222,38 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             .child(said(line.trim_start_matches(['✓', '⚠']).trim().to_string(), color))
     }));
     let foot = match (preview, &review.question, review.done) {
-        (Some(_), _, _) if let Some(working) = review.working => foot.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(charts::pulse(theme::cyan(), 0.).size(px(12.)))
-                .child(div().flex_1().text_size(px(12.)).text_color(theme::muted()).child(working))
-                .child(idle_button("cancel-settings", "Cancel", working))
-                .child(idle_button("save-settings", "Save settings", working)),
-        ),
+        (Some(_), _, _) if let Some(working) = review.working => {
+            foot.child(div().flex().justify_end().child(busy_button("save-settings", working)))
+        }
         (Some(edit), _, _) => {
-            let digest = edit.digest.clone();
+            let approval = edit.approval_digest();
+            let cancel = button("cancel-settings", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.review_approval(cx)));
+            let save = |id: &'static str, label: &'static str, primary: bool, approve: Option<&str>| {
+                let digest = edit.digest.clone();
+                let approve = approve.map(str::to_owned);
+                button(id, label, primary).on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                    if e.click_count() == 1
+                        && let Some(session) = &this.approve
+                    {
+                        session.save_settings(&digest, approve.as_deref());
+                        cx.notify();
+                    }
+                }))
+            };
             foot.child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().flex_1().text_size(px(12.)).text_color(theme::muted()).child("Permissions are reviewed separately."))
-                    .child(button("cancel-settings", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.review_approval(cx))))
-                    .child(button("save-settings", "Save settings", true).on_click(cx.listener(
-                        move |this, e: &gpui::ClickEvent, _, cx| {
-                            if e.click_count() == 1
-                                && let Some(session) = &this.approve
-                            {
-                                session.save_settings(&digest);
-                                cx.notify();
-                            }
-                        },
-                    ))),
+                    .when(approval.is_some(), |d| d.child(save("save-only", "Save only", false, None)))
+                    .child(div().flex_1())
+                    .child(cancel)
+                    .child(if approval.is_some() {
+                        save("save-settings", "Save and approve", true, approval)
+                            .tooltip(tip("Save the file and approve this mode for new runs and running editor sessions."))
+                    } else {
+                        save("save-settings", "Save settings", true, None)
+                    }),
             )
         }
         (_, None, None) if review.settled => foot.child(

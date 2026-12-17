@@ -9,10 +9,9 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/project"
-	"github.com/AndrewDryga/coop/internal/scaffold"
 )
 
-func settingsRun(t *testing.T, a *app, args ...string) scaffold.NetworkSettings {
+func settingsRun(t *testing.T, a *app, args ...string) networkSettingsJSON {
 	t.Helper()
 	var code int
 	var err error
@@ -20,7 +19,7 @@ func settingsRun(t *testing.T, a *app, args ...string) scaffold.NetworkSettings 
 	if err != nil || code != 0 {
 		t.Fatalf("net settings %v: %d %v", args, code, err)
 	}
-	var doc scaffold.NetworkSettings
+	var doc networkSettingsJSON
 	if err := json.Unmarshal([]byte(out), &doc); err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +57,7 @@ box:
 				return string(data)
 			}
 			cur := settingsRun(t, a, "--json")
-			if cur.Mode != "filtered" || !cur.Services || cur.Digest != "" {
+			if cur.Mode != "filtered" || !cur.Services || cur.Digest != "" || cur.ApprovalDigest != "" {
 				t.Fatalf("initial %+v", cur)
 			}
 			plan := settingsRun(t, a, "--json", tc.mode, tc.services)
@@ -68,7 +67,9 @@ box:
 			if code, err := a.cmdNet([]string{"settings", "--apply", plan.Digest, "open", "off"}); code == 0 || err == nil || read() != body {
 				t.Fatalf("changed choice %d %v", code, err)
 			}
-			settingsRun(t, a, "--apply", plan.Digest, tc.mode, tc.services)
+			if saved := settingsRun(t, a, "--apply", plan.Digest, tc.mode, tc.services); saved.ApprovalDigest != "" {
+				t.Fatal("the save must not issue a new approval offer")
+			}
 			p, err := project.Load(repo)
 			if err != nil {
 				t.Fatal(err)
@@ -84,11 +85,47 @@ box:
 			}
 			if tc.mode == "open" {
 				doc, _ := approveJSONRun(t, a)
-				if !doc.Pending || doc.Approve == nil || doc.Approve.Mode != egress.Open {
+				if !doc.Pending || doc.Approve == nil || doc.Approve.Mode != egress.Open || doc.Digest != plan.ApprovalDigest {
 					t.Fatal("edit must leave open access pending")
 				}
+			} else if plan.ApprovalDigest != "" {
+				t.Fatal("offered approval without a pending mode change")
 			}
 		})
+	}
+}
+
+func TestNetSettingsModeApproval(t *testing.T) {
+	a, repo := servicesProject(t, "box: {egress: filtered}\n", "")
+	for _, mode := range []string{"open", "offline", "filtered"} {
+		plan := settingsRun(t, a, "--json", mode, "on")
+		if !validApproveDigest(plan.ApprovalDigest) {
+			t.Fatalf("missing approval for %s", mode)
+		}
+		if current, _ := approveJSONRun(t, a); current.Pending {
+			t.Fatal("the preview changed the project")
+		}
+		settingsRun(t, a, "--apply", plan.Digest, mode, "on")
+		if code, _, err := approveYes(t, a, plan.ApprovalDigest); code != 0 || err != nil {
+			t.Fatalf("approve previewed %s: %d %v", mode, code, err)
+		}
+	}
+	plan := settingsRun(t, a, "--json", "open", "on")
+	settingsRun(t, a, "--apply", plan.Digest, "open", "on")
+	writeProjectFile(t, repo, "box: {egress: offline}\n")
+	if fresh, _ := approveJSONRun(t, a); !fresh.Pending || fresh.Digest == plan.ApprovalDigest || fresh.Approve.Mode != egress.None {
+		t.Fatal("expected a different, valid Offline review")
+	}
+	if code, _, err := approveYes(t, a, plan.ApprovalDigest); code != 1 || err == nil || !strings.Contains(usageBlock(t, err), approveOtherDigest) {
+		t.Fatalf("expected a stale approval refusal, got %d %v", code, err)
+	}
+}
+
+func TestNetSettingsLeavesOtherPermissionsForReview(t *testing.T) {
+	a, _ := servicesProject(t, "box:\n  egress: filtered\n  secrets:\n    GH_TOKEN:\n      - GET https://api.github.com/user\n", "")
+	plan := settingsRun(t, a, "--json", "offline", "on")
+	if plan.Digest == "" || plan.ApprovalDigest != "" {
+		t.Fatal("a file edit must not answer a secret review")
 	}
 }
 

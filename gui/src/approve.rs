@@ -3,8 +3,8 @@
 //! coop prints the review a terminal would show as JSON with `coop approve --json`, with a digest
 //! of everything a yes saves, and saves it with `coop approve --digest <digest> --yes` only while
 //! the review still has that digest. So the panel shows exactly what a yes saves, and a request
-//! that changed after it was shown is refused instead of approved. Nothing here answers on its
-//! own: the second command runs only when the person presses Approve.
+//! that changed after it was shown is refused instead of approved. Only an explicit approval
+//! runs the second command, including Save and approve for a previewed mode change.
 //!
 //! A project whose services have no network rules gets coop's offer to add them (`service_rules`):
 //! a yes writes them to `.agent/project.yaml` and approves them. A save can leave another review
@@ -368,6 +368,13 @@ impl Session {
         let mut review =
             Review { done: state.done, after: state.after.clone(), earlier: state.earlier.clone(), yes: "Approve", ..Default::default() };
         review.loaded = state.doc.is_some() || state.failed.is_some();
+        // Keep the clicked preview in place through both writes.
+        if state.said_yes && state.done.is_none() && state.settings.as_ref().is_some_and(Settings::changed) {
+            review.settings = state.settings.clone();
+            review.working = Some("Approving…");
+            review.earlier.clear();
+            return review;
+        }
         if !state.said_yes && !state.saving && state.done.is_none() {
             review.settings = state.settings.clone();
         }
@@ -385,7 +392,7 @@ impl Session {
         }
         let Some(doc) = &state.doc else { return review };
         review.service_rules = doc["service_rules"].is_object();
-        review.parts = parts(doc);
+        review.parts = parts(doc, review.settings.as_ref());
         let terminal = doc.get("needs_terminal").and_then(Value::as_str).unwrap_or("").trim().to_string();
         if !pending(doc) {
             match doc.get("service_rules").filter(|o| o.is_object()) {
@@ -690,7 +697,7 @@ fn rule_line(rule: &Value) -> String {
 
 /// The review's sections from `coop approve --json`: what a yes saves (`approve`) against what it
 /// replaces (`approved`), then the file access it approves, as coop prints it for display.
-fn parts(doc: &Value) -> Vec<Part> {
+fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
     let empty = Value::Null;
     let before = doc.get("approved").unwrap_or(&empty);
     let after = doc.get("approve").unwrap_or(&empty);
@@ -708,7 +715,7 @@ fn parts(doc: &Value) -> Vec<Part> {
         if !before.is_null() && mode(before) != mode(after) {
             rows.push(Row { mark: '-', depth: 0, text: said(&mode(before)) });
             rows.push(Row { mark: '+', depth: 0, text: said(&mode(after)) });
-        } else {
+        } else if !settings.is_some_and(|s| s.approval_mode() == mode(after)) {
             rows.push(Row { mark: ' ', depth: 0, text: said(&mode(after)) });
         }
         parts.push(Part { title: "Network access".into(), legend: String::new(), rows });
@@ -889,6 +896,9 @@ pub fn probe(dir: &str, answer: &str) -> i32 {
         return 1;
     }
     let show = |r: &Review| {
+        if let Some(settings) = &r.settings {
+            println!("Outbound access: {}", settings.mode);
+        }
         for part in &r.parts {
             println!("[{}] ({})", part.title, part.legend);
             for row in &part.rows {
@@ -1021,7 +1031,7 @@ esac
         let busy = session.review();
         assert_eq!(busy.settings_preview().unwrap().mode, "open");
         assert!(busy.working.is_some());
-        session.save_settings(&shown);
+        session.save_settings(&shown, None);
         assert_eq!(session.review().working, busy.working);
         session.lock().editing = None;
         session.preview_settings("offline".into(), true);
@@ -1046,18 +1056,22 @@ esac
         assert!(session.review().settled);
     }
 
-    #[test]
-    fn saving_settings_requires_a_separate_approval_of_the_fresh_review() {
-        let (dir, program) = fake_coop("network-edit");
+    fn preview_open(name: &str) -> (std::path::PathBuf, Arc<Session>) {
+        let (dir, program) = fake_coop(name);
         let script = r#"#!/bin/sh
 case "$*" in
-  "net settings --json") echo '{"mode":"filtered","services":true,"from_mode":"filtered","from_services":true}' ;;
-  "net settings --json open off") echo '{"mode":"open","services":false,"from_mode":"filtered","from_services":true,"digest":"edit","removed":[{"to":{"service":"db"},"ports":[5432]}]}' ;;
+  "net settings --json")
+    if [ -f edited ]; then echo '{"mode":"open","services":false,"from_mode":"open","from_services":false}'
+    else echo '{"mode":"filtered","services":true,"from_mode":"filtered","from_services":true}'; fi ;;
+  "net settings --json open off") echo '{"mode":"open","services":false,"from_mode":"filtered","from_services":true,"digest":"edit","approval_digest":"permission","removed":[{"to":{"service":"db"},"ports":[5432]}]}' ;;
   "net settings --apply edit open off") touch edited; echo '{"mode":"open","services":false,"from_mode":"filtered","from_services":true}' ;;
   "approve --json")
-    if [ -f edited ] && [ ! -f approved ]; then echo '{"pending":true,"digest":"permission","approve":{"mode":"open","rules":[]}}'
+    if [ -f changed ]; then echo '{"version":2,"project":"/p","pending":true,"digest":"new","approve":{"mode":"open","rules":[]},"mcp":{"servers":[]}}'
+    elif [ -f edited ] && [ ! -f approved ]; then echo '{"version":2,"project":"/p","pending":true,"digest":"permission","approve":{"mode":"open","rules":[]}}'
     else echo '{"pending":false}'; fi ;;
-  "approve --digest permission --yes") touch approved ;;
+  "approve --digest permission --yes")
+    if [ -f refused ]; then echo "Approval changed" >&2; exit 1; fi
+    touch approved ;;
   *) touch unexpected; exit 2 ;;
 esac
 "#;
@@ -1069,18 +1083,64 @@ esac
         assert!(preview.question.is_none());
         assert!(preview.parts.is_empty());
         let edit = preview.settings.unwrap();
+        assert_eq!(edit.approval_digest(), Some("permission"));
         assert!(edit.changes().eq([("egress", "filtered", "open"), ("network", "true", "false")]));
         assert!(edit.removed_rules().eq(["service db:5432"]));
+        (dir, session)
+    }
+
+    #[test]
+    fn saving_only_requires_a_separate_approval_of_the_fresh_review() {
+        let (dir, session) = preview_open("network-edit");
         session.answer(true);
-        session.save_settings("different");
+        session.save_settings("different", None);
         assert!(!dir.join("edited").exists());
-        session.save_settings("edit");
+        session.save_settings("edit", None);
         let review = wait_for(&session, |r| r.question.is_some());
         assert!(dir.join("edited").exists() && !dir.join("approved").exists());
-        assert!(review.parts[0].rows.iter().any(|r| r.text.contains("Open")));
+        assert_eq!(review.settings.unwrap().mode, "open");
+        assert!(review.parts.iter().all(|p| p.rows.is_empty()), "the controls already explain Open");
         session.answer(true);
         wait_for(&session, |r| r.done == Some(true));
         assert!(dir.join("approved").exists() && !dir.join("unexpected").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn combined_click_is_bound_to_both_previews() {
+        let (dir, session) = preview_open("network-combined");
+        session.save_settings("edit", Some("stale"));
+        session.save_settings("stale", Some("permission"));
+        assert!(session.review().working.is_none());
+        session.save_settings("edit", Some("permission"));
+        wait_for(&session, |r| {
+            assert!(r.question.is_none(), "asked for the same permission twice");
+            r.done == Some(true)
+        });
+        assert!(dir.join("approved").exists() && !dir.join("unexpected").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn changed_review_after_save_needs_a_new_answer() {
+        let (dir, session) = preview_open("network-extra");
+        std::fs::write(dir.join("changed"), "").unwrap();
+        session.save_settings("edit", Some("permission"));
+        wait_for(&session, |r| r.question.as_deref() == Some(ALL_QUESTION));
+        assert!(session.take_settings_saved());
+        assert!(!dir.join("approved").exists() && !dir.join("unexpected").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_approval_still_reports_the_file_save() {
+        let (dir, session) = preview_open("network-refused");
+        std::fs::write(dir.join("refused"), "").unwrap();
+        session.save_settings("edit", Some("permission"));
+        let review = wait_for(&session, |r| r.done == Some(false));
+        assert_eq!(review.earlier, ["Settings saved to .agent/project.yaml"]);
+        assert_eq!(review.after, ["Approval changed"]);
+        assert!(!dir.join("approved").exists() && !dir.join("unexpected").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
