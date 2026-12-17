@@ -324,13 +324,12 @@ fn row(shell: &Shell, mut i: usize, cx: &mut Context<Shell>) -> AnyElement {
             (u.files.keys().min().cloned().unwrap_or_default(), u.files.len(), line, u.at, reason)
         }
     };
-    let kind = match line {
-        Some(0) => "Hunk".into(),
-        Some(n) => format!("Hunk · Line {n}"),
-        None if count == 1 => "File".into(),
-        None => format!("{count} files"),
+    let (title, detail) = match line {
+        Some(0) => (title, "Hunk".into()),
+        Some(n) => (title, format!("Hunk · Line {n}")),
+        None if count == 1 => (title, "File".into()),
+        None => (format!("{count} files"), format!("{title} +{}", count - 1)),
     };
-    let title = if count == 1 { title } else { format!("{title}  +{}", count - 1) };
     let mut row = div()
         .w_full()
         .h(px(60.))
@@ -352,6 +351,7 @@ fn row(shell: &Shell, mut i: usize, cx: &mut Context<Shell>) -> AnyElement {
                 .gap(px(theme::SPACE_8))
                 .hover(|s| s.bg(theme::wash_hover()))
                 .child(icon(if expanded.is_some() { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
+                .when(count > 1, |d| d.child(icon(Glyph::AllProjects, theme::ICON_MD, theme::muted())))
                 .child(
                     div()
                         .min_w_0()
@@ -366,7 +366,7 @@ fn row(shell: &Shell, mut i: usize, cx: &mut Context<Shell>) -> AnyElement {
                                 .text_size(px(theme::TEXT_SM))
                                 .text_color(theme::muted())
                                 .truncate()
-                                .child(discard_line(&kind, time, SystemTime::now()))
+                                .child(discard_line(&detail, time, SystemTime::now()))
                                 .tooltip(tip(crate::model::weekday_time(time))),
                         ),
                 )
@@ -383,13 +383,14 @@ fn row(shell: &Shell, mut i: usize, cx: &mut Context<Shell>) -> AnyElement {
             );
         }
         row = row.child(idle_button(("restore", i), "Restore", text));
-    } else if r.loading || shell.op_running() || shell.pulling.contains(&r.project) {
-        row = row.child(idle_button(("restore", i), "Restore", "Wait for Git to finish."));
     } else {
-        row = row.child(
+        let restore = if r.loading || shell.op_running() || shell.pulling.contains(&r.project) {
+            idle_button(("restore", i), "Restore", "Wait for Git to finish.")
+        } else {
             button(("restore", i), "Restore", false)
-                .on_click(cx.listener(move |shell, _, _, cx| shell.write_checkout(Edit::Restore(target.clone()), cx))),
-        );
+                .on_click(cx.listener(move |shell, _, _, cx| shell.write_checkout(Edit::Restore(target.clone()), cx)))
+        };
+        row = row.child(restore.when(count > 1, |d| d.gap(px(theme::SPACE_4)).child(format!("{count} files"))));
     }
     row.into_any_element()
 }
