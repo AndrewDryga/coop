@@ -498,12 +498,21 @@ filename in the sidebar to jump to its changes. This unfolds the file if
 needed and keeps the other matching files in view. Click a file header
 to fold it. Jumping between files leaves your selection intact.
 
-Click a line to comment, or drag or Shift-click to highlight a range in one
-hunk. **Send to Super Agent** sends the comment and quoted lines to the
-project conversation. To collect several, press Return or **Add comment**
-after each one. Click a saved comment to edit it. Sending leaves the
-commit and chat drafts alone. Unsent comments stay in this window for
-that checkout. An **Earlier diff** label means the quoted code changed.
+Mark a file **Viewed** to fold it and track your progress. The arrows
+beside the count jump between unviewed files in the filtered list.
+Use ⇧⌘U to jump forward. The toolbar also lets you wrap long lines and
+collapse or expand all files. Viewing a file leaves staging untouched.
+
+In the project checkout, click a line to comment. Drag or Shift-click
+to select a range in one hunk. Press Return or **Add comment** to keep
+the comment under the selected lines. Click it to edit it. The arrows
+by the comment count jump between comments in file order.
+
+Open **Review** to check the comments and add an optional final note.
+Click a comment there to reveal its lines. If the file has changed,
+**Earlier diff** opens the original excerpt. **Send to Super Agent**
+sends one message to the project conversation and leaves commit and
+chat drafts alone. Closing the menu keeps your draft in this window.
 
 Command-click or Control-click filenames to highlight individual files.
 Shift-click highlights a range of visible files. Right-click a highlighted file

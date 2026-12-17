@@ -1927,7 +1927,7 @@ impl Shell {
     }
 
     fn restore(&mut self, place: Place, cx: &mut Context<Self>) {
-        self.stash_checkout_notes();
+        self.stash_checkout_notes(cx);
         self.dismiss_transient_controls();
         self.stash_drafts(cx);
         match &place.landing {
@@ -1973,7 +1973,7 @@ impl Shell {
 
     pub fn go(&mut self, page: Page, cx: &mut Context<Self>) {
         self.diagnostics_open = false;
-        self.stash_checkout_notes();
+        self.stash_checkout_notes(cx);
         if self.lightbox.is_some() {
             return;
         }
@@ -2185,7 +2185,7 @@ impl Shell {
     }
 
     pub fn set_scope(&mut self, project: Option<String>, run: Option<String>, cx: &mut Context<Self>) {
-        self.stash_checkout_notes();
+        self.stash_checkout_notes(cx);
         self.dismiss_transient_controls();
         self.setup = None;
         self.stash_drafts(cx);
@@ -8149,7 +8149,7 @@ impl Shell {
     /// Shows a commit's diff on the Review page.
     fn select_landing(&mut self, want: Landing, cx: &mut Context<Self>) {
         self.pull_request = None;
-        self.stash_checkout_notes();
+        self.stash_checkout_notes(cx);
         if self.landing.as_ref() != Some(&want) {
             self.stash_drafts(cx);
             self.folded.clear();

@@ -306,7 +306,7 @@ pub(super) fn hunk(
         .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex_none()
         .flex()
-        .h_full()
+        .h(px(super::super::review::ROW))
         .items_center()
         .ml(px(8.))
         .mr(px(14.))

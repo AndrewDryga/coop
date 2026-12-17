@@ -107,6 +107,7 @@ pub(super) struct Slot {
     revision: [u8; 32],
     rows: usize,
     folded: bool,
+    viewed: bool,
     can_jump: bool,
     signatures: Arc<[[u8; 32]]>,
 }
@@ -115,7 +116,15 @@ impl Slot {
     pub fn new(preview: Arc<Preview>) -> Self {
         let rows = preview.diff.rows.len();
         let can_jump = preview.digest.is_some() && !preview.hunks.is_empty();
-        Self { revision: preview.revision, signatures: preview.signatures.clone(), preview: Some(preview), rows, can_jump, folded: false }
+        Self {
+            revision: preview.revision,
+            signatures: preview.signatures.clone(),
+            preview: Some(preview),
+            rows,
+            can_jump,
+            folded: false,
+            viewed: false,
+        }
     }
 
     fn height(&self) -> usize {
@@ -188,6 +197,7 @@ impl Previews {
 #[derive(Clone, Copy)]
 enum Jump {
     File(usize),
+    Comment(usize, usize),
     PendingHunk(usize, usize),
 }
 
@@ -227,13 +237,16 @@ impl Feed {
             })
         });
         let mut previous: HashMap<_, _> = before.files.iter().zip(self.slots.drain(..)).map(|(f, s)| (&f.path, (f, s))).collect();
-        if before.same_base(after) {
-            for (f, slot) in after.files.iter().zip(&mut slots) {
-                if let Some((_, prior)) = previous.remove(&f.path).filter(|(old, _)| *old == f) {
-                    slot.folded = prior.folded;
-                    if prior.preview.as_ref().is_some_and(|p| !p.failed) && prior.rows == slot.rows {
-                        *slot = prior;
-                    }
+        let same = before.same_base(after);
+        for (f, slot) in after.files.iter().zip(&mut slots) {
+            // The watcher's cache can predate a click on Viewed.
+            slot.viewed = false;
+            slot.folded = false;
+            if same && let Some((_, prior)) = previous.remove(&f.path).filter(|(old, prior)| *old == f && prior.revision == slot.revision) {
+                slot.folded = prior.folded;
+                slot.viewed = prior.viewed;
+                if prior.preview.as_ref().is_some_and(|p| !p.failed) && prior.rows == slot.rows {
+                    *slot = prior;
                 }
             }
         }
@@ -381,8 +394,70 @@ impl Feed {
     // until the user scrolls, even if its header cannot reach the top.
     pub fn current_file(&self) -> Option<usize> {
         match self.jump.get() {
-            Some(Jump::File(i) | Jump::PendingHunk(i, _)) => Some(i),
+            Some(Jump::File(i) | Jump::Comment(i, _) | Jump::PendingHunk(i, _)) => Some(i),
             None => self.locate(self.state.logical_scroll_top().item_ix).map(|(i, _)| i),
+        }
+    }
+
+    pub fn shows(&self, i: usize) -> bool {
+        self.files.binary_search(&i).is_ok()
+    }
+
+    pub fn progress(&self) -> (usize, usize) {
+        (self.files.iter().filter(|&&i| self.slots[i].viewed).count(), self.files.len())
+    }
+
+    pub fn unviewed(&self, back: bool) -> Option<usize> {
+        let current = self.current_file()?;
+        let start = self.files.binary_search(&current).ok()?;
+        let len = self.files.len();
+        (1..=len)
+            .map(|n| self.files[(start + if back { len - n } else { n }) % len])
+            .find(|&i| !self.slots[i].viewed && (i != current || self.slots[i].folded))
+    }
+
+    fn toggle_viewed(&mut self, i: usize) {
+        let viewed = !self.slots[i].viewed;
+        self.slots[i].viewed = viewed;
+        if self.slots[i].folded != viewed {
+            self.fold(i);
+        }
+        self.jump.set(Some(Jump::File(i)));
+    }
+
+    pub fn all_folded(&self) -> bool {
+        self.files.iter().all(|&i| self.slots[i].folded)
+    }
+
+    pub fn fold_all(&mut self) {
+        let current = self.current_file();
+        let folded = !self.all_folded();
+        for &i in &self.files {
+            self.slots[i].folded = folded;
+        }
+        self.restore = current.map(|i| (i, 0));
+        self.display(self.files.clone(), true);
+        self.jump.set(current.map(Jump::File));
+    }
+
+    pub fn comment_cursor(&self) -> Option<usize> {
+        match self.jump.get() {
+            Some(Jump::Comment(_, ix)) => Some(ix),
+            _ => None,
+        }
+    }
+
+    pub fn show_comment(&mut self, i: usize, n: usize, ix: usize) {
+        self.show_file(i);
+        if let Some(row) = self.visible_row(i, n) {
+            self.jump.set(Some(Jump::Comment(i, ix)));
+            self.state.scroll_to(ListOffset { item_ix: row, offset_in_item: -px(FILE_ROW + ROW) });
+        }
+    }
+
+    pub fn clear_comment_cursor(&self) {
+        if let Some(Jump::Comment(i, _)) = self.jump.get() {
+            self.jump.set(Some(Jump::File(i)));
         }
     }
 
@@ -428,6 +503,9 @@ impl Feed {
         self.loading.remove(&i);
         let slot = &mut self.slots[i];
         let old = slot.height();
+        if slot.revision != preview.revision {
+            slot.viewed = false;
+        }
         slot.revision = preview.revision;
         slot.signatures = preview.signatures.clone();
         slot.rows = preview.diff.rows.len();
@@ -527,6 +605,26 @@ impl Shell {
     }
 }
 
+impl Review {
+    pub(in crate::views) fn remeasure(&self) {
+        self.feed.state.remeasure();
+    }
+}
+
+impl Shell {
+    pub(in crate::views) fn next_checkout_file(&mut self, back: bool, cx: &mut Context<Self>) {
+        if let Some(r) = &mut self.checkout
+            && r.history.is_none()
+            && r.read_error.is_none()
+            && !r.comments.composing()
+            && let Some(i) = r.feed.unviewed(back)
+        {
+            r.feed.show_file(i);
+            cx.notify();
+        }
+    }
+}
+
 fn heading(shell: &Shell, p: usize, cx: &mut Context<Shell>) -> AnyElement {
     let Some(r) = &shell.checkout else { return div().into_any_element() };
     let Some(&i) = r.feed.files.get(p) else { return div().into_any_element() };
@@ -539,6 +637,7 @@ fn heading(shell: &Shell, p: usize, cx: &mut Context<Shell>) -> AnyElement {
     let ticket = r.snapshot.clone();
     let fold = ticket.clone();
     let expanded = !slot.folded;
+    let viewed = r.snapshot.clone();
     review::file_heading(("checkout-heading", i), slot.folded)
         .on_click(cx.listener(move |this, _, _, cx| {
             if let Some(r) = this.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, &fold)) {
@@ -549,6 +648,16 @@ fn heading(shell: &Shell, p: usize, cx: &mut Context<Shell>) -> AnyElement {
         .child(icon(if expanded { "chevron-down" } else { "right" }, 14., theme::muted()))
         .child(div().min_w_0().flex_1().font_family(MONO).text_size(px(12.5)).clipped_path(file.path.clone()))
         .when_some(stats.filter(|s| *s != (0, 0)), |d, (a, b)| d.child(review::counts(a, b)))
+        .child(review::viewed_button(i, slot.viewed).on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            if let Some(r) = this.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, &viewed)) {
+                if r.comments.editing_file(r, i) {
+                    return this.warn("Finish your comment before marking the file viewed.", cx);
+                }
+                r.feed.toggle_viewed(i);
+                cx.notify();
+            }
+        })))
         .when(file.selectable(), |d| {
             d.child(
                 action_if(("checkout-file-select", i), enabled)
@@ -556,7 +665,7 @@ fn heading(shell: &Shell, p: usize, cx: &mut Context<Shell>) -> AnyElement {
                     .items_center()
                     .flex_none()
                     .gap(px(6.))
-                    .h(px(24.))
+                    .h(px(22.))
                     .px(px(7.))
                     .rounded(px(6.))
                     .border_1()
@@ -603,12 +712,12 @@ fn line(shell: &mut Shell, row: usize, cx: &mut Context<Shell>) -> AnyElement {
     let can_comment = r.fork.is_none() && !r.loading && !shell.checkout_writing && !preview.failed;
     let line = review::CheckoutLine { staged, can_comment, tools: controls };
     let marked = r.comments.marked(i, &r.snapshot.files[i].path, preview, n);
-    let content = review::diff_row(n, &preview.diff.rows, marked, false, false, None, Some(line));
+    let content = review::diff_row(n, &preview.diff.rows, marked, false, shell.wrap_diff, None, Some(line));
     comments::line(r, i, n, preview, can_comment, content, cx)
 }
 
 pub(super) fn pane(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
-    let pane = div().flex_1().min_w_0().h_full().relative().overflow_hidden();
+    let pane = div().flex_1().min_w_0().min_h_0().relative().overflow_hidden();
     if r.feed.files.is_empty() {
         if !r.discarding.is_empty() {
             return pane;
@@ -671,6 +780,69 @@ mod tests {
 
     fn slots(files: &Snapshot) -> Vec<Slot> {
         files.files.iter().map(|f| Slot::new(preview(f))).collect()
+    }
+
+    #[test]
+    fn checkout_review_navigates_visible_files_and_reopens_viewed_comments() {
+        let files = checkout::simulated(&["a".into(), "b".into(), "c".into()]);
+        let mut feed = Feed::default();
+        feed.refresh(&Snapshot::default(), &files, slots(&files));
+        feed.display(vec![0, 1, 2], true);
+        feed.show_file(0);
+        assert_eq!(feed.unviewed(false), Some(1));
+        assert_eq!(feed.unviewed(true), Some(2));
+
+        feed.toggle_viewed(1);
+        assert_eq!(feed.progress(), (1, 3));
+        assert!(feed.visible_row(1, 1).is_none());
+        feed.show_comment(1, 1, 4);
+        assert_eq!(feed.comment_cursor(), Some(4));
+        assert!(feed.visible_row(1, 1).is_some());
+        assert_eq!(feed.progress(), (1, 3));
+        feed.show_file(0);
+        assert_eq!(feed.comment_cursor(), None);
+        assert_eq!(feed.unviewed(false), Some(2));
+        feed.fold_all();
+        assert!(feed.all_folded());
+        feed.fold_all();
+        assert!(!feed.all_folded());
+
+        feed.redisplay(vec![0, 1]);
+        assert_eq!(feed.progress(), (1, 2));
+        feed.show_file(0);
+        assert_eq!(feed.unviewed(false), None);
+        feed.fold_all();
+        assert_eq!(feed.unviewed(true), Some(0));
+        feed.toggle_viewed(0);
+        assert_eq!(feed.unviewed(true), None);
+        feed.redisplay(vec![]);
+        assert_eq!(feed.progress(), (0, 0));
+        assert_eq!(feed.unviewed(false), None);
+    }
+
+    #[test]
+    fn checkout_viewed_requires_the_same_preview_and_ignores_stale_watcher_flags() {
+        let paths = ["a".into(), "b".into(), "c".into()];
+        let files = checkout::simulated(&paths);
+        let mut feed = Feed::default();
+        feed.refresh(&Snapshot::default(), &files, slots(&files));
+        feed.display(vec![0, 1, 2], true);
+        feed.toggle_viewed(0);
+        let mut stale = feed.slots.clone();
+        feed.toggle_viewed(0);
+        feed.toggle_viewed(1);
+        feed.toggle_viewed(2);
+        stale[1].revision[0] ^= 1;
+        feed.slots[2].preview = None;
+        feed.refresh(&files, &files, stale);
+        feed.display(vec![0, 1, 2], true);
+        assert_eq!(feed.progress(), (1, 3));
+        assert!(feed.slots[2].viewed && feed.slots[2].folded);
+        assert!(!feed.slots[0].folded && !feed.slots[1].folded);
+        let mut changed = checkout::simulated(&paths);
+        changed.branch = "refs/heads/other".into();
+        feed.refresh(&files, &changed, slots(&changed));
+        assert_eq!(feed.progress(), (0, 3));
     }
 
     #[test]

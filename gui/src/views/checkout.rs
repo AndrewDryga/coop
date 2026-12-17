@@ -229,7 +229,7 @@ impl Shell {
         let (target, dir) = fork.unzip();
         let dir = dir.as_ref().unwrap_or(&p.path);
         if self.checkout.as_ref().is_some_and(|r| r.fork != target || &r.dir != dir || r.project != p.name) {
-            self.stash_checkout_notes();
+            self.stash_checkout_notes(cx);
         }
         if target.is_some() {
             self.watch_tree(&p.name, &p.path, None, true, cx);
@@ -458,9 +458,9 @@ impl Shell {
         cx.notify();
     }
 
-    pub fn stash_checkout_notes(&mut self) {
+    pub fn stash_checkout_notes(&mut self, cx: &gpui::App) {
         if let Some(mut r) = self.checkout.take()
-            && !r.comments.is_empty()
+            && !r.comments.is_empty(cx)
         {
             r.comments.drag = None;
             self.checkout_notes.insert((r.project, r.dir), r.comments);
@@ -485,7 +485,7 @@ impl Shell {
         self.dismiss_transient_controls();
         let filter = cx.new(|cx| TextInput::new("Filter files", cx).bare());
         let message = cx.new(|cx| TextInput::new("Describe what changed and why", cx).area().bare().low());
-        self.stash_checkout_notes();
+        self.stash_checkout_notes(cx);
         let comments = self.checkout_notes.remove(&(project.to_string(), dir.clone())).unwrap_or_else(|| Comments::new(cx));
         cx.observe(&filter, |this, _, cx| this.follow_checkout_filter(false, cx)).detach();
         cx.observe(&message, |_, _, cx| cx.notify()).detach();
@@ -518,13 +518,13 @@ impl Shell {
     }
 
     pub fn leave_checkout(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.run_menu, Some(selection::MENU | composer::MENU)) {
+        if matches!(self.run_menu, Some(selection::MENU | composer::MENU | comments::MENU)) {
             self.shut_run_menu(cx);
         }
         if self.checkout_writing {
             return;
         }
-        self.stash_checkout_notes();
+        self.stash_checkout_notes(cx);
         cx.notify();
     }
 
@@ -961,13 +961,16 @@ fn actions(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> Div
 pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> Div {
     let mut page = div().flex_1().min_h_0().px(px(if r.fork.is_some() { 20. } else { 28. })).pb(px(16.)).flex().flex_col().gap(px(12.));
     if let Some(e) = &r.read_error {
-        return page.child(notice(Tone::Fail, "Could not read changes", SharedString::from(e.clone()))).children(comments::tray(r, cx));
+        return page
+            .when(!r.comments.is_empty(cx) || shell.run_menu == Some(comments::MENU), |d| d.child(comments::toolbar(shell, r, cx)))
+            .child(notice(Tone::Fail, "Could not read changes", SharedString::from(e.clone())));
     }
     if let Some(e) = &r.error {
         page = page.child(notice(Tone::Fail, "Could not finish the request", SharedString::from(e.clone())));
     }
     if r.snapshot.files.is_empty() && r.history.is_none() {
         return page
+            .when(!r.comments.is_empty(cx) || shell.run_menu == Some(comments::MENU), |d| d.child(comments::toolbar(shell, r, cx)))
             .child(
                 div()
                     .flex_1()
@@ -981,8 +984,7 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
                         empty_state("check-circle", "No uncommitted changes", "New edits will appear here automatically.").pb(px(8.))
                     })
                     .children(history::link(shell, r, cx).filter(|_| !r.loading)),
-            )
-            .children(comments::tray(r, cx));
+            );
     }
     page.child(
         div()
@@ -997,7 +999,7 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
             .child(if let Some(history) = &r.history {
                 history::pane(shell, r, history, cx)
             } else {
-                div().flex_1().min_w_0().flex().flex_col().child(feed::pane(shell, r, cx)).children(comments::tray(r, cx))
+                div().flex_1().min_w_0().min_h_0().flex().flex_col().child(comments::toolbar(shell, r, cx)).child(feed::pane(shell, r, cx))
             }),
     )
     .when(r.history.is_none(), |d| d.child(actions(shell, r, w, cx)))

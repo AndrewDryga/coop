@@ -2,7 +2,7 @@
 name: gui-reuse-existing-surfaces
 description: reuse existing desktop controls and give detailed investigations a navigable page
 scope: architecture
-sources: [gui/src/views/checkout.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/feed.rs, gui/src/views/timeline.rs, gui/src/views/accounts.rs, gui/src/views/network.rs, gui/src/views/activity.rs, gui/src/views/review.rs, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/evidence.rs, gui/src/shot_diff.rs, gui/src/views/tasks.rs, gui/src/ui.rs]
+sources: [gui/src/views/checkout.rs, gui/src/views/checkout/comments.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/feed.rs, gui/src/views/timeline.rs, gui/src/views/accounts.rs, gui/src/views/network.rs, gui/src/views/activity.rs, gui/src/views/review.rs, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/evidence.rs, gui/src/shot_diff.rs, gui/src/views/tasks.rs, gui/src/ui.rs]
 check: none
 updated: 2026-12-17
 ---
@@ -26,6 +26,9 @@ and show the file count on its entry button. Disable the button when clean
 and keep recovery actions reachable.
 In a continuous diff, clicking a filename reveals its changes in place.
 Keep the other matching files and the user's selection intact.
+Place review comments under the lines they quote. Keep navigation,
+diff controls and the final review action together above the diff.
+Track viewed files independently of staging.
 
 Keep hunk actions over the first changed line. Give long code its usual
 hover preview and keep the original range available on the selection control.
@@ -56,6 +59,9 @@ Show both sides of each screenshot comparison at full width with the
 same highlights as the image viewer. Keep original images available.
 
 ## Changelog
+- 2026-12-17 — Checkout comments were detached from the code. Checked
+  PR, commit and checkout diffs. Shared the Viewed, wrap and Review
+  controls and kept project feedback separate from fork conversations.
 - 2026-12-17 — The owner flagged a redundant success screen, ambiguous Merge
   and tiny comparison images. Checked publish, retry, incoming updates,
   local merge and discard, both image upload paths and the image viewer.

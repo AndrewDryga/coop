@@ -137,6 +137,10 @@ pub fn advance(shell: &mut Shell, cx: &mut Context<Shell>) {
     {
         return;
     }
+    if shell.standalone_checkout().is_some() || shell.fork_edits().is_some() {
+        shell.next_checkout_file(false, cx);
+        return;
+    }
     let shared = shell.shared().clone();
     if !has_diff(shell, &shared.world.lock().unwrap_or_else(|e| e.into_inner())) {
         return;
@@ -177,6 +181,89 @@ pub(super) fn file_heading(id: impl Into<gpui::ElementId>, folded: bool) -> Stat
         .when(!folded, |d| d.border_b_1())
         .border_color(theme::rule())
         .hover(|s| s.bg(theme::raised()))
+}
+
+pub(super) fn review_button(open: bool, count: usize) -> Stateful<Div> {
+    action("review-open")
+        .h(px(26.))
+        .pl(px(10.))
+        .pr(px(7.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .rounded(px(7.))
+        .text_size(px(12.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .when(count > 0, |d| d.bg(theme::amber()).text_color(theme::on_accent()).hover(|s| s.bg(theme::amber_hover())))
+        .when(count == 0, |d| {
+            d.bg(theme::white(if open { 0.10 } else { 0.06 }))
+                .border_1()
+                .border_color(theme::white(0.10))
+                .text_color(theme::text())
+                .hover(|s| s.bg(theme::white(0.10)))
+        })
+        .child("Review")
+        .when(count > 0, |d| {
+            d.child(
+                div()
+                    .h(px(16.))
+                    .min_w(px(16.))
+                    .px(px(4.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(8.))
+                    .bg(gpui::black().opacity(0.22))
+                    .text_size(px(11.))
+                    .font_features(theme::tnum())
+                    .child(count.to_string()),
+            )
+        })
+        .child(icon("chevron-down", 13., if count > 0 { theme::on_accent() } else { theme::muted() }))
+}
+
+pub(super) fn wrap_button(shell: &Shell, cx: &mut Context<Shell>) -> Stateful<Div> {
+    icon_button("diff-wrap", "wrap", if shell.wrap_diff { "Show long lines on one row" } else { "Wrap long lines" })
+        .when(shell.wrap_diff, |d| d.bg(theme::white(0.10)))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.wrap_diff = !this.wrap_diff;
+            if let Some(r) = &this.checkout {
+                r.remeasure();
+            }
+            cx.notify();
+        }))
+}
+
+pub(super) fn viewed_button(ix: usize, viewed: bool) -> Stateful<Div> {
+    action(("viewed", ix))
+        .h(px(22.))
+        .ml(px(6.))
+        .pl(px(6.))
+        .pr(px(8.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(if viewed { alpha(theme::success(), 0.35) } else { theme::white(0.10) })
+        .when(viewed, |d| d.bg(alpha(theme::success(), 0.10)))
+        .hover(|s| s.bg(theme::white(0.09)))
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(if viewed { theme::text() } else { theme::body() })
+        .child(
+            div()
+                .size(px(13.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded(px(3.))
+                .when(viewed, |d| d.bg(theme::success()).child(icon("check", 10., theme::on_accent())))
+                .when(!viewed, |d| d.border_1().border_color(theme::white(0.30))),
+        )
+        .child("Viewed")
 }
 
 /// The header of one file of a diff: fold it, open it in the editor, mark
@@ -231,41 +318,10 @@ fn file_row(
         })
         .child(div().flex_1())
         .child(counts(row.counts.0, row.counts.1))
-        .child(
-            action(("viewed", ix))
-                .h(px(22.))
-                .ml(px(6.))
-                .pl(px(6.))
-                .pr(px(8.))
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(6.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(if viewed { alpha(theme::success(), 0.35) } else { theme::white(0.10) })
-                .when(viewed, |d| d.bg(alpha(theme::success(), 0.10)))
-                .hover(|s| s.bg(theme::white(0.09)))
-                .text_size(px(12.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if viewed { theme::text() } else { theme::body() })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.toggle_viewed(&mark, cx)
-                }))
-                .child(
-                    div()
-                        .size(px(13.))
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(3.))
-                        .when(viewed, |d| d.bg(theme::success()).child(icon("check", 10., theme::on_accent())))
-                        .when(!viewed, |d| d.border_1().border_color(theme::white(0.30))),
-                )
-                .child("Viewed"),
-        )
+        .child(viewed_button(ix, viewed).on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.toggle_viewed(&mark, cx)
+        })))
         .into_any_element()
 }
 
@@ -400,7 +456,7 @@ pub(super) fn diff_row(
                         .text_color(if kind == RowKind::Add { theme::success() } else { theme::danger() })
                         .child(sign),
                 )
-                .child(div().when(wrap || local, |d| d.flex_1().min_w_0()).text_color(color).clipped_when(local, row.text.clone()))
+                .child(div().when(wrap || local, |d| d.flex_1().min_w_0()).text_color(color).clipped_when(local && !wrap, row.text.clone()))
                 // Keep the floating controls inside the tint. The label gets
                 // the remaining width, so clipped code still has its tooltip.
                 .children(checkout.and_then(|line| line.tools))
@@ -1287,14 +1343,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         })
         .children(went)
         .child(div().flex_1())
-        .child(
-            icon_button("diff-wrap", "wrap", if shell.wrap_diff { "Show long lines on one row" } else { "Wrap long lines" })
-                .when(shell.wrap_diff, |d| d.bg(theme::white(0.10)))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.wrap_diff = !this.wrap_diff;
-                    cx.notify();
-                })),
-        )
+        .child(wrap_button(shell, cx))
         // On a fork: the super agent reviews it first and leaves its findings on the lines. The
         // button opens a card: who reviews, what to look for if anything, and the start.
         .children(match &shell.landing {
@@ -1389,28 +1438,14 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .relative()
                 .flex_none()
                 .child(
-                    action("review-open")
-                        .h(px(26.))
-                        .pl(px(10.))
-                        .pr(px(7.))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .rounded(px(7.))
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .when(count > 0, |d| d.bg(theme::amber()).text_color(theme::on_accent()).hover(|s| s.bg(theme::amber_hover())))
-                        .when(count == 0, |d| d.bg(theme::white(if open { 0.10 } else { 0.06 })).border_1().border_color(theme::white(0.10)).text_color(theme::text()).hover(|s| s.bg(theme::white(0.10))))
+                    review_button(open, count)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.toggle_run_menu("review", "", cx);
                             if this.run_menu == Some("review") {
                                 let focus = this.review_note.read(cx).focus_handle(cx);
                                 window.focus(&focus, cx);
                             }
-                        }))
-                        .child("Review")
-                        .when(count > 0, |d| d.child(div().h(px(16.)).min_w(px(16.)).px(px(4.)).flex().items_center().justify_center().rounded(px(8.)).bg(gpui::black().opacity(0.22)).text_size(px(11.)).font_features(theme::tnum()).child(count.to_string())))
-                        .child(icon("chevron-down", 13., if count > 0 { theme::on_accent() } else { theme::muted() })),
+                        })),
                 )
                 .when(open, |d| {
                     d.child(
