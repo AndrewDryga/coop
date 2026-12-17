@@ -199,6 +199,16 @@ struct Preview {
 }
 
 impl Expanded {
+    fn counts(&self) -> Option<Div> {
+        let diff = self.preview.as_ref()?.result.as_ref()?.as_ref().ok()?;
+        if (diff.added, diff.removed) == (0, 0)
+            || diff.rows.iter().any(|row| row.kind == crate::model::RowKind::Note && row.text == "Preview truncated")
+        {
+            return None;
+        }
+        Some(review::row_counts(diff.added, diff.removed))
+    }
+
     fn lines(&self) -> std::ops::Range<usize> {
         let Some(preview) = &self.preview else { return 0..0 };
         let start = if self.paths.len() > 1 { preview.file + 1 } else { 0 };
@@ -289,9 +299,9 @@ impl Shell {
 
 fn row(shell: &Shell, mut i: usize, cx: &mut Context<Shell>) -> AnyElement {
     let Some(r) = &shell.checkout else { return div().into_any_element() };
-    let mut expanded = false;
+    let mut expanded = None;
     if let Some(open) = r.history.as_ref().and_then(|h| h.expanded.as_ref()) {
-        expanded = i == open.row;
+        expanded = (i == open.row).then_some(open);
         if i > open.row {
             if i <= open.row + open.height() {
                 return detail(open, i - open.row - 1, cx);
@@ -330,7 +340,7 @@ fn row(shell: &Shell, mut i: usize, cx: &mut Context<Shell>) -> AnyElement {
         .gap(px(theme::SPACE_12))
         .border_b_1()
         .border_color(theme::rule())
-        .when(expanded, |d| d.bg(theme::wash_selected()))
+        .when(expanded.is_some(), |d| d.bg(theme::wash_selected()))
         .child(
             action(("discard", i))
                 .h_full()
@@ -341,7 +351,7 @@ fn row(shell: &Shell, mut i: usize, cx: &mut Context<Shell>) -> AnyElement {
                 .items_center()
                 .gap(px(theme::SPACE_8))
                 .hover(|s| s.bg(theme::wash_hover()))
-                .child(icon(if expanded { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
+                .child(icon(if expanded.is_some() { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
                 .child(
                     div()
                         .min_w_0()
@@ -362,6 +372,9 @@ fn row(shell: &Shell, mut i: usize, cx: &mut Context<Shell>) -> AnyElement {
                 )
                 .on_click(cx.listener(move |shell, _, _, cx| shell.expand_discard(i, inspect.clone(), cx))),
         );
+    if count == 1 {
+        row = row.children(expanded.and_then(Expanded::counts));
+    }
     if let Some(text) = reason {
         if let Target::Saved(u) = target {
             row = row.child(
@@ -402,6 +415,7 @@ fn detail(open: &Expanded, i: usize, cx: &mut Context<Shell>) -> AnyElement {
             .gap(px(theme::SPACE_8))
             .child(icon(if selected { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
             .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).font_family(MONO).clipped(open.paths[file].clone()))
+            .when(selected, |d| d.children(open.counts()))
             .hover(|s| s.bg(theme::wash_hover()))
             .on_click(cx.listener(move |shell, _, _, cx| shell.inspect_discard(file, cx)))
             .into_any_element();
