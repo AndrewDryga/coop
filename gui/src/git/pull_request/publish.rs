@@ -88,6 +88,10 @@ impl Draft {
             commits == self.review.commits.iter().map(|c| c.id.as_str()).collect(),
             "The fork's Git history differs from the review. Rebase and review it again."
         );
+        Ok(())
+    }
+
+    pub(super) fn prepare_images(&mut self) -> Result<()> {
         if self.gallery.count == 0 || self.can_attach() {
             return Ok(());
         }
@@ -129,9 +133,11 @@ impl Draft {
         let url = format!("https://github.com/{}.git", self.repository);
         let result = match reopen {
             Some(number) => self.reopen(number, &url),
-            None => self.send(title, summary, images, &url),
+            None if self.existing.is_none() => self.send(title, summary, images, &url),
+            None => bail!(PreviewIssue::Changed("Review the linked pull request first.")),
         };
-        if let Err(e) = &result
+        if self.previous.is_none()
+            && let Err(e) = &result
             && let Some(PreviewIssue::Existing(pr)) = e.downcast_ref()
         {
             // A missing receipt shouldn't send a person back through Create.
@@ -206,12 +212,16 @@ impl Draft {
     }
 
     fn identity(&self, pr: &Value) -> Result<u64> {
+        self.identity_at(pr, &self.source.head)
+    }
+
+    fn identity_at(&self, pr: &Value, head: &str) -> Result<u64> {
         let same_repo = |side: &str| pr[side]["repo"]["full_name"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(&self.repository));
         ensure!(
             same_repo("head")
                 && same_repo("base")
                 && pr["head"]["ref"] == self.branch
-                && pr["head"]["sha"] == self.source.head
+                && pr["head"]["sha"] == head
                 && pr["base"]["ref"] == self.source.base,
             PreviewIssue::Changed("The pull request's branch or commit changed.")
         );
@@ -220,37 +230,118 @@ impl Draft {
 
     fn pull(&self, number: u64) -> Result<(ExistingPr, Value)> {
         let pr = self.api(&format!("repos/{}/pulls/{number}", self.repository), None)?;
-        ensure!(self.identity(&pr)? == number, PreviewIssue::Changed("The pull request changed."));
+        // A retry after a lost reply may already see the new tip.
+        let head = self.previous.as_ref().filter(|_| pr["head"]["sha"] != self.source.head).unwrap_or(&self.source.head);
+        ensure!(self.identity_at(&pr, head)? == number, PreviewIssue::Changed("The pull request changed."));
         let title = pr["title"].as_str().unwrap_or_default().to_owned();
         Ok((ExistingPr { number, title, state: PrState::from_detail(&pr)? }, pr))
     }
 
     pub(super) fn saved_pr(&mut self) -> Result<Option<ExistingPr>> {
-        let Some((number, branch)) = super::sync::saved(self)? else { return Ok(None) };
-        self.branch = branch;
-        Ok(Some(self.pull(number)?.0))
+        let Some((number, branch, synced)) = super::sync::saved(self)? else { return Ok(None) };
+        if synced != self.source.head {
+            // prepare_objects proved this exact commit set from the private
+            // object stores. A rebase cannot inherit permission to push.
+            if !self.review.commits.iter().any(|c| c.id == synced) {
+                return Ok(None);
+            }
+            let range = format!("{synced}..{}", self.source.head);
+            self.outgoing =
+                self.git_text(&["rev-list", "--reverse", &range, &format!("^{}", self.parent)])?.lines().map(String::from).collect();
+            self.previous = Some(synced);
+        }
+        let fresh = std::mem::replace(&mut self.branch, branch);
+        let (pr, detail) = self.pull(number)?;
+        if pr.state == PrState::Merged && self.previous.is_some() {
+            self.branch = fresh;
+            self.previous = None;
+            self.outgoing.clear();
+            return Ok(None);
+        }
+        if detail["head"]["sha"] == self.source.head {
+            self.previous = None;
+            self.outgoing.clear();
+        }
+        Ok(Some(pr))
+    }
+
+    fn check_link(&self, number: u64, previous: &str) -> Result<()> {
+        ensure!(
+            super::sync::saved(self)? == Some((number, self.branch.clone(), previous.to_owned())),
+            PreviewIssue::Changed("The linked pull request changed.")
+        );
+        Ok(())
     }
 
     pub(super) fn reopen(&self, number: u64, url: &str) -> Result<Published> {
-        let (current, pr) = self.pull(number)?;
-        match current.state {
-            PrState::Merged => bail!(PreviewIssue::Existing(current)),
-            PrState::Open => return self.confirm_open(&pr, url, false),
-            PrState::Closed => {}
-        }
-        // A closed PR can keep its last head SHA after the branch moved
-        // or was deleted. Never create a branch or push on this path.
         let head = format!("refs/heads/{}", self.branch);
+        let previous = self.previous.as_deref();
+        if let Some(old) = previous {
+            self.check_link(number, old)?;
+            self.git_text(&["merge-base", "--is-ancestor", old, &self.source.head])?;
+        }
+        let (current, mut pr) = self.pull(number)?;
+        ensure!(current.state != PrState::Merged, PreviewIssue::Existing(current));
+        if current.state == PrState::Open && previous.is_none() {
+            return self.confirm_open(&pr, url, false);
+        }
+        // Closed PRs can retain the old SHA after a deletion or force push.
         let tips = self.remote_refs(url, std::iter::once(&head))?;
         let remote = tips.get(&head).ok_or(PreviewIssue::Unavailable("Restore the deleted branch on GitHub first."))?;
-        ensure!(remote == &self.source.head, PreviewIssue::Unavailable("The GitHub branch now points to a different commit."));
-        let cmd = self.github(&["pr", "reopen", &number.to_string(), "--repo", &self.repository]);
-        // A timeout can still mean success. Confirm the same PR by
-        // number, without repeating the write or falling through to create.
-        let _ = output_within(cmd, Duration::from_secs(120));
-        let (updated, pr) = self.pull(number)?;
-        ensure!(updated.state != PrState::Merged, PreviewIssue::Existing(updated));
-        ensure!(updated.state == PrState::Open, "PR #{number} is still closed. Check your permission to reopen it on GitHub.");
+        ensure!(pr["head"]["sha"] == *remote, PreviewIssue::Unavailable("The GitHub branch now points to a different commit."));
+        if current.state == PrState::Closed {
+            ensure!(
+                self.existing.as_ref().is_none_or(|p| p.state == PrState::Closed),
+                PreviewIssue::Changed("The pull request was closed.")
+            );
+            let cmd = self.github(&["pr", "reopen", &number.to_string(), "--repo", &self.repository]);
+            // Verify even after a timeout. Never push to a still-closed PR.
+            let _ = output_within(cmd, Duration::from_secs(120));
+            let (updated, detail) = self.pull(number)?;
+            ensure!(updated.state != PrState::Merged, PreviewIssue::Existing(updated));
+            ensure!(updated.state == PrState::Open, "PR #{number} is still closed. Check your permission to reopen it on GitHub.");
+            pr = detail;
+        }
+        if let Some(old) = previous
+            && remote == old
+        {
+            self.push_lfs(url)?;
+            self.check_link(number, old)?;
+            let (latest, detail) = self.pull(number)?;
+            ensure!(latest.state == PrState::Open && detail["head"]["sha"] == old, PreviewIssue::Changed("The pull request changed."));
+            ensure!(
+                self.remote_refs(url, std::iter::once(&head))?.get(&head) == Some(remote),
+                PreviewIssue::Changed("The GitHub branch changed.")
+            );
+            let push = self.git(&[
+                "push",
+                "--no-follow-tags",
+                &format!("--force-with-lease={head}:{old}"),
+                url,
+                &format!("{}:{head}", self.source.head),
+            ]);
+            let result = run(push, "The pull request is open. GitHub did not confirm the push.");
+            let pushed = self.remote_refs(url, std::iter::once(&head))?;
+            if pushed.get(&head) != Some(&self.source.head) {
+                result?;
+                bail!(PreviewIssue::Changed("The GitHub branch changed."));
+            }
+            // GitHub may report the previous SHA briefly after Git confirms
+            // the update. Poll only that exact PR, never repeat the write.
+            for delay in [0, 300, 900, 1800] {
+                std::thread::sleep(Duration::from_millis(delay));
+                let (updated, detail) = self.pull(number)?;
+                ensure!(updated.state == PrState::Open, PreviewIssue::Changed("Pushed the commits. The pull request was closed."));
+                pr = detail;
+                if pr["head"]["sha"] == self.source.head {
+                    break;
+                }
+            }
+            ensure!(
+                pr["head"]["sha"] == self.source.head,
+                PreviewIssue::Changed("Pushed the commits. GitHub is still updating the pull request.")
+            );
+        }
         self.confirm_open(&pr, url, false)
     }
 
@@ -388,15 +479,20 @@ impl Draft {
     // that disappeared before the tip. The screenshot tree is unrelated.
     pub(super) fn lfs_ids(&self) -> Result<BTreeMap<String, u64>> {
         let base = self.git_text(&["merge-base", &self.parent, &self.source.head])?;
-        let blobs = self.git_text(&[
+        let range = format!("{base}..{}", self.source.head);
+        let mut args = vec![
             "rev-list",
             "--objects",
             "--no-object-names",
             "--filter-provided-objects",
             "--filter=object:type=blob",
             "--filter=blob:limit=1025",
-            &format!("{base}..{}", self.source.head),
-        ])?;
+            &range,
+        ];
+        if let Some(previous) = &self.previous {
+            args.extend(["--not", previous.as_str()]);
+        }
+        let blobs = self.git_text(&args)?;
         let mut ids = BTreeMap::new();
         if blobs.is_empty() {
             return Ok(ids);

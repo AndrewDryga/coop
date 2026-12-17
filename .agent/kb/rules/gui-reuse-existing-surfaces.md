@@ -34,7 +34,10 @@ In a continuous diff, clicking a filename reveals its changes in place.
 Keep the other matching files and the user's selection intact.
 Place review comments under the lines they quote. Keep navigation,
 diff controls and the final review action together above the diff.
-Track viewed files independently of staging.
+Use the same final comment form and Discard action for both reviews.
+Track Viewed only on committed diffs. In a checkout, navigate all matching
+files in order. Keep checkout actions on branch and fork pages. Group
+secondary actions under the primary button's arrow.
 
 Keep hunk actions over the first changed line. Give long code its usual
 hover preview and keep the original range available on the selection control.
@@ -65,6 +68,7 @@ Show both sides of each screenshot comparison at full width with the
 same highlights as the image viewer. Keep original images available.
 
 ## Changelog
+- 2026-12-17 — Checked branch, fork and commit headings, Auto review and both feedback menus. Shared the split button and final comment form.
 - 2026-12-17 — The owner flagged duplicate Network controls and the CLI handoff. Checked the map, header, Needs you, worktrees, Connections and run details.
 - 2026-12-17 — The fork header renamed Uncommitted changes to Project
   changes. Checked the fork, branch, commit, empty Review and merge

@@ -1236,7 +1236,7 @@ impl Shell {
             }
         })
         .detach();
-        let review_note = cx.new(|cx| crate::input::TextInput::new("Leave a comment for the agent", cx).area().tall());
+        let review_note = cx.new(|cx| crate::input::TextInput::new(views::review::REVIEW_PROMPT, cx).area().tall());
         let review_ask = cx.new(|cx| crate::input::TextInput::new("What should it look for? Leave empty for a general review", cx).area());
         for input in [&review_ask, &review_note] {
             cx.subscribe(input, |this: &mut Shell, _, action: &crate::input::Nudge, cx| {
@@ -1988,7 +1988,7 @@ impl Shell {
         self.page = page;
         if page == Page::Review && self.landing.is_none() {
             // Open on what most needs a person: a fork to merge, then commits
-            // to sign or push, then the newest thing that shipped.
+            // to sign or push, then the selected branch before older history.
             let first = {
                 let shared = self.shared().clone();
                 let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
@@ -2004,6 +2004,11 @@ impl Shell {
                         projects()
                             .find(|p| p.branch.as_ref().is_some_and(|b| !b.ahead.is_empty()))
                             .map(|p| Landing::Branch { project: p.name.clone() })
+                    })
+                    .or_else(|| {
+                        let name = self.scope.project.as_ref()?;
+                        world.project(name)?.branch.as_ref()?;
+                        Some(Landing::Branch { project: name.clone() })
                     })
                     .or_else(|| {
                         views::review::newest_shipped(&world, &self.scope)
@@ -2234,9 +2239,9 @@ impl Shell {
             self.review = None;
             self.round = None;
             self.round_on = false;
-            if self.page == Page::Review {
-                self.go(Page::Review, cx);
-            }
+        }
+        if self.page == Page::Review && self.landing.is_none() {
+            self.go(Page::Review, cx);
         }
     }
 

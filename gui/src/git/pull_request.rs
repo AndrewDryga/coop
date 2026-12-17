@@ -95,6 +95,8 @@ pub struct Draft {
     pub branch: String,
     pub title: String,
     pub existing: Option<ExistingPr>,
+    pub outgoing: Vec<String>,
+    previous: Option<String>,
     pub gallery: Gallery,
     review: Review,
     task_commits: BTreeMap<String, Vec<String>>,
@@ -218,6 +220,8 @@ impl Draft {
             branch,
             title,
             existing: None,
+            outgoing: Vec::new(),
+            previous: None,
             gallery: Gallery::default(),
             review,
             task_commits: BTreeMap::new(),
@@ -226,11 +230,12 @@ impl Draft {
             evidence: None,
             view,
         };
+        draft.prepare_objects()?;
         draft.existing = draft.saved_pr()?;
         if draft.existing.is_none() {
             draft.gallery = Gallery::build(Path::new(&draft.source.workspace), draft.tasks(), &draft.view.dir)?;
+            draft.prepare_images()?;
         }
-        draft.prepare_objects()?;
         Ok(draft)
     }
 

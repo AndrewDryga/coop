@@ -419,13 +419,15 @@ The Review page follows work from a fork to the remote:
 3. **Merge** asks first, then runs `coop fork merge <name> --yes`. coop rebases the commits, runs
    the checks, signs the commits if you sign commits, moves your branch forward and deletes the
    fork. `--yes` answers both of coop's questions, which is why the window asks its own.
-4. **Not pushed.** After a merge the window opens the project's branch: the commits its upstream
-   does not have, each marked signed or unsigned. **Sign and push** immediately runs
-   `coop sign` if a commit is unsigned and `git push`. **Sign** only signs.
+4. **Not pushed.** Select the branch to see commits its upstream lacks.
+   **Sign** signs locally. Choose **Sign and push** from its menu to do both
+   in one step. Once all commits are signed, the button changes to **Push**.
+   After the last push, the branch stays available in Review and shows
+   **Nothing to push**. Select a shipped commit to inspect its diff.
    Signing includes unpushed merges and keeps their parents in order. Commits that
    descend from an unsigned commit also get new IDs and signatures. The button beside the
-   "Not pushed" heading does the same for every branch listed, one project after another, and
-   stops at the first one that fails.
+   "Not pushed" heading signs as needed and pushes each listed branch in turn.
+   It stops at the first failure.
 5. **Shipped.** Select a project to see the destination branch in the heading, such as
    **Shipped to main**, when the commits share a known upstream. Overview counts distinct
    commits carrying a `Coop-Task` trailer for today and the preceding 13 local dates.
@@ -483,9 +485,14 @@ Discarding the local fork leaves the PR and its branch on GitHub.
 If you closed a PR without merging it, choose **Merge ▾ → Reopen pull request…**.
 Check the title and branches, then click **Reopen PR #42**. Coop keeps the
 original description, screenshots and discussion. If Coop first finds the
-closed PR during creation, it offers the same choice. Reopening requires
-the original branch to point to the commit you reviewed. Merged PRs
+closed PR during creation, it offers the same choice. Merged PRs
 can only be viewed.
+
+If you added commits to the fork, check the list in the preview.
+**Reopen and push 2 commits**, for example, reopens the same PR and
+pushes those two commits. For an open PR, choose **Push commits…** to
+review the list first. Coop checks that the PR branch still points to
+the saved commit and that your changes extend it.
 
 Coop remembers PRs you create on this Mac. While you review the fork,
 Coop checks GitHub about once a minute. When the PR branch is ahead,
@@ -499,9 +506,10 @@ submodule updates and Git LFS changes need manual handling.
 ### Review changes in your checkout
 
 In **Review**, **Uncommitted changes** counts files in the project checkout,
-including untracked files. On a fork, the header hides this button when the
-checkout is clean and there are no discarded changes. Elsewhere it’s disabled
-when clean. If a merge stops, **Checks** counts only tracked files and
+including untracked files. The button sits on the branch and fork pages.
+Its arrow opens **Discarded changes** and **Open in editor** even when
+the checkout is clean. On a fork, the editor opens the fork. The other
+two actions open the parent project's checkout. If a merge stops, **Checks** counts only tracked files and
 **Uncommitted changes** opens the same checkout. The list and diff follow
 edits and staging automatically.
 
@@ -511,21 +519,21 @@ filename in the sidebar to jump to its changes. This unfolds the file if
 needed and keeps the other matching files in view. Click a file header
 to fold it. Jumping between files leaves your selection intact.
 
-Mark a file **Viewed** to fold it and track your progress. The arrows
-beside the count jump between unviewed files in the filtered list.
-Use ⇧⌘U to jump forward. The toolbar also lets you wrap long lines and
-collapse or expand all files. Viewing a file leaves staging untouched.
+In **Uncommitted changes**, use the arrows to move between matching
+files or press ⇧⌘U to go forward. The toolbar lets you wrap long lines
+and collapse or expand all files. Only committed diffs track **Viewed**.
 
 In the project checkout, click a line to comment. Drag or Shift-click
 to select a range in one hunk. Press Return or **Add comment** to keep
 the comment under the selected lines. Click it to edit it. The arrows
 by the comment count jump between comments in file order.
 
-Open **Review** to check the comments and add an optional final note.
-Click a comment there to reveal its lines. If the file has changed,
-**Earlier diff** opens the original excerpt. **Send to Super Agent**
-sends one message to the project conversation and leaves commit and
-chat drafts alone. Closing the menu keeps your draft in this window.
+If a file has changed, the comment arrows still reach its original
+excerpt under **Earlier diff**. Open **Review** to add a final note.
+**Send to Super Agent** sends one message to the project conversation.
+Closing the menu keeps the draft. In both kinds of review, **Discard**
+clears the unsent code comments and final note for that review.
+Commit messages and chat drafts stay intact.
 
 Command-click or Control-click filenames to highlight individual files.
 Shift-click highlights a range of visible files. Right-click a highlighted file

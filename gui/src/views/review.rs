@@ -904,9 +904,40 @@ pub(super) fn reset_diff(state: &gpui::ListState, count: usize, files: usize) {
     state.reset_with_uniform_height(count, row_height(count, files));
 }
 
+// Absolute list offsets lose a row's worth of precision in very large diffs.
+// Capture only the visible placeholders, in the same coordinates as the code.
+#[derive(Clone, Default)]
+pub(super) struct FilePositions(std::rc::Rc<std::cell::RefCell<std::collections::BTreeMap<usize, gpui::Pixels>>>);
+
+impl FilePositions {
+    pub(super) fn placeholder(&self, row: usize) -> AnyElement {
+        let positions = self.clone();
+        gpui::canvas(
+            move |bounds, _, _| {
+                positions.0.borrow_mut().insert(row, bounds.top());
+            },
+            |_, _, _, _| {},
+        )
+        .h(px(FILE_ROW))
+        .w_full()
+        .into_any_element()
+    }
+
+    fn top(&self, headers: &[usize], i: usize, first: usize, top: gpui::Pixels) -> Option<gpui::Pixels> {
+        let positions = self.0.borrow();
+        if i == first {
+            let next = headers.get(i + 1).and_then(|row| positions.get(row));
+            Some(next.map_or(top, |y| top.min(*y - px(FILE_ROW))))
+        } else {
+            positions.get(&headers[i]).copied()
+        }
+    }
+}
+
 // Reserve the header rows in the list and draw their controls once, after
 // GPUI measures the visible items and clamps the scroll offset.
 pub(super) fn pinned_files(
+    positions: FilePositions,
     header_state: gpui::ListState,
     headers: Arc<Vec<usize>>,
     render: impl Fn(&Shell, usize, &mut Context<Shell>) -> AnyElement + 'static,
@@ -918,14 +949,8 @@ pub(super) fn pinned_files(
             let top = header_state.logical_scroll_top().item_ix;
             let first = headers.partition_point(|ix| *ix <= top).saturating_sub(1);
             let mut visible = Vec::new();
-            for (i, &ix) in headers.iter().enumerate().skip(first) {
-                let y = if ix <= top {
-                    let next = headers.get(i + 1).and_then(|&next| header_state.bounds_for_item(next));
-                    next.map_or(bounds.top(), |b| bounds.top().min(b.top() - px(FILE_ROW)))
-                } else {
-                    let Some(b) = header_state.bounds_for_item(ix) else { break };
-                    b.top()
-                };
+            for i in first..headers.len() {
+                let Some(y) = positions.top(&headers, i, first, bounds.top()) else { break };
                 if y >= bounds.bottom() {
                     break;
                 }
@@ -1045,10 +1070,17 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
     let drag = shell.diff_anchor.clone();
     let project = project.to_string();
     let header_rows = rows.clone();
-    let titles = pinned_files(state.clone(), headers, move |this, i, cx| {
-        let file = &files[i];
-        file_row(file.row, &header_rows, &project, editor.as_deref(), this.is_folded(file), this.is_viewed(file), cx)
-    }, cx);
+    let positions = FilePositions::default();
+    let titles = pinned_files(
+        positions.clone(),
+        state.clone(),
+        headers,
+        move |this, i, cx| {
+            let file = &files[i];
+            file_row(file.row, &header_rows, &project, editor.as_deref(), this.is_folded(file), this.is_viewed(file), cx)
+        },
+        cx,
+    );
     let focused = div()
         .id("diff")
         // One Tab stop for the whole diff: the arrows move a line, Return comments on it.
@@ -1071,7 +1103,7 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
             list(
                 state.clone(),
                 cx.processor(move |this: &mut Shell, ix: usize, window, cx| match items.get(ix) {
-                    Some(Item::Row(row)) if rows[*row].kind == RowKind::File => div().h(px(FILE_ROW)).into_any_element(),
+                    Some(Item::Row(row)) if rows[*row].kind == RowKind::File => positions.placeholder(ix),
                     Some(Item::Row(row)) => {
                         let cursor = this.diff_focus.is_focused(window) && this.line_cursor() == Some(*row);
                         let marked = this.marked_rows().is_some_and(|(first, last)| first <= *row && *row <= last);
@@ -1158,6 +1190,41 @@ fn file_menu(shell: &Shell, files: &Arc<Vec<FileSpan>>, cx: &mut Context<Shell>)
                 .h(px(30. * if count > 10 { 10.5 } else { count as f32 })),
             )
         })
+}
+
+pub(crate) const REVIEW_PROMPT: &str = "Leave a comment for the agent";
+
+pub(super) fn review_menu(
+    input: &gpui::Entity<crate::input::TextInput>,
+    count: String,
+    has_draft: bool,
+    discard: fn(&mut Shell, &mut Context<Shell>),
+    actions: Div,
+    cx: &mut Context<Shell>,
+) -> Stateful<Div> {
+    super::tasks::menu_card("menu-review", 560., cx)
+        .top(relative(1.))
+        .right_0()
+        .mt(px(6.))
+        .max_h(px(460.))
+        .p(px(12.))
+        .gap(px(10.))
+        .child(input.clone())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().flex_1().min_w_0().text_size(px(12.)).font_features(theme::tnum()).text_color(theme::muted()).clipped(count))
+                .child(if has_draft {
+                    button("review-discard", "Discard", false)
+                        .tooltip(tip("Discard all unsent comments in this review"))
+                        .on_click(cx.listener(move |this, _, _, cx| discard(this, cx)))
+                } else {
+                    idle_button("review-discard", "Discard", "No comments to discard")
+                })
+                .child(actions.flex().flex_none().items_center().gap(px(8.))),
+        )
 }
 
 /// The line above a diff: how many files are viewed, where the last review
@@ -1417,12 +1484,6 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                                             // Who reviews: the same pickers as under a conversation.
                                             .child(super::tasks::run_pickers(shell, w, 4, dir, cx))
                                             .child(div().flex_1())
-                                            .child(button("auto-review-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
-                                                this.auto_review_open = false;
-                                                this.review_ask.update(cx, |i,cx| i.set_text("",cx));
-                                                this.run_menu = None;
-                                                cx.notify();
-                                            })))
                                             .child(button("auto-review-start", "Start review", true).tooltip(tip("The picked agent reads the change and leaves its findings on the lines. It changes nothing.")).on_click(cx.listener(|this, _, _, cx| this.first_read(cx)))),
                                     ),
                             )
@@ -1450,53 +1511,37 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .when(open, |d| {
                     d.child(
                         gpui::deferred(
-                            super::tasks::menu_card("menu-review", 560., cx)
-                                .top(relative(1.))
-                                .right_0()
-                                .mt(px(6.))
-                                .max_h(px(460.))
-                                .p(px(12.))
-                                .gap(px(10.))
-                                .child(shell.review_note.clone())
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.))
-                                        // What goes out, which gives way to the buttons when the card is narrow.
-                                        .child(div().flex_1().min_w_0().text_size(px(12.)).font_features(theme::tnum()).text_color(theme::muted()).clipped(holds))
-                                        .when(draft.is_some(), |d| d.child(button("review-discard", "Discard", false).tooltip(tip("Drops this comment and every comment on a line that was not sent.")).on_click(cx.listener(|this, _, _, cx| this.discard_review(cx)))))
-                                        .when(draft.is_some(), |d| d.child(button("review-copy", "Copy", false).on_click(cx.listener(|this, _, _, cx| this.copy_review(cx)))))
-                                        // A commit that closed a task: its comments reopen that task, or make a new one.
-                                        .when(draft.is_some() && closed_task && !fork, |d| {
-                                            let as_new = shell.review_as_new;
-                                            d.child(button("review-as-new", if as_new { "Reopen instead" } else { "New task instead" }, false).tooltip(tip(if as_new { "Sends the comments to the task this commit closed, which goes back to todo." } else { "Files a new task with the comments, and leaves the task this commit closed as it is." })).on_click(cx.listener(|this, _, _, cx| {
-                                                this.review_as_new = !this.review_as_new;
-                                                cx.notify();
-                                            })))
-                                        })
-                                        // A fork: the same review can instead go to its agent, to talk it over first.
-                                        .when(draft.is_some() && reworks, |d| {
-                                            d.child(if shell.sending || fork_busy {
-                                                idle_button("review-ask", "Ask its agent instead", "The fork's loop or its agent is working. Stop it or wait for it first.")
-                                            } else {
-                                                button("review-ask", "Ask its agent instead", false).tooltip(tip("Sends the comments to the task's conversation, where its agent answers each one before anything changes.")).on_click(cx.listener(|this, _, _, cx| this.send_review(cx)))
-                                            })
-                                        })
-                                        .child(if draft.is_none() {
-                                            idle_button("review-send", label, "Comment on a line or write a comment here first.")
-                                        } else if shell.sending {
-                                            idle_button("review-send", label, "Sending now.")
-                                        } else if fork_busy {
-                                            idle_button("review-send", label, "The fork's loop or its agent is working. Stop it or wait for it first.")
-                                        } else if reworks {
-                                            button("review-send", label, true)
-                                                .tooltip(tip("coop adds your comments to the fork's task as its next round and starts the fork's loop on it, with its checks and its own review."))
-                                                .on_click(cx.listener(|this, _, _, cx| this.rework_review(cx)))
-                                        } else {
-                                            button("review-send", label, true).on_click(cx.listener(|this, _, _, cx| this.send_review(cx)))
-                                        }),
-                                ),
+                            review_menu(&shell.review_note, holds, count > 0 && !shell.sending, Shell::discard_review, div()
+                                .when(draft.is_some(), |d| d.child(button("review-copy", "Copy", false).on_click(cx.listener(|this, _, _, cx| this.copy_review(cx)))))
+                                // A commit that closed a task: its comments reopen that task, or make a new one.
+                                .when(draft.is_some() && closed_task && !fork, |d| {
+                                    let as_new = shell.review_as_new;
+                                    d.child(button("review-as-new", if as_new { "Reopen instead" } else { "New task instead" }, false).tooltip(tip(if as_new { "Sends the comments to the task this commit closed, which goes back to todo." } else { "Files a new task with the comments, and leaves the task this commit closed as it is." })).on_click(cx.listener(|this, _, _, cx| {
+                                        this.review_as_new = !this.review_as_new;
+                                        cx.notify();
+                                    })))
+                                })
+                                // A fork: the same review can instead go to its agent, to talk it over first.
+                                .when(draft.is_some() && reworks, |d| {
+                                    d.child(if shell.sending || fork_busy {
+                                        idle_button("review-ask", "Ask its agent instead", "The fork's loop or its agent is working. Stop it or wait for it first.")
+                                    } else {
+                                        button("review-ask", "Ask its agent instead", false).tooltip(tip("Sends the comments to the task's conversation, where its agent answers each one before anything changes.")).on_click(cx.listener(|this, _, _, cx| this.send_review(cx)))
+                                    })
+                                })
+                                .child(if draft.is_none() {
+                                    idle_button("review-send", label, "Comment on a line or write a comment here first.")
+                                } else if shell.sending {
+                                    idle_button("review-send", label, "Sending now.")
+                                } else if fork_busy {
+                                    idle_button("review-send", label, "The fork's loop or its agent is working. Stop it or wait for it first.")
+                                } else if reworks {
+                                    button("review-send", label, true)
+                                        .tooltip(tip("coop adds your comments to the fork's task as its next round and starts the fork's loop on it, with its checks and its own review."))
+                                        .on_click(cx.listener(|this, _, _, cx| this.rework_review(cx)))
+                                } else {
+                                    button("review-send", label, true).on_click(cx.listener(|this, _, _, cx| this.send_review(cx)))
+                                }), cx),
                         )
                         .with_priority(2),
                     )
@@ -2610,6 +2655,48 @@ fn fork_output(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     div().flex_1().min_h_0().flex().flex_col().child(log)
 }
 
+// Only the face can be disabled. The menu still opens on a clean checkout.
+fn split_action(
+    face: Stateful<Div>,
+    menu: &'static str,
+    choices: Option<Stateful<Div>>,
+    primary: bool,
+    hint: &'static str,
+    cx: &mut Context<Shell>,
+) -> Div {
+    let open = choices.is_some();
+    let arrow = action(menu)
+        .h(px(28.))
+        .w(px(24.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded_r(px(8.))
+        .map(|d| {
+            if primary {
+                d.bg(if open { theme::amber_hover() } else { theme::amber() }).hover(|s| s.bg(theme::amber_hover()))
+            } else {
+                d.bg(theme::white(if open { 0.10 } else { 0.06 }))
+                    .border_1()
+                    .border_color(theme::white(0.10))
+                    .hover(|s| s.bg(theme::white(0.10)))
+            }
+        })
+        .when(!open, |d| d.tooltip(tip(hint)))
+        .on_click(cx.listener(move |this, _, _, cx| this.toggle_run_menu(menu, "", cx)))
+        .child(icon("chevron-down", 13., if primary { theme::on_accent() } else { theme::text() }));
+    div()
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(1.))
+        .child(face.rounded_r(px(0.)))
+        .child(arrow)
+        .when_some(choices, |d, choices| d.child(gpui::deferred(choices.top(relative(1.)).right_0().mt(px(6.))).with_priority(2)))
+}
+
 fn checkout_button(id: &'static str, project: &str, cx: &mut Context<Shell>) -> Stateful<Div> {
     let name = project.to_owned();
     button(id, super::checkout::TITLE, false)
@@ -2623,7 +2710,6 @@ fn checkout_action(shell: &Shell, project: &str, cx: &mut Context<Shell>) -> Opt
     }
     let watch = shell.parent_watch.as_ref().or(shell.checkout_watch.as_ref()).filter(|watch| watch.for_project(project));
     let count = watch.and_then(|watch| watch.count);
-    let on_fork = matches!(shell.landing, Some(Landing::Fork { .. }));
     let id = "local-changes";
     let changes = match count {
         None => idle_button(id, super::checkout::TITLE, "Checking for changes…"),
@@ -2632,20 +2718,36 @@ fn checkout_action(shell: &Shell, project: &str, cx: &mut Context<Shell>) -> Opt
             .gap(px(8.))
             .when_some(result.ok(), |d, n| d.child(num(n.to_string()).text_color(theme::muted()))),
     };
-    // A discard can clean the last file. Keep its recovery route available
-    // after navigating back without re-enabling the changes button.
-    let undo = count == Some(Ok(0)) && watch.is_some_and(|w| !w.history.is_empty());
-    if on_fork && !undo && matches!(count, None | Some(Ok(0))) {
-        return None;
-    }
-    let name = project.to_owned();
-    Some(div().flex().flex_none().items_center().gap(px(8.)).child(changes).when(undo, |d| {
-        d.child(
-            button("open-undo", super::checkout::DISCARDED, false)
-                .tooltip(tip(super::checkout::RECOVERY_HINT))
-                .on_click(cx.listener(move |this, _, _, cx| this.open_discard_history(&name, cx))),
-        )
-    }))
+    let choices = (shell.run_menu == Some("checkout-more")).then(|| {
+        let name = project.to_owned();
+        let editor = name.clone();
+        let fork = match &shell.landing {
+            Some(Landing::Fork { name, .. }) => Some(name.clone()),
+            _ => None,
+        };
+        super::tasks::menu_card("menu-checkout", 218., cx)
+            .child(
+                menu_row("open-undo", None, super::checkout::DISCARDED.into(), None, false)
+                    .tooltip(tip(super::checkout::RECOVERY_HINT))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.run_menu = None;
+                        this.open_discard_history(&name, cx);
+                    })),
+            )
+            .child(
+                menu_row("checkout-open", None, "Open in editor".into(), None, false)
+                    .tooltip(tip(format!("Open {}", fork.as_ref().unwrap_or(&editor))))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.shut_run_menu(cx);
+                        if let Some(fork) = &fork {
+                            this.open_fork_in_editor(&editor, fork, cx);
+                        } else {
+                            this.open_folder_in_editor(&editor, cx);
+                        }
+                    })),
+            )
+    });
+    Some(split_action(changes, "checkout-more", choices, false, "More checkout actions", cx))
 }
 
 // Let the actions take their own row before they cover a project name or status.
@@ -2719,11 +2821,11 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     let linked = shell.linked_pr(&source);
     let pr_action = shell.pr_action(&source);
     let incoming = linked.filter(|pr| pr.count > 0 || pr.diverged);
+    let ahead = linked.is_some_and(|pr| pr.local_changes(&source));
     let pulling = shell.pulling_pr.as_ref() == Some(&source);
     if let Some(form) = shell.pull_request.as_ref().filter(|form| form.matches(&source)) {
         return super::pull_request::render(shell, w, form, &source, held("publish"), cx);
     }
-    let (name_a, project_a) = (f.name.clone(), project.name.clone());
     let broken = matches!(standing_of(shell, &project.name, f), "Failed" | "Checks failed");
     // coop refused the last merge for the person's checkout: once it is clean, the same merge goes.
     let refused = run_read(shell, &project.name, f).is_some_and(|r| r.refused && !r.stale);
@@ -2761,7 +2863,6 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
             d.child(button("fork-stop", "Stop", false).tooltip(tip("Stops the fork's loop. Its work and its task are kept.")).on_click(cx.listener(move |this, _, _, cx| this.stop_fork(&project, &name, cx))))
         })
         .children(checkout)
-        .child(button("fork-open", "Open in editor", false).on_click(cx.listener(move |this, _, _, cx| this.open_fork_in_editor(&project_a, &name_a, cx))))
         // A fork that failed needs fixing before it can land: the agent goes back to work
         // on it, or you open its session and say what to do.
         .when(broken && !f.running, |d| {
@@ -2803,7 +2904,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                     this.pr_watch = None;
                     cx.notify();
                 }))))
-        .when_some(linked.filter(|_| broken || incoming.is_some() || pulling), |d, pr| d.child(visit(pr, false, cx)))
+        .when_some(linked.filter(|_| broken || (ahead && held("merge").is_none()) || incoming.is_some() || pulling), |d, pr| {
+            d.child(visit(pr, false, cx))
+        })
         .when(pulling, |d| d.child(busy_button("pulling-pr", "Pulling…")))
         .when_some(incoming.filter(|_| !pulling), |d, pr| {
             if pr.diverged {
@@ -2829,9 +2932,12 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
             };
             d.child(pull.gap(px(4.)).child(count))
         })
-        .when(broken && linked.is_none() && shell.mode == Mode::Live && held("publish").is_none(), |d| {
+        .when(broken && (linked.is_none() || ahead) && shell.mode == Mode::Live && held("publish").is_none(), |d| {
             let source = source.clone();
-            d.child(button("fork-pr", pr_action, false).on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx))))
+            d.child(
+                button("fork-pr", if ahead { "Push commits…" } else { pr_action }, false)
+                    .on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx))),
+            )
         })
         .when(!broken && incoming.is_none() && !pulling, |d| {
             if let Some(why) = held("merge") {
@@ -2868,6 +2974,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                         )
                     })
                     .when(shell.mode == Mode::Live && linked.is_none(), |d| {
+                        let source = source.clone();
                         d.child(
                             menu_row("fork-pr", None, pr_action.into(), None, false)
                                 .on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx))),
@@ -2894,43 +3001,32 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                     })
             });
             if let Some(pr) = linked {
-                return d.child(
-                    div()
-                        .relative()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(1.))
-                        .child(visit(pr, true, cx).rounded_r(px(0.)))
-                        .child(
-                            action("fork-merge-more")
-                                .h(px(28.))
-                                .w(px(24.))
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .justify_center()
-                                .rounded_r(px(8.))
-                                .bg(if open { theme::amber_hover() } else { theme::amber() })
-                                .hover(|s| s.bg(theme::amber_hover()))
-                                .when(!open, |d| d.tooltip(tip("Local fork actions")))
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("merge-more", "", cx)))
-                                .child(icon("chevron-down", 13., theme::on_accent())),
-                        )
-                        .when_some(choices, |d, choices| d.child(gpui::deferred(choices).with_priority(2))),
-                );
+                let face = if ahead {
+                    let source = source.clone();
+                    button("update-pr", "Push commits…", true)
+                        .on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx)))
+                } else {
+                    visit(pr, true, cx)
+                };
+                return d.child(split_action(face, "merge-more", choices, true, "Local fork actions", cx));
             }
-            d.child(div().relative().flex().flex_none().items_center().gap(px(3.))
-                .when(direct, |d| d.child(merge(cx)))
-                .child(action(if direct { "fork-merge-more" } else { "fork-merge" })
-                    .h(px(28.)).px(px(8.)).flex().items_center().gap(px(7.)).rounded(px(8.))
-                    .border_1().border_color(theme::white(0.14)).bg(theme::white(if open { 0.10 } else { 0.05 }))
-                    .hover(|s| s.bg(theme::white(0.10))).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted())
-                    .tooltip(tip(if direct { "More actions for this fork" } else { "Run checks, create a pull request or merge anyway." }))
-                    .when(!direct, |d| d.child("Merge"))
-                    .child(icon("chevron-down", 13., theme::muted()))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("merge-more", "", cx))))
-                .when_some(choices, |d, choices| d.child(gpui::deferred(choices).with_priority(2))))
+            if direct {
+                return d.child(split_action(merge(cx), "merge-more", choices, true, "More actions for this fork", cx));
+            }
+            d.child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(
+                        button("fork-merge", "Merge", false)
+                            .gap(px(7.))
+                            .text_color(theme::muted())
+                            .tooltip(tip("Run checks, create a pull request or merge anyway."))
+                            .child(icon("chevron-down", 13., theme::muted()))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("merge-more", "", cx))),
+                    )
+                    .when_some(choices, |d, choices| d.child(gpui::deferred(choices).with_priority(2))),
+            )
         });
 
     // The size of the change, from the diff once it is read.
@@ -3380,9 +3476,9 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
     let busy = shell.op_running();
     let name = project.name.clone();
     let sub = if b.upstream.is_empty() {
-        "This branch tracks nothing, so there is nothing to compare it with.".to_string()
+        "Local branch".to_string()
     } else if b.ahead.is_empty() {
-        format!("Everything here is on {}", b.upstream)
+        format!("Tracking {}", b.upstream)
     } else {
         // Everything the push decision needs, on one line.
         let tasks: std::collections::HashSet<&str> =
@@ -3394,20 +3490,16 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
         said
     };
     let sub = project.worktree.as_ref().map(|w| worktree_line(w, b)).unwrap_or(sub);
-    let held = |signing: bool| -> Option<&'static str> {
-        if busy {
-            Some("Another command is running. Wait for it to finish.")
-        } else if shell.pulling.contains(&project.name) {
-            Some("Fetch and rebase is running here. Wait for it to finish.")
-        } else if b.upstream.is_empty() {
-            Some("This branch tracks no upstream. Set one in a terminal first: git push -u origin <branch>")
-        } else if b.ahead.is_empty() {
-            Some("Nothing here waits to be pushed.")
-        } else if signing && unsigned == 0 {
-            Some("Every commit here is already signed.")
-        } else {
-            None
-        }
+    let held = if busy {
+        Some("Another command is running. Wait for it to finish.")
+    } else if shell.pulling.contains(&project.name) {
+        Some("Fetch and rebase is running here. Wait for it to finish.")
+    } else if b.upstream.is_empty() {
+        Some("This branch tracks no upstream. Set one in a terminal first: git push -u origin <branch>")
+    } else if b.ahead.is_empty() {
+        Some("Nothing here waits to be pushed.")
+    } else {
+        None
     };
     let worktree = !project.worktree_of.is_empty();
     let boxed = _w.runs.iter().any(|r| r.project == project.name);
@@ -3429,88 +3521,50 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
             })
         })
         .children(checkout_action(shell, &project.name, cx))
-        .when(worktree, |d| {
-            let open = project.name.clone();
-            d.child(
-                button("worktree-open", "Open in editor", false)
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_folder_in_editor(&open, cx))),
-            )
-        })
-        .child(match held(true) {
-            _ if shell.running_on(OpKind::Sign, &project.name) => busy_button("branch-sign", "Signing"),
-            Some(why) => idle_button("branch-sign", "Sign", why),
-            None => button("branch-sign", "Sign", false)
-                .tooltip(tip("Signs unsigned commits and their descendants with your key. Their IDs change. Nothing is pushed."))
-                .on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Sign, cx))),
-        })
-        // Push, and beside it the other things a branch does with its remote.
         .child({
-            let (fetch, pull, terminal) = (project.name.clone(), project.name.clone(), project.name.clone());
-            let open = shell.run_menu == Some("push");
-            div()
-                .relative()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(1.))
-                .child(match held(false) {
-                    _ if shell.running_on(OpKind::Push, &project.name) => {
-                        busy_button("branch-push", if unsigned > 0 { "Signing and pushing" } else { "Pushing" }).rounded_r(px(0.))
-                    }
-                    Some(why) => idle_button("branch-push", if unsigned > 0 { "Sign and push" } else { "Push" }, why).rounded_r(px(0.)),
-                    None => button("branch-push", if unsigned > 0 { "Sign and push" } else { "Push" }, true)
-                        .rounded_r(px(0.))
-                        .when(unsigned > 0, |d| d.tooltip(tip("Signs unsigned commits and their descendants, then pushes this branch.")))
-                        .on_click(cx.listener(move |this, _, _, cx| this.ask_push(vec![name.clone()], false, cx))),
-                })
-                .child(
-                    action("branch-more")
-                        .h(px(28.))
-                        .w(px(24.))
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .rounded_r(px(8.))
-                        // Fetch and Pull still work when there is nothing to push, so the arrow
-                        // stays live. It is amber only while Push is.
-                        .map(|d| match held(false) {
-                            Some(_) => d
-                                .bg(theme::white(if open { 0.10 } else { 0.06 }))
-                                .border_1()
-                                .border_color(theme::white(0.10))
-                                .hover(|s| s.bg(theme::white(0.10))),
-                            None => d.bg(if open { theme::amber_hover() } else { theme::amber() }).hover(|s| s.bg(theme::amber_hover())),
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("push", "", cx)))
-                        .child(icon("chevron-down", 13., if held(false).is_some() { theme::text() } else { theme::on_accent() })),
-                )
-                .when(open, |d| {
-                    d.child(
-                        gpui::deferred(
-                            super::tasks::menu_card("menu-push", 230., cx)
-                                .top(relative(1.))
-                                .right_0()
-                                .mt(px(6.))
-                                .child(
-                                    menu_row("push-fetch", None, "Fetch".into(), None, false)
-                                        .on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&fetch, false, cx))),
-                                )
-                                .child(
-                                    menu_row("push-pull", None, "Pull".into(), Some("fast-forward only".into()), false)
-                                        .on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&pull, true, cx))),
-                                )
-                                .child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
-                                .child(menu_row("push-terminal-row", None, "Push in a terminal".into(), None, false).on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.run_menu = None;
-                                        this.push_in_terminal(&terminal, cx)
-                                    }),
-                                )),
-                        )
-                        .with_priority(2),
+            let face = if shell.running_on(OpKind::Sign, &project.name) {
+                busy_button("branch-sign", "Signing")
+            } else if shell.running_on(OpKind::Push, &project.name) {
+                busy_button("branch-push", if unsigned > 0 { "Signing and pushing" } else { "Pushing" })
+            } else if let Some(why) = held {
+                idle_button("branch-idle", if unsigned > 0 { "Sign" } else { "Push" }, why)
+            } else if unsigned > 0 {
+                button("branch-sign", "Sign", true)
+                    .tooltip(tip("Signs unsigned commits and their descendants with your key. Their IDs change. Nothing is pushed."))
+                    .on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Sign, cx)))
+            } else {
+                button("branch-push", "Push", true)
+                    .on_click(cx.listener(move |this, _, _, cx| this.ask_push(vec![name.clone()], false, cx)))
+            };
+            let choices = (shell.run_menu == Some("push")).then(|| {
+                let (fetch, pull, terminal) = (project.name.clone(), project.name.clone(), project.name.clone());
+                let push = project.name.clone();
+                super::tasks::menu_card("menu-push", 230., cx)
+                    .when(unsigned > 0 && held.is_none(), |d| {
+                        d.child(menu_row("branch-sign-push", None, "Sign and push".into(), None, false).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.run_menu = None;
+                                this.ask_push(vec![push.clone()], false, cx);
+                            },
+                        )))
+                    })
+                    .child(
+                        menu_row("push-fetch", None, "Fetch".into(), None, false)
+                            .on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&fetch, false, cx))),
                     )
-                })
+                    .child(
+                        menu_row("push-pull", None, "Pull".into(), Some("fast-forward only".into()), false)
+                            .on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&pull, true, cx))),
+                    )
+                    .child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
+                    .child(menu_row("push-terminal-row", None, "Push in a terminal".into(), None, false).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.run_menu = None;
+                            this.push_in_terminal(&terminal, cx)
+                        },
+                    )))
+            });
+            split_action(face, "push", choices, held.is_none(), "More branch actions", cx)
         });
     let failure = push_error(shell, &project.name, b);
     let indicator = if let Some(reason) = failure {
@@ -3663,7 +3717,16 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
         .child("Commits")
         .child(num(total.to_string()).font_weight(FontWeight::NORMAL));
     let body = if listed.is_empty() {
-        blank(if worktree { "No commits here that main lacks" } else { "Nothing waits to be pushed" }, "")
+        let (icon, title, hint) = if worktree && project.worktree.as_ref().is_none_or(|w| w.unknown) {
+            ("branch", "No comparison available", "")
+        } else if worktree {
+            ("check-circle", "No commits to merge", "All commits in this worktree are on main.")
+        } else if b.upstream.is_empty() {
+            ("branch", "No upstream branch", "Set an upstream in Git to compare commits.")
+        } else {
+            ("check-circle", "Nothing to push", "New local commits will appear here.")
+        };
+        div().flex_1().min_h_0().flex().items_center().child(empty_state(icon, title, hint))
     } else {
         div().flex_1().min_h_0().flex().flex_col().child(
             div()
@@ -3699,7 +3762,7 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
                 .scrolled(&shell.scroll("branch-commits")),
         )
     };
-    div().flex_1().min_w_0().h_full().flex().flex_col().child(header).child(bar).child(body)
+    div().flex_1().min_w_0().h_full().flex().flex_col().child(header).when(!listed.is_empty(), |d| d.child(bar)).child(body)
 }
 
 fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Context<Shell>) -> Div {
@@ -3819,15 +3882,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                             .child(from),
                     )
                 })
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(10.))
-                        .items_center()
-                        .child(div().flex_1().min_w_0().child(title))
-                        .children(checkout_action(shell, project, cx)),
-                )
+                .child(title)
                 .children(message)
                 .child(
                     div()
@@ -4061,13 +4116,19 @@ fn shown_of(shown: usize, total: usize) -> String {
     if shown == total { total.to_string() } else { format!("{shown} of {total}") }
 }
 
+// Keep the selected branch reachable after the last push. It is separate
+// from the unpushed list so it never participates in Push all.
+fn branch_home(p: &Project, scope: &Scope) -> bool {
+    scope.project.as_ref() == Some(&p.name) && p.branch.is_some() && unpushed(p).is_none()
+}
+
 /// Whether the scope has anything to land. Without it Review shows its empty state and no list,
 /// so the window's header draws no line at the list's edge either.
 pub fn has_list(w: &World, scope: &Scope) -> bool {
     w.projects
         .iter()
         .filter(|p| scope.has_project(&p.name))
-        .any(|p| !p.forks.is_empty() || unpushed(p).is_some() || listed_worktree(w, p))
+        .any(|p| !p.forks.is_empty() || unpushed(p).is_some() || listed_worktree(w, p) || branch_home(p, scope))
         || !shipped_list(w, scope).0.is_empty()
 }
 
@@ -4098,10 +4159,10 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
     let unpushed_all: Vec<(&Project, &Branch)> = projects.iter().filter_map(|p| unpushed(p).map(|b| (*p, b))).collect();
     let branches: Vec<(&Project, &Branch, Option<Vec<usize>>)> =
         unpushed_all.iter().filter_map(|&(p, b)| branch_found(p, b, q).map(|found| (p, b, found))).collect();
-    let worktrees: Vec<&Project> = projects
+    let mut entries: Vec<&Project> = projects
         .iter()
         .copied()
-        .filter(|p| listed_worktree(w, p))
+        .filter(|p| listed_worktree(w, p) || branch_home(p, &shell.scope))
         .filter(|p| holds(&p.name, q) || holds(&repo_name(w, &p.name), q) || p.branch.as_ref().is_some_and(|b| holds(&b.name, q)))
         .collect();
     if !q.is_empty() {
@@ -4122,7 +4183,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
     }
 
     let mut list: Vec<AnyElement> = Vec::new();
-    if forks.is_empty() && branches.is_empty() && worktrees.is_empty() && commits.is_empty() && !reading {
+    if forks.is_empty() && branches.is_empty() && entries.is_empty() && commits.is_empty() && !reading {
         list.push(div().px(px(16.)).py(px(10.)).text_color(theme::muted()).child("Nothing matches").into_any_element());
     }
     if !forks.is_empty() {
@@ -4223,16 +4284,21 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                 .into_any_element(),
         );
     }
-    if !worktrees.is_empty() {
-        list.push(section("Worktrees", worktrees.len()).into_any_element());
-    }
-    for (i, p) in worktrees.iter().enumerate() {
+    entries.sort_by_key(|p| !p.worktree_of.is_empty());
+    let roots = entries.partition_point(|p| p.worktree_of.is_empty());
+    for (i, p) in entries.iter().enumerate() {
+        let root = p.worktree_of.is_empty();
+        if root {
+            list.push(section("Branch", roots).into_any_element());
+        } else if i == roots {
+            list.push(section("Worktrees", entries.len() - roots).into_any_element());
+        }
         let Some(b) = p.branch.as_ref() else { continue };
         let on = shell.landing == Some(Landing::Branch { project: p.name.clone() })
             || (matches!(shell.landing, Some(Landing::Commit { .. })) && shell.commit_from.as_deref() == Some(p.name.as_str()));
         let project = p.name.clone();
-        let main = w.projects.iter().find(|m| m.path == p.worktree_of).map(|m| m.name.clone()).unwrap_or_default();
-        let shown = p.name.strip_prefix(&format!("{main}-")).unwrap_or(&p.name).to_string();
+        let main = w.projects.iter().find(|m| !root && m.path == p.worktree_of).map(|m| m.name.clone()).unwrap_or_default();
+        let shown = if root { p.name.clone() } else { p.name.strip_prefix(&format!("{main}-")).unwrap_or(&p.name).to_string() };
         list.push(
             item(SharedString::from(format!("worktree-{i}")), on)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
@@ -4269,7 +4335,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                                 )
                                 .child(div().flex_none().max_w(px(110.)).text_size(px(12.)).text_color(theme::muted()).clipped(main)),
                         )
-                        .child(div().flex().items_center().gap(px(8.)).child(worktree_standing(p, b)).child(
+                        .child(div().flex().items_center().gap(px(8.)).when(!root, |d| d.child(worktree_standing(p, b))).child(
                             div().min_w_0().font_family(MONO).text_size(px(11.5)).text_color(theme::muted()).clipped(b.name.clone()),
                         )),
                 )
@@ -4896,6 +4962,18 @@ mod shipped_tests {
 
     /// Review draws its list, and the header its edge, only when the scope has something to land.
     #[test]
+    fn a_clean_branch_has_a_home_without_adding_a_push_target() {
+        let branch = Branch { name: "main".into(), upstream: "origin/main".into(), ..Default::default() };
+        let p = Project { name: "api".into(), branch: Some(branch), ..Default::default() };
+        let scope = Scope { project: Some("api".into()), ..Default::default() };
+        assert!(branch_home(&p, &scope));
+        assert!(unpushed(&p).is_none());
+        let w = World { projects: vec![p], ..Default::default() };
+        assert!(has_list(&w, &scope));
+        assert!(!has_list(&w, &Scope::default()));
+    }
+
+    #[test]
     fn a_scope_with_nothing_to_land_has_no_list() {
         let project = |name: &str, forks: Vec<Fork>| Project { name: name.into(), forks, ..Default::default() };
         let fork = Fork { name: "fix".into(), ..Default::default() };
@@ -4913,6 +4991,17 @@ mod shipped_tests {
 #[cfg(test)]
 mod layout_tests {
     use super::*;
+
+    #[test]
+    fn pinned_titles_push_off_at_the_actual_row_on_large_diffs() {
+        let rows = [0, 12_000_000, 12_000_045, 12_000_047];
+        let positions = FilePositions::default();
+        positions.0.borrow_mut().extend([(rows[2], px(118.5)), (rows[3], px(162.5))]);
+        assert_eq!(positions.top(&rows, 1, 1, px(100.)), Some(px(118.5 - FILE_ROW)));
+        assert_eq!(positions.top(&rows, 2, 1, px(100.)), Some(px(118.5)));
+        assert_eq!(positions.top(&rows, 3, 1, px(100.)), Some(px(162.5)));
+        assert_eq!(positions.top(&rows, 2, 2, px(100.)), Some(px(100.)));
+    }
 
     #[test]
     fn review_diff_reaches_later_files_without_scrolling() {

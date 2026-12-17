@@ -334,7 +334,7 @@ KEYS
   cmd-j             ask the project agent
   cmd-,             settings
   cmd-k             go to a project, fork, task or command tab by typing
-  cmd-shift-u       next unviewed file or outstanding comment
+  cmd-shift-u       next file in a checkout, next unviewed file or comment in a review
   Tab, Shift-Tab    move keyboard focus
   cmd-w, cmd-q      close the window and quit
 ";
@@ -722,6 +722,10 @@ fn main() {
             if page == Page::Review {
                 cx.background_executor().timer(Duration::from_millis(if mode == Mode::Demo { 600 } else { 9000 })).await;
                 let _ = window.update(cx, |shell, _, cx| {
+                    // Choose the default landing in the requested project.
+                    if let Some(scope) = &scope {
+                        shell.scope_by_name(scope, cx);
+                    }
                     match land.as_deref().and_then(|spec| spec.split_once(':')) {
                         Some(("fork", rest)) => {
                             if let Some((project, name)) = rest.split_once('/') {
@@ -845,7 +849,7 @@ fn main() {
                     }
                 });
             }
-            if let Some(scope) = scope {
+            if let Some(scope) = scope.filter(|_| page != Page::Review) {
                 // The agents are known once the first data has arrived.
                 cx.background_executor().timer(Duration::from_millis(if mode == Mode::Demo { 600 } else { 6000 })).await;
                 let _ = window.update(cx, |shell, _, cx| shell.scope_by_name(&scope, cx));
@@ -1699,30 +1703,23 @@ fn main() {
                 });
                 cx.background_executor().timer(Duration::from_millis(900)).await;
             }
-            // "wheel=<x>x<y>x<dy>" in COOP_GUI_TASKS, any number of times: a wheel turn at each point
-            // in turn, as a page of pixels.
-            let wheels: Vec<(f32, f32, f32)> = std::env::var("COOP_GUI_TASKS").ok().into_iter().flat_map(|v| {
-                v.split(',')
-                    .filter_map(|k| {
-                        let mut at = k.strip_prefix("wheel=")?.split('x').map(|n| n.parse::<f32>().ok());
-                        Some((at.next()??, at.next()??, at.next()??))
-                    })
-                    .collect::<Vec<_>>()
-            }).collect();
-            for (x, y, dy) in wheels {
-                let _ = cx.update_window(any, |_, window, cx| {
-                    let delta = gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(dy)));
-                    let position = gpui::point(gpui::px(x), gpui::px(y));
-                    window.dispatch_event(gpui::PlatformInput::Scroll(gpui::ScrollEvent { position, delta, ..Default::default() }), cx);
-                    // A frame at the new place, so a click after it finds what is drawn there now.
-                    window.draw(cx).clear(cx);
-                });
-                cx.background_executor().timer(Duration::from_millis(400)).await;
-            }
-            // "click=<x>x<y>" in COOP_GUI_TASKS, any number of times: a click at each point in turn.
-            let clicks = std::env::var("COOP_GUI_TASKS").unwrap_or_default();
-            for step in clicks.split(',') {
+            // Apply pointer events in order so a shot can scroll a diff after opening it.
+            let steps = std::env::var("COOP_GUI_TASKS").unwrap_or_default();
+            for step in steps.split(',') {
                 let Some((kind, at)) = step.split_once('=') else { continue };
+                if kind == "wheel" {
+                    let mut at = at.split('x').map(|n| n.parse::<f32>().ok());
+                    let (Some(Some(x)), Some(Some(y)), Some(Some(dy))) = (at.next(), at.next(), at.next()) else { continue };
+                    let _ = cx.update_window(any, |_, window, cx| {
+                        let delta = gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(dy)));
+                        let position = gpui::point(gpui::px(x), gpui::px(y));
+                        window.dispatch_event(gpui::PlatformInput::Scroll(gpui::ScrollEvent { position, delta, ..Default::default() }), cx);
+                        // A frame at the new place, so a click after it finds what is drawn there now.
+                        window.draw(cx).clear(cx);
+                    });
+                    cx.background_executor().timer(Duration::from_millis(400)).await;
+                    continue;
+                }
                 // Exercise inline editors in the hidden demo between clicks.
                 if mode == Mode::Demo && kind == "type" {
                     let _ = cx.update_window(any, |_, window, cx| {
@@ -3416,7 +3413,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         send(cx, Vec::new());
     }
     let unsigned_before = ahead(cx, "dispatch").1;
-    click(cx, 1275.0, 93.0);
+    click(cx, 1369.0, 93.0);
     let quiet =
         |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.consoles.iter().all(|c| c.title != "coop sign")).unwrap_or(false);
     let quiet_start = quiet(cx);

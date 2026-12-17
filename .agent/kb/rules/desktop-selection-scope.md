@@ -55,7 +55,10 @@ by new pointers in the reviewed commits.
 Offer Reopen for the matching closed, unmerged PR. Check its number,
 repository, target, source branch and reviewed commit again on confirmation.
 Preserve the original discussion and description. A preview, Create or retry
-must never reopen a PR on its own.
+must never reopen a PR on its own. When a fork advances locally, list the
+outgoing commits and name the push on the confirmation button. Require
+a fast-forward from the saved PR tip and guard the write with that exact
+expected branch value.
 
 Track the published PR and branch for the selected fork. Show the incoming
 commit count on Pull and verify the exact update before fast-forwarding
@@ -63,6 +66,7 @@ the clean, idle fork. Hold the host lifecycle lock during desktop writes
 to a fork.
 
 ## Changelog
+- 2026-12-17 — Checked new, open, closed and merged PRs and retries against the saved fork branch. Covered remote movement before a push.
 - 2026-12-17 — Checked both fork PR entry points, saved links after Pull,
   creation retries, merged PRs and branches changed since closure.
 - 2026-12-17 — Checked the recovery label in Review, the checkout, the fork and the hunk tooltip.

@@ -126,7 +126,8 @@ reports the recovery directory if it stops partway through.
 
 Checkout and Review share pinned file headings and initial height hints.
 GPUI clears hints on first layout and resize. Restore them after placing
-the visible headings, since converting measurements to hints clears their bounds.
+the visible headings. Use their prepaint positions within the window.
+Subtracting large absolute list offsets loses precision deep in a diff.
 The open checkout watcher reads patches in batches and publishes every row
 count together. Evicting text keeps its row count. The closed view reads
 only the file list. Confirmed file discards hide the targeted paths
@@ -175,9 +176,9 @@ file loads its preview, independently of Restore eligibility.
 Checkout comments keep the selected excerpt and the hash of the exact
 preview. Hidden hunk starts include leading context. Draw each comment
 under the last quoted row. The toolbar cycles through live anchors in
-diff order and expands folded files. Review also lists older comments
-and opens their original excerpts when the revision no longer matches.
-Keep viewed flags on matching feed slots, independent of staging.
+diff order and expands folded files. It also opens the saved excerpt
+for a comment on an earlier diff. The two Review menus share their
+final note and Discard controls. Only committed diffs track Viewed.
 Park inline and final drafts by project and directory in the window.
 Enqueue a separate Super Agent message so chat drafts, attachments,
 paused messages and PR comments stay independent.
@@ -471,7 +472,10 @@ Publish by object ID in a private Git directory. Never use the fork's remotes.
 Look up the head branch before retrying an uncertain create. Pull updates the
 saved commit but keeps the original PR branch name. For a closed PR, check
 the saved number, branch and current commit before preparing any pictures.
-Only the numbered Reopen action runs `gh pr reopen`. Check the live branch
+For newer local commits, keep the saved branch, list the outgoing commits
+and require explicit confirmation to push. Check ancestry and the saved
+receipt, then push with a lease on that tip only while the PR is open.
+Only the Reopen action runs `gh pr reopen`. Check the live branch
 first because a closed PR can retain a deleted branch's SHA. Confirm by
 number even when the command fails. Keep merged PRs read-only.
 
@@ -794,6 +798,7 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-17 — Checked both diff feeds, branch selection, review drafts and linked PR updates with additional local commits.
 - 2026-12-17 — Checked fork PR discovery, reopening after Pull, and confirmation after a lost response.
 - 2026-12-17 — Checked Network header actions, scoped run history and the Discarded changes label.
 - 2026-12-17 — Checked which checkout each fork action opens and how Checks avoids a duplicate button.

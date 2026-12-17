@@ -201,6 +201,76 @@ exit 1"#,
 }
 
 #[test]
+fn extra_commits_update_the_same_pr_only_after_confirmation() {
+    for closed in [true, false] {
+        let s = Scratch::new("pr-update");
+        let prior = make(&s);
+        let repo = Path::new(&prior.source.dir);
+        let remote = s.dir.join("remote.git");
+        let url = remote.to_str().unwrap();
+        let head = format!("refs/heads/{}", prior.branch);
+        s.ok(repo, &["push", url, &format!("{}:{head}", prior.source.head)]);
+        sync::remember(&prior, 32).unwrap();
+        let mut pr = closed_pr(&prior);
+        let mut source = prior.source.clone();
+        let mut review = prior.review;
+        s.ok(repo, &["switch", "-q", "review/fix-login"]);
+        let mut expected = Vec::new();
+        for title in ["Extend login", "Test login"] {
+            s.ok(repo, &["commit", "--allow-empty", "-qm", title]);
+            source.head = s.ok(repo, &["rev-parse", "HEAD"]);
+            expected.push(source.head.clone());
+            review.commits.insert(0, Commit { id: source.head.clone(), subject: title.into() });
+        }
+        s.ok(repo, &["switch", "-q", "main"]);
+        let log = s.dir.join("reopen");
+        if !closed {
+            pr["state"] = json!("open");
+        }
+        let mut open = pr.clone();
+        open["state"] = json!("open");
+        let mut pushed = open.clone();
+        pushed["head"]["sha"] = json!(source.head);
+        write_program(
+            &prior.gh,
+            &format!(
+                r#"
+case "$*" in
+    "api --hostname github.com repos/example/product/pulls/32")
+        if [ "$(git --git-dir='{url}' rev-parse '{head}')" = '{}' ]; then
+            if [ -f '{log}.seen' ]; then echo '{pushed}'; else touch '{log}.seen'; echo '{open}'; fi
+        elif [ -f '{log}' ]; then echo '{open}'
+        else echo '{pr}'; fi;;
+    "pr reopen 32 --repo example/product") echo reopen >> '{log}';;
+    *) exit 1;;
+esac"#,
+                source.head,
+                log = log.display()
+            ),
+        );
+        let draft = Draft::from_review(source, review, prior.gh).unwrap();
+        assert_eq!(draft.branch, prior.branch);
+        assert_eq!(draft.outgoing, expected);
+        assert_eq!(draft.existing.as_ref().unwrap().number, 32);
+        assert_eq!(draft.gallery.count, 0);
+        assert_eq!(s.ok(&remote, &["rev-parse", &head]), prior.source.head);
+        // The saved PR can still report the old tip when the ref has changed.
+        s.ok(&remote, &["update-ref", &head, &draft.parent]);
+        assert!(draft.reopen(32, url).is_err());
+        assert!(!log.exists());
+        assert_eq!(s.ok(&remote, &["rev-parse", &head]), draft.parent);
+        s.ok(&remote, &["update-ref", &head, &prior.source.head]);
+        for _ in 0..2 {
+            assert_eq!(draft.reopen(32, url).unwrap().number, 32);
+            assert_eq!(s.ok(&remote, &["rev-parse", &head]), draft.source.head);
+        }
+        assert_eq!(fs::read_to_string(log).unwrap_or_default(), if closed { "reopen\n" } else { "" });
+        assert_eq!(s.ok(&remote, &["rev-parse", "main"]), draft.parent);
+        assert_eq!(s.ok(&remote, &["for-each-ref", "--format=%(refname)"]).lines().count(), 2);
+    }
+}
+
+#[test]
 fn reopen_does_not_accept_a_different_pr_after_the_command_succeeds() {
     let s = Scratch::new("pr-reopen-drift");
     let draft = make(&s);

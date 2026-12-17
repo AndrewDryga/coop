@@ -761,9 +761,11 @@ impl Shell {
 
 fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
     let q = r.filter.read(cx).text().trim().to_lowercase();
-    let rows = r.visible(&q);
-    let selectable: BTreeSet<_> = rows.iter().copied().filter(|&i| r.snapshot.files[i].selectable()).collect();
-    let all = !selectable.is_empty() && selectable.iter().all(|i| r.feed.fully_staged(*i, r.checked.get(i)));
+    // On scroll, reuse the feed's filter. Materialize a bulk selection only on click.
+    let rows = r.feed.files();
+    let mut selectable = rows.iter().copied().filter(|&i| r.snapshot.files[i].selectable()).peekable();
+    let any = selectable.peek().is_some();
+    let all = any && selectable.all(|i| r.feed.fully_staged(i, r.checked.get(&i)));
     let ticket = r.snapshot.clone();
     let mut list = div()
         .w(px(310.))
@@ -788,7 +790,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                 .child("Changed files")
                 .child(num(rows.len().to_string()).text_color(theme::muted()))
                 .child(div().flex_1())
-                .when(!r.loading && !selectable.is_empty(), |d| {
+                .when(!r.loading && any, |d| {
                     d.child(
                         action("checkout-all")
                             .text_size(px(12.))
@@ -804,6 +806,8 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(r) = this.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, &ticket)) {
+                                    let selectable: BTreeSet<_> =
+                                        r.feed.files().iter().copied().filter(|&i| r.snapshot.files[i].selectable()).collect();
                                     r.selection_changed(cx);
                                     if all {
                                         r.checked.retain(|i, _| !selectable.contains(i));
@@ -834,7 +838,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                 let current = r.feed.current_file();
                 range
                     .filter_map(|n| {
-                        let i = rows[n];
+                        let &i = r.feed.files().get(n)?;
                         let f = r.snapshot.files.get(i)?;
                         let checked = r.checked.contains_key(&i);
                         let partial = checked && !r.feed.fully_staged(i, r.checked.get(&i));

@@ -60,7 +60,8 @@ impl Link {
 
     // Pull advances the synced commit but keeps the branch's original suffix.
     fn matches(&self, source: &Source) -> bool {
-        self.synced == source.head
+        self.synced.len() == 40
+            && self.synced.bytes().all(|b| b.is_ascii_hexdigit())
             && self.base == source.base
             && self.branch != source.base
             && self
@@ -80,7 +81,7 @@ impl Link {
             Ok(serde_json::from_slice(&out.stdout)?)
         };
         let pr = api(&format!("pulls/{}", self.number))?;
-        if pr["state"] == "closed" && (!self.matches(source) || pr["head"]["sha"] != source.head || pr["head"]["ref"] != self.branch) {
+        if pr["state"] == "closed" && (!self.matches(source) || pr["head"]["ref"] != self.branch) {
             return Ok(None);
         }
         let repo_matches = |side: &str| pr[side]["repo"]["full_name"].as_str().is_some_and(|name| self.repo.eq_ignore_ascii_case(name));
@@ -92,11 +93,15 @@ impl Link {
                 && repo_matches("base")
                 && pr["head"]["ref"] == self.branch
                 && pr["base"]["ref"] == self.base
+                && sha(&source.head)
                 && sha(remote)
                 && sha(&self.synced),
             "The pull request's source or destination changed."
         );
         let state = PrState::from_detail(&pr)?;
+        if state == PrState::Merged && source.head != self.synced {
+            return Ok(None);
+        }
         let mut incoming = Incoming { link: self.clone(), remote: remote.to_owned(), count: 0, diverged: false, state };
         // A manual fast-forward, or a crash just after moving the ref,
         // can leave the local receipt one pull behind.
@@ -108,6 +113,15 @@ impl Link {
             {
                 incoming.link.synced = source.head.clone();
                 incoming.link.save(source)?;
+            }
+        } else if remote == self.synced && source.head != self.synced {
+            let fork = if source.isolated { op_view(&source.workspace)? } else { view };
+            let cmd = fork.command(&["merge-base", "--is-ancestor", &self.synced, &source.head]);
+            if !output_within(cmd, Duration::from_secs(10))?.status.success() {
+                if state == PrState::Closed {
+                    return Ok(None);
+                }
+                incoming.diverged = true;
             }
         } else if remote != self.synced {
             if source.head != self.synced {
@@ -137,10 +151,10 @@ pub(super) fn remember(draft: &Draft, number: u64) -> Result<()> {
 
 // Preview can look up a published PR by number without sending an
 // unpublished branch name or commit to GitHub.
-pub(super) fn saved(draft: &Draft) -> Result<Option<(u64, String)>> {
+pub(super) fn saved(draft: &Draft) -> Result<Option<(u64, String, String)>> {
     Ok(Link::load(&draft.source)?
         .filter(|link| link.repo.eq_ignore_ascii_case(&draft.repository) && link.matches(&draft.source))
-        .map(|link| (link.number, link.branch)))
+        .map(|link| (link.number, link.branch, link.synced)))
 }
 
 pub fn check_incoming(source: &Source) -> Result<Option<Incoming>> {
@@ -158,6 +172,10 @@ impl Incoming {
             synced: draft.source.head.clone(),
         };
         Self { link, remote: draft.source.head.clone(), count: 0, diverged: false, state: PrState::Open }
+    }
+
+    pub fn local_changes(&self, source: &Source) -> bool {
+        !self.diverged && self.link.synced == self.remote && self.remote != source.head
     }
 
     pub fn url(&self) -> String {

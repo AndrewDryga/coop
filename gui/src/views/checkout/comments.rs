@@ -1,5 +1,5 @@
 //! Local review notes belong to the checkout, never to the fork behind it.
-use super::super::{review, tasks::menu_card};
+use super::super::review;
 use super::*;
 use crate::input::{Nudge, Submitted};
 use crate::model::{DiffRow, RowKind, span};
@@ -133,7 +133,7 @@ impl Comments {
             }
         })
         .detach();
-        let summary = cx.new(|cx| TextInput::new("Leave a final comment…", cx).area().tall());
+        let summary = cx.new(|cx| TextInput::new(review::REVIEW_PROMPT, cx).area().tall());
         cx.observe(&summary, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&summary, |shell: &mut Shell, _, key: &Nudge, cx| {
             if *key == Nudge::Escape && shell.run_menu == Some(MENU) {
@@ -146,10 +146,6 @@ impl Comments {
 
     pub(super) fn is_empty(&self, cx: &gpui::App) -> bool {
         self.saved.is_empty() && self.active.is_none() && self.summary.read(cx).text().is_empty()
-    }
-
-    pub(super) fn editing_file(&self, r: &Review, i: usize) -> bool {
-        self.active.as_ref().and_then(|q| q.index(r)) == Some(i)
     }
 
     pub(super) fn composing(&self) -> bool {
@@ -193,7 +189,7 @@ impl Comments {
 
 fn open_review(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
     let Some(r) = &mut shell.checkout else { return };
-    // Show every comment in the preview before the user can send it.
+    // Include the pending inline edit in the draft count and message.
     if r.comments.composing() && !r.comments.save(cx) {
         if r.comments.editing.is_some() {
             focus(r, window, cx);
@@ -217,8 +213,15 @@ fn send(shell: &mut Shell, cx: &mut Context<Shell>) {
     }
     let (project, dir, text) = (r.project.clone(), r.dir.clone(), message(&c.saved, &summary));
     if shell.send_checkout_comments(&project, &dir, text, cx)
-        && let Some(r) = shell.checkout.as_mut().filter(|r| r.dir == dir && r.project == project)
+        && shell.checkout.as_ref().is_some_and(|r| r.dir == dir && r.project == project)
     {
+        clear_review(shell, cx);
+    }
+}
+
+fn clear_review(shell: &mut Shell, cx: &mut Context<Shell>) {
+    if let Some(r) = &mut shell.checkout {
+        r.comments.cancel(cx);
         r.comments.saved.clear();
         r.comments.summary.update(cx, |field, cx| field.set_text("", cx));
         r.feed.clear_comment_cursor();
@@ -419,6 +422,19 @@ fn editor(r: &Review, q: &Quote, cx: &mut Context<Shell>) -> Div {
                     .items_center()
                     .justify_end()
                     .gap(px(8.))
+                    .when_some(c.editing.filter(|_| q.target(r).is_none()), |d, ix| {
+                        d.child(button("remove-earlier", "Remove comment", false).text_color(theme::danger()).on_click(cx.listener(
+                            move |shell, _, _, cx| {
+                                if let Some(r) = &mut shell.checkout
+                                    && r.comments.editing == Some(ix)
+                                {
+                                    r.comments.cancel(cx);
+                                    remove(shell, ix, cx);
+                                }
+                            },
+                        )))
+                        .child(div().flex_1())
+                    })
                     .child(button("checkout-comment-cancel", "Cancel", false).on_click(cx.listener(|shell, _, _, cx| {
                         if let Some(r) = &mut shell.checkout {
                             r.comments.cancel(cx);
@@ -447,7 +463,10 @@ fn jump(shell: &mut Shell, ix: usize, window: &mut Window, cx: &mut Context<Shel
     shell.shut_run_menu(cx);
     let Some(r) = &mut shell.checkout else { return };
     let Some(note) = r.comments.saved.get(ix) else { return };
-    let Some(i) = note.quote.target(r) else { return edit(shell, ix, window, cx) };
+    let Some(i) = note.quote.target(r) else {
+        r.feed.earlier_comment(ix);
+        return edit(shell, ix, window, cx);
+    };
     let last = note.quote.last;
     if !r.feed.shows(i) {
         r.filter.update(cx, |input, cx| input.set_text("", cx));
@@ -478,85 +497,21 @@ fn adjacent(order: &[usize], cursor: Option<usize>, back: bool) -> Option<usize>
 fn review_menu(r: &Review, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     let c = &r.comments;
     let can_send = !c.saved.is_empty() || !c.summary.read(cx).text().trim().is_empty();
-    let mut panel = menu_card("checkout-review-menu", 430., cx)
-        .top(gpui::relative(1.))
-        .right_0()
-        .mt(px(6.))
-        .max_h(px(425.))
-        .p(px(12.))
-        .gap(px(10.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(7.))
-                .text_size(px(13.))
-                .child(icon("sparkles", 15., theme::amber()))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("Super Agent"))
-                .child(div().flex_1().min_w_0().text_color(theme::muted()).clipped(r.project.clone())),
-        );
-    if !c.saved.is_empty() {
-        let mut list = div().id("checkout-note-links").max_h(px(138.)).overflow_y_scroll();
-        for ix in ordered(r) {
-            let note = &c.saved[ix];
-            let earlier = note.quote.target(r).is_none();
-            list = list.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(
-                        action(("checkout-note-link", ix))
-                            .h(px(32.))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .flex_1()
-                            .min_w_0()
-                            .px(px(6.))
-                            .rounded(px(6.))
-                            .text_size(px(12.))
-                            .hover(|s| s.bg(theme::white(0.06)))
-                            .on_click(cx.listener(move |this, _, window, cx| jump(this, ix, window, cx)))
-                            .child(icon("comment", 13., theme::muted()))
-                            .child(div().flex_1().min_w_0().text_color(theme::text()).clipped(note.text.replace('\n', " ")))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .max_w(px(136.))
-                                    .text_color(theme::muted())
-                                    .clipped_as(note.quote.path.rsplit('/').next().unwrap_or("").to_owned(), note.quote.location.clone()),
-                            )
-                            .when(earlier, |d| d.child(div().flex_none().text_color(theme::amber()).child("Earlier diff"))),
-                    )
-                    .child(
-                        icon_button(("remove-old", ix), "x", "Remove comment")
-                            .size(px(24.))
-                            .on_click(cx.listener(move |this, _, _, cx| remove(this, ix, cx))),
-                    ),
-            );
-        }
-        panel = panel.child(list);
-    }
-    panel.child(c.summary.clone()).child(
-        div()
-            .flex()
-            .items_center()
-            .justify_end()
-            .gap(px(8.))
-            .child(button("close-checkout-review", "Close", false).on_click(cx.listener(|this, _, _, cx| this.shut_run_menu(cx))))
-            .child(if can_send {
-                button("checkout-comments-send", "Send to Super Agent", true).on_click(cx.listener(|this, _, _, cx| send(this, cx)))
-            } else {
-                idle_button("checkout-comments-send", "Send to Super Agent", "Write a comment first.")
-            }),
-    )
+    let count = match c.saved.len() {
+        1 => "1 code comment".to_owned(),
+        n => format!("{n} code comments"),
+    };
+    let send = if can_send {
+        button("review-send", "Send to Super Agent", true).on_click(cx.listener(|this, _, _, cx| send(this, cx)))
+    } else {
+        idle_button("review-send", "Send to Super Agent", "Write a comment first.")
+    };
+    review::review_menu(&c.summary, count, can_send, clear_review, div().child(send), cx)
 }
 
 pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
     let c = &r.comments;
-    let (viewed, total) = r.feed.progress();
-    let files = total > 0 && r.read_error.is_none();
+    let files = !r.feed.files().is_empty() && r.read_error.is_none();
     let open = shell.run_menu == Some(MENU);
     let mut bar = div()
         .flex_none()
@@ -570,28 +525,17 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
         .text_size(px(12.))
         .text_color(theme::muted());
     if files {
-        bar = bar.child(
-            div()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .px(px(5.))
-                .child(div().w(px(48.)).min_w_0().child(meter(viewed as f32 / total as f32, theme::success())))
-                .child(div().min_w_0().font_features(theme::tnum()).clipped(format!("{viewed} / {total} viewed"))),
-        );
-        for (back, icon, label) in [(true, "left", "Previous unviewed file"), (false, "right", "Next unviewed file  ⇧⌘U")] {
-            let enabled = !c.composing() && r.feed.unviewed(back).is_some();
+        for (back, icon, label) in [(true, "left", "Previous file"), (false, "right", "Next file  ⇧⌘U")] {
+            let enabled = !c.composing() && r.feed.adjacent_file(back).is_some();
             bar = bar.child(
-                icon_button_if(("unviewed", back as usize), icon, label, enabled)
+                icon_button_if(("checkout-navigate", back as usize), icon, label, enabled)
                     .size(px(23.))
                     .when(enabled, |d| d.on_click(cx.listener(move |this, _, _, cx| this.next_checkout_file(back, cx)))),
             );
         }
     }
-    // Earlier revisions are accessible through Review, but have no line to jump to.
-    let mut order = ordered(r);
-    order.retain(|&ix| c.saved[ix].quote.target(r).is_some());
+    // A comment on an earlier revision opens its original quote in the editor.
+    let order = ordered(r);
     if !order.is_empty() {
         let at = r.feed.comment_cursor();
         let counter =
@@ -639,7 +583,9 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
         );
     }
     if r.fork.is_none() {
-        let count = c.saved.len() + usize::from(c.editing.is_none() && c.composing() && !c.input.read(cx).text().trim().is_empty());
+        let count = c.saved.len()
+            + usize::from(!c.summary.read(cx).text().trim().is_empty())
+            + usize::from(c.editing.is_none() && c.composing() && !c.input.read(cx).text().trim().is_empty());
         bar = bar.child(
             div()
                 .relative()

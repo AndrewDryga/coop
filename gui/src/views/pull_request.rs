@@ -219,6 +219,7 @@ impl Shell {
                 match result {
                     Ok(draft) => {
                         if let Some(pr) = &draft.existing
+                            && draft.outgoing.is_empty()
                             && let Some(watch) = this.pr_watch.as_mut().filter(|w| w.source == draft.source)
                         {
                             let mut found = Incoming::published(&draft, pr.number);
@@ -310,7 +311,7 @@ impl Shell {
         let summary = form.summary.read(cx).text();
         let images = form.images;
         let reopen = match &form.existing {
-            Some(pr) if pr.state != PrState::Closed => return,
+            Some(pr) if pr.state == PrState::Merged || (pr.state == PrState::Open && draft.outgoing.is_empty()) => return,
             Some(pr) => Some(pr.number),
             None => None,
         };
@@ -342,6 +343,9 @@ impl Shell {
                         let link = format!("{} #{}", draft.repository, pr.number);
                         if pr.tracking_failed {
                             this.warn(format!("{link} is open. Could not save its link for updates."), cx);
+                        } else if !draft.outgoing.is_empty() {
+                            let n = draft.outgoing.len();
+                            this.say(format!("Pushed {n} {} to PR #{}.", if n == 1 { "commit" } else { "commits" }, pr.number), cx);
                         } else if pr.check_images {
                             this.warn(format!("{link} is open. Check GitHub for missing screenshots."), cx);
                         } else {
@@ -353,7 +357,7 @@ impl Shell {
                             match e.downcast::<PreviewIssue>() {
                                 Ok(PreviewIssue::Existing(pr)) => {
                                     form.existing = Some(pr.clone());
-                                    if this.pr_watch.as_ref().is_some_and(|w| w.source == draft.source) {
+                                    if draft.outgoing.is_empty() && this.pr_watch.as_ref().is_some_and(|w| w.source == draft.source) {
                                         let mut found = Incoming::published(&draft, pr.number);
                                         found.state = pr.state;
                                         this.watch_pr(draft.source.clone(), Some(found), cx);
@@ -385,6 +389,9 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
     let pane = div().flex_1().min_w_0().min_h_0().flex().flex_col().px(px(20.)).pb(px(16.)).gap(px(14.));
     let heading_text = match &form.existing {
         Some(pr) if pr.state == PrState::Merged => "Merged pull request",
+        Some(pr) if pr.state == PrState::Open && form.draft.as_ref().is_some_and(|draft| !draft.outgoing.is_empty()) => {
+            "Update pull request"
+        }
         Some(pr) if pr.state == PrState::Open => "Pull request",
         Some(_) => "Reopen pull request",
         None if form.draft.is_none() => "Pull request",
@@ -451,6 +458,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
                 .child(icon("arrow", 14., theme::muted()))
                 .child(div().min_w_0().max_w_full().font_family(theme::MONO).text_size(px(12.)).clipped(draft.source.base.clone())),
         );
+    let push = !draft.outgoing.is_empty() && form.existing.as_ref().is_some_and(|pr| pr.state != PrState::Merged);
     let body = if let Some(pr) = &form.existing {
         let url = format!("https://github.com/{}/pull/{}", draft.repository, pr.number);
         body.child(
@@ -480,6 +488,20 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
                 )
                 .child(button("visit-closed-pr", "Open on GitHub", false).on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))),
         )
+        .when(push, |d| {
+            d.child(panel().flex().flex_col().children(draft.outgoing.iter().enumerate().map(|(i, id)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(14.))
+                    .h(px(38.))
+                    .flex_none()
+                    .when(i > 0, |row| row.border_t_1().border_color(theme::rule()))
+                    .child(short_id(id, 8).text_color(theme::muted()))
+                    .child(div().min_w_0().flex_1().clipped(draft.subject(id).to_string()))
+            })))
+        })
     } else {
         compose(body, shell, w, form, draft, stale.is_none() && branch.is_none(), cx)
     };
@@ -487,7 +509,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         Some(PreviewIssue::Unavailable(reason)) => Some(*reason),
         _ => None,
     };
-    let view_only = unavailable.is_some() || form.existing.as_ref().is_some_and(|pr| pr.state != PrState::Closed);
+    let view_only = unavailable.is_some() || (!push && form.existing.as_ref().is_some_and(|pr| pr.state != PrState::Closed));
     let footer = div()
         .flex_none()
         .flex()
@@ -509,7 +531,16 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         }))
         .when(stale.is_some() || !view_only, |d| d.child(close(if shell.publishing_pr { "Hide" } else { "Cancel" }, cx)))
         .child(if shell.publishing_pr {
-            busy_button("pr-busy", if form.existing.is_some() { "Reopening…" } else { "Publishing" })
+            busy_button(
+                "pr-busy",
+                if push {
+                    "Updating…"
+                } else if form.existing.is_some() {
+                    "Reopening…"
+                } else {
+                    "Publishing"
+                },
+            )
         } else if stale.is_some() {
             reload(cx)
         } else if branch.is_some() {
@@ -519,11 +550,17 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
             if view_only {
                 close("Done", cx)
             } else {
-                let reopen = match &held {
-                    Some(why) => idle_button("reopen-pr", "Reopen PR", why.clone()),
-                    None => button("reopen-pr", "Reopen PR", true).on_click(cx.listener(|this, _, _, cx| this.publish_pr(cx))),
+                let label = if push { if pr.state == PrState::Closed { "Reopen and push" } else { "Push" } } else { "Reopen PR" };
+                let action = match &held {
+                    Some(why) => idle_button("reopen-pr", label, why.clone()),
+                    None => button("reopen-pr", label, true).on_click(cx.listener(|this, _, _, cx| this.publish_pr(cx))),
                 };
-                reopen.gap(px(4.)).child(format!("#{}", pr.number))
+                let suffix = match draft.outgoing.len() {
+                    0 => format!("#{}", pr.number),
+                    1 => "1 commit".to_owned(),
+                    n => format!("{n} commits"),
+                };
+                action.gap(px(4.)).child(suffix)
             }
         } else if let Some(why) = &held {
             idle_button("publish-pr", "Create pull request", why.clone())
