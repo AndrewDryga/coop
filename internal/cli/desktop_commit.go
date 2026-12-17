@@ -18,7 +18,6 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/secretscan"
-	"github.com/AndrewDryga/coop/internal/shadowpath"
 )
 
 type commitDraft struct {
@@ -63,13 +62,15 @@ func readCommitDraft(repo string, r io.Reader) (commitDraft, error) {
 	if strings.TrimSpace(d.Patch) == "" || len(d.Patch) > 64<<10 {
 		return d, errors.New("select a smaller set of text changes to summarize")
 	}
-	hidden := shadowpath.NewDecider(repo)
-	for _, path := range d.Paths {
-		if !filepath.IsLocal(path) || filepath.Clean(path) != path {
-			return d, errors.New("invalid selected path")
-		}
-		if hide, err := hidden(path); err != nil || hide {
-			return d, errors.New("remove protected files from the selection before generating a message")
+	if d.PR == nil {
+		hidden := box.NewShadowDecider(repo)
+		for _, path := range d.Paths {
+			if !filepath.IsLocal(path) || filepath.Clean(path) != path {
+				return d, errors.New("invalid selected path")
+			}
+			if hide, err := hidden(path); err != nil || hide {
+				return d, errors.New("remove protected files from the selection before generating a message")
+			}
 		}
 	}
 	if found, err := secretscan.ContainsCredential(strings.NewReader(d.Patch)); err != nil || found {

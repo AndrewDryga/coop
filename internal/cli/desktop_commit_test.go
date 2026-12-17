@@ -10,12 +10,29 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 )
 
 func TestDesktopCommitMessageIsolation(t *testing.T) {
+	t.Setenv(box.ServiceStateRootEnv, t.TempDir())
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, ".coopignore"), []byte("private.md\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// A file hidden at launch stays private even if the box renames it.
+	private := filepath.Join(dir, "private.md")
+	if err := os.WriteFile(private, []byte("notes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mounts, err := box.ComputeMounts(dir, "/workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := box.RememberHiddenFiles(dir, "/workspace", mounts); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(private, filepath.Join(dir, "notes.md")); err != nil {
 		t.Fatal(err)
 	}
 	read := func(name, patch string) error {
@@ -23,7 +40,7 @@ func TestDesktopCommitMessageIsolation(t *testing.T) {
 		_, err := readCommitDraft(dir, bytes.NewReader(data))
 		return err
 	}
-	for _, name := range []string{"private.md", ".env", "../outside", "/abs"} {
+	for _, name := range []string{"private.md", "notes.md", ".env", "../outside", "/abs"} {
 		if err := read(name, "+change"); err == nil {
 			t.Fatalf("accepted %s", name)
 		}
@@ -74,7 +91,14 @@ func TestDesktopPullRequestSummary(t *testing.T) {
 	if !spec.RepoReadOnly || !spec.FormatCorrection || spec.Network || !strings.Contains(prompt, "pull request") || !strings.Contains(prompt, "Keep filters") || !strings.Contains(prompt, "Remember filters") || strings.Contains(prompt, "private") {
 		t.Fatal("unexpected PR draft input or sandbox")
 	}
-	for _, invalid := range []string{`{"pr":{}}`, `{"pr":{"commits":["test"]},"patch":"extra","paths":[".env"]}`, strings.Replace(input, "Save search", strings.Repeat("a", 65537), 1), strings.Replace(input, "Save search", "-----BEGIN OPENSSH PRIVATE KEY-----", 1)} {
+	for _, invalid := range []string{
+		`{"pr":{}}`,
+		`{"pr":{"commits":["test"]},"paths":["readme"]}`,
+		`{"pr":{"commits":["test"]},"patch":"extra"}`,
+		`{"pr":{"commits":["test"]},"patch":"extra","paths":[".env"]}`,
+		strings.Replace(input, "Save search", strings.Repeat("a", 65537), 1),
+		strings.Replace(input, "Save search", "-----BEGIN OPENSSH PRIVATE KEY-----", 1),
+	} {
 		if _, err := readCommitDraft(dir, strings.NewReader(invalid)); err == nil {
 			t.Error("accepted invalid PR draft")
 		}
