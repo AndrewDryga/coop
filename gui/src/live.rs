@@ -372,6 +372,8 @@ struct Parts {
     runs_by_project: std::collections::BTreeMap<String, usize>,
     records: HashMap<String, Record>,
     focus: Vec<String>,
+    // Keep a failed first read visible across automatic retries until a snapshot arrives.
+    failed_watches: HashSet<String>,
     boxes: Vec<BoxStat>,
     notes: Vec<(&'static str, String)>,
     /// coop listed no project when the window opened.
@@ -1186,18 +1188,29 @@ fn publish(parts: &mut Parts, w: &mut World) {
         lag: 2.4,
         ..Default::default()
     };
+    // A fork's record is filed under its own folder, but the box and its traffic
+    // belong to the parent project, even before the first snapshot arrives.
+    let record_owner = |record: &str| {
+        let id = parts.net_box.get(record)?;
+        parts.projects.iter().find_map(|p| p.running.iter().find(|b| b.id == *id).map(|b| (&p.project.name, b)))
+    };
+    for id in parts.focus.iter().filter(|id| !parts.records.contains_key(*id)) {
+        // A container can name a run before it appears in the network index.
+        let (home, owner) = record_owner(id).unzip();
+        let listed = parts.runs.iter().find(|r| r.id == *id);
+        let Some(project) = home.or_else(|| listed.map(|r| &r.project)) else { continue };
+        let watching = owner.is_some_and(|b| !b.warm) || listed.is_some_and(|r| r.live);
+        net.unread.push(UnreadRecord {
+            project: project.clone(),
+            run: owner.map_or(id, |r| &r.id).clone(),
+            // History is inspected synchronously before it is chosen. Live watches start asynchronously.
+            failed: !watching || parts.failed_watches.contains(id),
+        });
+    }
     let mut events: Vec<NetEvent> = Vec::new();
     for (si, r) in focus.iter().enumerate() {
-        // Who the record belongs to: the box its container names, with that box's agent.
-        let owner = parts.net_box.get(&r.id).and_then(|id| parts.projects.iter().flat_map(|p| p.running.iter()).find(|b| b.id == *id));
-        // The project is the one that box runs in. A fork's record is filed under the fork's own
-        // folder, and its traffic belongs with its parent project all the same.
-        let home = parts
-            .net_box
-            .get(&r.id)
-            .and_then(|id| parts.projects.iter().find(|p| p.running.iter().any(|b| b.id == *id)))
-            .map(|p| p.project.name.clone())
-            .unwrap_or_else(|| r.project.clone());
+        let (home, owner) = record_owner(&r.id).unzip();
+        let home = home.unwrap_or(&r.project).clone();
         let what = match owner {
             Some(b) if b.warm => "standby",
             Some(b) => match b.kind.as_str() {
@@ -1344,8 +1357,6 @@ fn publish(parts: &mut Parts, w: &mut World) {
             .or_else(|| parts.runs.iter().find(|x| x.id == r.id).map(|x| x.started))
             .map(|at| format!("Last activity {}", fmt_ago(at)))
             .unwrap_or_default(),
-        (0, None) if !parts.focus.is_empty() => "Network details unavailable for this run".into(),
-        (0, None) => "No run has been recorded yet".into(),
         _ => String::new(),
     };
     w.net = net;
@@ -2749,8 +2760,9 @@ fn watch(live: Arc<Live>, id: String, project: String, path: String) {
         if let Some(out) = child.stdout.take() {
             for line in BufReader::new(out).lines().map_while(Result::ok) {
                 let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
-                let Some(mut record) = parse_record(&v, &project) else { continue };
+                let Some(mut record) = parse_record(&v, &project).filter(|r| r.id == id) else { continue };
                 live.update_net(|parts| {
+                    parts.failed_watches.remove(&id);
                     measure(&mut record, parts.records.get(&id));
                     if !record.live
                         && let Some(run) = parts.runs.iter_mut().find(|r| r.id == id)
@@ -2772,6 +2784,8 @@ fn watch(live: Arc<Live>, id: String, project: String, path: String) {
             r.live = false;
             r.rate = (0.0, 0.0);
             r.host_rate.clear();
+        } else {
+            parts.failed_watches.insert(id.clone());
         }
     });
     live.watching.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
@@ -2894,6 +2908,7 @@ fn network_loop(live: Arc<Live>) {
             // show. One with only refusals is next, then the newest of any kind.
             let mut pick: Option<String> = None;
             let mut refusals_only: Option<String> = None;
+            let mut first_readable = None;
             for (id, project, path) in &candidates {
                 let known = live
                     .parts
@@ -2909,7 +2924,7 @@ fn network_loop(live: Arc<Live>) {
                             .coop(&["net", "inspect", id, "--json"], Some(path).filter(|p| !p.is_empty()).map(String::as_str))
                             .and_then(|out| serde_json::from_str::<Value>(&out).ok())
                             .and_then(|v| parse_record(&v, project));
-                        let Some(mut record) = record else { continue };
+                        let Some(mut record) = record.filter(|r| r.id == *id) else { continue };
                         record.live = false;
                         let v = (!record.conns.is_empty(), !record.refusals.events.is_empty());
                         live.update_net(|parts| {
@@ -2918,6 +2933,7 @@ fn network_loop(live: Arc<Live>) {
                         v
                     }
                 };
+                first_readable.get_or_insert_with(|| id.clone());
                 if conns {
                     pick = Some(id.clone());
                     break;
@@ -2926,7 +2942,7 @@ fn network_loop(live: Arc<Live>) {
                     refusals_only = Some(id.clone());
                 }
             }
-            let pick = pick.or(refusals_only);
+            let pick = pick.or(refusals_only).or(first_readable);
             pick.or_else(|| candidates.first().map(|c| c.0.clone())).into_iter().collect()
         };
         // Every box that started adds a record, and a loop can run for days: the ended ones past
@@ -2940,6 +2956,7 @@ fn network_loop(live: Arc<Live>) {
                 for id in ended_records(parts, &focus) {
                     parts.records.remove(&id);
                 }
+                parts.failed_watches.retain(|id| focus.contains(id));
                 parts.focus = focus;
             });
         }
@@ -6973,6 +6990,37 @@ mod tests {
         let (again, read) = pick_projects(&used, &[], &[], &[], &first, &opened, |_| true);
         assert_eq!(again, first);
         assert!(read.contains(&known[43]) && read.contains(&known[44]) && !read.contains(&known[0]));
+    }
+
+    #[test]
+    fn network_map_distinguishes_empty_loading_failed_and_ready_runs_in_scope() {
+        let mut parts = Parts::default();
+        let mut w = World::default();
+        let scope = Scope { project: Some("web".into()), ..Default::default() };
+        publish(&mut parts, &mut w);
+        assert!(w.net.note.is_empty() && w.unread_in(&scope).is_none());
+
+        let id = "waiting-for-watch".to_string();
+        parts.runs.push(NetRun { id: id.clone(), project: "web".into(), live: true, started: SystemTime::now() });
+        parts.focus.push(id.clone());
+        publish(&mut parts, &mut w);
+        assert!(!w.unread_in(&scope).unwrap().failed && w.net.note.is_empty());
+        assert!(w.unread_in(&Scope { project: Some("api".into()), ..Default::default() }).is_none());
+        assert!(w.unread_in(&Scope { run: Some("another".into()), ..scope.clone() }).is_none());
+
+        parts.failed_watches.insert(id.clone());
+        publish(&mut parts, &mut w);
+        assert!(w.unread_in(&scope).unwrap().failed);
+        parts.failed_watches.clear();
+        parts.runs[0].live = false;
+        publish(&mut parts, &mut w);
+        assert!(w.unread_in(&scope).unwrap().failed);
+
+        parts.records.insert(id.clone(), Record { id, project: "web".into(), ..Default::default() });
+        publish(&mut parts, &mut w);
+        assert!(w.unread_in(&scope).is_none());
+        assert_eq!(w.sources_in(&scope).len(), 1);
+        assert!(w.net.note.starts_with("Last activity"));
     }
 
     #[test]

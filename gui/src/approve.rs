@@ -128,6 +128,13 @@ pub struct Review {
     pub asks: bool,
 }
 
+impl Review {
+    /// Keep the last preview on screen while coop computes its replacement.
+    pub fn settings_preview(&self) -> Option<&Settings> {
+        self.settings.as_ref().filter(|s| s.changed() || self.working.is_some())
+    }
+}
+
 /// The questions the two buttons answer. coop asks them in these words at a terminal, one for each
 /// part of the review; the panel asks once when several wait.
 const QUESTION: &str = "Approve this access for new runs and running editor sessions?";
@@ -1002,6 +1009,25 @@ esac
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         panic!("the panel never got there");
+    }
+
+    #[test]
+    fn settings_preview_stays_visible_but_cannot_be_saved_while_updating() {
+        let session = Session::simulated("p", Some(json!({"pending": false})));
+        assert!(session.review().settings_preview().is_none());
+        session.preview_settings("open".into(), true);
+        let shown = session.review().settings_preview().unwrap().digest.clone();
+        session.lock().editing = Some("Previewing settings…");
+        let busy = session.review();
+        assert_eq!(busy.settings_preview().unwrap().mode, "open");
+        assert!(busy.working.is_some());
+        session.save_settings(&shown);
+        assert_eq!(session.review().working, busy.working);
+        session.lock().editing = None;
+        session.preview_settings("offline".into(), true);
+        assert_eq!(session.review().settings_preview().unwrap().mode, "offline");
+        session.preview_settings("filtered".into(), true);
+        assert!(session.review().settings_preview().is_none());
     }
 
     #[test]

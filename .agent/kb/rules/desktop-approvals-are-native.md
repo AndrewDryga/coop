@@ -35,13 +35,19 @@ in the self-test (`--selftest`) that the button opens the panel and a yes settle
 Keep a project settings save separate from a permission decision. Preview the
 old and new values together once per changed field and list every rule that
 will be removed. Keep the reach of Open mode visible beside the control.
-If the new file requests access,
-read and show the new approval and wait for an explicit answer.
+Keep the preview header and last changes visible during a new read. Disable
+Save until the new digest arrives. If the new file requests access, read and
+show the new approval and wait for an explicit answer.
 
 Keep routine next-run policy explanations in the Network settings tooltip.
 The live session diagram only needs actionable warnings and data availability.
+Leave empty history quiet. Show progress in the selected session while waiting
+for its first snapshot. Report a failed read only after the reader fails.
 
 ## Changelog
+- 2026-12-16 — Checked the map, connections, record drawer and settings
+  after the owner reported a false failure and a flickering preview. The
+  drawer already distinguished a pending read from a failed one.
 - 2026-12-16 — The owner asked for a simpler Network settings panel. Checked
   project and fork settings, service rules and permission reviews. Only the
   file preview repeated each field in a pair of colored rows.

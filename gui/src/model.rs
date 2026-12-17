@@ -1204,9 +1204,18 @@ pub struct NetRun {
     pub live: bool,
 }
 
+/// A run selected for the map whose first snapshot hasn't arrived.
+#[derive(Clone)]
+pub struct UnreadRecord {
+    pub project: String,
+    pub run: String,
+    pub failed: bool,
+}
+
 #[derive(Clone, Default)]
 pub struct Net {
     pub sources: Vec<NetSource>,
+    pub unread: Vec<UnreadRecord>,
     pub dests: Vec<Dest>,
     pub links: Vec<Link>,
     pub log: VecDeque<NetEvent>,
@@ -2672,13 +2681,18 @@ impl World {
         self.net.sources.iter().enumerate().filter(|(_, s)| !s.aside && scope.has_run(&s.project, &s.run)).map(|(i, _)| i).collect()
     }
 
+    pub fn unread_in(&self, scope: &Scope) -> Option<&UnreadRecord> {
+        self.net.unread.iter().filter(|r| scope.has_run(&r.project, &r.run)).min_by_key(|r| r.failed)
+    }
+
     pub fn missing_network_records(&self, scope: &Scope) -> bool {
-        scope.run.is_none()
-            && self.net.runs.iter().any(|r| {
-                r.live
-                    && scope.has_project(&r.project)
-                    && !self.net.sources.iter().any(|s| !s.aside && s.record == r.id && scope.has_project(&s.project))
-            })
+        self.unread_in(scope).is_some()
+            || scope.run.is_none()
+                && self.net.runs.iter().any(|r| {
+                    r.live
+                        && scope.has_project(&r.project)
+                        && !self.net.sources.iter().any(|s| !s.aside && s.record == r.id && scope.has_project(&s.project))
+                })
     }
 
     pub fn network_counts(&self, scope: &Scope, sources: &[usize]) -> NetworkCounts {

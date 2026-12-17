@@ -446,18 +446,13 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
         .children(source_nodes)
         .children(dest_nodes)
         .when(sources.is_empty(), |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .left(px(FRAME_X))
-                    .top(px(TOP + 34.))
-                    .w(px(FRAME_W))
-                    .px(px(16.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(div().text_color(theme::body()).font_weight(FontWeight::MEDIUM).child("No session is running")),
-            )
+            let status = div().flex().items_center().gap(px(7.)).text_color(theme::body()).font_weight(FontWeight::MEDIUM);
+            let status = match w.unread_in(&shell.scope) {
+                Some(r) if r.failed => status.child(icon("alert", 14., theme::amber())).child("Details unavailable"),
+                Some(_) => status.child(charts::pulse(theme::cyan(), 0.).size(px(12.))).child("Loading network details…"),
+                None => status.child("No session is running"),
+            };
+            d.child(status.absolute().left(px(FRAME_X)).top(px(TOP + 34.)).w(px(FRAME_W)).px(px(16.)))
         });
     (map, height)
 }
@@ -601,7 +596,13 @@ fn log(shell: &Shell, w: &World, height: f32, any_live: bool, cx: &mut Context<S
                         )
                         .child(icon("right", 12., theme::muted()))
                 }))
-                .when(events.is_empty(), |d| d.child(empty_state("network", "No connections recorded", "")))
+                .when(events.is_empty(), |d| match w.unread_in(&shell.scope) {
+                    Some(r) if r.failed => d.child(empty_state("network", "Connections unavailable", "")),
+                    Some(_) => d.children([0.64, 0.48, 0.56].map(|width| {
+                        div().px(px(16.)).py(px(12.)).child(div().w(relative(width)).h(px(8.)).rounded(px(4.)).bg(theme::ring()))
+                    })),
+                    None => d.child(empty_state("network", "No connections recorded", "")),
+                })
                 .scrolled(&scroll),
         )
 }
@@ -738,7 +739,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     let note = match policy {
         Some(p) if p.pending.is_some() => None,
         Some(p) if !p.services_need_rules && !p.attention.is_empty() => Some((&p.attention, theme::warning())),
-        _ if live == 0 && !w.net.note.is_empty() => Some((&w.net.note, theme::muted())),
+        _ if live == 0 && !sources.is_empty() && !w.net.note.is_empty() => Some((&w.net.note, theme::muted())),
         _ => None,
     };
     let key = |mark: Div, text: &'static str| div().flex().items_center().gap(px(6.)).child(mark).child(text);
@@ -1147,7 +1148,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             review.parts.push(Part { title: "Network rules".into(), legend: String::new(), rows });
         }
     }
-    let preview = review.settings.as_ref().filter(|s| s.changed() && review.working.is_none());
+    let preview = review.settings_preview();
     let headline = if let Some(fork) = &fork {
         format!("Network access · {fork}")
     } else if review.service_rules {
@@ -1179,7 +1180,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         .px(px(20.))
         .pb(px(20.))
         .children(review.settings.as_ref().map(|settings| network_settings(settings, cx)))
-        .children(preview.map(settings_preview))
+        .children(preview.filter(|s| s.changed()).map(settings_preview))
         .children(review.parts.iter().filter(|p| !p.rows.is_empty()).map(|part| {
             let (plus, minus) = (part.rows.iter().filter(|r| r.mark == '+').count(), part.rows.iter().filter(|r| r.mark == '-').count());
             div()
@@ -1221,6 +1222,16 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             .child(said(line.trim_start_matches(['✓', '⚠']).trim().to_string(), color))
     }));
     let foot = match (preview, &review.question, review.done) {
+        (Some(_), _, _) if let Some(working) = review.working => foot.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(charts::pulse(theme::cyan(), 0.).size(px(12.)))
+                .child(div().flex_1().text_size(px(12.)).text_color(theme::muted()).child(working))
+                .child(idle_button("cancel-settings", "Cancel", working))
+                .child(idle_button("save-settings", "Save settings", working)),
+        ),
         (Some(edit), _, _) => {
             let digest = edit.digest.clone();
             foot.child(
